@@ -645,10 +645,17 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                 "corpus loadout store view matches catalog");
     if (dinoCat) {
         const auto assetReport = validateStoreAssets(catalog, *dinoCat);
+        pp::require(assetReport.okCount() + assetReport.missingCount() == assetReport.checks.size(),
+                    "corpus store asset report ok+missing equals total checks");
+        pp::require(assetReport.referencedItems <= assetReport.checks.size(),
+                    "corpus store asset report referencedItems bounded by checks");
+        pp::require(assetReport.find("Binoculars") != nullptr,
+                    "corpus store asset report finds Binoculars");
         const auto diagStoreVm = buildLoadoutStoreView(flow, catalog, &assetReport);
         bool foundAssetSummary = false;
+        const std::string expectedSummary = assetReport.summaryLine();
         for (const auto& line : diagStoreVm.summaryLines) {
-            if (line.find("Store assets:") == 0u) {
+            if (line == expectedSummary) {
                 foundAssetSummary = true;
                 break;
             }
@@ -1974,6 +1981,147 @@ void testProfileAdapterAndSandboxEdgeCases() {
                 "non-numeric weight defaults to 0");
 }
 
+void testCareerFlowAndStoreAssetsEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) CareerFlow: duplicate purchase idempotency, negative price rejection,
+    //    unowned equip/unequip behavior, and finishHunt credit/totalEarned saturation.
+    CareerCatalog cat;
+    StoreItem cheapWeapon;
+    cheapWeapon.kind = StoreItem::Kind::Weapon;
+    cheapWeapon.id = "StarterGun";
+    cheapWeapon.displayName = "Starter Gun";
+    cheapWeapon.price = 100;
+    cheapWeapon.baseEpisode = 1;
+    cheapWeapon.subEpisode = 1;
+    cat.weapons.push_back(cheapWeapon);
+
+    StoreItem negItem;
+    negItem.kind = StoreItem::Kind::Equipment;
+    negItem.id = "BadPriceGear";
+    negItem.displayName = "Bad Price";
+    negItem.price = -50;
+    negItem.baseEpisode = 1;
+    negItem.subEpisode = 1;
+    cat.equipment.push_back(negItem);
+
+    ContractEntry contract;
+    contract.objectName = "Mission11";
+    contract.displayName = "Edge Mission";
+    contract.mapName = "cretaceous11.zon";
+    contract.rewardCredits = 250;
+    contract.requiredBaseEpisode = 1;
+    contract.requiredSubEpisode = 1;
+    cat.contracts.push_back(contract);
+
+    CareerFlow flow;
+    HunterProfileState hp;
+    hp.name = "EdgeCareer";
+    hp.credits = 200;
+    pp::require(flow.selectProfile(hp).ok, "select EdgeCareer profile");
+
+    // Duplicate purchase is idempotent and does not double-charge.
+    pp::require(flow.purchaseItem(cat, StoreItem::Kind::Weapon, "StarterGun").ok,
+                "first purchase of StarterGun succeeds");
+    pp::require(flow.activeProfile()->credits == 100, "first purchase deducts 100");
+    pp::require(flow.purchaseItem(cat, StoreItem::Kind::Weapon, "startergun").ok,
+                "duplicate case-insensitive purchase succeeds idempotently");
+    pp::require(flow.activeProfile()->credits == 100, "duplicate purchase does not charge twice");
+
+    // Negative price must be rejected without mutating credits or ownership.
+    pp::require(!flow.purchaseItem(cat, StoreItem::Kind::Equipment, "BadPriceGear").ok,
+                "negative price item rejected");
+    pp::require(flow.activeProfile()->credits == 100 &&
+                    flow.activeProfile()->ownedEquipment.empty(),
+                "negative price rejection leaves credits and inventory unchanged");
+
+    // Equip/unequip edge cases.
+    pp::require(!flow.equipWeapon("").ok, "equipWeapon empty fails");
+    pp::require(!flow.equipWeapon("UnownedGun").ok, "equipWeapon unowned fails");
+    pp::require(flow.equipEquipment("NotOwned", false).ok,
+                "unequipping unowned equipment succeeds idempotently");
+
+    // finishHunt rejects outside InHunt.
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "Mission11";
+    outcome.prizeMoney = 500;
+    pp::require(!flow.finishHunt(outcome).ok, "finishHunt rejected outside InHunt");
+
+    // finishHunt saturates credits and totalEarned at INT64_MAX.
+    flow.activeProfile()->credits = std::numeric_limits<std::int64_t>::max() - 100;
+    flow.activeProfile()->totalEarned = std::numeric_limits<std::int64_t>::max() - 50;
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "to ContractSelect");
+    pp::require(flow.selectContract(cat, "Mission11", true).ok, "select Mission11");
+    pp::require(flow.enterHuntBriefing().ok, "enter HuntBriefing");
+    pp::require(flow.transitionTo(ScreenId::Loading).ok, "to Loading");
+    pp::require(flow.transitionTo(ScreenId::InHunt).ok, "to InHunt");
+    pp::require(flow.finishHunt(outcome).ok, "finishHunt with near-max credits succeeds");
+    pp::require(flow.activeProfile()->credits == std::numeric_limits<std::int64_t>::max(),
+                "credits saturated at INT64_MAX");
+    pp::require(flow.activeProfile()->totalEarned == std::numeric_limits<std::int64_t>::max(),
+                "totalEarned saturated at INT64_MAX");
+
+    // 2) StoreAssetReport: empty report, duplicate/empty key normalization, ssm: & slash handling.
+    StoreAssetReport emptyReport;
+    pp::require(emptyReport.checks.empty() && emptyReport.okCount() == 0u &&
+                    emptyReport.missingCount() == 0u &&
+                    emptyReport.summaryLine() == "Store assets: 0/0 OK",
+                "empty StoreAssetReport formats 0/0 OK");
+
+    using namespace pp::ui::detail::store_assets;
+    std::unordered_set<std::string> index;
+    const std::string norm1 = normalizeAssetKey("SSM:Models\\Weapons\\Trank.ssm");
+    index.insert(norm1);
+    index.insert(basenameLower(norm1));
+    index.insert(normalizeAssetKey("models/weapons/trank.ssm")); // duplicate
+    index.insert(normalizeAssetKey("BinoIcon.ssm"));
+    pp::require(matchesIndex(index, "models/weapons/trank.ssm") &&
+                    matchesIndex(index, "TRANK.SSM") &&
+                    !matchesIndex(index, ""),
+                "matchesIndex handles ssm: prefix, slashes, basename, and empty query");
+
+    StoreItem matchBoth;
+    matchBoth.kind = StoreItem::Kind::Weapon;
+    matchBoth.id = "Trank";
+    matchBoth.ssmSource = "models/weapons/trank.ssm";
+    matchBoth.ssmName = "SSM:BinoIcon.SSM";
+
+    StoreItem noRef;
+    noRef.kind = StoreItem::Kind::Equipment;
+    noRef.id = "NoRefItem";
+
+    StoreItem missingItem;
+    missingItem.kind = StoreItem::Kind::Equipment;
+    missingItem.id = "MissingItem";
+    missingItem.ssmSource = "models/missing.ssm";
+
+    StoreAssetReport report;
+    for (const auto* item : {&matchBoth, &noRef, &missingItem}) {
+        StoreAssetCheck c = validateStoreItemAssets(*item, index);
+        if (c.hasReference) ++report.referencedItems;
+        if (c.sourceFound) ++report.matchedSourceCount;
+        if (c.nameFound) ++report.matchedNameCount;
+        report.checks.push_back(std::move(c));
+    }
+    pp::require(report.checks.size() == 3u && report.referencedItems == 2u &&
+                    report.matchedSourceCount == 1u && report.matchedNameCount == 1u &&
+                    report.okCount() == 2u && report.missingCount() == 1u,
+                "StoreAssetReport tracks referenced/matched/ok/missing counts");
+    pp::require(report.summaryLine() == "Store assets: 2/3 OK (1 missing)",
+                "StoreAssetReport summaryLine matches");
+    const auto* trankCheck = report.find("trank");
+    pp::require(trankCheck != nullptr && trankCheck->ok() &&
+                    trankCheck->sourceFound && trankCheck->nameFound,
+                "StoreAssetReport::find case-insensitive match with normalized source/name");
+    const auto* noRefCheck = report.find("NoRefItem");
+    pp::require(noRefCheck != nullptr && !noRefCheck->hasReference && noRefCheck->ok(),
+                "item without asset reference counts as OK");
+    const auto* missCheck = report.find("MissingItem");
+    pp::require(missCheck != nullptr && !missCheck->ok() && !missCheck->sourceFound,
+                "missing asset flagged correctly");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2014,6 +2162,7 @@ int main(int argc, char** argv) {
         testHunterDirectTracingAndSettingsRoundTrip();
         testTrophyExportAndMultiWordSpeciesPersistence();
         testProfileAdapterAndSandboxEdgeCases();
+        testCareerFlowAndStoreAssetsEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

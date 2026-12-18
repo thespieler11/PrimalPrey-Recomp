@@ -218,11 +218,16 @@ struct CareerCatalog {
                 if (auto v = parseInt32(it->second)) entry.winTime = *v;
             }
 
-            std::int32_t paySum = 0;
+            std::int64_t paySum = 0;
             for (const auto& trig : m.triggers) {
-                paySum += trig.pay;
+                paySum += static_cast<std::int64_t>(trig.pay);
             }
-            entry.rewardCredits = paySum;
+            if (paySum > std::numeric_limits<std::int32_t>::max()) {
+                paySum = std::numeric_limits<std::int32_t>::max();
+            } else if (paySum < std::numeric_limits<std::int32_t>::min()) {
+                paySum = std::numeric_limits<std::int32_t>::min();
+            }
+            entry.rewardCredits = static_cast<std::int32_t>(paySum);
 
             // Derive episode/sub-episode from MissionXY naming (e.g. Mission11 -> ep 1, sub 1).
             if (m.objectName.size() >= 9 &&
@@ -460,6 +465,9 @@ public:
         if (!activeProfile_->unlockedEpisode.meets(item->baseEpisode, item->subEpisode)) {
             return TransitionResult::fail("episode requirement not met for " + item->id);
         }
+        if (item->price < 0) {
+            return TransitionResult::fail("invalid negative price for " + item->id);
+        }
         if (activeProfile_->credits < item->price) {
             return TransitionResult::fail(
                 "insufficient credits: " + item->id + " will cost " +
@@ -530,8 +538,16 @@ public:
         }
         if (outcome.succeeded) {
             if (outcome.prizeMoney > 0) {
-                activeProfile_->credits += outcome.prizeMoney;
-                activeProfile_->totalEarned += outcome.prizeMoney;
+                constexpr std::int64_t kMaxI64 = std::numeric_limits<std::int64_t>::max();
+                const std::int64_t prize = outcome.prizeMoney;
+                activeProfile_->credits =
+                    (activeProfile_->credits > kMaxI64 - prize)
+                        ? kMaxI64
+                        : activeProfile_->credits + prize;
+                activeProfile_->totalEarned =
+                    (activeProfile_->totalEarned > kMaxI64 - prize)
+                        ? kMaxI64
+                        : activeProfile_->totalEarned + prize;
             }
             if (!outcome.missionObjectName.empty()) {
                 activeProfile_->completedMissions.insert(outcome.missionObjectName);
