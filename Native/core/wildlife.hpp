@@ -134,6 +134,77 @@ inline constexpr std::int32_t selectDinosaurBrainSubInterestSlot(std::uint32_t m
     return -1;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[37] (0x0044D838) & vtable[38] (0x0044DB44, vt=0x005C1EA4):
+//   - Run speed (vtable[38]): scale = modelScale * ageOrSizeScale ([this+0x2f4]);
+//     returns [data+0x24] * scale (0.0f if data == nullptr).
+//   - Current move speed (vtable[37]):
+//       state ([this+0x234]) == 2      -> walkSpeed ([data+0x28])
+//       state == 4 or 6                -> runSpeed  ([data+0x24])
+//       otherwise                      -> 0.0f
+//     If vitality ([this+0x1dc]) > 0.1f (0x5c1638) and not dead/tranq/stunned and
+//     state != 11 (0xb) and state != 12 (0xc) and baseSpeed == 0.0f, falls back to walkSpeed.
+inline constexpr std::int32_t kDinosaurMoveStateWalk = 2;
+inline constexpr std::int32_t kDinosaurMoveStateRun4 = 4;
+inline constexpr std::int32_t kDinosaurMoveStateRun6 = 6;
+inline constexpr std::int32_t kDinosaurMoveStateBlocked11 = 11;
+inline constexpr std::int32_t kDinosaurMoveStateBlocked12 = 12;
+inline constexpr float kDinosaurMoveMinVitality = 0.1f;
+
+inline constexpr float computeDinosaurRunSpeed(bool hasSpeciesData,
+                                               float runSpeed,
+                                               float modelScale,
+                                               float sizeScale) noexcept {
+    if (!hasSpeciesData) return 0.0f;
+    return runSpeed * (modelScale * sizeScale);
+}
+
+inline constexpr float computeDinosaurMoveSpeedBase(bool hasSpeciesData,
+                                                    std::int32_t state,
+                                                    float walkSpeed,
+                                                    float runSpeed,
+                                                    float vitality,
+                                                    bool incapacitated) noexcept {
+    if (!hasSpeciesData) return 0.0f;
+    float baseSpeed = 0.0f;
+    if (state == kDinosaurMoveStateWalk) {
+        baseSpeed = walkSpeed;
+    } else if (state == kDinosaurMoveStateRun4 || state == kDinosaurMoveStateRun6) {
+        baseSpeed = runSpeed;
+    }
+    if (baseSpeed == 0.0f &&
+        !incapacitated &&
+        vitality > kDinosaurMoveMinVitality &&
+        state != kDinosaurMoveStateBlocked11 &&
+        state != kDinosaurMoveStateBlocked12) {
+        baseSpeed = walkSpeed;
+    }
+    return baseSpeed;
+}
+
+// PrimalPrey.exe SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4) terrain pitch slew:
+//   - When active and not incapacitated: target = (baseOffset - terrainSlope) * 2.0f;
+//     otherwise target = 0.0f.
+//   - Slews current toward target by at most 5.0f (0x5c1674) per tick.
+inline constexpr float kDinosaurPitchSlewStep = 5.0f;
+inline constexpr float kDinosaurPitchSlopeScale = 2.0f;
+
+inline constexpr float stepDinosaurTerrainPitch(float currentPitch,
+                                                bool activePitchState,
+                                                bool incapacitated,
+                                                float baseOffset,
+                                                float terrainSlope) noexcept {
+    if (incapacitated) return currentPitch;
+    if (!activePitchState) return 0.0f;
+    const float target = (baseOffset - terrainSlope) * kDinosaurPitchSlopeScale;
+    if (currentPitch + kDinosaurPitchSlewStep < target) {
+        return currentPitch + kDinosaurPitchSlewStep;
+    }
+    if (currentPitch - kDinosaurPitchSlewStep > target) {
+        return currentPitch - kDinosaurPitchSlewStep;
+    }
+    return currentPitch;
+}
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;

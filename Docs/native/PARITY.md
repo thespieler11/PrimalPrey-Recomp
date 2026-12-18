@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SDWShrink`[17]/[18] loop audio cue and `SDinosaur`[37]/[38]/[45] speed/pitch helpers)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `kShrinkRayLoopSoundName = "ws-shrinkray-hum-loop"` and updated `weaponLoopSoundName(kWeaponGunKindShrinkRay)` so `SDWShrink` now emits start/stop looping audio cues through `FieldSession::step` (matching `SDWRail`).
+  - `Native/core/wildlife.hpp`: added `SDinosaur::vtable[37]`/`[38]` (`0x0044D838`/`0x0044DB44`, `vt=0x005C1EA4`) movement speed helpers (`kDinosaurMoveStateWalk = 2`, `kDinosaurMoveStateRun4 = 4`, `kDinosaurMoveStateRun6 = 6`, `kDinosaurMoveStateBlocked11 = 11`, `kDinosaurMoveStateBlocked12 = 12`, `kDinosaurMoveMinVitality = 0.1f`, `computeDinosaurRunSpeed`, `computeDinosaurMoveSpeedBase`) and `SDinosaur::vtable[45]` (`0x0044F73A`, `vt=0x005C1EA4`) terrain pitch slew helper (`kDinosaurPitchSlewStep = 5.0f`, `kDinosaurPitchSlopeScale = 2.0f`, `stepDinosaurTerrainPitch`).
+  - `Native/tests/field_runtime_tests.cpp`: updated block 31 for `kShrinkRayLoopSoundName` and added block 32 verifying `FieldSession` shrink ray loop audio cue transitions and `SDinosaur::vtable[37]/[38]/[45]` helpers.
+- **Source (`_local_disasm/` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `strings_gameplay.txt:547` (`0x005F4354`): `"ws-shrinkray-hum-loop"`. `SDWShrink::vtable[17]` (`0x00465EE3`) plays looping `[this+0x198]` (`1, 0, 0`); `vtable[18]` (`0x00465F25`) stops it.
+  - `SDinosaur::vtable[38]` (`0x0044DB44`): `scale = getScale() * [this+0x2f4]`; returns `[data+0x24] * scale` (or `0.0f` if `data == nullptr`).
+  - `SDinosaur::vtable[37]` (`0x0044D838`): selects `[data+0x28]` for state `2`, `[data+0x24]` for state `4` or `6`, else `0.0f`; falls back to `[data+0x28]` when `[this+0x1dc] > 0.1f` (`0x5c1638`), not incapacitated, and state not in `{11, 12}`.
+  - `SDinosaur::vtable[45]` (`0x0044F73A`): slews pitch toward `([this+0x2f8] - slope) * 2.0f` by `±5.0f` (`0x5c1674`) per tick when active, or snaps to `0.0f` when inactive.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SDWShrink`[4] beam gate, `SDWRail`[1]/[17]/[18] loop audio cues, and `SDinosaurBrain`[1] subinterest helper)
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `kWeaponGunKindShrinkRay` (`7u`), `kWeaponGunKindRailGun` (`11u`), `weaponLoopSoundName(gunKind)`, `FieldWeaponState::exeWeaponFlags` (`[this+0x188]`), and `FieldWeaponStepResult::{showShrinkBeam, loopSoundActive, loopSoundName}` populated in `stepCore` (matching `SDWShrink::vtable[4]` and `SDWRail::vtable[17]/[18]`).

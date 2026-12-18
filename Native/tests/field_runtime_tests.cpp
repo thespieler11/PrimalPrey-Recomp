@@ -3187,7 +3187,10 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::weaponLoopSoundName(pp::kWeaponGunKindRailGun) != nullptr);
         FR_REQUIRE(std::strcmp(pp::weaponLoopSoundName(pp::kWeaponGunKindRailGun),
                                "ws-railgun-loop") == 0);
-        FR_REQUIRE(pp::weaponLoopSoundName(pp::kWeaponGunKindShrinkRay) == nullptr);
+        FR_REQUIRE(pp::weaponLoopSoundName(pp::kWeaponGunKindShrinkRay) != nullptr);
+        FR_REQUIRE(std::strcmp(pp::weaponLoopSoundName(pp::kWeaponGunKindShrinkRay),
+                               "ws-shrinkray-hum-loop") == 0);
+        FR_REQUIRE(pp::weaponLoopSoundName(0u) == nullptr);
 
         pp::FieldWeaponConfig shrinkCfg{};
         shrinkCfg.gunKind = pp::kWeaponGunKindShrinkRay;
@@ -3253,6 +3256,66 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(pp::kBrainInterestSub1, 11, 22) == 11);
         FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(pp::kBrainInterestSub2, 11, 22) == 22);
         FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(0u, 11, 22) == -1);
+    }
+
+    // 32. SDWShrink vtable[17]/[18] loop audio cue transitions and
+    //     SDinosaur vtable[37]/[38]/[45] movement speed & terrain pitch helpers.
+    {
+        pp::FieldSessionConfig shrinkSessCfg{};
+        shrinkSessCfg.weapon.gunKind = pp::kWeaponGunKindShrinkRay;
+        pp::FieldObjectiveSpec shrinkObj{};
+        shrinkObj.id = "shrink_obj";
+        shrinkObj.role = pp::ObjectiveRole::Required;
+        shrinkObj.targetCount = 1u;
+        shrinkSessCfg.mission.objectives.push_back(shrinkObj);
+        pp::FieldSession shrinkSess(shrinkSessCfg);
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        pp::FieldSessionInput shrinkIn{};
+        shrinkIn.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+        shrinkIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+        shrinkSess.setWeaponExeState(pp::kWeaponStateActive, 1u);
+        const auto startStep = shrinkSess.step(shrinkIn, 0.016f, flatGround);
+        FR_REQUIRE(startStep.showShrinkBeam);
+        FR_REQUIRE(startStep.weaponLoopSoundActive);
+        FR_REQUIRE(startStep.weaponLoopSoundName != nullptr &&
+                   std::strcmp(startStep.weaponLoopSoundName, "ws-shrinkray-hum-loop") == 0);
+        FR_REQUIRE(startStep.audioCues.size() == 1u);
+        FR_REQUIRE(startStep.audioCues[0].looping);
+        FR_REQUIRE(!startStep.audioCues[0].stopLoop);
+        FR_REQUIRE(std::strcmp(startStep.audioCues[0].soundName, "ws-shrinkray-hum-loop") == 0);
+
+        shrinkSess.setWeaponExeState(pp::kWeaponStateActive, 0u);
+        const auto stopStep = shrinkSess.step(shrinkIn, 0.016f, flatGround);
+        FR_REQUIRE(!stopStep.showShrinkBeam);
+        FR_REQUIRE(!stopStep.weaponLoopSoundActive);
+        FR_REQUIRE(stopStep.audioCues.size() == 1u);
+        FR_REQUIRE(stopStep.audioCues[0].stopLoop);
+        FR_REQUIRE(std::strcmp(stopStep.audioCues[0].soundName, "ws-shrinkray-hum-loop") == 0);
+
+        // SDinosaur::vtable[38] (0x0044DB44) & vtable[37] (0x0044D838).
+        FR_REQUIRE(pp::computeDinosaurRunSpeed(false, 12.0f, 1.0f, 1.0f) == 0.0f);
+        FR_REQUIRE(std::fabs(pp::computeDinosaurRunSpeed(true, 10.0f, 1.5f, 0.5f) - 7.5f) < 1e-5f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, pp::kDinosaurMoveStateWalk, 4.0f, 10.0f, 1.0f, false) == 4.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, pp::kDinosaurMoveStateRun4, 4.0f, 10.0f, 1.0f, false) == 10.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, pp::kDinosaurMoveStateRun6, 4.0f, 10.0f, 1.0f, false) == 10.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, 0, 4.0f, 10.0f, 0.5f, false) == 4.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, 0, 4.0f, 10.0f, 0.05f, false) == 0.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, pp::kDinosaurMoveStateBlocked11, 4.0f, 10.0f, 1.0f, false) == 0.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, pp::kDinosaurMoveStateBlocked12, 4.0f, 10.0f, 1.0f, false) == 0.0f);
+        FR_REQUIRE(pp::computeDinosaurMoveSpeedBase(true, 0, 4.0f, 10.0f, 1.0f, true) == 0.0f);
+
+        // SDinosaur::vtable[45] (0x0044F73A) terrain pitch slew.
+        FR_REQUIRE(pp::stepDinosaurTerrainPitch(0.0f, true, false, 10.0f, 2.0f) == 5.0f);
+        FR_REQUIRE(pp::stepDinosaurTerrainPitch(20.0f, true, false, 10.0f, 5.0f) == 15.0f);
+        FR_REQUIRE(pp::stepDinosaurTerrainPitch(12.0f, true, false, 10.0f, 5.0f) == 12.0f);
+        FR_REQUIRE(pp::stepDinosaurTerrainPitch(12.0f, false, false, 10.0f, 5.0f) == 0.0f);
+        FR_REQUIRE(pp::stepDinosaurTerrainPitch(12.0f, true, true, 10.0f, 5.0f) == 12.0f);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

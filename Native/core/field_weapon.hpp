@@ -71,7 +71,8 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       loads model "shrink_arc" under "ModelFiles"/"Weapons" (0x00465785..0x0046578F),
 //       initializes word ptr [([this+0xe0])+0x64] = 2 (0x00465812).
 //       vtable[16] (0x00465E87) stops [this+0xf8] and anim if playing;
-//       vtable[17] (0x00465EE3) starts looping [this+0x198]; vtable[18] (0x00465F25) stops it.
+//       vtable[17] (0x00465EE3) starts looping [this+0x198] ("ws-shrinkray-hum-loop", 0x005F4354);
+//       vtable[18] (0x00465F25) stops it.
 //   - SDEDinoBait::vtable[13] (0x00441A17, vt=0x005C1B94):
 //       max 3 baits (slot index = 3 - [this+0x16c], 0x00441AE0..0x00441AF4),
 //       forward throw offset = 5.0f (0x40a00000, 0x00441B1B).
@@ -79,6 +80,7 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       when [this+0x16c] == 0, displays "screens.scr:itemuseddialog" for 5000 ms (0x1388).
 inline constexpr const char* kWeaponSoundGroup = "Weapon";
 inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
+inline constexpr const char* kShrinkRayLoopSoundName = "ws-shrinkray-hum-loop";
 inline constexpr std::uint8_t kWeaponGunKindShrinkRay = 7u; // matches WildlifeGunKind::ShrinkRay
 inline constexpr std::uint8_t kWeaponGunKindRailGun = 11u;  // matches WildlifeGunKind::RailGun
 inline constexpr std::int16_t kWeaponStateActive = 2;
@@ -122,7 +124,9 @@ inline constexpr bool shouldShowShrinkBeam(std::int16_t weaponState,
 }
 
 inline constexpr const char* weaponLoopSoundName(std::uint8_t gunKind) noexcept {
-    return gunKind == kWeaponGunKindRailGun ? kRailgunLoopSoundName : nullptr;
+    if (gunKind == kWeaponGunKindRailGun) return kRailgunLoopSoundName;
+    if (gunKind == kWeaponGunKindShrinkRay) return kShrinkRayLoopSoundName;
+    return nullptr;
 }
 
 inline constexpr bool shouldShowWeaponViewmodel(bool binocActive, bool scopeActive) noexcept {
@@ -243,7 +247,7 @@ struct FieldWeaponStepResult {
     bool shotResolved = false;
     bool showShrinkBeam = false;       // SDWShrink::vtable[4] (0x00465A8D) beam visibility
     bool loopSoundActive = false;      // SDWRail::vtable[17]/[18] (0x00464086/0x004640C8) loop state
-    const char* loopSoundName = nullptr; // e.g. "ws-railgun-loop" for RailGun
+    const char* loopSoundName = nullptr; // "ws-railgun-loop" (RailGun) or "ws-shrinkray-hum-loop" (ShrinkRay)
     ShotResolution shot{};
     // Populated only when config.spreadShots > 1 and a shot resolves (one entry per pellet/wave).
     std::vector<ShotResolution> pelletShots{};
