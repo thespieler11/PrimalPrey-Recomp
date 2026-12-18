@@ -4955,6 +4955,72 @@ void testControllerPersistenceAndCatalogBoundaries() {
                     "ep_preval: trophies.txt not created when ep12.dat is a directory");
     }
 
+    // 2e) createHunter / selectHunter / confirmDeleteHunter pre-validate config.cfg:
+    // no orphan profile directory on failed create, and no partial delete or cleared
+    // active profile when config.cfg is a directory or exceeds the 1 MiB limit.
+    {
+        ScopedTempDir cfgDirTmp("menu_cfg_preval_dir");
+        const auto cfgDirRoot = pp::profile::SandboxRoot::fromPath(cfgDirTmp.dir);
+        pp::profile::SandboxProfileStore cfgDirStore(cfgDirRoot);
+        const CareerCatalog emptyCat =
+            CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        // Seed an existing hunter while config.cfg is still valid.
+        MenuController ctrl(cfgDirStore, emptyCat, nullptr, true);
+        pp::require(ctrl.createHunter("ExistingHunter", true).ok,
+                    "cfg_preval: seed ExistingHunter");
+        pp::require(ctrl.flow().activeProfile().has_value() &&
+                        ctrl.flow().activeProfile()->name == "ExistingHunter",
+                    "cfg_preval: ExistingHunter is active");
+
+        // Replace config.cfg with a directory.
+        const auto cfgPath = cfgDirRoot.resolveChild(pp::profile::kConfigFileName);
+        pp::require(cfgDirRoot.removeFileIfExists(cfgPath), "cfg_preval: remove config.cfg");
+        std::filesystem::create_directory(cfgPath);
+
+        // createHunter with selectAndSave=true must fail without leaving an orphan directory.
+        pp::require(!ctrl.createHunter("OrphanCheck", true).ok,
+                    "cfg_preval: createHunter fails when config.cfg is a directory");
+        pp::require(!std::filesystem::exists(cfgDirRoot.resolveNested({"profiles", "OrphanCheck"})),
+                    "cfg_preval: no orphan profile directory created when config.cfg is a directory");
+
+        // selectHunter must fail without replacing activeProfile.
+        pp::require(!ctrl.selectHunter("ExistingHunter").ok,
+                    "cfg_preval: selectHunter fails when config.cfg is a directory");
+        pp::require(ctrl.flow().activeProfile().has_value() &&
+                        ctrl.flow().activeProfile()->name == "ExistingHunter",
+                    "cfg_preval: activeProfile intact after failed selectHunter");
+
+        // confirmDeleteHunter must fail BEFORE deleting ExistingHunter or clearing activeProfile.
+        pp::require(ctrl.requestDeleteHunter("ExistingHunter").ok,
+                    "cfg_preval: requestDeleteHunter ExistingHunter");
+        pp::require(!ctrl.confirmDeleteHunter().ok,
+                    "cfg_preval: confirmDeleteHunter fails when config.cfg is a directory");
+        pp::require(std::filesystem::is_directory(
+                        cfgDirRoot.resolveNested({"profiles", "ExistingHunter"})),
+                    "cfg_preval: ExistingHunter directory preserved when config.cfg is a directory");
+        pp::require(ctrl.flow().activeProfile().has_value() &&
+                        ctrl.flow().activeProfile()->name == "ExistingHunter",
+                    "cfg_preval: activeProfile preserved when config.cfg is a directory");
+
+        // Remove directory and replace config.cfg with an oversized file (> 1 MiB).
+        std::filesystem::remove(cfgPath);
+        {
+            std::ofstream bigOut(cfgPath, std::ios::binary | std::ios::trunc);
+            bigOut << std::string(pp::kMaxSaveInputBytes + 1u, 'A');
+        }
+        pp::require(ctrl.requestDeleteHunter("ExistingHunter").ok,
+                    "cfg_preval: requestDeleteHunter ExistingHunter (oversized cfg)");
+        pp::require(!ctrl.confirmDeleteHunter().ok,
+                    "cfg_preval: confirmDeleteHunter fails when config.cfg exceeds 1 MiB");
+        pp::require(std::filesystem::is_directory(
+                        cfgDirRoot.resolveNested({"profiles", "ExistingHunter"})),
+                    "cfg_preval: ExistingHunter directory preserved when config.cfg exceeds 1 MiB");
+        pp::require(ctrl.flow().activeProfile().has_value() &&
+                        ctrl.flow().activeProfile()->name == "ExistingHunter",
+                    "cfg_preval: activeProfile preserved when config.cfg exceeds 1 MiB");
+    }
+
     // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.
     {
         pp::require(pp::ui::toLowerKey("T-ReX\xC0") == std::string("t-rex\xC0"),

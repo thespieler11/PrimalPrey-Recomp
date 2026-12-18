@@ -129,7 +129,6 @@ public:
         HunterProfileState state;
         state.name = std::string(hunterName);
         try {
-            store_.createProfile(hunterName);
             if (selectAndSave) {
                 profile::saveProfileState(store_, state, true);
                 const TransitionResult res = flow_.selectProfile(std::move(state));
@@ -243,6 +242,25 @@ public:
         const std::string target = *pendingDeleteHunter_;
         pendingDeleteHunter_.reset();
 
+        // Pre-load and pre-validate config.cfg before deleting the profile directory
+        // so a corrupt config.cfg (or directory squatting at config.cfg) cannot leave
+        // the profile deleted with stale last_hunter or cleared active profile state.
+        std::optional<std::string> updatedConfigText;
+        std::optional<std::filesystem::path> configPath;
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            if (cfg.lastHunter() == target) {
+                cfg.setLastHunter("");
+                updatedConfigText = profile::serializeSaveScript(cfg.script);
+                configPath = store_.root().resolveChild(profile::kConfigFileName);
+                profile::detail::requireWriteTargetNotDirectory(*configPath);
+            }
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "confirm_delete", target, false, res.error);
+            return res;
+        }
+
         bool removed = false;
         try {
             removed = store_.deleteProfile(target);
@@ -260,16 +278,14 @@ public:
         if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == target) {
             flow_.clearProfile();
         }
-        try {
-            profile::GameConfig cfg = store_.loadConfig();
-            if (cfg.lastHunter() == target) {
-                cfg.setLastHunter("");
-                store_.saveConfig(cfg);
+        if (updatedConfigText.has_value()) {
+            try {
+                store_.root().writeTextFileAtomic(*configPath, *updatedConfigText);
+            } catch (const std::exception& ex) {
+                const auto res = TransitionResult::fail(ex.what());
+                recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, false, res.error);
+                return res;
             }
-        } catch (const std::exception& ex) {
-            const auto res = TransitionResult::fail(ex.what());
-            recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, false, res.error);
-            return res;
         }
         lastStatus_ = "Deleted hunter " + target;
         recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, true, lastStatus_);
