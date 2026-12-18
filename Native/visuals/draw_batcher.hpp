@@ -505,10 +505,27 @@ struct VisualDrawSubmission {
     VisualFrameUniforms uniforms{};
     std::vector<DrawQueueItem> sortedItems;
     std::vector<EvaluatedFloraInstance> floraInstances;
+    std::vector<CelestialObjectDrawDesc> celestialDraws;
     std::optional<WeatherRenderDesc> weatherRender;
     std::array<DrawQueueRange, kVisualDrawPassCount> passRanges{};
     DrawBatchStats stats{};
 };
+
+inline WaterReflectionParams computeWaterReflectionForSubmission(
+    const VisualDrawSubmission& submission,
+    float cameraYRaw,
+    float cameraCosViewAngle) noexcept {
+    WaterSurfaceState water{};
+    water.elevationRaw = submission.frame.water.elevationRaw;
+    water.uvOffsetU = submission.frame.water.uvOffsetU;
+    water.uvOffsetV = submission.frame.water.uvOffsetV;
+    water.ripplePhaseRad = submission.frame.water.ripplePhaseRad;
+    water.rippleAmplitude = submission.frame.water.rippleAmplitude;
+    water.shorelineFoamWidthRaw = submission.frame.water.shorelineFoamWidthRaw;
+    water.reflectivity = submission.frame.water.reflectivity;
+    water.waterFogRgb = submission.frame.water.waterFogRgb;
+    return buildWaterReflectionParams(water, submission.frame.sky, cameraYRaw, cameraCosViewAngle);
+}
 
 inline VisualDrawSubmission finalizeVisualSubmission(const VisualFrameState& frame,
                                                      RenderDrawBatcher& batcher) {
@@ -693,6 +710,12 @@ inline VisualDrawSubmission buildFullSceneBatch(
         batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
                        static_cast<std::uint16_t>(i), 1000.0f);
     }
+    const std::vector<CelestialObjectDrawDesc> celestialDraws =
+        buildCelestialObjectDraws(frame.sky.celestial, frame.sky.precipitation);
+    for (std::size_t i = 0; i < celestialDraws.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "alpha", meshId++,
+                       static_cast<std::uint16_t>(50u + i), 950.0f);
+    }
     batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
                    static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
     batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
@@ -719,6 +742,7 @@ inline VisualDrawSubmission buildFullSceneBatch(
 
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
     sub.floraInstances = std::move(evaluated);
+    sub.celestialDraws = celestialDraws;
     if (weatherRender) {
         sub.weatherRender = *weatherRender;
     }
@@ -927,6 +951,26 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
             detail::fnv1aMixU8(qh, f.visible ? 1u : 0u);
             detail::fnv1aMixU8(qh, f.floatingOnWater ? 1u : 0u);
         }
+    }
+    if (!submission.celestialDraws.empty()) {
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.celestialDraws.size()));
+        for (const auto& c : submission.celestialDraws) {
+            detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(c.type));
+            detail::fnv1aMixFloatQ(qh, c.elevationRad);
+            detail::fnv1aMixFloatQ(qh, c.opacity);
+            for (float d : c.direction) {
+                detail::fnv1aMixFloatQ(qh, d);
+            }
+        }
+    }
+    if (submission.weatherRender.has_value()) {
+        const auto& w = *submission.weatherRender;
+        detail::fnv1aMixU8(qh, 1u);
+        detail::fnv1aMixI32(qh, w.activeParticles);
+        detail::fnv1aMixU8(qh, w.isSprite ? 1u : 0u);
+        detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[0]);
+        detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[1]);
+        detail::fnv1aMixU8(qh, w.lightningActive ? 1u : 0u);
     }
 
     std::uint64_t ch = kFnvOffset;

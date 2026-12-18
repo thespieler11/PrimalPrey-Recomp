@@ -3295,6 +3295,70 @@ void testCelestialAndParticleBoxSynthetic() {
               m11->missionName == "Art Research" &&
               m13->minuteOfDay == 360 && m13->mapName == "cretaceous24.zon",
           "parseMissionsTodTable parses valid Missions.sss entries and skips invalid times");
+    check(resolveMissionStartMinuteOfDay(table, "mission11", 0) == 720 &&
+              resolveMissionStartMinuteOfDay(table, "missing", 540) == 540,
+          "resolveMissionStartMinuteOfDay returns parsed minute or fallback");
+
+    // 8. evaluateTimeOfDayLighting reuses evaluateCelestialArc consistently across day cycle
+    for (std::int32_t m : {0, 360, 720, 1080, 1439}) {
+        const CelestialBodyState arc = evaluateCelestialArc(m);
+        const TimeOfDayLighting lit = evaluateTimeOfDayLighting(m);
+        check(lit.minuteOfDay == arc.minuteOfDay &&
+                  approx(lit.sunElevationRad, arc.sunElevationRad, 1e-6f) &&
+                  approx(lit.sunAzimuthRad, arc.sunAzimuthRad, 1e-6f) &&
+                  approx(lit.sunDirection[0], arc.sunDirection[0], 1e-6f) &&
+                  approx(lit.sunDirection[1], arc.sunDirection[1], 1e-6f) &&
+                  approx(lit.sunDirection[2], arc.sunDirection[2], 1e-6f),
+              "evaluateTimeOfDayLighting matches evaluateCelestialArc sun geometry");
+    }
+
+    // 9. buildCelestialObjectDraws emits Sun at noon, Moon at midnight, fades under rain
+    const auto noonDraws = buildCelestialObjectDraws(evaluateCelestialArc(720), 0.0f);
+    const auto noonRainDraws = buildCelestialObjectDraws(evaluateCelestialArc(720), 1.0f);
+    const auto midnightDraws = buildCelestialObjectDraws(evaluateCelestialArc(0), 0.0f);
+    const auto dawnDraws = buildCelestialObjectDraws(evaluateCelestialArc(360), 0.0f);
+    check(noonDraws.size() == 1 && noonDraws[0].type == CelestialObjectType::Sun &&
+              noonDraws[0].textureStem == "Sun" && approx(noonDraws[0].opacity, 1.0f, 1e-4f),
+          "buildCelestialObjectDraws emits opaque Sun at noon");
+    check(noonRainDraws.size() == 1 && noonRainDraws[0].opacity < noonDraws[0].opacity,
+          "buildCelestialObjectDraws fades Sun opacity under heavy precipitation");
+    check(midnightDraws.size() == 1 && midnightDraws[0].type == CelestialObjectType::Moon &&
+              midnightDraws[0].textureStem == "Moon" && approx(midnightDraws[0].opacity, 1.0f, 1e-4f),
+          "buildCelestialObjectDraws emits opaque Moon at midnight");
+    check(dawnDraws.size() == 2 && dawnDraws[0].type == CelestialObjectType::Sun &&
+              dawnDraws[1].type == CelestialObjectType::Moon,
+          "buildCelestialObjectDraws emits both twilight Sun and Moon near 06:00 horizon");
+
+    // 10. stepAndSubmitFullScene emits celestial billboards in Sky pass and digest covers weatherRender
+    check(sub.celestialDraws.size() == 1 && sub.celestialDraws[0].type == CelestialObjectType::Sun &&
+              sub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Sky)] == 7,
+          "noon stepAndSubmitFullScene emits 5 skybox + 1 sun billboard + 1 cloud plane in Sky pass");
+    VisualDrawSubmission mutatedWeather = sub;
+    mutatedWeather.weatherRender->streakSlopeXZ[0] += 0.25f;
+    check(!(computeSubmissionDigest(sub) == computeSubmissionDigest(mutatedWeather)),
+          "computeSubmissionDigest detects weatherRender streakSlopeXZ drift");
+    VisualDrawSubmission mutatedCelestial = sub;
+    mutatedCelestial.celestialDraws[0].opacity *= 0.5f;
+    check(!(computeSubmissionDigest(sub) == computeSubmissionDigest(mutatedCelestial)),
+          "computeSubmissionDigest detects celestialDraws opacity drift");
+
+    // 11. WaterReflectionParams planar mirror Y, underwater flag, Fresnel monotonicity & dusk tint
+    WaterSurfaceState water{};
+    water.elevationRaw = 10.0f;
+    SkyTodFrame skyNoon{};
+    skyNoon.lighting.clearColor = {0.4f, 0.6f, 0.85f};
+    const WaterReflectionParams wrOverhead = buildWaterReflectionParams(water, skyNoon, 16.0f, 1.0f);
+    const WaterReflectionParams wrGrazing = buildWaterReflectionParams(water, skyNoon, 16.0f, 0.1f);
+    const WaterReflectionParams wrUnder = buildWaterReflectionParams(water, skyNoon, 8.0f, 0.5f);
+    check(approx(wrOverhead.mirroredCameraYRaw, 4.0f, 1e-4f) && !wrOverhead.cameraUnderwater &&
+              wrGrazing.fresnelFactor > wrOverhead.fresnelFactor,
+          "buildWaterReflectionParams mirrors camera Y across water plane with Fresnel monotonicity");
+    check(wrUnder.cameraUnderwater && approx(wrUnder.fresnelFactor, 1.0f, 1e-4f) &&
+              approx(wrUnder.mirroredCameraYRaw, 12.0f, 1e-4f),
+          "buildWaterReflectionParams flags underwater camera cleanly");
+    const WaterReflectionParams wrFromSub = computeWaterReflectionForSubmission(sub, 12.0f, 0.5f);
+    check(approx(wrFromSub.planeElevationRaw, sub.frame.water.elevationRaw, 1e-4f),
+          "computeWaterReflectionForSubmission mirrors submission water elevation");
 }
 
 void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
@@ -3331,6 +3395,19 @@ void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
         check(table.size() == todCount && m11 != nullptr && m11->minuteOfDay == 720 &&
                   !m11->mapName.empty() && m13 != nullptr && m13->minuteOfDay == 360,
               "corpus parseMissionsTodTable matches all Missions.sss entries including Mission11/Mission13");
+
+        VisualRig mRig{};
+        WindState mWind{};
+        mWind.setFromMph(45.0f, 5.0f);
+        const std::int32_t m11Min = resolveMissionStartMinuteOfDay(table, "Mission11", 0);
+        const std::int32_t m13Min = resolveMissionStartMinuteOfDay(table, "Mission13", 0);
+        const auto m11Sub = stepAndSubmitFullScene(mRig, m11Min, 0.25f, mWind, "day", {}, {});
+        const auto m13Sub = stepAndSubmitFullScene(mRig, m13Min, 0.25f, mWind, "dawn", {}, {});
+        const auto m11Refl = computeWaterReflectionForSubmission(m11Sub, 10.0f, 0.35f);
+        check(m11Sub.celestialDraws.size() == 1 && m11Sub.celestialDraws[0].type == CelestialObjectType::Sun &&
+                  m13Sub.celestialDraws.size() == 2 &&
+                  !m11Refl.cameraUnderwater && m11Refl.fresnelFactor > 0.0f,
+              "corpus Mission11/Mission13 drive stepAndSubmitFullScene celestial draws and water reflection");
     }
 
     const std::string weatherText = readTextFile(sssRoot / "weather.sss");

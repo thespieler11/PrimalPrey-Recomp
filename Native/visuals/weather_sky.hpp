@@ -861,6 +861,18 @@ inline const MissionTodEntry* findMissionTodByObjectName(
     return nullptr;
 }
 
+// Resolves a mission's starting minute-of-day from a parsed Missions.sss table,
+// returning fallbackMinute (default 12:00 / 720) when the mission is not found.
+inline std::int32_t resolveMissionStartMinuteOfDay(
+    const std::vector<MissionTodEntry>& table,
+    std::string_view objectName,
+    std::int32_t fallbackMinute = 720) noexcept {
+    if (const MissionTodEntry* entry = findMissionTodByObjectName(table, objectName)) {
+        return entry->minuteOfDay;
+    }
+    return fallbackMinute;
+}
+
 // Celestial sun/moon arc state grounded in:
 //   - 0x005FE630: "Hunt_Init2::Celestial Skybox Objects..."
 //   - 0x006021B4: "Load Celestial Object(%d): Type %d; Time %d; File %s"
@@ -906,6 +918,68 @@ inline CelestialBodyState evaluateCelestialArc(std::int32_t minuteOfDay) noexcep
     return out;
 }
 
+// Celestial billboard descriptor grounded in:
+//   - 0x005FE630: "Hunt_Init2::Celestial Skybox Objects..."
+//   - 0x006021B4: "Load Celestial Object(%d): Type %d; Time %d; File %s"
+//   - Corpus STX assets: 0170-Moon.stx, 0171-Moon2.stx, 0172-Sun.stx, 0173-Sun2.stx
+enum class CelestialObjectType : std::uint8_t {
+    Sun = 0,
+    Moon = 1,
+};
+
+inline constexpr std::array<std::string_view, 2> kStockSunTextureStems{"Sun", "Sun2"};
+inline constexpr std::array<std::string_view, 2> kStockMoonTextureStems{"Moon", "Moon2"};
+
+struct CelestialObjectDrawDesc {
+    CelestialObjectType type = CelestialObjectType::Sun;
+    std::string_view textureStem = "Sun";
+    std::array<float, 3> direction{0.0f, 1.0f, 0.0f};
+    float elevationRad = kPiF * 0.5f;
+    float opacity = 1.0f; // [0..1], faded near horizon and under precipitation
+};
+
+// Emits visible sun/moon celestial billboard descriptors for the Sky draw pass.
+// PLACEHOLDER: pending original binary parity (exact horizon fade & storm attenuation curves).
+inline std::vector<CelestialObjectDrawDesc> buildCelestialObjectDraws(
+    const CelestialBodyState& celestial,
+    float precipitation = 0.0f) {
+    std::vector<CelestialObjectDrawDesc> out;
+    out.reserve(2);
+    const float precipClamped = std::clamp(precipitation, 0.0f, 1.0f);
+    const float weatherFade = 1.0f - 0.70f * precipClamped;
+
+    auto horizonFade = [](float elevationRad) noexcept {
+        // Smooth fade from 0 at -0.05 rad (~-2.9 deg) to 1 at +0.20 rad (~+11.5 deg).
+        return std::clamp((elevationRad + 0.05f) / 0.25f, 0.0f, 1.0f);
+    };
+
+    if (celestial.sunVisible) {
+        const float op = std::clamp(horizonFade(celestial.sunElevationRad) * weatherFade, 0.0f, 1.0f);
+        if (op > 0.0f) {
+            CelestialObjectDrawDesc desc{};
+            desc.type = CelestialObjectType::Sun;
+            desc.textureStem = kStockSunTextureStems[0];
+            desc.direction = celestial.sunDirection;
+            desc.elevationRad = celestial.sunElevationRad;
+            desc.opacity = op;
+            out.push_back(desc);
+        }
+    }
+    if (celestial.moonVisible) {
+        const float op = std::clamp(horizonFade(celestial.moonElevationRad) * weatherFade, 0.0f, 1.0f);
+        if (op > 0.0f) {
+            CelestialObjectDrawDesc desc{};
+            desc.type = CelestialObjectType::Moon;
+            desc.textureStem = kStockMoonTextureStems[0];
+            desc.direction = celestial.moonDirection;
+            desc.elevationRad = celestial.moonElevationRad;
+            desc.opacity = op;
+            out.push_back(desc);
+        }
+    }
+    return out;
+}
+
 struct TimeOfDayLighting {
     std::int32_t minuteOfDay = 720; // [0..1439], 720 = 12:00 noon
     std::int32_t todGate = kStockConfigDefaultTodGate; // 0x004803DB
@@ -925,25 +999,17 @@ struct TimeOfDayLighting {
 inline TimeOfDayLighting evaluateTimeOfDayLighting(std::int32_t minuteOfDay,
                                                    const WeatherSimulationState* weather = nullptr,
                                                    std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
-    TimeOfDayLighting out{};
-    std::int32_t wrapped = minuteOfDay % kStockMinutesPerDay;
-    if (wrapped < 0) {
-        wrapped += kStockMinutesPerDay;
-    }
-    out.minuteOfDay = wrapped;
-    out.todGate = todGate;
+    const CelestialBodyState celestial = evaluateCelestialArc(minuteOfDay);
 
-    // Normalized day angle: 00:00 -> -pi/2 (nadir), 06:00 -> 0 (horizon), 12:00 -> +pi/2 (zenith), 18:00 -> pi.
-    const float dayFrac = static_cast<float>(wrapped) / static_cast<float>(kStockMinutesPerDay);
-    const float angle = (dayFrac - 0.25f) * kTwoPiF;
-    out.sunElevationRad = std::asin(std::clamp(std::sin(angle), -1.0f, 1.0f));
-    out.sunAzimuthRad = dayFrac * kTwoPiF;
+    TimeOfDayLighting out{};
+    out.minuteOfDay = celestial.minuteOfDay;
+    out.todGate = todGate;
+    out.sunElevationRad = celestial.sunElevationRad;
+    out.sunAzimuthRad = celestial.sunAzimuthRad;
+    out.sunDirection = celestial.sunDirection;
 
     const float sinEl = std::sin(out.sunElevationRad);
-    const float cosEl = std::cos(out.sunElevationRad);
-    out.sunDirection = {cosEl * std::sin(out.sunAzimuthRad), sinEl, cosEl * std::cos(out.sunAzimuthRad)};
-
-    const float daylight = std::clamp((sinEl + 0.12f) / 0.62f, 0.0f, 1.0f);
+    const float daylight = celestial.daylightFactor;
     const float rainDim = weather ? (1.0f - 0.35f * std::clamp(weather->precipitation, 0.0f, 1.0f)) : 1.0f;
     const float flashBoost = weather ? (0.65f * std::clamp(weather->lightningFlash, 0.0f, 1.0f)) : 0.0f;
 
@@ -1077,6 +1143,7 @@ struct SkyTodFrame {
     float cloudAltitude = 0.0f;
     std::int32_t activeParticles = 0;
     std::int32_t weatherLoopVolumeDb100 = -10000;
+    float precipitation = 0.0f;
     float lightningFlash = 0.0f;
     bool wetSurface = false;
 };
@@ -1128,6 +1195,7 @@ struct SkyTodRig {
         frame.cloudAltitude = clouds.altitude;
         frame.activeParticles = weather.activeParticles;
         frame.weatherLoopVolumeDb100 = weather.loopVolumeDb100;
+        frame.precipitation = weather.precipitation;
         frame.lightningFlash = weather.lightningFlash;
         frame.wetSurface = weather.wetSurface;
         lastFrame = frame;

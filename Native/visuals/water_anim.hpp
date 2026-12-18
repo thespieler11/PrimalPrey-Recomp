@@ -124,6 +124,53 @@ struct WaterSurfaceState {
     }
 };
 
+// Planar water reflection & fog-tint parameters derived from WaterSurfaceState
+// and SkyTodFrame for renderer backend binding.
+// Grounded in:
+//   - 0x005FE4F4: "GroundTexture-Water1--24-0"
+//   - 0x005FB7D0: "MiscTextures-Water--24-0"
+//   - 0x005FEDD8: "FOG-WaterRGB"
+//   - 0x005FE854: "Hunt_Init2::Generating Water..."
+struct WaterReflectionParams {
+    float planeElevationRaw = 0.0f;
+    float mirroredCameraYRaw = 0.0f;
+    float fresnelFactor = 0.45f;
+    float ripplePhaseRad = 0.0f;
+    float rippleAmplitude = 0.04f;
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+    std::array<float, 3> reflectionTintRgb{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
+    bool cameraUnderwater = false;
+};
+
+inline WaterReflectionParams buildWaterReflectionParams(
+    const WaterSurfaceState& water,
+    const SkyTodFrame& sky,
+    float cameraYRaw,
+    float cameraCosViewAngle) noexcept {
+    WaterReflectionParams out{};
+    out.planeElevationRaw = water.elevationRaw;
+    out.mirroredCameraYRaw = 2.0f * water.elevationRaw - cameraYRaw;
+    out.cameraUnderwater = (cameraYRaw < water.elevationRaw);
+    out.fresnelFactor = out.cameraUnderwater ? 1.0f : water.reflectionFactor(cameraCosViewAngle);
+    out.ripplePhaseRad = water.ripplePhaseRad;
+    out.rippleAmplitude = water.rippleAmplitude;
+    out.uvOffsetU = water.uvOffsetU;
+    out.uvOffsetV = water.uvOffsetV;
+    out.waterFogRgb = water.waterFogRgb;
+
+    // Blend sky clear color toward water fog RGB by Fresnel factor.
+    // PLACEHOLDER: pending original binary parity (exact reflection tint weighting).
+    const float blend = std::clamp(out.fresnelFactor, 0.0f, 1.0f);
+    for (std::size_t i = 0; i < 3; ++i) {
+        out.reflectionTintRgb[i] = std::clamp(
+            water.waterFogRgb[i] * (1.0f - blend) + sky.lighting.clearColor[i] * blend,
+            0.0f, 1.0f);
+    }
+    return out;
+}
+
 // Computes floating plant Y elevation using verified Stock 1.0.0.1 ClipToWater clearance.
 inline float computeFloatingWaterY(float waterElevationRaw, float candidateWaterRaw) noexcept {
     const double delta = std::abs(static_cast<double>(candidateWaterRaw) - static_cast<double>(waterElevationRaw));
