@@ -2,9 +2,12 @@
 
 #include "audio/audio_mixer.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 namespace pp::audio {
 
@@ -31,6 +34,8 @@ public:
     void shutdown() noexcept;
 
     bool isInitialized() const noexcept { return initialized_; }
+    bool renderPumpActive() const noexcept { return pumpActive_.load(); }
+    std::uint32_t bufferFrameCount() const noexcept { return bufferFrameCount_; }
     static constexpr bool isCompiledIn() noexcept {
 #if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
         return true;
@@ -56,9 +61,27 @@ public:
     const SoftwareAudioMixer& mixer() const noexcept { return mixer_; }
 
 private:
+    void renderLoop() noexcept;
+
+    mutable std::mutex mixerMutex_;
     SoftwareAudioMixer mixer_;
     bool initialized_ = false;
+    std::atomic<bool> pumpActive_{false};
+    std::atomic<bool> stopRequested_{false};
+    std::uint32_t bufferFrameCount_ = 0;
+    std::thread renderThread_;
     std::string statusMessage_;
+
+#if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
+    void* device_ = nullptr;        // IMMDevice*
+    void* audioClient_ = nullptr;   // IAudioClient*
+    void* renderClient_ = nullptr;  // IAudioRenderClient*
+    void* renderEvent_ = nullptr;   // HANDLE
+    bool didInitCom_ = false;
+    std::uint16_t mixChannels_ = 2;
+    std::uint16_t mixBitsPerSample_ = 32;
+    bool mixIsFloat_ = true;
+#endif
 };
 
 // Factory creating the requested backend. Falls back cleanly to a stubbed

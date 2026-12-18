@@ -56,17 +56,35 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Added synthetic coverage for `SSound`/`SDinoSound` constants, `createAudioBackend`, `WasapiAudioBackend` stub, `SDECrosshair` 10-segment bar & `showweapon` rule, radar disc layers, and `HudSpriteCatalog` stem normalization + font derivation.
 - Expanded `audio_hud_corpus` to load all 303 STX textures via `pp::StexTexture`, validating 35/35 required HUD/reticle/radar/digit stems and printing authentic dimensions (`digit=64x64`, `tsu=256x256`, `compass=256x256`, `reticle=256x256`).
 
+## Implemented (Turn 3)
+
+### 1. Audio (`Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- **Event-Driven WASAPI Shared-Mode Render Pump (`PP_AUDIO_ENABLE_WASAPI`)**:
+  - Added full `IAudioClient` / `IAudioRenderClient` shared-mode initialization (20 ms buffer, `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`, `CreateEventW`, `WAVE_FORMAT_IEEE_FLOAT` / `WAVE_FORMAT_EXTENSIBLE` float32 and PCM16 mix-format handling, silence pre-fill).
+  - Added dedicated `renderThread_` looping on `WaitForSingleObject`, mixing stereo float32 frames via `SoftwareAudioMixer::mixFloat` under `mixerMutex_`, and clean COM teardown on `shutdown()`.
+  - Exposed `renderPumpActive()` and `bufferFrameCount()`; headless default (`PP_AUDIO_ENABLE_WASAPI=0`) keeps stub behavior cleanly.
+
+### 2. HUD (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`)
+- **`screens.scr` Anchor Regions (`HudScreenAnchors`, `computeHudScreenAnchors`)**:
+  - Grounded in `PrimalPrey.exe` `strings_gameplay.txt`: `hudweapon` (`0x005F1030`, `0x005F10E4`), `hudcallbox` (`0x005F18E4`, `0x005F1A00`), and `hudtime` (`0x005F5418`, `0x005F563C`, `0x005F6098`). Exact pixel offsets marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+  - Added `HudSnapshot::callboxActive`, `callboxText`, `showHudTime`, and `missionTimeSeconds`; `computeHudLayout` now populates `layout.anchors` and emits `hud_callbox_bg`, `hud_callbox_text`, and formatted `hud_time` (`MM:SS`).
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Verified `WasapiAudioBackend` stub reports `!renderPumpActive()` and `bufferFrameCount() == 0`, and `shutdown()` is safe when uninitialized.
+- Verified `computeHudScreenAnchors` stays in-bounds and non-overlapping across `640x480`, `1024x768`, and `1280x720`, and verified `hud_callbox_bg`, `hud_callbox_text`, and `hud_time` (`02:05`).
+- Added corpus verification for `tsu.sss` (`AlphaBlend`).
+
 ## Verification (Latest)
-- Build `2010` (`Run-AudioHud.ps1 -Action build -Num 2010`): `PreyAudioHudTests.exe` (Release x64) built with 0 errors and 0 warnings.
-- Filtered CTest `2011` (`-Filter audio_hud`): `2/2` passed in `0.14 sec` (`audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.11s).
+- Build `2020` (`Run-AudioHud.ps1 -Action build -Num 2020`): `PreyAudioHudTests.exe` (Release x64) built with 0 errors and 0 warnings.
+- Filtered CTest `2021` (`-Filter audio_hud`): `2/2` passed in `0.11 sec` (`audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.09s).
 - Direct corpus output:
   - `AUDIO_CORPUS files=118 failed=0 adpcm=106 pcm=12 decoded=13685288 trimmed=48012`
-  - `CROSSHAIR_SSS_CORPUS ok`
+  - `CROSSHAIR_SSS_CORPUS ok` (includes `tsu.sss == AlphaBlend`)
   - `HUD_STX_CORPUS catalog=303 required=35 missing=0 digit=64x64 tsu=256x256 compass=256x256 reticle=256x256`
-- Full CTest `2012` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `20.39 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
+- Full CTest `2022` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `19.55 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
 - Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
 
 ## Open / Next Steps
-1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) and `SDinoSound::vtable[0]` to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
-2. Add an event-driven WASAPI shared-mode render pump thread behind `PP_AUDIO_ENABLE_WASAPI` so `WasapiAudioBackend::play` outputs live audio when enabled.
-3. Expand `HudLayout` with `hudweapon` / `hudcallbox` / `hudtime` screen anchor regions referenced by `screens.scr` strings (`0x005F10E4`, `0x005F18E4`, `0x005F563C`).
+1. Compile-test `wasapi_backend.cpp` with `-DPP_AUDIO_ENABLE_WASAPI=1` (e.g., an optional CMake option `PREY_AUDIO_ENABLE_WASAPI`) to verify the live Win32/WASAPI path builds cleanly under MSVC.
+2. Add an optional live-playback integration helper tying `AudioBank` + `AudioCueTable` + `computeSpatialGains` to `IAudioBackend` for gameplay callers (e.g., `playCueAt(cueId, pos, params)`).
+3. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.

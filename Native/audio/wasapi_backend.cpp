@@ -1,12 +1,38 @@
 #include "audio/wasapi_backend.hpp"
 
+#include <algorithm>
+#include <vector>
+
 #if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
 #include <audioclient.h>
+#include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <windows.h>
 #endif
 
 namespace pp::audio {
+
+namespace {
+
+#if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
+bool isFloatMixFormat(const WAVEFORMATEX* fmt) noexcept {
+    if (!fmt) return false;
+    if (fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
+    if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        fmt->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+        const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(fmt);
+        return IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) != 0;
+    }
+    return false;
+}
+
+std::int16_t floatToPcm16(float s) noexcept {
+    const float clamped = std::clamp(s, -1.0f, 1.0f);
+    return static_cast<std::int16_t>(clamped * 32767.0f);
+}
+#endif
+
+} // namespace
 
 WasapiAudioBackend::WasapiAudioBackend(std::uint32_t requestedSampleRate) noexcept
     : mixer_(requestedSampleRate) {
@@ -25,8 +51,9 @@ bool WasapiAudioBackend::initialize() {
     if (initialized_) return true;
 #if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    const bool didInitCom = SUCCEEDED(hr);
+    didInitCom_ = SUCCEEDED(hr);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+        didInitCom_ = false;
         statusMessage_ = "CoInitializeEx failed";
         return false;
     }
@@ -37,7 +64,7 @@ bool WasapiAudioBackend::initialize() {
                           reinterpret_cast<void**>(&enumerator));
     if (FAILED(hr) || !enumerator) {
         statusMessage_ = "Failed to create MMDeviceEnumerator";
-        if (didInitCom) CoUninitialize();
+        shutdown();
         return false;
     }
 
@@ -46,15 +73,106 @@ bool WasapiAudioBackend::initialize() {
     enumerator->Release();
     if (FAILED(hr) || !device) {
         statusMessage_ = "No default audio render endpoint";
-        if (didInitCom) CoUninitialize();
+        shutdown();
+        return false;
+    }
+    device_ = device;
+
+    IAudioClient* audioClient = nullptr;
+    hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                          reinterpret_cast<void**>(&audioClient));
+    if (FAILED(hr) || !audioClient) {
+        statusMessage_ = "IMMDevice::Activate(IAudioClient) failed";
+        shutdown();
+        return false;
+    }
+    audioClient_ = audioClient;
+
+    WAVEFORMATEX* mixFmt = nullptr;
+    hr = audioClient->GetMixFormat(&mixFmt);
+    if (FAILED(hr) || !mixFmt) {
+        statusMessage_ = "IAudioClient::GetMixFormat failed";
+        shutdown();
         return false;
     }
 
-    // Device endpoint verified; full threaded render pump remains optional.
-    device->Release();
-    if (didInitCom) CoUninitialize();
+    mixChannels_ = mixFmt->nChannels;
+    mixBitsPerSample_ = mixFmt->wBitsPerSample;
+    mixIsFloat_ = isFloatMixFormat(mixFmt);
+    const std::uint32_t mixRate = mixFmt->nSamplesPerSec;
+
+    // 20 ms shared-mode buffer duration in 100-nanosecond units.
+    constexpr REFERENCE_TIME kBufferDuration = 200000;
+    const DWORD streamFlags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, streamFlags,
+                                 kBufferDuration, 0, mixFmt, nullptr);
+    CoTaskMemFree(mixFmt);
+    if (FAILED(hr)) {
+        statusMessage_ = "IAudioClient::Initialize(shared, event) failed";
+        shutdown();
+        return false;
+    }
+
+    HANDLE eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!eventHandle) {
+        statusMessage_ = "CreateEventW failed for WASAPI render event";
+        shutdown();
+        return false;
+    }
+    renderEvent_ = eventHandle;
+
+    hr = audioClient->SetEventHandle(eventHandle);
+    if (FAILED(hr)) {
+        statusMessage_ = "IAudioClient::SetEventHandle failed";
+        shutdown();
+        return false;
+    }
+
+    UINT32 bufferFrames = 0;
+    hr = audioClient->GetBufferSize(&bufferFrames);
+    if (FAILED(hr) || bufferFrames == 0) {
+        statusMessage_ = "IAudioClient::GetBufferSize failed";
+        shutdown();
+        return false;
+    }
+    bufferFrameCount_ = bufferFrames;
+
+    IAudioRenderClient* renderClient = nullptr;
+    hr = audioClient->GetService(__uuidof(IAudioRenderClient),
+                                 reinterpret_cast<void**>(&renderClient));
+    if (FAILED(hr) || !renderClient) {
+        statusMessage_ = "IAudioClient::GetService(IAudioRenderClient) failed";
+        shutdown();
+        return false;
+    }
+    renderClient_ = renderClient;
+
+    // Recreate mixer at device mix sample rate while preserving master gain.
+    {
+        std::lock_guard<std::mutex> lock(mixerMutex_);
+        const float savedGain = mixer_.masterGain();
+        mixer_ = SoftwareAudioMixer(mixRate);
+        mixer_.setMasterGain(savedGain);
+    }
+
+    // Pre-fill initial buffer with silence before starting the stream.
+    BYTE* initialData = nullptr;
+    if (SUCCEEDED(renderClient->GetBuffer(bufferFrames, &initialData)) && initialData) {
+        renderClient->ReleaseBuffer(bufferFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+    }
+
+    hr = audioClient->Start();
+    if (FAILED(hr)) {
+        statusMessage_ = "IAudioClient::Start failed";
+        shutdown();
+        return false;
+    }
+
+    stopRequested_.store(false);
+    pumpActive_.store(true);
     initialized_ = true;
-    statusMessage_ = "WASAPI default render endpoint verified";
+    renderThread_ = std::thread(&WasapiAudioBackend::renderLoop, this);
+    statusMessage_ = "WASAPI shared-mode event-driven render pump running";
     return true;
 #else
     statusMessage_ = "WASAPI disabled at compile time (PP_AUDIO_ENABLE_WASAPI=0)";
@@ -62,47 +180,162 @@ bool WasapiAudioBackend::initialize() {
 #endif
 }
 
+void WasapiAudioBackend::renderLoop() noexcept {
+#if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
+    auto* audioClient = static_cast<IAudioClient*>(audioClient_);
+    auto* renderClient = static_cast<IAudioRenderClient*>(renderClient_);
+    auto eventHandle = static_cast<HANDLE>(renderEvent_);
+    if (!audioClient || !renderClient || !eventHandle) {
+        pumpActive_.store(false);
+        return;
+    }
+
+    std::vector<float> stereoScratch;
+    while (!stopRequested_.load()) {
+        const DWORD waitRes = WaitForSingleObject(eventHandle, 100);
+        if (stopRequested_.load()) break;
+        if (waitRes != WAIT_OBJECT_0) continue;
+
+        UINT32 paddingFrames = 0;
+        if (FAILED(audioClient->GetCurrentPadding(&paddingFrames))) break;
+        if (paddingFrames >= bufferFrameCount_) continue;
+        const UINT32 framesToWrite = bufferFrameCount_ - paddingFrames;
+
+        BYTE* dst = nullptr;
+        if (FAILED(renderClient->GetBuffer(framesToWrite, &dst)) || !dst) continue;
+
+        {
+            std::lock_guard<std::mutex> lock(mixerMutex_);
+            mixer_.mixFloat(framesToWrite, stereoScratch);
+        }
+
+        if (mixIsFloat_ && mixBitsPerSample_ == 32) {
+            auto* outF = reinterpret_cast<float*>(dst);
+            for (UINT32 i = 0; i < framesToWrite; ++i) {
+                const float l = stereoScratch[i * 2 + 0];
+                const float r = stereoScratch[i * 2 + 1];
+                for (std::uint16_t ch = 0; ch < mixChannels_; ++ch) {
+                    outF[i * mixChannels_ + ch] = (ch == 0) ? l : ((ch == 1) ? r : 0.0f);
+                }
+            }
+        } else if (!mixIsFloat_ && mixBitsPerSample_ == 16) {
+            auto* outI = reinterpret_cast<std::int16_t*>(dst);
+            for (UINT32 i = 0; i < framesToWrite; ++i) {
+                const std::int16_t l = floatToPcm16(stereoScratch[i * 2 + 0]);
+                const std::int16_t r = floatToPcm16(stereoScratch[i * 2 + 1]);
+                for (std::uint16_t ch = 0; ch < mixChannels_; ++ch) {
+                    outI[i * mixChannels_ + ch] = (ch == 0) ? l : ((ch == 1) ? r : 0);
+                }
+            }
+        } else {
+            renderClient->ReleaseBuffer(framesToWrite, AUDCLNT_BUFFERFLAGS_SILENT);
+            continue;
+        }
+
+        renderClient->ReleaseBuffer(framesToWrite, 0);
+    }
+    pumpActive_.store(false);
+#endif
+}
+
 void WasapiAudioBackend::shutdown() noexcept {
-    if (!initialized_) return;
-    mixer_.stopAll();
+    stopRequested_.store(true);
+#if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
+    if (renderEvent_) {
+        SetEvent(static_cast<HANDLE>(renderEvent_));
+    }
+    if (renderThread_.joinable()) {
+        renderThread_.join();
+    }
+    if (audioClient_) {
+        static_cast<IAudioClient*>(audioClient_)->Stop();
+    }
+    if (renderClient_) {
+        static_cast<IAudioRenderClient*>(renderClient_)->Release();
+        renderClient_ = nullptr;
+    }
+    if (audioClient_) {
+        static_cast<IAudioClient*>(audioClient_)->Release();
+        audioClient_ = nullptr;
+    }
+    if (device_) {
+        static_cast<IMMDevice*>(device_)->Release();
+        device_ = nullptr;
+    }
+    if (renderEvent_) {
+        CloseHandle(static_cast<HANDLE>(renderEvent_));
+        renderEvent_ = nullptr;
+    }
+    bufferFrameCount_ = 0;
+    pumpActive_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(mixerMutex_);
+        mixer_.stopAll();
+    }
+    if (didInitCom_) {
+        CoUninitialize();
+        didInitCom_ = false;
+    }
     initialized_ = false;
+#else
+    if (renderThread_.joinable()) {
+        renderThread_.join();
+    }
+    if (!initialized_) return;
+    {
+        std::lock_guard<std::mutex> lock(mixerMutex_);
+        mixer_.stopAll();
+    }
+    pumpActive_.store(false);
+    bufferFrameCount_ = 0;
+    initialized_ = false;
+#endif
 }
 
 std::uint32_t WasapiAudioBackend::outputSampleRate() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.outputSampleRate();
 }
 
 VoiceHandle WasapiAudioBackend::play(const AudioClip& clip,
                                      const SpatialSoundParams& params) {
     if (!initialized_) return kInvalidVoice;
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.play(clip, params);
 }
 
 void WasapiAudioBackend::stop(VoiceHandle handle) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     mixer_.stop(handle);
 }
 
 void WasapiAudioBackend::stopAll() {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     mixer_.stopAll();
 }
 
 bool WasapiAudioBackend::isPlaying(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.isPlaying(handle);
 }
 
 std::size_t WasapiAudioBackend::activeVoiceCount() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.activeVoiceCount();
 }
 
 void WasapiAudioBackend::setListener(const ListenerState& listener) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     mixer_.setListener(listener);
 }
 
 void WasapiAudioBackend::setMasterGain(float gain) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     mixer_.setMasterGain(gain);
 }
 
 float WasapiAudioBackend::masterGain() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.masterGain();
 }
 

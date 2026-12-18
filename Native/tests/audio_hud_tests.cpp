@@ -187,9 +187,12 @@ void testSoftwareMixer() {
     if (!WasapiAudioBackend::isCompiledIn()) {
         check(!wasapi.initialize() && !wasapi.isInitialized(),
               "stubbed WasapiAudioBackend returns false when disabled");
+        check(!wasapi.renderPumpActive() && wasapi.bufferFrameCount() == 0,
+              "stubbed WasapiAudioBackend has no active render pump");
         check(wasapi.play(clip22, p) == kInvalidVoice,
               "uninitialized WasapiAudioBackend refuses play");
     }
+    wasapi.shutdown();
 }
 
 void testCrosshairBlendModes() {
@@ -266,16 +269,41 @@ void testHudReticleCompassAndLayout() {
     snap.vitals.windSpeedMps = 4.0f;
     snap.blips.push_back(northDino);
     snap.blips.push_back(farEast);
+    snap.callboxActive = true;
+    snap.callboxText = "RAPTOR CALL";
+    snap.showHudTime = true;
+    snap.missionTimeSeconds = 125.7f;
 
     HudLayout layout = computeHudLayout(cfg, snap);
     check(layout.projectedBlips.size() == 2, "layout projects all blips");
     check(!layout.texts.empty(), "layout emits HUD texts when cl_hud=1");
+
+    // Screen anchor regions across multiple resolutions.
+    auto checkAnchors = [](float vw, float vh) {
+        const HudScreenAnchors a = computeHudScreenAnchors(vw, vh, 16.0f);
+        const bool inBounds =
+            a.hudWeapon.x >= 0.0f && a.hudWeapon.right() <= vw &&
+            a.hudWeapon.y >= 0.0f && a.hudWeapon.bottom() <= vh &&
+            a.hudCallbox.x >= 0.0f && a.hudCallbox.right() <= vw &&
+            a.hudCallbox.y >= 0.0f && a.hudCallbox.bottom() <= vh &&
+            a.hudTime.x >= 0.0f && a.hudTime.right() <= vw &&
+            a.hudTime.y >= 0.0f && a.hudTime.bottom() <= vh;
+        const bool nonOverlap =
+            a.hudCallbox.bottom() < a.hudWeapon.y &&
+            a.hudTime.right() < a.hudWeapon.x;
+        return inBounds && nonOverlap;
+    };
+    check(checkAnchors(640.0f, 480.0f) &&
+              checkAnchors(1024.0f, 768.0f) &&
+              checkAnchors(1280.0f, 720.0f),
+          "HUD screen anchors stay in-bounds and non-overlapping across resolutions");
 
     bool sawHealth = false;
     bool sawScent = false;
     bool sawCompass = false;
     bool sawRadarBg = false;
     bool sawRadarPlayer = false;
+    bool sawCallboxBg = false;
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
@@ -286,9 +314,17 @@ void testHudReticleCompassAndLayout() {
         if (sp.id == "radar_blip_player" && sp.textureStem == "tsu_blip_player") {
             sawRadarPlayer = true;
         }
+        if (sp.id == "hud_callbox_bg") sawCallboxBg = true;
     }
-    check(sawHealth && sawScent && sawCompass && sawRadarBg && sawRadarPlayer,
-          "layout emits compass, radar disc, 75% health bar, and cover scent icon");
+    bool sawCallboxText = false;
+    bool sawHudTime = false;
+    for (const auto& tx : layout.texts) {
+        if (tx.id == "hud_callbox_text" && tx.text == "RAPTOR CALL") sawCallboxText = true;
+        if (tx.id == "hud_time" && tx.text == "02:05") sawHudTime = true;
+    }
+    check(sawHealth && sawScent && sawCompass && sawRadarBg && sawRadarPlayer &&
+              sawCallboxBg && sawCallboxText && sawHudTime,
+          "layout emits compass, radar disc, health, scent, callbox, and mission timer");
 
     // SDECrosshair 10-segment bar model & showweapon rule.
     check(kSdeCrosshairModelScale == 16.0f, "SDECrosshair model scale == 16.0f");
@@ -382,6 +418,9 @@ void runCorpusTests(int argc, char** argv) {
         check(parseCrosshairBlendMode(pp::sss::parse(readTextFile(root / "crosshair_multiply.sss"))) ==
                   CrosshairBlendMode::Multiply,
               "corpus crosshair_multiply.sss == Multiply");
+        check(parseCrosshairBlendMode(pp::sss::parse(readTextFile(root / "tsu.sss"))) ==
+                  CrosshairBlendMode::AlphaBlend,
+              "corpus tsu.sss == AlphaBlend");
         std::cout << "CROSSHAIR_SSS_CORPUS ok\n";
     }
 

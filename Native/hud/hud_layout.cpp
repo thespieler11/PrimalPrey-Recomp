@@ -390,11 +390,41 @@ std::vector<HudSpriteCommand> layoutNumericDigits(int value,
     return out;
 }
 
+HudScreenAnchors computeHudScreenAnchors(float viewportW,
+                                         float viewportH,
+                                         float margin) noexcept {
+    HudScreenAnchors anchors{};
+    const float w = std::max(1.0f, viewportW);
+    const float h = std::max(1.0f, viewportH);
+    const float m = std::max(0.0f, margin);
+
+    // Exact pixel dimensions are provisional until screens.scr is parsed.
+    const float weaponW = std::min(220.0f, w * 0.28f); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float weaponH = 72.0f;                       // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudWeapon = {w - m - weaponW, h - m - weaponH, weaponW, weaponH};
+
+    const float callboxW = std::min(220.0f, w * 0.30f); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float callboxH = 44.0f;                       // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudCallbox = {w - m - callboxW, m, callboxW, callboxH};
+
+    const float timeW = 96.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float timeH = 24.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudTime = {w * 0.5f - timeW * 0.5f, h - m - timeH, timeW, timeH};
+
+    return anchors;
+}
+
 HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot) {
     HudLayout layout;
+    const float w = config.viewportWidth;
+    const float h = config.viewportHeight;
+    const float margin = 16.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+
+    layout.anchors = computeHudScreenAnchors(w, h, margin);
+
     layout.reticle = computeReticleLayout(
-        config.viewportWidth,
-        config.viewportHeight,
+        w,
+        h,
         snapshot.reticleMode,
         snapshot.reticleColor,
         snapshot.reticleSpreadPixels);
@@ -406,10 +436,6 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     if (!config.clHud) {
         return layout;
     }
-
-    const float w = config.viewportWidth;
-    const float h = config.viewportHeight;
-    const float margin = 16.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
 
     // Top-center compass strip (hud_compass.stx).
     const float compassW = std::min(320.0f, w * 0.4f);
@@ -598,6 +624,44 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                                  : HudColorRgba{220, 220, 220, 255};
         layout.texts.push_back(std::move(eqText));
         eqY -= config.font.lineSpacing;
+    }
+
+    // Callbox widget anchored to screens.scr:hudcallbox (0x005F18E4 / 0x005F1A00).
+    if (snapshot.callboxActive) {
+        HudSpriteCommand cbBg;
+        cbBg.id = "hud_callbox_bg";
+        cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
+        cbBg.rect = layout.anchors.hudCallbox;
+        cbBg.tint = {24, 32, 24, 180};
+        cbBg.layer = 2;
+        layout.sprites.push_back(std::move(cbBg));
+
+        if (!snapshot.callboxText.empty()) {
+            HudTextCommand cbText;
+            cbText.id = "hud_callbox_text";
+            cbText.text = snapshot.callboxText;
+            cbText.x = layout.anchors.hudCallbox.x + 8.0f;
+            cbText.y = layout.anchors.hudCallbox.centerY() - config.font.glyphHeight * 0.5f;
+            cbText.color = {200, 255, 200, 255};
+            layout.texts.push_back(std::move(cbText));
+        }
+    }
+
+    // Mission timer widget anchored to screens.scr:hudtime (0x005F5418 / 0x005F563C).
+    if (snapshot.showHudTime) {
+        const float clampedSec = std::max(0.0f, snapshot.missionTimeSeconds);
+        const int totalSec = static_cast<int>(clampedSec);
+        const int mins = totalSec / 60;
+        const int secs = totalSec % 60;
+        char tbuf[32];
+        std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", mins, secs);
+        HudTextCommand timeText;
+        timeText.id = "hud_time";
+        timeText.text = tbuf;
+        const float tw = config.font.measureTextWidth(timeText.text);
+        timeText.x = layout.anchors.hudTime.centerX() - tw * 0.5f;
+        timeText.y = layout.anchors.hudTime.centerY() - config.font.glyphHeight * 0.5f;
+        layout.texts.push_back(std::move(timeText));
     }
 
     return layout;

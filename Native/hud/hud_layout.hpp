@@ -262,6 +262,21 @@ struct HudConfig {
     BitmapFontMetrics font{};
 };
 
+// Screen anchor regions corresponding to screens.scr layouts referenced in
+// PrimalPrey.exe strings_gameplay.txt:
+// - hudweapon  ("layout h/s hudweapon screens.scr:hudweapon",  0x005F1030, 0x005F10E4)
+// - hudcallbox ("layout s/h hudcallbox screens.scr:hudcallbox", 0x005F18E4, 0x005F1A00)
+// - hudtime    ("layout h/s hud screens.scr:hudtime",           0x005F5418, 0x005F563C, 0x005F6098)
+struct HudScreenAnchors {
+    HudRect hudWeapon{};
+    HudRect hudCallbox{};
+    HudRect hudTime{};
+};
+
+HudScreenAnchors computeHudScreenAnchors(float viewportW,
+                                         float viewportH,
+                                         float margin = 16.0f) noexcept;
+
 struct HudSnapshot {
     float viewerX = 0.0f;
     float viewerZ = 0.0f;
@@ -273,10 +288,15 @@ struct HudSnapshot {
     std::vector<HudEquipmentSlot> equipment;
     HudVitalsState vitals{};
     std::vector<RadarBlipInput> blips;
+    bool callboxActive = false;
+    std::string callboxText;
+    bool showHudTime = false;
+    float missionTimeSeconds = 0.0f;
 };
 
 struct HudLayout {
     ReticleLayout reticle{};
+    HudScreenAnchors anchors{};
     std::vector<ProjectedBlip> projectedBlips;
     std::vector<HudSpriteCommand> sprites;
     std::vector<HudTextCommand> texts;
