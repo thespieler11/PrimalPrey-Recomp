@@ -1208,6 +1208,7 @@ public:
     const FieldBridgeConfig& config() const noexcept { return config_; }
     const AudioCueRouter& audioRouter() const noexcept { return audioRouter_; }
     const AudioRouterStats& audioStats() const noexcept { return audioRouter_.stats(); }
+    const SoundIndex* soundIndex() const noexcept { return soundIndex_; }
     void setSoundIndex(const SoundIndex* index) noexcept { soundIndex_ = index; }
     void setAudioPlaybackBackend(IAudioPlaybackBackend* backend) noexcept {
         audioRouter_.setPlaybackBackend(backend);

@@ -4,6 +4,7 @@
 #define PP_FIELD_BRIDGE_CPU_ONLY 1
 #endif
 #include "renderer/field_bridge.hpp"
+#include "renderer/xaudio2_backend.hpp"
 
 #include "animated_triangle.hpp"
 #include "assets.hpp"
@@ -3931,6 +3932,81 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(mockBackend.stopped == 1u);
         FR_REQUIRE(std::fabs(mockBackend.advancedSeconds - 0.55) < 1e-6);
         FR_REQUIRE(!scanRouter.isPlayerHurtVoicePlaying());
+    }
+
+    // 39. XAudio2PlaybackBackend pure helpers & safe uninitialized/headless lifecycle.
+    {
+        pp::DecodedWave validPcm{};
+        validPcm.sampleRate = 22050u;
+        validPcm.channels = 1u;
+        validPcm.samples = {0, 1000, -1000, 0};
+        FR_REQUIRE(pp::isValidDecodedWaveForPlayback(validPcm));
+
+        pp::DecodedWave badRate = validPcm;
+        badRate.sampleRate = 0u;
+        FR_REQUIRE(!pp::isValidDecodedWaveForPlayback(badRate));
+
+        pp::DecodedWave badCh = validPcm;
+        badCh.channels = 0u;
+        FR_REQUIRE(!pp::isValidDecodedWaveForPlayback(badCh));
+
+        pp::DecodedWave emptyPcm = validPcm;
+        emptyPcm.samples.clear();
+        FR_REQUIRE(!pp::isValidDecodedWaveForPlayback(emptyPcm));
+
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(1.25f) - 1.25f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(0.05f) - 0.25f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(9.0f) - 4.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(0.0f) - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(-2.0f) - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(std::numeric_limits<float>::quiet_NaN()) - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::clampXAudio2FrequencyRatio(std::numeric_limits<float>::infinity()) - 1.0f) < 1e-6f);
+
+        std::error_code tmpEc;
+        const std::filesystem::path tmpBackendDir =
+            std::filesystem::temp_directory_path(tmpEc) / "pp_xaudio2_path_test";
+        FR_REQUIRE(!tmpEc);
+        std::filesystem::remove_all(tmpBackendDir, tmpEc);
+        std::filesystem::create_directories(tmpBackendDir, tmpEc);
+        FR_REQUIRE(!tmpEc);
+        {
+            std::ofstream ofs(tmpBackendDir / "Pain_01.wav", std::ios::binary | std::ios::trunc);
+            FR_REQUIRE(ofs.is_open());
+            ofs.write("RIFF", 4);
+        }
+
+        pp::SoundIndex idx({"Pain_01.wav"});
+        pp::AudioVoiceHandle vh{};
+        vh.id = 1u;
+        vh.soundName = "pain_01";
+        vh.resolvedWavIndices = idx.lookupWavStem("pain_01");
+        const auto resolvedPath = pp::resolveAudioCueWavPath(tmpBackendDir, vh, &idx);
+        FR_REQUIRE(!resolvedPath.empty());
+        FR_REQUIRE(resolvedPath.filename() == "Pain_01.wav");
+
+        pp::AudioVoiceHandle vhStem{};
+        vhStem.id = 2u;
+        vhStem.soundName = "Pain_01";
+        FR_REQUIRE(pp::resolveAudioCueWavPath(tmpBackendDir, vhStem, nullptr).filename() == "Pain_01.wav");
+
+        pp::AudioVoiceHandle vhMissing{};
+        vhMissing.id = 3u;
+        vhMissing.soundName = "does_not_exist";
+        FR_REQUIRE(pp::resolveAudioCueWavPath(tmpBackendDir, vhMissing, &idx).empty());
+        std::filesystem::remove_all(tmpBackendDir, tmpEc);
+
+        pp::XAudio2PlaybackBackend backend;
+        FR_REQUIRE(!backend.isInitialized());
+        FR_REQUIRE(!backend.cacheDecodedWave("pain_01", badRate));
+        FR_REQUIRE(backend.cacheDecodedWave("Pain_01.WAV", validPcm));
+        FR_REQUIRE(backend.stats().cachedWavCount == 1u);
+        backend.onVoiceStarted(vh);
+        backend.onAdvance(0.1);
+        FR_REQUIRE(!backend.isVoicePlaying(vh.id));
+        backend.onVoiceStopped(vh.id);
+        backend.shutdown();
+        FR_REQUIRE(!backend.isInitialized());
+        FR_REQUIRE(backend.stats().cachedWavCount == 0u);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

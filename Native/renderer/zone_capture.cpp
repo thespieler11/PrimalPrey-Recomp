@@ -52,6 +52,7 @@
 #include "renderer/walk_device.hpp"
 #include "renderer/walk_runtime.hpp"
 #include "renderer/field_bridge.hpp"
+#include "renderer/xaudio2_backend.hpp"
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -12325,6 +12326,7 @@ int main(int argc, char** argv) {
         }
 
         std::optional<pp::WalkRuntime> walkRuntime;
+        std::optional<pp::XAudio2PlaybackBackend> audioBackend;
         std::optional<pp::FieldBridge> fieldBridge;
         const bool deferWalkDeterministicForField =
             opts.walkSeconds.has_value() &&
@@ -12608,6 +12610,20 @@ int main(int argc, char** argv) {
                                   << " files_skipped=" << audioScan.filesSkipped
                                   << " total_s=" << std::fixed << std::setprecision(2)
                                   << audioScan.totalDurationSeconds << "\n";
+                    }
+                    // Live interactive viewer only: guarded off during headless offscreen captures/CTest.
+                    if (opts.walkMode && !siblingAudioDir.empty()) {
+                        audioBackend.emplace();
+                        const bool audioOk = audioBackend->initialize(
+                            siblingAudioDir, fieldBridge->soundIndex());
+                        if (audioOk) {
+                            fieldBridge->setAudioPlaybackBackend(&(*audioBackend));
+                            std::cout << "audio_backend mode=xaudio2 status=ready dir="
+                                      << siblingAudioDir.string() << "\n";
+                        } else {
+                            audioBackend.reset();
+                            std::cout << "audio_backend mode=xaudio2 status=unavailable\n";
+                        }
                     }
                     const HRESULT reticleHr = fieldBridge->initializeReticle(device.get());
                     pp::require(SUCCEEDED(reticleHr),
