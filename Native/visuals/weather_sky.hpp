@@ -273,7 +273,128 @@ struct WeatherProfile {
         }
         return nullptr;
     }
+
+    // Matches WeatherElement::MapTagName (e.g. "MapAllowRain", "MapAllowSnow" in weather.sss).
+    const WeatherElementSpec* findElementByMapTag(std::string_view mapTagName) const noexcept {
+        if (mapTagName.empty()) {
+            return nullptr;
+        }
+        const std::string want = detail::toLowerAscii(mapTagName);
+        for (const auto& elem : elements) {
+            if (!elem.mapTagName.empty() && detail::toLowerAscii(elem.mapTagName) == want) {
+                return &elem;
+            }
+        }
+        return nullptr;
+    }
 };
+
+// Zone weather permission flags derived from stock MapAllowRain / MapAllowSnow tags
+// referenced by weather.sss WeatherElement::MapTagName.
+struct ZoneWeatherFlags {
+    bool allowRain = false;
+    bool allowSnow = false;
+    std::vector<std::string> matchedTags;
+};
+
+namespace detail {
+
+inline bool parseZoneAllowTagValue(std::string_view text, std::size_t tagEnd) noexcept {
+    // Advance past horizontal whitespace and optional '=' or ':' separator.
+    std::size_t pos = tagEnd;
+    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t' || text[pos] == '=' || text[pos] == ':')) {
+        ++pos;
+    }
+    if (pos >= text.size() || text[pos] == '\r' || text[pos] == '\n' || text[pos] == '\0') {
+        return true; // bare tag implies allowed
+    }
+    if (text[pos] == '"') {
+        ++pos;
+    }
+    std::size_t end = pos;
+    while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '-')) {
+        ++end;
+    }
+    if (end == pos) {
+        return true;
+    }
+    const std::string tok = toLowerAscii(text.substr(pos, end - pos));
+    if (tok == "0" || tok == "no" || tok == "false" || tok == "off") {
+        return false;
+    }
+    return true;
+}
+
+inline bool findZoneAllowTag(std::string_view zoneTextOrBytes,
+                             std::string_view tagName,
+                             bool& outAllowed) {
+    const std::string hay = toLowerAscii(zoneTextOrBytes);
+    const std::string needle = toLowerAscii(tagName);
+    std::size_t pos = hay.find(needle);
+    while (pos != std::string::npos) {
+        const std::size_t end = pos + needle.size();
+        const bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(hay[pos - 1]));
+        const bool rightOk = (end == hay.size()) || !std::isalnum(static_cast<unsigned char>(hay[end]));
+        if (leftOk && rightOk) {
+            outAllowed = parseZoneAllowTagValue(zoneTextOrBytes, end);
+            return true;
+        }
+        pos = hay.find(needle, pos + 1);
+    }
+    return false;
+}
+
+} // namespace detail
+
+inline ZoneWeatherFlags parseZoneWeatherFlags(std::string_view zoneTextOrBytes) {
+    ZoneWeatherFlags flags{};
+    bool allowed = false;
+    if (detail::findZoneAllowTag(zoneTextOrBytes, "MapAllowRain", allowed)) {
+        flags.allowRain = allowed;
+        flags.matchedTags.emplace_back("MapAllowRain");
+    }
+    if (detail::findZoneAllowTag(zoneTextOrBytes, "MapAllowSnow", allowed)) {
+        flags.allowSnow = allowed;
+        flags.matchedTags.emplace_back("MapAllowSnow");
+    }
+    return flags;
+}
+
+// Selects the WeatherElementSpec permitted by a zone's MapAllow* flags.
+// Honors WeatherProfile::activeElements first when allowed; otherwise falls back to
+// WeatherProfile::findElementByMapTag("MapAllowRain" / "MapAllowSnow").
+inline const WeatherElementSpec* selectWeatherElementForZone(const WeatherProfile& profile,
+                                                             const ZoneWeatherFlags& flags,
+                                                             bool preferSnow = false) noexcept {
+    auto isAllowed = [&flags](const WeatherElementSpec& elem) noexcept {
+        const std::string tag = detail::toLowerAscii(elem.mapTagName);
+        if (tag == "mapallowrain") {
+            return flags.allowRain;
+        }
+        if (tag == "mapallowsnow") {
+            return flags.allowSnow;
+        }
+        return false;
+    };
+
+    const WeatherElementSpec* snowElem = flags.allowSnow ? profile.findElementByMapTag("MapAllowSnow") : nullptr;
+    const WeatherElementSpec* rainElem = flags.allowRain ? profile.findElementByMapTag("MapAllowRain") : nullptr;
+    if (preferSnow && snowElem) {
+        return snowElem;
+    }
+    if (!preferSnow && rainElem) {
+        return rainElem;
+    }
+
+    for (const auto& name : profile.activeElements) {
+        if (const WeatherElementSpec* elem = profile.findElement(name)) {
+            if (isAllowed(*elem)) {
+                return elem;
+            }
+        }
+    }
+    return snowElem ? snowElem : rainElem;
+}
 
 inline std::optional<ThunderCue> parseThunderCue(std::string_view spec) {
     // Format from weather.sss: "0.0:1.0:[Weather:thunder01]"
@@ -1165,6 +1286,13 @@ struct SkyTodRig {
         const std::vector<StockTodSlotSpec>& slots,
         const std::vector<std::pair<std::string, StockSkyboxFogData>>& skyboxFogByStem) {
         entries = buildStockTodFogEntriesFromSlots(slots, skyboxFogByStem);
+    }
+
+    const WeatherElementSpec* selectWeatherFromZone(const WeatherProfile& profile,
+                                                    const ZoneWeatherFlags& flags,
+                                                    bool preferSnow = false) noexcept {
+        activeWeatherSpec = selectWeatherElementForZone(profile, flags, preferSnow);
+        return activeWeatherSpec;
     }
 
     const SkyTodFrame& update(std::int32_t minuteOfDay,

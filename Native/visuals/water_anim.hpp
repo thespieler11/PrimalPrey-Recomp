@@ -1656,6 +1656,12 @@ struct VisualRig {
         return materials.computeSortKey(stem, materialId);
     }
 
+    const WeatherElementSpec* selectWeatherFromZone(const WeatherProfile& profile,
+                                                    const ZoneWeatherFlags& flags,
+                                                    bool preferSnow = false) noexcept {
+        return sky.selectWeatherFromZone(profile, flags, preferSnow);
+    }
+
     const VisualFrameState& step(std::int32_t minuteOfDay,
                                  float dtSec,
                                  const WindState& wind,

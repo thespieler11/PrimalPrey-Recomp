@@ -3722,6 +3722,117 @@ void testAnimPlaybackBridgeProfileEventsSynthetic() {
           "AnimPlaybackBridge reset() clears dinoTriggeredEvents and AnimEvent log");
 }
 
+void testZoneWeatherFlagsAndSelectionSynthetic() {
+    constexpr std::string_view kWeather = R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set MapTagName "MapAllow????"
+}
+object WeatherElementRain:WeatherElement
+{
+    set MapTagName "MapAllowRain"
+    set MinElements 80
+    set MaxElements 240
+    set MinAddRate 100
+    set FallRate 9.0
+    set IsWet 1
+    set IsSprite 0
+}
+object WeatherElementSnow:WeatherElement
+{
+    set MapTagName "MapAllowSnow"
+    set MinElements 120
+    set MaxElements 350
+    set MinAddRate 300
+    set FallRate 0.7
+    set IsWet 0
+    set IsSprite 1
+}
+)";
+    const auto profile = pp::visuals::parseWeatherSss(kWeather);
+    const auto* rain = profile.findElementByMapTag("mapallowrain");
+    const auto* snow = profile.findElementByMapTag("MAPALLOWSNOW");
+    check(rain != nullptr && rain->name == "WeatherElementRain", "findElementByMapTag resolves rain");
+    check(snow != nullptr && snow->name == "WeatherElementSnow", "findElementByMapTag resolves snow");
+    check(profile.findElementByMapTag("MapAllowFog") == nullptr, "findElementByMapTag returns null for unknown tag");
+    check(profile.findElementByMapTag("") == nullptr, "findElementByMapTag returns null for empty tag");
+
+    const auto fBare = pp::visuals::parseZoneWeatherFlags("header\nMapAllowRain\nfooter");
+    check(fBare.allowRain && !fBare.allowSnow && fBare.matchedTags.size() == 1, "bare MapAllowRain parsed");
+
+    const auto fBoth = pp::visuals::parseZoneWeatherFlags("MapAllowRain=1\nMapAllowSnow \"yes\"");
+    check(fBoth.allowRain && fBoth.allowSnow && fBoth.matchedTags.size() == 2, "both MapAllow tags enabled");
+
+    const auto fDisabled = pp::visuals::parseZoneWeatherFlags("MapAllowRain=0\nMapAllowSnow = no");
+    check(!fDisabled.allowRain && !fDisabled.allowSnow && fDisabled.matchedTags.size() == 2, "disabled MapAllow values parsed");
+
+    const auto fWordBoundary = pp::visuals::parseZoneWeatherFlags("XMapAllowRain MapAllowRainy");
+    check(!fWordBoundary.allowRain && !fWordBoundary.allowSnow && fWordBoundary.matchedTags.empty(),
+          "MapAllow tag scan respects word boundaries");
+
+    const auto fSnowOnly = pp::visuals::parseZoneWeatherFlags("MapAllowRain: false\nMapAllowSnow=1");
+    check(!fSnowOnly.allowRain && fSnowOnly.allowSnow, "snow-only zone flags");
+
+    check(pp::visuals::selectWeatherElementForZone(profile, fBare) == rain, "rain-only selects rain");
+    check(pp::visuals::selectWeatherElementForZone(profile, fSnowOnly) == snow, "snow-only selects snow");
+    check(pp::visuals::selectWeatherElementForZone(profile, fBoth, false) == rain, "both prefers rain by default");
+    check(pp::visuals::selectWeatherElementForZone(profile, fBoth, true) == snow, "both selects snow when preferred");
+    check(pp::visuals::selectWeatherElementForZone(profile, fDisabled) == nullptr, "disabled zone selects null");
+
+    pp::visuals::VisualRig rig{};
+    pp::visuals::WindState wind{};
+    wind.setFromMph(90.0f, 5.0f);
+    rig.sky.weather.precipitation = 1.0f;
+
+    const auto* selSnow = rig.selectWeatherFromZone(profile, fBoth, true);
+    check(selSnow == snow && rig.sky.activeWeatherSpec == snow, "VisualRig::selectWeatherFromZone binds snow");
+    const auto& frameSnow = rig.step(720, 1.0f, wind);
+    check(frameSnow.sky.activeParticles > 0 && !frameSnow.sky.wetSurface, "snow emits dry particles via VisualRig");
+
+    const auto* selNone = rig.selectWeatherFromZone(profile, fDisabled, false);
+    check(selNone == nullptr && rig.sky.activeWeatherSpec == nullptr, "VisualRig clears spec when disallowed");
+    const auto& frameNone = rig.step(720, 0.5f, wind);
+    check(frameNone.sky.activeParticles == 0, "disallowed zone emits zero particles");
+}
+
+void testCorpusZoneWeatherFlags(const std::filesystem::path& sssRoot,
+                                const std::filesystem::path& zoneRoot) {
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    check(!weatherText.empty(), "corpus weather.sss loaded for zone weather flags");
+    if (weatherText.empty()) {
+        return;
+    }
+    const auto profile = pp::visuals::parseWeatherSss(weatherText);
+    const auto* rain = profile.findElementByMapTag("MapAllowRain");
+    const auto* snow = profile.findElementByMapTag("MapAllowSnow");
+    check(rain != nullptr && rain->name == "WeatherElementRain", "corpus weather.sss MapAllowRain");
+    check(snow != nullptr && snow->name == "WeatherElementSnow", "corpus weather.sss MapAllowSnow");
+
+    if (!std::filesystem::is_directory(zoneRoot)) {
+        return;
+    }
+    std::size_t scanned = 0;
+    for (const std::string_view name : {"cretaceous13.zon", "cretaceous24.zon", "trophy_gallery.ZON"}) {
+        const auto p = zoneRoot / name;
+        if (!std::filesystem::is_regular_file(p)) {
+            continue;
+        }
+        const std::string bytes = readTextFile(p);
+        const auto flags = pp::visuals::parseZoneWeatherFlags(bytes);
+        const auto* chosen = pp::visuals::selectWeatherElementForZone(profile, flags, false);
+        check((flags.allowRain || flags.allowSnow) ? (chosen != nullptr) : (chosen == nullptr),
+              "corpus zone weather element matches parsed flags");
+        ++scanned;
+    }
+    check(scanned > 0, "scanned at least one corpus zone for weather flags");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3767,6 +3878,7 @@ int main(int argc, char** argv) {
         if (!sssRoot.empty() && !modelRoot.empty() && !textureRoot.empty() && !zoneRoot.empty()) {
             testCorpusVisualSoak(sssRoot, modelRoot, textureRoot, zoneRoot);
             testCorpusWeatherRegimeSwitch(sssRoot, modelRoot, textureRoot, zoneRoot);
+            testCorpusZoneWeatherFlags(sssRoot, zoneRoot);
         }
     } else {
         testWindAndWeatherSynthetic();
@@ -3781,6 +3893,7 @@ int main(int argc, char** argv) {
         testCelestialAndParticleBoxSynthetic();
         testDinosaursProfileAndEventsSynthetic();
         testAnimPlaybackBridgeProfileEventsSynthetic();
+        testZoneWeatherFlagsAndSelectionSynthetic();
     }
 
     if (g_failures != 0) {
