@@ -664,12 +664,13 @@ public:
         const auto profilesDir = root_.resolveChild("profiles");
         std::vector<std::string> names;
         std::error_code ec;
-        if (!std::filesystem::exists(profilesDir, ec) || ec) {
+        if (!std::filesystem::is_directory(profilesDir, ec) || ec) {
             return names;
         }
         for (const auto& entry : std::filesystem::directory_iterator(profilesDir, ec)) {
             if (ec) break;
-            if (entry.is_directory()) {
+            std::error_code entryEc;
+            if (entry.is_directory(entryEc) && !entryEc) {
                 names.push_back(entry.path().filename().string());
             }
         }
@@ -687,7 +688,7 @@ public:
         SandboxRoot::validateComponent(hunterName);
         const auto dir = root_.resolveNested({"profiles", hunterName});
         std::error_code ec;
-        if (!std::filesystem::exists(dir, ec) || ec) {
+        if (!std::filesystem::is_directory(dir, ec) || ec) {
             return false;
         }
         const auto removed = std::filesystem::remove_all(dir, ec);

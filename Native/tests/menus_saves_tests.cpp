@@ -1890,6 +1890,21 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                             epCtrl.flow().activeProfile()->unlockedEpisode == EpisodeRank{1, 2},
                         "corpus ep: valid DinoPrefs unaffected by corrupt ep12.dat");
         }
+
+        // 4) Stray non-directory file in profiles/ and invalid/uppercase ep*.dat basenames.
+        const auto strayFile = epRoot.resolveNested({"profiles", "StrayNotes.txt"});
+        epRoot.writeTextFileAtomic(strayFile, "not a profile\r\n");
+        const auto listed = epStore.listProfiles();
+        pp::require(listed.size() == 1u && listed[0] == "EpRecoverHunter",
+                    "corpus profiles: listProfiles ignores stray non-directory file");
+        pp::require(!epStore.deleteProfile("StrayNotes.txt"),
+                    "corpus profiles: deleteProfile refuses to delete stray non-directory file");
+        pp::require(epRoot.readTextFileIfExists(strayFile).has_value(),
+                    "corpus profiles: stray file remains intact after refused deleteProfile");
+        expectThrow([] { pp::profile::SandboxRoot::validateEpisodeBasename("EP12.dat"); },
+                    "corpus ep: uppercase EP12.dat rejected");
+        expectThrow([] { pp::profile::SandboxRoot::validateEpisodeBasename("ep14.dat"); },
+                    "corpus ep: out-of-range ep14.dat rejected");
     }
 }
 
@@ -4129,6 +4144,98 @@ void testSandboxAndStoreAssetsWhitespaceAndCorruptEp() {
                 "synth ep: valid DinoPrefs still loads when ep12.dat is corrupt");
 }
 
+void testProfilesStrayEntriesAndEpisodeBasenames() {
+    using namespace pp::profile;
+
+    // 1) Stray non-directory files in profiles/ and empty vs populated deleteProfile.
+    ScopedTempDir tmp("profiles_stray_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    pp::require(store.listProfiles().empty(), "profiles stray: missing profiles dir returns empty");
+    pp::require(!store.deleteProfile("NoSuchHunter"), "profiles stray: delete missing returns false");
+
+    const auto strayPath = root.resolveNested({"profiles", "readme.txt"});
+    root.writeTextFileAtomic(strayPath, "stray\r\n");
+    store.createProfile("EmptyHunter");
+    store.createProfile("PopulatedHunter");
+    pp::SaveScript prefs;
+    upsertSetRecord(prefs, "hunter_name", "PopulatedHunter", true);
+    store.saveDinoPrefs("PopulatedHunter", prefs);
+
+    const auto profiles = store.listProfiles();
+    pp::require(profiles.size() == 2u &&
+                    profiles[0] == "EmptyHunter" &&
+                    profiles[1] == "PopulatedHunter",
+                "profiles stray: listProfiles skips stray file and sorts directories");
+    pp::require(!store.deleteProfile("readme.txt"),
+                "profiles stray: deleteProfile refuses regular file");
+    pp::require(root.readTextFileIfExists(strayPath).has_value(),
+                "profiles stray: regular file remains after deleteProfile");
+    pp::require(store.deleteProfile("EmptyHunter"),
+                "profiles stray: deleteProfile removes empty profile directory");
+    pp::require(store.deleteProfile("PopulatedHunter"),
+                "profiles stray: deleteProfile removes populated profile directory");
+    pp::require(store.listProfiles().empty(),
+                "profiles stray: only stray file remains so listProfiles is empty");
+
+    // 2) profiles as a regular file instead of a directory returns empty without throwing.
+    ScopedTempDir fileTmp("profiles_is_file");
+    const auto fileRoot = SandboxRoot::fromPath(fileTmp.dir);
+    SandboxProfileStore fileStore(fileRoot);
+    fileRoot.writeTextFileAtomic(fileRoot.resolveChild("profiles"), "not a dir\r\n");
+    pp::require(fileStore.listProfiles().empty(),
+                "profiles stray: listProfiles returns empty when profiles is a regular file");
+
+    // 3) Episode basename validation: uppercase, out-of-range, wrong extension, extra suffix.
+    SandboxRoot::validateEpisodeBasename("ep11.dat");
+    SandboxRoot::validateEpisodeBasename("ep43.dat");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("EP11.dat"); },
+                "ep basename: uppercase EP11.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("Ep12.dat"); },
+                "ep basename: mixed-case Ep12.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep01.dat"); },
+                "ep basename: ep01.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep51.dat"); },
+                "ep basename: ep51.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep10.dat"); },
+                "ep basename: ep10.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep14.dat"); },
+                "ep basename: ep14.dat rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep11.txt"); },
+                "ep basename: ep11.txt rejected");
+    expectThrow([] { SandboxRoot::validateEpisodeBasename("ep11.dat.bak"); },
+                "ep basename: ep11.dat.bak rejected");
+
+    // 4) serializeEpisodeMarker rejects invalid digits and non-letter/wrong-length tokens.
+    pp::EpisodeMarker marker;
+    marker.firstDigit = 1;
+    marker.secondDigit = 1;
+    marker.token = "AbCdE";
+    pp::require(serializeEpisodeMarker(marker) == "AbCdE\r\n",
+                "ep marker: valid 5-letter token serializes with CRLF");
+    marker.firstDigit = 0;
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: firstDigit 0 rejected");
+    marker.firstDigit = 5;
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: firstDigit 5 rejected");
+    marker.firstDigit = 1;
+    marker.secondDigit = 4;
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: secondDigit 4 rejected");
+    marker.secondDigit = 2;
+    marker.token = "ABCD";
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: 4-char token rejected");
+    marker.token = "AB1DE";
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: digit in token rejected");
+    marker.token = "AB DE";
+    expectThrow([&] { (void)serializeEpisodeMarker(marker); },
+                "ep marker: space in token rejected");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4182,6 +4289,7 @@ int main(int argc, char** argv) {
         testTrophyAndDinopediaWhitespaceEdgeCases();
         testScreenModelsWhitespaceAndCorruptTrophies();
         testSandboxAndStoreAssetsWhitespaceAndCorruptEp();
+        testProfilesStrayEntriesAndEpisodeBasenames();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
