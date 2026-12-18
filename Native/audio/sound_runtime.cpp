@@ -136,12 +136,14 @@ bool SoundRuntime::loadCorpus(const std::filesystem::path& audioDir,
     boundScriptCues_ = bindScriptAudioCues(cues_, scriptConfig_);
     boundProjectileCues_ = bindProjectileCollisionCues(cues_, scriptConfig_.projectileCollisions);
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
+    boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
     return ok;
 }
 
 void SoundRuntime::populateDefaultCues() {
     cues_.populateDefaultsFromBank(bank_);
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
+    boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
 }
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
@@ -378,8 +380,15 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " duck=" << buses_.currentDuckGain()
        << " snd=" << (soundEnabled_ ? 1 : 0)
        << " 3d=" << (sound3DEnabled_ ? 1 : 0)
+       << " 3dres=" << sound3DResolution_
+       << " 3dsw=" << (sound3DSoftware_ ? 1 : 0)
        << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0);
     return ss.str();
+}
+
+void SoundRuntime::setSound3DResolution(int resolution) noexcept {
+    // PLACEHOLDER: pending PrimalPrey.exe parity for exact mode bounds.
+    sound3DResolution_ = std::clamp(resolution, 0, 3);
 }
 
 void SoundRuntime::setSoundEnabled(bool enabled) noexcept {
@@ -484,12 +493,36 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((var == "sound3d" || var == "3dsound") && parseBoolToken(valTok, flag)) {
+        if ((var == "sound3d" || var == "3dsound" || var == kCvarSnd3DEnabled) &&
+            parseBoolToken(valTok, flag)) {
             setSound3DEnabled(flag);
             if (outMessage) {
                 *outMessage = std::string(flag ? kMsgSound3DOn : kMsgSound3DOff);
             }
             return true;
+        }
+        if (var == kCvarSnd3DSoftware && parseBoolToken(valTok, flag)) {
+            setSound3DSoftware(flag);
+            if (outMessage) {
+                *outMessage = flag ? "3D software mixing enabled." : "3D software mixing disabled.";
+            }
+            return true;
+        }
+        if (var == kCvarSnd3DResolution) {
+            try {
+                std::size_t consumed = 0;
+                const std::string valStr(valTok);
+                const int parsed = std::stoi(valStr, &consumed);
+                if (consumed == valStr.size()) {
+                    setSound3DResolution(parsed);
+                    if (outMessage) {
+                        *outMessage = "snd_3dresolution = " + std::to_string(sound3DResolution_);
+                    }
+                    return true;
+                }
+            } catch (const std::exception&) {
+            }
+            return false;
         }
         if (var == kCmdAmbiSounds && parseBoolToken(valTok, flag)) {
             setAmbientSoundsEnabled(flag);
@@ -643,6 +676,8 @@ void SoundRuntime::reset() noexcept {
     buses_.reset();
     soundEnabled_ = true;
     sound3DEnabled_ = true;
+    sound3DResolution_ = 1;
+    sound3DSoftware_ = true;
     ambientSoundsEnabled_ = true;
     stats_ = {};
 }

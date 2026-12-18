@@ -60,6 +60,47 @@ std::size_t bindPlayerSoundCues(AudioCueTable& cues, const AudioBank& bank) {
     return bound;
 }
 
+std::size_t bindWeaponSoundCues(AudioCueTable& cues, const AudioBank& bank) {
+    struct Binding {
+        std::string_view cueId;
+        std::string_view wavStem;
+    };
+    // Grounded in PrimalPrey.exe strings_gameplay.txt (VAs noted inline) and
+    // companion ws-*.wav stems in the 118-file corpus.
+    static constexpr Binding kBindings[] = {
+        {kWeaponCueElectronRodFire, "ws-electron-rod"},         // 0x005F3B8C
+        {kWeaponCueElectronRodLoop, "ws-electron-rod-humloop"}, // corpus companion
+        {kWeaponCueMineBeep,        "ws-mine-beep"},            // 0x005F21A8
+        {kWeaponCueMineExplosion,   "ws-mine-explosion"},       // corpus companion
+        {kWeaponCueRailgunFire,     "ws-railgun-fire"},         // corpus companion
+        {kWeaponCueRailgunLoop,     "ws-railgun-loop"},         // 0x005F3E08
+        {kWeaponCueRailgunPowerup,  "ws-railgun-powerup"},      // 0x005F3DEC
+        {kWeaponCueRifleFire,       "ws-rifle-fire01"},         // corpus companion
+        {kWeaponCueRifleLoad,       "ws-rifle-load"},           // 0x005F40D4
+        {kWeaponCueRifleCock,       "ws-rifle-cock"},           // corpus companion
+        {kWeaponCueShotgunFire,     "ws-shotgun-fire"},         // corpus companion
+        {kWeaponCueShotgunLoad,     "ws-shotgun-load"},         // 0x005F41E4
+        {kWeaponCueShotgunCock,     "ws-shotgun-cock"},         // corpus companion
+        {kWeaponCueShrinkrayFire,   "ws-shrinkray-fire"},       // corpus companion
+        {kWeaponCueShrinkrayLoop,   "ws-shrinkray-hum-loop"},   // 0x005F4354
+        {kWeaponCueSonicFire,       "ws-sonic-fire"},           // 0x005F4408
+        {kWeaponCueStasisMine,      "ws-stasis-mine"},          // corpus companion
+        {kWeaponCueStasisPowerup,   "ws-stasis-powerup"},       // 0x005F44D0
+        {kWeaponCueTrankFire,       "ws-trank-fire"},           // corpus companion
+        {kWeaponCueTrankFire,       "ws-trank_rifle-fire"},     // corpus variant
+        {kWeaponCueTrankLoad,       "ws-trank-load"},           // 0x005F4590 / 0x005F464C
+        {kWeaponCueFoamgunLoad,     "ws-foamgun-load"},         // 0x005F3CCC (not in 118-file corpus)
+    };
+    std::size_t bound = 0;
+    for (const auto& b : kBindings) {
+        if (bank.findClip(b.wavStem) != nullptr) {
+            cues.bind(b.cueId, b.wavStem);
+            ++bound;
+        }
+    }
+    return bound;
+}
+
 ListenerState computeListenerFromHud(const pp::hud::HudSnapshot& snapshot,
                                      float eyeHeight) noexcept {
     const float yawRad = pp::hud::normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;

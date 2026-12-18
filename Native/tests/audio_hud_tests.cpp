@@ -837,6 +837,35 @@ void runCorpusTests(int argc, char** argv) {
               "corpus session forwards callbox audio events");
         check(session.sound().boundPlayerCues() == 12,
               "corpus session binds all 12 authentic PlayerSounds stems");
+        check(session.sound().boundWeaponCues() == 21,
+              "corpus session binds all 21 authentic WeaponSounds stems");
+        // Verify authentic ws-* weapon cue bindings resolve to corpus WAVs.
+        {
+            const pp::audio::SpatialSoundParams p{};
+            auto& snd = session.sound();
+            const auto rgLoop = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeaponCueRailgunLoop, snd.listener(), p);
+            const auto srLoop = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeaponCueShrinkrayLoop, snd.listener(), p);
+            const auto mineBeep = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeaponCueMineBeep, snd.listener(), p);
+            const auto sonic = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeaponCueSonicFire, snd.listener(), p);
+            const auto erod = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeaponCueElectronRodFire, snd.listener(), p);
+            check(rgLoop.ok() && rgLoop.stem == "ws-railgun-loop" &&
+                      srLoop.ok() && srLoop.stem == "ws-shrinkray-hum-loop" &&
+                      mineBeep.ok() && mineBeep.stem == "ws-mine-beep" &&
+                      sonic.ok() && sonic.stem == "ws-sonic-fire" &&
+                      erod.ok() && erod.stem == "ws-electron-rod",
+                  "corpus weapon:* cues resolve to authentic ws-*.wav stems");
+            snd.backend().stopAll();
+        }
         // Verify mud/stone footsteps, player pain damage edge, and bone crunch resolve to corpus WAVs.
         pp::audio::HudAudioTriggers mudTr{};
         mudTr.footstep = true;
@@ -861,7 +890,8 @@ void runCorpusTests(int argc, char** argv) {
                   << " texts=" << res.hudFrame.mergedTexts.size()
                   << " soundEvents=" << res.soundEvents.size()
                   << " callBoxEvents=" << res.callBoxSoundEvents.size()
-                  << " playerCues=" << session.sound().boundPlayerCues() << "\n";
+                  << " playerCues=" << session.sound().boundPlayerCues()
+                  << " weaponCues=" << session.sound().boundWeaponCues() << "\n";
     }
 }
 
@@ -1062,6 +1092,30 @@ void testHudAudioBridge() {
               stoneRes[1].ok() && stoneRes[1].stem == "footstep-stone01" &&
               stoneRes[2].ok() && stoneRes[2].stem == "bone crunch",
           "HudAudioDispatcher dispatches player pain, stone footstep, and bone crunch");
+
+    // Authentic WeaponSounds binding table (PrimalPrey.exe strings_gameplay.txt
+    // VAs 0x005F21A8..0x005F464C + corpus ws-*.wav companions).
+    AudioBank weaponBank;
+    const char* kWeaponStems[] = {
+        "ws-electron-rod", "ws-electron-rod-humloop",
+        "ws-mine-beep",    "ws-mine-explosion",
+        "ws-railgun-fire", "ws-railgun-loop",       "ws-railgun-powerup",
+        "ws-rifle-fire01", "ws-rifle-load",         "ws-rifle-cock",
+        "ws-shotgun-fire", "ws-shotgun-load",       "ws-shotgun-cock",
+        "ws-shrinkray-fire", "ws-shrinkray-hum-loop",
+        "ws-sonic-fire",   "ws-stasis-mine",        "ws-stasis-powerup",
+        "ws-trank-fire",   "ws-trank_rifle-fire",   "ws-trank-load",
+    };
+    for (const char* stem : kWeaponStems) {
+        weaponBank.addClip(makeConstClip(stem, 22050, 32, 500));
+    }
+    AudioCueTable weaponCues;
+    const std::size_t wBound = bindWeaponSoundCues(weaponCues, weaponBank);
+    check(wBound == 21, "bindWeaponSoundCues binds all 21 authentic corpus weapon stems");
+    const auto tf1 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankFire, ListenerState{}, {});
+    const auto tf2 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankFire, ListenerState{}, {});
+    check(tf1.ok() && tf1.stem == "ws-trank-fire" && tf2.ok() && tf2.stem == "ws-trank_rifle-fire",
+          "weapon:trank:fire cycles between ws-trank-fire and ws-trank_rifle-fire");
 }
 
 void testWeatherAudio() {
@@ -2261,12 +2315,29 @@ void testSoundRuntimeConsoleAndToggles() {
               mixer.activeVoiceCount() == 0,
           "sound disabled suppresses dino cues and emitter updates");
 
-    // SHOW / SHOWEMITTER / delegated bus command.
+    // SHOW / SHOWEMITTER / delegated bus command / snd_3d* cvars.
+    check(runtime.executeConsoleCommand("set snd_3denabled 0", &msg) &&
+              msg == kMsgSound3DOff && !runtime.sound3DEnabled(),
+          "set snd_3denabled 0 disables 3D sound buffers");
+    check(runtime.executeConsoleCommand("snd_3denabled 1", &msg) &&
+              msg == kMsgSound3DOn && runtime.sound3DEnabled(),
+          "snd_3denabled 1 re-enables 3D sound buffers");
+    check(runtime.executeConsoleCommand("snd_3dresolution 9", &msg) &&
+              runtime.sound3DResolution() == 3,
+          "snd_3dresolution clamps upper bound to 3");
+    check(runtime.executeConsoleCommand("set snd_3dresolution -2", &msg) &&
+              runtime.sound3DResolution() == 0,
+          "snd_3dresolution clamps lower bound to 0");
+    check(runtime.executeConsoleCommand("snd_3dsoftware 0", &msg) &&
+              !runtime.sound3DSoftware(),
+          "snd_3dsoftware 0 disables software flag");
     check(runtime.executeConsoleCommand("SOUND SHOW", &msg) &&
               msg.find("snd=0") != std::string::npos &&
               msg.find("3d=1") != std::string::npos &&
+              msg.find("3dres=0") != std::string::npos &&
+              msg.find("3dsw=0") != std::string::npos &&
               msg.find("ambi=1") != std::string::npos,
-          "SOUND SHOW reports snd, 3d, and ambi flags");
+          "SOUND SHOW reports snd, 3d, 3dres, 3dsw, and ambi flags");
     check(runtime.executeConsoleCommand("SHOWEMITTER", &msg) &&
               msg.find("camp_wind") != std::string::npos,
           "SHOWEMITTER lists registered emitter");
@@ -2279,8 +2350,9 @@ void testSoundRuntimeConsoleAndToggles() {
 
     runtime.reset();
     check(runtime.soundEnabled() && runtime.sound3DEnabled() &&
+              runtime.sound3DResolution() == 1 && runtime.sound3DSoftware() &&
               runtime.ambientSoundsEnabled(),
-          "SoundRuntime::reset restores sound/3D/ambient flags");
+          "SoundRuntime::reset restores sound/3D/3dres/3dsw/ambient flags");
 }
 
 void testHudRuntime() {

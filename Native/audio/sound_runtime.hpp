@@ -20,6 +20,9 @@ namespace pp::audio {
 // (SHA-256 4FE6AEB8...B6278) strings_gameplay.txt:
 inline constexpr std::string_view kCmdStopSound = "stopsound";           // 0x005F3C1C
 inline constexpr std::string_view kCmdAmbiSounds = "ambisounds";         // 0x005F36BC
+inline constexpr std::string_view kCvarSnd3DEnabled = "snd_3denabled";       // 0x006023F8
+inline constexpr std::string_view kCvarSnd3DResolution = "snd_3dresolution"; // 0x00602408
+inline constexpr std::string_view kCvarSnd3DSoftware = "snd_3dsoftware";     // 0x0060241C
 inline constexpr std::string_view kMsgSound3DOn = "Set 3D sound buffers on.";   // 0x005F94BC
 inline constexpr std::string_view kMsgSound3DOff = "Set 3D sound buffers off."; // 0x005F9528
 inline constexpr std::string_view kMsgSoundOn = "Set sound on.";                // 0x005F9594
@@ -121,6 +124,16 @@ public:
     void setSound3DEnabled(bool enabled) noexcept { sound3DEnabled_ = enabled; }
     bool sound3DEnabled() const noexcept { return sound3DEnabled_; }
 
+    // 3D audio quality cvars from PrimalPrey.exe strings_gameplay.txt:
+    // - snd_3dresolution (0x00602408); exact DirectSound mode table is
+    //   // PLACEHOLDER: pending PrimalPrey.exe parity.
+    // - snd_3dsoftware   (0x0060241C); defaults true for headless software mixer.
+    void setSound3DResolution(int resolution) noexcept;
+    int sound3DResolution() const noexcept { return sound3DResolution_; }
+
+    void setSound3DSoftware(bool software) noexcept { sound3DSoftware_ = software; }
+    bool sound3DSoftware() const noexcept { return sound3DSoftware_; }
+
     void setAmbientSoundsEnabled(bool enabled) noexcept;
     bool ambientSoundsEnabled() const noexcept { return ambientSoundsEnabled_; }
 
@@ -189,6 +202,7 @@ public:
     std::size_t boundScriptCues() const noexcept { return boundScriptCues_; }
     std::size_t boundProjectileCues() const noexcept { return boundProjectileCues_; }
     std::size_t boundPlayerCues() const noexcept { return boundPlayerCues_; }
+    std::size_t boundWeaponCues() const noexcept { return boundWeaponCues_; }
 
 private:
     SpatialSoundParams scaleParams(SpatialSoundParams params,
@@ -215,8 +229,11 @@ private:
     std::size_t boundScriptCues_ = 0;
     std::size_t boundProjectileCues_ = 0;
     std::size_t boundPlayerCues_ = 0;
+    std::size_t boundWeaponCues_ = 0;
     bool soundEnabled_ = true;
     bool sound3DEnabled_ = true;
+    int sound3DResolution_ = 1; // PLACEHOLDER: pending PrimalPrey.exe parity
+    bool sound3DSoftware_ = true;
     bool ambientSoundsEnabled_ = true;
 };
 

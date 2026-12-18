@@ -471,3 +471,34 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2190` (`Run-AudioHud.ps1 -Action build -Num 2190`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.73s` with 0 errors and 0 warnings.
 - Filtered CTest `2191` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2192` (no filter, 82 tests): `82/82` passed (`100%`, `19.85 sec`, `Exit=0`).
+
+## Implemented (Turn 23)
+
+### 1. Authentic `WeaponSounds` Table & `snd_3d*` Cvars (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `kWeaponCue*` constants and `bindWeaponSoundCues(cues, bank)` grounded in `PrimalPrey.exe` `_local_disasm/strings_gameplay.txt` and companion `ws-*.wav` corpus stems:
+  - `ws-electron-rod` (`0x005F3B8C`), `ws-electron-rod-humloop`
+  - `ws-mine-beep` (`0x005F21A8`), `ws-mine-explosion`
+  - `ws-railgun-fire`, `ws-railgun-loop` (`0x005F3E08`), `ws-railgun-powerup` (`0x005F3DEC`)
+  - `ws-rifle-fire01`, `ws-rifle-load` (`0x005F40D4`), `ws-rifle-cock`
+  - `ws-shotgun-fire`, `ws-shotgun-load` (`0x005F41E4`), `ws-shotgun-cock`
+  - `ws-shrinkray-fire`, `ws-shrinkray-hum-loop` (`0x005F4354`)
+  - `ws-sonic-fire` (`0x005F4408`)
+  - `ws-stasis-mine`, `ws-stasis-powerup` (`0x005F44D0`)
+  - `ws-trank-fire`, `ws-trank_rifle-fire`, `ws-trank-load` (`0x005F4590`, `0x005F464C`)
+  - `ws-foamgun-load` (`0x005F3CCC`; absent from the 118-file corpus, skipped cleanly when not in `bank`).
+- Wired `bindWeaponSoundCues(cues_, bank_)` into `SoundRuntime::loadCorpus()` and `SoundRuntime::populateDefaultCues()`, exposing `SoundRuntime::boundWeaponCues()`.
+- Added `PrimalPrey.exe` 3D audio cvars in `SoundRuntime`:
+  - `kCvarSnd3DEnabled = "snd_3denabled"` (`0x006023F8`)
+  - `kCvarSnd3DResolution = "snd_3dresolution"` (`0x00602408`; clamped `[0, 3]`, marked `// PLACEHOLDER: pending PrimalPrey.exe parity` for exact DirectSound mode table)
+  - `kCvarSnd3DSoftware = "snd_3dsoftware"` (`0x0060241C`)
+- Routed all three cvars in `SoundRuntime::executeConsoleCommand()`, reported `3dres=` and `3dsw=` in `formatSoundStatus()`, and restored defaults in `reset()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic test coverage in `testHudAudioBridge()` for all 21 corpus weapon stems and `weapon:trank:fire` round-robin cycling (`ws-trank-fire` / `ws-trank_rifle-fire`).
+- Added `snd_3denabled`, `snd_3dresolution` clamping, `snd_3dsoftware`, `SOUND SHOW` formatting, and `reset()` checks in `testSoundRuntimeConsoleAndToggles()`.
+- Added corpus assertions in `runCorpusTests()` verifying `boundWeaponCues() == 21` and playback resolution of `ws-railgun-loop`, `ws-shrinkray-hum-loop`, `ws-mine-beep`, `ws-sonic-fire`, and `ws-electron-rod`.
+
+## Verification (Turn 23)
+- Build `2200` / `2202` (`Run-AudioHud.ps1 -Action build -Num 2202`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.35s` with 0 errors and 0 warnings.
+- Filtered CTest `2203` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2204` (no filter, 82 tests): `82/82` passed (`100%`, `20.42 sec`, `Exit=0`).

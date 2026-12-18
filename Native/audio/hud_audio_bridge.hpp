@@ -39,6 +39,35 @@ const char* footstepSurfaceCueId(FootstepSurface surface) noexcept;
 // `cues` under the `player:*` cue identifiers. Returns number of bound stems.
 std::size_t bindPlayerSoundCues(AudioCueTable& cues, const AudioBank& bank);
 
+// Authentic WeaponSounds cue IDs grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) strings_gameplay.txt (VAs 0x005F21A8..0x005F464C)
+// and matching corpus ws-*.wav stems.
+inline constexpr std::string_view kWeaponCueElectronRodFire = "weapon:electronrod:fire";
+inline constexpr std::string_view kWeaponCueElectronRodLoop = "weapon:electronrod:loop";
+inline constexpr std::string_view kWeaponCueMineBeep = "weapon:mine:beep";
+inline constexpr std::string_view kWeaponCueMineExplosion = "weapon:mine:explosion";
+inline constexpr std::string_view kWeaponCueRailgunFire = "weapon:railgun:fire";
+inline constexpr std::string_view kWeaponCueRailgunLoop = "weapon:railgun:loop";
+inline constexpr std::string_view kWeaponCueRailgunPowerup = "weapon:railgun:powerup";
+inline constexpr std::string_view kWeaponCueRifleFire = "weapon:rifle:fire";
+inline constexpr std::string_view kWeaponCueRifleLoad = "weapon:rifle:load";
+inline constexpr std::string_view kWeaponCueRifleCock = "weapon:rifle:cock";
+inline constexpr std::string_view kWeaponCueShotgunFire = "weapon:shotgun:fire";
+inline constexpr std::string_view kWeaponCueShotgunLoad = "weapon:shotgun:load";
+inline constexpr std::string_view kWeaponCueShotgunCock = "weapon:shotgun:cock";
+inline constexpr std::string_view kWeaponCueShrinkrayFire = "weapon:shrinkray:fire";
+inline constexpr std::string_view kWeaponCueShrinkrayLoop = "weapon:shrinkray:loop";
+inline constexpr std::string_view kWeaponCueSonicFire = "weapon:sonic:fire";
+inline constexpr std::string_view kWeaponCueStasisMine = "weapon:stasis:mine";
+inline constexpr std::string_view kWeaponCueStasisPowerup = "weapon:stasis:powerup";
+inline constexpr std::string_view kWeaponCueTrankFire = "weapon:trank:fire";
+inline constexpr std::string_view kWeaponCueTrankLoad = "weapon:trank:load";
+inline constexpr std::string_view kWeaponCueFoamgunLoad = "weapon:foamgun:load";
+
+// Bind authentic PrimalPrey.exe weapon WAV stems present in `bank` into
+// `cues` under the `weapon:*` cue identifiers. Returns number of bound stems.
+std::size_t bindWeaponSoundCues(AudioCueTable& cues, const AudioBank& bank);
+
 // Explicit edge/action triggers that are not derivable purely by diffing
 // two HudSnapshot values (e.g. a dry-fire click or a footstep contact).
 struct HudAudioTriggers {
