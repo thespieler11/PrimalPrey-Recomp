@@ -3598,6 +3598,40 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!pulse.active);
     }
 
+    // 36. SPlayer::vtable[26] (0x004B6AED) collision classification priority &
+    // out-of-bounds message gate, plus SDWStasis::vtable[1] (0x004663D6) owner flag gate.
+    {
+        FR_REQUIRE(pp::classifyPlayerCollision(0u) == pp::PlayerCollisionKind::None);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideStaticActor |
+                                               pp::kPlayerCollideTree |
+                                               pp::kPlayerCollideWater) ==
+                   pp::PlayerCollisionKind::StaticActor);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideTreePixel |
+                                               pp::kPlayerCollideTree) ==
+                   pp::PlayerCollisionKind::TreePixel);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideTree |
+                                               pp::kPlayerCollideTerrain) ==
+                   pp::PlayerCollisionKind::Tree);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideTerrain |
+                                               pp::kPlayerCollideWater) ==
+                   pp::PlayerCollisionKind::Terrain);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideWater |
+                                               pp::kPlayerCollideActor) ==
+                   pp::PlayerCollisionKind::Water);
+        FR_REQUIRE(pp::classifyPlayerCollision(pp::kPlayerCollideActor) ==
+                   pp::PlayerCollisionKind::OtherActor);
+
+        FR_REQUIRE(pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, false));
+        FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTerrain, false, false));
+        FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, true));
+        FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTree, true, false));
+        FR_REQUIRE(std::string_view(pp::kPlayerOutOfBoundsMessageKey) == "screens.scr:outofbounds");
+        FR_REQUIRE(pp::kPlayerOutOfBoundsMessageDurationMs == 5000u);
+
+        FR_REQUIRE(!pp::shouldEnableStasisOwnerFlag(false));
+        FR_REQUIRE(pp::shouldEnableStasisOwnerFlag(true));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

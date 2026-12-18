@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Add `SPlayer`[26] collision classifier & OOB dialog gate, and `SDWStasis`[1] owner flag helper)
+- **Added:**
+  - `Native/core/field_session.hpp`: `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`) `PlayerCollisionKind`, `classifyPlayerCollision` (matching exact exe priority order), and `shouldShowOutOfBoundsMessage`, reusing `kPlayerCollide*`, `kPlayerOutOfBoundsMessageKey`, and `kPlayerOutOfBoundsMessageDurationMs` from `Native/core/ground_walk.hpp`.
+  - `Native/core/field_weapon.hpp`: `shouldEnableStasisOwnerFlag` matching `SDWStasis::vtable[1]` (`0x004663D6`, `vt=0x005C23F8`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 36 verifying collision priority order, out-of-bounds dialog gating, and stasis owner flag gating.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[26]` (`0x004B6AED..0x004B6C39`): priority chain `0x10`, `0x02`, `0x01`, `0x100` (with `[col+0x8d] != 0` pushing `"screens.scr:outofbounds"` for `0x1388` = `5000 ms` at `0x004B6BD0..0x004B6BE1`), `0x400`, `0x20`.
+  - `SDWStasis::vtable[1]` (`0x004663D6..0x0046640C`): if base init (`0x45f1f0`) returns non-zero, writes `1` to `[([this+0x18c])+0x88]`.
+- **Still pending (placeholders):** wiring `classifyPlayerCollision` / `shouldShowOutOfBoundsMessage` into the live movement/HUD collision handler, live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SPlayer`[40] `killAnimType` death sound slots and add `SDinosaur`[42] pulse/jitter timer)
 - **Wired:**
   - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::killAnimType`, documented `SDinosaur::vtable[40]/[41]` (`0x0044ECCD`/`0x0044ECE8`), and added `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`) periodic pulse/jitter timer (`kDinosaurPulseMsPerSecond = 1000.0f`, `kDinosaurPulseJitterMin = 0.8`, `kDinosaurPulseJitterMax = 1.2`, `DinosaurPulseTimerState`, `DinosaurPulseStepResult`, `stepDinosaurPulseTimer`).

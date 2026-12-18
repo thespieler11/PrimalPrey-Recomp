@@ -137,6 +137,12 @@ inline constexpr bool shouldShowItemUsedDialog(std::int32_t remainingCount) noex
     return remainingCount == 0;
 }
 
+// SDWStasis::vtable[1] (0x004663D6, vt=0x005C23F8): sets [([this+0x18c])+0x88] = 1
+// only when base init (0x45f1f0) succeeds.
+inline constexpr bool shouldEnableStasisOwnerFlag(bool baseInitSucceeded) noexcept {
+    return baseInitSucceeded;
+}
+
 struct FieldCrosshairState {
     float rangeMeters = kCrosshairDefaultRange;
     float rangeUpdateCooldownSeconds = 0.0f;
