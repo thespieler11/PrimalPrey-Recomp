@@ -44,6 +44,10 @@
 #include "renderer/still_boundary.hpp"
 #include "renderer/terrain_tint.hpp"
 #include "renderer/texture_upload.hpp"
+#include "fly_window.hpp"
+#ifdef DrawState
+#undef DrawState
+#endif
 
 #include <algorithm>
 #include <array>
@@ -219,6 +223,7 @@ struct CliOptions {
     std::optional<std::uint32_t> fogInsetPercent;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
+    bool flyMode = false;
 };
 
 struct StxCorpusEntry {
@@ -626,7 +631,8 @@ const char* boundaryRegionLabel(pp::BoundaryRegion region) noexcept {
 
 void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
-              << " <zone_file> <stx_folder> <dino_cat> <output_png>"
+              << " <zone_file> <stx_folder> <dino_cat> [<output_png>]"
+              << " [--fly]"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
               << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
@@ -930,6 +936,11 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             } else {
                 return false;
             }
+        } else if (arg == "--fly") {
+            if (opts.flyMode) {
+                return false;
+            }
+            opts.flyMode = true;
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -939,11 +950,13 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
         }
     }
     if (opts.fogSeconds.has_value() &&
+        !opts.flyMode &&
         opts.fogView != FogViewMode::Open &&
         opts.fogView != FogViewMode::Matched) {
         return false;
     }
     if (opts.fogRange.has_value() &&
+        !opts.flyMode &&
         opts.fogView == FogViewMode::None) {
         return false;
     }
@@ -966,13 +979,19 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             return false;
         }
     }
-    if (positional.size() != 4u) {
+    if (opts.flyMode) {
+        if (positional.size() != 3u && positional.size() != 4u) {
+            return false;
+        }
+    } else if (positional.size() != 4u) {
         return false;
     }
     opts.zonePath = fs::path(positional[0]);
     opts.stxDir = fs::path(positional[1]);
     opts.catalogPath = fs::path(positional[2]);
-    opts.outputPngPath = fs::path(positional[3]);
+    if (positional.size() == 4u) {
+        opts.outputPngPath = fs::path(positional[3]);
+    }
     return true;
 }
 
@@ -10250,6 +10269,93 @@ struct PlacedModelsPipelineState {
     PlacedModelReadbackVisibility readbackVisibility{};
 };
 
+struct FlyDepthTargets {
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    bool hasWaterSnapshot = false;
+    ComRef<ID3D11Texture2D> depthTex;
+    ComRef<ID3D11DepthStencilView> dsv;
+    ComRef<ID3D11Texture2D> waterDepthSnapshotTex;
+    ComRef<ID3D11ShaderResourceView> waterDepthSnapshotSrv;
+
+    HRESULT ensure(ID3D11Device* device,
+                   std::uint32_t targetWidth,
+                   std::uint32_t targetHeight,
+                   bool needWaterSnapshot) noexcept {
+        if (!device || targetWidth == 0u || targetHeight == 0u) {
+            return E_INVALIDARG;
+        }
+        if (depthTex && dsv &&
+            width == targetWidth && height == targetHeight &&
+            (!needWaterSnapshot || (hasWaterSnapshot && waterDepthSnapshotTex && waterDepthSnapshotSrv))) {
+            return S_OK;
+        }
+
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = targetWidth;
+        depthDesc.Height = targetHeight;
+        depthDesc.MipLevels = 1u;
+        depthDesc.ArraySize = 1u;
+        depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        depthDesc.SampleDesc.Count = 1u;
+        depthDesc.SampleDesc.Quality = 0u;
+        depthDesc.Usage = D3D11_USAGE_DEFAULT;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+        ComRef<ID3D11Texture2D> nextDepthTex;
+        HRESULT hr = device->CreateTexture2D(&depthDesc, nullptr, nextDepthTex.put());
+        if (FAILED(hr) || !nextDepthTex) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+        dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        dsvDesc.Flags = 0u;
+        dsvDesc.Texture2D.MipSlice = 0u;
+
+        ComRef<ID3D11DepthStencilView> nextDsv;
+        hr = device->CreateDepthStencilView(nextDepthTex.get(), &dsvDesc, nextDsv.put());
+        if (FAILED(hr) || !nextDsv) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+
+        ComRef<ID3D11Texture2D> nextWaterTex;
+        ComRef<ID3D11ShaderResourceView> nextWaterSrv;
+        if (needWaterSnapshot) {
+            D3D11_TEXTURE2D_DESC waterDepthDesc = depthDesc;
+            waterDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            waterDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+            hr = device->CreateTexture2D(&waterDepthDesc, nullptr, nextWaterTex.put());
+            if (FAILED(hr) || !nextWaterTex) {
+                return FAILED(hr) ? hr : E_FAIL;
+            }
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC waterDepthSrvDesc{};
+            waterDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            waterDepthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            waterDepthSrvDesc.Texture2D.MostDetailedMip = 0u;
+            waterDepthSrvDesc.Texture2D.MipLevels = 1u;
+
+            hr = device->CreateShaderResourceView(
+                nextWaterTex.get(), &waterDepthSrvDesc, nextWaterSrv.put());
+            if (FAILED(hr) || !nextWaterSrv) {
+                return FAILED(hr) ? hr : E_FAIL;
+            }
+        }
+
+        depthTex = std::move(nextDepthTex);
+        dsv = std::move(nextDsv);
+        waterDepthSnapshotTex = std::move(nextWaterTex);
+        waterDepthSnapshotSrv = std::move(nextWaterSrv);
+        width = targetWidth;
+        height = targetHeight;
+        hasWaterSnapshot = needWaterSnapshot;
+        return S_OK;
+    }
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -10610,7 +10716,11 @@ int main(int argc, char** argv) {
         }
 
         // 3. Validate and upload uniquely resolved STEX textures.
-        const bool useFogView = (opts.fogView != FogViewMode::None);
+        const FogViewMode effectiveFogView =
+            (opts.fogView != FogViewMode::None)
+                ? opts.fogView
+                : (opts.flyMode ? FogViewMode::Interior : FogViewMode::None);
+        const bool useFogView = (effectiveFogView != FogViewMode::None);
         std::unordered_map<std::uint32_t, UploadedStxGpu> uploadedByAssetId;
         std::size_t uploadedUniqueDeclaredMips = 0u;
         std::size_t uploadedUniqueBaseOnly = 0u;
@@ -10755,7 +10865,7 @@ int main(int argc, char** argv) {
         OverviewCamera camera{};
         std::optional<FogViewState> fogViewState;
         if (useFogView) {
-            const StockTodPolicy todPolicy = isDawnFogView(opts.fogView)
+            const StockTodPolicy todPolicy = isDawnFogView(effectiveFogView)
                 ? StockTodPolicy::OfflineDawn
                 : StockTodPolicy::OfflineNoon;
             const ResolvedStockZoneFog stockFog =
@@ -10766,12 +10876,13 @@ int main(int argc, char** argv) {
                           << "); falling back to illustrative scale-relative fog\n";
             }
             std::optional<ResolvedStockZoneFog> noonCameraSelectionFog;
-            if (opts.fogView == FogViewMode::Dawn || opts.fogSeconds.has_value()) {
+            if (effectiveFogView == FogViewMode::Dawn ||
+                (opts.fogSeconds.has_value() && usesOpenWallSelection(effectiveFogView))) {
                 noonCameraSelectionFog = resolveStockZoneFog(
                     zoneMap, catalog, corpus, StockTodPolicy::OfflineNoon);
             }
             fogViewState = buildFogViewSetup(
-                opts.fogView,
+                effectiveFogView,
                 zoneMap,
                 *meshBoundary,
                 visibleFaceMask,
@@ -10874,7 +10985,7 @@ int main(int argc, char** argv) {
                     ? fogViewState->stockFog.timeOfDaySeconds
                     : (opts.fogSeconds.has_value()
                            ? *opts.fogSeconds
-                           : (isDawnFogView(opts.fogView)
+                           : (isDawnFogView(effectiveFogView)
                                   ? kStockOfflineDawnTargetSeconds
                                   : kStockOfflineCaptureTodSeconds));
             fogTerrainLighting =
@@ -10958,32 +11069,429 @@ int main(int argc, char** argv) {
 
             placedModels->uploadStats =
                 placedModels->gpuCache.uploadSceneTextures(device.get(), placedModels->scene);
-            placedModels->missedSkins = collectMissedSkinDiagnostics(
-                placedModels->resolved,
-                placedModels->scene,
-                placedModels->modelCorpus,
-                modelStxCorpus,
-                catalog,
-                modelScopedStx.active ? &modelScopedStx : nullptr);
-            if (placedModels->hasHuntSpawns) {
-                placedModels->huntSkinOverrideMisses = collectHuntSkinOverrideMisses(
+            if (!opts.flyMode) {
+                placedModels->missedSkins = collectMissedSkinDiagnostics(
                     placedModels->resolved,
                     placedModels->scene,
                     placedModels->modelCorpus,
                     modelStxCorpus,
                     catalog,
                     modelScopedStx.active ? &modelScopedStx : nullptr);
+                if (placedModels->hasHuntSpawns) {
+                    placedModels->huntSkinOverrideMisses = collectHuntSkinOverrideMisses(
+                        placedModels->resolved,
+                        placedModels->scene,
+                        placedModels->modelCorpus,
+                        modelStxCorpus,
+                        catalog,
+                        modelScopedStx.active ? &modelScopedStx : nullptr);
+                }
+                placedModels->instanceVisibility = computePlacedModelGeometricVisibility(
+                    placedModels->resolved,
+                    placedModels->scene,
+                    camera,
+                    opts.width,
+                    opts.height,
+                    fogViewState.has_value() ? &(*fogViewState) : nullptr,
+                    &placedModels->vegetationInFrustumCount,
+                    &placedModels->vegetationInFogRangeCount,
+                    &placedModels->vegetationInVis10RangeCount);
             }
-            placedModels->instanceVisibility = computePlacedModelGeometricVisibility(
-                placedModels->resolved,
-                placedModels->scene,
-                camera,
-                opts.width,
-                opts.height,
-                fogViewState.has_value() ? &(*fogViewState) : nullptr,
-                &placedModels->vegetationInFrustumCount,
-                &placedModels->vegetationInFogRangeCount,
-                &placedModels->vegetationInVis10RangeCount);
+        }
+
+        // Partition known buildZoneScene batch order once (shared between offscreen capture and --fly):
+        //   1) Opaque non-water terrain (layer 0, writes terrain depth)
+        //   2) Non-water terrain overlays (layer > 0, DepthMode::ReadOnly, leaves depth unchanged)
+        //   3) One depth-aware water pass (layer 0 water, including swamp_water, reading one depth snapshot)
+        //   4) Any water-face overlays (layer > 0 on water faces, if present)
+        const pp::detail::mesh_boundary::ZoneMaterialMetadata zoneMatMeta =
+            pp::detail::mesh_boundary::classifyZoneMaterials(zoneMap);
+        struct WaterBatchEntry {
+            std::size_t batchIndex = 0u;
+            float fadeDepth = 0.f;
+        };
+        std::vector<std::size_t> opaqueTerrainBatches;
+        std::vector<std::size_t> terrainOverlayBatches;
+        std::vector<WaterBatchEntry> waterBatches;
+        std::vector<std::size_t> waterOverlayBatches;
+        std::vector<bool> waterFaceMask(zoneMap.triangles.size(), false);
+
+        opaqueTerrainBatches.reserve(scene.batches.size());
+        for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
+            const auto& batch = scene.batches[b];
+            if (batch.layerOrdinal == 0u) {
+                float fadeDepth = 0.f;
+                if (analyzeZoneWaterBatch(zoneMap, zoneMatMeta, batch, fadeDepth)) {
+                    waterBatches.push_back(WaterBatchEntry{b, fadeDepth});
+                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
+                        if (faceIdx < waterFaceMask.size()) {
+                            waterFaceMask[faceIdx] = true;
+                        }
+                    }
+                } else {
+                    opaqueTerrainBatches.push_back(b);
+                }
+            } else {
+                bool touchesWaterFace = false;
+                if (!waterBatches.empty()) {
+                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
+                        if (faceIdx < waterFaceMask.size() && waterFaceMask[faceIdx]) {
+                            touchesWaterFace = true;
+                            break;
+                        }
+                    }
+                }
+                if (touchesWaterFace) {
+                    waterOverlayBatches.push_back(b);
+                } else {
+                    terrainOverlayBatches.push_back(b);
+                }
+            }
+        }
+
+        const bool hasOpaqueOrCutoutModels =
+            placedModels.has_value() &&
+            (placedModels->mergedDrawScene.stats.batchesOpaque +
+             placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u;
+        const bool hasAlphaBlendModels =
+            placedModels.has_value() &&
+            placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u;
+
+        // Opt-in real-time interactive --fly map viewer path: shares the already-loaded
+        // hardware D3D11 device/context, renderer shaders, terrain/water/model batches,
+        // GPU textures, and mandatory boundary fog policy with zero per-frame readbacks
+        // or asset reloading.
+        if (opts.flyMode) {
+            pp::require(fogViewState.has_value(),
+                        "fly viewer requires mandatory boundary fog state");
+
+            std::vector<ID3D11ShaderResourceView*> terrainBatchSrvs(scene.batches.size(), nullptr);
+            for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
+                const auto& batch = scene.batches[b];
+                if (batch.texture.id == kDiagnosticTextureId) {
+                    terrainBatchSrvs[b] = diagnosticSrv.get();
+                } else {
+                    const auto it = uploadedByAssetId.find(batch.texture.id);
+                    pp::require(it != uploadedByAssetId.end() && it->second.ok && it->second.srv,
+                                "missing uploaded GPU texture SRV for resolved terrain batch");
+                    terrainBatchSrvs[b] = it->second.srv.get();
+                }
+            }
+
+            const bool needWaterDepthSnapshot = !waterBatches.empty();
+            FlyDepthTargets flyDepth{};
+            hr = flyDepth.ensure(device.get(), opts.width, opts.height, needWaterDepthSnapshot);
+            pp::require(SUCCEEDED(hr), "failed to create fly viewer depth resources");
+
+            std::optional<pp::BoundaryFogPolicy> flyOuterPolicy;
+            pp::BoundaryFogRange cachedOuterRange{};
+            bool hasCachedOuterRange = false;
+            if (fogViewState->outerCutoffSeparated) {
+                flyOuterPolicy.emplace(fogViewState->outerGroundPolicy);
+                cachedOuterRange = pp::BoundaryFogRange{
+                    fogViewState->viewFog.fog.start,
+                    fogViewState->viewFog.fog.end,
+                    fogViewState->viewFog.farClip,
+                };
+                hasCachedOuterRange = true;
+            }
+
+            pp::FlyPose initialPose{};
+            initialPose.x = camera.pose.eye.x;
+            initialPose.y = camera.pose.eye.y;
+            initialPose.z = camera.pose.eye.z;
+            initialPose.yaw = static_cast<float>(
+                std::atan2(camera.basisForward.x, camera.basisForward.z));
+            initialPose.pitch = static_cast<float>(
+                std::asin(std::clamp(camera.basisForward.y, -1.0, 1.0)));
+
+            const double flyFovYRad = kFogViewFovYDeg * kPi / 180.0;
+            const double flyEyeClearanceBase = std::max(0.05, fogViewState->eyeOffset);
+            const double flyInradiusBase = std::max(1.0, fogViewState->inradius);
+            constexpr double kMaxFlyPitchRad = 0.5 * kPi - 0.001;
+
+            std::cout << std::fixed << std::setprecision(4)
+                      << "fly_viewer zone_file=" << opts.zonePath.filename().string()
+                      << " viewport=" << opts.width << "x" << opts.height
+                      << " feature_level=" << featureLevelLabel(featureLevel)
+                      << " fog_mode=" << fogViewModeLabel(effectiveFogView)
+                      << " initial_pose=(" << initialPose.x << "," << initialPose.y << ","
+                      << initialPose.z << ")"
+                      << " initial_yaw_rad=" << initialPose.yaw
+                      << " initial_pitch_rad=" << initialPose.pitch
+                      << " terrain_batches=" << scene.batches.size()
+                      << " water_batches=" << waterBatches.size()
+                      << " model_batches="
+                      << (placedModels.has_value() ? placedModels->mergedDrawScene.batches.size() : 0u)
+                      << " hunt_spawns="
+                      << ((placedModels.has_value() && placedModels->hasHuntSpawns)
+                              ? placedModels->huntSpawnResult.spawns.size()
+                              : 0u)
+                      << "\n";
+
+            bool loggedFlyFrameError = false;
+            auto logFlyErrorOnce = [&](const char* stage, HRESULT errHr) {
+                if (loggedFlyFrameError) {
+                    return;
+                }
+                loggedFlyFrameError = true;
+                std::cerr << "PreyZoneCapture --fly " << stage << " failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(errHr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
+            };
+
+            auto renderFlyFrame = [&](const pp::FlyPose& pose,
+                                      ID3D11RenderTargetView* backbufferRtv) -> void {
+                try {
+                    if (!backbufferRtv ||
+                        !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.z) ||
+                        !std::isfinite(pose.yaw) || !std::isfinite(pose.pitch)) {
+                        return;
+                    }
+
+                    ComRef<ID3D11Resource> rtvResource;
+                    backbufferRtv->GetResource(rtvResource.put());
+                    ComRef<ID3D11Texture2D> rtvTex;
+                    if (!rtvResource ||
+                        FAILED(rtvResource->QueryInterface(
+                            __uuidof(ID3D11Texture2D),
+                            reinterpret_cast<void**>(rtvTex.put()))) ||
+                        !rtvTex) {
+                        return;
+                    }
+
+                    D3D11_TEXTURE2D_DESC rtvTexDesc{};
+                    rtvTex->GetDesc(&rtvTexDesc);
+                    const std::uint32_t rtWidth = rtvTexDesc.Width;
+                    const std::uint32_t rtHeight = rtvTexDesc.Height;
+                    if (rtWidth == 0u || rtHeight == 0u) {
+                        return;
+                    }
+
+                    HRESULT frameHr = flyDepth.ensure(
+                        device.get(), rtWidth, rtHeight, needWaterDepthSnapshot);
+                    if (FAILED(frameHr)) {
+                        logFlyErrorOnce("flyDepth.ensure", frameHr);
+                        return;
+                    }
+
+                    const pp::BoundaryPoint2D frameCamXZ{pose.x, pose.z};
+                    const pp::BoundaryViewFogResult frameViewFog =
+                        fogViewState->policy.evaluateViewFog(frameCamXZ);
+
+                    const double farPlane = pp::boundaryProjectionFar(
+                        frameViewFog.farClip, frameViewFog.blendFactor);
+                    const double nearPlane = std::max(
+                        farPlane * 1e-4,
+                        std::min(farPlane * 0.01,
+                                 std::min(0.20 * flyEyeClearanceBase, 0.005 * flyInradiusBase)));
+                    const double aspect = std::clamp(
+                        static_cast<double>(rtWidth) / static_cast<double>(rtHeight),
+                        1e-4,
+                        1e4);
+
+                    const double yaw = static_cast<double>(pose.yaw);
+                    const double pitch = std::clamp(
+                        static_cast<double>(pose.pitch), -kMaxFlyPitchRad, kMaxFlyPitchRad);
+                    const double cosPitch = std::cos(pitch);
+                    const double sinPitch = std::sin(pitch);
+                    const Vec3d lookDir = normalize3(
+                        Vec3d{cosPitch * std::sin(yaw), sinPitch, cosPitch * std::cos(yaw)},
+                        Vec3d{0.0, 0.0, 1.0});
+
+                    pp::CameraPose frameCamPose{};
+                    frameCamPose.eye = pp::Point{pose.x, pose.y, pose.z};
+                    frameCamPose.lookDirection = pp::Point{
+                        static_cast<float>(lookDir.x),
+                        static_cast<float>(lookDir.y),
+                        static_cast<float>(lookDir.z),
+                    };
+                    frameCamPose.up = pp::Point{0.f, 1.f, 0.f};
+                    frameCamPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+                    pp::PerspectiveParams framePersp{};
+                    framePersp.verticalFovRadians = static_cast<float>(flyFovYRad);
+                    framePersp.aspectRatio = static_cast<float>(aspect);
+                    framePersp.nearPlane = static_cast<float>(nearPlane);
+                    framePersp.farPlane = static_cast<float>(farPlane);
+                    framePersp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+                    const pp::CameraMatrices frameMats =
+                        pp::buildCameraMatrices(frameCamPose, framePersp);
+
+                    for (auto& batch : scene.batches) {
+                        batch.viewProjection = frameMats.viewProjection;
+                        batch.fog = frameViewFog.fog;
+                    }
+                    if (placedModels.has_value()) {
+                        for (auto& pmb : placedModels->mergedDrawScene.batches) {
+                            pmb.batch.viewProjection = frameMats.viewProjection;
+                            if (pmb.batch.fog.enabled) {
+                                pmb.batch.fog = frameViewFog.fog;
+                            }
+                        }
+                    }
+
+                    const float clearColor[4] = {
+                        frameViewFog.fog.color[0],
+                        frameViewFog.fog.color[1],
+                        frameViewFog.fog.color[2],
+                        1.0f,
+                    };
+                    context->ClearRenderTargetView(backbufferRtv, clearColor);
+                    context->ClearDepthStencilView(flyDepth.dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+                    pp::d3d11::OffscreenPassTarget frameTarget{};
+                    frameTarget.colorTarget = backbufferRtv;
+                    frameTarget.depthTarget = flyDepth.dsv.get();
+                    frameTarget.viewport = pp::Viewport{
+                        0.f,
+                        0.f,
+                        static_cast<float>(rtWidth),
+                        static_cast<float>(rtHeight),
+                        0.f,
+                        1.f,
+                    };
+                    frameTarget.boundaryFog = &fogViewState->policy;
+                    frameTarget.cameraXZ = frameCamXZ;
+                    frameTarget.farClipGuard = pp::d3d11::BoundaryFarClipGuard{};
+                    frameTarget.boundaryFogRangePolicy =
+                        pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+                    frameHr = renderer.drawBoundarySky(
+                        frameTarget,
+                        kIllustrativeSkyZenith,
+                        static_cast<float>(pitch),
+                        framePersp.verticalFovRadians);
+                    if (FAILED(frameHr)) {
+                        logFlyErrorOnce("drawBoundarySky", frameHr);
+                        return;
+                    }
+
+                    const pp::BoundaryFogPolicy* activeSceneFogPolicy = &fogViewState->policy;
+                    if (fogViewState->outerCutoffSeparated) {
+                        const pp::BoundaryFogRange activeRange{
+                            frameViewFog.fog.start,
+                            frameViewFog.fog.end,
+                            frameViewFog.farClip,
+                        };
+                        if (!hasCachedOuterRange ||
+                            !flyOuterPolicy.has_value() ||
+                            activeRange.fogStart != cachedOuterRange.fogStart ||
+                            activeRange.fogEnd != cachedOuterRange.fogEnd ||
+                            activeRange.farClip != cachedOuterRange.farClip) {
+                            pp::BoundaryViewFogConfig outerCfg{};
+                            outerCfg.original = activeRange;
+                            outerCfg.custom = activeRange;
+                            outerCfg.color = frameViewFog.fog.color;
+                            outerCfg.blendWidth = fogViewState->policy.viewConfig().blendWidth;
+                            outerCfg.farClipConstraint =
+                                pp::BoundaryFarClipConstraint::AtLeastFogEnd;
+                            flyOuterPolicy.emplace(
+                                fogViewState->outerGroundPolicy.polygon(),
+                                outerCfg,
+                                fogViewState->outerGroundPolicy.wallFadeWidth());
+                            cachedOuterRange = activeRange;
+                            hasCachedOuterRange = true;
+                        }
+                        activeSceneFogPolicy = &(*flyOuterPolicy);
+                    }
+                    frameTarget.boundaryFog = activeSceneFogPolicy;
+
+                    for (std::size_t b : opaqueTerrainBatches) {
+                        frameHr = renderer.submitBatch(
+                            frameTarget, scene.batches[b], terrainBatchSrvs[b]);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("submitBatch(terrain)", frameHr);
+                            return;
+                        }
+                    }
+
+                    for (std::size_t b : terrainOverlayBatches) {
+                        frameHr = renderer.submitBatch(
+                            frameTarget, scene.batches[b], terrainBatchSrvs[b]);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("submitBatch(terrainOverlay)", frameHr);
+                            return;
+                        }
+                    }
+
+                    if (hasOpaqueOrCutoutModels) {
+                        frameHr = pp::d3d11::submitPlacedModelPass(
+                            renderer,
+                            frameTarget,
+                            placedModels->mergedDrawScene,
+                            placedModels->gpuCache,
+                            pp::ModelPassFilter::OpaqueAndAlphaTest,
+                            nullptr,
+                            true);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("submitPlacedModelPass(OpaqueAndAlphaTest)", frameHr);
+                            return;
+                        }
+                    }
+
+                    if (needWaterDepthSnapshot) {
+                        context->CopyResource(
+                            flyDepth.waterDepthSnapshotTex.get(),
+                            flyDepth.depthTex.get());
+                        for (const WaterBatchEntry& entry : waterBatches) {
+                            frameHr = renderer.submitWaterBatch(
+                                frameTarget,
+                                scene.batches[entry.batchIndex],
+                                terrainBatchSrvs[entry.batchIndex],
+                                flyDepth.waterDepthSnapshotSrv.get(),
+                                entry.fadeDepth);
+                            if (FAILED(frameHr)) {
+                                logFlyErrorOnce("submitWaterBatch", frameHr);
+                                return;
+                            }
+                        }
+                    }
+
+                    for (std::size_t b : waterOverlayBatches) {
+                        frameHr = renderer.submitBatch(
+                            frameTarget, scene.batches[b], terrainBatchSrvs[b]);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("submitBatch(waterOverlay)", frameHr);
+                            return;
+                        }
+                    }
+
+                    if (hasAlphaBlendModels) {
+                        pp::sortPlacedModelBatchesForDraw(
+                            placedModels->mergedDrawScene, frameCamPose.eye);
+                        frameHr = pp::d3d11::submitPlacedModelPass(
+                            renderer,
+                            frameTarget,
+                            placedModels->mergedDrawScene,
+                            placedModels->gpuCache,
+                            pp::ModelPassFilter::AlphaBlendOnly,
+                            nullptr,
+                            true);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("submitPlacedModelPass(AlphaBlendOnly)", frameHr);
+                            return;
+                        }
+                    }
+                } catch (const std::exception& ex) {
+                    if (!loggedFlyFrameError) {
+                        loggedFlyFrameError = true;
+                        std::cerr << "PreyZoneCapture --fly frame exception: " << ex.what() << "\n";
+                    }
+                }
+            };
+
+            return pp::runFlyWindow(
+                device.get(),
+                context.get(),
+                static_cast<unsigned>(opts.width),
+                static_cast<unsigned>(opts.height),
+                initialPose,
+                renderFlyFrame);
         }
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
@@ -11110,56 +11618,6 @@ int main(int argc, char** argv) {
         std::size_t trianglesResolved = 0u;
         std::size_t trianglesDiagnostic = 0u;
 
-        // Partition known buildZoneScene batch order into:
-        //   1) Opaque non-water terrain (layer 0, writes terrain depth)
-        //   2) Non-water terrain overlays (layer > 0, DepthMode::ReadOnly, leaves depth unchanged)
-        //   3) One depth-aware water pass (layer 0 water, including swamp_water, reading one depth snapshot)
-        //   4) Any water-face overlays (layer > 0 on water faces, if present)
-        const pp::detail::mesh_boundary::ZoneMaterialMetadata zoneMatMeta =
-            pp::detail::mesh_boundary::classifyZoneMaterials(zoneMap);
-        struct WaterBatchEntry {
-            std::size_t batchIndex = 0u;
-            float fadeDepth = 0.f;
-        };
-        std::vector<std::size_t> opaqueTerrainBatches;
-        std::vector<std::size_t> terrainOverlayBatches;
-        std::vector<WaterBatchEntry> waterBatches;
-        std::vector<std::size_t> waterOverlayBatches;
-        std::vector<bool> waterFaceMask(zoneMap.triangles.size(), false);
-
-        opaqueTerrainBatches.reserve(scene.batches.size());
-        for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
-            const auto& batch = scene.batches[b];
-            if (batch.layerOrdinal == 0u) {
-                float fadeDepth = 0.f;
-                if (analyzeZoneWaterBatch(zoneMap, zoneMatMeta, batch, fadeDepth)) {
-                    waterBatches.push_back(WaterBatchEntry{b, fadeDepth});
-                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
-                        if (faceIdx < waterFaceMask.size()) {
-                            waterFaceMask[faceIdx] = true;
-                        }
-                    }
-                } else {
-                    opaqueTerrainBatches.push_back(b);
-                }
-            } else {
-                bool touchesWaterFace = false;
-                if (!waterBatches.empty()) {
-                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
-                        if (faceIdx < waterFaceMask.size() && waterFaceMask[faceIdx]) {
-                            touchesWaterFace = true;
-                            break;
-                        }
-                    }
-                }
-                if (touchesWaterFace) {
-                    waterOverlayBatches.push_back(b);
-                } else {
-                    terrainOverlayBatches.push_back(b);
-                }
-            }
-        }
-
         auto resolveBatchSrv = [&](std::size_t b) -> ID3D11ShaderResourceView* {
             const auto& batch = scene.batches[b];
             const std::size_t triCount = batch.indices.size() / 3u;
@@ -11211,14 +11669,6 @@ int main(int argc, char** argv) {
                 return 3;
             }
         }
-
-        const bool hasOpaqueOrCutoutModels =
-            placedModels.has_value() &&
-            (placedModels->mergedDrawScene.stats.batchesOpaque +
-             placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u;
-        const bool hasAlphaBlendModels =
-            placedModels.has_value() &&
-            placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u;
 
         ComRef<ID3D11Texture2D> preModelDepthStaging;
         ComRef<ID3D11Texture2D> postOpaqueModelDepthStaging;

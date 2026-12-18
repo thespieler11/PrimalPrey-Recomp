@@ -1,0 +1,1057 @@
+#pragma once
+
+#if !defined(_WIN32)
+#error "pp::runFlyWindow requires Windows"
+#endif
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <dxgi1_2.h>
+
+// <winuser.h> defines DrawState as DrawStateA/DrawStateW, which collides with
+// pp::DrawState in core/scene.hpp when included after this header.
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include "../core/free_fly.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace pp {
+namespace detail {
+
+template <class T>
+class FlyComRef {
+public:
+    FlyComRef() noexcept = default;
+    ~FlyComRef() noexcept { reset(); }
+
+    FlyComRef(const FlyComRef&) = delete;
+    FlyComRef& operator=(const FlyComRef&) = delete;
+
+    FlyComRef(FlyComRef&& other) noexcept : ptr_(other.ptr_) {
+        other.ptr_ = nullptr;
+    }
+
+    FlyComRef& operator=(FlyComRef&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = other.ptr_;
+            other.ptr_ = nullptr;
+        }
+        return *this;
+    }
+
+    void reset() noexcept {
+        if (ptr_) {
+            ptr_->Release();
+            ptr_ = nullptr;
+        }
+    }
+
+    T* get() const noexcept { return ptr_; }
+    T* operator->() const noexcept { return ptr_; }
+
+    T** put() noexcept {
+        reset();
+        return &ptr_;
+    }
+
+    explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+private:
+    T* ptr_ = nullptr;
+};
+
+template <class Fn>
+inline bool isFlyCallbackReady(const Fn& fn) noexcept {
+    if constexpr (std::is_pointer_v<std::decay_t<Fn>>) {
+        return fn != nullptr;
+    } else {
+        return true;
+    }
+}
+
+template <class R, class... Args>
+inline bool isFlyCallbackReady(const std::function<R(Args...)>& fn) noexcept {
+    return static_cast<bool>(fn);
+}
+
+inline HCURSOR loadArrowCursor() noexcept {
+    // IDC_ARROW expands via MAKEINTRESOURCE (LPSTR when UNICODE is undefined, as in
+    // PreyZoneCapture/zone_capture.cpp), so convert its integer resource ID to LPCWSTR
+    // explicitly before passing it to LoadCursorW.
+    return LoadCursorW(
+        nullptr,
+        reinterpret_cast<LPCWSTR>(reinterpret_cast<ULONG_PTR>(IDC_ARROW)));
+}
+
+inline bool isFiniteFlyPose(const FlyPose& pose) noexcept {
+    return std::isfinite(pose.x) &&
+           std::isfinite(pose.y) &&
+           std::isfinite(pose.z) &&
+           std::isfinite(pose.yaw) &&
+           std::isfinite(pose.pitch);
+}
+
+inline void formatFlyWindowClassName(wchar_t (&out)[64], std::uintptr_t token) noexcept {
+    static constexpr wchar_t kPrefix[] = L"PreyNativeFlyWindow_";
+    static constexpr wchar_t kHex[] = L"0123456789ABCDEF";
+    std::size_t pos = 0u;
+    for (std::size_t i = 0u; kPrefix[i] != L'\0' && pos + 1u < 64u; ++i) {
+        out[pos++] = kPrefix[i];
+    }
+    constexpr int kHexDigits = static_cast<int>(sizeof(std::uintptr_t) * 2u);
+    for (int shift = (kHexDigits - 1) * 4; shift >= 0 && pos + 1u < 64u; shift -= 4) {
+        out[pos++] = kHex[(token >> shift) & 0xFu];
+    }
+    out[pos] = L'\0';
+}
+
+enum class FlyEscAction : std::uint8_t {
+    None = 0,
+    DisengageCursor = 1,
+    CloseWindow = 2,
+};
+
+struct FlyInputState {
+    bool hasFocus = false;
+    bool engaged = false;
+
+    bool keyW = false;
+    bool keyA = false;
+    bool keyS = false;
+    bool keyD = false;
+    bool keyQ = false;
+    bool keyE = false;
+    bool keyLeftShift = false;
+    bool keyRightShift = false;
+    bool keyEsc = false;
+
+    double pendingMouseX = 0.0;
+    double pendingMouseY = 0.0;
+
+    void clearKeys() noexcept {
+        keyW = false;
+        keyA = false;
+        keyS = false;
+        keyD = false;
+        keyQ = false;
+        keyE = false;
+        keyLeftShift = false;
+        keyRightShift = false;
+        keyEsc = false;
+    }
+
+    void clearMouseDelta() noexcept {
+        pendingMouseX = 0.0;
+        pendingMouseY = 0.0;
+    }
+
+    void clearAll() noexcept {
+        clearKeys();
+        clearMouseDelta();
+        engaged = false;
+    }
+
+    FlyEscAction onRawKeyboard(USHORT vkey, USHORT makeCode, USHORT flags) noexcept {
+        if (!hasFocus || vkey == 0xFFu) {
+            return FlyEscAction::None;
+        }
+        const bool keyUp = (flags & RI_KEY_BREAK) != 0u;
+        const bool keyDown = !keyUp;
+
+        switch (vkey) {
+            case 'W':
+                keyW = keyDown;
+                break;
+            case 'A':
+                keyA = keyDown;
+                break;
+            case 'S':
+                keyS = keyDown;
+                break;
+            case 'D':
+                keyD = keyDown;
+                break;
+            case 'Q':
+                keyQ = keyDown;
+                break;
+            case 'E':
+                keyE = keyDown;
+                break;
+            case VK_LSHIFT:
+                keyLeftShift = keyDown;
+                break;
+            case VK_RSHIFT:
+                keyRightShift = keyDown;
+                break;
+            case VK_SHIFT: {
+                // Ignore fake E0/E1-prefixed shift scancodes synthesized for extended keys.
+                if ((flags & (RI_KEY_E0 | RI_KEY_E1)) != 0u) {
+                    break;
+                }
+                const UINT mapped = MapVirtualKeyW(makeCode, MAPVK_VSC_TO_VK_EX);
+                if (mapped == VK_RSHIFT) {
+                    keyRightShift = keyDown;
+                } else {
+                    keyLeftShift = keyDown;
+                }
+                break;
+            }
+            case VK_ESCAPE: {
+                if (keyDown) {
+                    if (!keyEsc) {
+                        keyEsc = true;
+                        return engaged ? FlyEscAction::DisengageCursor
+                                       : FlyEscAction::CloseWindow;
+                    }
+                } else {
+                    keyEsc = false;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return FlyEscAction::None;
+    }
+
+    void onRawMouse(const RAWMOUSE& mouse) noexcept {
+        if (!hasFocus || !engaged) {
+            return;
+        }
+        if ((mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0u) {
+            return;
+        }
+        pendingMouseX += static_cast<double>(mouse.lLastX);
+        pendingMouseY += static_cast<double>(mouse.lLastY);
+    }
+
+    FlyInput consumeFrameInput() noexcept {
+        FlyInput out{};
+        if (hasFocus) {
+            out.forward = (keyW ? 1.f : 0.f) - (keyS ? 1.f : 0.f);
+            out.right = (keyD ? 1.f : 0.f) - (keyA ? 1.f : 0.f);
+            out.up = (keyE ? 1.f : 0.f) - (keyQ ? 1.f : 0.f);
+            out.fast = keyLeftShift || keyRightShift;
+            if (engaged) {
+                const float dx = static_cast<float>(pendingMouseX);
+                const float dy = static_cast<float>(pendingMouseY);
+                out.mouseX = std::isfinite(dx) ? dx : 0.f;
+                out.mouseY = std::isfinite(dy) ? dy : 0.f;
+            } else {
+                out.mouseX = 0.f;
+                out.mouseY = 0.f;
+            }
+        }
+        clearMouseDelta();
+        return out;
+    }
+};
+
+class FlyWindowHost {
+public:
+    static constexpr DWORD kWindowStyle =
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    static constexpr DWORD kWindowExStyle = 0u;
+    static constexpr double kMaxDtSeconds = 0.1;
+
+    FlyWindowHost() noexcept = default;
+    ~FlyWindowHost() noexcept {
+        teardown();
+    }
+
+    FlyWindowHost(const FlyWindowHost&) = delete;
+    FlyWindowHost& operator=(const FlyWindowHost&) = delete;
+    FlyWindowHost(FlyWindowHost&&) = delete;
+    FlyWindowHost& operator=(FlyWindowHost&&) = delete;
+
+    bool initialize(ID3D11Device* device,
+                    ID3D11DeviceContext* context,
+                    unsigned width,
+                    unsigned height) noexcept {
+        teardown();
+
+        if (!device || !context) {
+            return false;
+        }
+        if (context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+            return false;
+        }
+        {
+            FlyComRef<ID3D11Device> contextDevice;
+            context->GetDevice(contextDevice.put());
+            if (contextDevice.get() != device) {
+                return false;
+            }
+        }
+        constexpr unsigned kMaxDim = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        if (width == 0u || height == 0u || width > kMaxDim || height > kMaxDim) {
+            return false;
+        }
+        if (width > static_cast<unsigned>((std::numeric_limits<LONG>::max)() / 2) ||
+            height > static_cast<unsigned>((std::numeric_limits<LONG>::max)() / 2)) {
+            return false;
+        }
+
+        context_ = context;
+        width_ = width;
+        height_ = height;
+        hInstance_ = GetModuleHandleW(nullptr);
+        formatFlyWindowClassName(className_, reinterpret_cast<std::uintptr_t>(this));
+
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(WNDCLASSEXW);
+        wc.style = CS_OWNDC;
+        wc.lpfnWndProc = &FlyWindowHost::windowProc;
+        wc.hInstance = hInstance_;
+        wc.hCursor = loadArrowCursor();
+        wc.lpszClassName = className_;
+        if (RegisterClassExW(&wc) == 0u) {
+            return false;
+        }
+        classRegistered_ = true;
+
+        RECT rect{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+        if (!AdjustWindowRectEx(&rect, kWindowStyle, FALSE, kWindowExStyle)) {
+            teardown();
+            return false;
+        }
+        const int outerWidth = static_cast<int>(rect.right - rect.left);
+        const int outerHeight = static_cast<int>(rect.bottom - rect.top);
+        if (outerWidth <= 0 || outerHeight <= 0) {
+            teardown();
+            return false;
+        }
+
+        // No WS_VISIBLE / WS_EX_TOPMOST: window is shown via SetWindowPos(SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        // so it never activates or steals focus.
+        hwnd_ = CreateWindowExW(
+            kWindowExStyle,
+            className_,
+            L"Primal Prey / Free-Fly",
+            kWindowStyle,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            outerWidth,
+            outerHeight,
+            nullptr,
+            nullptr,
+            hInstance_,
+            this);
+        if (!hwnd_) {
+            teardown();
+            return false;
+        }
+
+        if (!createSwapChainAndRtv(device)) {
+            teardown();
+            return false;
+        }
+
+        if (!registerForegroundRawInput()) {
+            teardown();
+            return false;
+        }
+
+        // Show without activating or stealing focus from the user's current foreground window.
+        // Use SetWindowPos rather than ShowWindow(..., SW_SHOWNOACTIVATE) because Windows
+        // overrides the first ShowWindow() call in a process with STARTUPINFO::wShowWindow
+        // (typically SW_SHOWNORMAL), which would activate the window and steal focus.
+        SetWindowPos(
+            hwnd_,
+            nullptr,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        return true;
+    }
+
+    template <class RenderCallback>
+    int runLoop(FlyPose initial, RenderCallback& callback) {
+        using Clock = std::chrono::steady_clock;
+
+        FlyPose pose = initial;
+        auto lastTick = Clock::now();
+        int exitCode = 0;
+
+        while (!quitRequested_) {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) {
+                    quitRequested_ = true;
+                    exitCode = static_cast<int>(msg.wParam);
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (quitRequested_ || !hwnd_ || !swapChain_ || !backBufferRtv_) {
+                break;
+            }
+
+            if (IsIconic(hwnd_)) {
+                input_.hasFocus = false;
+                inMenuLoop_ = false;
+                inSizeMove_ = false;
+                clearInputAndDisengage();
+                lastTick = Clock::now();
+                MsgWaitForMultipleObjects(0u, nullptr, FALSE, 50u, QS_ALLINPUT);
+                continue;
+            }
+
+            // Defensive foreground check so lost focus never leaves keys stuck or cursor trapped.
+            if (GetForegroundWindow() != hwnd_ &&
+                (input_.hasFocus || hasCursorHold())) {
+                input_.hasFocus = false;
+                inMenuLoop_ = false;
+                inSizeMove_ = false;
+                clearInputAndDisengage();
+            }
+
+            const auto now = Clock::now();
+            double dt = std::chrono::duration<double>(now - lastTick).count();
+            lastTick = now;
+            if (!std::isfinite(dt) || dt < 0.0) {
+                dt = 0.0;
+            } else if (dt > kMaxDtSeconds) {
+                dt = kMaxDtSeconds;
+            }
+
+            const FlyInput frameInput = input_.consumeFrameInput();
+            stepFly(pose, frameInput, static_cast<float>(dt));
+
+            ID3D11RenderTargetView* rtv = backBufferRtv_.get();
+            context_->OMSetRenderTargets(1u, &rtv, nullptr);
+            D3D11_VIEWPORT viewport{};
+            viewport.TopLeftX = 0.f;
+            viewport.TopLeftY = 0.f;
+            viewport.Width = static_cast<float>(width_);
+            viewport.Height = static_cast<float>(height_);
+            viewport.MinDepth = 0.f;
+            viewport.MaxDepth = 1.f;
+            context_->RSSetViewports(1u, &viewport);
+
+            callback(static_cast<const FlyPose&>(pose), rtv);
+
+            const HRESULT presentHr = swapChain_->Present(1u, 0u);
+            if (presentHr == DXGI_STATUS_OCCLUDED) {
+                MsgWaitForMultipleObjects(0u, nullptr, FALSE, 16u, QS_ALLINPUT);
+                lastTick = Clock::now();
+                continue;
+            }
+            if (FAILED(presentHr)) {
+                exitCode = 1;
+                break;
+            }
+        }
+
+        disengageCursor();
+        return exitCode;
+    }
+
+    void teardown() noexcept {
+        input_.hasFocus = false;
+        inMenuLoop_ = false;
+        inSizeMove_ = false;
+        clearInputAndDisengage();
+        unregisterRawInput();
+        releaseSwapChainResources();
+        context_ = nullptr;
+
+        if (hwnd_) {
+            HWND target = hwnd_;
+            hwnd_ = nullptr;
+            DestroyWindow(target);
+        }
+        if (classRegistered_) {
+            UnregisterClassW(className_, hInstance_);
+            classRegistered_ = false;
+        }
+        rawInputBuffer_.clear();
+        quitRequested_ = false;
+    }
+
+private:
+    void releaseSwapChainResources() noexcept {
+        if (context_) {
+            context_->OMSetRenderTargets(0u, nullptr, nullptr);
+        }
+        backBufferRtv_.reset();
+        if (context_) {
+            context_->Flush();
+        }
+        swapChain_.reset();
+    }
+    bool createSwapChainAndRtv(ID3D11Device* device) noexcept {
+        FlyComRef<IDXGIDevice> dxgiDevice;
+        if (FAILED(device->QueryInterface(
+                __uuidof(IDXGIDevice),
+                reinterpret_cast<void**>(dxgiDevice.put()))) ||
+            !dxgiDevice) {
+            return false;
+        }
+
+        FlyComRef<IDXGIAdapter> adapter;
+        if (FAILED(dxgiDevice->GetAdapter(adapter.put())) || !adapter) {
+            return false;
+        }
+
+        FlyComRef<IDXGIFactory> factory;
+        if (FAILED(adapter->GetParent(
+                __uuidof(IDXGIFactory),
+                reinterpret_cast<void**>(factory.put()))) ||
+            !factory) {
+            return false;
+        }
+
+        FlyComRef<IDXGIFactory2> factory2;
+        if (SUCCEEDED(factory->QueryInterface(
+                __uuidof(IDXGIFactory2),
+                reinterpret_cast<void**>(factory2.put()))) &&
+            factory2) {
+            DXGI_SWAP_CHAIN_DESC1 desc1{};
+            desc1.Width = width_;
+            desc1.Height = height_;
+            desc1.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc1.Stereo = FALSE;
+            desc1.SampleDesc.Count = 1u;
+            desc1.SampleDesc.Quality = 0u;
+            desc1.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            desc1.BufferCount = 2u;
+            desc1.Scaling = DXGI_SCALING_STRETCH;
+            desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            desc1.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+            desc1.Flags = 0u;
+
+            FlyComRef<IDXGISwapChain1> swapChain1;
+            HRESULT hr = factory2->CreateSwapChainForHwnd(
+                device, hwnd_, &desc1, nullptr, nullptr, swapChain1.put());
+            if (FAILED(hr)) {
+                desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+                hr = factory2->CreateSwapChainForHwnd(
+                    device, hwnd_, &desc1, nullptr, nullptr, swapChain1.put());
+            }
+            if (SUCCEEDED(hr) && swapChain1) {
+                swapChain1->QueryInterface(
+                    __uuidof(IDXGISwapChain),
+                    reinterpret_cast<void**>(swapChain_.put()));
+            }
+        }
+
+        if (!swapChain_) {
+            DXGI_SWAP_CHAIN_DESC desc{};
+            desc.BufferDesc.Width = width_;
+            desc.BufferDesc.Height = height_;
+            desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1u;
+            desc.SampleDesc.Quality = 0u;
+            desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            desc.BufferCount = 2u;
+            desc.OutputWindow = hwnd_;
+            desc.Windowed = TRUE;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+            desc.Flags = 0u;
+
+            if (FAILED(factory->CreateSwapChain(device, &desc, swapChain_.put())) || !swapChain_) {
+                return false;
+            }
+        }
+
+        // Disable DXGI Alt+Enter fullscreen toggle and automatic window state changes.
+        FlyComRef<IDXGIFactory> swapChainFactory;
+        if (SUCCEEDED(swapChain_->GetParent(
+                __uuidof(IDXGIFactory),
+                reinterpret_cast<void**>(swapChainFactory.put()))) &&
+            swapChainFactory) {
+            swapChainFactory->MakeWindowAssociation(
+                hwnd_, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+        } else {
+            factory->MakeWindowAssociation(
+                hwnd_, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+        }
+
+        FlyComRef<ID3D11Texture2D> backBuffer;
+        if (FAILED(swapChain_->GetBuffer(
+                0u,
+                __uuidof(ID3D11Texture2D),
+                reinterpret_cast<void**>(backBuffer.put()))) ||
+            !backBuffer) {
+            return false;
+        }
+
+        if (FAILED(device->CreateRenderTargetView(
+                backBuffer.get(), nullptr, backBufferRtv_.put())) ||
+            !backBufferRtv_) {
+            return false;
+        }
+
+        return true;
+    }
+
+    bool registerForegroundRawInput() noexcept {
+        // Foreground-only raw mouse and raw keyboard: explicitly NO RIDEV_INPUTSINK,
+        // NO RIDEV_NOLEGACY, and NO global input hooks.
+        RAWINPUTDEVICE devices[2]{};
+        devices[0].usUsagePage = 0x01u;
+        devices[0].usUsage = 0x02u; // HID Generic Desktop: Mouse
+        devices[0].dwFlags = 0u;
+        devices[0].hwndTarget = hwnd_;
+
+        devices[1].usUsagePage = 0x01u;
+        devices[1].usUsage = 0x06u; // HID Generic Desktop: Keyboard
+        devices[1].dwFlags = 0u;
+        devices[1].hwndTarget = hwnd_;
+
+        if (!RegisterRawInputDevices(devices, 2u, sizeof(RAWINPUTDEVICE))) {
+            return false;
+        }
+        rawInputRegistered_ = true;
+        return true;
+    }
+
+    void unregisterRawInput() noexcept {
+        if (!rawInputRegistered_) {
+            return;
+        }
+        RAWINPUTDEVICE devices[2]{};
+        devices[0].usUsagePage = 0x01u;
+        devices[0].usUsage = 0x02u;
+        devices[0].dwFlags = RIDEV_REMOVE;
+        devices[0].hwndTarget = nullptr;
+
+        devices[1].usUsagePage = 0x01u;
+        devices[1].usUsage = 0x06u;
+        devices[1].dwFlags = RIDEV_REMOVE;
+        devices[1].hwndTarget = nullptr;
+
+        RegisterRawInputDevices(devices, 2u, sizeof(RAWINPUTDEVICE));
+        rawInputRegistered_ = false;
+    }
+
+    void hideCursorBalanced() noexcept {
+        if (cursorHideCount_ > 0) {
+            return;
+        }
+        while (cursorHideCount_ < 32) {
+            const int count = ShowCursor(FALSE);
+            ++cursorHideCount_;
+            if (count < 0) {
+                break;
+            }
+        }
+    }
+
+    void restoreCursorBalanced() noexcept {
+        while (cursorHideCount_ > 0) {
+            ShowCursor(TRUE);
+            --cursorHideCount_;
+        }
+    }
+
+    bool hasCursorHold() const noexcept {
+        return input_.engaged || cursorClipped_ || cursorCaptured_ || (cursorHideCount_ > 0);
+    }
+
+    bool canAcceptForegroundInput() const noexcept {
+        return hwnd_ &&
+               input_.hasFocus &&
+               !inMenuLoop_ &&
+               !inSizeMove_ &&
+               !IsIconic(hwnd_) &&
+               GetForegroundWindow() == hwnd_;
+    }
+
+    void engageCursor() noexcept {
+        if (!canAcceptForegroundInput() || input_.engaged) {
+            return;
+        }
+        RECT clientRect{};
+        if (!GetClientRect(hwnd_, &clientRect)) {
+            return;
+        }
+        POINT tl{clientRect.left, clientRect.top};
+        POINT br{clientRect.right, clientRect.bottom};
+        if (!ClientToScreen(hwnd_, &tl) || !ClientToScreen(hwnd_, &br) ||
+            br.x <= tl.x || br.y <= tl.y) {
+            return;
+        }
+        RECT clipRect{tl.x, tl.y, br.x, br.y};
+        if (!ClipCursor(&clipRect)) {
+            return;
+        }
+        cursorClipped_ = true;
+        SetCapture(hwnd_);
+        if (GetCapture() != hwnd_) {
+            ClipCursor(nullptr);
+            cursorClipped_ = false;
+            return;
+        }
+        cursorCaptured_ = true;
+        hideCursorBalanced();
+        SetCursor(nullptr);
+        input_.clearMouseDelta();
+        input_.engaged = true;
+    }
+
+    void disengageCursor() noexcept {
+        const bool wasEngaged = hasCursorHold();
+        input_.engaged = false;
+        input_.clearMouseDelta();
+
+        if (cursorClipped_) {
+            ClipCursor(nullptr);
+            cursorClipped_ = false;
+        }
+        restoreCursorBalanced();
+        if (cursorCaptured_) {
+            // Clear flag before ReleaseCapture() because ReleaseCapture sends WM_CAPTURECHANGED synchronously.
+            cursorCaptured_ = false;
+            if (hwnd_ && GetCapture() == hwnd_) {
+                ReleaseCapture();
+            }
+        }
+        if (wasEngaged && hwnd_ && GetForegroundWindow() == hwnd_) {
+            SetCursor(loadArrowCursor());
+        }
+    }
+
+    void clearInputAndDisengage() noexcept {
+        input_.clearAll();
+        disengageCursor();
+    }
+
+    void handleRawInput(WPARAM wParam, LPARAM lParam) noexcept {
+        if (GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT || lParam == 0) {
+            return;
+        }
+        if (!canAcceptForegroundInput()) {
+            return;
+        }
+
+        UINT byteSize = 0u;
+        const auto hRawInput = reinterpret_cast<HRAWINPUT>(lParam);
+        if (GetRawInputData(hRawInput, RID_INPUT, nullptr, &byteSize, sizeof(RAWINPUTHEADER)) != 0u) {
+            return;
+        }
+        if (byteSize < sizeof(RAWINPUTHEADER) || byteSize > (64u * 1024u)) {
+            return;
+        }
+        try {
+            if (rawInputBuffer_.size() < byteSize) {
+                rawInputBuffer_.resize(byteSize);
+            }
+        } catch (...) {
+            return;
+        }
+        const UINT copied = GetRawInputData(
+            hRawInput, RID_INPUT, rawInputBuffer_.data(), &byteSize, sizeof(RAWINPUTHEADER));
+        if (copied == static_cast<UINT>(-1) || copied != byteSize) {
+            return;
+        }
+
+        const auto* raw = reinterpret_cast<const RAWINPUT*>(rawInputBuffer_.data());
+        if (raw->header.dwType == RIM_TYPEMOUSE) {
+            if (copied < offsetof(RAWINPUT, data.mouse) + sizeof(RAWMOUSE)) {
+                return;
+            }
+            input_.onRawMouse(raw->data.mouse);
+        } else if (raw->header.dwType == RIM_TYPEKEYBOARD) {
+            if (copied < offsetof(RAWINPUT, data.keyboard) + sizeof(RAWKEYBOARD)) {
+                return;
+            }
+            const RAWKEYBOARD& kb = raw->data.keyboard;
+            const FlyEscAction escAction = input_.onRawKeyboard(kb.VKey, kb.MakeCode, kb.Flags);
+            if (escAction == FlyEscAction::DisengageCursor) {
+                disengageCursor();
+            } else if (escAction == FlyEscAction::CloseWindow) {
+                PostMessageW(hwnd_, WM_CLOSE, 0u, 0);
+            }
+        }
+    }
+
+    LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
+        switch (msg) {
+            case WM_INPUT: {
+                handleRawInput(wParam, lParam);
+                // DefWindowProcW performs required system cleanup for RIM_INPUT handles.
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            case WM_LBUTTONDOWN: {
+                if (canAcceptForegroundInput()) {
+                    const POINT pt{
+                        static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
+                        static_cast<LONG>(static_cast<short>(HIWORD(lParam))),
+                    };
+                    RECT clientRect{};
+                    if (GetClientRect(hwnd, &clientRect) && PtInRect(&clientRect, pt)) {
+                        engageCursor();
+                    }
+                }
+                return 0;
+            }
+            case WM_SETFOCUS: {
+                input_.hasFocus = (GetForegroundWindow() == hwnd && !IsIconic(hwnd));
+                if (!input_.hasFocus) {
+                    clearInputAndDisengage();
+                }
+                return 0;
+            }
+            case WM_KILLFOCUS: {
+                input_.hasFocus = false;
+                inMenuLoop_ = false;
+                inSizeMove_ = false;
+                clearInputAndDisengage();
+                return 0;
+            }
+            case WM_ACTIVATE: {
+                const WORD state = LOWORD(wParam);
+                const BOOL minimized = (HIWORD(wParam) != 0u) ? TRUE : FALSE;
+                if (state == WA_INACTIVE || minimized) {
+                    input_.hasFocus = false;
+                    inMenuLoop_ = false;
+                    inSizeMove_ = false;
+                    clearInputAndDisengage();
+                    return 0;
+                }
+                // Let DefWindowProcW call SetFocus(hwnd) on user activation so system chords
+                // (e.g. Alt+F4) and WM_SETFOCUS/WM_KILLFOCUS transitions work properly.
+                input_.hasFocus = (GetForegroundWindow() == hwnd && !IsIconic(hwnd));
+                break;
+            }
+            case WM_ACTIVATEAPP: {
+                if (wParam == FALSE) {
+                    input_.hasFocus = false;
+                    inMenuLoop_ = false;
+                    inSizeMove_ = false;
+                    clearInputAndDisengage();
+                }
+                return 0;
+            }
+            case WM_CAPTURECHANGED: {
+                if (reinterpret_cast<HWND>(lParam) != hwnd) {
+                    const bool lostExternalCapture = cursorCaptured_;
+                    cursorCaptured_ = false;
+                    if (lostExternalCapture || hasCursorHold()) {
+                        clearInputAndDisengage();
+                    }
+                }
+                return 0;
+            }
+            case WM_CANCELMODE: {
+                clearInputAndDisengage();
+                break;
+            }
+            case WM_ENTERMENULOOP: {
+                inMenuLoop_ = true;
+                clearInputAndDisengage();
+                break;
+            }
+            case WM_EXITMENULOOP: {
+                inMenuLoop_ = false;
+                input_.clearKeys();
+                input_.clearMouseDelta();
+                break;
+            }
+            case WM_ENTERSIZEMOVE: {
+                inSizeMove_ = true;
+                clearInputAndDisengage();
+                break;
+            }
+            case WM_EXITSIZEMOVE: {
+                inSizeMove_ = false;
+                input_.clearKeys();
+                input_.clearMouseDelta();
+                break;
+            }
+            case WM_MOVE: {
+                if (hasCursorHold()) {
+                    disengageCursor();
+                }
+                return 0;
+            }
+            case WM_DISPLAYCHANGE: {
+                if (hasCursorHold()) {
+                    disengageCursor();
+                }
+                break;
+            }
+            case WM_SIZE: {
+                if (wParam == SIZE_MINIMIZED) {
+                    input_.hasFocus = false;
+                    inMenuLoop_ = false;
+                    inSizeMove_ = false;
+                    clearInputAndDisengage();
+                } else if (hasCursorHold()) {
+                    disengageCursor();
+                }
+                return 0;
+            }
+            case WM_SETCURSOR: {
+                if (LOWORD(lParam) == HTCLIENT && input_.engaged) {
+                    SetCursor(nullptr);
+                    return TRUE;
+                }
+                break;
+            }
+            case WM_SYSCOMMAND: {
+                const WPARAM cmd = wParam & 0xFFF0u;
+                if (cmd == SC_MAXIMIZE || cmd == SC_SIZE) {
+                    return 0;
+                }
+                clearInputAndDisengage();
+                break;
+            }
+            case WM_SYSKEYDOWN: {
+                // Block Alt+Enter fullscreen requests (preserve Alt+F4 and other system chords).
+                if (wParam == VK_RETURN && ((lParam & (static_cast<LPARAM>(1) << 29)) != 0)) {
+                    return 0;
+                }
+                break;
+            }
+            case WM_SYSCHAR: {
+                if (wParam == VK_RETURN) {
+                    return 0;
+                }
+                break;
+            }
+            case WM_ERASEBKGND: {
+                return 1;
+            }
+            case WM_PAINT: {
+                ValidateRect(hwnd, nullptr);
+                return 0;
+            }
+            case WM_CLOSE: {
+                input_.hasFocus = false;
+                inMenuLoop_ = false;
+                inSizeMove_ = false;
+                clearInputAndDisengage();
+                unregisterRawInput();
+                releaseSwapChainResources();
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            case WM_DESTROY: {
+                input_.hasFocus = false;
+                inMenuLoop_ = false;
+                inSizeMove_ = false;
+                clearInputAndDisengage();
+                unregisterRawInput();
+                releaseSwapChainResources();
+                quitRequested_ = true;
+                return 0;
+            }
+            default:
+                break;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    static LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
+        if (msg == WM_NCCREATE) {
+            const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            auto* self = static_cast<FlyWindowHost*>(cs ? cs->lpCreateParams : nullptr);
+            if (self) {
+                self->hwnd_ = hwnd;
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        auto* self = reinterpret_cast<FlyWindowHost*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (msg == WM_NCDESTROY) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            if (self) {
+                self->hwnd_ = nullptr;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        if (self) {
+            return self->handleMessage(hwnd, msg, wParam, lParam);
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    HINSTANCE hInstance_ = nullptr;
+    wchar_t className_[64]{};
+    bool classRegistered_ = false;
+    HWND hwnd_ = nullptr;
+    bool rawInputRegistered_ = false;
+
+    ID3D11DeviceContext* context_ = nullptr;
+    unsigned width_ = 0u;
+    unsigned height_ = 0u;
+    FlyComRef<IDXGISwapChain> swapChain_;
+    FlyComRef<ID3D11RenderTargetView> backBufferRtv_;
+
+    FlyInputState input_{};
+    bool inMenuLoop_ = false;
+    bool inSizeMove_ = false;
+    bool cursorClipped_ = false;
+    bool cursorCaptured_ = false;
+    int cursorHideCount_ = 0;
+    bool quitRequested_ = false;
+    std::vector<std::uint8_t> rawInputBuffer_;
+};
+
+} // namespace detail
+
+// Runs a fixed-size, windowed-only D3D11 free-fly host window with foreground-only
+// Win32 Raw Input (mouse + keyboard), VSync presentation, and safe RAII cursor release.
+//
+// Controls (foreground only, no global hooks):
+//   - Left click in client area: engage mouse look (clip + capture + hide cursor)
+//   - WASD / Q / E: horizontal and vertical fly axes (+forward/-forward, +right/-right, +up/-up)
+//   - Left/Right Shift: fast speed modifier
+//   - Esc: disengage cursor if engaged; close window if already disengaged
+//   - Focus loss / minimize / capture loss / close: clears all input state and releases cursor safely
+//
+// Callback signature: void(const FlyPose&, ID3D11RenderTargetView*).
+// Returns 0 on clean close, or non-zero on invalid arguments or Win32/D3D11/DXGI failure.
+template <class RenderCallback>
+inline int runFlyWindow(ID3D11Device* device,
+                        ID3D11DeviceContext* context,
+                        unsigned width,
+                        unsigned height,
+                        FlyPose initial,
+                        RenderCallback&& callback) {
+    static_assert(
+        std::is_invocable_r_v<void, RenderCallback&, const FlyPose&, ID3D11RenderTargetView*>,
+        "pp::runFlyWindow callback must be invocable as void(const pp::FlyPose&, ID3D11RenderTargetView*)");
+
+    if (!detail::isFlyCallbackReady(callback) || !detail::isFiniteFlyPose(initial)) {
+        return 1;
+    }
+
+    detail::FlyWindowHost host;
+    if (!host.initialize(device, context, width, height)) {
+        return 1;
+    }
+
+    return host.runLoop(initial, callback);
+}
+
+} // namespace pp

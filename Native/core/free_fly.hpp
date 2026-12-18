@@ -1,0 +1,264 @@
+#pragma once
+
+#include <cmath>
+
+namespace pp {
+
+// Portable C++17 free-fly camera motion matching Native/core/camera.hpp
+// (CameraConvention::D3DLeftHandedZeroToOne):
+//   +X right, +Y up, +Z forward.
+//
+// Orientation convention (all angles in radians):
+//   - yaw = 0, pitch = 0 looks along +Z, with right = +X and up = +Y.
+//   - Positive yaw turns right (rotating +Z toward +X around +Y).
+//   - Positive pitch tilts upward (+Y elevation); negative pitch tilts downward (-Y).
+//   - Positive input.mouseX turns right (increases yaw).
+//   - Positive input.mouseY pitches down (decreases pitch, matching screen-down +Y).
+//   - Pitch is clamped strictly inside (-pi/2, +pi/2) so the look vector never becomes
+//     parallel to world +Y, preserving Native/core/camera.cpp computeCameraBasis conditioning.
+
+constexpr float kDefaultFlyMoveSpeed = 16.0f;                     // world units per second
+constexpr float kDefaultFlyFastMultiplier = 3.0f;                 // Shift speed multiplier
+constexpr float kDefaultFlyMouseSensitivity = 0.0025f;            // radians per mouse delta unit
+constexpr float kDefaultFlyMaxDtSeconds = 0.1f;                   // 100 ms max integration step
+constexpr float kDefaultFlyMaxPitchRadians = 1.5533430342749532f; // 89 degrees in radians
+
+struct FlyPose {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float yaw = 0.0f;   // radians
+    float pitch = 0.0f; // radians
+};
+
+struct FlyInput {
+    float forward = 0.0f; // +1 W (forward), -1 S (backward)
+    float right = 0.0f;   // +1 D (right),   -1 A (left)
+    float up = 0.0f;      // +1 E (up),      -1 Q (down)
+    float mouseX = 0.0f;  // positive turns right
+    float mouseY = 0.0f;  // positive looks down
+    bool fast = false;    // Shift speed boost
+};
+
+struct FlyConfig {
+    float moveSpeed = kDefaultFlyMoveSpeed;
+    float fastMultiplier = kDefaultFlyFastMultiplier;
+    float mouseSensitivity = kDefaultFlyMouseSensitivity;
+    float maxDtSeconds = kDefaultFlyMaxDtSeconds;
+    float maxPitchRadians = kDefaultFlyMaxPitchRadians;
+};
+
+struct FlyVec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct FlyBasis {
+    FlyVec3 right{};
+    FlyVec3 up{};
+    FlyVec3 forward{};
+};
+
+namespace detail {
+
+constexpr double kFlyPi = 3.14159265358979323846;
+constexpr double kFlyTwoPi = 2.0 * kFlyPi;
+constexpr double kFlyHalfPi = 0.5 * kFlyPi;
+// Strictly below pi/2 so cos(pitch) remains well above Native/core/camera.cpp kMinBasisSine (1e-6).
+constexpr double kFlyHardMaxPitchRadians = kFlyHalfPi - 1.0e-3;
+
+inline double sanitizeFinite(double value) noexcept {
+    return std::isfinite(value) ? value : 0.0;
+}
+
+inline double normalizeZero(double value) noexcept {
+    return value == 0.0 ? 0.0 : value;
+}
+
+inline double clampDouble(double value, double lo, double hi) noexcept {
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+inline double sanitizeMaxPitchD(float maxPitchRadians) noexcept {
+    const double limit = sanitizeFinite(static_cast<double>(maxPitchRadians));
+    return clampDouble(limit, 0.0, kFlyHardMaxPitchRadians);
+}
+
+inline double clampPitchD(double pitchRadians, double maxPitchRadians) noexcept {
+    const double p = sanitizeFinite(pitchRadians);
+    return normalizeZero(clampDouble(p, -maxPitchRadians, maxPitchRadians));
+}
+
+inline double wrapYawD(double yawRadians) noexcept {
+    const double y = sanitizeFinite(yawRadians);
+    const double wrapped = std::remainder(y, kFlyTwoPi);
+    if (!std::isfinite(wrapped)) {
+        return 0.0;
+    }
+    return normalizeZero(wrapped);
+}
+
+inline double clampDtD(double dtSeconds, double maxDtSeconds) noexcept {
+    const double dt = sanitizeFinite(dtSeconds);
+    const double cap = maxDtSeconds > 0.0 ? maxDtSeconds : 0.0;
+    return normalizeZero(clampDouble(dt, 0.0, cap));
+}
+
+inline float safeNarrowFloat(double nextValue, double fallbackValue) noexcept {
+    const float narrowed = static_cast<float>(nextValue);
+    if (std::isfinite(narrowed)) {
+        return narrowed == 0.0f ? 0.0f : narrowed;
+    }
+    const float fallback = static_cast<float>(fallbackValue);
+    return std::isfinite(fallback) ? (fallback == 0.0f ? 0.0f : fallback) : 0.0f;
+}
+
+struct FlyBasisD {
+    double rx = 1.0;
+    double ry = 0.0;
+    double rz = 0.0;
+    double ux = 0.0;
+    double uy = 1.0;
+    double uz = 0.0;
+    double fx = 0.0;
+    double fy = 0.0;
+    double fz = 1.0;
+};
+
+inline FlyBasisD computeFlyBasisD(double yaw, double pitch) noexcept {
+    const double cp = std::cos(pitch);
+    const double sp = std::sin(pitch);
+    const double cy = std::cos(yaw);
+    const double sy = std::sin(yaw);
+
+    // D3D left-handed orthonormal basis (+X right, +Y up, +Z forward):
+    //   forward = (cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
+    //   right   = normalize(worldUp x forward) = (cos(yaw), 0, -sin(yaw))  (cos(pitch) > 0)
+    //   up      = forward x right              = (-sin(pitch) * sin(yaw), cos(pitch), -sin(pitch) * cos(yaw))
+    FlyBasisD basis{};
+    basis.fx = cp * sy;
+    basis.fy = sp;
+    basis.fz = cp * cy;
+
+    basis.rx = cy;
+    basis.ry = 0.0;
+    basis.rz = -sy;
+
+    basis.ux = -sp * sy;
+    basis.uy = cp;
+    basis.uz = -sp * cy;
+    return basis;
+}
+
+} // namespace detail
+
+inline float clampFlyPitch(float pitchRadians,
+                           float maxPitchRadians = kDefaultFlyMaxPitchRadians) {
+    const double maxPitch = detail::sanitizeMaxPitchD(maxPitchRadians);
+    return static_cast<float>(detail::clampPitchD(static_cast<double>(pitchRadians), maxPitch));
+}
+
+inline float wrapFlyYaw(float yawRadians) {
+    return static_cast<float>(detail::wrapYawD(static_cast<double>(yawRadians)));
+}
+
+inline float clampFlyDt(float dtSeconds, float maxDtSeconds = kDefaultFlyMaxDtSeconds) {
+    const double maxDt = detail::sanitizeFinite(static_cast<double>(maxDtSeconds));
+    return static_cast<float>(detail::clampDtD(static_cast<double>(dtSeconds), maxDt));
+}
+
+// Returns the orthonormal D3D left-handed basis (+X right, +Y up, +Z forward) for a FlyPose.
+// Passing pose.(x,y,z) as eye, basis.forward as lookDirection, and {0,1,0} as up into
+// Native/core/camera.hpp computeCameraBasis reproduces this exact basis.
+inline FlyBasis flyBasis(const FlyPose& pose) {
+    const double yaw = detail::wrapYawD(static_cast<double>(pose.yaw));
+    const double pitch = detail::clampPitchD(
+        static_cast<double>(pose.pitch),
+        static_cast<double>(kDefaultFlyMaxPitchRadians));
+    const detail::FlyBasisD b = detail::computeFlyBasisD(yaw, pitch);
+    return FlyBasis{
+        FlyVec3{static_cast<float>(b.rx), static_cast<float>(b.ry), static_cast<float>(b.rz)},
+        FlyVec3{static_cast<float>(b.ux), static_cast<float>(b.uy), static_cast<float>(b.uz)},
+        FlyVec3{static_cast<float>(b.fx), static_cast<float>(b.fy), static_cast<float>(b.fz)},
+    };
+}
+
+inline void stepFlyWithConfig(FlyPose& pose,
+                              const FlyInput& input,
+                              float dtSeconds,
+                              const FlyConfig& config) {
+    const double maxPitch = detail::sanitizeMaxPitchD(config.maxPitchRadians);
+    const double maxDt = detail::sanitizeFinite(static_cast<double>(config.maxDtSeconds));
+    const double rawSpeed = detail::sanitizeFinite(static_cast<double>(config.moveSpeed));
+    const double rawFastMult = detail::sanitizeFinite(static_cast<double>(config.fastMultiplier));
+    const double rawMouseSens = detail::sanitizeFinite(static_cast<double>(config.mouseSensitivity));
+
+    const double baseSpeed = rawSpeed > 0.0 ? rawSpeed : 0.0;
+    const double fastMult = rawFastMult > 0.0 ? rawFastMult : 0.0;
+    const double mouseSens = rawMouseSens > 0.0 ? rawMouseSens : 0.0;
+
+    const double x = detail::sanitizeFinite(static_cast<double>(pose.x));
+    const double y = detail::sanitizeFinite(static_cast<double>(pose.y));
+    const double z = detail::sanitizeFinite(static_cast<double>(pose.z));
+    const double startYaw = detail::sanitizeFinite(static_cast<double>(pose.yaw));
+    const double startPitch = detail::sanitizeFinite(static_cast<double>(pose.pitch));
+
+    const double mouseX = detail::sanitizeFinite(static_cast<double>(input.mouseX));
+    const double mouseY = detail::sanitizeFinite(static_cast<double>(input.mouseY));
+
+    // Mouse look deltas are already per-frame displacements (frame-rate independent).
+    const double yaw = detail::wrapYawD(startYaw + mouseX * mouseSens);
+    const double pitch = detail::clampPitchD(startPitch - mouseY * mouseSens, maxPitch);
+
+    pose.yaw = static_cast<float>(yaw);
+    pose.pitch = static_cast<float>(pitch);
+
+    const double dt = detail::clampDtD(static_cast<double>(dtSeconds), maxDt);
+    if (dt == 0.0 || baseSpeed == 0.0) {
+        pose.x = detail::safeNarrowFloat(x, 0.0);
+        pose.y = detail::safeNarrowFloat(y, 0.0);
+        pose.z = detail::safeNarrowFloat(z, 0.0);
+        return;
+    }
+
+    const double inForward = detail::sanitizeFinite(static_cast<double>(input.forward));
+    const double inRight = detail::sanitizeFinite(static_cast<double>(input.right));
+    const double inUp = detail::sanitizeFinite(static_cast<double>(input.up));
+
+    const detail::FlyBasisD basis = detail::computeFlyBasisD(yaw, pitch);
+
+    // W/S travel along 3D look forward, D/A along horizontal right, E/Q along world +Y.
+    double moveX = basis.fx * inForward + basis.rx * inRight;
+    double moveY = basis.fy * inForward + inUp;
+    double moveZ = basis.fz * inForward + basis.rz * inRight;
+
+    // Normalize diagonals (and over-unit inputs) so combined movement never exceeds unit speed,
+    // while preserving sub-unit analog magnitudes cleanly.
+    const double moveLenSq = moveX * moveX + moveY * moveY + moveZ * moveZ;
+    if (moveLenSq > 1.0) {
+        const double invLen = 1.0 / std::sqrt(moveLenSq);
+        moveX *= invLen;
+        moveY *= invLen;
+        moveZ *= invLen;
+    }
+
+    const double speed = input.fast ? (baseSpeed * fastMult) : baseSpeed;
+    const double distance = speed * dt;
+
+    pose.x = detail::safeNarrowFloat(x + moveX * distance, x);
+    pose.y = detail::safeNarrowFloat(y + moveY * distance, y);
+    pose.z = detail::safeNarrowFloat(z + moveZ * distance, z);
+}
+
+inline void stepFly(FlyPose& pose, const FlyInput& input, float dtSeconds) {
+    stepFlyWithConfig(pose, input, dtSeconds, FlyConfig{});
+}
+
+} // namespace pp
