@@ -1794,6 +1794,72 @@ void testSoundRuntimeAndWindConstants() {
         rt.setSound3DEnabled(true);
     }
 
+    // Backend-agnostic live voice updates via IAudioBackend::updateVoiceParams
+    // (mixer == nullptr) + stopAllSounds stale weather handle cleanup.
+    {
+        NullAudioBackend nullBackend;
+        SpatialSoundParams dummy{};
+        check(!nullBackend.updateVoiceParams(kInvalidVoice, dummy),
+              "NullAudioBackend::updateVoiceParams returns false");
+        WasapiAudioBackend wasapiStub(44100);
+        check(!wasapiStub.updateVoiceParams(kInvalidVoice, dummy),
+              "WasapiAudioBackend stub updateVoiceParams returns false");
+
+        SoftwareAudioMixer liveMixer(44100);
+        SoundRuntime liveRt(liveMixer);
+        AudioClip tone;
+        tone.stem = "rain_live";
+        tone.category = AudioCueCategory::AmbientLoop;
+        tone.formatTag = pp::kWaveFormatPcm;
+        tone.sampleRate = 44100;
+        tone.pcm.assign(512, 16000);
+        liveRt.bank().addClip(tone);
+        WeatherAudioConfig wcfg;
+        WeatherElementAudio elem;
+        elem.name = "WeatherElementRain";
+        elem.loopSoundStem = "rain_live";
+        elem.loopMinVolumeMb = -2000;
+        elem.minElements = 0;
+        elem.maxElements = 100;
+        wcfg.elements.push_back(elem);
+        liveRt.weather().setConfig(wcfg);
+
+        check(liveRt.setWeather("WeatherElementRain", 100.0f),
+              "backend-agnostic weather loop starts");
+        const VoiceHandle hv = liveRt.weather().loopVoice();
+        check(hv != kInvalidVoice && liveMixer.isPlaying(hv),
+              "backend-agnostic weather loop is active");
+        check(!liveMixer.updateVoiceParams(kInvalidVoice, dummy),
+              "SoftwareAudioMixer::updateVoiceParams rejects invalid handle");
+
+        std::vector<float> loudBuf;
+        liveMixer.mixFloat(64, loudBuf);
+        float loudPeak = 0.0f;
+        for (float s : loudBuf) loudPeak = std::max(loudPeak, std::fabs(s));
+
+        // Update with mixer == nullptr so scaling MUST flow through IAudioBackend::updateVoiceParams.
+        HudSnapshot sLive = snap1;
+        sLive.areaLimitations.valid = true;
+        sLive.areaLimitations.soundPct = 25.0f;
+        liveRt.update(sLive, 0.016);
+        std::vector<float> quietBuf;
+        liveMixer.mixFloat(64, quietBuf);
+        float quietPeak = 0.0f;
+        for (float s : quietBuf) quietPeak = std::max(quietPeak, std::fabs(s));
+        check(loudPeak > 0.1f && quietPeak < loudPeak * 0.4f &&
+                  near(liveRt.weather().effectiveLoopGain(), 0.25f, 1e-3f),
+              "SoundRuntime::update live-scales weather loop via IAudioBackend without raw mixer ptr");
+
+        // Stop voice externally so activeVoiceCount()==0, then ensure stopAllSounds() cleans stale handle.
+        liveMixer.stop(hv);
+        check(liveMixer.activeVoiceCount() == 0 && liveRt.weather().loopVoice() != kInvalidVoice,
+              "setup stale weather handle with zero active voices");
+        liveRt.stopAllSounds();
+        check(liveRt.weather().loopVoice() == kInvalidVoice &&
+                  liveRt.weather().activeElementName().empty(),
+              "SoundRuntime::stopAllSounds cleans stale weather handle when activeVoiceCount == 0");
+    }
+
     const auto& st = rt.stats();
     check(st.updateCalls == 6 && st.dispatchedHudEvents == 1 &&
               st.firedScheduledEvents == 2 && st.playedDinoCues == 1 &&

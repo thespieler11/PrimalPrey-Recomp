@@ -227,11 +227,12 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Keep live weather loop scaled by Ambient bus, ducking, and AreaLimitations,
     // and prune stale handles if the backend stopped it externally.
+    IAudioBackend& liveTarget = mixer ? static_cast<IAudioBackend&>(*mixer) : backend_;
     if (weather_.loopVoice() != kInvalidVoice) {
         if (!backend_.isPlaying(weather_.loopVoice())) {
             weather_.stopLoop(backend_);
         } else {
-            weather_.applyLoopGainScale(ambientGainScale(), mixer);
+            weather_.applyLoopGainScale(ambientGainScale(), &liveTarget);
         }
     }
 
@@ -243,14 +244,12 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
             callBoxLoopEffectiveGain_ = 0.0f;
         } else {
             callBoxLoopEffectiveGain_ = kCallBoxLoopBaseGain * sfxGainScale();
-            if (mixer) {
-                SpatialSoundParams cbParams{};
-                cbParams.position = listener_.position;
-                cbParams.positional = false;
-                cbParams.baseGain = callBoxLoopEffectiveGain_;
-                cbParams.loop = true;
-                mixer->updateVoiceParams(callBoxLoopVoice_, cbParams);
-            }
+            SpatialSoundParams cbParams{};
+            cbParams.position = listener_.position;
+            cbParams.positional = false;
+            cbParams.baseGain = callBoxLoopEffectiveGain_;
+            cbParams.loop = true;
+            liveTarget.updateVoiceParams(callBoxLoopVoice_, cbParams);
         }
     }
 
@@ -308,8 +307,9 @@ void SoundRuntime::updateEmitters(double dtSec,
                     ++stats_.emitterPlays;
                     outResults.push_back(std::move(res));
                 }
-            } else if (mixer) {
-                mixer->updateVoiceParams(em.activeVoice, scaled);
+            } else {
+                IAudioBackend& liveTarget = mixer ? static_cast<IAudioBackend&>(*mixer) : backend_;
+                liveTarget.updateVoiceParams(em.activeVoice, scaled);
             }
             if (em.activeVoice != kInvalidVoice && backend_.isPlaying(em.activeVoice)) {
                 ++activeCount;
@@ -481,7 +481,13 @@ std::size_t SoundRuntime::stopAllSounds(std::string* outMessage) noexcept {
 
     const std::size_t voicesBefore = backend_.activeVoiceCount();
     const std::size_t pendingBefore = scheduler_.pendingCount();
-    if (voicesBefore == 0 && pendingBefore == 0 && callBoxLoopVoice_ == kInvalidVoice) {
+    const bool hasEmitterVoice = std::any_of(
+        emitters_.begin(), emitters_.end(),
+        [](const AmbientEmitter& em) { return em.activeVoice != kInvalidVoice; });
+    if (voicesBefore == 0 && pendingBefore == 0 &&
+        callBoxLoopVoice_ == kInvalidVoice &&
+        weather_.loopVoice() == kInvalidVoice &&
+        !hasEmitterVoice) {
         if (outMessage) {
             *outMessage = std::string(kMsgStopNoSounds);
         }
@@ -625,7 +631,8 @@ bool SoundRuntime::setWeather(std::string_view elementName, float elementCount) 
 
 float SoundRuntime::updateWeatherIntensity(float elementCount,
                                            SoftwareAudioMixer* mixer) noexcept {
-    return weather_.updateElementCount(elementCount, mixer, ambientGainScale());
+    IAudioBackend& liveTarget = mixer ? static_cast<IAudioBackend&>(*mixer) : backend_;
+    return weather_.updateElementCount(elementCount, &liveTarget, ambientGainScale());
 }
 
 void SoundRuntime::stopWeather() noexcept {

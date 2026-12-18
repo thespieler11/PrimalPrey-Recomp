@@ -339,6 +339,12 @@ float WasapiAudioBackend::masterGain() const noexcept {
     return mixer_.masterGain();
 }
 
+bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,
+                                           const SpatialSoundParams& params) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.updateVoiceParams(handle, params);
+}
+
 std::unique_ptr<IAudioBackend> createAudioBackend(AudioBackendKind kind,
                                                   std::uint32_t sampleRate) {
     switch (kind) {

@@ -55,6 +55,8 @@ public:
     void setListener(const ListenerState& listener) noexcept override;
     void setMasterGain(float gain) noexcept override;
     float masterGain() const noexcept override;
+    bool updateVoiceParams(VoiceHandle handle,
+                           const SpatialSoundParams& params) noexcept override;
 
     // Expose underlying deterministic mixer for tests and render pump.
     SoftwareAudioMixer& mixer() noexcept { return mixer_; }

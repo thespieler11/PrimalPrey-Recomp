@@ -82,16 +82,17 @@ public:
                           float gainScale = 1.0f);
 
     // Update the active loop's volume from the current element count.
-    // If `mixer` is non-null, updates the live voice's baseGain in place.
+    // If `backend` is non-null, updates the live voice's baseGain in place via
+    // IAudioBackend::updateVoiceParams().
     // When `gainScale < 0`, the previously applied gain scale is preserved.
     float updateElementCount(float elementCount,
-                             SoftwareAudioMixer* mixer = nullptr,
+                             IAudioBackend* backend = nullptr,
                              float gainScale = -1.0f) noexcept;
 
     // Update only the external bus/duck/AreaLimitations gain scale [0, 1] on the
     // active weather loop voice. Returns the resulting effective loop gain.
     float applyLoopGainScale(float gainScale,
-                             SoftwareAudioMixer* mixer = nullptr) noexcept;
+                             IAudioBackend* backend = nullptr) noexcept;
 
     // Stop the active looping weather bed voice, if any.
     void stopLoop(IAudioBackend& backend) noexcept;

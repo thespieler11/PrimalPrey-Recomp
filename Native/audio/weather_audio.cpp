@@ -323,7 +323,7 @@ bool WeatherAudioController::setActiveElement(IAudioBackend& backend,
 }
 
 float WeatherAudioController::updateElementCount(float elementCount,
-                                                 SoftwareAudioMixer* mixer,
+                                                 IAudioBackend* backend,
                                                  float gainScale) noexcept {
     if (gainScale >= 0.0f) {
         currentGainScale_ = std::clamp(gainScale, 0.0f, 1.0f);
@@ -342,25 +342,25 @@ float WeatherAudioController::updateElementCount(float elementCount,
     currentLoopMillibels_ = computeWeatherLoopMillibels(*elem, elementCount);
     currentLoopGain_ = millibelsToLinear(currentLoopMillibels_);
 
-    if (mixer && loopVoice_ != kInvalidVoice) {
+    if (backend && loopVoice_ != kInvalidVoice) {
         SpatialSoundParams params{};
         params.positional = false;
         params.loop = true;
         params.baseGain = effectiveLoopGain();
-        mixer->updateVoiceParams(loopVoice_, params);
+        backend->updateVoiceParams(loopVoice_, params);
     }
     return effectiveLoopGain();
 }
 
 float WeatherAudioController::applyLoopGainScale(float gainScale,
-                                                 SoftwareAudioMixer* mixer) noexcept {
+                                                 IAudioBackend* backend) noexcept {
     currentGainScale_ = std::clamp(gainScale, 0.0f, 1.0f);
-    if (mixer && loopVoice_ != kInvalidVoice) {
+    if (backend && loopVoice_ != kInvalidVoice) {
         SpatialSoundParams params{};
         params.positional = false;
         params.loop = true;
         params.baseGain = effectiveLoopGain();
-        mixer->updateVoiceParams(loopVoice_, params);
+        backend->updateVoiceParams(loopVoice_, params);
     }
     return effectiveLoopGain();
 }

@@ -592,3 +592,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2241` (`Run-AudioHud.ps1 -Action build -Num 2241`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.81s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2240` caught 3 test field names on `WeatherElementAudio`.)
 - Filtered CTest `2242` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.25s).
 - Full CTest `2243` (no filter, 82 tests): `82/82` passed (`100%`, `20.80 sec`, `Exit=0`).
+
+## Implemented (Turn 29)
+
+### 1. Backend-Agnostic Live Voice Updates (`Native/audio/audio_mixer.hpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`, `Native/audio/weather_audio.hpp`, `Native/audio/weather_audio.cpp`, `Native/audio/sound_runtime.cpp`)
+- Added `virtual bool updateVoiceParams(VoiceHandle, const SpatialSoundParams&) noexcept { return false; }` to `IAudioBackend` so live parameter/gain updates work across any backend without requiring callers to pass a raw `SoftwareAudioMixer*`.
+- Marked `SoftwareAudioMixer::updateVoiceParams(...)` as `override` and implemented thread-safe `WasapiAudioBackend::updateVoiceParams(...)` (guarded by `mixerMutex_`, forwarding to `mixer_.updateVoiceParams(...)`).
+- Generalized `WeatherAudioController::updateElementCount(...)` and `WeatherAudioController::applyLoopGainScale(...)` from `SoftwareAudioMixer*` to `IAudioBackend*` (100% source-compatible with `&mixer`).
+- Updated `SoundRuntime::update(...)`, `SoundRuntime::updateEmitters(...)`, and `SoundRuntime::updateWeatherIntensity(...)` to fall back to `backend_` when `mixer == nullptr`, ensuring weather loops, `SDECallBox` standby loops, and positioned ambient emitters remain live-scaled on `WasapiAudioBackend` and headless `SoundRuntime::update(snap, dt)` calls.
+- Fixed `SoundRuntime::stopAllSounds()` early-return guard to also check `weather_.loopVoice()` and emitter `activeVoice` handles so stale handles are cleaned even when `backend_.activeVoiceCount() == 0`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic test verifying `NullAudioBackend::updateVoiceParams` and `WasapiAudioBackend` stub return `false`, and `SoftwareAudioMixer::updateVoiceParams` rejects `kInvalidVoice`.
+- Added synthetic test verifying `SoundRuntime::update(snap, 0.016)` with `mixer == nullptr` live-scales the weather loop amplitude in the underlying `SoftwareAudioMixer` via `IAudioBackend::updateVoiceParams` (`AreaLimitations::soundPct = 25%`).
+- Added synthetic test verifying `SoundRuntime::stopAllSounds()` clears a stale `weather_.loopVoice()` handle and `activeElementName()` even when `activeVoiceCount() == 0`.
+
+## Verification (Turn 29)
+- Build `2244` (`Run-AudioHud.ps1 -Action build -Num 2244`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.68s` with 0 errors and 0 warnings (`Exit=0`).
+- Filtered CTest `2245` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
+- Full CTest `2246` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).

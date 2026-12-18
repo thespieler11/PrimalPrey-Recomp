@@ -196,6 +196,12 @@ public:
     virtual void setListener(const ListenerState& listener) noexcept = 0;
     virtual void setMasterGain(float gain) noexcept = 0;
     virtual float masterGain() const noexcept = 0;
+    // Update spatial/gain parameters on a live voice. Returns true if the
+    // backend supports live updates and the handle is currently active.
+    virtual bool updateVoiceParams(VoiceHandle /*handle*/,
+                                   const SpatialSoundParams& /*params*/) noexcept {
+        return false;
+    }
 };
 
 class NullAudioBackend final : public IAudioBackend {
@@ -240,7 +246,7 @@ public:
     void setMasterGain(float gain) noexcept override;
     float masterGain() const noexcept override { return masterGain_; }
 
-    bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept;
+    bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
 
     // Mixes `frames` stereo frames (2 * frames floats) into `outInterleaved`.
     void mixFloat(std::size_t frames, std::vector<float>& outInterleaved);
