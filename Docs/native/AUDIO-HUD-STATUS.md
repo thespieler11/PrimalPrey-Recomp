@@ -731,3 +731,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2271` (`Run-AudioHud.ps1 -Action build -Num 2271`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.9s` (`Exit=0`). (Initial build `2270` caught missing `noexcept`/`outputSampleRate` overrides on the new `LiveSpy` test double, fixed immediately.)
 - Filtered CTest `2272` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.28 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.26s).
 - Full CTest `2273` (no filter, 82 tests): `82/82` passed (`100%`, `20.44 sec`, `Exit=0`).
+
+## Implemented (Turn 36)
+
+### Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Added `weaponFireCueForName()` and `weaponReloadCueForName()` mapping equipped weapon names/classes (e.g. `Railgun`, `SDWRail`, `Shotgun`, `Shrink Ray`, `Sonic Cannon`, `Tranq Rifle`, `SDWTranqR`, `ElectronRod`, `Hunting Rifle`, `Foamgun`) to the already-bound `kWeaponCue*` identifiers grounded in `PrimalPrey.exe` `strings_gameplay.txt` (`VAs 0x005F21A8..0x005F464C`) and corpus `ws-*.wav` stems, checking `tranq`/`trank` before `rifle` so tranquilizer rifles never collide with hunting rifles.
+- Moved `containsCaseInsensitive()` into the top anonymous namespace so both `HudAudioDispatcher::diff()` and `weapon*CueForName()` share it without duplication.
+- Updated `HudAudioDispatcher::diff()` to:
+  - Emit weapon-specific fire/reload cue IDs when mapped (retaining generic `WeaponFire`/`WeaponReload` category fallback when unbound in minimal banks or unmapped weapons).
+  - Emit `kPlayerCueDeath` (`"player-death"`, gain `1.0f`) when player health transitions from `> 0.0f` to `<= 0.0f`, while non-lethal damage continues emitting `kPlayerCuePain` (`"player-pain01..03"`, gain `0.9f`).
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests for `weaponFireCueForName()` and `weaponReloadCueForName()` including `Tranq Rifle` / `SDWTranqR` precedence over `rifle`, unmapped/empty strings, and end-to-end `HudAudioDispatcher` dispatch of `ws-shotgun-fire`, `ws-shotgun-load`, `weapon:trank:fire`, and `player-death`.
+
+## Verification (Turn 36)
+- Build `2274` (`Run-AudioHud.ps1 -Action build -Num 2274`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.31s` (`Exit=0`).
+- Filtered CTest `2275` (`-Filter audio_hud`): `3/3` passed (`100%`, `1.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 1.22s).
+- Full CTest `2276` (no filter, 82 tests): `82/82` passed (`100%`, `20.99 sec`, `Exit=0`).

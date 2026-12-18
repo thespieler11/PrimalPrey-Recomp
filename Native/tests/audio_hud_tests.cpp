@@ -1271,6 +1271,70 @@ void testHudAudioBridge() {
     check(tf1.ok() && tf1.stem == "ws-trank-fire" && tf2.ok() && tf2.stem == "ws-trank_rifle-fire",
           "weapon:trank:fire cycles between ws-trank-fire and ws-trank_rifle-fire");
 
+    // Per-weapon fire/reload cue mapping (including Tranq Rifle precedence over Rifle).
+    check(weaponFireCueForName("Railgun") == kWeaponCueRailgunFire &&
+              weaponFireCueForName("SDWRail") == kWeaponCueRailgunFire &&
+              weaponFireCueForName("Shotgun") == kWeaponCueShotgunFire &&
+              weaponFireCueForName("Shrink Ray") == kWeaponCueShrinkrayFire &&
+              weaponFireCueForName("Sonic Cannon") == kWeaponCueSonicFire &&
+              weaponFireCueForName("Tranq Rifle") == kWeaponCueTrankFire &&
+              weaponFireCueForName("SDWTranqR") == kWeaponCueTrankFire &&
+              weaponFireCueForName("ElectronRod") == kWeaponCueElectronRodFire &&
+              weaponFireCueForName("Hunting Rifle") == kWeaponCueRifleFire &&
+              weaponFireCueForName("Unknown") == std::string_view{} &&
+              weaponFireCueForName("") == std::string_view{},
+          "weaponFireCueForName maps authentic weapon names with Tranq precedence");
+    check(weaponReloadCueForName("Shotgun") == kWeaponCueShotgunLoad &&
+              weaponReloadCueForName("Tranq Rifle") == kWeaponCueTrankLoad &&
+              weaponReloadCueForName("SDWTranqR") == kWeaponCueTrankLoad &&
+              weaponReloadCueForName("Foamgun") == kWeaponCueFoamgunLoad &&
+              weaponReloadCueForName("Hunting Rifle") == kWeaponCueRifleLoad &&
+              weaponReloadCueForName("Railgun") == std::string_view{} &&
+              weaponReloadCueForName("") == std::string_view{},
+          "weaponReloadCueForName maps authentic weapon names with Tranq precedence");
+
+    // HudAudioDispatcher routes weapon-specific fire/reload cues and lethal death cue.
+    {
+        AudioBank fullBank = weaponBank;
+        fullBank.addClip(makeConstClip("player-death", 22050, 32, 500));
+        AudioCueTable fullCues = weaponCues;
+        bindWorldAndUiSoundCues(fullCues, fullBank);
+
+        HudAudioDispatcher wDisp;
+        pp::hud::HudSnapshot wSnap{};
+        wSnap.vitals.health = 100.0f;
+        wSnap.weapon.slotIndex = 0;
+        wSnap.weapon.name = "Shotgun";
+        wSnap.weapon.ammoInMag = 6;
+        (void)wDisp.diff(wSnap);
+
+        wSnap.weapon.ammoInMag = 5;
+        auto fireRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
+        check(fireRes.size() == 1 && fireRes[0].ok() && fireRes[0].stem == "ws-shotgun-fire",
+              "HudAudioDispatcher dispatches weapon-specific Shotgun fire cue");
+
+        wSnap.weapon.reloading = true;
+        auto reloadRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
+        check(reloadRes.size() == 1 && reloadRes[0].ok() && reloadRes[0].stem == "ws-shotgun-load",
+              "HudAudioDispatcher dispatches weapon-specific Shotgun reload cue");
+
+        wSnap.weapon.reloading = false;
+        wSnap.weapon.slotIndex = 1;
+        wSnap.weapon.name = "Tranq Rifle";
+        wSnap.weapon.ammoInMag = 4;
+        (void)wDisp.diff(wSnap);
+
+        wSnap.weapon.ammoInMag = 3;
+        auto trankFireEv = wDisp.diff(wSnap);
+        check(trankFireEv.size() == 1 && trankFireEv[0].cueId == kWeaponCueTrankFire,
+              "HudAudioDispatcher emits weapon:trank:fire for Tranq Rifle");
+
+        wSnap.vitals.health = 0.0f;
+        auto deathRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
+        check(deathRes.size() == 1 && deathRes[0].ok() && deathRes[0].stem == "player-death",
+              "HudAudioDispatcher dispatches player:death when health transitions to 0");
+    }
+
     // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.
     AudioBank worldBank;
     const char* kWorldStems[] = {

@@ -179,6 +179,11 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
 // Base gain for equipped-weapon idle hum loops (Railgun / ShrinkRay / ElectronRod).
 inline constexpr float kWeaponLoopBaseGain = 0.55f; // PLACEHOLDER: pending PrimalPrey.exe parity
 
+// Map an equipped weapon name/class to its authentic fire or reload cue ID, or
+// empty if no specific binding exists (callers fall back to generic category).
+std::string_view weaponFireCueForName(std::string_view weaponName) noexcept;
+std::string_view weaponReloadCueForName(std::string_view weaponName) noexcept;
+
 // Map an equipped weapon name/class (e.g. "Railgun", "SDWRail", "Shrink Ray",
 // "SDWShrink", "ElectronRod") to its authentic looping hum cue ID, or empty
 // if the weapon has no equip/unequip loop.

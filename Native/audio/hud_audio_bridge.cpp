@@ -17,6 +17,30 @@ SpatialSoundParams makeNonPositionalParams(const Vec3& pos, float gain = 1.0f) n
     return p;
 }
 
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) noexcept {
+    if (needle.empty() || haystack.size() < needle.size()) {
+        return false;
+    }
+    const std::size_t limit = haystack.size() - needle.size();
+    for (std::size_t i = 0; i <= limit; ++i) {
+        bool match = true;
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
+            const unsigned char b = static_cast<unsigned char>(needle[j]);
+            const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
+            const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
+            if (la != lb) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 const char* footstepSurfaceCueId(FootstepSurface surface) noexcept {
@@ -205,16 +229,18 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
         const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex);
         if (sameSlot && !previous_.weapon.reloading &&
             current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
+            const std::string_view fireCue = weaponFireCueForName(current.weapon.name);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::WeaponFire,
-                audioCueCategoryName(AudioCueCategory::WeaponFire),
+                fireCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponFire) : std::string(fireCue),
                 makeNonPositionalParams(pos, 1.0f),
             });
         }
         if (current.weapon.reloading && !previous_.weapon.reloading) {
+            const std::string_view reloadCue = weaponReloadCueForName(current.weapon.name);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::WeaponReload,
-                audioCueCategoryName(AudioCueCategory::WeaponReload),
+                reloadCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponReload) : std::string(reloadCue),
                 makeNonPositionalParams(pos, 0.9f),
             });
         }
@@ -226,10 +252,11 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             });
         }
         if (current.vitals.health < previous_.vitals.health) {
+            const bool lethal = (current.vitals.health <= 0.0f && previous_.vitals.health > 0.0f);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::Unknown,
-                std::string(kPlayerCuePain),
-                makeNonPositionalParams(pos, 0.9f),
+                std::string(lethal ? kPlayerCueDeath : kPlayerCuePain),
+                makeNonPositionalParams(pos, lethal ? 1.0f : 0.9f),
             });
         }
     }
@@ -376,33 +403,54 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
     return results;
 }
 
-namespace {
-
-bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) noexcept {
-    if (needle.empty() || haystack.size() < needle.size()) {
-        return false;
+std::string_view weaponFireCueForName(std::string_view weaponName) noexcept {
+    if (weaponName.empty()) {
+        return {};
     }
-    const std::size_t limit = haystack.size() - needle.size();
-    for (std::size_t i = 0; i <= limit; ++i) {
-        bool match = true;
-        for (std::size_t j = 0; j < needle.size(); ++j) {
-            const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
-            const unsigned char b = static_cast<unsigned char>(needle[j]);
-            const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
-            const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
-            if (la != lb) {
-                match = false;
-                break;
-            }
-        }
-        if (match) {
-            return true;
-        }
+    if (containsCaseInsensitive(weaponName, "rail")) {
+        return kWeaponCueRailgunFire;
     }
-    return false;
+    if (containsCaseInsensitive(weaponName, "shot")) {
+        return kWeaponCueShotgunFire;
+    }
+    if (containsCaseInsensitive(weaponName, "shrink")) {
+        return kWeaponCueShrinkrayFire;
+    }
+    if (containsCaseInsensitive(weaponName, "sonic")) {
+        return kWeaponCueSonicFire;
+    }
+    if (containsCaseInsensitive(weaponName, "trank") ||
+        containsCaseInsensitive(weaponName, "tranq")) {
+        return kWeaponCueTrankFire;
+    }
+    if (containsCaseInsensitive(weaponName, "electron")) {
+        return kWeaponCueElectronRodFire;
+    }
+    if (containsCaseInsensitive(weaponName, "rifle")) {
+        return kWeaponCueRifleFire;
+    }
+    return {};
 }
 
-} // namespace
+std::string_view weaponReloadCueForName(std::string_view weaponName) noexcept {
+    if (weaponName.empty()) {
+        return {};
+    }
+    if (containsCaseInsensitive(weaponName, "shot")) {
+        return kWeaponCueShotgunLoad;
+    }
+    if (containsCaseInsensitive(weaponName, "trank") ||
+        containsCaseInsensitive(weaponName, "tranq")) {
+        return kWeaponCueTrankLoad;
+    }
+    if (containsCaseInsensitive(weaponName, "foam")) {
+        return kWeaponCueFoamgunLoad;
+    }
+    if (containsCaseInsensitive(weaponName, "rifle")) {
+        return kWeaponCueRifleLoad;
+    }
+    return {};
+}
 
 std::string_view weaponIdleLoopCueForName(std::string_view weaponName) noexcept {
     if (weaponName.empty()) {
