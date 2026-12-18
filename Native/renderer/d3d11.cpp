@@ -285,14 +285,100 @@ struct PipelineUnbindGuard {
     ~PipelineUnbindGuard() noexcept {
         if (context) {
             ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
-            ID3D11Buffer* nullCbs[4] = {nullptr, nullptr, nullptr, nullptr};
+            ID3D11Buffer* nullCbs[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
             context->PSSetShaderResources(0u, 3u, nullSrvs);
-            context->PSSetConstantBuffers(0u, 4u, nullCbs);
-            context->VSSetConstantBuffers(0u, 1u, nullCbs);
+            context->PSSetConstantBuffers(0u, 5u, nullCbs);
+            context->VSSetConstantBuffers(0u, 5u, nullCbs);
             context->OMSetRenderTargets(0u, nullptr, nullptr);
         }
     }
 };
+
+bool buildSkyboxViewProjection(const pp::SkyCameraBasis& basis,
+                               float verticalFovRadians,
+                               float aspectRatio,
+                               Matrix& outViewProjection) noexcept {
+    if (!pp::isValidSkyCameraBasis(basis) ||
+        !std::isfinite(verticalFovRadians) ||
+        !std::isfinite(aspectRatio)) {
+        return false;
+    }
+    const double fov = static_cast<double>(verticalFovRadians);
+    const double aspect = static_cast<double>(aspectRatio);
+    if (!(fov > 0.0 && fov < kPi) || !(aspect >= 1e-6 && aspect <= 1e6)) {
+        return false;
+    }
+    const double tanHalfFov = std::tan(0.5 * fov);
+    if (!std::isfinite(tanHalfFov) || !(tanHalfFov >= 1e-6 && tanHalfFov <= 1e6)) {
+        return false;
+    }
+
+    constexpr double kSkyNear = 0.1;
+    constexpr double kSkyFar = 10.0;
+    const double yScale = 1.0 / tanHalfFov;
+    const double xScale = yScale / aspect;
+    const double q = kSkyFar / (kSkyFar - kSkyNear);
+    const double zTrans = -kSkyNear * q;
+
+    const double rx = static_cast<double>(basis.right.x);
+    const double ry = static_cast<double>(basis.right.y);
+    const double rz = static_cast<double>(basis.right.z);
+    const double ux = static_cast<double>(basis.up.x);
+    const double uy = static_cast<double>(basis.up.y);
+    const double uz = static_cast<double>(basis.up.z);
+    const double fx = static_cast<double>(basis.forward.x);
+    const double fy = static_cast<double>(basis.forward.y);
+    const double fz = static_cast<double>(basis.forward.z);
+
+    const std::array<std::array<double, 4>, 4> m{{
+        {rx * xScale, ux * yScale, fx * q, fx},
+        {ry * xScale, uy * yScale, fy * q, fy},
+        {rz * xScale, uz * yScale, fz * q, fz},
+        {0.0,         0.0,         zTrans, 0.0},
+    }};
+
+    Matrix result{};
+    for (std::size_t r = 0u; r < 4u; ++r) {
+        for (std::size_t c = 0u; c < 4u; ++c) {
+            const double val = m[r][c];
+            if (!std::isfinite(val) ||
+                std::abs(val) > static_cast<double>((std::numeric_limits<float>::max)())) {
+                return false;
+            }
+            const float narrowed = static_cast<float>(val);
+            if (!std::isfinite(narrowed)) {
+                return false;
+            }
+            result[r][c] = (narrowed == 0.f) ? 0.f : narrowed;
+        }
+    }
+    outViewProjection = result;
+    return true;
+}
+
+bool computeFallbackSkyHorizonY(const pp::SkyCameraBasis& basis,
+                                float verticalFovRadians,
+                                float& outHorizonY) noexcept {
+    if (!pp::isValidSkyCameraBasis(basis) || !std::isfinite(verticalFovRadians)) {
+        return false;
+    }
+    const double fov = static_cast<double>(verticalFovRadians);
+    if (!(fov > 0.0 && fov < kPi)) {
+        return false;
+    }
+    const double fwdY = std::clamp(static_cast<double>(basis.forward.y), -1.0, 1.0);
+    const double pitchD = std::asin(fwdY);
+    if (std::isfinite(pitchD) && std::abs(pitchD) < (kHalfPi - 1e-6)) {
+        const std::optional<float> horizon =
+            pp::skyHorizonViewportY(static_cast<float>(pitchD), verticalFovRadians);
+        if (horizon.has_value()) {
+            outHorizonY = *horizon;
+            return true;
+        }
+    }
+    outHorizonY = (fwdY >= 0.0) ? 1.0e6f : -1.0e6f;
+    return true;
+}
 
 HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
                               const DrawBatch& batch,
@@ -478,11 +564,15 @@ void D3D11Renderer::reset() noexcept {
     vertexBuffer_.reset();
     boundaryEdgeSrv_.reset();
     boundaryEdgeBuffer_.reset();
+    skyboxConstantBuffer_.reset();
     skyConstantBuffer_.reset();
     waterConstantBuffer_.reset();
     boundaryConstantBuffer_.reset();
     constantBuffer_.reset();
+    skyboxInputLayout_.reset();
     inputLayout_.reset();
+    skyboxPixelShader_.reset();
+    skyboxVertexShader_.reset();
     skyPixelShader_.reset();
     skyVertexShader_.reset();
     boundaryWaterPixelShader_.reset();
@@ -572,6 +662,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         reset();
         return hr;
     }
+    ComRef<ID3DBlob> skyboxVsBlob;
+    hr = compileInlineShader(kBoundarySkyboxVsEntry, kSceneVsProfile, skyboxVsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    ComRef<ID3DBlob> skyboxPsBlob;
+    hr = compileInlineShader(kBoundarySkyboxPsEntry, kScenePsProfile, skyboxPsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
 
     hr = device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
                                      nullptr, vertexShader_.put());
@@ -627,6 +729,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         reset();
         return hr;
     }
+    hr = device_->CreateVertexShader(skyboxVsBlob->GetBufferPointer(), skyboxVsBlob->GetBufferSize(),
+                                     nullptr, skyboxVertexShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreatePixelShader(skyboxPsBlob->GetBufferPointer(), skyboxPsBlob->GetBufferSize(),
+                                    nullptr, skyboxPixelShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
 
     const D3D11_INPUT_ELEMENT_DESC inputElements[] = {
         {"POSITION", 0u, DXGI_FORMAT_R32G32B32_FLOAT, 0u,
@@ -639,6 +753,21 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     hr = device_->CreateInputLayout(
         inputElements, static_cast<UINT>(sizeof(inputElements) / sizeof(inputElements[0])),
         vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), inputLayout_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    const D3D11_INPUT_ELEMENT_DESC skyboxInputElements[] = {
+        {"POSITION", 0u, DXGI_FORMAT_R32G32B32_FLOAT, 0u,
+         static_cast<UINT>(offsetof(SceneVertex, position)), D3D11_INPUT_PER_VERTEX_DATA, 0u},
+        {"TEXCOORD", 0u, DXGI_FORMAT_R32G32_FLOAT, 0u,
+         static_cast<UINT>(offsetof(SceneVertex, u)), D3D11_INPUT_PER_VERTEX_DATA, 0u},
+    };
+    hr = device_->CreateInputLayout(
+        skyboxInputElements,
+        static_cast<UINT>(sizeof(skyboxInputElements) / sizeof(skyboxInputElements[0])),
+        skyboxVsBlob->GetBufferPointer(), skyboxVsBlob->GetBufferSize(), skyboxInputLayout_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -683,6 +812,17 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     skyCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     skyCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     hr = device_->CreateBuffer(&skyCbDesc, nullptr, skyConstantBuffer_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    D3D11_BUFFER_DESC skyboxCbDesc{};
+    skyboxCbDesc.ByteWidth = static_cast<UINT>(sizeof(BoundarySkyboxConstants));
+    skyboxCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+    skyboxCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    skyboxCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    hr = device_->CreateBuffer(&skyboxCbDesc, nullptr, skyboxConstantBuffer_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -1531,6 +1671,287 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     return drawBoundarySky(target, zenith, horizonY);
 }
 
+HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
+                                          const BoundarySkyboxParams& params) noexcept {
+    if (!initialized_ || !device_ || !context_ ||
+        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
+        !skyboxVertexShader_ || !skyboxPixelShader_ || !skyboxInputLayout_ ||
+        !skyboxConstantBuffer_ ||
+        !belongsToDevice(context_.get(), device_.get())) {
+        return E_UNEXPECTED;
+    }
+    if (!target.colorTarget || !target.boundaryFog) {
+        return E_INVALIDARG;
+    }
+    if (!isNormalizedRgb(params.fallbackZenith)) {
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(target.cameraXZ.x) || !std::isfinite(target.cameraXZ.y)) {
+        return E_INVALIDARG;
+    }
+    if (!pp::isValidSkyUvBounds(params.uvBounds)) {
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(params.horizonFadeSin) ||
+        params.horizonFadeSin < 0.f || params.horizonFadeSin > 1.f) {
+        return E_INVALIDARG;
+    }
+    try {
+        validateViewport(target.viewport);
+    } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+    if (!isValidD3D11Viewport(target.viewport)) {
+        return E_INVALIDARG;
+    }
+    if (!belongsToDevice(target.colorTarget, device_.get())) {
+        return E_INVALIDARG;
+    }
+    if (target.depthTarget && !belongsToDevice(target.depthTarget, device_.get())) {
+        return E_INVALIDARG;
+    }
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    target.colorTarget->GetDesc(&rtvDesc);
+    if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+
+    for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
+        ID3D11ShaderResourceView* srv = params.faceSrvs[i];
+        if (!srv) {
+            continue;
+        }
+        if (!belongsToDevice(srv, device_.get())) {
+            return E_INVALIDARG;
+        }
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+        srv->GetDesc(&srvDesc);
+        if (srvDesc.ViewDimension == D3D11_SRV_DIMENSION_UNKNOWN) {
+            return E_INVALIDARG;
+        }
+        if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+    }
+
+    if (target.boundaryFog->polygon().vertices().size() < 3u) {
+        return E_INVALIDARG;
+    }
+    const float wallFadeWidth = target.boundaryFog->wallFadeWidth();
+    if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
+        return E_INVALIDARG;
+    }
+    if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
+        return E_INVALIDARG;
+    }
+
+    Matrix skyViewProjection{};
+    if (!buildSkyboxViewProjection(
+            params.cameraBasis, params.verticalFovRadians, params.aspectRatio, skyViewProjection)) {
+        return E_INVALIDARG;
+    }
+
+    float fallbackHorizonY = 0.5f;
+    if (!computeFallbackSkyHorizonY(params.cameraBasis, params.verticalFovRadians, fallbackHorizonY)) {
+        return E_INVALIDARG;
+    }
+
+    const std::optional<std::array<pp::SkyFaceQuad, pp::kSkyFaceCount>> skyQuads =
+        pp::buildFiveFaceSkybox(1.f, pp::SkyVec3{0.f, 0.f, 0.f}, params.uvBounds, true);
+    if (!skyQuads.has_value()) {
+        return E_INVALIDARG;
+    }
+
+    BoundaryViewFogResult viewFog{};
+    try {
+        viewFog = evaluateBoundaryViewFogForTarget(
+            *target.boundaryFog, target.cameraXZ, target.boundaryFogRangePolicy);
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+
+    const bool requireFarAtLeastFogEnd =
+        (target.boundaryFogRangePolicy == BoundaryFogRangePolicy::EnforceMandatoryClamp) ||
+        (target.boundaryFog->viewConfig().farClipConstraint ==
+         BoundaryFarClipConstraint::AtLeastFogEnd);
+    if (!viewFog.fog.enabled ||
+        !std::isfinite(viewFog.farClip) ||
+        !(viewFog.farClip > 0.f) ||
+        (requireFarAtLeastFogEnd && !(viewFog.farClip >= viewFog.fog.end)) ||
+        !isNormalizedRgb(viewFog.fog.color) ||
+        !std::isfinite(viewFog.blendFactor) ||
+        viewFog.blendFactor < 0.f || viewFog.blendFactor > 1.f) {
+        return E_INVALIDARG;
+    }
+
+    std::array<SceneVertex, pp::kSkyFaceCount * 4u> skyVertices{};
+    std::array<std::uint32_t, pp::kSkyFaceCount * 6u> skyIndices{};
+    std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> activeFaceSrvs{};
+    std::size_t activeFaceCount = 0u;
+
+    for (std::size_t drawIdx = 0u; drawIdx < pp::kSkyFaceCount; ++drawIdx) {
+        const pp::SkyFaceQuad& quad = (*skyQuads)[drawIdx];
+        const std::size_t loadIdx = pp::skyFaceIndex(quad.face);
+        ID3D11ShaderResourceView* faceSrv = params.faceSrvs[loadIdx];
+        if (!faceSrv) {
+            continue;
+        }
+        const std::uint32_t baseVertex = static_cast<std::uint32_t>(activeFaceCount * 4u);
+        for (std::size_t v = 0u; v < 4u; ++v) {
+            const pp::SkyQuadVertex& sv = quad.vertices[v];
+            SceneVertex dst{};
+            dst.position = Point{sv.position.x, sv.position.y, sv.position.z};
+            dst.u = sv.u;
+            dst.v = sv.v;
+            dst.color = {255u, 255u, 255u};
+            dst.alpha = 255u;
+            skyVertices[activeFaceCount * 4u + v] = dst;
+        }
+        for (std::size_t k = 0u; k < 6u; ++k) {
+            skyIndices[activeFaceCount * 6u + k] = baseVertex + quad.indices[k];
+        }
+        activeFaceSrvs[activeFaceCount] = faceSrv;
+        ++activeFaceCount;
+    }
+
+    BoundarySkyConstants skyConstants{};
+    skyConstants.fogColorBlend = {
+        viewFog.fog.color[0],
+        viewFog.fog.color[1],
+        viewFog.fog.color[2],
+        viewFog.blendFactor,
+    };
+    skyConstants.zenithColor = {
+        params.fallbackZenith[0],
+        params.fallbackZenith[1],
+        params.fallbackZenith[2],
+        fallbackHorizonY,
+    };
+    HRESULT hr = uploadDynamicBuffer(skyConstantBuffer_.get(), &skyConstants, sizeof(skyConstants));
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    if (activeFaceCount > 0u) {
+        const std::size_t vertexBytes = activeFaceCount * 4u * sizeof(SceneVertex);
+        const std::size_t indexBytes = activeFaceCount * 6u * sizeof(std::uint32_t);
+        hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
+                                 D3D11_BIND_VERTEX_BUFFER);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes,
+                                 D3D11_BIND_INDEX_BUFFER);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = uploadDynamicBuffer(vertexBuffer_.get(), skyVertices.data(), vertexBytes);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = uploadDynamicBuffer(indexBuffer_.get(), skyIndices.data(), indexBytes);
+        if (FAILED(hr)) {
+            return hr;
+        }
+
+        BoundarySkyboxConstants skyboxConstants{};
+        skyboxConstants.viewProjection = skyViewProjection;
+        skyboxConstants.horizonParams = {params.horizonFadeSin, 0.f, 0.f, 0.f};
+        hr = uploadDynamicBuffer(
+            skyboxConstantBuffer_.get(), &skyboxConstants, sizeof(skyboxConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+
+    PipelineUnbindGuard unbindGuard{context_.get()};
+
+    ID3D11RenderTargetView* rtv = target.colorTarget;
+    context_->OMSetRenderTargets(1u, &rtv, nullptr);
+
+    D3D11_VIEWPORT vp{};
+    vp.TopLeftX = target.viewport.x;
+    vp.TopLeftY = target.viewport.y;
+    vp.Width = target.viewport.width;
+    vp.Height = target.viewport.height;
+    vp.MinDepth = target.viewport.minDepth;
+    vp.MaxDepth = target.viewport.maxDepth;
+    context_->RSSetViewports(1u, &vp);
+
+    const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
+    context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::Disabled)].get(), 0u);
+    context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::Opaque)].get(),
+                              blendFactor, 0xFFFFFFFFu);
+
+    // 1. Base fallback sky pass: preserves exact gradient fallback for missing faces and
+    //    fills the open -Y bottom hemisphere with solid boundary fog without touching depth.
+    ID3D11Buffer* nullVb = nullptr;
+    const UINT zeroStride = 0u;
+    const UINT zeroOffset = 0u;
+    context_->IASetInputLayout(nullptr);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetVertexBuffers(0u, 1u, &nullVb, &zeroStride, &zeroOffset);
+    context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0u);
+
+    ID3D11Buffer* nullVsCbs[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    context_->VSSetShader(skyVertexShader_.get(), nullptr, 0u);
+    context_->VSSetConstantBuffers(0u, 5u, nullVsCbs);
+    context_->HSSetShader(nullptr, nullptr, 0u);
+    context_->DSSetShader(nullptr, nullptr, 0u);
+    context_->GSSetShader(nullptr, nullptr, 0u);
+
+    context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::None, false)].get());
+
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+    ID3D11SamplerState* nullSampler = nullptr;
+    ID3D11Buffer* basePsCbs[5] = {nullptr, nullptr, skyConstantBuffer_.get(), nullptr, nullptr};
+    context_->PSSetShader(skyPixelShader_.get(), nullptr, 0u);
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
+    context_->PSSetSamplers(0u, 1u, &nullSampler);
+    context_->PSSetConstantBuffers(0u, 5u, basePsCbs);
+
+    context_->Draw(3u, 0u);
+
+    // 2. Five-face textured skybox quads in pp::kStockSkyDrawOrder (Top, Front, Right, Back, Left).
+    if (activeFaceCount > 0u) {
+        const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
+        const UINT offset = 0u;
+        ID3D11Buffer* vb = vertexBuffer_.get();
+        context_->IASetInputLayout(skyboxInputLayout_.get());
+        context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
+        context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+
+        ID3D11Buffer* skyboxVsCbs[5] = {
+            nullptr, nullptr, nullptr, nullptr, skyboxConstantBuffer_.get(),
+        };
+        context_->VSSetShader(skyboxVertexShader_.get(), nullptr, 0u);
+        context_->VSSetConstantBuffers(0u, 5u, skyboxVsCbs);
+
+        context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::Back, false)].get());
+
+        ID3D11Buffer* skyboxPsCbs[5] = {
+            nullptr, nullptr, skyConstantBuffer_.get(), nullptr, skyboxConstantBuffer_.get(),
+        };
+        ID3D11SamplerState* clampLinearSampler =
+            samplers_[samplerIndex(AddressMode::Clamp, AddressMode::Clamp, FilterMode::Linear)].get();
+        context_->PSSetShader(skyboxPixelShader_.get(), nullptr, 0u);
+        context_->PSSetConstantBuffers(0u, 5u, skyboxPsCbs);
+        context_->PSSetSamplers(0u, 1u, &clampLinearSampler);
+
+        for (std::size_t f = 0u; f < activeFaceCount; ++f) {
+            ID3D11ShaderResourceView* faceSrvs[3] = {activeFaceSrvs[f], nullptr, nullptr};
+            context_->PSSetShaderResources(0u, 3u, faceSrvs);
+            context_->DrawIndexed(6u, static_cast<UINT>(f * 6u), 0);
+        }
+    }
+
+    return S_OK;
+}
+
 HRESULT ProductionD3D11Submitter::initialize(ID3D11Device* device,
                                              ID3D11DeviceContext* immediateContext) noexcept {
     lastError_.clear();
@@ -1675,6 +2096,19 @@ HRESULT ProductionD3D11Submitter::drawBoundarySky(const OffscreenPassTarget& tar
         return checkHr;
     }
     return renderer_.drawBoundarySky(target, zenith, pitchRadians, verticalFovRadians);
+}
+
+HRESULT ProductionD3D11Submitter::drawBoundarySkybox(const OffscreenPassTarget& target,
+                                                     const BoundarySkyboxParams& params) noexcept {
+    lastError_.clear();
+    if (!renderer_.isInitialized()) {
+        return E_UNEXPECTED;
+    }
+    const HRESULT checkHr = validateProductionTarget(target, true, false);
+    if (FAILED(checkHr)) {
+        return checkHr;
+    }
+    return renderer_.drawBoundarySkybox(target, params);
 }
 
 } // namespace d3d11

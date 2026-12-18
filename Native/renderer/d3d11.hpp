@@ -13,6 +13,7 @@
 #include <d3d11.h>
 #include "core/scene.hpp"
 #include "core/boundary_fog.hpp"
+#include "renderer/sky_faces.hpp"
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -187,6 +188,24 @@ struct OffscreenPassTarget {
         BoundaryFogRangePolicy::RespectPolicyConstraint;
 };
 
+// Five-face textured skybox pass descriptor for D3D11Renderer::drawBoundarySkybox.
+// Face SRVs are indexed in stock load order (pp::skyFaceIndex(pp::SkyFace)):
+//   [0]=Front (+Z), [1]=Left (-X), [2]=Back (-Z), [3]=Right (+X), [4]=Top (+Y).
+// Any face SRV may be nullptr; missing faces and the open -Y bottom preserve the
+// existing boundary sky fallback (drawBoundarySky with fallbackZenith).
+struct BoundarySkyboxParams {
+    std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> faceSrvs{};
+    pp::SkyCameraBasis cameraBasis{};
+    float verticalFovRadians = 0.f;
+    float aspectRatio = 0.f;
+    std::array<float, 3> fallbackZenith{};
+    pp::SkyUvBounds uvBounds = pp::kSkyUvUnit;
+    // Smooth horizon mist fade band in sin(elevation) above dir.y == 0 (in [0, 1]).
+    // At or below dir.y == 0 the skybox matches boundary fog color seamlessly; above
+    // horizonFadeSin it renders the face texture weighted by boundary view blendFactor.
+    float horizonFadeSin = 0.08f;
+};
+
 // Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
 // render target/depth views, and texture SRVs. Performs no device, window, or swapchain creation.
 class D3D11Renderer {
@@ -250,6 +269,16 @@ public:
                             float pitchRadians,
                             float verticalFovRadians) noexcept;
 
+    // Five-face textured boundary skybox pass intended before terrain submission.
+    // Draws the existing boundary sky fallback first (preserving fallback for missing faces
+    // and the open -Y bottom), then renders each non-null face quad built by
+    // pp::buildFiveFaceSkybox in pp::kStockSkyDrawOrder using params.cameraBasis,
+    // params.verticalFovRadians, and params.aspectRatio with depth disabled (no depth test
+    // or depth writes) and boundary view blendFactor fogging. Rejects uninitialized state
+    // (E_UNEXPECTED) or invalid targets/policies/camera/SRVs before any draws.
+    HRESULT drawBoundarySkybox(const OffscreenPassTarget& target,
+                               const BoundarySkyboxParams& params) noexcept;
+
 private:
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
                                 std::size_t& capacityBytes,
@@ -275,11 +304,15 @@ private:
     ComRef<ID3D11PixelShader> boundaryWaterPixelShader_;
     ComRef<ID3D11VertexShader> skyVertexShader_;
     ComRef<ID3D11PixelShader> skyPixelShader_;
+    ComRef<ID3D11VertexShader> skyboxVertexShader_;
+    ComRef<ID3D11PixelShader> skyboxPixelShader_;
     ComRef<ID3D11InputLayout> inputLayout_;
+    ComRef<ID3D11InputLayout> skyboxInputLayout_;
     ComRef<ID3D11Buffer> constantBuffer_;
     ComRef<ID3D11Buffer> boundaryConstantBuffer_;
     ComRef<ID3D11Buffer> waterConstantBuffer_;
     ComRef<ID3D11Buffer> skyConstantBuffer_;
+    ComRef<ID3D11Buffer> skyboxConstantBuffer_;
     ComRef<ID3D11Buffer> boundaryEdgeBuffer_;
     ComRef<ID3D11ShaderResourceView> boundaryEdgeSrv_;
     ComRef<ID3D11Buffer> vertexBuffer_;
@@ -339,6 +372,9 @@ public:
                             const std::array<float, 3>& zenith,
                             float pitchRadians,
                             float verticalFovRadians) noexcept;
+
+    HRESULT drawBoundarySkybox(const OffscreenPassTarget& target,
+                               const BoundarySkyboxParams& params) noexcept;
 
 private:
     void setError(const char* message) noexcept;

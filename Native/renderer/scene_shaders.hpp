@@ -30,6 +30,8 @@ inline constexpr char kWaterScenePsEntry[] = "PSWaterScene";
 inline constexpr char kBoundaryWaterScenePsEntry[] = "PSBoundaryWaterScene";
 inline constexpr char kBoundarySkyVsEntry[] = "VSBoundarySky";
 inline constexpr char kBoundarySkyPsEntry[] = "PSBoundarySky";
+inline constexpr char kBoundarySkyboxVsEntry[] = "VSBoundarySkybox";
+inline constexpr char kBoundarySkyboxPsEntry[] = "PSBoundarySkybox";
 
 #if defined(_WIN32)
 inline constexpr UINT kSceneShaderCompileFlags = D3DCOMPILE_ENABLE_STRICTNESS;
@@ -782,6 +784,43 @@ float4 PSBoundarySky(SkyPSInput input) : SV_TARGET {
     float3 color = lerp(gSkyFogColor.rgb, gSkyZenithColor.rgb, skyWeight);
     return float4(color, 1.0f);
 }
+)HLSL"
+R"HLSL(
+cbuffer BoundarySkyboxConstants : register(b4) {
+    row_major float4x4 gSkyboxViewProjection;
+    float4 gSkyboxHorizonParams; // x = horizonFadeSin in [0, 1], yzw = reserved
+};
+
+struct SkyboxVSInput {
+    float3 pos : POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+struct SkyboxPSInput {
+    float4 clipPos  : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+    float3 worldDir : TEXCOORD1;
+};
+
+SkyboxPSInput VSBoundarySkybox(SkyboxVSInput input) {
+    SkyboxPSInput output;
+    output.clipPos = mul(float4(input.pos, 1.0f), gSkyboxViewProjection);
+    output.uv = input.uv;
+    output.worldDir = input.pos;
+    return output;
+}
+
+float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
+    float dirLenSq = dot(input.worldDir, input.worldDir);
+    float dirY = (dirLenSq > 1e-12f) ? (input.worldDir.y * rsqrt(dirLenSq)) : 0.0f;
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float horizonFade = (gSkyboxHorizonParams.x > 0.0f)
+        ? smoothstep(0.0f, gSkyboxHorizonParams.x, dirY)
+        : ((dirY >= 0.0f) ? 1.0f : 0.0f);
+    float skyWeight = saturate(gSkyFogColor.w) * horizonFade;
+    float3 color = lerp(gSkyFogColor.rgb, texel.rgb, skyWeight);
+    return float4(color, 1.0f);
+}
 )HLSL";
 
 inline constexpr std::size_t kSceneShaderSourceLength = sizeof(kSceneShaderSource) - 1u;
@@ -857,6 +896,18 @@ static_assert(offsetof(WaterShorelineConstants, depthParams) == 0u, "WaterShorel
 static_assert(offsetof(WaterShorelineConstants, viewportBounds) == 16u, "WaterShorelineConstants viewportBounds offset");
 static_assert(offsetof(WaterShorelineConstants, shoreParams) == 32u, "WaterShorelineConstants shoreParams offset");
 static_assert(offsetof(WaterShorelineConstants, flags) == 48u, "WaterShorelineConstants flags offset");
+
+struct alignas(16) BoundarySkyboxConstants {
+    Matrix viewProjection{};
+    std::array<float, 4> horizonParams{}; // x = horizonFadeSin in [0, 1], yzw = reserved
+};
+
+static_assert(std::is_standard_layout_v<BoundarySkyboxConstants>, "BoundarySkyboxConstants must be standard-layout");
+static_assert(std::is_trivially_copyable_v<BoundarySkyboxConstants>, "BoundarySkyboxConstants must be trivially copyable");
+static_assert(sizeof(BoundarySkyboxConstants) == 80u, "BoundarySkyboxConstants size must match HLSL cbuffer");
+static_assert((sizeof(BoundarySkyboxConstants) % 16u) == 0u, "BoundarySkyboxConstants must be 16-byte aligned");
+static_assert(offsetof(BoundarySkyboxConstants, viewProjection) == 0u, "BoundarySkyboxConstants viewProjection offset");
+static_assert(offsetof(BoundarySkyboxConstants, horizonParams) == 64u, "BoundarySkyboxConstants horizonParams offset");
 
 } // namespace d3d11
 } // namespace pp

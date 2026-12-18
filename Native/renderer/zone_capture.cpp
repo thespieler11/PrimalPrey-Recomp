@@ -41,6 +41,7 @@
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/open_wall.hpp"
 #include "renderer/placed_models.hpp"
+#include "renderer/sky_faces.hpp"
 #include "renderer/still_boundary.hpp"
 #include "renderer/terrain_tint.hpp"
 #include "renderer/texture_upload.hpp"
@@ -10269,6 +10270,293 @@ struct PlacedModelsPipelineState {
     PlacedModelReadbackVisibility readbackVisibility{};
 };
 
+struct ZoneSkyboxFaceGpu {
+    pp::SkyFace face = pp::SkyFace::Front;
+    std::string expectedFilename;
+    std::string matchedFilename;
+    std::string status = "missing";
+    bool ok = false;
+    UploadedStxGpu gpu{};
+};
+
+struct ZoneSkyboxGpuState {
+    bool attempted = false;
+    std::string skyboxStem;
+    std::string stemSource = "none";
+    std::array<ZoneSkyboxFaceGpu, pp::kSkyFaceCount> faces{};
+    std::size_t loadedFaceCount = 0u;
+    std::size_t missingFaceCount = pp::kSkyFaceCount;
+    bool usingTexturedSkybox = false;
+
+    std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> srvArray() const noexcept {
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> out{};
+        for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
+            if (faces[i].ok && faces[i].gpu.ok && faces[i].gpu.srv) {
+                out[i] = faces[i].gpu.srv.get();
+            }
+        }
+        return out;
+    }
+};
+
+std::pair<std::string, const char*> resolveZoneSkyboxStem(
+    const pp::ZoneMap& zoneMap,
+    const ResolvedStockZoneFog& stockFog,
+    FogViewMode effectiveFogView,
+    std::optional<std::int32_t> explicitTodSeconds) {
+    auto isSafeSkyboxStem = [](std::string_view stem) -> bool {
+        if (stem.empty()) {
+            return false;
+        }
+        try {
+            (void)pp::makeStockSkyFaceFilename(stem, pp::SkyFace::Front);
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+
+    if (stockFog.resolved && isSafeSkyboxStem(stockFog.primarySkyboxStem)) {
+        return {stockFog.primarySkyboxStem, "stock_tod_primary"};
+    }
+
+    auto stemStartsWithCi = [](std::string_view stem, std::string_view prefix) noexcept -> bool {
+        if (stem.size() < prefix.size()) {
+            return false;
+        }
+        for (std::size_t i = 0u; i < prefix.size(); ++i) {
+            if (asciiLower(stem[i]) != asciiLower(prefix[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    try {
+        const std::vector<pp::StockTodSlotSpec> todSlots = pp::parseZoneTodSlots(zoneMap);
+        if (!todSlots.empty()) {
+            const std::int32_t targetTodSec = explicitTodSeconds.has_value()
+                ? *explicitTodSeconds
+                : (isDawnFogView(effectiveFogView)
+                       ? kStockOfflineDawnTargetSeconds
+                       : kStockOfflineCaptureTodSeconds);
+            const pp::StockTodSelection sel = pp::selectStockTodSlots(todSlots, targetTodSec);
+            if (sel.primarySlot < todSlots.size()) {
+                const std::optional<std::string> stripped =
+                    pp::stripStockSkyBackgroundExtension(todSlots[sel.primarySlot].backgroundFile);
+                if (stripped.has_value() && isSafeSkyboxStem(*stripped)) {
+                    return {*stripped, "zone_tod_slot_parsed"};
+                }
+            }
+            for (const pp::StockTodSlotSpec& slot : todSlots) {
+                const std::optional<std::string> stripped =
+                    pp::stripStockSkyBackgroundExtension(slot.backgroundFile);
+                if (stripped.has_value() && isSafeSkyboxStem(*stripped) &&
+                    stemStartsWithCi(*stripped, "day")) {
+                    return {*stripped, "zone_day_slot_parsed"};
+                }
+            }
+            const std::optional<std::string> firstStripped =
+                pp::stripStockSkyBackgroundExtension(todSlots[0].backgroundFile);
+            if (firstStripped.has_value() && isSafeSkyboxStem(*firstStripped)) {
+                return {*firstStripped, "zone_slot00_parsed"};
+            }
+        }
+    } catch (const std::exception&) {
+        // Fall through to direct MapBackground00 tag inspection.
+    }
+
+    for (const auto& tag : zoneMap.header.tags) {
+        if (tag.first == "MapBackground00") {
+            const std::optional<std::string> stripped =
+                pp::stripStockSkyBackgroundExtension(tag.second);
+            if (stripped.has_value() && isSafeSkyboxStem(*stripped)) {
+                return {*stripped, "zone_mapbackground00_parsed"};
+            }
+        }
+    }
+
+    return {{}, "none"};
+}
+
+ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
+                                     const pp::ZoneMap& zoneMap,
+                                     const pp::Catalog& catalog,
+                                     const StxCorpus& corpus,
+                                     const ResolvedStockZoneFog& stockFog,
+                                     FogViewMode effectiveFogView,
+                                     std::optional<std::int32_t> explicitTodSeconds) {
+    ZoneSkyboxGpuState state{};
+    state.attempted = true;
+    for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
+        state.faces[i].face = pp::kStockSkyLoadOrder[i];
+    }
+
+    if (!device) {
+        return state;
+    }
+
+    const auto [stem, source] =
+        resolveZoneSkyboxStem(zoneMap, stockFog, effectiveFogView, explicitTodSeconds);
+    state.skyboxStem = stem;
+    state.stemSource = source;
+    if (stem.empty()) {
+        return state;
+    }
+
+    const std::string lowerStem = toLowerAscii(stem);
+
+    // Index Dino.cat SkyTextures children parsed via sky_faces.hpp for the selected stem.
+    std::array<std::vector<std::string>, pp::kSkyFaceCount> catRefsByFace{};
+    for (const auto& kv : catalog.records) {
+        const pp::CatalogRecord& rec = kv.second;
+        if (rec.className != "SCatalogItem" || rec.kind != 24u || rec.strings.size() < 2u ||
+            !isValidCatalogText(rec.strings[0]) || !isValidCatalogText(rec.strings[1]) ||
+            toLowerAscii(rec.strings[0]) != "skytextures" ||
+            toLowerAscii(rec.strings[1]) != lowerStem) {
+            continue;
+        }
+        for (pp::CatalogId childId : rec.children) {
+            const auto childIt = catalog.records.find(childId);
+            if (childIt == catalog.records.end() ||
+                childIt->second.className != "STextureData") {
+                continue;
+            }
+            for (const std::string& s : childIt->second.strings) {
+                if (s.empty() || !isValidCatalogText(s)) {
+                    continue;
+                }
+                const std::optional<pp::ParsedSkyFaceFilename> parsed =
+                    pp::parseStockSkyFaceName(s);
+                if (parsed.has_value() && parsed->normalizedStem == lowerStem) {
+                    catRefsByFace[pp::skyFaceIndex(parsed->face)].push_back(s);
+                }
+            }
+        }
+    }
+
+    // Index enumerated flat STX files parsed via sky_faces.hpp (handles staged numeric prefixes).
+    std::array<std::vector<std::size_t>, pp::kSkyFaceCount> corpusMatchesByFace{};
+    for (std::size_t ei = 0u; ei < corpus.entries.size(); ++ei) {
+        const std::optional<pp::ParsedSkyFaceFilename> parsed =
+            pp::parseStockSkyFaceName(corpus.entries[ei].filename);
+        if (parsed.has_value() && parsed->normalizedStem == lowerStem) {
+            corpusMatchesByFace[pp::skyFaceIndex(parsed->face)].push_back(ei);
+        }
+    }
+
+    auto verifyCorpusEntryFace = [&](std::uint32_t assetId,
+                                     pp::SkyFace expectedFace) -> const StxCorpusEntry* {
+        const auto entryIt = corpus.idToEntry.find(assetId);
+        if (entryIt == corpus.idToEntry.end()) {
+            return nullptr;
+        }
+        const StxCorpusEntry& entry = corpus.entries[entryIt->second];
+        const std::optional<pp::ParsedSkyFaceFilename> parsed =
+            pp::parseStockSkyFaceName(entry.filename);
+        if (!parsed.has_value() ||
+            parsed->normalizedStem != lowerStem ||
+            parsed->face != expectedFace) {
+            return nullptr;
+        }
+        return &entry;
+    };
+
+    for (std::size_t faceIdx = 0u; faceIdx < pp::kSkyFaceCount; ++faceIdx) {
+        const pp::SkyFace face = pp::kStockSkyLoadOrder[faceIdx];
+        ZoneSkyboxFaceGpu& faceOut = state.faces[faceIdx];
+        faceOut.face = face;
+        try {
+            faceOut.expectedFilename = pp::makeStockSkyFaceFilename(stem, face);
+        } catch (const std::exception&) {
+            faceOut.status = "invalid_name";
+            continue;
+        }
+
+        const StxCorpusEntry* matchedEntry = nullptr;
+        bool sawAmbiguous = false;
+
+        for (const std::string& childStr : catRefsByFace[faceIdx]) {
+            const StxCandidateResult cand = resolveStxCandidate(corpus.index, childStr);
+            if (cand.status == StxCandidateStatus::Resolved && cand.assetId.has_value()) {
+                matchedEntry = verifyCorpusEntryFace(*cand.assetId, face);
+                if (matchedEntry != nullptr) {
+                    break;
+                }
+            } else if (cand.status == StxCandidateStatus::Ambiguous) {
+                sawAmbiguous = true;
+            }
+        }
+
+        if (matchedEntry == nullptr) {
+            const StxCandidateResult direct =
+                resolveStxCandidate(corpus.index, faceOut.expectedFilename);
+            if (direct.status == StxCandidateStatus::Resolved && direct.assetId.has_value()) {
+                matchedEntry = verifyCorpusEntryFace(*direct.assetId, face);
+            } else if (direct.status == StxCandidateStatus::Ambiguous) {
+                sawAmbiguous = true;
+            }
+        }
+
+        if (matchedEntry == nullptr) {
+            const auto& matches = corpusMatchesByFace[faceIdx];
+            if (matches.size() == 1u) {
+                matchedEntry = &corpus.entries[matches[0]];
+            } else if (matches.size() > 1u) {
+                sawAmbiguous = true;
+            }
+        }
+
+        if (matchedEntry == nullptr) {
+            faceOut.status = sawAmbiguous ? "ambiguous" : "missing";
+            continue;
+        }
+
+        faceOut.matchedFilename = matchedEntry->filename;
+        // Skybox face textures are self-lit (TXT-RSFog="No"): never apply terrain fog-view lift.
+        faceOut.gpu = loadAndUploadStx(device, matchedEntry->filePath, false);
+        if (faceOut.gpu.ok && faceOut.gpu.srv) {
+            faceOut.ok = true;
+            faceOut.status = "loaded";
+            ++state.loadedFaceCount;
+        } else {
+            faceOut.ok = false;
+            faceOut.status = "upload_failed";
+        }
+    }
+
+    state.missingFaceCount = pp::kSkyFaceCount - state.loadedFaceCount;
+    state.usingTexturedSkybox = (state.loadedFaceCount > 0u);
+    return state;
+}
+
+HRESULT submitZoneSkyPass(pp::d3d11::ProductionD3D11Submitter& renderer,
+                          const pp::d3d11::OffscreenPassTarget& target,
+                          const ZoneSkyboxGpuState& skybox,
+                          const pp::Point& lookDirection,
+                          const pp::Point& upHint,
+                          float fallbackPitchRadians,
+                          float verticalFovRadians,
+                          float aspectRatio) noexcept {
+    if (skybox.usingTexturedSkybox) {
+        const std::optional<pp::SkyCameraBasis> skyBasis = pp::makeSkyCameraBasis(
+            pp::SkyVec3{lookDirection.x, lookDirection.y, lookDirection.z},
+            pp::SkyVec3{upHint.x, upHint.y, upHint.z});
+        if (skyBasis.has_value()) {
+            pp::d3d11::BoundarySkyboxParams skyboxParams{};
+            skyboxParams.faceSrvs = skybox.srvArray();
+            skyboxParams.cameraBasis = *skyBasis;
+            skyboxParams.verticalFovRadians = verticalFovRadians;
+            skyboxParams.aspectRatio = aspectRatio;
+            skyboxParams.fallbackZenith = kIllustrativeSkyZenith;
+            skyboxParams.uvBounds = pp::kSkyUvUnit;
+            return renderer.drawBoundarySkybox(target, skyboxParams);
+        }
+    }
+    return renderer.drawBoundarySky(
+        target, kIllustrativeSkyZenith, fallbackPitchRadians, verticalFovRadians);
+}
+
 struct FlyDepthTargets {
     std::uint32_t width = 0u;
     std::uint32_t height = 0u;
@@ -10904,6 +11192,23 @@ int main(int argc, char** argv) {
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
         }
+
+        ZoneSkyboxGpuState zoneSkybox{};
+        if (fogViewState.has_value()) {
+            zoneSkybox = loadZoneSkyboxGpu(
+                device.get(),
+                zoneMap,
+                catalog,
+                corpus,
+                fogViewState->stockFog,
+                effectiveFogView,
+                opts.fogSeconds);
+            if (zoneSkybox.missingFaceCount > 0u) {
+                std::cerr << "PreyZoneCapture warning: skybox stem '" << zoneSkybox.skyboxStem
+                          << "' loaded " << zoneSkybox.loadedFaceCount << "/" << pp::kSkyFaceCount
+                          << " faces; preserving boundary sky fallback for missing face(s)\n";
+            }
+        }
         const std::vector<Vec3d> vertexNormals = computeSmoothUpwardNormals(zoneMap, faceFilter);
 
         // Inspect raw zone vertex color range for diagnostic logging.
@@ -11227,6 +11532,8 @@ int main(int argc, char** argv) {
                       << ((placedModels.has_value() && placedModels->hasHuntSpawns)
                               ? placedModels->huntSpawnResult.spawns.size()
                               : 0u)
+                      << " skybox_stem=\"" << zoneSkybox.skyboxStem << "\""
+                      << " skybox_faces=" << zoneSkybox.loadedFaceCount << "/" << pp::kSkyFaceCount
                       << "\n";
 
             bool loggedFlyFrameError = false;
@@ -11361,13 +11668,17 @@ int main(int argc, char** argv) {
                     frameTarget.boundaryFogRangePolicy =
                         pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
-                    frameHr = renderer.drawBoundarySky(
+                    frameHr = submitZoneSkyPass(
+                        renderer,
                         frameTarget,
-                        kIllustrativeSkyZenith,
+                        zoneSkybox,
+                        frameCamPose.lookDirection,
+                        frameCamPose.up,
                         static_cast<float>(pitch),
-                        framePersp.verticalFovRadians);
+                        framePersp.verticalFovRadians,
+                        framePersp.aspectRatio);
                     if (FAILED(frameHr)) {
-                        logFlyErrorOnce("drawBoundarySky", frameHr);
+                        logFlyErrorOnce("submitZoneSkyPass", frameHr);
                         return;
                     }
 
@@ -11586,13 +11897,17 @@ int main(int argc, char** argv) {
             passTarget.boundaryFogRangePolicy =
                 pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
-            hr = renderer.drawBoundarySky(
+            hr = submitZoneSkyPass(
+                renderer,
                 passTarget,
-                kIllustrativeSkyZenith,
+                zoneSkybox,
+                camera.pose.lookDirection,
+                camera.pose.up,
                 fogViewState->pitchRadians,
-                camera.perspective.verticalFovRadians);
+                camera.perspective.verticalFovRadians,
+                camera.perspective.aspectRatio);
             if (FAILED(hr)) {
-                std::cerr << "drawBoundarySky failed (HRESULT 0x"
+                std::cerr << "submitZoneSkyPass failed (HRESULT 0x"
                           << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
                 if (!renderer.lastError().empty()) {
                     std::cerr << " " << renderer.lastError();
@@ -12778,6 +13093,24 @@ int main(int argc, char** argv) {
                       << " active_range=(" << fogViewState->viewFog.fog.start << "," << fogViewState->viewFog.fog.end << "," << fogViewState->viewFog.farClip << ")"
                       << " fog_rgb=(" << fogViewState->viewFog.fog.color[0] << "," << fogViewState->viewFog.fog.color[1] << "," << fogViewState->viewFog.fog.color[2] << ")"
                       << " sky_zenith_rgb=(" << kIllustrativeSkyZenith[0] << "," << kIllustrativeSkyZenith[1] << "," << kIllustrativeSkyZenith[2] << ")\n";
+
+            std::cout << "skybox"
+                      << " stem=\"" << zoneSkybox.skyboxStem << "\""
+                      << " stem_source=" << zoneSkybox.stemSource
+                      << " loaded_faces=" << zoneSkybox.loadedFaceCount
+                      << " missing_faces=" << zoneSkybox.missingFaceCount
+                      << " mode="
+                      << (zoneSkybox.loadedFaceCount == pp::kSkyFaceCount
+                              ? "textured_five_face"
+                              : (zoneSkybox.loadedFaceCount > 0u
+                                     ? "textured_partial_with_fallback"
+                                     : "gradient_fallback"));
+            for (std::size_t fi = 0u; fi < pp::kSkyFaceCount; ++fi) {
+                const ZoneSkyboxFaceGpu& f = zoneSkybox.faces[fi];
+                std::cout << " " << pp::skyFaceName(f.face) << "="
+                          << (f.ok ? f.matchedFilename : f.status);
+            }
+            std::cout << "\n";
 
             if (fogViewState->matchedProof.has_value()) {
                 const auto& mp = *fogViewState->matchedProof;
