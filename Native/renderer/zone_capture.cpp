@@ -13325,9 +13325,9 @@ int main(int argc, char** argv) {
                     }
 
                     if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
-                        frameHr = fieldBridge->drawReticle(renderer, frameTarget);
+                        frameHr = fieldBridge->drawFieldOverlays(renderer, frameTarget);
                         if (FAILED(frameHr)) {
-                            logFlyErrorOnce("fieldBridge.drawReticle", frameHr);
+                            logFlyErrorOnce("fieldBridge.drawFieldOverlays", frameHr);
                             return;
                         }
                     }
@@ -14381,13 +14381,13 @@ int main(int argc, char** argv) {
         depthGuard.unmap();
         colorGuard.unmap();
 
-        // Draw high-contrast field reticle onto the offscreen color target after scene-only
-        // metrics readback so model/fog metrics remain uncontaminated while the output PNG
-        // renders the actual D3D11 reticle overlay.
+        // Draw field overlays (hurt flash, OOB banner, high-contrast reticle) onto the
+        // offscreen color target after scene-only metrics readback so model/fog metrics
+        // remain uncontaminated while the output PNG renders the actual D3D11 overlays.
         if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
-            hr = fieldBridge->drawReticle(renderer, passTarget);
+            hr = fieldBridge->drawFieldOverlays(renderer, passTarget);
             if (FAILED(hr)) {
-                std::cerr << "fieldBridge.drawReticle failed (HRESULT 0x"
+                std::cerr << "fieldBridge.drawFieldOverlays failed (HRESULT 0x"
                           << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
                 if (!renderer.lastError().empty()) {
                     std::cerr << " " << renderer.lastError();

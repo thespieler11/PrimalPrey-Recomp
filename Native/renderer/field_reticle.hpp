@@ -681,6 +681,181 @@ inline bool buildFieldScreenFlashBatch(const pp::Viewport& viewport,
     }
 }
 
+struct FieldOutOfBoundsBannerParams {
+    bool enabled = true;
+    float opacity = 0.f; // [0, 1]; 0 disables banner draw.
+    const char* messageKey = nullptr;
+    FieldReticleColor backdropColor{16u, 10u, 8u, 200u};
+    FieldReticleColor borderColor{224u, 76u, 36u, 240u};
+    FieldReticleColor stripeColor{244u, 180u, 72u, 232u};
+};
+
+inline bool isValidFieldOutOfBoundsBannerParams(const FieldOutOfBoundsBannerParams& p) noexcept {
+    return std::isfinite(p.opacity) && p.opacity >= 0.f && p.opacity <= 1.f;
+}
+
+// Lightweight display timer for the SPlayer::vtable[26] (0x004B6BD0..0x004B6BE1)
+// out-of-bounds dialog ("screens.scr:outofbounds", 5000 ms).
+// PLACEHOLDER: pending PrimalPrey.exe parity — HUD banner fade/layout pending
+// screens.scr / message-box renderer disassembly.
+class FieldOutOfBoundsBannerTimer {
+public:
+    void trigger(float durationSeconds, const char* messageKey = nullptr) noexcept {
+        if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.f)) {
+            reset();
+            return;
+        }
+        active_ = true;
+        elapsedSeconds_ = 0.f;
+        durationSeconds_ = durationSeconds;
+        messageKey_ = messageKey;
+    }
+
+    void advance(float dtSeconds) noexcept {
+        if (!active_ || !std::isfinite(dtSeconds) || !(dtSeconds > 0.f)) {
+            return;
+        }
+        elapsedSeconds_ += dtSeconds;
+        if (!std::isfinite(elapsedSeconds_) || elapsedSeconds_ >= durationSeconds_) {
+            reset();
+        }
+    }
+
+    void reset() noexcept {
+        active_ = false;
+        elapsedSeconds_ = 0.f;
+        durationSeconds_ = 0.f;
+        messageKey_ = nullptr;
+    }
+
+    bool active() const noexcept { return active_; }
+    const char* messageKey() const noexcept { return messageKey_; }
+
+    FieldOutOfBoundsBannerParams params() const noexcept {
+        FieldOutOfBoundsBannerParams out{};
+        out.messageKey = messageKey_;
+        if (!active_ || !(durationSeconds_ > 0.f)) {
+            out.opacity = 0.f;
+            return out;
+        }
+        const float remaining = durationSeconds_ - elapsedSeconds_;
+        if (!(remaining > 0.f)) {
+            out.opacity = 0.f;
+            return out;
+        }
+        const float fadeWindow = (durationSeconds_ >= 0.5f) ? 0.5f : durationSeconds_;
+        const float alpha = (remaining >= fadeWindow) ? 1.f : (remaining / fadeWindow);
+        out.opacity = (alpha < 0.f) ? 0.f : ((alpha > 1.f) ? 1.f : alpha);
+        return out;
+    }
+
+private:
+    bool active_ = false;
+    float elapsedSeconds_ = 0.f;
+    float durationSeconds_ = 0.f;
+    const char* messageKey_ = nullptr;
+};
+
+// Builds a top-center warning banner indicator batch (backdrop + border + inner warning
+// stripe) with DepthMode::Disabled and fog off. Reuses the cached 1x1 white SRV so no
+// font/bitmap asset is required in headless or offscreen builds.
+// PLACEHOLDER: pending PrimalPrey.exe parity — localized text glyph rendering for
+// "screens.scr:outofbounds" pending HUD font renderer port.
+inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
+                                             const FieldOutOfBoundsBannerParams& params,
+                                             pp::DrawBatch& outBatch) noexcept {
+    outBatch.vertices.clear();
+    outBatch.indices.clear();
+    outBatch.sourceFaceIndices.clear();
+
+    if (!field_reticle_detail::isValidReticleViewport(viewport) ||
+        !isValidFieldOutOfBoundsBannerParams(params)) {
+        return false;
+    }
+
+    try {
+        outBatch.source = pp::BatchSourceKind::Custom;
+        outBatch.layerOrdinal = 0u;
+        outBatch.materialGroup = 0u;
+        outBatch.world = field_reticle_detail::makeIdentityMatrix();
+        outBatch.viewProjection = field_reticle_detail::makeIdentityMatrix();
+        outBatch.fog = pp::FogParams{};
+
+        pp::DrawState state{};
+        state.addressU = pp::AddressMode::Clamp;
+        state.addressV = pp::AddressMode::Clamp;
+        state.filter = pp::FilterMode::Point;
+        state.alpha = pp::AlphaMode::AlphaBlend;
+        state.alphaReference = 0.5f;
+        state.depth = pp::DepthMode::Disabled;
+        state.cull = pp::CullMode::None;
+        state.frontCounterClockwise = false;
+        state.colorOrder = pp::ColorChannelOrder::Rgb;
+        state.vertexColor = pp::VertexColorMode::ModulateRgba;
+        outBatch.state = state;
+        outBatch.texture = pp::TextureRef{0xFFFFFFFFu, true, "field_oob_banner_white"};
+
+        if (!params.enabled || !(params.opacity > 0.f)) {
+            return true;
+        }
+
+        const double vpW = static_cast<double>(viewport.width);
+        const double vpH = static_cast<double>(viewport.height);
+        const double scale = field_reticle_detail::clampD(
+            field_reticle_detail::minD(vpW, vpH) / 720.0, 0.5, 2.5);
+
+        const double bannerW = field_reticle_detail::minD(vpW * 0.62, 380.0 * scale);
+        const double bannerH = field_reticle_detail::minD(vpH * 0.14, 34.0 * scale);
+        if (!(bannerW > 4.0) || !(bannerH > 4.0)) {
+            return true;
+        }
+        const double left = (vpW - bannerW) * 0.5;
+        const double top = field_reticle_detail::clampD(vpH * 0.06, 6.0, 48.0 * scale);
+        const double right = left + bannerW;
+        const double bottom = top + bannerH;
+        const double border = field_reticle_detail::maxD(1.0, std::floor(2.0 * scale + 0.5));
+
+        const std::uint8_t bgA =
+            field_reticle_detail::scaleAlphaByte(params.backdropColor.a, params.opacity);
+        const std::uint8_t brA =
+            field_reticle_detail::scaleAlphaByte(params.borderColor.a, params.opacity);
+        const std::uint8_t stA =
+            field_reticle_detail::scaleAlphaByte(params.stripeColor.a, params.opacity);
+        if (bgA == 0u && brA == 0u && stA == 0u) {
+            return true;
+        }
+
+        // Translucent dark backdrop.
+        field_reticle_detail::appendRectPx(
+            outBatch, vpW, vpH, left, top, right, bottom, params.backdropColor, bgA);
+        // Border strips (top, bottom, left, right).
+        field_reticle_detail::appendRectPx(
+            outBatch, vpW, vpH, left, top, right, top + border, params.borderColor, brA);
+        field_reticle_detail::appendRectPx(
+            outBatch, vpW, vpH, left, bottom - border, right, bottom, params.borderColor, brA);
+        field_reticle_detail::appendRectPx(
+            outBatch, vpW, vpH, left, top + border, left + border, bottom - border, params.borderColor, brA);
+        field_reticle_detail::appendRectPx(
+            outBatch, vpW, vpH, right - border, top + border, right, bottom - border, params.borderColor, brA);
+        // Centered inner warning bar indicating active OOB message.
+        const double innerPadX = field_reticle_detail::minD(bannerW * 0.12, 18.0 * scale);
+        const double stripeH = field_reticle_detail::maxD(2.0, std::floor(bannerH * 0.22 + 0.5));
+        const double stripeTop = top + (bannerH - stripeH) * 0.5;
+        if (right - innerPadX > left + innerPadX) {
+            field_reticle_detail::appendRectPx(
+                outBatch, vpW, vpH,
+                left + innerPadX, stripeTop, right - innerPadX, stripeTop + stripeH,
+                params.stripeColor, stA);
+        }
+        return true;
+    } catch (...) {
+        outBatch.vertices.clear();
+        outBatch.indices.clear();
+        outBatch.sourceFaceIndices.clear();
+        return false;
+    }
+}
+
 // Reusable D3D11 overlay helper owning a cached 1x1 white SRV and scratch DrawBatch.
 class FieldReticleOverlay {
 public:
@@ -798,6 +973,30 @@ public:
         return drawScreenFlashFullTargetImpl(submitter, colorTarget, params);
     }
 
+    HRESULT drawOutOfBoundsBanner(D3D11Renderer& renderer,
+                                  const OffscreenPassTarget& target,
+                                  const FieldOutOfBoundsBannerParams& params) noexcept {
+        return drawOutOfBoundsBannerImpl(renderer, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawOutOfBoundsBanner(ProductionD3D11Submitter& submitter,
+                                  const OffscreenPassTarget& target,
+                                  const FieldOutOfBoundsBannerParams& params) noexcept {
+        return drawOutOfBoundsBannerImpl(submitter, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawOutOfBoundsBanner(D3D11Renderer& renderer,
+                                  ID3D11RenderTargetView* colorTarget,
+                                  const FieldOutOfBoundsBannerParams& params) noexcept {
+        return drawOutOfBoundsBannerFullTargetImpl(renderer, colorTarget, params);
+    }
+
+    HRESULT drawOutOfBoundsBanner(ProductionD3D11Submitter& submitter,
+                                  ID3D11RenderTargetView* colorTarget,
+                                  const FieldOutOfBoundsBannerParams& params) noexcept {
+        return drawOutOfBoundsBannerFullTargetImpl(submitter, colorTarget, params);
+    }
+
 private:
     template <class RendererT>
     HRESULT drawFullTargetImpl(RendererT& renderer,
@@ -846,6 +1045,58 @@ private:
             return S_OK;
         }
         if (!buildFieldScreenFlashBatch(viewport, params, batchScratch_)) {
+            return E_OUTOFMEMORY;
+        }
+        if (batchScratch_.indices.empty()) {
+            return S_OK;
+        }
+
+        OffscreenPassTarget overlayTarget{};
+        overlayTarget.colorTarget = colorTarget;
+        overlayTarget.depthTarget = nullptr;
+        overlayTarget.viewport = viewport;
+        overlayTarget.boundaryFog = nullptr;
+        overlayTarget.cameraXZ = pp::BoundaryPoint2D{};
+        overlayTarget.farClipGuard = BoundaryFarClipGuard{};
+        overlayTarget.boundaryFogRangePolicy = BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+        return renderer.submitBatch(
+            overlayTarget, batchScratch_, whiteSrv_.get(), BlendMode::Standard);
+    }
+
+    template <class RendererT>
+    HRESULT drawOutOfBoundsBannerFullTargetImpl(RendererT& renderer,
+                                                ID3D11RenderTargetView* colorTarget,
+                                                const FieldOutOfBoundsBannerParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        pp::Viewport vp{};
+        if (!resolveRenderTargetViewport(colorTarget, vp)) {
+            return E_INVALIDARG;
+        }
+        return drawOutOfBoundsBannerImpl(renderer, colorTarget, vp, params);
+    }
+
+    template <class RendererT>
+    HRESULT drawOutOfBoundsBannerImpl(RendererT& renderer,
+                                      ID3D11RenderTargetView* colorTarget,
+                                      const pp::Viewport& viewport,
+                                      const FieldOutOfBoundsBannerParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!colorTarget || !field_reticle_detail::isValidReticleViewport(viewport) ||
+            !isValidFieldOutOfBoundsBannerParams(params)) {
+            return E_INVALIDARG;
+        }
+        if (!field_reticle_detail::childBelongsToDevice(colorTarget, device_.get())) {
+            return E_INVALIDARG;
+        }
+        if (!params.enabled || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        if (!buildFieldOutOfBoundsBannerBatch(viewport, params, batchScratch_)) {
             return E_OUTOFMEMORY;
         }
         if (batchScratch_.indices.empty()) {

@@ -123,6 +123,7 @@ struct FieldBridgeStats {
     std::uint64_t hurtFlashTriggers = 0u;
     std::uint64_t hurtFlashDrawCalls = 0u;
     std::uint64_t outOfBoundsMessageEvents = 0u;
+    std::uint64_t outOfBoundsBannerDrawCalls = 0u;
     PlayerCollisionKind lastCollisionKind = PlayerCollisionKind::None;
     bool outOfBoundsMessageActive = false;
     std::uint32_t outOfBoundsMessageDurationMs = 0u;
@@ -605,6 +606,92 @@ public:
             ++stats_.hurtFlashDrawCalls;
         }
         return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawHurtFlash(SubmitterT& submitter,
+                          ID3D11RenderTargetView* colorTarget) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldScreenFlashParams params = currentHurtFlashParams();
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawScreenFlash(submitter, colorTarget, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.hurtFlashDrawCalls;
+        }
+        return hr;
+    }
+
+    d3d11::FieldOutOfBoundsBannerParams currentOutOfBoundsBannerParams() const noexcept {
+        d3d11::FieldOutOfBoundsBannerParams params = outOfBoundsBannerTimer_.params();
+        params.enabled = config_.enableReticle && params.enabled;
+        return params;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawOutOfBoundsBanner(SubmitterT& submitter,
+                                  const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldOutOfBoundsBannerParams params = currentOutOfBoundsBannerParams();
+        if (!params.enabled || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawOutOfBoundsBanner(submitter, target, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.outOfBoundsBannerDrawCalls;
+        }
+        return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawOutOfBoundsBanner(SubmitterT& submitter,
+                                  ID3D11RenderTargetView* colorTarget) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldOutOfBoundsBannerParams params = currentOutOfBoundsBannerParams();
+        if (!params.enabled || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawOutOfBoundsBanner(submitter, colorTarget, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.outOfBoundsBannerDrawCalls;
+        }
+        return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawFieldOverlays(SubmitterT& submitter,
+                              const d3d11::OffscreenPassTarget& target) noexcept {
+        HRESULT hr = drawHurtFlash(submitter, target);
+        if (FAILED(hr)) return hr;
+        hr = drawOutOfBoundsBanner(submitter, target);
+        if (FAILED(hr)) return hr;
+        return drawReticle(submitter, target);
+    }
+
+    template <class SubmitterT>
+    HRESULT drawFieldOverlays(SubmitterT& submitter,
+                              ID3D11RenderTargetView* colorTarget) noexcept {
+        HRESULT hr = drawHurtFlash(submitter, colorTarget);
+        if (FAILED(hr)) return hr;
+        hr = drawOutOfBoundsBanner(submitter, colorTarget);
+        if (FAILED(hr)) return hr;
+        return drawReticle(submitter, colorTarget);
     }
 
     template <class SubmitterT>
@@ -1171,6 +1258,7 @@ public:
            << " hurt_flash_triggers=" << stats_.hurtFlashTriggers
            << " hurt_flash_draws=" << stats_.hurtFlashDrawCalls
            << " oob_events=" << stats_.outOfBoundsMessageEvents
+           << " oob_banner_draws=" << stats_.outOfBoundsBannerDrawCalls
            << " last_collision=" << playerCollisionKindLabel(stats_.lastCollisionKind)
            << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
            << " sim_elapsed_seconds=" << stats_.simulatedElapsedSeconds
@@ -1256,6 +1344,16 @@ private:
                 tick.sim.hurtFlash.g,
                 tick.sim.hurtFlash.b,
                 tick.sim.hurtFlash.alpha);
+        }
+        outOfBoundsBannerTimer_.advance(wallDtSeconds);
+        if (tick.walk.outOfBoundsMessage) {
+            const float durationSeconds =
+                static_cast<float>(tick.walk.outOfBoundsMessageDurationMs) / 1000.0f;
+            outOfBoundsBannerTimer_.trigger(durationSeconds, tick.walk.outOfBoundsMessageKey);
+        }
+        stats_.outOfBoundsMessageActive = outOfBoundsBannerTimer_.active();
+        if (outOfBoundsBannerTimer_.active()) {
+            stats_.outOfBoundsMessageKey = outOfBoundsBannerTimer_.messageKey();
         }
 #endif
     }
@@ -1351,6 +1449,7 @@ private:
     std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
     d3d11::FieldReticleHitTimer hitTimer_{};
     d3d11::FieldScreenFlashTimer hurtFlashTimer_{};
+    d3d11::FieldOutOfBoundsBannerTimer outOfBoundsBannerTimer_{};
 #endif
 };
 

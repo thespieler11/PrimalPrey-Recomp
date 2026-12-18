@@ -11477,6 +11477,54 @@ void testFieldScreenFlashBatchAndTimer() {
     BR_REQUIRE(!timer.active());
 }
 
+void testFieldOutOfBoundsBannerBatchAndTimer() {
+    pp::d3d11::FieldOutOfBoundsBannerTimer timer;
+    BR_REQUIRE(!timer.active());
+    BR_REQUIRE(timer.params().opacity == 0.f);
+    BR_REQUIRE(timer.messageKey() == nullptr);
+
+    // SPlayer::vtable[26] (0x004B6BD0..0x004B6BE1): "screens.scr:outofbounds", 5000 ms
+    static constexpr const char* kKey = "screens.scr:outofbounds";
+    timer.trigger(5.0f, kKey);
+    BR_REQUIRE(timer.active());
+    BR_REQUIRE(timer.messageKey() == kKey);
+    const pp::d3d11::FieldOutOfBoundsBannerParams initial = timer.params();
+    BR_REQUIRE(std::fabs(initial.opacity - 1.0f) < 1e-5f);
+    BR_REQUIRE(initial.messageKey == kKey);
+
+    pp::Viewport vp{0.f, 0.f, 640.f, 360.f};
+    pp::DrawBatch batch{};
+    BR_REQUIRE(pp::d3d11::buildFieldOutOfBoundsBannerBatch(vp, initial, batch));
+    // Backdrop + 4 border strips + inner stripe = 6 quads (24 verts, 36 indices).
+    BR_REQUIRE(batch.vertices.size() == 24u && batch.indices.size() == 36u);
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
+    BR_REQUIRE(batch.state.alpha == pp::AlphaMode::AlphaBlend);
+    BR_REQUIRE(!batch.fog.enabled);
+
+    // Still solid before final 0.5s fade window.
+    timer.advance(4.25f);
+    BR_REQUIRE(timer.active());
+    BR_REQUIRE(std::fabs(timer.params().opacity - 1.0f) < 1e-5f);
+
+    // Halfway through the 0.5s fade window.
+    timer.advance(0.5f);
+    BR_REQUIRE(timer.active());
+    BR_REQUIRE(std::fabs(timer.params().opacity - 0.5f) < 1e-4f);
+
+    // Expired at 5.0s.
+    timer.advance(0.25f);
+    BR_REQUIRE(!timer.active());
+    BR_REQUIRE(timer.params().opacity == 0.f);
+    BR_REQUIRE(timer.messageKey() == nullptr);
+
+    pp::DrawBatch emptyBatch{};
+    BR_REQUIRE(pp::d3d11::buildFieldOutOfBoundsBannerBatch(vp, timer.params(), emptyBatch));
+    BR_REQUIRE(emptyBatch.indices.empty());
+
+    timer.trigger(0.f, kKey);
+    BR_REQUIRE(!timer.active());
+}
+
 } // namespace
 
 int main() {
@@ -11553,6 +11601,7 @@ int main() {
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
         {"testFieldScreenFlashBatchAndTimer", &testFieldScreenFlashBatchAndTimer},
+        {"testFieldOutOfBoundsBannerBatchAndTimer", &testFieldOutOfBoundsBannerBatchAndTimer},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);

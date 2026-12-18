@@ -3652,6 +3652,7 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(stats.hurtFlashTriggers == 0u);
         FR_REQUIRE(stats.hurtFlashDrawCalls == 0u);
         FR_REQUIRE(stats.outOfBoundsMessageEvents == 0u);
+        FR_REQUIRE(stats.outOfBoundsBannerDrawCalls == 0u);
         FR_REQUIRE(stats.lastCollisionKind == pp::PlayerCollisionKind::None);
         FR_REQUIRE(!stats.outOfBoundsMessageActive);
         FR_REQUIRE(stats.outOfBoundsMessageDurationMs == 0u);

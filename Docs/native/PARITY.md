@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `FieldBridge::drawFieldOverlays` into `zone_capture.cpp` and add `SPlayer`[26] OOB banner overlay)
+- **Wired:**
+  - `Native/renderer/field_reticle.hpp`: added `FieldOutOfBoundsBannerParams`, `isValidFieldOutOfBoundsBannerParams`, `FieldOutOfBoundsBannerTimer` (`SPlayer::vtable[26]` `"screens.scr:outofbounds"`, `5000 ms`, placeholder fade curve over final `0.5s`), `buildFieldOutOfBoundsBannerBatch` (top-center warning banner: backdrop + 4 border strips + inner warning stripe reusing the cached 1x1 white SRV, `DepthMode::Disabled`, `AlphaMode::AlphaBlend`, fog off), and `FieldReticleOverlay::drawOutOfBoundsBanner` (`OffscreenPassTarget` and `ID3D11RenderTargetView*` overloads).
+  - `Native/renderer/field_bridge.hpp`: added `FieldBridgeStats::outOfBoundsBannerDrawCalls` and summary counter `oob_banner_draws`, `currentOutOfBoundsBannerParams()`, `drawHurtFlash` RTV overload, `drawOutOfBoundsBanner` overloads, `drawFieldOverlays` (draws hurt flash -> OOB banner -> reticle), and `outOfBoundsBannerTimer_` advance/trigger/active tracking inside `FieldBridge`.
+  - `Native/renderer/zone_capture.cpp`: switched both the live viewer frame loop and offscreen PNG post-readback overlay draw from `fieldBridge->drawReticle(...)` to `fieldBridge->drawFieldOverlays(...)` so active hurt flashes and OOB banners render identically live and offscreen without contaminating scene-only metrics.
+  - `Native/tests/boundary_render_tests.cpp`: added `testFieldOutOfBoundsBannerBatchAndTimer` to `kCpuTests` (`41/41`: 38/38 WARP D3D11 + 3/3 CPU).
+  - `Native/tests/field_runtime_tests.cpp`: extended block 37 to verify `stats.outOfBoundsBannerDrawCalls == 0u`.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[37]` (`0x004B669C`, `0x004B6754..0x004B6762`): screen flash push args `0.8f, 0.0f, 0.0f, 1.0f, 1.125f` calling `0x0047094F` / `0x00408DB0`.
+  - `SPlayer::vtable[26]` (`0x004B6BD0..0x004B6BE1`): `"screens.scr:outofbounds"` (`5000 ms`).
+- **Still pending (placeholders):** `0x0047094F`/`0x00408DB0` hurt flash decay curve, localized text glyph rendering and layout/fade curve for `"screens.scr:outofbounds"` banner, live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SPlayer`[37] hurt screen flash overlay and `SPlayer`[26] OOB banner/collision state into `field_reticle.hpp` & `field_bridge.hpp`)
 - **Wired:**
   - `Native/renderer/field_reticle.hpp`: added `FieldScreenFlashParams`, `isValidFieldScreenFlashParams`, `FieldScreenFlashTimer` (linear decay placeholder; `0x0047094F`/`0x00408DB0` callee curve pending disassembly), `buildFieldScreenFlashBatch` (fullscreen NDC quad, `DepthMode::Disabled`, `AlphaMode::AlphaBlend`, fog disabled), and `FieldReticleOverlay::drawScreenFlash` reusing the cached 1x1 white SRV and `batchScratch_`.
