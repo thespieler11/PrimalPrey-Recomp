@@ -4009,6 +4009,114 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(backend.stats().cachedWavCount == 0u);
     }
 
+    // 40. 3D audio spatialization/attenuation, listener updates, and looping voice forwarding.
+    {
+        FR_REQUIRE(!pp::isVoiceSpatialized(pp::kPlayerSoundGroup));
+        FR_REQUIRE(!pp::isVoiceSpatialized(pp::kWeaponSoundGroup));
+        FR_REQUIRE(pp::isVoiceSpatialized(nullptr));
+        FR_REQUIRE(pp::isVoiceSpatialized("Dinosaur"));
+
+        const pp::AudioListenerState listener =
+            pp::AudioListenerState::fromYaw(pp::Point{0.0f, 0.0f, 0.0f}, 0.0f);
+        pp::AudioSpatialParams sp{};
+        sp.minDistance = 10.0f;
+        sp.maxDistance = 100.0f;
+        sp.rolloffFactor = 1.0f;
+
+        // Non-spatialized player/weapon cues bypass attenuation and panning.
+        const pp::AudioSpatialGain nonSpatial = pp::computeAudioSpatialGain(
+            pp::Point{500.0f, 0.0f, 0.0f}, listener, sp, false);
+        FR_REQUIRE(std::fabs(nonSpatial.gain - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(nonSpatial.pan) < 1e-6f);
+
+        // Inside minDistance: full gain, pure right pan.
+        const pp::AudioSpatialGain nearRight = pp::computeAudioSpatialGain(
+            pp::Point{8.0f, 0.0f, 0.0f}, listener, sp, true);
+        FR_REQUIRE(std::fabs(nearRight.gain - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(nearRight.pan - 1.0f) < 1e-5f);
+        FR_REQUIRE(std::fabs(nearRight.distance - 8.0f) < 1e-5f);
+
+        // Pure left at dist = 20: gain = 10 / (10 + 1 * 10) = 0.5, pan = -1.0.
+        const pp::AudioSpatialGain midLeft = pp::computeAudioSpatialGain(
+            pp::Point{-20.0f, 0.0f, 0.0f}, listener, sp, true);
+        FR_REQUIRE(std::fabs(midLeft.gain - 0.5f) < 1e-5f);
+        FR_REQUIRE(std::fabs(midLeft.pan + 1.0f) < 1e-5f);
+
+        // Straight ahead at dist = 50: pan = 0.0, gain = 10 / 50 = 0.2.
+        const pp::AudioSpatialGain ahead = pp::computeAudioSpatialGain(
+            pp::Point{0.0f, 0.0f, 50.0f}, listener, sp, true);
+        FR_REQUIRE(std::fabs(ahead.gain - 0.2f) < 1e-5f);
+        FR_REQUIRE(std::fabs(ahead.pan) < 1e-5f);
+
+        // Beyond maxDistance: gain = 0.0.
+        const pp::AudioSpatialGain farAway = pp::computeAudioSpatialGain(
+            pp::Point{0.0f, 0.0f, 150.0f}, listener, sp, true);
+        FR_REQUIRE(std::fabs(farAway.gain) < 1e-6f);
+
+        // Rotated listener (+90 deg yaw): forward = +X, right = -Z.
+        // Source at +Z is full left (-1).
+        const pp::AudioListenerState rotated =
+            pp::AudioListenerState::fromYaw(pp::Point{0.0f, 0.0f, 0.0f}, 1.5707963267948966f);
+        const pp::AudioSpatialGain rotCheck = pp::computeAudioSpatialGain(
+            pp::Point{0.0f, 0.0f, 10.0f}, rotated, sp, true);
+        FR_REQUIRE(std::fabs(rotCheck.pan + 1.0f) < 1e-4f);
+
+        // Router forwards listener updates and looping voice updates to backend.
+        struct SpatialMockBackend final : pp::IAudioPlaybackBackend {
+            int listenerUpdates = 0;
+            int voiceUpdates = 0;
+            pp::Point lastListenerPos{0.0f, 0.0f, 0.0f};
+            pp::Point lastVoicePos{0.0f, 0.0f, 0.0f};
+            float lastPitch = 0.0f;
+            void onVoiceStarted(const pp::AudioVoiceHandle&) override {}
+            void onVoiceStopped(std::uint64_t) override {}
+            void onAdvance(double) override {}
+            bool isVoicePlaying(std::uint64_t) const noexcept override { return true; }
+            void onVoiceUpdated(const pp::AudioVoiceHandle& v) override {
+                ++voiceUpdates;
+                lastVoicePos = v.position;
+                lastPitch = v.pitchScale;
+            }
+            void onListenerUpdated(const pp::AudioListenerState& l) override {
+                ++listenerUpdates;
+                lastListenerPos = l.position;
+            }
+        } spatialMock;
+
+        pp::AudioCueRouter router;
+        router.setPlaybackBackend(&spatialMock);
+        router.setListenerState(
+            pp::AudioListenerState::fromYaw(pp::Point{3.0f, 4.0f, 5.0f}, 0.25f));
+        FR_REQUIRE(spatialMock.listenerUpdates == 1);
+        FR_REQUIRE(std::fabs(spatialMock.lastListenerPos.x - 3.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(router.listenerState().position.z - 5.0f) < 1e-6f);
+
+        pp::FieldAudioCueEvent loopCue{};
+        loopCue.actorId = 42u;
+        loopCue.soundName = "ambient_wind";
+        loopCue.looping = true;
+        loopCue.position = pp::Point{10.0f, 0.0f, 0.0f};
+        loopCue.pitchScale = 1.0f;
+        router.submitCue(loopCue);
+        FR_REQUIRE(spatialMock.voiceUpdates == 0);
+
+        loopCue.position = pp::Point{25.0f, 0.0f, 5.0f};
+        loopCue.pitchScale = 1.15f;
+        router.submitCue(loopCue);
+        FR_REQUIRE(spatialMock.voiceUpdates == 1);
+        FR_REQUIRE(std::fabs(spatialMock.lastVoicePos.x - 25.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(spatialMock.lastPitch - 1.15f) < 1e-6f);
+
+        // XAudio2PlaybackBackend safely accepts spatial params/listener when uninitialized.
+        pp::XAudio2PlaybackBackend xaudioSpatial;
+        xaudioSpatial.setSpatialParams(sp);
+        FR_REQUIRE(std::fabs(xaudioSpatial.spatialParams().minDistance - 10.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(xaudioSpatial.spatialParams().maxDistance - 100.0f) < 1e-6f);
+        xaudioSpatial.onListenerUpdated(rotated);
+        FR_REQUIRE(std::fabs(xaudioSpatial.listenerState().right.z + 1.0f) < 1e-4f);
+        FR_REQUIRE(xaudioSpatial.stats().spatialUpdates == 0u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

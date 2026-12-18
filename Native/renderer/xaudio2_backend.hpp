@@ -42,6 +42,7 @@ struct XAudio2BackendStats {
     std::uint64_t wavDecodeFailures = 0u;
     std::uint64_t missingWavResolutions = 0u;
     std::uint64_t createVoiceFailures = 0u;
+    std::uint64_t spatialUpdates = 0u;
     std::size_t activeSourceVoices = 0u;
     std::size_t cachedWavCount = 0u;
 };
@@ -185,6 +186,10 @@ public:
             mastering->SetVolume(std::clamp(masterVolume, 0.0f, 1.0f));
         }
 
+        XAUDIO2_VOICE_DETAILS masterDetails{};
+        mastering->GetVoiceDetails(&masterDetails);
+        masteringChannels_ = masterDetails.InputChannels;
+
         xaudioModule_ = mod;
         engine_ = engine;
         masteringVoice_ = mastering;
@@ -199,6 +204,19 @@ public:
 
     void setSoundIndex(const SoundIndex* soundIndex) noexcept {
         soundIndex_ = soundIndex;
+    }
+
+    void setSpatialParams(const AudioSpatialParams& params) noexcept {
+        spatialParams_ = params;
+        updateAllVoiceSpatialization();
+    }
+
+    const AudioSpatialParams& spatialParams() const noexcept {
+        return spatialParams_;
+    }
+
+    const AudioListenerState& listenerState() const noexcept {
+        return listener_;
     }
 
     void shutdown() noexcept {
@@ -303,6 +321,11 @@ public:
         entry.voice = srcVoice;
         entry.pcm = pcm;
         entry.looping = voice.looping;
+        entry.position = voice.position;
+        entry.spatialized = isVoiceSpatialized(
+            voice.soundGroup.empty() ? nullptr : voice.soundGroup.c_str());
+        entry.inputChannels = pcm->channels;
+        applyVoiceSpatialization(entry);
         activeVoices_[voice.id] = std::move(entry);
         ++stats_.voicesStarted;
         stats_.activeSourceVoices = activeVoices_.size();
@@ -366,6 +389,23 @@ public:
 #endif
     }
 
+    void onVoiceUpdated(const AudioVoiceHandle& voice) override {
+#if defined(_WIN32)
+        const auto it = activeVoices_.find(voice.id);
+        if (it == activeVoices_.end() || it->second.voice == nullptr) return;
+        it->second.position = voice.position;
+        it->second.voice->SetFrequencyRatio(clampXAudio2FrequencyRatio(voice.pitchScale));
+        applyVoiceSpatialization(it->second);
+#else
+        (void)voice;
+#endif
+    }
+
+    void onListenerUpdated(const AudioListenerState& listener) override {
+        listener_ = listener;
+        updateAllVoiceSpatialization();
+    }
+
 private:
     std::shared_ptr<DecodedWave> resolveOrDecodeWave(const AudioVoiceHandle& voice) {
         const std::string primaryKey = normalizeWavStem(voice.soundName);
@@ -425,17 +465,45 @@ private:
         IXAudio2SourceVoice* voice = nullptr;
         std::shared_ptr<DecodedWave> pcm;
         bool looping = false;
+        Point position{0.0f, 0.0f, 0.0f};
+        bool spatialized = true;
+        UINT32 inputChannels = 1u;
     };
+
+    void applyVoiceSpatialization(ActiveVoice& entry) noexcept {
+        if (entry.voice == nullptr) return;
+        const AudioSpatialGain spatial = computeAudioSpatialGain(
+            entry.position, listener_, spatialParams_, entry.spatialized);
+        entry.voice->SetVolume(spatial.gain);
+        if (masteringVoice_ != nullptr && masteringChannels_ == 2u && entry.inputChannels == 1u) {
+            // Equal-power stereo pan from pan in [-1, 1].
+            const float angle = (spatial.pan + 1.0f) * 0.7853981633974483f; // pi / 4
+            const float matrix[2] = { std::cos(angle), std::sin(angle) };
+            entry.voice->SetOutputMatrix(masteringVoice_, 1u, 2u, matrix);
+        }
+        ++stats_.spatialUpdates;
+    }
+
+    void updateAllVoiceSpatialization() noexcept {
+        for (auto& kv : activeVoices_) {
+            applyVoiceSpatialization(kv.second);
+        }
+    }
 
     HMODULE xaudioModule_ = nullptr;
     IXAudio2* engine_ = nullptr;
     IXAudio2MasteringVoice* masteringVoice_ = nullptr;
+    UINT32 masteringChannels_ = 2u;
     bool comInitialized_ = false;
     std::unordered_map<std::uint64_t, ActiveVoice> activeVoices_;
+#else
+    void updateAllVoiceSpatialization() noexcept {}
 #endif
 
     std::filesystem::path audioDir_;
     const SoundIndex* soundIndex_ = nullptr;
+    AudioListenerState listener_{};
+    AudioSpatialParams spatialParams_{};
     std::unordered_map<std::string, std::shared_ptr<DecodedWave>> wavCache_;
     XAudio2BackendStats stats_{};
 };

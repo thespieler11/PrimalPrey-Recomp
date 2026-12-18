@@ -1388,6 +1388,8 @@ private:
         if (tick.sim.hurtFlash.active) {
             ++stats_.hurtFlashTriggers;
         }
+        audioRouter_.setListenerState(
+            AudioListenerState::fromYaw(tick.walk.cameraPose.eye, tick.walk.flyPose.yaw));
         audioRouter_.advance(wallDtSeconds);
         for (const FieldAudioCueEvent& cue : tick.sim.audioCues) {
             audioRouter_.submitCue(cue, soundIndex_);

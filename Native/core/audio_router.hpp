@@ -62,12 +62,103 @@ inline bool sameCStrOrNull(const char* a, const char* b) noexcept {
     return std::strcmp(a, b) == 0;
 }
 
+inline bool isVoiceSpatialized(const char* soundGroup) noexcept {
+    return !isPlayerSoundGroup(soundGroup) && !isWeaponSoundGroup(soundGroup);
+}
+
 inline float waveDurationSeconds(const Wave& wave) noexcept {
     if (wave.sampleRate == 0u || wave.sampleFrames == 0u) return 0.0f;
     const double seconds =
         static_cast<double>(wave.sampleFrames) / static_cast<double>(wave.sampleRate);
     if (!std::isfinite(seconds) || seconds <= 0.0) return 0.0f;
     return static_cast<float>(seconds);
+}
+
+struct AudioListenerState {
+    Point position{0.0f, 0.0f, 0.0f};
+    Point forward{0.0f, 0.0f, 1.0f};
+    Point right{1.0f, 0.0f, 0.0f};
+
+    static AudioListenerState fromYaw(const Point& pos, float yawRadians) noexcept {
+        const float s = std::isfinite(yawRadians) ? std::sin(yawRadians) : 0.0f;
+        const float c = std::isfinite(yawRadians) ? std::cos(yawRadians) : 1.0f;
+        AudioListenerState state{};
+        state.position = pos;
+        // Matches ground_walk.hpp basis (+X right, +Y up, +Z forward).
+        state.forward = Point{s, 0.0f, c};
+        state.right = Point{c, 0.0f, -s};
+        return state;
+    }
+};
+
+struct AudioSpatialParams {
+    // PLACEHOLDER: pending PrimalPrey.exe parity — SSoundEmitter / DirectSound3D
+    // SetMinDistance / SetMaxDistance / rolloff values not yet extracted from binary.
+    float minDistance = 8.0f;
+    float maxDistance = 240.0f;
+    float rolloffFactor = 1.0f;
+};
+
+struct AudioSpatialGain {
+    float gain = 1.0f;
+    float pan = 0.0f;      // [-1 = full left, 0 = center, +1 = full right]
+    float distance = 0.0f;
+};
+
+// Pure inverse-clamped distance attenuation + stereo pan helper.
+// Non-spatialized voices (player pain/footsteps, weapon fire/loops) return gain=1, pan=0.
+inline AudioSpatialGain computeAudioSpatialGain(
+    const Point& sourcePosition,
+    const AudioListenerState& listener,
+    const AudioSpatialParams& params = AudioSpatialParams{},
+    bool spatialized = true) noexcept {
+    AudioSpatialGain out{};
+    if (!spatialized) {
+        return out;
+    }
+    const float dx = sourcePosition.x - listener.position.x;
+    const float dy = sourcePosition.y - listener.position.y;
+    const float dz = sourcePosition.z - listener.position.z;
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+        out.gain = 0.0f;
+        return out;
+    }
+    const float distSq = dx * dx + dy * dy + dz * dz;
+    const float dist = (distSq > 0.0f) ? std::sqrt(distSq) : 0.0f;
+    out.distance = dist;
+
+    const float minD = (std::isfinite(params.minDistance) && params.minDistance > 0.0f)
+                           ? params.minDistance
+                           : 1.0f;
+    const float maxD = (std::isfinite(params.maxDistance) && params.maxDistance > minD)
+                           ? params.maxDistance
+                           : minD;
+    const float rolloff = (std::isfinite(params.rolloffFactor) && params.rolloffFactor >= 0.0f)
+                              ? params.rolloffFactor
+                              : 1.0f;
+
+    if (dist <= minD) {
+        out.gain = 1.0f;
+    } else if (dist >= maxD) {
+        out.gain = 0.0f;
+    } else {
+        const float denom = minD + rolloff * (dist - minD);
+        out.gain = (denom > 0.0f) ? std::clamp(minD / denom, 0.0f, 1.0f) : 0.0f;
+    }
+
+    if (dist > 1.0e-4f) {
+        const float invDist = 1.0f / dist;
+        const float rx = listener.right.x;
+        const float ry = listener.right.y;
+        const float rz = listener.right.z;
+        const float rLenSq = rx * rx + ry * ry + rz * rz;
+        if (std::isfinite(rLenSq) && rLenSq > 1.0e-6f) {
+            const float invRLen = 1.0f / std::sqrt(rLenSq);
+            const float dot = (dx * rx + dy * ry + dz * rz) * invDist * invRLen;
+            out.pan = std::clamp(dot, -1.0f, 1.0f);
+        }
+    }
+    return out;
 }
 
 struct AudioVoiceHandle {
@@ -117,6 +208,8 @@ public:
     virtual void onVoiceStopped(std::uint64_t voiceId) = 0;
     virtual void onAdvance(double dtSeconds) = 0;
     virtual bool isVoicePlaying(std::uint64_t voiceId) const noexcept = 0;
+    virtual void onVoiceUpdated(const AudioVoiceHandle& voice) { (void)voice; }
+    virtual void onListenerUpdated(const AudioListenerState& listener) { (void)listener; }
 };
 
 struct WavDurationScanResult {
@@ -137,6 +230,17 @@ public:
 
     IAudioPlaybackBackend* playbackBackend() const noexcept {
         return backend_;
+    }
+
+    void setListenerState(const AudioListenerState& listener) noexcept {
+        listener_ = listener;
+        if (backend_ != nullptr) {
+            backend_->onListenerUpdated(listener_);
+        }
+    }
+
+    const AudioListenerState& listenerState() const noexcept {
+        return listener_;
     }
 
     void setDefaultOneShotDurationSeconds(float seconds) noexcept {
@@ -238,6 +342,9 @@ public:
                     v.pitchScale = sanitizePitch(cue.pitchScale);
                     if (!wavIndices.empty()) {
                         v.resolvedWavIndices = wavIndices;
+                    }
+                    if (backend_ != nullptr) {
+                        backend_->onVoiceUpdated(v);
                     }
                     record.voiceId = v.id;
                     record.resolvedWavIndices = v.resolvedWavIndices;
@@ -412,6 +519,7 @@ private:
     std::vector<AudioVoiceHandle> voices_;
     std::map<std::string, float> wavStemDurations_;
     IAudioPlaybackBackend* backend_ = nullptr;
+    AudioListenerState listener_{};
     std::uint64_t nextVoiceId_ = 1u;
     float defaultOneShotDurationSeconds_ = kAudioDefaultOneShotDurationPlaceholder;
     AudioRouterStats stats_{};
