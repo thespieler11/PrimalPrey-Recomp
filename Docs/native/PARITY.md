@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SDinosaur::vtable[37]` speed/shrink scaling, `vtable[45]` turn step clamp, `vtable[27]` branch gate)
+- **Wired:**
+  - `Native/core/wildlife.hpp`: added `PrimalPrey.exe` `SDinosaur::vtable[37]` (`0x0044D838`, `vt=0x005C1EA4`) & `vtable[45]` (`0x0044F73A`, `vt=0x005C1EA4`) constants/helpers (`kDinosaurMinActiveMoveScale = 0.1f`, `kDinosaurMaxTurnStepDeg = 5.0f`, `kDinosaurStateWalk = 2u`, `kDinosaurStateRun = 4u`, `kDinosaurStateFlee = 6u`, `wildlifeShrinkSpeedFactor`, `resolveDinosaurExeSpeed`, `clampDinosaurTurnStepDeg`). Multiplied `stepWildlifeAgent` `speedScale` by `wildlifeShrinkSpeedFactor(agent.vitals)` so shrunk dinosaurs scale movement speed as well as bounds.
+  - `Native/core/shot_trace.hpp`: added `kDinosaurMinBranchDamage = 1.0f` (`0x0044BA36` / `0x005C0EE8`) and `shouldApplyDinosaurArmorBranch(flag1b0, scaledDamage, damageType)`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 23 verifying the constants, helpers, and `stepWildlifeAgent` `shrinkScale = 0.5f` speed halving.
+- **Source (`_local_disasm/disasm_gameplay.txt` & `floats_and_tables.txt`):**
+  - `SDinosaur::vtable[37]` (`0x0044D838`): `0x0044D880..0x0044D897` (`getActorScale() * [this+0x2f4]`), `0x0044D89D` (`state == 2` -> `[dinoData+0x28]`), `0x0044D8BA`/`0x0044D8D7` (`state == 4/6` -> `[dinoData+0x24]`), `0x0044D901` (`fcomp [0x5c1638]` = `0.1f` fallback to walkSpeed when `state != 0xb/0xc`).
+  - `SDinosaur::vtable[45]` (`0x0044F73A`): `0x0044F810..0x0044F844` (`fadd/fsub [0x5c1674]` = `5.0f` clamp).
+  - `SDinosaur::vtable[27]` (`0x0044B8E8`): `0x0044BA1A..0x0044BA4E` (`[this+0x1b0] != 0`, `scaledDamage > 1.0f`, `[proj+0x20] != 6`). Note: `0.15f`/`0.85f`/`0.5f` at `0x0044BA8E..0x0044BAC3` are also referenced by `SDinosaur::vtable[8]`, `vtable[24]`, and `vtable[46]`, suggesting a shared color/flash helper rather than armor/crit.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics::vtable[1]` non-virtual method at `0x0042AF93..0x0042B42B` not in `disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
+## 2026-12-18 (Default `FieldPlayerConfig` migrated to `PrimalPrey.exe` `SPlayer::vtable[27]` health units)
+- **Wired:**
+  - `Native/core/field_session.hpp`: changed `FieldPlayerConfig` defaults to `maxHealth = kPlayerDefaultMaxHealthRaw` (`2000.0f`), `useSpeciesAttackDamage = true`, and `useExeDamageScale = true` (derived from `SPlayer::vtable[27]` at `0x004B5FE6` / `0x004B605E` `fdiv [0x005C1FC4] = 2000.0f`). Kept `chargeContactDamage = 35.0f` marked as fallback placeholder when `speciesAttackDamage == 0`.
+  - `Native/tests/field_runtime_tests.cpp`: updated `sCfgReal` in the `dmg_fallback` block to explicitly pass `maxHealth = pp::kPlayerDefaultMaxHealthRaw` and `useExeDamageScale = true`, and added block 22 verifying default `FieldPlayerConfig{}` invariants and default `FieldSession` charge contact (`2000.0f -> 1400.0f`, `hurtState == 4`).
+- **Disassembly gap noted (`_local_disasm/disasm_gameplay.txt`):**
+  - `SDinosaur::vtable[27]` (`0x0044B8E8`) is truncated at `0x0044BA54` after the `cmp [edx+0x20], 6` check. `floats_and_tables.txt` shows refs inside `0x0044BA8E..0x0044BAC3` (`0.5f` at `0x005C1F6C`, `2.0f` at `0x005C1630`, `0.15f` at `0x005C1F68`, `0.85f` at `0x005C1A20`) — not yet decoded or wired pending full function dump.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `SDinosaur::vtable[27]` `0x0044BA54..0x0044BB80` armor/crit/spread branch, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SDinosaur::vtable[27]` `DamageScale` multiplier & material id defaults)
 - **Wired:**
   - `Native/core/shot_trace.hpp`: added `PrimalPrey.exe` `SDinosaur::vtable[27]` constants (`kDefaultDamageScale = 1.0f`, `kDefaultDinosaurFallbackDamage = 400.0f`, `kInvalidHitMaterialId = -1`, `kDinosaurDamageTypeNoCrit = 6u`), `scaleShotDamageByZone(baseDamage, damageScale)`, `ShotTraceResult::hitMaterialId` (default `-1`), and `ShotPayload::damageScale` (default `1.0f`), applied in `applyShotPayload` for `Damage` and `Combined` modes without altering `sleepDose`.

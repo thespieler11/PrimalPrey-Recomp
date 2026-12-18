@@ -36,6 +36,18 @@ inline constexpr float kDefaultDamageScale = 1.0f;
 inline constexpr float kDefaultDinosaurFallbackDamage = 400.0f;
 inline constexpr std::int32_t kInvalidHitMaterialId = -1;
 inline constexpr std::uint32_t kDinosaurDamageTypeNoCrit = 6u;
+inline constexpr float kDinosaurMinBranchDamage = 1.0f; // 0x0044BA36: fcomp [0x5c0ee8] (f32 = 1.0f)
+
+// Mirrors SDinosaur::vtable[27] (0x0044BA1A..0x0044BA4E) entry gate for the post-DamageScale branch:
+// requires actor flag +0x1b0 set, scaledDamage > 1.0f, and damageType != 6.
+inline bool shouldApplyDinosaurArmorBranch(bool flag1b0,
+                                           float scaledDamage,
+                                           std::uint32_t damageType) noexcept {
+    if (!flag1b0 || !std::isfinite(scaledDamage)) {
+        return false;
+    }
+    return scaledDamage > kDinosaurMinBranchDamage && damageType != kDinosaurDamageTypeNoCrit;
+}
 
 // Applies SDinosaur::vtable[27] (0x0044BA0B..0x0044BA14) DamageScale multiplier to base projectile damage.
 // Invalid/non-finite damageScale falls back to kDefaultDamageScale (1.0f); negative scale clamps to 0.0f.

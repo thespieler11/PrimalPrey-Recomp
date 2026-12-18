@@ -994,7 +994,9 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(fbDmg, 35.0, 1e-4);
 
         pp::FieldSessionConfig sCfgReal = sCfgFallback;
+        sCfgReal.player.maxHealth = pp::kPlayerDefaultMaxHealthRaw;
         sCfgReal.player.useSpeciesAttackDamage = true;
+        sCfgReal.player.useExeDamageScale = true;
         pp::FieldSession sessReal(sCfgReal, {spawn});
         sessReal.placeAnimals(flatGround);
         if (auto* a = sessReal.findMutableAnimal(50u)) {
@@ -2575,6 +2577,127 @@ OBJECT TestDino:Dinosaur
         const auto* hitA = sess.findAnimal(402u);
         FR_REQUIRE(hitA != nullptr);
         FR_REQUIRE_NEAR(hitA->agent.vitals.health, 350.0, 1e-5);
+    }
+
+    // 22. Default FieldPlayerConfig uses PrimalPrey.exe SPlayer::vtable[27] raw health units (2000.0f).
+    {
+        const pp::FieldPlayerConfig defCfg{};
+        FR_REQUIRE_NEAR(defCfg.maxHealth, pp::kPlayerDefaultMaxHealthRaw, 1e-4);
+        FR_REQUIRE(defCfg.useSpeciesAttackDamage);
+        FR_REQUIRE(defCfg.useExeDamageScale);
+
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeSpeciesTuning charger{};
+        charger.speciesId = 1u;
+        charger.canCharge = true;
+        charger.aggression = 1.0f;
+        charger.chargeAggressionThreshold = 0.5f;
+        charger.chargeTriggerRange = 20.0f;
+        charger.chargeContactRadius = 3.0f;
+        charger.chargeSpeed = 10.0f;
+        charger.sightRange = 30.0f;
+        charger.attackDamage = 600.0f;
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 410u;
+        spawn.position = {0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species = charger;
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.player.chargeDamageCooldownSeconds = 0.0f;
+        sCfg.mission.missionId = "default_exe_hp_test";
+        sCfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        sCfg.mission.objectives = {obj};
+        pp::FieldSession sess(sCfg, {spawn});
+        sess.placeAnimals(flatGround);
+        FR_REQUIRE_NEAR(sess.player().maxHealth, 2000.0, 1e-4);
+        FR_REQUIRE_NEAR(sess.player().health, 2000.0, 1e-4);
+        if (auto* a = sess.findMutableAnimal(410u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  sCfg.wildlife, {0.0f, 1.6f, 0.0f}, true);
+        }
+        pp::FieldSessionInput cIn{};
+        cIn.player.present = true;
+        cIn.player.footPosition = {0.0f, 0.0f, 0.0f};
+        cIn.player.eyePosition = {0.0f, 1.6f, 0.0f};
+        cIn.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        float dealt = 0.0f;
+        for (int i = 0; i < 40 && dealt == 0.0f; ++i) {
+            dealt = sess.step(cIn, 0.05f, flatGround).playerDamageTaken;
+        }
+        FR_REQUIRE_NEAR(dealt, 600.0, 1e-4);
+        FR_REQUIRE_NEAR(sess.player().health, 1400.0, 1e-4);
+        FR_REQUIRE(sess.player().hurtState == 4u);
+    }
+
+    // 23. SDinosaur::vtable[37] speed/shrink scaling, vtable[45] turn clamp, and vtable[27] branch gate.
+    {
+        FR_REQUIRE(pp::kDinosaurStateWalk == 2u);
+        FR_REQUIRE(pp::kDinosaurStateRun == 4u);
+        FR_REQUIRE(pp::kDinosaurStateFlee == 6u);
+        FR_REQUIRE_NEAR(pp::kDinosaurMinActiveMoveScale, 0.1f, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurMaxTurnStepDeg, 5.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurMinBranchDamage, 1.0f, 1e-6);
+
+        FR_REQUIRE(pp::shouldApplyDinosaurArmorBranch(true, 1.5f, 0u));
+        FR_REQUIRE(!pp::shouldApplyDinosaurArmorBranch(false, 1.5f, 0u));
+        FR_REQUIRE(!pp::shouldApplyDinosaurArmorBranch(true, 1.0f, 0u));
+        FR_REQUIRE(!pp::shouldApplyDinosaurArmorBranch(true, 50.0f, pp::kDinosaurDamageTypeNoCrit));
+
+        pp::WildlifeSpeciesTuning sp{};
+        sp.wanderSpeed = 3.0f;
+        sp.fleeSpeed = 9.0f;
+        sp.chargeSpeed = 10.0f;
+        sp.wanderTurnRate = 100.0f;
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateWalk, 1.0f), 3.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateWalk, 0.5f), 1.5f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateRun, 1.0f), 10.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateFlee, 0.5f), 5.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 0.0f, false), 0.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 0.2f, false), 3.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 0.2f, true), 0.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurExeSpeed(sp, 0xbu, 1.0f, 0.5f, false), 0.0f, 1e-5);
+
+        FR_REQUIRE_NEAR(pp::clampDinosaurTurnStepDeg(10.0f, 20.0f), 15.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::clampDinosaurTurnStepDeg(10.0f, 0.0f), 5.0f, 1e-5);
+        FR_REQUIRE_NEAR(pp::clampDinosaurTurnStepDeg(10.0f, 12.0f), 10.0f, 1e-5);
+
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeAgent normalA{};
+        normalA.id = 501u;
+        normalA.position = {0.0f, 0.0f, 0.0f};
+        normalA.behavior = pp::WildlifeBehaviorState::Wander;
+        normalA.waypoint = {0.0f, 0.0f, 20.0f};
+        normalA.stateDurationSeconds = 5.0f;
+        normalA.vitals.shrinkScale = 1.0f;
+        pp::WildlifeAgent shrunkA = normalA;
+        shrunkA.id = 502u;
+        shrunkA.vitals.shrinkScale = 0.5f;
+
+        pp::WildlifeMissionTuning mt{};
+        pp::WildlifePlayerStimulus stim{};
+        const auto rNorm = pp::stepWildlifeAgent(normalA, stim, 0.5f, sp, mt, flatGround);
+        const auto rShrunk = pp::stepWildlifeAgent(shrunkA, stim, 0.5f, sp, mt, flatGround);
+        FR_REQUIRE(rNorm.moved && rShrunk.moved);
+        FR_REQUIRE_NEAR(rShrunk.horizontalDistance, rNorm.horizontalDistance * 0.5f, 1e-4);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

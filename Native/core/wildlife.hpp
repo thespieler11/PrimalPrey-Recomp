@@ -737,12 +737,69 @@ inline bool isWildlifeIncapacitated(const WildlifeAgent& agent) noexcept {
            agent.behavior == WildlifeBehaviorState::Defeated;
 }
 
+// PrimalPrey.exe SDinosaur movement/turn constants:
+//   - SDinosaur::vtable[37] (0x0044D838, vt=0x005C1EA4):
+//       0x0044D880..0x0044D897: scale = getActorScale() * [this+0x2f4]
+//       0x0044D89D: state == 2 -> [dinoData+0x28] (walkSpeed)
+//       0x0044D8BA: state == 4 -> [dinoData+0x24] (runSpeed)
+//       0x0044D8D7: state == 6 -> [dinoData+0x24] (runSpeed)
+//       0x0044D901: fcomp [0x5c1638] (f32 = 0.1f) -> fallback to walkSpeed when moveWeight > 0.1f
+//   - SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4):
+//       0x0044F810..0x0044F844: fadd/fsub [0x5c1674] (f32 = 5.0f) per-tick turn/lean step clamp
+inline constexpr float kDinosaurMinActiveMoveScale = 0.1f;
+inline constexpr float kDinosaurMaxTurnStepDeg = 5.0f;
+inline constexpr std::uint32_t kDinosaurStateWalk = 2u;
+inline constexpr std::uint32_t kDinosaurStateRun = 4u;
+inline constexpr std::uint32_t kDinosaurStateFlee = 6u;
+
+inline double wildlifeShrinkSpeedFactor(const ActorVitalState& vitals) noexcept {
+    return (std::isfinite(vitals.shrinkScale) && vitals.shrinkScale > 0.0f)
+               ? static_cast<double>(vitals.shrinkScale)
+               : 1.0;
+}
+
+inline float resolveDinosaurExeSpeed(const WildlifeSpeciesTuning& species,
+                                     std::uint32_t exeState,
+                                     float scaleFactor = 1.0f,
+                                     float moveWeight = 0.0f,
+                                     bool incapacitated = false) noexcept {
+    if (!std::isfinite(scaleFactor) || scaleFactor <= 0.0f) {
+        return 0.0f;
+    }
+    float base = 0.0f;
+    if (exeState == kDinosaurStateWalk) {
+        base = species.wanderSpeed;
+    } else if (exeState == kDinosaurStateRun || exeState == kDinosaurStateFlee) {
+        base = species.chargeSpeed > 0.0f ? species.chargeSpeed : species.fleeSpeed;
+    }
+    if (!incapacitated && base == 0.0f &&
+        std::isfinite(moveWeight) && moveWeight > kDinosaurMinActiveMoveScale &&
+        exeState != 0xbu && exeState != 0xcu) {
+        base = species.wanderSpeed;
+    }
+    if (!std::isfinite(base) || base <= 0.0f) {
+        return 0.0f;
+    }
+    return static_cast<float>(static_cast<double>(base) * static_cast<double>(scaleFactor));
+}
+
+inline float clampDinosaurTurnStepDeg(float currentDeg, float targetDeg) noexcept {
+    if (!std::isfinite(currentDeg) || !std::isfinite(targetDeg)) {
+        return 0.0f;
+    }
+    if (currentDeg + kDinosaurMaxTurnStepDeg < targetDeg) {
+        return currentDeg + kDinosaurMaxTurnStepDeg;
+    }
+    if (currentDeg - kDinosaurMaxTurnStepDeg >= targetDeg) {
+        return currentDeg - kDinosaurMaxTurnStepDeg;
+    }
+    return currentDeg;
+}
+
 inline Bounds wildlifeWorldBounds(const WildlifeAgent& agent,
                                   const WildlifeSpeciesTuning& species) noexcept {
     namespace dw = detail::wildlife;
-    const double shrink = (std::isfinite(agent.vitals.shrinkScale) && agent.vitals.shrinkScale > 0.0f)
-                              ? static_cast<double>(agent.vitals.shrinkScale)
-                              : 1.0;
+    const double shrink = wildlifeShrinkSpeedFactor(agent.vitals);
     const Point scaledHalf{
         dw::safeNarrowF(dw::sanitizeNonNegativeD(species.halfExtents.x) * shrink),
         dw::safeNarrowF(dw::sanitizeNonNegativeD(species.halfExtents.y) * shrink),
@@ -1106,7 +1163,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     // 4. Behavior state machine.
     agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
     const Point startPos = agent.position;
-    const double speedScale = dw::sanitizeNonNegativeD(mission.speedScale);
+    const double speedScale =
+        dw::sanitizeNonNegativeD(mission.speedScale) * wildlifeShrinkSpeedFactor(agent.vitals);
     const dw::ReactionPolicy policy = dw::resolveReactionPolicy(species, mission);
     const double arrivalRadius = dw::sanitizeNonNegativeD(species.waypointArrivalRadius);
 

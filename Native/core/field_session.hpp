@@ -92,11 +92,11 @@ inline std::uint32_t playerHurtStateFromHealth(float health, float maxHealth) no
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
 struct FieldPlayerConfig {
     ActorId actorId = 1u;                    // Excluded from actor shot hits via ShotQuery::ownerId
-    float maxHealth = 100.0f;                // <= 0 disables hunter downing
+    float maxHealth = kPlayerDefaultMaxHealthRaw; // SPlayer::vtable[27] (0x004B605E) raw scale: 2000.0f
     bool invulnerable = false;               // True prevents charge contact damage
-    float chargeContactDamage = 35.0f;       // Damage per wildlife charge contact (>= 0)
-    bool useSpeciesAttackDamage = false;     // Opt-in Dinosaurs.sss AttackDamage (raw unless useExeDamageScale is true)
-    bool useExeDamageScale = false;          // Opt-in SPlayer::vtable[27] /2000.0f scaling to player.maxHealth
+    float chargeContactDamage = 35.0f;       // PLACEHOLDER: fallback when speciesAttackDamage == 0 (>= 0)
+    bool useSpeciesAttackDamage = true;      // Dinosaurs.sss AttackDamage (scaled via SPlayer::vtable[27])
+    bool useExeDamageScale = true;           // SPlayer::vtable[27] (0x004B605E) /2000.0f scaling to player.maxHealth
     float coverScentMultiplier = kCoverScentMultiplierPlaceholder; // PLACEHOLDER: Equip.sss CoverScent multiplier
     float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
     float standVisibility = 1.0f;
