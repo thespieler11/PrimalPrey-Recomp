@@ -47,6 +47,22 @@ struct RectPx {
     bool valid() const noexcept { return width() > 0 && height() > 0; }
 };
 
+constexpr int kWin32DefaultDpi = 96;
+
+// Returns the DPI scale factor relative to 96 DPI (clamped to [0.5, 4.0]).
+// Invalid (<= 0) DPI values fall back to 1.0f.
+inline float dpiScaleFactor(int dpi) noexcept {
+    if (dpi <= 0) {
+        return 1.0f;
+    }
+    const float raw = static_cast<float>(dpi) / static_cast<float>(kWin32DefaultDpi);
+    return std::clamp(raw, 0.5f, 4.0f);
+}
+
+inline int scalePxForDpi(int px, int dpi) noexcept {
+    return static_cast<int>(std::lround(static_cast<double>(px) * static_cast<double>(dpiScaleFactor(dpi))));
+}
+
 inline RectPx computeWindowRect(const DisplayConfig& config,
                                 const RectPx& monitorWorkArea,
                                 const RectPx& monitorBounds) noexcept {
@@ -154,6 +170,31 @@ inline std::vector<DisplayModeDesc> enumerateDisplayModes(const wchar_t* deviceN
         raw.push_back(desc);
     }
     return dedupeDisplayModes(std::move(raw));
+}
+
+inline int queryWindowDpi(HWND hwnd) noexcept {
+    if (!hwnd) {
+        return kWin32DefaultDpi;
+    }
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        const auto fn = reinterpret_cast<GetDpiForWindowFn>(
+            reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
+        if (fn) {
+            const UINT dpi = fn(hwnd);
+            if (dpi > 0) {
+                return static_cast<int>(dpi);
+            }
+        }
+    }
+    if (HDC hdc = GetDC(hwnd)) {
+        const int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+        ReleaseDC(hwnd, hdc);
+        if (dpi > 0) {
+            return dpi;
+        }
+    }
+    return kWin32DefaultDpi;
 }
 
 inline bool queryMonitorRects(HWND hwnd, RectPx& outBounds, RectPx& outWorkArea) noexcept {

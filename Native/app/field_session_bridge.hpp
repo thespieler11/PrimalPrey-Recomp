@@ -57,11 +57,12 @@ inline FieldWeaponInput toFieldWeaponInput(const FrameInputSnapshot& snap,
                                            bool focused,
                                            float zoomDelta = 0.0f) noexcept {
     FieldWeaponInput out{};
-    out.fireHeld = snap.primaryFire && focused && !snap.released;
-    out.aimHeld = snap.secondaryAim && focused && !snap.released;
-    out.reloadHeld = snap.reloadPressed && focused && !snap.released;
-    out.zoomDelta = zoomDelta;
-    out.focused = focused;
+    const bool active = focused && !snap.released;
+    out.fireHeld = snap.primaryFire && active;
+    out.aimHeld = snap.secondaryAim && active;
+    out.reloadHeld = snap.reloadPressed && active;
+    out.zoomDelta = active ? zoomDelta : 0.0f;
+    out.focused = active;
     return out;
 }
 

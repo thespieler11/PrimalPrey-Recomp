@@ -5648,6 +5648,221 @@ void testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering() {
     }
 }
 
+void testMultiMonitorDpiBridgeReleaseAndRefreshSoak() {
+    using namespace pp::app;
+
+    // 1. Multi-monitor negative-origin window placement with taskbar offsets + DPI scaling helpers.
+    {
+        CHECK(approxEq(dpiScaleFactor(0), 1.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(-120), 1.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(96), 1.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(120), 1.25, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(144), 1.5, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(192), 2.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(24), 0.5, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(960), 4.0, 1e-6));
+        CHECK(scalePxForDpi(100, 144) == 150);
+        CHECK(scalePxForDpi(-40, 120) == -50);
+        CHECK(scalePxForDpi(0, 192) == 0);
+
+        const RectPx negBounds{-1920, -1080, 0, 0};
+        const RectPx negLeftTaskbarWork{-1872, -1080, 0, 0};
+        const RectPx negTopTaskbarWork{-1920, -1040, 0, 0};
+
+        DisplayConfig borderless{};
+        borderless.mode = DisplayMode::BorderlessFullscreen;
+        borderless.width = 1280;
+        borderless.height = 720;
+        const RectPx borderlessRect = computeWindowRect(borderless, negLeftTaskbarWork, negBounds);
+        CHECK(borderlessRect.left == -1920);
+        CHECK(borderlessRect.top == -1080);
+        CHECK(borderlessRect.right == 0);
+        CHECK(borderlessRect.bottom == 0);
+
+        DisplayConfig windowed{};
+        windowed.mode = DisplayMode::Windowed;
+        windowed.width = 1280;
+        windowed.height = 720;
+        const RectPx winLeftTaskbar = computeWindowRect(windowed, negLeftTaskbarWork, negBounds);
+        CHECK(winLeftTaskbar.width() == 1280);
+        CHECK(winLeftTaskbar.height() == 720);
+        CHECK(winLeftTaskbar.left == -1872 + (1872 - 1280) / 2);
+        CHECK(winLeftTaskbar.top == -1080 + (1080 - 720) / 2);
+        CHECK(winLeftTaskbar.left >= negLeftTaskbarWork.left);
+
+        const RectPx winTopTaskbar = computeWindowRect(windowed, negTopTaskbarWork, negBounds);
+        CHECK(winTopTaskbar.width() == 1280);
+        CHECK(winTopTaskbar.height() == 720);
+        CHECK(winTopTaskbar.left == -1920 + (1920 - 1280) / 2);
+        CHECK(winTopTaskbar.top == -1040 + (1040 - 720) / 2);
+        CHECK(winTopTaskbar.top >= negTopTaskbarWork.top);
+
+        // Oversized windowed config clamps to negative-origin work area without spilling onto taskbar.
+        DisplayConfig oversized = windowed;
+        oversized.width = 2560;
+        oversized.height = 1440;
+        const RectPx winClamped = computeWindowRect(oversized, negLeftTaskbarWork, negBounds);
+        CHECK(winClamped.left == negLeftTaskbarWork.left);
+        CHECK(winClamped.top == negLeftTaskbarWork.top);
+        CHECK(winClamped.right == negLeftTaskbarWork.right);
+        CHECK(winClamped.bottom == negLeftTaskbarWork.bottom);
+    }
+
+    // 2. field_session_bridge.hpp toFieldWeaponInput release-flag gating prevents residual trigger/zoom leaks.
+    {
+        FrameInputSnapshot releasedSnap{};
+        releasedSnap.released = true;
+        releasedSnap.primaryFire = true;
+        releasedSnap.secondaryAim = true;
+        releasedSnap.reloadPressed = true;
+
+        const pp::FieldWeaponInput weapIn = toFieldWeaponInput(releasedSnap, true, 1.0f);
+        CHECK(!weapIn.fireHeld);
+        CHECK(!weapIn.aimHeld);
+        CHECK(!weapIn.reloadHeld);
+        CHECK(weapIn.zoomDelta == 0.0f);
+        CHECK(!weapIn.focused);
+    }
+
+    // 3. field_session_bridge.hpp pause -> focus loss -> resume during active reload/zoom.
+    {
+        AppShell shell;
+        ContractSelection contract{};
+        contract.contractId = "bridge_pause_release";
+        contract.zoneFile = "test.zon";
+        CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = "bridge_pause_release";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 500;
+        sCfg.mission.objectives.push_back(obj);
+        pp::GroundWalkState walkState{};
+        pp::FieldSession session(sCfg);
+        auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            s.hasNormal = true;
+            s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return s;
+        };
+
+        // Prime one active frame.
+        RawFrameInput active{};
+        active.focused = true;
+        active.setKey(AppKey::R, true);
+        active.mouseDeltaX = 12.0f;
+        active.mouseDeltaY = -6.0f;
+        const auto r1 = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, active, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(r1.frame.state == AppState::LiveHunt);
+        CHECK(r1.steppedSessionThisFrame);
+        const float yawAfterActive = walkState.yaw;
+
+        // Pause frame with leftover mouse delta + zoomDelta.
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        pauseIn.setKey(AppKey::R, true);
+        pauseIn.mouseDeltaX = 40.0f;
+        pauseIn.mouseDeltaY = -20.0f;
+        const auto rPause = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, pauseIn, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(rPause.frame.state == AppState::PauseMenu);
+        CHECK(!rPause.steppedSessionThisFrame);
+
+        // Focus loss while paused.
+        RawFrameInput unfocused{};
+        unfocused.focused = false;
+        unfocused.mouseDeltaX = 99.0f;
+        const auto rBlur = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, unfocused, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(rBlur.frame.state == AppState::PauseMenu);
+        CHECK(!rBlur.steppedSessionThisFrame);
+
+        // Resume frame with mouse delta & zoomDelta injected during router release edge.
+        RawFrameInput resumeIn{};
+        resumeIn.focused = true;
+        resumeIn.setKey(AppKey::Escape, true);
+        resumeIn.setKey(AppKey::R, true);
+        resumeIn.mouseDeltaX = 25.0f;
+        resumeIn.mouseDeltaY = -15.0f;
+        const auto rResume = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, resumeIn, flatSampler, pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(rResume.frame.state == AppState::LiveHunt);
+        CHECK(rResume.frame.inputReleased);
+        CHECK(approxEq(walkState.yaw, yawAfterActive, 1e-5));
+    }
+
+    // 4. AppShellWin32Host pause/resume high-refresh soak (60 -> 144 -> 240 Hz live switch).
+    {
+        AppShellWin32Host host;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "refresh_soak";
+        c.selection.title = "Refresh Soak";
+        c.selection.zoneFile = "soak.zon";
+        host.driver().controller().setCatalog({c});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        host.resetBudgetStats();
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const int rates[3] = {60, 144, 240};
+        for (int rIdx = 0; rIdx < 3; ++rIdx) {
+            const int hz = rates[rIdx];
+            host.driver().settingsModel().syncFromShell(host.driver().controller().shell());
+            host.driver().settingsModel().setRefreshHz(hz);
+            host.driver().settingsModel().setVsync(false);
+            (void)host.applyWorkingSettings();
+            if (rIdx == 0) {
+                host.frameLimiter().configureFromDisplay(host.driver().controller().shell().display());
+            }
+            CHECK(host.driver().controller().shell().display().refreshHz == hz);
+
+            const double frameDt = 1.0 / static_cast<double>(hz);
+            const double workDt = frameDt * 0.5;
+            for (int f = 0; f < 10; ++f) {
+                const auto rep = host.stepFrame(frameDt, workDt, noop);
+                CHECK(rep.pace.active);
+                CHECK(!rep.pace.overBudget);
+                CHECK(approxEq(rep.pace.targetFrameSeconds, frameDt, 1e-6));
+                CHECK(rep.session.controller.frame.interpolationAlpha >= 0.0);
+                CHECK(rep.session.controller.frame.interpolationAlpha < 1.0);
+            }
+
+            // Pause one frame, then resume cleanly without losing refresh config.
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            const auto pausedRep = host.stepFrame(frameDt, workDt, noop);
+            CHECK(pausedRep.session.controller.stateAfter == AppState::PauseMenu);
+            CHECK(pausedRep.session.controller.frame.stepsExecuted == 0);
+            CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            const auto resumeRep = host.stepFrame(frameDt, workDt, noop);
+            CHECK(resumeRep.session.controller.stateAfter == AppState::LiveHunt);
+        }
+
+        const auto& stats = host.budgetStats();
+        CHECK(stats.totalFrames == 36);
+        CHECK(stats.pacedFrames == 36);
+        CHECK(stats.overBudgetFrames == 0);
+        CHECK(stats.byState[static_cast<std::size_t>(AppState::LiveHunt)].pacedFrames == 33);
+        CHECK(stats.byState[static_cast<std::size_t>(AppState::PauseMenu)].pacedFrames == 3);
+        CHECK(stats.recentCount == 36);
+        CHECK(stats.worstRecentElapsedSeconds() > 0.0);
+        const std::string breakdown = formatWin32StateBudgetBreakdown(stats);
+        CHECK(breakdown.find("LiveHunt") != std::string::npos);
+        CHECK(breakdown.find("PauseMenu") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -5694,6 +5909,7 @@ int main(int argc, char** argv) {
             testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay();
             testCliInlineHelpAndHighRefresh360Pacing();
             testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering();
+            testMultiMonitorDpiBridgeReleaseAndRefreshSoak();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
