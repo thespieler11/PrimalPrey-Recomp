@@ -210,6 +210,125 @@ inline bool canPresentFrame(bool quitRequested,
            liveBackBufferRtv == frameBackBufferRtv;
 }
 
+enum class FlyPresentStatus : std::uint8_t {
+    Visible = 0,
+    Occluded = 1,
+    Failed = 2,
+};
+
+inline FlyPresentStatus classifyFlyPresentResult(HRESULT hr) noexcept {
+    if (hr == DXGI_STATUS_OCCLUDED) {
+        return FlyPresentStatus::Occluded;
+    }
+    if (FAILED(hr)) {
+        return FlyPresentStatus::Failed;
+    }
+    return FlyPresentStatus::Visible;
+}
+
+enum class FlyOccludedStepKind : std::uint8_t {
+    Render = 0,
+    Wait = 1,
+    ProbeTest = 2,
+};
+
+struct FlyOccludedStep {
+    FlyOccludedStepKind kind = FlyOccludedStepKind::Render;
+    std::uint32_t waitMs = 0u;
+};
+
+enum class FlyPresentAction : std::uint8_t {
+    Continue = 0,
+    EnterOccluded = 1,
+    StayOccluded = 2,
+    RecoverAndResetClock = 3,
+    Fail = 4,
+};
+
+struct FlyOcclusionTracker {
+    static constexpr std::uint32_t kDefaultPollIntervalMs = 50u;
+
+    bool occluded = false;
+    bool probeImmediately = false;
+    std::uint64_t nextProbeAtMs = 0u;
+    std::uint32_t pollIntervalMs = kDefaultPollIntervalMs;
+
+    void reset() noexcept {
+        occluded = false;
+        probeImmediately = false;
+        nextProbeAtMs = 0u;
+    }
+
+    void onMinimized() noexcept {
+        if (occluded) {
+            probeImmediately = true;
+            nextProbeAtMs = 0u;
+        }
+    }
+
+    FlyOccludedStep evaluateStep(std::uint64_t nowMs) const noexcept {
+        if (!occluded) {
+            return FlyOccludedStep{FlyOccludedStepKind::Render, 0u};
+        }
+        if (probeImmediately || pollIntervalMs == 0u || nowMs >= nextProbeAtMs) {
+            return FlyOccludedStep{FlyOccludedStepKind::ProbeTest, 0u};
+        }
+        const std::uint64_t remaining = nextProbeAtMs - nowMs;
+        if (remaining > static_cast<std::uint64_t>(pollIntervalMs)) {
+            return FlyOccludedStep{FlyOccludedStepKind::ProbeTest, 0u};
+        }
+        constexpr std::uint32_t kMaxWaitMs = 0xFFFFFFFEu;
+        const std::uint32_t waitMs =
+            remaining > static_cast<std::uint64_t>(kMaxWaitMs)
+                ? kMaxWaitMs
+                : static_cast<std::uint32_t>(remaining);
+        return FlyOccludedStep{FlyOccludedStepKind::Wait, waitMs};
+    }
+
+    FlyPresentAction onPresentResult(FlyPresentStatus status,
+                                     std::uint64_t nowMs) noexcept {
+        if (status == FlyPresentStatus::Failed) {
+            reset();
+            return FlyPresentAction::Fail;
+        }
+        if (status == FlyPresentStatus::Occluded) {
+            occluded = true;
+            probeImmediately = false;
+            nextProbeAtMs = saturatingAddMs(nowMs, pollIntervalMs);
+            return FlyPresentAction::EnterOccluded;
+        }
+        reset();
+        return FlyPresentAction::Continue;
+    }
+
+    FlyPresentAction onTestPresentResult(FlyPresentStatus status,
+                                         std::uint64_t nowMs) noexcept {
+        if (status == FlyPresentStatus::Failed) {
+            reset();
+            return FlyPresentAction::Fail;
+        }
+        if (status == FlyPresentStatus::Occluded) {
+            occluded = true;
+            probeImmediately = false;
+            nextProbeAtMs = saturatingAddMs(nowMs, pollIntervalMs);
+            return FlyPresentAction::StayOccluded;
+        }
+        reset();
+        return FlyPresentAction::RecoverAndResetClock;
+    }
+
+private:
+    static std::uint64_t saturatingAddMs(std::uint64_t baseMs,
+                                         std::uint32_t deltaMs) noexcept {
+        const std::uint64_t d = static_cast<std::uint64_t>(deltaMs);
+        constexpr std::uint64_t kMax = (std::numeric_limits<std::uint64_t>::max)();
+        if (baseMs > kMax - d) {
+            return kMax;
+        }
+        return baseMs + d;
+    }
+};
+
 inline bool canAcceptForegroundInputPolicy(const FlyWindowFocusSnapshot& snap,
                                            bool trackedFocus,
                                            bool inMenuLoop,
@@ -605,8 +724,31 @@ public:
         using Clock = std::chrono::steady_clock;
 
         FlyPose pose = initial;
-        auto lastTick = Clock::now();
+        const auto loopStart = Clock::now();
+        auto lastTick = loopStart;
         int exitCode = 0;
+
+        auto steadyNowMs = [&]() noexcept -> std::uint64_t {
+            const auto elapsed = Clock::now() - loopStart;
+            if (elapsed <= Clock::duration::zero()) {
+                return 0u;
+            }
+            return static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+        };
+
+        auto waitForMessageOrTimeout = [](DWORD timeoutMs) noexcept {
+            if (timeoutMs == 0u) {
+                return;
+            }
+            const DWORD waitResult = MsgWaitForMultipleObjectsEx(
+                0u, nullptr, timeoutMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (waitResult == WAIT_FAILED) {
+                Sleep(timeoutMs < 16u ? timeoutMs : 16u);
+            }
+        };
+
+        occlusion_.reset();
 
         while (!quitRequested_) {
             MSG msg{};
@@ -626,9 +768,10 @@ public:
 
             if (IsIconic(hwnd_)) {
                 wasMinimized_ = true;
+                occlusion_.onMinimized();
                 loseFocusAndResetInput();
                 lastTick = Clock::now();
-                MsgWaitForMultipleObjects(0u, nullptr, FALSE, 50u, QS_ALLINPUT);
+                waitForMessageOrTimeout(50u);
                 continue;
             }
 
@@ -639,7 +782,15 @@ public:
                     break;
                 }
                 focusSnap = captureFocusSnapshot(hwnd_);
-                if (!recovered && !focusSnap.isIconic) {
+                if (focusSnap.isIconic) {
+                    wasMinimized_ = true;
+                    occlusion_.onMinimized();
+                    loseFocusAndResetInput();
+                    lastTick = Clock::now();
+                    waitForMessageOrTimeout(50u);
+                    continue;
+                }
+                if (!recovered) {
                     wasMinimized_ = false;
                 }
             }
@@ -657,6 +808,67 @@ public:
                 loseFocusAndResetInput();
             } else if (frameSafety == FlyFrameSafetyAction::LostCaptureAndDisengage) {
                 clearInputAndDisengage();
+            }
+
+            if (occlusion_.occluded) {
+                // While DXGI reports DXGI_STATUS_OCCLUDED, skip scene updates and rendering,
+                // keep cursor/input disengaged, and poll Present(0, DXGI_PRESENT_TEST) on a
+                // message-aware throttled interval until visible again.
+                clearInputAndDisengage();
+                lastTick = Clock::now();
+
+                const FlyOccludedStep step = occlusion_.evaluateStep(steadyNowMs());
+                if (step.kind == FlyOccludedStepKind::Wait) {
+                    waitForMessageOrTimeout(static_cast<DWORD>(step.waitMs));
+                    continue;
+                }
+
+                FlyComRef<IDXGISwapChain> probeSwapChain =
+                    FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
+                FlyComRef<ID3D11RenderTargetView> probeRtv =
+                    FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
+                if (!canPresentFrame(quitRequested_,
+                                     hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                                     swapChain_.get(),
+                                     probeSwapChain.get(),
+                                     backBufferRtv_.get(),
+                                     probeRtv.get())) {
+                    probeRtv.reset();
+                    if (context_) {
+                        context_->Flush();
+                    }
+                    probeSwapChain.reset();
+                    break;
+                }
+
+                const HRESULT testHr = probeSwapChain->Present(0u, DXGI_PRESENT_TEST);
+                const bool probeStillValid = canPresentFrame(
+                    quitRequested_,
+                    hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                    swapChain_.get(),
+                    probeSwapChain.get(),
+                    backBufferRtv_.get(),
+                    probeRtv.get());
+                probeRtv.reset();
+                if (!probeStillValid && context_) {
+                    context_->Flush();
+                }
+                probeSwapChain.reset();
+
+                if (!probeStillValid) {
+                    break;
+                }
+
+                const FlyPresentAction testAction = occlusion_.onTestPresentResult(
+                    classifyFlyPresentResult(testHr), steadyNowMs());
+                if (testAction == FlyPresentAction::Fail) {
+                    exitCode = 1;
+                    break;
+                }
+                // Reset frame clock on recovery (and while staying occluded) and loop back
+                // through the message pump before resuming scene updates and rendering.
+                lastTick = Clock::now();
+                continue;
             }
 
             const auto now = Clock::now();
@@ -702,6 +914,18 @@ public:
                 }
                 frameSwapChain.reset();
             };
+            // Ensure early exits, occlusion transitions, and callback exceptions unbind OM
+            // and release local COM refs in order (RTV before swapchain).
+            struct FrameCleanupGuard {
+                decltype(releaseFrameRefs)& cleanup;
+                bool active = true;
+                ~FrameCleanupGuard() noexcept {
+                    if (active) {
+                        cleanup();
+                    }
+                }
+            } frameCleanup{releaseFrameRefs, true};
+
             auto isFrameStillValid = [&]() noexcept {
                 return canPresentFrame(quitRequested_,
                                        hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
@@ -714,40 +938,42 @@ public:
             callback(static_cast<const FlyPose&>(pose), rtv);
 
             if (!isFrameStillValid()) {
-                releaseFrameRefs();
                 break;
             }
 
             if (IsIconic(hwnd_)) {
                 wasMinimized_ = true;
+                occlusion_.onMinimized();
                 loseFocusAndResetInput();
-                releaseFrameRefs();
                 lastTick = Clock::now();
                 continue;
             }
 
             const HRESULT presentHr = frameSwapChain->Present(1u, 0u);
             if (!isFrameStillValid()) {
-                releaseFrameRefs();
                 break;
             }
-            if (presentHr == DXGI_STATUS_OCCLUDED) {
-                MsgWaitForMultipleObjects(0u, nullptr, FALSE, 16u, QS_ALLINPUT);
+            const FlyPresentAction presentAction = occlusion_.onPresentResult(
+                classifyFlyPresentResult(presentHr), steadyNowMs());
+            if (presentAction == FlyPresentAction::EnterOccluded) {
+                clearInputAndDisengage();
                 lastTick = Clock::now();
                 continue;
             }
-            if (FAILED(presentHr)) {
-                releaseFrameRefs();
+            if (presentAction == FlyPresentAction::Fail) {
                 exitCode = 1;
                 break;
             }
+            frameCleanup.active = false;
         }
 
+        occlusion_.reset();
         loseFocusAndResetInput();
         return exitCode;
     }
 
     void teardown() noexcept {
+        occlusion_.reset();
         loseFocusAndResetInput();
         unregisterRawInput();
         releaseSwapChainResources();
@@ -979,7 +1205,8 @@ private:
     }
 
     void engageCursor() noexcept {
-        if (!canBeginCursorEngage(
+        if (occlusion_.occluded ||
+            !canBeginCursorEngage(
                 canAcceptForegroundInput(), hasCursorHold(), GetCapture() != nullptr)) {
             return;
         }
@@ -1310,6 +1537,7 @@ private:
             case WM_SIZE: {
                 if (wParam == SIZE_MINIMIZED) {
                     wasMinimized_ = true;
+                    occlusion_.onMinimized();
                     loseFocusAndResetInput();
                 } else {
                     const bool hasClientArea =
@@ -1327,6 +1555,7 @@ private:
             }
             case WM_SETCURSOR: {
                 if (LOWORD(lParam) == HTCLIENT &&
+                    !occlusion_.occluded &&
                     input_.engaged &&
                     canAcceptForegroundInput() &&
                     GetCapture() == hwnd) {
@@ -1365,6 +1594,7 @@ private:
             }
             case WM_CLOSE: {
                 quitRequested_ = true;
+                occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
@@ -1373,6 +1603,7 @@ private:
             }
             case WM_DESTROY: {
                 quitRequested_ = true;
+                occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
@@ -1423,6 +1654,7 @@ private:
     FlyComRef<ID3D11RenderTargetView> backBufferRtv_;
 
     FlyInputState input_{};
+    FlyOcclusionTracker occlusion_{};
     bool inMenuLoop_ = false;
     bool inSizeMove_ = false;
     bool wasMinimized_ = false;

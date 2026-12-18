@@ -1926,6 +1926,220 @@ void testFlyWindowFrameComLifetimeAndPresentPolicy() {
         PP_REQUIRE(destroyLog[0] == 2 && destroyLog[1] == 1);
     }
 }
+
+void testFlyWindowOcclusionAndPresentClassification() {
+    using pp::detail::FlyOccludedStep;
+    using pp::detail::FlyOccludedStepKind;
+    using pp::detail::FlyOcclusionTracker;
+    using pp::detail::FlyPresentAction;
+    using pp::detail::FlyPresentStatus;
+
+    // HRESULT classification: DXGI_STATUS_OCCLUDED -> Occluded, FAILED -> Failed,
+    // other SUCCEEDED codes -> Visible.
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(S_OK) == FlyPresentStatus::Visible);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(S_FALSE) == FlyPresentStatus::Visible);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_STATUS_CLIPPED) ==
+               FlyPresentStatus::Visible);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_STATUS_MODE_CHANGED) ==
+               FlyPresentStatus::Visible);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_STATUS_OCCLUDED) ==
+               FlyPresentStatus::Occluded);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_ERROR_DEVICE_REMOVED) ==
+               FlyPresentStatus::Failed);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_ERROR_DEVICE_RESET) ==
+               FlyPresentStatus::Failed);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_ERROR_DEVICE_HUNG) ==
+               FlyPresentStatus::Failed);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(DXGI_ERROR_INVALID_CALL) ==
+               FlyPresentStatus::Failed);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(E_FAIL) == FlyPresentStatus::Failed);
+    PP_REQUIRE(pp::detail::classifyFlyPresentResult(E_OUTOFMEMORY) == FlyPresentStatus::Failed);
+
+    // Defaults, visible Present pass-through, and onMinimized no-op while non-occluded.
+    {
+        FlyOcclusionTracker tracker{};
+        PP_REQUIRE(!tracker.occluded);
+        PP_REQUIRE(!tracker.probeImmediately);
+        PP_REQUIRE(tracker.nextProbeAtMs == 0u);
+        PP_REQUIRE(tracker.pollIntervalMs == FlyOcclusionTracker::kDefaultPollIntervalMs);
+        PP_REQUIRE(tracker.pollIntervalMs == 50u);
+
+        const FlyOccludedStep idleStep = tracker.evaluateStep(100u);
+        PP_REQUIRE(idleStep.kind == FlyOccludedStepKind::Render && idleStep.waitMs == 0u);
+
+        tracker.onMinimized();
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+
+        PP_REQUIRE(tracker.onPresentResult(pp::detail::classifyFlyPresentResult(S_OK), 120u) ==
+                   FlyPresentAction::Continue);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        const FlyOccludedStep afterOk = tracker.evaluateStep(120u);
+        PP_REQUIRE(afterOk.kind == FlyOccludedStepKind::Render && afterOk.waitMs == 0u);
+    }
+
+    // Occluded lifecycle: enter -> wait countdown -> deadline probe -> stay occluded ->
+    // backward-clock guard -> recovery on visible test Present.
+    {
+        FlyOcclusionTracker tracker{};
+        PP_REQUIRE(tracker.onPresentResult(
+                       pp::detail::classifyFlyPresentResult(DXGI_STATUS_OCCLUDED), 1000u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 1050u);
+
+        const FlyOccludedStep waitFull = tracker.evaluateStep(1000u);
+        PP_REQUIRE(waitFull.kind == FlyOccludedStepKind::Wait && waitFull.waitMs == 50u);
+        const FlyOccludedStep waitMid = tracker.evaluateStep(1020u);
+        PP_REQUIRE(waitMid.kind == FlyOccludedStepKind::Wait && waitMid.waitMs == 30u);
+        const FlyOccludedStep waitLast = tracker.evaluateStep(1049u);
+        PP_REQUIRE(waitLast.kind == FlyOccludedStepKind::Wait && waitLast.waitMs == 1u);
+
+        const FlyOccludedStep atDeadline = tracker.evaluateStep(1050u);
+        PP_REQUIRE(atDeadline.kind == FlyOccludedStepKind::ProbeTest && atDeadline.waitMs == 0u);
+        const FlyOccludedStep pastDeadline = tracker.evaluateStep(1080u);
+        PP_REQUIRE(pastDeadline.kind == FlyOccludedStepKind::ProbeTest &&
+                   pastDeadline.waitMs == 0u);
+
+        // Stay occluded reschedules the next probe from the probe timestamp.
+        PP_REQUIRE(tracker.onTestPresentResult(
+                       pp::detail::classifyFlyPresentResult(DXGI_STATUS_OCCLUDED), 1055u) ==
+                   FlyPresentAction::StayOccluded);
+        PP_REQUIRE(tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 1105u);
+        const FlyOccludedStep waitAgain = tracker.evaluateStep(1075u);
+        PP_REQUIRE(waitAgain.kind == FlyOccludedStepKind::Wait && waitAgain.waitMs == 30u);
+
+        // If clock lags behind the scheduled window (remaining > pollIntervalMs), probe immediately.
+        const FlyOccludedStep clockBack = tracker.evaluateStep(1054u);
+        PP_REQUIRE(clockBack.kind == FlyOccludedStepKind::ProbeTest && clockBack.waitMs == 0u);
+
+        // Visible DXGI_PRESENT_TEST recovers and clears occlusion state.
+        PP_REQUIRE(tracker.onTestPresentResult(
+                       pp::detail::classifyFlyPresentResult(S_OK), 1105u) ==
+                   FlyPresentAction::RecoverAndResetClock);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        const FlyOccludedStep resumed = tracker.evaluateStep(1105u);
+        PP_REQUIRE(resumed.kind == FlyOccludedStepKind::Render && resumed.waitMs == 0u);
+
+        // Non-S_OK success (e.g., DXGI_STATUS_MODE_CHANGED) also recovers cleanly.
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 1200u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.onTestPresentResult(
+                       pp::detail::classifyFlyPresentResult(DXGI_STATUS_MODE_CHANGED), 1250u) ==
+                   FlyPresentAction::RecoverAndResetClock);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+    }
+
+    // Minimize while occluded arms an immediate probe on restore; subsequent occluded test
+    // clears probeImmediately and resumes normal pacing, while visible test recovers.
+    {
+        FlyOcclusionTracker tracker{};
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 2000u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.evaluateStep(2010u).kind == FlyOccludedStepKind::Wait);
+
+        tracker.onMinimized();
+        PP_REQUIRE(tracker.occluded && tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        const FlyOccludedStep immediate = tracker.evaluateStep(2010u);
+        PP_REQUIRE(immediate.kind == FlyOccludedStepKind::ProbeTest && immediate.waitMs == 0u);
+
+        PP_REQUIRE(tracker.onTestPresentResult(FlyPresentStatus::Occluded, 2010u) ==
+                   FlyPresentAction::StayOccluded);
+        PP_REQUIRE(tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 2060u);
+        const FlyOccludedStep repaced = tracker.evaluateStep(2010u);
+        PP_REQUIRE(repaced.kind == FlyOccludedStepKind::Wait && repaced.waitMs == 50u);
+
+        tracker.onMinimized();
+        PP_REQUIRE(tracker.probeImmediately);
+        PP_REQUIRE(tracker.onTestPresentResult(FlyPresentStatus::Visible, 2015u) ==
+                   FlyPresentAction::RecoverAndResetClock);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+    }
+
+    // Failures during normal Present or DXGI_PRESENT_TEST return Fail and reset occlusion state.
+    {
+        FlyOcclusionTracker tracker{};
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 3000u) ==
+                   FlyPresentAction::EnterOccluded);
+        tracker.onMinimized();
+        PP_REQUIRE(tracker.onPresentResult(
+                       pp::detail::classifyFlyPresentResult(DXGI_ERROR_DEVICE_REMOVED), 3005u) ==
+                   FlyPresentAction::Fail);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        PP_REQUIRE(tracker.evaluateStep(3005u).kind == FlyOccludedStepKind::Render);
+
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 3100u) ==
+                   FlyPresentAction::EnterOccluded);
+        tracker.onMinimized();
+        PP_REQUIRE(tracker.onTestPresentResult(
+                       pp::detail::classifyFlyPresentResult(DXGI_ERROR_DEVICE_RESET), 3110u) ==
+                   FlyPresentAction::Fail);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        PP_REQUIRE(tracker.evaluateStep(3110u).kind == FlyOccludedStepKind::Render);
+    }
+
+    // Explicit reset(), visible onPresentResult while occluded, zero/custom pollIntervalMs,
+    // INFINITE wait cap, and uint64 deadline saturation.
+    {
+        FlyOcclusionTracker tracker{};
+        tracker.pollIntervalMs = 25u;
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 4000u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.nextProbeAtMs == 4025u);
+        const FlyOccludedStep customWait = tracker.evaluateStep(4010u);
+        PP_REQUIRE(customWait.kind == FlyOccludedStepKind::Wait && customWait.waitMs == 15u);
+
+        tracker.onMinimized();
+        tracker.reset();
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+        PP_REQUIRE(tracker.pollIntervalMs == 25u);
+        PP_REQUIRE(tracker.evaluateStep(4010u).kind == FlyOccludedStepKind::Render);
+
+        // Visible Present while occluded resets state and continues rendering.
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 4100u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Visible, 4110u) ==
+                   FlyPresentAction::Continue);
+        PP_REQUIRE(!tracker.occluded && !tracker.probeImmediately && tracker.nextProbeAtMs == 0u);
+
+        // Zero poll interval probes immediately without waiting.
+        tracker.pollIntervalMs = 0u;
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 5000u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.nextProbeAtMs == 5000u);
+        const FlyOccludedStep zeroPollAt = tracker.evaluateStep(5000u);
+        const FlyOccludedStep zeroPollBefore = tracker.evaluateStep(4999u);
+        PP_REQUIRE(zeroPollAt.kind == FlyOccludedStepKind::ProbeTest && zeroPollAt.waitMs == 0u);
+        PP_REQUIRE(zeroPollBefore.kind == FlyOccludedStepKind::ProbeTest &&
+                   zeroPollBefore.waitMs == 0u);
+
+        // Wait duration caps at 0xFFFFFFFEu so MsgWaitForMultipleObjectsEx never sees INFINITE.
+        tracker.pollIntervalMs = 0xFFFFFFFFu;
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, 10u) ==
+                   FlyPresentAction::EnterOccluded);
+        const FlyOccludedStep cappedWait = tracker.evaluateStep(10u);
+        PP_REQUIRE(cappedWait.kind == FlyOccludedStepKind::Wait &&
+                   cappedWait.waitMs == 0xFFFFFFFEu);
+        const FlyOccludedStep backBeyondMax = tracker.evaluateStep(9u);
+        PP_REQUIRE(backBeyondMax.kind == FlyOccludedStepKind::ProbeTest &&
+                   backBeyondMax.waitMs == 0u);
+
+        // Saturating deadline arithmetic near UINT64_MAX never wraps around.
+        constexpr std::uint64_t kMaxU64 = (std::numeric_limits<std::uint64_t>::max)();
+        tracker.pollIntervalMs = 50u;
+        PP_REQUIRE(tracker.onPresentResult(FlyPresentStatus::Occluded, kMaxU64 - 10u) ==
+                   FlyPresentAction::EnterOccluded);
+        PP_REQUIRE(tracker.nextProbeAtMs == kMaxU64);
+        const FlyOccludedStep nearMaxWait = tracker.evaluateStep(kMaxU64 - 10u);
+        PP_REQUIRE(nearMaxWait.kind == FlyOccludedStepKind::Wait && nearMaxWait.waitMs == 10u);
+        const FlyOccludedStep atMaxProbe = tracker.evaluateStep(kMaxU64);
+        PP_REQUIRE(atMaxProbe.kind == FlyOccludedStepKind::ProbeTest && atMaxProbe.waitMs == 0u);
+
+        PP_REQUIRE(tracker.onTestPresentResult(FlyPresentStatus::Occluded, kMaxU64) ==
+                   FlyPresentAction::StayOccluded);
+        PP_REQUIRE(tracker.nextProbeAtMs == kMaxU64);
+        const FlyOccludedStep stayAtMax = tracker.evaluateStep(kMaxU64);
+        PP_REQUIRE(stayAtMax.kind == FlyOccludedStepKind::ProbeTest && stayAtMax.waitMs == 0u);
+    }
+}
 #endif
 
 } // namespace
@@ -1948,6 +2162,7 @@ int main() {
         testFlyWindowInputAndFocusPolicies();
         testFlyWindowCaptureAndFocusSafetyPolicies();
         testFlyWindowFrameComLifetimeAndPresentPolicy();
+        testFlyWindowOcclusionAndPresentClassification();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;
