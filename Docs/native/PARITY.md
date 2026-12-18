@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`FieldRuntime`/`FieldSession` `SWeather` wind & `MissionSpec` time-of-day wiring)
+- **Wired:**
+  - `Native/core/field_session.hpp`: added `FieldSession::setWindFromMphAndDeg(double windMph, double windDirDeg)` delegating to `setWildlifeWindFromMphAndDeg` (`SWeather::vtable[1]` constants).
+  - `Native/renderer/field_runtime.hpp`: added `FieldRuntimeConfig::timeOfDayHourOverride`, `windMph`, and `windDirectionDeg`, plus `configureFieldRuntimeWindFromMphAndDeg` and `FieldRuntime::setWindFromMphAndDeg`. Updated `FieldRuntime::create` to apply `windMph`/`windDirectionDeg` via `setWildlifeWindFromMphAndDeg` and resolve `todHour` in order: `timeOfDayHourOverride` -> `huntResult->timeOfDayHour` -> `missionSpec->timeOfDayHour` -> `fallbackTimeOfDayHour`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 20 verifying `configureFieldRuntimeWindFromMphAndDeg`, `FieldRuntime::create` wind & `setWindFromMphAndDeg`, and `MissionSpec::timeOfDayHour` / `timeOfDayHourOverride` propagation into `makeDefaultSpeciesTuning` (with `huntResult == nullptr`).
+- **Disassembly note (`_local_disasm/disasm_gameplay.txt`):**
+  - `SDinosaur::vtable[27]` (`0x0044B8E8`, `vt=0x005C1EA4`): reads `"DamageScale"` (`0x0044B9BB`, default `1.0f` = `0x3F800000`) and multiplies projectile base damage (`[proj+0x18]`) at `0x0044BA0B..0x0044BA14`.
+  - `SDinosaur::vtable[36]` (`0x00449BA1`, `vt=0x005C1EA4`): loads `Age` (`+0x1bc`), `HitPoints` (`+0x384`), `TranqPoints` (`+0x38c`), `ShrinkPct` (`+0x39c`), `StunDelayTime` (`+0x3a8`), and `FoamPoints`.
+- **Still pending (placeholders):** `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SPlayer` damage/hurt scaling, `SWeather` wind unit conversion, and `FieldSession` `CoverScent` hook)
 - **Wired:**
   - `Native/core/field_session.hpp`: added `PrimalPrey.exe` `SPlayer` constants and helpers: `kPlayerDamageDivisor` (`2000.0f`), `kPlayerType3DamageDivisor` (`2.0f`), `kPlayerType3EffectTimerSeconds` (`30.0f`), `kPlayerHealthHighThreshold` (`0.5f`), `kPlayerHealthLowThreshold` (`0.25f`), `kPlayerDefaultMaxHealthRaw` (`2000.0f`), `scalePlayerDamageFromExe`, and `playerHurtStateFromHealth`. Added `FieldPlayerConfig::useExeDamageScale` (opt-in `/2000.0f` scaling from `Dinosaurs.sss` `AttackDamage` into `player.maxHealth`), `FieldPlayerConfig::coverScentMultiplier`, `FieldPlayerPose::coverScentActive`, `FieldPlayerState::coverScentActive`/`hurtState`, and `FieldSessionStepResult::playerHurtState`. Wired `applyCoverScentToStimulus` into `FieldSession::step`.

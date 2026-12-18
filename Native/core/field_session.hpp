@@ -525,6 +525,11 @@ public:
         return true;
     }
 
+    // Updates live wildlife wind vector using SWeather::vtable[1] mph->m/s constants.
+    void setWindFromMphAndDeg(double windMph, double windDirDeg) noexcept {
+        setWildlifeWindFromMphAndDeg(config_.wildlife, windMph, windDirDeg);
+    }
+
     // Aim/zoom helpers for walk runtime look scaling and camera projection.
     float effectiveZoom() const noexcept { return weaponState_.effectiveZoom; }
 

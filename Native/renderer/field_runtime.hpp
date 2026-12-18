@@ -177,7 +177,20 @@ struct FieldRuntimeConfig {
 
     std::uint32_t fallbackRngSeed = 1u;
     int fallbackTimeOfDayHour = 12;
+    std::optional<int> timeOfDayHourOverride;
+    std::optional<double> windMph;
+    double windDirectionDeg = 0.0;
 };
+
+// Configures FieldRuntimeConfig wind from speed in mph (converted via SWeather::vtable[1]
+// constants in setWildlifeWindFromMphAndDeg) and heading in degrees (0 = +Z, +90 = +X).
+inline void configureFieldRuntimeWindFromMphAndDeg(FieldRuntimeConfig& cfg,
+                                                   double windMph,
+                                                   double windDirDeg) noexcept {
+    cfg.windMph = windMph;
+    cfg.windDirectionDeg = windDirDeg;
+    setWildlifeWindFromMphAndDeg(cfg.session.wildlife, windMph, windDirDeg);
+}
 
 // Per-actor simulation & renderer synchronization snapshot updated every tick.
 struct FieldActorSyncState {
@@ -1160,6 +1173,12 @@ public:
                 resolvedConfig.session.mission, resolvedConfig.session.weapon);
         }
 
+        if (resolvedConfig.windMph.has_value()) {
+            setWildlifeWindFromMphAndDeg(resolvedConfig.session.wildlife,
+                                         *resolvedConfig.windMph,
+                                         resolvedConfig.windDirectionDeg);
+        }
+
         if (resolvedConfig.syncWildlifeBoundsFromSampler &&
             !resolvedConfig.session.wildlife.worldBounds.enabled &&
             walkSampler.hasBoundaryPolygon()) {
@@ -1175,8 +1194,13 @@ public:
 
         const std::uint32_t seed =
             (huntResult != nullptr) ? huntResult->seed : resolvedConfig.fallbackRngSeed;
-        const int todHour =
-            (huntResult != nullptr) ? huntResult->timeOfDayHour : resolvedConfig.fallbackTimeOfDayHour;
+        const int todHour = resolvedConfig.timeOfDayHourOverride.has_value()
+                                ? *resolvedConfig.timeOfDayHourOverride
+                                : (huntResult != nullptr
+                                       ? huntResult->timeOfDayHour
+                                       : (missionSpec != nullptr
+                                              ? missionSpec->timeOfDayHour
+                                              : resolvedConfig.fallbackTimeOfDayHour));
 
         std::vector<FieldAnimalSpawn> spawns = convertLoadedActorsToFieldSpawns(
             loadedActors,
@@ -1227,6 +1251,17 @@ public:
         hasLastPlayerFoot_ = false;
         lastPlayerFoot_ = Point{0.0f, 0.0f, 0.0f};
         initializePlacementAndSync(walkSampler, initialWalkFrame);
+    }
+
+    // Updates live wildlife wind vector using SWeather::vtable[1] mph->m/s constants.
+    void setWindFromMphAndDeg(double windMph, double windDirDeg) noexcept {
+        config_.windMph = windMph;
+        config_.windDirectionDeg = windDirDeg;
+        if (session_.has_value()) {
+            session_->setWindFromMphAndDeg(windMph, windDirDeg);
+        } else {
+            setWildlifeWindFromMphAndDeg(config_.session.wildlife, windMph, windDirDeg);
+        }
     }
 
     // Steps WalkRuntime (with zoom-scaled look) and FieldSession in one synchronized tick.

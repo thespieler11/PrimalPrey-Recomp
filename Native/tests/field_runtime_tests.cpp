@@ -2422,6 +2422,70 @@ object TRex:Dinosaur {
         }
     }
 
+    // 20. FieldRuntime wind (SWeather mph->m/s + heading) and MissionSpec time-of-day override wiring.
+    {
+        pp::FieldRuntimeConfig rtCfg{};
+        pp::configureFieldRuntimeWindFromMphAndDeg(rtCfg, 10.0, 90.0);
+        FR_REQUIRE(rtCfg.windMph.has_value());
+        FR_REQUIRE_NEAR(*rtCfg.windMph, 10.0, 1e-6);
+        FR_REQUIRE_NEAR(rtCfg.session.wildlife.windStrength, 4.4704, 1e-5);
+        FR_REQUIRE_NEAR(rtCfg.session.wildlife.windDirection.x, 1.0, 1e-5);
+        FR_REQUIRE_NEAR(rtCfg.session.wildlife.windDirection.z, 0.0, 1e-5);
+
+        pp::MissionSpec nightMission{};
+        nightMission.objectName = "NightWindTest";
+        nightMission.timeOfDayHour = 20; // hunt.hpp interpolate(): isNight = (hour > 18)
+
+        pp::FieldRuntimeConfig createCfg{};
+        createCfg.windMph = 15.0;
+        createCfg.windDirectionDeg = 0.0;
+        createCfg.session.mission.missionId = "night_wind";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "track";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        createCfg.session.mission.objectives = {obj};
+        createCfg.missionOverride = createCfg.session.mission;
+
+        pp::FieldRuntime rt = pp::FieldRuntime::create(walkRuntime, nullptr, &nightMission, nullptr, createCfg);
+        FR_REQUIRE_NEAR(rt.session().config().wildlife.windStrength, pp::windMphToMps(15.0), 1e-5);
+        FR_REQUIRE_NEAR(rt.session().config().wildlife.windDirection.z, 1.0, 1e-5);
+        rt.setWindFromMphAndDeg(5.0, 180.0);
+        FR_REQUIRE_NEAR(rt.session().config().wildlife.windStrength, pp::windMphToMps(5.0), 1e-5);
+        FR_REQUIRE_NEAR(rt.session().config().wildlife.windDirection.z, -1.0, 1e-5);
+
+        // Verify MissionSpec time-of-day propagates into makeDefaultSpeciesTuning when huntResult is null.
+        const pp::DinosaurScript todDinos = pp::parseDinosaurScript(R"(OBJECT Dinosaur
+{
+    set Carnivore yes
+    set HitPoints 100:100:100:100:250:250:250:250
+}
+OBJECT TestDino:Dinosaur
+{
+}
+)");
+
+        pp::HuntDinosaurSpawn hSpawn{};
+        hSpawn.species = pp::DinosaurSpecies::TRex;
+        hSpawn.speciesName = "TestDino";
+        hSpawn.sex = pp::DinosaurSex::Female;
+        hSpawn.randFactor = 0.5f;
+        pp::FieldLoadedActor loaded{};
+        loaded.spawn = hSpawn;
+        std::vector<pp::FieldLoadedActor> actors{loaded};
+
+        pp::FieldRuntime rtNight = pp::FieldRuntime::create(
+            walkRuntime, nullptr, &nightMission, &todDinos, createCfg, &actors);
+        FR_REQUIRE(rtNight.session().animals().size() == 1u);
+        FR_REQUIRE_NEAR(rtNight.session().animals()[0].species.maxHealth, 250.0, 1e-4);
+
+        createCfg.timeOfDayHourOverride = 12;
+        pp::FieldRuntime rtDay = pp::FieldRuntime::create(
+            walkRuntime, nullptr, &nightMission, &todDinos, createCfg, &actors);
+        FR_REQUIRE(rtDay.session().animals().size() == 1u);
+        FR_REQUIRE_NEAR(rtDay.session().animals()[0].species.maxHealth, 100.0, 1e-4);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
