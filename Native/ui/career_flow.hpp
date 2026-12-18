@@ -323,9 +323,21 @@ struct HunterProfileState {
     std::set<std::string> ownedWeapons;
     std::set<std::string> ownedEquipment;
     std::string equippedWeaponId;
+    std::vector<std::string> equippedWeaponIds;
     std::set<std::string> equippedEquipmentIds;
     std::set<std::string> completedMissions;
     std::vector<TrophyRecord> trophies;
+
+    bool isWeaponEquipped(std::string_view weaponId) const noexcept {
+        if (!hasNonWhitespace(weaponId)) {
+            return false;
+        }
+        if (equippedWeaponId == weaponId) {
+            return true;
+        }
+        return std::find(equippedWeaponIds.begin(), equippedWeaponIds.end(), weaponId) !=
+               equippedWeaponIds.end();
+    }
 };
 
 struct HuntBriefingData {
@@ -339,6 +351,7 @@ struct HuntBriefingData {
     std::int32_t rewardCredits = 0;
     std::int32_t winTimeSeconds = 0;
     std::string equippedWeaponId;
+    std::vector<std::string> equippedWeaponIds;
     std::vector<std::string> equippedEquipmentIds;
 };
 
@@ -402,6 +415,12 @@ public:
             return TransitionResult::fail("hunter name must not be empty");
         }
         profile.unlockedEpisode.clamp();
+        if (profile.equippedWeaponIds.empty() && hasNonWhitespace(profile.equippedWeaponId)) {
+            profile.equippedWeaponIds.push_back(profile.equippedWeaponId);
+        } else if (!profile.equippedWeaponIds.empty() &&
+                   !hasNonWhitespace(profile.equippedWeaponId)) {
+            profile.equippedWeaponId = profile.equippedWeaponIds.front();
+        }
         activeProfile_ = std::move(profile);
         selectedContract_.reset();
         briefing_.reset();
@@ -505,10 +524,56 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        if (activeProfile_->ownedWeapons.count(std::string(weaponId)) == 0) {
-            return TransitionResult::fail("weapon not owned: " + std::string(weaponId));
+        const std::string key(weaponId);
+        if (activeProfile_->ownedWeapons.count(key) == 0) {
+            return TransitionResult::fail("weapon not owned: " + key);
         }
-        activeProfile_->equippedWeaponId = std::string(weaponId);
+        auto& slots = activeProfile_->equippedWeaponIds;
+        if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
+            slots.push_back(activeProfile_->equippedWeaponId);
+        }
+        auto it = std::find(slots.begin(), slots.end(), key);
+        if (it != slots.end()) {
+            std::swap(slots.front(), *it);
+        } else if (slots.empty()) {
+            slots.push_back(key);
+        } else {
+            slots.front() = key;
+        }
+        activeProfile_->equippedWeaponId = key;
+        return TransitionResult::success();
+    }
+
+    TransitionResult equipWeaponSlot(std::string_view weaponId, bool equipped) {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        const std::string key(weaponId);
+        auto& slots = activeProfile_->equippedWeaponIds;
+        if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
+            slots.push_back(activeProfile_->equippedWeaponId);
+        }
+        if (equipped) {
+            if (activeProfile_->ownedWeapons.count(key) == 0) {
+                return TransitionResult::fail("weapon not owned: " + key);
+            }
+            if (std::find(slots.begin(), slots.end(), key) == slots.end()) {
+                if (slots.size() >= kMaxLoadoutWeapons) {
+                    return TransitionResult::fail(
+                        "cannot equip more than " + std::to_string(kMaxLoadoutWeapons) +
+                        " weapons");
+                }
+                slots.push_back(key);
+            }
+            if (!hasNonWhitespace(activeProfile_->equippedWeaponId)) {
+                activeProfile_->equippedWeaponId = slots.front();
+            }
+        } else {
+            slots.erase(std::remove(slots.begin(), slots.end(), key), slots.end());
+            if (activeProfile_->equippedWeaponId == key) {
+                activeProfile_->equippedWeaponId = slots.empty() ? std::string{} : slots.front();
+            }
+        }
         return TransitionResult::success();
     }
 
@@ -552,6 +617,10 @@ public:
         b.rewardCredits = selectedContract_->rewardCredits;
         b.winTimeSeconds = selectedContract_->winTime;
         b.equippedWeaponId = activeProfile_->equippedWeaponId;
+        b.equippedWeaponIds = activeProfile_->equippedWeaponIds;
+        if (b.equippedWeaponIds.empty() && hasNonWhitespace(b.equippedWeaponId)) {
+            b.equippedWeaponIds.push_back(b.equippedWeaponId);
+        }
         b.equippedEquipmentIds.assign(activeProfile_->equippedEquipmentIds.begin(),
                                       activeProfile_->equippedEquipmentIds.end());
         briefing_ = std::move(b);

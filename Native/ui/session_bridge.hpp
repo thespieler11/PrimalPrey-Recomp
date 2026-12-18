@@ -22,6 +22,7 @@ struct HuntLaunchDescriptor {
     std::string zoneName;
     std::string timeOfDay;
     std::string weaponId;
+    std::vector<std::string> equippedWeaponIds;
     std::vector<std::string> equippedEquipmentIds;
     std::int32_t rewardCredits = 0;
     std::int32_t winTimeSeconds = 0;
@@ -50,6 +51,10 @@ public:
         desc.zoneName = briefing.mapName;
         desc.timeOfDay = briefing.timeOfDay;
         desc.weaponId = briefing.equippedWeaponId;
+        desc.equippedWeaponIds = briefing.equippedWeaponIds;
+        if (desc.equippedWeaponIds.empty() && hasNonWhitespace(desc.weaponId)) {
+            desc.equippedWeaponIds.push_back(desc.weaponId);
+        }
         desc.equippedEquipmentIds = briefing.equippedEquipmentIds;
         desc.rewardCredits = briefing.rewardCredits;
         desc.winTimeSeconds = briefing.winTimeSeconds;

@@ -5729,6 +5729,153 @@ static void testLoadoutEquipmentCapEnforcement() {
                 "eq_cap: updated 3-item loadout persisted");
 }
 
+void testMultiWeaponLoadoutSlots() {
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    ContractEntry contract;
+    contract.objectName = "Mission11";
+    contract.displayName = "Starter Hunt";
+    contract.mapName = "cretaceous13.zon";
+    contract.rewardCredits = 300;
+    catalog.contracts.push_back(contract);
+
+    auto makeWeapon = [](std::string id, std::string name) {
+        StoreItem item;
+        item.kind = StoreItem::Kind::Weapon;
+        item.id = std::move(id);
+        item.displayName = std::move(name);
+        item.price = 100;
+        item.baseEpisode = 1;
+        item.subEpisode = 1;
+        return item;
+    };
+    catalog.weapons.push_back(makeWeapon("TranqPistol", "Tranq Pistol"));
+    catalog.weapons.push_back(makeWeapon("Rifle308", ".308 Rifle"));
+    catalog.weapons.push_back(makeWeapon("Shotgun", "Shotgun"));
+
+    StoreItem eq;
+    eq.kind = StoreItem::Kind::Equipment;
+    eq.id = "Binoculars";
+    eq.displayName = "Binoculars";
+    eq.price = 50;
+    eq.baseEpisode = 1;
+    eq.subEpisode = 1;
+    catalog.equipment.push_back(eq);
+
+    ScopedTempDir tmp("multi_weapon");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.createHunter("DualWielder").ok, "mw: createHunter");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "mw: to ContractSelect");
+    pp::require(ctrl.selectContract("Mission11").ok, "mw: select Mission11");
+    pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "mw: to LoadoutStore");
+
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TranqPistol", false).ok,
+                "mw: buy TranqPistol");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "Rifle308", false).ok,
+                "mw: buy Rifle308");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "Shotgun", false).ok,
+                "mw: buy Shotgun");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", false).ok,
+                "mw: buy Binoculars");
+
+    // Equip 2 weapons via equipWeaponSlotAndSave.
+    pp::require(ctrl.equipWeaponSlotAndSave("TranqPistol", true).ok, "mw: equip slot 1");
+    pp::require(ctrl.equipWeaponSlotAndSave("Rifle308", true).ok, "mw: equip slot 2");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "TranqPistol" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds.size() == kMaxLoadoutWeapons,
+                "mw: primary and secondary slots populated");
+
+    // Idempotent re-equip of already-equipped weapon succeeds.
+    pp::require(ctrl.equipWeaponSlotAndSave("Rifle308", true).ok,
+                "mw: idempotent re-equip succeeds");
+
+    // Equipping a 3rd distinct owned weapon fails with clear error and trace.
+    const auto capRes = ctrl.equipWeaponSlotAndSave("Shotgun", true);
+    pp::require(!capRes.ok && capRes.error == "cannot equip more than 2 weapons",
+                "mw: 3rd weapon rejected");
+    pp::require(ctrl.lastStatusMessage() == capRes.error, "mw: status synced on cap failure");
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "equip_weapon_slot" &&
+                    !trace.entries().back().ok,
+                "mw: trace records weapon cap failure");
+
+    // View model shows 2/2 and locks owned-but-unequipped weapons only.
+    const auto vm = buildLoadoutStoreView(ctrl.flow(), catalog);
+    bool hasWeaponRatio = false;
+    for (const auto& line : vm.summaryLines) {
+        if (line == "Equipped weapons: 2/2") hasWeaponRatio = true;
+    }
+    pp::require(hasWeaponRatio, "mw: summary shows Equipped weapons: 2/2");
+    const auto* shotgunRow = vm.findRow("Shotgun");
+    const auto* rifleRow = vm.findRow("Rifle308");
+    const auto* binocRow = vm.findRow("Binoculars");
+    pp::require(shotgunRow != nullptr && shotgunRow->locked &&
+                    shotgunRow->lockReason == "Max 2 weapons equipped.",
+                "mw: unequipped owned weapon locked at cap");
+    pp::require(rifleRow != nullptr && !rifleRow->locked && rifleRow->selected,
+                "mw: secondary equipped weapon unlocked and selected");
+    pp::require(binocRow != nullptr && !binocRow->locked,
+                "mw: equipment row not locked by weapon cap");
+
+    // equipWeapon() on already-equipped secondary swaps primary/secondary slots.
+    pp::require(ctrl.equipWeaponAndSave("Rifle308").ok, "mw: swap primary to Rifle308");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "Rifle308" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds.size() == 2u &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds[0] == "Rifle308" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds[1] == "TranqPistol",
+                "mw: swap keeps both weapons in new order");
+
+    // Briefing and SessionBridge carry both primary and secondary weapons.
+    pp::require(ctrl.flow().enterHuntBriefing().ok, "mw: enter briefing");
+    const auto briefVm = buildHuntBriefingView(ctrl.flow());
+    const auto* primRow = briefVm.findRow("weapon");
+    const auto* secRow = briefVm.findRow("TranqPistol");
+    pp::require(primRow != nullptr && primRow->title == "Rifle308" &&
+                    secRow != nullptr && secRow->subtitle == "Secondary Weapon",
+                "mw: briefing view shows primary and secondary weapons");
+    const auto desc = ctrl.buildLaunchDescriptor();
+    pp::require(desc.has_value() && desc->weaponId == "Rifle308" &&
+                    desc->equippedWeaponIds.size() == 2u &&
+                    desc->equippedWeaponIds[0] == "Rifle308" &&
+                    desc->equippedWeaponIds[1] == "TranqPistol",
+                "mw: launch descriptor carries ordered weapon slots");
+
+    // Persistence round-trip preserves order.
+    const auto reloaded = pp::profile::loadProfileState(store, "DualWielder");
+    pp::require(reloaded.has_value() &&
+                    reloaded->equippedWeaponId == "Rifle308" &&
+                    reloaded->equippedWeaponIds.size() == 2u &&
+                    reloaded->equippedWeaponIds[0] == "Rifle308" &&
+                    reloaded->equippedWeaponIds[1] == "TranqPistol",
+                "mw: ordered weapon slots persisted");
+
+    // Unequipping primary promotes secondary.
+    pp::require(ctrl.equipWeaponSlotAndSave("Rifle308", false).ok, "mw: unequip primary");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "TranqPistol" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds.size() == 1u &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds[0] == "TranqPistol",
+                "mw: unequipping primary promotes secondary");
+
+    // Legacy save with only equipped_weapon populates equippedWeaponIds on load.
+    auto legacyPrefs = store.loadDinoPrefs("DualWielder");
+    pp::require(legacyPrefs.has_value(), "mw: load legacy DinoPrefs");
+    pp::profile::upsertSetRecord(*legacyPrefs, "equipped_weapons", "", true);
+    pp::profile::upsertSetRecord(*legacyPrefs, "equipped_weapon", "Shotgun", true);
+    store.saveDinoPrefs("DualWielder", *legacyPrefs);
+    const auto legacyLoaded = pp::profile::loadProfileState(store, "DualWielder");
+    pp::require(legacyLoaded.has_value() &&
+                    legacyLoaded->equippedWeaponId == "Shotgun" &&
+                    legacyLoaded->equippedWeaponIds.size() == 1u &&
+                    legacyLoaded->equippedWeaponIds[0] == "Shotgun",
+                "mw: legacy single-weapon save backfills equippedWeaponIds");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -5790,6 +5937,7 @@ int main(int argc, char** argv) {
         testLastMissionAndPreviewAssetKeys();
         testViewModelAssetKeyWiringAndLastMissionController();
         testLoadoutEquipmentCapEnforcement();
+        testMultiWeaponLoadoutSlots();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

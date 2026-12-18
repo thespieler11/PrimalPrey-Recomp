@@ -337,6 +337,28 @@ public:
         return res;
     }
 
+    TransitionResult equipWeaponSlotAndSave(std::string_view weaponId, bool equipped) {
+        const ScreenId cur = flow_.currentScreen();
+        const std::string_view actionId = equipped ? "equip_weapon_slot" : "unequip_weapon_slot";
+        CareerFlow prevFlow = flow_;
+        const TransitionResult res = flow_.equipWeaponSlot(weaponId, equipped);
+        if (!res.ok) {
+            return failAndTrace(cur, flow_.currentScreen(), actionId, weaponId, res.error);
+        }
+        if (flow_.activeProfile().has_value()) {
+            try {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            } catch (const std::exception& ex) {
+                flow_ = std::move(prevFlow);
+                return failAndTrace(cur, flow_.currentScreen(), actionId, weaponId, ex.what());
+            }
+            lastStatus_ = std::string(equipped ? "Equipped weapon " : "Unequipped weapon ") +
+                          std::string(weaponId);
+        }
+        recordTrace(cur, flow_.currentScreen(), actionId, weaponId, true, lastStatus_);
+        return res;
+    }
+
     TransitionResult equipEquipmentAndSave(std::string_view equipmentId, bool equipped) {
         const ScreenId cur = flow_.currentScreen();
         const std::string_view actionId = equipped ? "equip_equipment" : "unequip_equipment";

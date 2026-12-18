@@ -36,6 +36,44 @@ inline std::string joinCsv(const std::set<std::string>& items) {
     return out;
 }
 
+inline std::string joinOrderedCsv(const std::vector<std::string>& items) {
+    std::string out;
+    bool first = true;
+    for (const auto& item : items) {
+        if (!ui::hasNonWhitespace(item)) {
+            continue;
+        }
+        if (!first) {
+            out.push_back(',');
+        }
+        first = false;
+        out.append(item);
+    }
+    return out;
+}
+
+inline std::vector<std::string> splitOrderedCsv(std::string_view csv) {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    std::size_t start = 0;
+    while (start <= csv.size()) {
+        const std::size_t comma = csv.find(',', start);
+        const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
+        std::string_view tok = csv.substr(start, end - start);
+        while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
+        while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
+        if (!tok.empty()) {
+            std::string key(tok);
+            if (seen.insert(key).second) {
+                out.push_back(std::move(key));
+            }
+        }
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
 inline std::set<std::string> splitCsv(std::string_view csv) {
     std::set<std::string> out;
     std::size_t start = 0;
@@ -193,6 +231,7 @@ inline void saveProfileStateImpl(const SandboxProfileStore& store,
     upsertSetInt(prefs, "unlocked_base_ep", state.unlockedEpisode.baseEpisode, false);
     upsertSetInt(prefs, "unlocked_sub_ep", state.unlockedEpisode.subEpisode, false);
     upsertSetRecord(prefs, "equipped_weapon", state.equippedWeaponId, true);
+    upsertSetRecord(prefs, "equipped_weapons", detail::joinOrderedCsv(state.equippedWeaponIds), true);
     upsertSetRecord(prefs, "owned_weapons", detail::joinCsv(state.ownedWeapons), true);
     upsertSetRecord(prefs, "owned_equipment", detail::joinCsv(state.ownedEquipment), true);
     upsertSetRecord(prefs, "equipped_equipment", detail::joinCsv(state.equippedEquipmentIds), true);
@@ -336,6 +375,13 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
     if (auto eqW = getLastSetValue(*prefs, "equipped_weapon");
         eqW.has_value() && ui::hasNonWhitespace(*eqW)) {
         state.equippedWeaponId = std::move(*eqW);
+    }
+    state.equippedWeaponIds =
+        detail::splitOrderedCsv(getLastSetValue(*prefs, "equipped_weapons").value_or(""));
+    if (state.equippedWeaponIds.empty() && ui::hasNonWhitespace(state.equippedWeaponId)) {
+        state.equippedWeaponIds.push_back(state.equippedWeaponId);
+    } else if (!state.equippedWeaponIds.empty() && !ui::hasNonWhitespace(state.equippedWeaponId)) {
+        state.equippedWeaponId = state.equippedWeaponIds.front();
     }
     state.ownedWeapons = detail::splitCsv(getLastSetValue(*prefs, "owned_weapons").value_or(""));
     state.ownedEquipment = detail::splitCsv(getLastSetValue(*prefs, "owned_equipment").value_or(""));

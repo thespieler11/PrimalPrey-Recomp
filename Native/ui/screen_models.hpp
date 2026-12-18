@@ -272,12 +272,20 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
     vm.title = "Loadout & Store";
 
     const auto& profile = flow.activeProfile();
+    std::size_t equippedWeaponCount = 0u;
     if (profile.has_value()) {
+        equippedWeaponCount = profile->equippedWeaponIds.size();
+        if (equippedWeaponCount == 0u && hasNonWhitespace(profile->equippedWeaponId)) {
+            equippedWeaponCount = 1u;
+        }
         vm.creditsBadge = formatCreditsBadge(profile->credits);
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
         vm.summaryLines.push_back("Equipped weapon: " +
                                   (hasNonWhitespace(profile->equippedWeaponId) ? profile->equippedWeaponId
                                                                                : std::string("None")));
+        vm.summaryLines.push_back("Equipped weapons: " +
+                                  std::to_string(equippedWeaponCount) + "/" +
+                                  std::to_string(kMaxLoadoutWeapons));
         vm.summaryLines.push_back("Equipped gear: " +
                                   std::to_string(profile->equippedEquipmentIds.size()) + "/" +
                                   std::to_string(kMaxLoadoutEquipment));
@@ -305,9 +313,15 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         } else if (owned) {
             row.badge = "Owned";
             row.value = "Owned";
-            if (item.kind == StoreItem::Kind::Equipment &&
+            if (item.kind == StoreItem::Kind::Weapon &&
                 profile.has_value() &&
-                profile->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
+                equippedWeaponCount >= kMaxLoadoutWeapons) {
+                row.locked = true;
+                row.lockReason = "Max " + std::to_string(kMaxLoadoutWeapons) +
+                                 " weapons equipped.";
+            } else if (item.kind == StoreItem::Kind::Equipment &&
+                       profile.has_value() &&
+                       profile->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
                 row.locked = true;
                 row.lockReason = "Max " + std::to_string(kMaxLoadoutEquipment) +
                                  " equipment items equipped.";
@@ -332,7 +346,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
 
     for (const auto& w : catalog.weapons) {
         const bool owned = profile.has_value() && profile->ownedWeapons.count(w.id) > 0;
-        const bool equipped = profile.has_value() && profile->equippedWeaponId == w.id;
+        const bool equipped = profile.has_value() && profile->isWeaponEquipped(w.id);
         appendItem(w, owned, equipped);
     }
     for (const auto& e : catalog.equipment) {
@@ -386,6 +400,11 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
                        true,
                        false,
                        {}});
+    for (const auto& w : b->equippedWeaponIds) {
+        if (hasNonWhitespace(w) && w != b->equippedWeaponId) {
+            vm.rows.push_back({w, w, "Secondary Weapon", "Equipped", {}, false, true, false, {}});
+        }
+    }
     for (const auto& eq : b->equippedEquipmentIds) {
         vm.rows.push_back({eq, eq, "Equipment", "Equipped", {}, false, true, false, {}});
     }
