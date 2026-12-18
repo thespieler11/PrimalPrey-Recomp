@@ -8,6 +8,7 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -2019,6 +2020,372 @@ void testPlacedModelsEndToEndCorroboratedSiblingStexRgb() {
     }
 }
 
+void testColorKeyMutualExclusionAndDrawStateParity() {
+    TempDirGuard tmp("colorkey_parity");
+    const fs::path modelsRoot = tmp.path() / "models";
+    const fs::path stxRoot = tmp.path() / "stx";
+    const fs::path jpgRoot = tmp.path() / "jpg";
+
+    // 1. STEX with TXT-RSColorKey="Yes" combined with TXT-RSAlphaBlend="Yes" (One/One additive)
+    //    and TXT-RSAlphaTest="Yes" (Greater 128). Verified 1.0.0.1 Material STEX loader
+    //    (0052DF5C..0052DF64, 0052E294..0052E29C) clears both ALPHABLENDENABLE and
+    //    ALPHATESTENABLE when COLORKEYENABLE == 1.
+    writeBinaryFile(modelsRoot / "ck_add.ssm", makeMinimalSsmBytes("file;ck_add.stx"));
+    writeBinaryFile(
+        stxRoot / "ck_add.stx",
+        makeSyntheticStex4x4Bytes(
+            "888",
+            {
+                {"TXT-RSColorKey", "Yes"},
+                {"TXT-ColorKeyRGB", "255,0,255"},
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSSrcBlend", "One"},
+                {"TXT-RSDstBlend", "One"},
+                {"TXT-RSAlphaTest", "Yes"},
+                {"TXT-RSAlphaFunc", "Greater"},
+                {"TXT-RSAlphaRef", "128"},
+                {"TXT-RSZWrite", "Yes"},
+            },
+            {{"Externalized", "Yes"}, {"ExternRGBMIP-0", "C:\\art\\ck_add.tga"}}));
+    writeStubJpeg(jpgRoot / "Home/models/props/ck_add.jpg");
+
+    // 2. Negative control: TXT-RSColorKey="No" + additive One/One stays AlphaBlend + additive.
+    writeBinaryFile(modelsRoot / "add_only.ssm", makeMinimalSsmBytes("file;add_only.stx"));
+    writeBinaryFile(
+        stxRoot / "add_only.stx",
+        makeSyntheticStex4x4Bytes(
+            "888",
+            {
+                {"TXT-RSColorKey", "No"},
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSSrcBlend", "One"},
+                {"TXT-RSDstBlend", "One"},
+            },
+            {{"Externalized", "Yes"}, {"ExternRGBMIP-0", "C:\\art\\add_only.tga"}}));
+    writeStubJpeg(jpgRoot / "Home/models/props/add_only.jpg");
+
+    // 3. Negative control: stock dinosaur 8888 alpha skin pattern (AlphaBlend=Yes, AlphaTest=Yes,
+    //    Greater 128, ZWrite=No, Cull=None, omitted SrcBlend/DstBlend, no TXT-RSColorKey)
+    //    remains AlphaTestAndBlend with ReadOnly depth.
+    writeBinaryFile(modelsRoot / "dino_alpha.ssm", makeMinimalSsmBytes("file;dino_a.stx"));
+    writeBinaryFile(
+        stxRoot / "dino_a.stx",
+        makeSyntheticStex4x4Bytes(
+            "8888",
+            {
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSAlphaTest", "Yes"},
+                {"TXT-RSAlphaFunc", "Greater"},
+                {"TXT-RSAlphaRef", "128"},
+                {"TXT-RSZWrite", "No"},
+                {"TXT-RSCull", "None"},
+            },
+            {
+                {"Externalized", "Yes"},
+                {"ExternRGBMIP-0", "C:\\art\\dino.tga"},
+                {"ExternAlphaMIP-0", "C:\\art\\dino_a.tga"},
+            },
+            0u));
+    writeStubJpeg(jpgRoot / "Home/models/animals/dino.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/animals/dino_a.jpg");
+
+    // Direct metadata & DrawState checks on ck_add.stx.
+    {
+        Reader r(stxRoot / "ck_add.stx");
+        StexTexture stex(r);
+        const StexMaterialMetadata meta = pp::inspectStexMaterialMetadata(stex, true);
+        require(meta.hasColorKeyTag && meta.colorKeyEnabled && meta.hasColorKeyRgbTag,
+                "ck_add.stx must record TXT-RSColorKey=Yes and TXT-ColorKeyRGB");
+        require(meta.colorKeyRgb == std::array<std::uint8_t, 3>{255u, 0u, 255u},
+                "ck_add.stx parsed wrong colour key RGB");
+        require(meta.alphaBlendEnabled && meta.alphaTestEnabled,
+                "raw parsed alpha tag booleans must remain intact");
+        require(!meta.effectiveAlphaBlend && !meta.additiveBlend && !meta.usesNonStandardBlendFactors,
+                "TXT-RSColorKey=Yes must clear effectiveAlphaBlend/additiveBlend per 0052DF64");
+
+        PlacedModelAssemblyOptions opts{};
+        const pp::ColorKeySpec resolvedKey = pp::resolveEffectiveColorKey(meta, "ck_add.stx", opts);
+        require(resolvedKey.enabled &&
+                    resolvedKey.rgb == std::array<std::uint8_t, 3>{255u, 0u, 255u},
+                "resolveEffectiveColorKey must enable STEX colour key with RGB from tag");
+
+        const pp::DrawState state = pp::deriveModelDrawState(meta, resolvedKey, opts.defaultState);
+        require(state.alpha == pp::AlphaMode::AlphaTest,
+                "TXT-RSColorKey=Yes must produce AlphaTest (not AlphaBlend or AlphaTestAndBlend)");
+        require(std::fabs(state.alphaReference - (0.5f / 255.f)) < 1e-6f,
+                "TXT-RSColorKey=Yes must use NotEqual-0 alphaReference (0.5/255), not STEX AlphaRef=128");
+        require(state.depth == pp::DepthMode::ReadWrite,
+                "TXT-RSColorKey=Yes with TXT-RSZWrite=Yes must keep DepthMode::ReadWrite");
+
+        pp::ColorKeySpec noPromoteKey = resolvedKey;
+        noPromoteKey.promoteOpaqueToAlphaTest = false;
+        const pp::DrawState noPromoteState =
+            pp::deriveModelDrawState(meta, noPromoteKey, opts.defaultState);
+        require(noPromoteState.alpha == pp::AlphaMode::Opaque,
+                "TXT-RSColorKey=Yes with promoteOpaqueToAlphaTest=false must clear both AlphaTest and AlphaBlend");
+    }
+
+    // Direct metadata & DrawState checks on add_only.stx and dino_a.stx.
+    {
+        Reader rAdd(stxRoot / "add_only.stx");
+        StexTexture stexAdd(rAdd);
+        const StexMaterialMetadata addMeta = pp::inspectStexMaterialMetadata(stexAdd, true);
+        require(addMeta.hasColorKeyTag && !addMeta.colorKeyEnabled,
+                "add_only.stx must record TXT-RSColorKey=No");
+        require(addMeta.effectiveAlphaBlend && addMeta.additiveBlend &&
+                    addMeta.usesNonStandardBlendFactors,
+                "TXT-RSColorKey=No must preserve One/One additive blend flags");
+
+        PlacedModelAssemblyOptions opts{};
+        const pp::ColorKeySpec addKey = pp::resolveEffectiveColorKey(addMeta, "add_only.stx", opts);
+        require(!addKey.enabled, "TXT-RSColorKey=No must disable effective colour key");
+        const pp::DrawState addState = pp::deriveModelDrawState(addMeta, addKey, opts.defaultState);
+        require(addState.alpha == pp::AlphaMode::AlphaBlend &&
+                    addState.depth == pp::DepthMode::ReadOnly,
+                "TXT-RSColorKey=No One/One material must remain AlphaBlend + ReadOnly");
+
+        Reader rDino(stxRoot / "dino_a.stx");
+        StexTexture stexDino(rDino);
+        const StexMaterialMetadata dinoMeta = pp::inspectStexMaterialMetadata(stexDino, true);
+        require(!dinoMeta.hasColorKeyTag && !dinoMeta.colorKeyEnabled,
+                "dino_a.stx must have no colour key tags");
+        require(dinoMeta.effectiveAlphaBlend && !dinoMeta.additiveBlend,
+                "dino_a.stx must keep effectiveAlphaBlend without additiveBlend");
+        const pp::ColorKeySpec dinoKey = pp::resolveEffectiveColorKey(dinoMeta, "dino_a.stx", opts);
+        const pp::DrawState dinoState =
+            pp::deriveModelDrawState(dinoMeta, dinoKey, opts.defaultState, true);
+        require(dinoState.alpha == pp::AlphaMode::AlphaTestAndBlend &&
+                    dinoState.depth == pp::DepthMode::ReadOnly &&
+                    dinoState.cull == pp::CullMode::None &&
+                    std::fabs(dinoState.alphaReference - (128.5f / 255.f)) < 1e-6f,
+                "stock dinosaur 8888 alpha skin draw state must remain AlphaTestAndBlend/ReadOnly/CullNone/128.5");
+    }
+
+    // End-to-end scene assembly checks (including preserveCutoutMipCoverage on RGB-only colour key).
+    const SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelsRoot);
+    const StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxRoot);
+    const ExternalImageCorpus extCorpus = pp::scanExternalImageFolder(jpgRoot);
+
+    PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.externalImages = &extCorpus;
+
+    const std::vector<PlacedModelSpec> placements = {
+        PlacedModelSpec{"ck_add.ssm", {}, "prop", 0.f, 0.f, 0.f, 0.f, 1.f},
+        PlacedModelSpec{"add_only.ssm", {}, "prop", 10.f, 0.f, 0.f, 0.f, 1.f},
+        PlacedModelSpec{"dino_alpha.ssm", {}, "dino", 20.f, 0.f, 0.f, 0.f, 1.f},
+    };
+    const PlacedModelScene scene = pp::assemblePlacedModels(placements, modelCorpus, stxCorpus, opts);
+    require(scene.stats.assembledPlacements == 3u && scene.batches.size() == 3u,
+            "all 3 colour-key/alpha parity placements must assemble");
+    require(scene.stats.batchesAlphaTest == 1u && scene.stats.batchesAlphaBlend == 2u &&
+                scene.stats.batchesAdditiveBlend == 1u && scene.stats.colorKeyedTextureRequests == 1u,
+            "unexpected render pass or additive/colour-key stats");
+
+    const pp::PlacedModelBatch& ckBatch = scene.batches[0];
+    require(ckBatch.pass == pp::ModelRenderPass::AlphaTest &&
+                ckBatch.usesColorKey && !ckBatch.usesAdditiveBlend &&
+                !ckBatch.usesNonStandardBlendFactors,
+            "ck_add.ssm must route to AlphaTest with usesColorKey=true and usesAdditiveBlend=false");
+    const ModelTextureRequest* ckReq = findRequestByLabel(scene, "ck_add.stx");
+    require(ckReq != nullptr && ckReq->hasExternalImage && !ckReq->hasExternalAlpha &&
+                ckReq->colorKey.enabled && ckReq->preserveCutoutMipCoverage &&
+                std::fabs(ckReq->cutoutAlphaReference - (0.5f / 255.f)) < 1e-6f,
+            "RGB-only external colour-keyed texture must enable preserveCutoutMipCoverage at 0.5/255");
+
+    const pp::PlacedModelBatch& addBatch = scene.batches[1];
+    require(addBatch.pass == pp::ModelRenderPass::AlphaBlend &&
+                !addBatch.usesColorKey && addBatch.usesAdditiveBlend,
+            "add_only.ssm must remain additive AlphaBlend");
+
+    const pp::PlacedModelBatch& dinoBatch = scene.batches[2];
+    require(dinoBatch.pass == pp::ModelRenderPass::AlphaBlend &&
+                dinoBatch.batch.state.alpha == pp::AlphaMode::AlphaTestAndBlend &&
+                !dinoBatch.usesColorKey && !dinoBatch.usesAdditiveBlend,
+            "dino_alpha.ssm must remain non-additive AlphaTestAndBlend");
+
+    // Per-basename override disabling colour key on ck_add.stx disables colour-key cutout cleanly.
+    {
+        PlacedModelAssemblyOptions overrideOpts = opts;
+        pp::ColorKeySpec disableSpec{};
+        disableSpec.enabled = false;
+        overrideOpts.colorKeyOverridesByBasename["ck_add.stx"] = disableSpec;
+        const std::vector<PlacedModelSpec> single = {placements[0]};
+        const PlacedModelScene ovScene =
+            pp::assemblePlacedModels(single, modelCorpus, stxCorpus, overrideOpts);
+        require(ovScene.batches.size() == 1u &&
+                    !ovScene.batches[0].usesColorKey &&
+                    !ovScene.batches[0].usesAdditiveBlend &&
+                    ovScene.stats.colorKeyedTextureRequests == 0u,
+                "colorKeyOverridesByBasename disabling colour key must clear usesColorKey");
+        const ModelTextureRequest* ovReq = findRequestByLabel(ovScene, "ck_add.stx");
+        require(ovReq != nullptr && !ovReq->colorKey.enabled && !ovReq->preserveCutoutMipCoverage,
+                "disabled colour-key override on RGB-only external texture must not set preserveCutoutMipCoverage");
+    }
+}
+
+void testExternalImageColorKeyPreMipgenAndHaloPrevention() {
+    constexpr std::uint32_t kW = 4u;
+    constexpr std::uint32_t kH = 4u;
+
+    // 4x4 alternating vertical columns: x=0,2 foreground (200,160,80), x=1,3 magenta key (255,0,255).
+    // Post-mipgen keying would average 2 foreground + 2 magenta pixels into (228,80,168,255)
+    // on mip 1 so keying fails and leaves opaque magenta-tainted texels; pre-mipgen keying
+    // zeroes keyed alpha before alpha-weighted downsampling so mips 1..N stay pure (200,160,80).
+    auto makeAlternatingRgba = [&]() {
+        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(kW) * kH * 4u, 255u);
+        for (std::uint32_t y = 0u; y < kH; ++y) {
+            for (std::uint32_t x = 0u; x < kW; ++x) {
+                const std::size_t p = (static_cast<std::size_t>(y) * kW + x) * 4u;
+                if ((x % 2u) == 0u) {
+                    rgba[p + 0u] = 200u;
+                    rgba[p + 1u] = 160u;
+                    rgba[p + 2u] = 80u;
+                    rgba[p + 3u] = 255u;
+                } else {
+                    rgba[p + 0u] = 255u;
+                    rgba[p + 1u] = 0u;
+                    rgba[p + 2u] = 255u;
+                    rgba[p + 3u] = 255u;
+                }
+            }
+        }
+        return rgba;
+    };
+
+    pp::ColorKeySpec key{};
+    key.enabled = true;
+    key.rgb = {255u, 0u, 255u};
+    key.bleedRgbIntoKeyedPixels = true;
+
+    ExternalMipGenOptions mipOpts{};
+    mipOpts.hasAlpha = false;
+    mipOpts.preserveCutoutCoverage = true;
+    mipOpts.cutoutAlphaReference = 0.5f / 255.f;
+
+    // 1. Alternating columns with bleedRgbIntoKeyedPixels=true.
+    {
+        pp::ColorKeyApplyStats stats{};
+        const TextureUploadPlan plan = pp::buildExternalImageUploadPlanFromRgbaWithColorKey(
+            kW, kH, makeAlternatingRgba(), mipOpts, key, &stats);
+        require(stats.levelsProcessed == 1u && stats.levelsModified == 1u &&
+                    stats.pixelsTested == 16u && stats.pixelsKeyedOut == 8u &&
+                    stats.pixelsBled == 8u,
+                "unexpected pre-mipgen colour-key stats on alternating 4x4 image");
+        require(plan.sourceFormat == pp::StexFormat::Rgba8888 &&
+                    plan.alphaSemantics == pp::StexAlphaSemantics::MaskByte8888 &&
+                    plan.levels.size() == 3u,
+                "keyed external RGB plan must promote to 3-level RGBA8888 mip chain");
+
+        const auto& mip0 = plan.levels[0].rgba;
+        for (std::uint32_t y = 0u; y < kH; ++y) {
+            for (std::uint32_t x = 0u; x < kW; ++x) {
+                const std::size_t p = (static_cast<std::size_t>(y) * kW + x) * 4u;
+                require(mip0[p + 0u] == 200u && mip0[p + 1u] == 160u && mip0[p + 2u] == 80u,
+                        "mip 0 keyed pixels must bleed foreground RGB cleanly");
+                const std::uint8_t expectedA = ((x % 2u) == 0u) ? 255u : 0u;
+                require(mip0[p + 3u] == expectedA, "mip 0 alpha mismatch after colour keying");
+            }
+        }
+
+        // Mips 1 (2x2) and 2 (1x1) must carry zero magenta contamination and downsampled alpha=128.
+        for (std::size_t li = 1u; li < plan.levels.size(); ++li) {
+            const auto& lvl = plan.levels[li];
+            const std::size_t count =
+                static_cast<std::size_t>(lvl.width) * static_cast<std::size_t>(lvl.height);
+            for (std::size_t i = 0u; i < count; ++i) {
+                const std::size_t p = i * 4u;
+                require(lvl.rgba[p + 0u] == 200u && lvl.rgba[p + 1u] == 160u &&
+                            lvl.rgba[p + 2u] == 80u,
+                        "lower mip RGB must not be contaminated by colour-key magenta");
+                require(lvl.rgba[p + 3u] == 128u,
+                        "lower mip alpha must reflect 50% keyed coverage (128)");
+            }
+        }
+    }
+
+    // 2. bleedRgbIntoKeyedPixels=false keeps mip-0 keyed RGB untouched while alpha-weighted
+    //    mipgen still keeps mips 1..N free of magenta contamination.
+    {
+        pp::ColorKeySpec noBleedKey = key;
+        noBleedKey.bleedRgbIntoKeyedPixels = false;
+        pp::ColorKeyApplyStats stats{};
+        const TextureUploadPlan plan = pp::buildExternalImageUploadPlanFromRgbaWithColorKey(
+            kW, kH, makeAlternatingRgba(), mipOpts, noBleedKey, &stats);
+        require(stats.pixelsKeyedOut == 8u && stats.pixelsBled == 0u,
+                "bleedRgbIntoKeyedPixels=false must report pixelsBled=0");
+        const auto& mip0 = plan.levels[0].rgba;
+        require(mip0[4u] == 255u && mip0[5u] == 0u && mip0[6u] == 255u && mip0[7u] == 0u,
+                "bleedRgbIntoKeyedPixels=false must leave mip-0 keyed RGB untouched");
+        const auto& mip1 = plan.levels[1].rgba;
+        for (std::size_t i = 0u; i < 4u; ++i) {
+            const std::size_t p = i * 4u;
+            require(mip1[p + 0u] == 200u && mip1[p + 1u] == 160u && mip1[p + 2u] == 80u &&
+                        mip1[p + 3u] == 128u,
+                    "alpha-weighted mip 1 must stay magenta-free even with bleedRgbIntoKeyedPixels=false");
+        }
+    }
+
+    // 3. Left-half foreground, right-half magenta: verifies mip 1 preserves exact 50% cutout
+    //    layout (left opaque, right alpha=0) and zero magenta across all mip levels.
+    {
+        std::vector<std::uint8_t> halfRgba(static_cast<std::size_t>(kW) * kH * 4u, 255u);
+        for (std::uint32_t y = 0u; y < kH; ++y) {
+            for (std::uint32_t x = 0u; x < kW; ++x) {
+                const std::size_t p = (static_cast<std::size_t>(y) * kW + x) * 4u;
+                if (x < 2u) {
+                    halfRgba[p + 0u] = 200u;
+                    halfRgba[p + 1u] = 160u;
+                    halfRgba[p + 2u] = 80u;
+                } else {
+                    halfRgba[p + 0u] = 255u;
+                    halfRgba[p + 1u] = 0u;
+                    halfRgba[p + 2u] = 255u;
+                }
+            }
+        }
+        pp::ColorKeyApplyStats stats{};
+        const TextureUploadPlan plan = pp::buildExternalImageUploadPlanFromRgbaWithColorKey(
+            kW, kH, std::move(halfRgba), mipOpts, key, &stats);
+        require(stats.pixelsKeyedOut == 8u && stats.pixelsBled == 4u,
+                "half-split image must key 8 pixels and 1-pass bleed 4 boundary pixels");
+        const auto& mip1 = plan.levels[1].rgba;
+        // (0,0) & (0,1) opaque; (1,0) & (1,1) fully transparent, all RGB=(200,160,80).
+        for (std::uint32_t y = 0u; y < 2u; ++y) {
+            for (std::uint32_t x = 0u; x < 2u; ++x) {
+                const std::size_t p = (static_cast<std::size_t>(y) * 2u + x) * 4u;
+                require(mip1[p + 0u] == 200u && mip1[p + 1u] == 160u && mip1[p + 2u] == 80u,
+                        "half-split mip 1 must carry bled foreground RGB with zero magenta");
+                require(mip1[p + 3u] == ((x == 0u) ? 255u : 0u),
+                        "half-split mip 1 alpha must stay 255 on left and 0 on right");
+            }
+        }
+        const auto& mip2 = plan.levels[2].rgba;
+        require(mip2[0u] == 200u && mip2[1u] == 160u && mip2[2u] == 80u && mip2[3u] == 128u,
+                "half-split mip 2 must stay magenta-free with alpha=128");
+    }
+
+    // 4. Enabled colour key with zero matching pixels keeps opaque RGB888 upload plan intact.
+    {
+        std::vector<std::uint8_t> opaqueRgba(static_cast<std::size_t>(kW) * kH * 4u, 255u);
+        for (std::size_t i = 0u; i < static_cast<std::size_t>(kW) * kH; ++i) {
+            opaqueRgba[i * 4u + 0u] = 64u;
+            opaqueRgba[i * 4u + 1u] = 128u;
+            opaqueRgba[i * 4u + 2u] = 192u;
+            opaqueRgba[i * 4u + 3u] = 255u;
+        }
+        pp::ColorKeyApplyStats stats{};
+        const TextureUploadPlan plan = pp::buildExternalImageUploadPlanFromRgbaWithColorKey(
+            kW, kH, std::move(opaqueRgba), mipOpts, key, &stats);
+        require(stats.levelsProcessed == 1u && stats.levelsModified == 0u &&
+                    stats.pixelsKeyedOut == 0u && stats.pixelsBled == 0u,
+                "unmatched colour key must report zero keyed/bled pixels");
+        require(plan.sourceFormat == pp::StexFormat::Rgb888 &&
+                    plan.alphaSemantics == pp::StexAlphaSemantics::Opaque,
+                "unmatched colour key on opaque RGB image must remain Opaque Rgb888");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2037,7 +2404,9 @@ int main() {
         testExternRgbFallbackPathSafetyAndAmbiguity();
         testExternRgbFallbackAlphaPreservation();
         testPlacedModelsEndToEndCorroboratedSiblingStexRgb();
-        std::cout << "external_images_synthetic: 14/14 passed\n";
+        testColorKeyMutualExclusionAndDrawStateParity();
+        testExternalImageColorKeyPreMipgenAndHaloPrevention();
+        std::cout << "external_images_synthetic: 16/16 passed\n";
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "external_images_synthetic failed: " << ex.what() << "\n";

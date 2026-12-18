@@ -2907,6 +2907,16 @@ inline StexMaterialMetadata inspectStexMaterialMetadata(const StexTexture& stex,
         }
     }
 
+    // Verified 1.0.0.1 Material STEX loader (0052DF5C..0052DF64, 0052E294..0052E29C):
+    // enabling TXT-RSColorKey (+0x4A4 == 1) explicitly clears both ALPHABLENDENABLE (+0x494 = 0)
+    // and ALPHATESTENABLE (+0x4A0 = 0). Keep the raw parsed tag booleans above intact, while
+    // suppressing derived alpha-blend / additive flags when the STEX itself enables colour key.
+    if (meta.colorKeyEnabled) {
+        meta.effectiveAlphaBlend = false;
+        meta.additiveBlend = false;
+        meta.usesNonStandardBlendFactors = false;
+    }
+
     if (inspectBaseAlpha && stex.hasAlphaMask()) {
         try {
             const StexImage base = stex.decodeLevel(0u);
@@ -3007,7 +3017,19 @@ inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
     bool enableAlphaBlend = meta.effectiveAlphaBlend;
     float alphaRef = state.alphaReference;
 
-    if (enableAlphaTest) {
+    const bool stexColorKeyActive =
+        colorKey.enabled && meta.hasColorKeyTag && meta.colorKeyEnabled;
+    if (stexColorKeyActive) {
+        // Verified 1.0.0.1 Material STEX loader (0052DF5C..0052DF64, 0052E294..0052E29C):
+        // TXT-RSColorKey=Yes clears both ALPHABLENDENABLE and ALPHATESTENABLE so colour-key
+        // cutout alone governs transparency (implemented in D3D11 via AlphaTest clip(a - 0.5/255)).
+        enableAlphaBlend = false;
+        enableAlphaTest = colorKey.promoteOpaqueToAlphaTest;
+        if (enableAlphaTest) {
+            alphaRef = detail::placed_models::alphaRefForClipShader(
+                StexAlphaCompareFunc::NotEqual, 0.f);
+        }
+    } else if (enableAlphaTest) {
         const float refByte = meta.hasAlphaRefTag ? meta.alphaRefByte : 128.f;
         alphaRef = detail::placed_models::alphaRefForClipShader(meta.alphaFunc, refByte);
     } else if (!meta.hasAlphaTestTag && !meta.hasAlphaBlendTag &&
@@ -3030,7 +3052,7 @@ inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
         }
     }
 
-    if (colorKey.enabled && colorKey.promoteOpaqueToAlphaTest &&
+    if (!stexColorKeyActive && colorKey.enabled && colorKey.promoteOpaqueToAlphaTest &&
         !enableAlphaTest && !enableAlphaBlend) {
         enableAlphaTest = true;
         alphaRef = detail::placed_models::alphaRefForClipShader(
@@ -3065,6 +3087,97 @@ inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
     return state;
 }
 
+namespace detail {
+namespace placed_models {
+
+inline void applyColorKeyToRgbaBuffer(std::vector<std::uint8_t>& rgba,
+                                      std::uint32_t width,
+                                      std::uint32_t height,
+                                      const ColorKeySpec& key,
+                                      ColorKeyApplyStats& stats) {
+    const std::size_t pixelCount =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    require(rgba.size() == pixelCount * 4u, "color-key RGBA buffer size mismatch");
+
+    std::vector<std::uint8_t> keyedMask(pixelCount, 0u);
+    std::size_t levelKeyed = 0u;
+
+    ++stats.levelsProcessed;
+    stats.pixelsTested += pixelCount;
+
+    for (std::size_t i = 0u; i < pixelCount; ++i) {
+        const std::size_t p = i * 4u;
+        if (pixelMatchesColorKey(rgba[p + 0u], rgba[p + 1u], rgba[p + 2u], key)) {
+            rgba[p + 3u] = 0u;
+            keyedMask[i] = 1u;
+            ++levelKeyed;
+        }
+    }
+
+    if (levelKeyed > 0u) {
+        ++stats.levelsModified;
+        stats.pixelsKeyedOut += levelKeyed;
+    }
+
+    if (key.bleedRgbIntoKeyedPixels && levelKeyed > 0u && levelKeyed < pixelCount) {
+        const std::vector<std::uint8_t> srcRgba = rgba;
+        for (std::uint32_t y = 0u; y < height; ++y) {
+            for (std::uint32_t x = 0u; x < width; ++x) {
+                const std::size_t idx =
+                    static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(x);
+                if (keyedMask[idx] == 0u) {
+                    continue;
+                }
+                std::uint32_t sumR = 0u;
+                std::uint32_t sumG = 0u;
+                std::uint32_t sumB = 0u;
+                std::uint32_t count = 0u;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    const int ny = static_cast<int>(y) + dy;
+                    if (ny < 0 || ny >= static_cast<int>(height)) {
+                        continue;
+                    }
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) {
+                            continue;
+                        }
+                        const int nx = static_cast<int>(x) + dx;
+                        if (nx < 0 || nx >= static_cast<int>(width)) {
+                            continue;
+                        }
+                        const std::size_t nIdx =
+                            static_cast<std::size_t>(ny) * static_cast<std::size_t>(width) +
+                            static_cast<std::size_t>(nx);
+                        if (keyedMask[nIdx] != 0u) {
+                            continue;
+                        }
+                        const std::size_t np = nIdx * 4u;
+                        if (srcRgba[np + 3u] == 0u) {
+                            continue;
+                        }
+                        sumR += srcRgba[np + 0u];
+                        sumG += srcRgba[np + 1u];
+                        sumB += srcRgba[np + 2u];
+                        ++count;
+                    }
+                }
+                if (count > 0u) {
+                    const std::size_t dst = idx * 4u;
+                    rgba[dst + 0u] = static_cast<std::uint8_t>((sumR + count / 2u) / count);
+                    rgba[dst + 1u] = static_cast<std::uint8_t>((sumG + count / 2u) / count);
+                    rgba[dst + 2u] = static_cast<std::uint8_t>((sumB + count / 2u) / count);
+                    rgba[dst + 3u] = 0u;
+                    ++stats.pixelsBled;
+                }
+            }
+        }
+    }
+}
+
+} // namespace placed_models
+} // namespace detail
+
 // Applies a ColorKeySpec in-place to a validated CPU RGBA8 TextureUploadPlan.
 // Keyed pixels have their alpha set to 0; when bleedRgbIntoKeyedPixels is enabled,
 // keyed pixels adopt the average RGB of adjacent opaque pixels to avoid filtering halos.
@@ -3079,88 +3192,68 @@ inline ColorKeyApplyStats applyColorKeyToUploadPlan(TextureUploadPlan& plan,
     const std::size_t levelLimit = key.applyToAllMips ? plan.levels.size() : 1u;
     for (std::size_t li = 0u; li < levelLimit; ++li) {
         TextureUploadLevel& lvl = plan.levels[li];
-        const std::uint32_t w = lvl.width;
-        const std::uint32_t h = lvl.height;
-        const std::size_t pixelCount = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
-        std::vector<std::uint8_t> keyedMask(pixelCount, 0u);
-        std::size_t levelKeyed = 0u;
-
-        ++stats.levelsProcessed;
-        stats.pixelsTested += pixelCount;
-
-        for (std::size_t i = 0u; i < pixelCount; ++i) {
-            const std::size_t p = i * 4u;
-            if (detail::placed_models::pixelMatchesColorKey(
-                    lvl.rgba[p + 0u], lvl.rgba[p + 1u], lvl.rgba[p + 2u], key)) {
-                lvl.rgba[p + 3u] = 0u;
-                keyedMask[i] = 1u;
-                ++levelKeyed;
-            }
-        }
-
-        if (levelKeyed > 0u) {
-            ++stats.levelsModified;
-            stats.pixelsKeyedOut += levelKeyed;
-        }
-
-        if (key.bleedRgbIntoKeyedPixels && levelKeyed > 0u && levelKeyed < pixelCount) {
-            const std::vector<std::uint8_t> srcRgba = lvl.rgba;
-            for (std::uint32_t y = 0u; y < h; ++y) {
-                for (std::uint32_t x = 0u; x < w; ++x) {
-                    const std::size_t idx =
-                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
-                        static_cast<std::size_t>(x);
-                    if (keyedMask[idx] == 0u) {
-                        continue;
-                    }
-                    std::uint32_t sumR = 0u;
-                    std::uint32_t sumG = 0u;
-                    std::uint32_t sumB = 0u;
-                    std::uint32_t count = 0u;
-                    for (int dy = -1; dy <= 1; ++dy) {
-                        const int ny = static_cast<int>(y) + dy;
-                        if (ny < 0 || ny >= static_cast<int>(h)) {
-                            continue;
-                        }
-                        for (int dx = -1; dx <= 1; ++dx) {
-                            if (dx == 0 && dy == 0) {
-                                continue;
-                            }
-                            const int nx = static_cast<int>(x) + dx;
-                            if (nx < 0 || nx >= static_cast<int>(w)) {
-                                continue;
-                            }
-                            const std::size_t nIdx =
-                                static_cast<std::size_t>(ny) * static_cast<std::size_t>(w) +
-                                static_cast<std::size_t>(nx);
-                            if (keyedMask[nIdx] != 0u) {
-                                continue;
-                            }
-                            const std::size_t np = nIdx * 4u;
-                            if (srcRgba[np + 3u] == 0u) {
-                                continue;
-                            }
-                            sumR += srcRgba[np + 0u];
-                            sumG += srcRgba[np + 1u];
-                            sumB += srcRgba[np + 2u];
-                            ++count;
-                        }
-                    }
-                    if (count > 0u) {
-                        const std::size_t dst = idx * 4u;
-                        lvl.rgba[dst + 0u] = static_cast<std::uint8_t>((sumR + count / 2u) / count);
-                        lvl.rgba[dst + 1u] = static_cast<std::uint8_t>((sumG + count / 2u) / count);
-                        lvl.rgba[dst + 2u] = static_cast<std::uint8_t>((sumB + count / 2u) / count);
-                        lvl.rgba[dst + 3u] = 0u;
-                        ++stats.pixelsBled;
-                    }
-                }
-            }
-        }
+        detail::placed_models::applyColorKeyToRgbaBuffer(
+            lvl.rgba, lvl.width, lvl.height, key, stats);
     }
 
     validateTextureUploadPlan(plan);
     return stats;
+}
+
+// Builds a validated external-image TextureUploadPlan from decoded base RGBA8 pixels,
+// applying any enabled ColorKeySpec to mip 0 BEFORE mipmap generation so alpha-weighted
+// downsampling and cutout alpha-coverage preservation prevent key-color halos and opaque
+// fringes on mips 1..N.
+inline TextureUploadPlan buildExternalImageUploadPlanFromRgbaWithColorKey(
+    std::uint32_t width,
+    std::uint32_t height,
+    std::vector<std::uint8_t> baseRgba,
+    const ExternalMipGenOptions& mipOpts,
+    const ColorKeySpec& colorKey,
+    ColorKeyApplyStats* outColorKeyStats = nullptr) {
+    if (outColorKeyStats) {
+        *outColorKeyStats = ColorKeyApplyStats{};
+    }
+    if (!colorKey.enabled) {
+        return buildExternalImageUploadPlanFromRgba(
+            width, height, std::move(baseRgba), mipOpts);
+    }
+
+    require(width > 0u && height > 0u &&
+                width <= kMaxTextureUploadDimension && height <= kMaxTextureUploadDimension,
+            "external image dimensions out of bounds");
+    const std::size_t basePixels =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    require(baseRgba.size() == basePixels * 4u,
+            "external image base RGBA buffer size mismatch");
+
+    if (!mipOpts.hasAlpha) {
+        for (std::size_t p = 3u; p < baseRgba.size(); p += 4u) {
+            baseRgba[p] = 255u;
+        }
+    }
+
+    ColorKeyApplyStats stats{};
+    detail::placed_models::applyColorKeyToRgbaBuffer(baseRgba, width, height, colorKey, stats);
+    if (outColorKeyStats) {
+        *outColorKeyStats = stats;
+    }
+
+    ExternalMipGenOptions effectiveOpts = mipOpts;
+    // Keyed mip-0 pixels now carry alpha == 0; enable alpha-bearing mip generation whenever
+    // the texture had an external alpha companion OR any base pixels were keyed out.
+    const bool hasActiveAlpha = mipOpts.hasAlpha || (stats.pixelsKeyedOut > 0u);
+    effectiveOpts.hasAlpha = hasActiveAlpha;
+    if (!hasActiveAlpha) {
+        effectiveOpts.preserveCutoutCoverage = false;
+    } else if (!mipOpts.hasAlpha && !colorKey.bleedRgbIntoKeyedPixels) {
+        // Respect bleedRgbIntoKeyedPixels=false on RGB-only color-keyed textures while still
+        // using alpha-weighted downsampling so keyed RGB never bleeds into mips 1..N.
+        effectiveOpts.bleedPasses = 0u;
+    }
+
+    return buildExternalImageUploadPlanFromRgba(
+        width, height, std::move(baseRgba), effectiveOpts);
 }
 
 // Builds a validated 1x1 RGBA8 TextureUploadPlan for solid "color;R,G,B[,A]" or diagnostic white.
@@ -3231,38 +3324,84 @@ inline bool buildPlacedModelTextureUploadPlanImpl(const ModelTextureRequest& req
         // 4x4 Externalized STEX stubs. Falls back cleanly to embedded STEX if decoding fails.
         if (request.hasExternalImage && !request.externalRgbPath.empty()) {
 #if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+            const bool hasExternalAlpha =
+                request.hasExternalAlpha && !request.externalAlphaPath.empty();
             ExternalMipGenOptions mipOpts{};
-            mipOpts.hasAlpha = request.hasExternalAlpha && !request.externalAlphaPath.empty();
+            mipOpts.hasAlpha = hasExternalAlpha;
             mipOpts.preserveCutoutCoverage =
-                mipOpts.hasAlpha && request.preserveCutoutMipCoverage;
+                (hasExternalAlpha || request.colorKey.enabled) &&
+                request.preserveCutoutMipCoverage;
             mipOpts.cutoutAlphaReference = request.cutoutAlphaReference;
 
             TextureUploadPlan extPlan{};
             std::string extErr;
             IWICImagingFactory* wicFactory =
                 static_cast<IWICImagingFactory*>(sharedWicFactoryPtr);
-            const fs::path* alphaPathPtr =
-                mipOpts.hasAlpha ? &request.externalAlphaPath : nullptr;
-            if (tryBuildExternalImageUploadPlanWic(
+            bool extOk = false;
+            if (!request.colorKey.enabled) {
+                const fs::path* alphaPathPtr =
+                    hasExternalAlpha ? &request.externalAlphaPath : nullptr;
+                extOk = tryBuildExternalImageUploadPlanWic(
                     request.externalRgbPath,
                     alphaPathPtr,
                     mipOpts,
                     extPlan,
                     &extErr,
-                    wicFactory)) {
-                if (request.colorKey.enabled) {
-                    const ColorKeyApplyStats keyStats =
-                        applyColorKeyToUploadPlan(extPlan, request.colorKey);
-                    if (outColorKeyStats) {
-                        *outColorKeyStats = keyStats;
+                    wicFactory);
+            } else {
+                std::uint32_t w = 0u;
+                std::uint32_t h = 0u;
+                std::vector<std::uint8_t> rgba;
+                std::string decErr;
+                if (!decodeExternalRgbJpegWic(
+                        request.externalRgbPath, w, h, rgba, &decErr, wicFactory)) {
+                    extErr = "RGB JPEG decode failed: " + decErr;
+                } else {
+                    bool alphaOk = true;
+                    if (hasExternalAlpha) {
+                        std::uint32_t aw = 0u;
+                        std::uint32_t ah = 0u;
+                        std::vector<std::uint8_t> alphaBytes;
+                        if (!decodeExternalAlphaJpegWic(
+                                request.externalAlphaPath, aw, ah, alphaBytes, &decErr, wicFactory)) {
+                            extErr = "alpha JPEG decode failed: " + decErr;
+                            alphaOk = false;
+                        } else if (aw != w || ah != h) {
+                            std::ostringstream oss;
+                            oss << "alpha JPEG dimensions (" << aw << "x" << ah
+                                << ") do not match RGB JPEG dimensions (" << w << "x" << h << ")";
+                            extErr = oss.str();
+                            alphaOk = false;
+                        } else {
+                            const std::size_t pixelCount =
+                                static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+                            for (std::size_t i = 0u; i < pixelCount; ++i) {
+                                rgba[i * 4u + 3u] = alphaBytes[i];
+                            }
+                        }
+                    }
+                    if (alphaOk) {
+                        try {
+                            ColorKeyApplyStats keyStats{};
+                            extPlan = buildExternalImageUploadPlanFromRgbaWithColorKey(
+                                w, h, std::move(rgba), mipOpts, request.colorKey, &keyStats);
+                            if (outColorKeyStats) {
+                                *outColorKeyStats = keyStats;
+                            }
+                            extOk = true;
+                        } catch (const std::exception& ex) {
+                            extErr = ex.what();
+                        }
                     }
                 }
+            }
+            if (extOk) {
                 if (request.applyFogViewLift) {
                     applySoftShoulderLift(extPlan, request.fogViewLiftGain);
                 }
                 validateTextureUploadPlan(extPlan);
                 info.usedExternalImage = true;
-                info.usedExternalAlpha = mipOpts.hasAlpha;
+                info.usedExternalAlpha = hasExternalAlpha;
                 info.width = extPlan.width;
                 info.height = extPlan.height;
                 info.mipCount = static_cast<std::uint32_t>(extPlan.levels.size());
@@ -3816,7 +3955,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         const DrawState state = deriveModelDrawState(
             metaEntry.meta, keySpec, options.defaultState, extMatch.hasAlpha());
         const bool preserveCutoutMips =
-            extMatch.hasAlpha() &&
+            (extMatch.hasAlpha() || (extMatch.bound() && keySpec.enabled)) &&
             (state.alpha == AlphaMode::AlphaTest || state.alpha == AlphaMode::AlphaTestAndBlend);
 
         detail::placed_models::TextureRequestKey reqKey{};
@@ -3848,9 +3987,12 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         out.binding = MaterialBinding{TextureRef{texId, true, stxEntry.indexLabel}, state};
         out.materialFogEnabled = metaEntry.meta.fogTag.fogEnabled;
         out.materialLit = metaEntry.meta.lit && !metaEntry.meta.colorOpSelectTextureOnly;
+        const bool hasActiveAlphaBlend =
+            (state.alpha == AlphaMode::AlphaBlend || state.alpha == AlphaMode::AlphaTestAndBlend);
         out.usesColorKey = keySpec.enabled;
-        out.usesNonStandardBlendFactors = metaEntry.meta.usesNonStandardBlendFactors;
-        out.usesAdditiveBlend = metaEntry.meta.additiveBlend;
+        out.usesNonStandardBlendFactors =
+            metaEntry.meta.usesNonStandardBlendFactors && hasActiveAlphaBlend;
+        out.usesAdditiveBlend = metaEntry.meta.additiveBlend && hasActiveAlphaBlend;
         return out;
     };
 
