@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` emotion reaction wiring & `shrinkScale` hitbox/matrix scaling)
+- **Wired:**
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::hasReactionProfile`, `canDefend`, `canStampede`, `canScatter`, and `prefersChargeOnAnger`; updated `wildlifeWorldBounds` (and therefore `makeWildlifeShotTarget`) to scale `halfExtents` by `ActorVitalState::shrinkScale` while keeping `bounds.min.y == agent.position.y` (feet anchored on the ground).
+  - `Native/renderer/field_runtime.hpp`: added case-insensitive reaction-token helpers (`hasReactionToken`, `reactionListCharges`, `reactionListDefends`, `reactionListFlees`) and wired `DinosaurSpec::angerReactions`/`waryReactions`/`hungerReactions` in `makeDefaultSpeciesTuning` so defensive herbivores with `Strike`/`DiveStrike`/`Defend` (`Styracosaurus`, `Triceratops`, `Quetzalcoatlus`) can charge when provoked instead of relying solely on `isCarnivore`. Propagated `ActorVitalState::shrinkScale` into `FieldActorSyncState::shrinkScale`, `computeFieldActorWorldMatrix`, and `syncActorsFromSession` (`worldDeltaMatrix`) with ground-contact pivot anchoring.
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
+  - `Herbivore` line `344` (`HungerReaction "Graze"`), `Gastonia` line `412` (`HungerReaction "Graze"`), `Styracosaurus` lines `480`–`482` (`AngerReaction "Strike"`, `WaryReaction "Defend"`, `HungerReaction "Graze"`), `Triceratops` lines `552`–`554` (`AngerReaction "Stampede:Scatter:Strike"`, `WaryReaction "Defend"`, `HungerReaction "Graze"`), `Quetzalcoatlus` line `732` (`AngerReaction "DiveStrike"`), `Utahraptor` lines `799`–`800`, `Troodon` lines `876`–`878`, `TRex` lines `962`–`963`.
+- **Tests:** `Native/tests/field_runtime_tests.cpp` (`field_runtime_synthetic` block 16: `Triceratops`/`Gastonia`/`TRex` reaction profiles & `canCharge`/`aggression`, `shrinkScale = 0.25` hitbox & ground-anchored matrix scaling).
+- **Still pending (placeholders):** `PrimalPrey.exe` stun duration/threshold & shrink curve (`1.0 -> 0.25` linear floor), player `maxHealth`/physics/camera, weapon fire rates/magazine/reload/zoom, wind generator / `scentAwarenessRate`, and herd-wide `Stampede`/`Scatter`/`Surround` coordination.
+
 ## 2026-12-18 (`Dinosaurs.sss` `FoamPoints`, `ShrinkPct`, emotion reactions & `Projectiles.sss` `Stun`/`Foam`/`Shrink` status effects)
 - **Wired:**
   - `Native/core/hunt.hpp`: added `DinosaurSpec::foamPoints`, `shrinkPct`, `angerReactions`, `waryReactions`, `hungerReactions`, and `parentReactions`, parsed from `Dinosaurs.sss` (`Object:Parent` inheritance + colon-delimited reaction lists).

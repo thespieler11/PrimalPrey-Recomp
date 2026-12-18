@@ -196,6 +196,7 @@ struct FieldActorSyncState {
     float initialPitchRadians = 0.0f;
     float initialRollRadians = 0.0f;
     float scale = 1.0f;
+    float shrinkScale = 1.0f; // ActorVitalState::shrinkScale [0.25, 1.0]
     GroundRejectReason initialPlacementReason = GroundRejectReason::None;
 
     Point position{0.0f, 0.0f, 0.0f};
@@ -337,6 +338,43 @@ inline bool isDefaultPredatorSpecies(DinosaurSpecies sp) noexcept {
     return sp == DinosaurSpecies::TRex ||
            sp == DinosaurSpecies::Utahraptor ||
            sp == DinosaurSpecies::Troodon;
+}
+
+inline bool iequalsAscii(const std::string& a, const char* b) noexcept {
+    if (b == nullptr) return false;
+    std::size_t i = 0u;
+    for (; i < a.size() && b[i] != '\0'; ++i) {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb + ('a' - 'A'));
+        if (ca != cb) return false;
+    }
+    return i == a.size() && b[i] == '\0';
+}
+
+inline bool hasReactionToken(const std::vector<std::string>& list, const char* token) noexcept {
+    for (const std::string& entry : list) {
+        if (iequalsAscii(entry, token)) return true;
+    }
+    return false;
+}
+
+inline bool reactionListCharges(const std::vector<std::string>& list) noexcept {
+    return hasReactionToken(list, "Strike") ||
+           hasReactionToken(list, "SoloStrike") ||
+           hasReactionToken(list, "DiveStrike") ||
+           hasReactionToken(list, "Surround");
+}
+
+inline bool reactionListDefends(const std::vector<std::string>& list) noexcept {
+    return hasReactionToken(list, "Defend");
+}
+
+inline bool reactionListFlees(const std::vector<std::string>& list) noexcept {
+    return hasReactionToken(list, "Scatter") ||
+           hasReactionToken(list, "Stampede") ||
+           hasReactionToken(list, "Flee");
 }
 
 inline Mat3d mulMat3d(const Mat3d& a, const Mat3d& b) noexcept {
@@ -808,6 +846,33 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     t.canFlee = true;
     t.canCharge = isPredator;
     t.aggression = isPredator ? policy.predatorAggression : policy.preyAggression;
+    if (spec != nullptr &&
+        (!spec->angerReactions.empty() || !spec->waryReactions.empty() || !spec->hungerReactions.empty())) {
+        // Derived from Dinosaurs.sss AngerReaction / WaryReaction / HungerReaction lists.
+        // Note: Styracosaurus ("Strike"/"Defend"), Triceratops ("Stampede:Scatter:Strike"/"Defend"),
+        // and Quetzalcoatlus ("DiveStrike") are herbivores that fight back when provoked.
+        const bool hasChargeReaction =
+            dfr::reactionListCharges(spec->angerReactions) || dfr::reactionListCharges(spec->waryReactions);
+        const bool hasDefendReaction =
+            dfr::reactionListDefends(spec->waryReactions) || dfr::reactionListDefends(spec->angerReactions);
+        const bool hasFleeReaction =
+            dfr::reactionListFlees(spec->angerReactions) ||
+            dfr::reactionListFlees(spec->waryReactions) ||
+            dfr::reactionListFlees(spec->hungerReactions);
+        t.hasReactionProfile = true;
+        t.canDefend = hasDefendReaction;
+        t.canStampede = dfr::hasReactionToken(spec->angerReactions, "Stampede") ||
+                        dfr::hasReactionToken(spec->hungerReactions, "Stampede");
+        t.canScatter = dfr::hasReactionToken(spec->angerReactions, "Scatter");
+        t.prefersChargeOnAnger = hasChargeReaction;
+        t.canCharge = hasChargeReaction || hasDefendReaction;
+        t.canFlee = hasFleeReaction || true; // Keep low-health flee enabled across species
+        if (hasChargeReaction || hasDefendReaction || isPredator) {
+            t.aggression = policy.predatorAggression;
+        } else {
+            t.aggression = policy.preyAggression;
+        }
+    }
     t.wanderSpeed = policy.defaultWanderSpeed;
     t.fleeSpeed = policy.preyFleeSpeed;
     t.chargeSpeed = policy.predatorChargeSpeed;
@@ -957,9 +1022,17 @@ inline Matrix computeFieldActorWorldMatrix(const Matrix& initialWorld,
                                            const FieldActorSyncState& actor,
                                            float yawSign = 1.0f) noexcept {
     namespace dfr = detail::field_runtime;
-    const dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
+    dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
         actor.initialPitchRadians, actor.initialYawRadians, actor.initialRollRadians,
         actor.pitchRadians, actor.yawRadians, actor.rollRadians, yawSign);
+    const double shrink = (std::isfinite(actor.shrinkScale) && actor.shrinkScale > 0.0f)
+                              ? static_cast<double>(actor.shrinkScale)
+                              : 1.0;
+    if (shrink != 1.0) {
+        for (std::size_t r = 0u; r < 3u; ++r) {
+            for (std::size_t c = 0u; c < 3u; ++c) rotDelta[r][c] *= shrink;
+        }
+    }
 
     dfr::Mat3d linearInit{};
     for (std::size_t r = 0u; r < 3u; ++r) {
@@ -1435,6 +1508,9 @@ private:
             out.sleepThreshold = sim.agent.vitals.sleepThreshold;
             out.sleepRemainingSeconds = sim.agent.vitals.sleepRemainingSeconds;
             out.sleepPendingSeconds = sim.agent.vitals.sleepPendingSeconds;
+            out.shrinkScale = (std::isfinite(sim.agent.vitals.shrinkScale) && sim.agent.vitals.shrinkScale > 0.0f)
+                                  ? sim.agent.vitals.shrinkScale
+                                  : 1.0f;
             out.timesHit = sim.timesHit;
 
             out.hitThisTick = false;
@@ -1470,9 +1546,15 @@ private:
                                   ? config_.incapacitatedRollRadians
                                   : 0.0f;
 
-            const dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
+            dfr::Mat3d rotDelta = dfr::makeActorRotationDelta3x3(
                 out.initialPitchRadians, out.initialYawRadians, out.initialRollRadians,
                 out.pitchRadians, out.yawRadians, out.rollRadians, config_.yawSign);
+            if (out.shrinkScale != 1.0f) {
+                const double s = static_cast<double>(out.shrinkScale);
+                for (std::size_t r = 0u; r < 3u; ++r) {
+                    for (std::size_t c = 0u; c < 3u; ++c) rotDelta[r][c] *= s;
+                }
+            }
             out.worldDeltaMatrix = dfr::makeWorldDeltaMatrix(out.initialPosition, out.position, rotDelta);
         }
     }

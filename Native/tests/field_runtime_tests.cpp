@@ -355,8 +355,14 @@ MissionVerificationSummary verifyFieldRuntimeMission(
     FR_REQUIRE(walkRuntime.mutableSession().placeAtPlayerStart() == pp::GroundRejectReason::None);
     walkRuntime.resetInput();
 
+    pp::FieldRuntimeConfig rtCfg = makeTestRuntimeConfig();
+    // Provoked species with Dinosaurs.sss Strike/DiveStrike reactions (e.g. Quetzalcoatlus,
+    // Missions.sss L454 "they will attack if provoked") can charge and down a motionless hunter
+    // during the 5-10s StunDelayTime countdown. Disable contact damage here so this lifecycle
+    // test verifies shot/reload/delayed-knockout/objective credit instead of hunter survival.
+    rtCfg.session.player.chargeContactDamage = 0.0f;
     pp::FieldRuntime runtime =
-        pp::FieldRuntime::create(walkRuntime, &hunt, &missionSpec, &dinos, makeTestRuntimeConfig());
+        pp::FieldRuntime::create(walkRuntime, &hunt, &missionSpec, &dinos, rtCfg);
     FR_REQUIRE(runtime.hasSession() && runtime.isValid() && runtime.isActive());
     FR_REQUIRE(runtime.stats().actorsConverted == runtime.actors().size() && runtime.stats().actorsConverted > 0u);
     FR_REQUIRE(runtime.stats().actorsGrounded > 0u);
@@ -1819,6 +1825,91 @@ object Triceratops:Dinosaur {
         pp::stepWildlifeAgent(agent, stim, 0.25f, wt, mt, flatGround);
         FR_REQUIRE_NEAR(agent.velocity.x, 0.0, 1e-6);
         FR_REQUIRE_NEAR(agent.velocity.z, 0.0, 1e-6);
+    }
+
+    // 16. Dinosaurs.sss emotion reaction wiring (defensive herbivores charge) & shrinkScale hitbox/matrix scaling.
+    {
+        const std::string dinoText = R"(
+object Dinosaur {
+    set FoamPoints "00005:00006:00005:00006:00005:00006:00005:00006"
+    set ShrinkPct  "00100:00100:00100:00100:00100:00100:00100:00100"
+}
+object Herbivore:Dinosaur {
+    set HungerReaction "Graze"
+}
+object Gastonia:Herbivore {
+}
+object Triceratops:Herbivore {
+    set AngerReaction "Stampede:Scatter:Strike"
+    set WaryReaction "Defend"
+}
+object TRex:Dinosaur {
+    set Carnivore true
+    set AngerReaction "Strike"
+    set HungerReaction "Sprint"
+}
+)";
+        const pp::DinosaurScript parsed = pp::parseDinosaurScript(dinoText);
+        const pp::DinosaurSpec* gastonia = parsed.findByName("Gastonia");
+        const pp::DinosaurSpec* trike = parsed.findByName("Triceratops");
+        const pp::DinosaurSpec* trex = parsed.findByName("TRex");
+        FR_REQUIRE(gastonia != nullptr && trike != nullptr && trex != nullptr);
+
+        pp::FieldSpeciesTuningPolicy policy{};
+        pp::HuntDinosaurSpawn spTrike{};
+        spTrike.species = pp::DinosaurSpecies::Triceratops;
+        const pp::WildlifeSpeciesTuning wtTrike = pp::makeDefaultSpeciesTuning(spTrike, trike, nullptr, 12, policy);
+        FR_REQUIRE(wtTrike.hasReactionProfile);
+        FR_REQUIRE(wtTrike.canCharge && wtTrike.canDefend && wtTrike.canStampede && wtTrike.canScatter &&
+                   wtTrike.prefersChargeOnAnger && wtTrike.canFlee);
+        FR_REQUIRE_NEAR(wtTrike.aggression, policy.predatorAggression, 1e-6);
+
+        pp::HuntDinosaurSpawn spGast{};
+        spGast.species = pp::DinosaurSpecies::Gastonia;
+        const pp::WildlifeSpeciesTuning wtGast = pp::makeDefaultSpeciesTuning(spGast, gastonia, nullptr, 12, policy);
+        FR_REQUIRE(wtGast.hasReactionProfile);
+        FR_REQUIRE(!wtGast.canCharge && !wtGast.canDefend && !wtGast.prefersChargeOnAnger && wtGast.canFlee);
+        FR_REQUIRE_NEAR(wtGast.aggression, policy.preyAggression, 1e-6);
+
+        pp::HuntDinosaurSpawn spTrex{};
+        spTrex.species = pp::DinosaurSpecies::TRex;
+        const pp::WildlifeSpeciesTuning wtTrex = pp::makeDefaultSpeciesTuning(spTrex, trex, nullptr, 12, policy);
+        FR_REQUIRE(wtTrex.hasReactionProfile && wtTrex.canCharge && wtTrex.prefersChargeOnAnger && !wtTrex.canDefend);
+
+        // Shrink scales hitbox symmetrically with bottom anchored at agent.position.y.
+        pp::WildlifeSpeciesTuning wtShrink = wtTrex;
+        wtShrink.halfExtents = pp::Point{2.0f, 3.0f, 4.0f};
+        wtShrink.shrinkPct = 100.0f;
+        pp::WildlifeAgent sAgent = pp::makeWildlifeAgent(2u, pp::Point{10.0f, 5.0f, 20.0f}, 0.0f, 7u, wtShrink);
+        const pp::Bounds fullBox = pp::wildlifeWorldBounds(sAgent, wtShrink);
+        FR_REQUIRE_NEAR(fullBox.min.y, 5.0, 1e-5);
+        FR_REQUIRE_NEAR(fullBox.max.y, 11.0, 1e-5);
+
+        const auto shrinkRes = pp::applyShotPayload(sAgent.vitals, pp::makeShrinkShotPayload(100.0f));
+        FR_REQUIRE(shrinkRes.affected);
+        FR_REQUIRE_NEAR(sAgent.vitals.shrinkScale, 0.25, 1e-5);
+        const pp::Bounds shrunkBox = pp::wildlifeWorldBounds(sAgent, wtShrink);
+        FR_REQUIRE_NEAR(shrunkBox.min.y, 5.0, 1e-5); // feet stay grounded
+        FR_REQUIRE_NEAR(shrunkBox.max.y, 6.5, 1e-5); // 5.0 + 2 * (3.0 * 0.25)
+        FR_REQUIRE_NEAR(shrunkBox.max.x - shrunkBox.min.x, 1.0, 1e-5); // 2 * (2.0 * 0.25)
+        FR_REQUIRE_NEAR(shrunkBox.max.z - shrunkBox.min.z, 2.0, 1e-5); // 2 * (4.0 * 0.25)
+
+        // computeFieldActorWorldMatrix scales basis by shrinkScale while keeping pivot anchored.
+        pp::FieldActorSyncState sync{};
+        sync.initialPosition = pp::Point{10.0f, 5.0f, 20.0f};
+        sync.position = pp::Point{10.0f, 5.0f, 20.0f};
+        sync.shrinkScale = 0.25f;
+        pp::Matrix initW = pp::identityMatrix();
+        initW[3][0] = 10.0f;
+        initW[3][1] = 5.0f;
+        initW[3][2] = 20.0f;
+        const pp::Matrix shrunkW = pp::computeFieldActorWorldMatrix(initW, sync, 1.0f);
+        FR_REQUIRE_NEAR(shrunkW[0][0], 0.25, 1e-5);
+        FR_REQUIRE_NEAR(shrunkW[1][1], 0.25, 1e-5);
+        FR_REQUIRE_NEAR(shrunkW[2][2], 0.25, 1e-5);
+        FR_REQUIRE_NEAR(shrunkW[3][0], 10.0, 1e-5);
+        FR_REQUIRE_NEAR(shrunkW[3][1], 5.0, 1e-5);
+        FR_REQUIRE_NEAR(shrunkW[3][2], 20.0, 1e-5);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

@@ -102,6 +102,11 @@ struct WildlifeSpeciesTuning {
 
     bool canFlee = true;
     bool canCharge = false;
+    bool hasReactionProfile = false;   // True when populated from Dinosaurs.sss reaction lists
+    bool canDefend = false;            // Dinosaurs.sss WaryReaction/AngerReaction "Defend"
+    bool canStampede = false;          // Dinosaurs.sss AngerReaction/HungerReaction "Stampede"
+    bool canScatter = false;           // Dinosaurs.sss AngerReaction "Scatter"
+    bool prefersChargeOnAnger = false; // Dinosaurs.sss AngerReaction contains Strike/DiveStrike/SoloStrike/Surround
     float aggression = 0.0f;
     float chargeAggressionThreshold = 0.5f;
     float chargeTriggerRange = 18.0f;
@@ -608,12 +613,20 @@ inline bool isWildlifeIncapacitated(const WildlifeAgent& agent) noexcept {
 inline Bounds wildlifeWorldBounds(const WildlifeAgent& agent,
                                   const WildlifeSpeciesTuning& species) noexcept {
     namespace dw = detail::wildlife;
+    const double shrink = (std::isfinite(agent.vitals.shrinkScale) && agent.vitals.shrinkScale > 0.0f)
+                              ? static_cast<double>(agent.vitals.shrinkScale)
+                              : 1.0;
+    const Point scaledHalf{
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.halfExtents.x) * shrink),
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.halfExtents.y) * shrink),
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.halfExtents.z) * shrink),
+    };
     const Point center{
         dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.x)),
-        dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.y) + dw::sanitizeNonNegativeD(species.halfExtents.y)),
+        dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.y) + dw::sanitizeNonNegativeD(scaledHalf.y)),
         dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.z)),
     };
-    return makeCenterHalfExtentsBounds(center, species.halfExtents);
+    return makeCenterHalfExtentsBounds(center, scaledHalf);
 }
 
 inline ShotActorTarget makeWildlifeShotTarget(const WildlifeAgent& agent,
