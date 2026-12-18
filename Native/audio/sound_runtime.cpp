@@ -944,8 +944,10 @@ CuePlayResult SoundRuntime::playCueById(std::string_view cueOrStem,
 }
 
 std::string SoundRuntime::formatQueuedSounds() const {
-    const std::size_t active = backend_.activeVoiceCount();
+    const auto voices = backend_.activeVoiceSnapshots();
+    const std::size_t active = voices.empty() ? backend_.activeVoiceCount() : voices.size();
     std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
     ss << kMsgPlayingQueuedHeaderPrefix << active << " Qued sounds ---------\n"
        << kMsgSoundsPlayedPrefix << stats_.totalPlayedSounds()
        << " pending_sched=" << scheduler_.pendingCount()
@@ -953,10 +955,41 @@ std::string SoundRuntime::formatQueuedSounds() const {
        << " wx_loop=" << (weather_.loopVoice() != kInvalidVoice ? 1 : 0)
        << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
        << " wp_loop=" << (weaponLoop_.isActive() ? 1 : 0);
+    for (const auto& v : voices) {
+        const float effectiveVol = v.baseGain * v.gains.attenuation;
+        ss << "\n  #" << v.handle << " " << v.stem
+           << kMsgPlayingQueuedVolume << effectiveVol;
+        if (v.positional) {
+            ss << kMsgPlayingQueuedDistance3D << v.gains.distance
+               << " pan=" << v.gains.pan;
+        }
+        if (v.loop) {
+            ss << " [loop]";
+        }
+    }
     if (sound3DSoftware_) {
         ss << "\n" << kMsgCreate3DBufferSwFallback;
     }
     return ss.str();
+}
+
+std::string SoundRuntime::formatSoundBankStatus() const {
+    const std::uint64_t totalBytes = bank_.totalPcmBytes();
+    const std::uint64_t totalKb = (totalBytes + 1023u) / 1024u;
+    const auto audit = auditCueCoverage();
+    std::ostringstream ss;
+    ss << "SoundBank clips=" << bank_.clips().size()
+       << " cues=" << cues_.cueCount()
+       << " pcm=" << totalKb << "k"
+       << " missing_cues=" << audit.missingCueStems.size();
+    for (const auto& missing : audit.missingCueStems) {
+        ss << "\n  [0" << kMsgSoundNotLoadedKb << missing << "]]";
+    }
+    return ss.str();
+}
+
+std::string SoundRuntime::formatAmbientAnimalName(std::size_t index) {
+    return std::string(kMsgAmbientAnimalPrefix) + std::to_string(index);
 }
 
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
@@ -1113,6 +1146,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         return true;
     }
 
+    if (tokens.size() == 1 && (tokens[0] == "soundlist" || tokens[0] == "soundbank")) {
+        if (outMessage) *outMessage = formatSoundBankStatus();
+        return true;
+    }
+
     if (tokens[0] == "sound") {
         if (tokens.size() == 2 && tokens[1] == "show") {
             if (outMessage) *outMessage = formatSoundStatus();
@@ -1124,6 +1162,10 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         if (tokens.size() == 2 && tokens[1] == "queued") {
             if (outMessage) *outMessage = formatQueuedSounds();
+            return true;
+        }
+        if (tokens.size() == 2 && (tokens[1] == "list" || tokens[1] == "bank")) {
+            if (outMessage) *outMessage = formatSoundBankStatus();
             return true;
         }
         if (tokens.size() == 2 && tokens[1] == "stats") {

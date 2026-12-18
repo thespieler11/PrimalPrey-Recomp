@@ -345,6 +345,11 @@ bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,
     return mixer_.updateVoiceParams(handle, params);
 }
 
+std::vector<VoiceSnapshot> WasapiAudioBackend::activeVoiceSnapshots() const {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.activeVoiceSnapshots();
+}
+
 std::unique_ptr<IAudioBackend> createAudioBackend(AudioBackendKind kind,
                                                   std::uint32_t sampleRate) {
     switch (kind) {

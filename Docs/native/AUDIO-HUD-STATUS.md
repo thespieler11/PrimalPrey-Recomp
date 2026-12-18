@@ -1007,3 +1007,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2330` (`Run-AudioHud.ps1 -Action build -Num 2330`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.05s` (`Exit=0`).
 - Filtered CTest `2331` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_wasapi_smoke` 0.02s, `audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.21s).
 - Full CTest `2332` (no filter, 82 tests): `82/82` passed (`100%`, `20.61 sec`, `Exit=0`).
+
+## Implemented (Turn 52)
+
+### Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `VoiceSnapshot` struct and `IAudioBackend::activeVoiceSnapshots()` (default empty; implemented in `SoftwareAudioMixer` sorted by handle and forwarded under `mixerMutex_` in `WasapiAudioBackend`).
+- Added `AudioBank::totalPcmBytes()` summing decoded mono PCM16 payload bytes across loaded clips.
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants in `sound_runtime.hpp`:
+  - `kMsgPlayingQueuedVolume = " Volume "` (VA `0x005FC11C`).
+  - `kMsgPlayingQueuedDistance3D = " (3D) Distance "` (VA `0x005FC128`).
+  - `kMsgSoundNotLoadedKb = " k] (not loaded ["` (VA `0x005FC1DC`).
+  - `kMsgAmbientAnimalPrefix = "STAAmbientAnimal"` (VA `0x005FC234`, `"%d"`).
+- Expanded `SoundRuntime::formatQueuedSounds()` to emit per-voice ` Volume `, ` (3D) Distance ` (when positional), `pan=`, and `[loop]` lines from `backend_.activeVoiceSnapshots()`.
+- Added `SoundRuntime::formatSoundBankStatus()` (PCM KB + missing cue bindings formatted with ` k] (not loaded [`) and `SoundRuntime::formatAmbientAnimalName()`.
+- Routed `sound list`, `sound bank`, `soundlist`, and `soundbank` through `SoundRuntime::executeConsoleCommand()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Verified `SoftwareAudioMixer::activeVoiceSnapshots()`, `AudioBank::totalPcmBytes()`, `formatQueuedSounds()` emitting ` Volume ` / omitting ` (3D) Distance ` when 3D sound is disabled and emitting ` (3D) Distance ` (`5.00`) when re-enabled, `sound list` / `soundbank` reporting PCM KB and missing cues with ` k] (not loaded [`, and `formatAmbientAnimalName(7) == "STAAmbientAnimal7"`.
+
+## Verification (Turn 52)
+- Build `2342` (`Run-AudioHud.ps1 -Action build -Num 2342`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.11s` (`Exit=0`). (Initial build `2340` passed in `10.39s`; filtered test `2341` caught the test asserting 3D metadata while `sound3DEnabled == false`, updated assertions and rebuilt as `2342`.)
+- Full CTest `2343` (no filter, 82 tests): `82/82` passed (`100%`, `20.08 sec`, `Exit=0`).

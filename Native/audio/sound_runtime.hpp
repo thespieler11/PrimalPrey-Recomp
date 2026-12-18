@@ -57,6 +57,10 @@ inline constexpr std::string_view kMsgListener3DDisabled =
 inline constexpr std::string_view kMsgCreate3DBufferSwFallback =
     "[SSound::Create3DBuffer] : Hardware buffer failed - Creating in software..."; // 0x005FBF8C
 inline constexpr std::string_view kMsgPlayingQueuedHeaderPrefix = "------Playing "; // 0x005FC0BC ("%d Qued sounds ---------")
+inline constexpr std::string_view kMsgPlayingQueuedVolume = " Volume ";            // 0x005FC11C
+inline constexpr std::string_view kMsgPlayingQueuedDistance3D = " (3D) Distance "; // 0x005FC128
+inline constexpr std::string_view kMsgSoundNotLoadedKb = " k] (not loaded [";     // 0x005FC1DC
+inline constexpr std::string_view kMsgAmbientAnimalPrefix = "STAAmbientAnimal";   // 0x005FC234 ("%d")
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -242,13 +246,23 @@ public:
                               std::string* outMessage = nullptr);
 
     // Format active queued/playing sound summary matching VA 0x005FC0BC
-    // ("------Playing %d Qued sounds ---------").
+    // ("------Playing %d Qued sounds ---------"), plus per-voice Volume
+    // (0x005FC11C) and (3D) Distance (0x005FC128) lines when supported by backend.
     std::string formatQueuedSounds() const;
+
+    // Format loaded sound bank summary (clip count, total PCM KB, and any
+    // cue bindings not loaded in the bank using VA 0x005FC1DC " k] (not loaded [").
+    std::string formatSoundBankStatus() const;
+
+    // Format authentic ambient animal emitter name matching VA 0x005FC234
+    // ("STAAmbientAnimal%d").
+    static std::string formatAmbientAnimalName(std::size_t index);
 
     // Unified console command dispatcher handling:
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"
+    //   "SOUND LIST" / "SOUNDLIST" / "SOUND BANK" / "SOUNDBANK"
     //   "stopsound" / "SOUND STOP"
     //   "stopsound <id>" / "SOUND STOP <id>"
     //   "playsound <cueOrStem> [x y z] [gain] [loop]" / "SOUND PLAY <cueOrStem> [x y z] [gain] [loop]"

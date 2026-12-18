@@ -277,6 +277,14 @@ const AudioClip* AudioBank::pickVariant(AudioCueCategory category,
     return &clips_[slot];
 }
 
+std::uint64_t AudioBank::totalPcmBytes() const noexcept {
+    std::uint64_t bytes = 0;
+    for (const auto& clip : clips_) {
+        bytes += static_cast<std::uint64_t>(clip.pcm.size()) * sizeof(std::int16_t);
+    }
+    return bytes;
+}
+
 void AudioCueTable::bind(std::string_view cueId, std::string_view wavStem) {
     if (cueId.empty() || wavStem.empty()) return;
     const std::string key = normalizeAsciiLower(cueId);
@@ -439,6 +447,29 @@ bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
         }
     }
     return false;
+}
+
+std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
+    std::vector<VoiceSnapshot> out;
+    out.reserve(kMaxVoices);
+    for (const auto& v : voices_) {
+        if (!v.active || !v.clip) continue;
+        VoiceSnapshot snap{};
+        snap.handle = v.handle;
+        snap.stem = v.clip->stem;
+        snap.positional = v.params.positional;
+        snap.loop = v.params.loop;
+        snap.baseGain = v.params.baseGain;
+        snap.gains = v.cachedGains;
+        snap.frameCursor = v.frameCursor;
+        snap.totalFrames = v.clip->pcm.size();
+        out.push_back(std::move(snap));
+    }
+    std::sort(out.begin(), out.end(),
+              [](const VoiceSnapshot& a, const VoiceSnapshot& b) {
+                  return a.handle < b.handle;
+              });
+    return out;
 }
 
 void SoftwareAudioMixer::refreshAllGains() noexcept {

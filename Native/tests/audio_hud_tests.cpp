@@ -3183,8 +3183,35 @@ void testSoundRuntimeConsoleAndToggles() {
         const std::string queued = runtime.formatQueuedSounds();
         check(queued.find(kMsgPlayingQueuedHeaderPrefix) == 0 &&
                   queued.find("Qued sounds") != std::string::npos &&
-                  queued.find(kMsgSoundsPlayedPrefix) != std::string::npos,
-              "formatQueuedSounds matches PrimalPrey.exe header format");
+                  queued.find(kMsgSoundsPlayedPrefix) != std::string::npos &&
+                  queued.find(kMsgPlayingQueuedVolume) != std::string::npos &&
+                  queued.find(kMsgPlayingQueuedDistance3D) == std::string::npos &&
+                  queued.find("[loop]") != std::string::npos,
+              "formatQueuedSounds emits Volume and omits 3D Distance when 3D sound is disabled");
+
+        const auto snaps = mixer.activeVoiceSnapshots();
+        check(snaps.size() == 1 &&
+                  snaps[0].handle == manual3D.handle &&
+                  snaps[0].stem == "wind_loop" &&
+                  !snaps[0].positional &&
+                  snaps[0].loop,
+              "SoftwareAudioMixer::activeVoiceSnapshots reports active 2D-downgraded voice");
+
+        check(runtime.bank().totalPcmBytes() > 0,
+              "AudioBank::totalPcmBytes returns non-zero PCM payload size");
+
+        runtime.cues().bind("missing_cue_probe", "nonexistent_stem");
+        check(runtime.executeConsoleCommand("sound list", &diag) &&
+                  diag.find("SoundBank clips=") == 0 &&
+                  diag.find("missing_cues=1") != std::string::npos &&
+                  diag.find(kMsgSoundNotLoadedKb) != std::string::npos &&
+                  diag.find("nonexistent_stem") != std::string::npos,
+              "sound list reports PCM KB and missing cue with PrimalPrey.exe not-loaded tag");
+        check(runtime.executeConsoleCommand("soundbank", &diag) &&
+                  diag.find("SoundBank clips=") == 0,
+              "soundbank alias reports sound bank status");
+        check(SoundRuntime::formatAmbientAnimalName(7) == "STAAmbientAnimal7",
+              "formatAmbientAnimalName matches STAAmbientAnimal%d (VA 0x005FC234)");
 
         check(runtime.executeConsoleCommand("sound queued", &diag) &&
                   diag.find(kMsgPlayingQueuedHeaderPrefix) == 0,
@@ -3208,6 +3235,11 @@ void testSoundRuntimeConsoleAndToggles() {
                   diag.find(kMsgSoundRegisteredPrefix) == 0 &&
                   runtime.stats().playedManualCues == 2,
               "playsound console command starts positional looping stem");
+        const std::string queued3D = runtime.formatQueuedSounds();
+        check(queued3D.find(kMsgPlayingQueuedVolume) != std::string::npos &&
+                  queued3D.find(kMsgPlayingQueuedDistance3D) != std::string::npos &&
+                  queued3D.find("5.00") != std::string::npos,
+              "formatQueuedSounds emits (3D) Distance for active positional voice");
         check(runtime.executeConsoleCommand("sound play wind_loop 0.4", &diag) &&
                   diag.find(kMsgSoundRegisteredPrefix) == 0 &&
                   runtime.stats().playedManualCues == 3,

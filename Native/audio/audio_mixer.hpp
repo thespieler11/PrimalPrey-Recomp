@@ -136,6 +136,9 @@ public:
     // Select a variant stem for the given category using deterministic modulo.
     const AudioClip* pickVariant(AudioCueCategory category, std::size_t index) const;
 
+    // Total decoded mono PCM16 payload bytes across all loaded clips.
+    std::uint64_t totalPcmBytes() const noexcept;
+
 private:
     void rebuildIndices();
 
@@ -181,6 +184,17 @@ CueCoverageReport auditBankCueCoverage(const AudioBank& bank,
 using VoiceHandle = std::uint32_t;
 inline constexpr VoiceHandle kInvalidVoice = 0;
 
+struct VoiceSnapshot {
+    VoiceHandle handle = kInvalidVoice;
+    std::string stem;
+    bool positional = false;
+    bool loop = false;
+    float baseGain = 0.0f;
+    SpatialGainResult gains{};
+    double frameCursor = 0.0;
+    std::size_t totalFrames = 0;
+};
+
 // Clean platform abstraction so headless CTest uses SoftwareAudioMixer and a
 // future Windows WASAPI / XAudio2 backend can plug in without changing callers.
 class IAudioBackend {
@@ -202,6 +216,9 @@ public:
                                    const SpatialSoundParams& /*params*/) noexcept {
         return false;
     }
+
+    // Snapshot currently active voices for diagnostics (e.g. SOQueSound dump).
+    virtual std::vector<VoiceSnapshot> activeVoiceSnapshots() const { return {}; }
 };
 
 class NullAudioBackend final : public IAudioBackend {
@@ -247,6 +264,7 @@ public:
     float masterGain() const noexcept override { return masterGain_; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
+    std::vector<VoiceSnapshot> activeVoiceSnapshots() const override;
 
     // Mixes `frames` stereo frames (2 * frames floats) into `outInterleaved`.
     void mixFloat(std::size_t frames, std::vector<float>& outInterleaved);

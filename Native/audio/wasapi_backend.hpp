@@ -57,6 +57,7 @@ public:
     float masterGain() const noexcept override;
     bool updateVoiceParams(VoiceHandle handle,
                            const SpatialSoundParams& params) noexcept override;
+    std::vector<VoiceSnapshot> activeVoiceSnapshots() const override;
 
     // Expose underlying deterministic mixer for tests and render pump.
     SoftwareAudioMixer& mixer() noexcept { return mixer_; }
