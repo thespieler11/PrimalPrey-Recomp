@@ -764,6 +764,103 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         std::error_code ec;
         std::filesystem::remove(tempIni, ec);
     }
+
+    // Corpus AppShellWin32Host full-cycle test with formatFrameStatusSnapshot(),
+    // formatFrameDiagnostics(), and bounded ShellAudioCueTracker history.
+    {
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const char* argv[] = {
+            "app_shell_corpus",
+            "--preset", "high_refresh_competitive",
+            "--width", "1920",
+            "--height", "1080",
+            "--fov", "75",
+            "--fps-cap", "120",
+            "--contract", "Mission11",
+            "--sss", sssArg.c_str(),
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+
+        AppShellWin32Host host;
+        const ShellHostStartupResult startup = host.startup(argc, argv);
+        CHECK(startup.ok);
+        CHECK(!startup.exitEarly);
+        CHECK(startup.loadedCatalog);
+        CHECK(startup.selectedInitialContract);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(12);
+        tracker.reset(host.driver());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const std::string briefingSnap = host.formatFrameStatusSnapshot();
+        CHECK(briefingSnap.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(briefingSnap.find(" || ContractBriefing") != std::string::npos);
+
+        // ContractBriefing -> Loading (auto-started) -> LiveHunt.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        const auto loadStep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        tracker.collectAndRecord(host.driver(), loadStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(host.driver().loader().isActive());
+        const std::string loadDiag = host.formatFrameDiagnostics(loadStep);
+        CHECK(loadDiag.find("pace=ok(") != std::string::npos);
+        CHECK(loadDiag.find(" | ") != std::string::npos);
+        CHECK(loadDiag.find("Loading") != std::string::npos);
+
+        CHECK(host.driver().completeLoad());
+        const auto liveStep = host.stepFrame(1.0 / 120.0, 0.003, noop);
+        tracker.collectAndRecord(host.driver(), liveStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // LiveHunt -> PauseMenu -> Restart -> Loading -> LiveHunt.
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        const auto pauseStep = host.stepFrame(1.0 / 120.0, 0.001, noop);
+        tracker.collectAndRecord(host.driver(), pauseStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+        CHECK(host.formatFrameStatusSnapshot().find("PauseMenu") != std::string::npos);
+
+        CHECK(host.driver().activateMenuItemId("restart_hunt"));
+        const auto restartStep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        tracker.collectAndRecord(host.driver(), restartStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(host.driver().loader().isActive());
+
+        CHECK(host.driver().completeLoad());
+        const auto relivedStep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        tracker.collectAndRecord(host.driver(), relivedStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // LiveHunt -> TrophySummary -> MainMenu.
+        pp::HuntSummary trophy{};
+        trophy.missionId = "Mission11";
+        trophy.status = pp::MissionStatus::Succeeded;
+        trophy.elapsedSeconds = 42.5;
+        CHECK(host.driver().controller().shell().router().completeHunt(trophy) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        const auto trophyStep = host.stepFrame(1.0 / 120.0, 0.001, noop);
+        tracker.collectAndRecord(host.driver(), trophyStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(host.formatFrameStatusSnapshot().find("TrophySummary") != std::string::npos);
+
+        CHECK(host.driver().resetToMainMenu());
+        const auto menuStep = host.stepFrame(1.0 / 120.0, 0.001, noop);
+        tracker.collectAndRecord(host.driver(), menuStep.session);
+        CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+        CHECK(host.formatFrameStatusSnapshot().find(" || MainMenu") != std::string::npos);
+
+        CHECK(!tracker.history().empty());
+        CHECK(tracker.history().size() <= 12);
+        const std::string cueLog = formatShellAudioCueHistory(tracker.history(), true);
+        CHECK(cueLog.find("HuntRestarted") != std::string::npos);
+        CHECK(cueLog.find("StateEnterTrophySummary") != std::string::npos);
+        CHECK(cueLog.find("StateEnterMainMenu") != std::string::npos);
+
+        CHECK(host.shutdown(false));
+        CHECK(host.shouldQuit());
+    }
 }
 
 } // namespace
@@ -3334,6 +3431,114 @@ void testHostSnapshotPauseQuickSettingsAndCueHistory() {
     CHECK(tracker.history().empty());
 }
 
+void testFrameDiagnosticsAndSanitizationBoundaries() {
+    using namespace pp::app;
+
+    // 1. formatWin32HostFrameReport() across pace/resize/displayChange/quit flags.
+    {
+        Win32HostFrameReport idle{};
+        CHECK(formatWin32HostFrameReport(idle) == "pace=off");
+
+        Win32HostFrameReport okReport{};
+        okReport.pace.active = true;
+        okReport.pace.targetFrameSeconds = 1.0 / 120.0;
+        okReport.pace.elapsedSeconds = 0.003;
+        okReport.pace.remainingSeconds = okReport.pace.targetFrameSeconds - 0.003;
+        okReport.pace.sleepSeconds = 0.0038;
+        okReport.displayResized = true;
+        okReport.clientWidth = 2560;
+        okReport.clientHeight = 1440;
+        const std::string okText = formatWin32HostFrameReport(okReport);
+        CHECK(okText.find("pace=ok(") != std::string::npos);
+        CHECK(okText.find("rem=") != std::string::npos);
+        CHECK(okText.find("sleep=") != std::string::npos);
+        CHECK(okText.find("resized=2560x1440") != std::string::npos);
+        CHECK(okText.find("displayChanged=1") == std::string::npos);
+        CHECK(okText.find("quit=1") == std::string::npos);
+
+        Win32HostFrameReport overReport{};
+        overReport.pace.active = true;
+        overReport.pace.overBudget = true;
+        overReport.pace.targetFrameSeconds = 1.0 / 144.0;
+        overReport.pace.elapsedSeconds = 0.010;
+        overReport.displayChanged = true;
+        overReport.shouldQuit = true;
+        const std::string overText = formatWin32HostFrameReport(overReport);
+        CHECK(overText.find("pace=OVER(") != std::string::npos);
+        CHECK(overText.find("displayChanged=1") != std::string::npos);
+        CHECK(overText.find("quit=1") != std::string::npos);
+    }
+
+    // 2. AppShellWin32Host::formatFrameDiagnostics() combines report + startup + overlay.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--preset", "default", "--fps-cap", "60"};
+        CHECK(host.startup(5, argv).ok);
+        Win32HostFrameReport rep{};
+        rep.pace = host.frameLimiter().evaluate(0.005);
+        rep.displayResized = true;
+        rep.clientWidth = 1280;
+        rep.clientHeight = 720;
+        const std::string diag = host.formatFrameDiagnostics(rep);
+        CHECK(diag.find("resized=1280x720") != std::string::npos);
+        CHECK(diag.find(" | ") != std::string::npos);
+        CHECK(diag.find("preset=default") != std::string::npos);
+        CHECK(diag.find(" || MainMenu") != std::string::npos);
+    }
+
+    // 3. Independent mouseYaw/mousePitch clamping & PauseQuickSettingsDelta boundaries.
+    {
+        AppShell shell;
+        SettingsMenuModel model(shell);
+        // Set asymmetric sensitivities via SettingsMenuModel: yaw clamped high, pitch clamped low.
+        model.setMouseSensitivity(5.0f, 0.0001f);
+        CHECK(std::fabs(model.working().sensitivity.mouseYawDegPerCount - 2.0f) < 1e-5f);
+        CHECK(std::fabs(model.working().sensitivity.mousePitchDegPerCount - 0.005f) < 1e-5f);
+        CHECK(model.apply(shell));
+        CHECK(std::fabs(shell.controls().settings().mouseYawDegPerCount - 2.0f) < 1e-5f);
+        CHECK(std::fabs(shell.controls().settings().mousePitchDegPerCount - 0.005f) < 1e-5f);
+
+        // Set yaw near max (1.9f) and pitch moderate (0.2f), then scale +0.5f via quick delta:
+        // yaw clamps independently at 2.0f while pitch scales cleanly to 0.3f.
+        model.setMouseSensitivity(1.9f, 0.2f);
+        model.setScopeZoomSensitivityMultiplier(0.95f);
+        CHECK(model.apply(shell));
+
+        PauseQuickSettingsDelta delta{};
+        delta.mouseSensScaleDelta = 0.5f;
+        delta.scopeSensDelta = 0.5f;
+        CHECK(applyPauseQuickSettingsDelta(shell, delta));
+        CHECK(std::fabs(shell.controls().settings().mouseYawDegPerCount - 2.0f) < 1e-5f);
+        CHECK(std::fabs(shell.controls().settings().mousePitchDegPerCount - 0.3f) < 1e-5f);
+        CHECK(std::fabs(shell.controls().settings().scopeZoomSensMultiplier - 1.0f) < 1e-5f);
+
+        // Out-of-range / non-finite mouseSensScaleDelta and already-clamped scopeSensDelta return false.
+        PauseQuickSettingsDelta noopDelta{};
+        noopDelta.mouseSensScaleDelta = -0.99f; // factor 0.01 <= 0.05 -> ignored
+        noopDelta.scopeSensDelta = 0.2f;        // already clamped at 1.0f
+        CHECK(!applyPauseQuickSettingsDelta(shell, noopDelta));
+
+        PauseQuickSettingsDelta nanDelta{};
+        nanDelta.mouseSensScaleDelta = std::numeric_limits<float>::quiet_NaN();
+        nanDelta.scopeSensDelta = std::numeric_limits<float>::infinity();
+        nanDelta.fovDegreesDelta = std::numeric_limits<float>::quiet_NaN();
+        CHECK(!applyPauseQuickSettingsDelta(shell, nanDelta));
+
+        // FOV already at upper clamp (120 deg) returns false on positive delta.
+        DisplayConfig disp = shell.display();
+        disp.verticalFovDegrees = 120.0f;
+        shell.setDisplay(sanitizeDisplayConfig(disp));
+        PauseQuickSettingsDelta fovHi{};
+        fovHi.fovDegreesDelta = 5.0f;
+        CHECK(!applyPauseQuickSettingsDelta(shell, fovHi));
+        // Negative delta moves back off clamp and returns true.
+        PauseQuickSettingsDelta fovDown{};
+        fovDown.fovDegreesDelta = -5.0f;
+        CHECK(applyPauseQuickSettingsDelta(shell, fovDown));
+        CHECK(std::fabs(shell.display().verticalFovDegrees - 115.0f) < 1e-3f);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3367,6 +3572,7 @@ int main(int argc, char** argv) {
             testStartupPresetDiagnosticsSlotBarAndRestartHunt();
             testMenuRestartHuntAndOverlaySummary();
             testHostSnapshotPauseQuickSettingsAndCueHistory();
+            testFrameDiagnosticsAndSanitizationBoundaries();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

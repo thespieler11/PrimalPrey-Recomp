@@ -8,6 +8,7 @@
 #include "app/win32_window_pump.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 #ifdef _WIN32
@@ -41,6 +42,56 @@ struct Win32HostFrameReport {
     ShellSessionStepReport session{};
     FramePaceDecision pace{};
 };
+
+// Formats concise single-line Win32 frame profiling telemetry (pace budget,
+// resize/display-change flags, and quit state) for host logging.
+inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report) {
+    char buf[256];
+    std::string pacePart;
+    if (!report.pace.active) {
+        pacePart = "pace=off";
+    } else if (report.pace.overBudget) {
+        const double overMs = (report.pace.elapsedSeconds - report.pace.targetFrameSeconds) * 1000.0;
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            "pace=OVER(elapsed=%.2fms,target=%.2fms,over=%.2fms)",
+            report.pace.elapsedSeconds * 1000.0,
+            report.pace.targetFrameSeconds * 1000.0,
+            overMs > 0.0 ? overMs : 0.0);
+        pacePart = buf;
+    } else {
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            "pace=ok(rem=%.2fms,sleep=%.2fms)",
+            report.pace.remainingSeconds * 1000.0,
+            report.pace.sleepSeconds * 1000.0);
+        pacePart = buf;
+    }
+
+    std::string dispPart;
+    if (report.displayResized) {
+        std::snprintf(buf, sizeof(buf), "resized=%dx%d", report.clientWidth, report.clientHeight);
+        dispPart = buf;
+    }
+    if (report.displayChanged) {
+        if (!dispPart.empty()) {
+            dispPart.push_back(' ');
+        }
+        dispPart += "displayChanged=1";
+    }
+
+    std::string out = pacePart;
+    if (!dispPart.empty()) {
+        out.push_back(' ');
+        out += dispPart;
+    }
+    if (report.shouldQuit) {
+        out += " quit=1";
+    }
+    return out;
+}
 
 class AppShellWin32Host {
 public:
@@ -82,6 +133,14 @@ public:
             return overlay;
         }
         return hostSession_.startup.startupSummary + " || " + overlay;
+    }
+
+    // Combines formatWin32HostFrameReport(report) and formatFrameStatusSnapshot()
+    // into a concise single-line Win32 frame diagnostics log entry.
+    std::string formatFrameDiagnostics(
+        const Win32HostFrameReport& report,
+        PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
+        return formatWin32HostFrameReport(report) + " | " + formatFrameStatusSnapshot(promptDevice);
     }
 
     bool shouldQuit() const noexcept {
