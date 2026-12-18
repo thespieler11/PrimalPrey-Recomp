@@ -1914,12 +1914,54 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
         return DXGI_ERROR_UNSUPPORTED;
     }
 
+    ComRef<ID3D11Resource> rtvResource;
+    target.colorTarget->GetResource(rtvResource.put());
+    if (!rtvResource) {
+        return E_INVALIDARG;
+    }
+
+    ComRef<ID3D11Resource> srvResource;
+    textureSrv->GetResource(srvResource.put());
+    if (!srvResource) {
+        return E_INVALIDARG;
+    }
+
     ComRef<ID3D11Resource> dsvResource;
     target.depthTarget->GetResource(dsvResource.put());
     if (!dsvResource) {
         return E_INVALIDARG;
     }
-    if (!readOnlyDsv && dsvResource.get() == depthSrvResource.get()) {
+
+    RenderTargetSurfaceShape rtvShape{};
+    RenderTargetSurfaceShape dsvShape{};
+    if (!extractRtvSurfaceShape(rtvResource.get(), rtvDesc, rtvShape) ||
+        !extractDsvSurfaceShape(dsvResource.get(), dsvDesc, dsvShape) ||
+        !rtvShape.matches(dsvShape)) {
+        return E_INVALIDARG;
+    }
+
+    const bool rtvCanBindAsSrv = (rtvShape.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0u;
+    const bool dsvCanBindAsSrv = (dsvShape.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0u;
+
+    ComRef<IUnknown> srvIdentity;
+    if (rtvOverlapsTexture2DSrv(
+            rtvResource.get(), rtvDesc, srvResource.get(), srvDesc, srvIdentity, rtvCanBindAsSrv) ||
+        dsvHazardsTexture2DSrv(
+            dsvResource.get(), dsvDesc, srvResource.get(), srvDesc, srvIdentity, dsvCanBindAsSrv)) {
+        return E_INVALIDARG;
+    }
+
+    const bool rtvCanAliasDepthSrv =
+        rtvCanBindAsSrv && ((depthSrvTexDesc.BindFlags & D3D11_BIND_RENDER_TARGET) != 0u);
+    const bool dsvCanAliasDepthSrv =
+        dsvCanBindAsSrv && ((depthSrvTexDesc.BindFlags & D3D11_BIND_DEPTH_STENCIL) != 0u);
+    ComRef<IUnknown> depthSrvIdentity;
+    if (rtvOverlapsTexture2DSrv(
+            rtvResource.get(), rtvDesc, depthSrvResource.get(), depthSrvDesc,
+            depthSrvIdentity, rtvCanAliasDepthSrv) ||
+        dsvHazardsTexture2DSrv(
+            dsvResource.get(), dsvDesc, depthSrvResource.get(), depthSrvDesc,
+            depthSrvIdentity, dsvCanAliasDepthSrv)) {
         return E_INVALIDARG;
     }
 
@@ -2019,6 +2061,9 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     };
 
     PipelineUnbindGuard unbindGuard{context_.get()};
+
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
 
     ID3D11RenderTargetView* rtv = target.colorTarget;
     ID3D11DepthStencilView* dsv = target.depthTarget;

@@ -9893,7 +9893,8 @@ void testOffscreenTargetResizeAndReadbackResourceSafety(WarpHarness& harness) {
     }
 
     // Part 3: Simultaneous RTV/SRV and writable DSV/SRV read-write aliasing hazards in
-    // submitBatch and drawBoundarySkybox must reject before uploads or draws.
+    // submitBatch, submitWaterBatch, and drawBoundarySkybox (plus submitWaterBatch RTV/DSV
+    // dimension mismatches) must reject before uploads or draws.
     {
         // 3a. submitBatch RTV == SRV aliasing on targetA.
         targetA.clear(context, kClearColorA, 1.0f);
@@ -9982,6 +9983,102 @@ void testOffscreenTargetResizeAndReadbackResourceSafety(WarpHarness& harness) {
                 color64.colorTex.get(), 0u, color64.colorStaging.get(), 64u, 64u, "Map(3c depthSample)");
             BR_EXPECT_RGB(depthSampleFrame.pixel(32u, 32u), (Rgb8{255u, 0u, 0u}), 1,
                           "Read-only DSV with matching R32F depth SRV samples cleared depth 1.0");
+
+            // 3c-water. submitWaterBatch invalid target resource combinations:
+            //           mismatched RTV/DSV dimensions, RTV vs textureSrv/sceneDepthSrv aliasing,
+            //           and writable DSV vs textureSrv/sceneDepthSrv aliasing must reject with
+            //           E_INVALIDARG before uploads or draws, while preserving valid read-only
+            //           depth sampling (D3D11_DSV_READ_ONLY_DEPTH + DepthMode::ReadOnly).
+            constexpr float kWaterFadeDepth = 4.0f;
+            const pp::DrawBatch waterQuad =
+                makeCenteredFracQuad(64u, 64u, 40.f, 0.6f, kGeomRgb);
+            pp::DrawBatch readOnlyWaterQuad = waterQuad;
+            readOnlyWaterQuad.state.depth = pp::DepthMode::ReadOnly;
+
+            auto expectWaterRejected = [&](const pp::d3d11::OffscreenPassTarget& badTarget,
+                                           const pp::DrawBatch& batch,
+                                           ID3D11ShaderResourceView* texSrv,
+                                           ID3D11ShaderResourceView* sceneDepthSrv,
+                                           const char* label) {
+                color64.clear(context, kClearColorA, 1.0f);
+                context->ClearDepthStencilView(writableDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                strictRenderer.setUploadTiming(true);
+                BR_REQUIRE(strictRenderer.submitWaterBatch(
+                               badTarget, batch, texSrv, sceneDepthSrv, kWaterFadeDepth) ==
+                           E_INVALIDARG);
+                BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+                requireNoCallerBindingsOnContext();
+
+                const SizedReadback frame = readbackTexture2DSubresource(
+                    color64.colorTex.get(), 0u, color64.colorStaging.get(), 64u, 64u, label);
+                BR_EXPECT_RGB(frame.pixel(32u, 32u), kClearRgbA, 1, label);
+            };
+
+            // Mismatched color/depth dimensions (64x64 vs 160x120 ReadWrite, 64x64 vs 96x64 ReadOnly).
+            pp::d3d11::OffscreenPassTarget mismatchedWaterTarget = color64.makeTarget();
+            mismatchedWaterTarget.depthTarget = targetA.dsv.get();
+            expectWaterRejected(mismatchedWaterTarget, waterQuad, harness.whiteSrv(), depthSrv.get(),
+                                "submitWaterBatch mismatched color64/depthA (ReadWrite)");
+            mismatchedWaterTarget.depthTarget = targetB.dsv.get();
+            expectWaterRejected(mismatchedWaterTarget, readOnlyWaterQuad, harness.whiteSrv(),
+                                depthSrv.get(),
+                                "submitWaterBatch mismatched color64/depthB (ReadOnly)");
+
+            // RTV aliasing textureSrv or sceneDepthSrv on matched 64x64 color/depth targets.
+            const pp::d3d11::OffscreenPassTarget matchedWaterTarget = color64.makeTarget();
+            expectWaterRejected(matchedWaterTarget, waterQuad, color64.colorSrv.get(), depthSrv.get(),
+                                "submitWaterBatch RTV/textureSrv aliasing");
+            expectWaterRejected(matchedWaterTarget, waterQuad, harness.whiteSrv(),
+                                color64.colorSrv.get(),
+                                "submitWaterBatch RTV/sceneDepthSrv aliasing");
+
+            // Writable DSV aliasing textureSrv (with distinct sceneDepthSrv) or sceneDepthSrv.
+            pp::d3d11::OffscreenPassTarget waterDepthTarget = color64.makeTarget();
+            waterDepthTarget.depthTarget = writableDsv.get();
+            expectWaterRejected(waterDepthTarget, depthSampleQuad, depthSrv.get(),
+                                harness.waterSceneDepthSrv(),
+                                "submitWaterBatch writable DSV/textureSrv aliasing (ReadOnly)");
+            expectWaterRejected(waterDepthTarget, waterQuad, depthSrv.get(),
+                                harness.waterSceneDepthSrv(),
+                                "submitWaterBatch writable DSV/textureSrv aliasing (ReadWrite)");
+            expectWaterRejected(waterDepthTarget, readOnlyWaterQuad, harness.whiteSrv(),
+                                depthSrv.get(),
+                                "submitWaterBatch writable DSV/sceneDepthSrv aliasing (ReadOnly)");
+
+            // Valid read-only depth sampling must remain preserved for both sceneDepthSrv and textureSrv.
+            waterDepthTarget.depthTarget = readOnlyDsv.get();
+            color64.clear(context, kClearColorA, 1.0f);
+            context->ClearDepthStencilView(writableDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+            BR_REQUIRE_HR(strictRenderer.submitWaterBatch(
+                              waterDepthTarget, readOnlyWaterQuad, harness.whiteSrv(),
+                              depthSrv.get(), kWaterFadeDepth),
+                          "submitWaterBatch(read-only DSV with matching sceneDepthSrv)");
+            requireNoCallerBindingsOnContext();
+            {
+                const SizedReadback waterReadOnlySceneDepth = readbackTexture2DSubresource(
+                    color64.colorTex.get(), 0u, color64.colorStaging.get(), 64u, 64u,
+                    "Map(water read-only sceneDepthSrv)");
+                BR_EXPECT_RGB(waterReadOnlySceneDepth.pixel(32u, 32u), kGeomRgb, 1,
+                              "submitWaterBatch read-only DSV + matching sceneDepthSrv renders water quad");
+                BR_EXPECT_RGB(waterReadOnlySceneDepth.pixel(2u, 2u), kClearRgbA, 1,
+                              "submitWaterBatch read-only DSV + sceneDepthSrv preserves clear margin");
+            }
+
+            color64.clear(context, kClearColorA, 1.0f);
+            BR_REQUIRE_HR(strictRenderer.submitWaterBatch(
+                              waterDepthTarget, depthSampleQuad, depthSrv.get(),
+                              harness.waterSceneDepthSrv(), kWaterFadeDepth),
+                          "submitWaterBatch(read-only DSV with matching textureSrv)");
+            requireNoCallerBindingsOnContext();
+            {
+                const SizedReadback waterReadOnlyTexDepth = readbackTexture2DSubresource(
+                    color64.colorTex.get(), 0u, color64.colorStaging.get(), 64u, 64u,
+                    "Map(water read-only textureSrv)");
+                BR_EXPECT_RGB(waterReadOnlyTexDepth.pixel(32u, 32u), (Rgb8{255u, 0u, 0u}), 1,
+                              "submitWaterBatch read-only DSV + matching R32F textureSrv samples cleared depth 1.0");
+                BR_EXPECT_RGB(waterReadOnlyTexDepth.pixel(2u, 2u), kClearRgbA, 1,
+                              "submitWaterBatch read-only DSV + textureSrv preserves clear margin");
+            }
         }
 
         // 3d. drawBoundarySkybox faceSrv aliasing target.colorTarget must reject BEFORE the base
