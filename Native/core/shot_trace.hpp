@@ -131,6 +131,39 @@ struct ShotResolution {
     ShotApplyResult impact{};
 };
 
+// Ballistic flight parameters derived from Projectiles.sss (Velocity, Deceleration,
+// DropAcceleration, Drift). Zero velocity disables ballistic stepping and falls back
+// to straight-line traceShot/traceShotWithWorld.
+struct BallisticParams {
+    float velocity = 0.0f;             // Initial muzzle speed (m/s; >= 0)
+    float deceleration = 0.0f;         // Linear drag deceleration (m/s/s; >= 0)
+    float dropAcceleration = 0.0f;     // Gravity drop acceleration along -Y (m/s/s; >= 0)
+    float drift = 0.0f;                // Wind drift multiplier (>= 0)
+    Point windAcceleration{0.0f, 0.0f, 0.0f}; // World wind acceleration vector (m/s/s)
+    std::uint32_t maxSubsteps = 16u;   // Maximum piecewise-linear sweep segments (>= 1)
+};
+
+inline bool isActiveBallistic(const BallisticParams& params) noexcept {
+    const double v = static_cast<double>(params.velocity);
+    if (!std::isfinite(v) || v <= 0.0) {
+        return false;
+    }
+    const double decel = static_cast<double>(params.deceleration);
+    const double drop = static_cast<double>(params.dropAcceleration);
+    const double drift = static_cast<double>(params.drift);
+    const bool hasWind =
+        std::isfinite(drift) && drift > 0.0 &&
+        std::isfinite(params.windAcceleration.x) &&
+        std::isfinite(params.windAcceleration.y) &&
+        std::isfinite(params.windAcceleration.z) &&
+        (params.windAcceleration.x != 0.0f ||
+         params.windAcceleration.y != 0.0f ||
+         params.windAcceleration.z != 0.0f);
+    return (std::isfinite(decel) && decel > 0.0) ||
+           (std::isfinite(drop) && drop > 0.0) ||
+           hasWind;
+}
+
 namespace detail {
 namespace shot_trace {
 
@@ -653,6 +686,182 @@ inline ShotTraceResult traceShotWithWorld(const ShotQuery& baseQuery,
                               targets.empty() ? nullptr : targets.data(),
                               targets.size(),
                               static_cast<WorldOccluder&&>(worldOccluder));
+}
+
+// Evaluates ballistic projectile position at elapsed flight time `timeSeconds`.
+// Longitudinal speed decelerates linearly (`v(t) = max(0, v0 - decel * t)`), gravity
+// drops along -Y by `0.5 * dropAcceleration * t^2`, and wind shifts by
+// `0.5 * drift * windAcceleration * t^2`.
+inline Point sampleBallisticPosition(Point origin,
+                                     Point unitDirection,
+                                     const BallisticParams& params,
+                                     float timeSeconds) noexcept {
+    const double t = detail::shot_trace::sanitizeNonNegativeD(timeSeconds);
+    const double v0 = detail::shot_trace::sanitizeNonNegativeD(params.velocity);
+    const double decel = detail::shot_trace::sanitizeNonNegativeD(params.deceleration);
+    const double drop = detail::shot_trace::sanitizeNonNegativeD(params.dropAcceleration);
+    const double drift = detail::shot_trace::sanitizeNonNegativeD(params.drift);
+
+    double tEff = t;
+    if (decel > 0.0) {
+        const double tStop = v0 / decel;
+        if (tEff > tStop) {
+            tEff = tStop;
+        }
+    }
+    const double s = v0 * tEff - 0.5 * decel * tEff * tEff;
+    const double halfTSq = 0.5 * t * t;
+    const double wx = std::isfinite(params.windAcceleration.x) ? static_cast<double>(params.windAcceleration.x) : 0.0;
+    const double wy = std::isfinite(params.windAcceleration.y) ? static_cast<double>(params.windAcceleration.y) : 0.0;
+    const double wz = std::isfinite(params.windAcceleration.z) ? static_cast<double>(params.windAcceleration.z) : 0.0;
+
+    return Point{
+        detail::shot_trace::safeNarrowF(static_cast<double>(origin.x) + static_cast<double>(unitDirection.x) * s + wx * drift * halfTSq),
+        detail::shot_trace::safeNarrowF(static_cast<double>(origin.y) + static_cast<double>(unitDirection.y) * s - drop * halfTSq + wy * drift * halfTSq),
+        detail::shot_trace::safeNarrowF(static_cast<double>(origin.z) + static_cast<double>(unitDirection.z) * s + wz * drift * halfTSq),
+    };
+}
+
+// Computes the longitudinal flight time needed to travel `distance` under linear deceleration.
+// If deceleration stops the projectile before `distance`, returns the stopping time.
+inline double ballisticFlightTimeForDistance(const BallisticParams& params, double distance) noexcept {
+    const double v0 = detail::shot_trace::sanitizeNonNegativeD(params.velocity);
+    if (v0 <= 0.0 || distance <= 0.0) {
+        return 0.0;
+    }
+    const double decel = detail::shot_trace::sanitizeNonNegativeD(params.deceleration);
+    if (decel <= 0.0) {
+        return distance / v0;
+    }
+    const double maxReach = (v0 * v0) / (2.0 * decel);
+    if (distance >= maxReach) {
+        return v0 / decel;
+    }
+    const double disc = v0 * v0 - 2.0 * decel * distance;
+    return (v0 - std::sqrt(disc > 0.0 ? disc : 0.0)) / decel;
+}
+
+// Traces a ballistic projectile arc using piecewise-linear swept segments against moving
+// actor AABBs and a world-occlusion callable. Falls back to straight-line traceShotWithWorld
+// when ballistic parameters are inactive (velocity == 0 or no drop/drag/wind).
+template <typename WorldOccluder>
+inline ShotTraceResult traceBallisticShotWithWorld(const ShotQuery& baseQuery,
+                                                   const BallisticParams& ballistic,
+                                                   const ShotActorTarget* targets,
+                                                   std::size_t targetCount,
+                                                   WorldOccluder&& worldOccluder) {
+    if (!isActiveBallistic(ballistic) || baseQuery.maxDistance <= 0.0f) {
+        return traceShotWithWorld(
+            baseQuery, targets, targetCount, static_cast<WorldOccluder&&>(worldOccluder));
+    }
+
+    double ux = 0.0;
+    double uy = 0.0;
+    double uz = 0.0;
+    if (!detail::shot_trace::isFinitePoint(baseQuery.origin) ||
+        !detail::shot_trace::tryNormalizeDirection(baseQuery.direction, ux, uy, uz)) {
+        ShotTraceResult invalid{};
+        invalid.status = ShotTraceStatus::InvalidRay;
+        return invalid;
+    }
+
+    const double maxDist = static_cast<double>(baseQuery.maxDistance);
+    const double v0 = detail::shot_trace::sanitizeNonNegativeD(ballistic.velocity);
+    const double decel = detail::shot_trace::sanitizeNonNegativeD(ballistic.deceleration);
+    const double baseDt = static_cast<double>(baseQuery.sweepDurationSeconds);
+    if (!std::isfinite(maxDist) || maxDist < 0.0 ||
+        !std::isfinite(baseDt) || baseDt < 0.0 ||
+        (targets == nullptr && targetCount > 0u)) {
+        ShotTraceResult invalid{};
+        invalid.status = ShotTraceStatus::InvalidParameters;
+        return invalid;
+    }
+    if (baseQuery.hasWorldOcclusion) {
+        const double occ = static_cast<double>(baseQuery.worldOcclusionDistance);
+        if (!std::isfinite(occ) || occ < 0.0) {
+            ShotTraceResult invalid{};
+            invalid.status = ShotTraceStatus::InvalidParameters;
+            return invalid;
+        }
+    }
+
+    const Point unitDir{
+        detail::shot_trace::safeNarrowF(ux),
+        detail::shot_trace::safeNarrowF(uy),
+        detail::shot_trace::safeNarrowF(uz),
+    };
+
+    double maxReach = maxDist;
+    if (decel > 0.0) {
+        const double stopDist = (v0 * v0) / (2.0 * decel);
+        if (stopDist < maxReach) {
+            maxReach = stopDist;
+        }
+    }
+    if (baseQuery.hasWorldOcclusion && static_cast<double>(baseQuery.worldOcclusionDistance) < maxReach) {
+        maxReach = static_cast<double>(baseQuery.worldOcclusionDistance);
+    }
+
+    const double totalFlightTime = ballisticFlightTimeForDistance(ballistic, maxReach);
+    const std::uint32_t maxSteps = (ballistic.maxSubsteps >= 1u && ballistic.maxSubsteps <= 64u)
+                                       ? ballistic.maxSubsteps
+                                       : (ballistic.maxSubsteps > 64u ? 64u : 1u);
+    std::uint32_t steps = static_cast<std::uint32_t>(std::ceil(maxReach / 8.0));
+    if (steps < 1u) steps = 1u;
+    if (steps > maxSteps) steps = maxSteps;
+
+    double cumulativeArc = 0.0;
+    Point prevPt = baseQuery.origin;
+    ShotTraceResult lastResult{};
+    lastResult.status = ShotTraceStatus::Ok;
+    lastResult.hitKind = ShotHitKind::None;
+
+    for (std::uint32_t si = 0u; si < steps; ++si) {
+        const double t0 = totalFlightTime * (static_cast<double>(si) / static_cast<double>(steps));
+        const double t1 = totalFlightTime * (static_cast<double>(si + 1u) / static_cast<double>(steps));
+        const Point nextPt = sampleBallisticPosition(
+            baseQuery.origin, unitDir, ballistic, detail::shot_trace::safeNarrowF(t1));
+
+        ShotQuery segQuery = makeShotQueryFromSegment(prevPt, nextPt, 0.0f, baseQuery.ownerId);
+        if (baseQuery.hasWorldOcclusion) {
+            const double remainingOcc = static_cast<double>(baseQuery.worldOcclusionDistance) - cumulativeArc;
+            if (remainingOcc <= static_cast<double>(segQuery.maxDistance)) {
+                segQuery.hasWorldOcclusion = true;
+                segQuery.worldOcclusionDistance = detail::shot_trace::safeNarrowF(
+                    remainingOcc > 0.0 ? remainingOcc : 0.0);
+                segQuery.worldOcclusionNormal = baseQuery.worldOcclusionNormal;
+            }
+        }
+
+        const ShotTraceResult segRes = traceShotWithWorld(
+            segQuery, targets, targetCount, static_cast<WorldOccluder&&>(worldOccluder));
+        if (segRes.status != ShotTraceStatus::Ok) {
+            return segRes;
+        }
+
+        if (segRes.hitKind == ShotHitKind::Actor || segRes.hitKind == ShotHitKind::World) {
+            const double hitDist = cumulativeArc + static_cast<double>(segRes.distance);
+            const double hitFrac = (maxDist > 0.0) ? detail::shot_trace::clampD(hitDist / maxDist, 0.0, 1.0) : 0.0;
+            const double segFrac = static_cast<double>(segRes.fraction);
+            ShotTraceResult out = segRes;
+            out.distance = detail::shot_trace::safeNarrowF(hitDist);
+            out.fraction = detail::shot_trace::safeNarrowF(hitFrac);
+            out.hitTimeSeconds = detail::shot_trace::safeNarrowF(t0 + (t1 - t0) * segFrac);
+            return out;
+        }
+
+        cumulativeArc += static_cast<double>(segQuery.maxDistance);
+        prevPt = nextPt;
+        lastResult = segRes;
+    }
+
+    lastResult.hitKind = ShotHitKind::None;
+    lastResult.distance = detail::shot_trace::safeNarrowF(cumulativeArc);
+    lastResult.fraction = detail::shot_trace::safeNarrowF(
+        maxDist > 0.0 ? detail::shot_trace::clampD(cumulativeArc / maxDist, 0.0, 1.0) : 1.0);
+    lastResult.hitTimeSeconds = detail::shot_trace::safeNarrowF(totalFlightTime);
+    lastResult.hitPoint = prevPt;
+    return lastResult;
 }
 
 // Sanitizes and enforces invariants on an ActorVitalState.

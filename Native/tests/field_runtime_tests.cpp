@@ -1616,6 +1616,63 @@ object FoamProj:Projectile
         requirePtsExact(sampleTransformed(0.0), v0a);
     }
 
+    // Multi-pellet spread hits in FieldSession: one trigger pull damages two adjacent animals.
+    {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.weapon.spreadAngleDeg = 10.0f;
+        sCfg.weapon.spreadShots = 5u;
+        sCfg.weapon.payload = pp::makeDamageShotPayload(60.0f, false);
+        sCfg.weapon.maxRange = 80.0f;
+        pp::FieldObjectiveSpec req{};
+        req.id = "spread_test";
+        req.role = pp::ObjectiveRole::Required;
+        req.filter.speciesTag = "Utahraptor";
+        req.outcomeReq = pp::ObjectiveOutcomeReq::Any;
+        req.targetCount = 2u;
+        sCfg.mission.objectives.push_back(req);
+
+        pp::FieldAnimalSpawn a1{};
+        a1.actorId = 201u;
+        a1.position = {1.75f, 0.0f, 20.0f};
+        a1.identity.speciesTag = "Utahraptor";
+        a1.species.maxHealth = 200.0f;
+        a1.species.halfExtents = {0.4f, 1.0f, 0.4f};
+        pp::FieldAnimalSpawn a2{};
+        a2.actorId = 202u;
+        a2.position = {-1.75f, 0.0f, 20.0f};
+        a2.identity.speciesTag = "Utahraptor";
+        a2.species.maxHealth = 200.0f;
+        a2.species.halfExtents = {0.4f, 1.0f, 0.4f};
+
+        pp::FieldSession sess(sCfg, {a1, a2});
+        FR_REQUIRE(sess.isValid());
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::FieldSessionInput inp{};
+        inp.player.present = true;
+        inp.player.footPosition = {0.0f, 0.0f, 0.0f};
+        inp.player.eyePosition = {0.0f, 1.0f, 0.0f};
+        inp.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        inp.weapon.focused = true;
+        inp.weapon.fireHeld = true;
+
+        const auto stepRes = sess.step(inp, 0.0f, flatGround);
+        FR_REQUIRE(stepRes.weapon.fired && stepRes.weapon.pelletShots.size() == 5u);
+        FR_REQUIRE(stepRes.shotHitAnimal);
+        const auto* hit1 = sess.findAnimal(201u);
+        const auto* hit2 = sess.findAnimal(202u);
+        FR_REQUIRE(hit1 != nullptr && hit2 != nullptr);
+        FR_REQUIRE(hit1->timesHit >= 1u && hit2->timesHit >= 1u);
+        FR_REQUIRE_NEAR(hit1->agent.vitals.health, 140.0, 1e-5);
+        FR_REQUIRE_NEAR(hit2->agent.vitals.health, 140.0, 1e-5);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

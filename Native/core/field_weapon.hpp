@@ -117,6 +117,8 @@ struct FieldWeaponStepResult {
     float effectiveZoom = 1.0f;
     bool shotResolved = false;
     ShotResolution shot{};
+    // Populated only when config.spreadShots > 1 and a shot resolves (one entry per pellet/wave).
+    std::vector<ShotResolution> pelletShots{};
 };
 
 namespace detail {
@@ -432,6 +434,100 @@ inline ShotQuery buildFieldWeaponShotQuery(const FieldWeaponConfig& config,
     return query;
 }
 
+// Builds BallisticParams from FieldWeaponConfig's Projectiles.sss simulation stats.
+inline BallisticParams buildFieldWeaponBallisticParams(
+    const FieldWeaponConfig& config,
+    Point windAcceleration = {0.0f, 0.0f, 0.0f}) noexcept {
+    BallisticParams b{};
+    b.velocity = config.projectileVelocity;
+    b.deceleration = config.projectileDeceleration;
+    b.dropAcceleration = config.projectileDropAcceleration;
+    b.drift = config.projectileDrift;
+    b.windAcceleration = windAcceleration;
+    return b;
+}
+
+// Generates deterministic symmetric unit ray directions for multi-pellet weapons
+// (e.g. Projectiles.sss ShotgunProj SpreadAngle=3.0 / SpreadShots=5, SonicProj 2.0 / 5).
+// Index 0 is always the normalized center direction; remaining (spreadShots - 1) rays
+// are spaced evenly around a cone of half-angle spreadAngleDeg * 0.5 degrees.
+// Note: exact PrimalPrey.exe spread distribution (ring vs random) is pending exe parity.
+inline std::vector<Point> buildFieldWeaponSpreadDirections(Point direction,
+                                                           float spreadAngleDeg,
+                                                           std::uint32_t spreadShots) {
+    std::vector<Point> out;
+    double ux = 0.0;
+    double uy = 0.0;
+    double uz = 0.0;
+    if (!detail::shot_trace::tryNormalizeDirection(direction, ux, uy, uz)) {
+        return out;
+    }
+    const Point center{
+        detail::shot_trace::safeNarrowF(ux),
+        detail::shot_trace::safeNarrowF(uy),
+        detail::shot_trace::safeNarrowF(uz),
+    };
+    const std::uint32_t count = (spreadShots >= 1u) ? spreadShots : 1u;
+    out.reserve(count);
+    out.push_back(center);
+
+    const double angleDeg = static_cast<double>(spreadAngleDeg);
+    if (count == 1u || !std::isfinite(angleDeg) || angleDeg <= 0.0) {
+        return out;
+    }
+
+    // Build orthonormal basis (right, up) perpendicular to center direction.
+    const double refX = (std::fabs(uy) > 0.99) ? 1.0 : 0.0;
+    const double refY = (std::fabs(uy) > 0.99) ? 0.0 : 1.0;
+    const double refZ = 0.0;
+    // right = normalize(cross(center, ref))
+    double rx = uy * refZ - uz * refY;
+    double ry = uz * refX - ux * refZ;
+    double rz = ux * refY - uy * refX;
+    const double rLen = std::sqrt(rx * rx + ry * ry + rz * rz);
+    if (!std::isfinite(rLen) || rLen <= 1.0e-12) {
+        return out;
+    }
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+    // up = cross(right, center)
+    const double tx = ry * uz - rz * uy;
+    const double ty = rz * ux - rx * uz;
+    const double tz = rx * uy - ry * ux;
+
+    const double clampedHalfDeg = detail::shot_trace::clampD(angleDeg * 0.5, 0.0, 89.5);
+    const double halfRad = clampedHalfDeg * (detail::field_weapon::kPi / 180.0);
+    const double cosH = std::cos(halfRad);
+    const double sinH = std::sin(halfRad);
+
+    const std::uint32_t ringCount = count - 1u;
+    for (std::uint32_t k = 0u; k < ringCount; ++k) {
+        const double theta = (2.0 * detail::field_weapon::kPi * static_cast<double>(k)) /
+                             static_cast<double>(ringCount);
+        const double ct = std::cos(theta);
+        const double st = std::sin(theta);
+        const Point raw{
+            detail::shot_trace::safeNarrowF(cosH * ux + sinH * (ct * rx + st * tx)),
+            detail::shot_trace::safeNarrowF(cosH * uy + sinH * (ct * ry + st * ty)),
+            detail::shot_trace::safeNarrowF(cosH * uz + sinH * (ct * rz + st * tz)),
+        };
+        double nx = 0.0;
+        double ny = 0.0;
+        double nz = 0.0;
+        if (detail::shot_trace::tryNormalizeDirection(raw, nx, ny, nz)) {
+            out.push_back(Point{
+                detail::shot_trace::safeNarrowF(nx),
+                detail::shot_trace::safeNarrowF(ny),
+                detail::shot_trace::safeNarrowF(nz),
+            });
+        } else {
+            out.push_back(center);
+        }
+    }
+    return out;
+}
+
 namespace detail {
 namespace field_weapon {
 
@@ -626,18 +722,62 @@ inline FieldWeaponStepResult stepFieldWeapon(FieldWeaponState& state,
     if ((targets == nullptr || vitalStates == nullptr) && count > 0u) {
         return detail::field_weapon::makeInvalidBufferResult(state);
     }
-    auto resolver = [&](ShotTraceResult& traceOut, ShotApplyResult& impactOut) noexcept -> bool {
-        const ShotQuery query = buildFieldWeaponShotQuery(config, ray);
-        traceOut = traceShot(query, targets, count);
-        if (traceOut.status != ShotTraceStatus::Ok) {
+    std::vector<ShotResolution> pendingPellets;
+    auto resolver = [&](ShotTraceResult& traceOut, ShotApplyResult& impactOut) -> bool {
+        const BallisticParams ballistic = buildFieldWeaponBallisticParams(config);
+        const auto noWorld = [](Point, Point, float) noexcept { return WorldOcclusionHit{}; };
+        const ShotQuery baseQuery = buildFieldWeaponShotQuery(config, ray);
+
+        if (config.spreadShots <= 1u) {
+            traceOut = traceBallisticShotWithWorld(baseQuery, ballistic, targets, count, noWorld);
+            if (traceOut.status != ShotTraceStatus::Ok) {
+                return false;
+            }
+            if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
+                impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+            }
+            return true;
+        }
+
+        const std::vector<Point> dirs =
+            buildFieldWeaponSpreadDirections(ray.direction, config.spreadAngleDeg, config.spreadShots);
+        if (dirs.empty()) {
+            traceOut.status = ShotTraceStatus::InvalidRay;
             return false;
         }
-        if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
-            impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+        pendingPellets.clear();
+        pendingPellets.reserve(dirs.size());
+        std::size_t primaryIdx = 0u;
+        bool foundActorHit = false;
+        for (std::size_t i = 0u; i < dirs.size(); ++i) {
+            ShotQuery pq = baseQuery;
+            pq.direction = dirs[i];
+            ShotResolution pr{};
+            pr.trace = traceBallisticShotWithWorld(pq, ballistic, targets, count, noWorld);
+            if (pr.trace.status != ShotTraceStatus::Ok) {
+                traceOut = pr.trace;
+                pendingPellets.clear();
+                return false;
+            }
+            if (pr.trace.hitKind == ShotHitKind::Actor && pr.trace.hitActorIndex < count) {
+                pr.impact = applyShotPayload(vitalStates[pr.trace.hitActorIndex], config.payload);
+                if (!foundActorHit) {
+                    primaryIdx = i;
+                    foundActorHit = true;
+                }
+            }
+            pendingPellets.push_back(pr);
         }
+        traceOut = pendingPellets[primaryIdx].trace;
+        impactOut = pendingPellets[primaryIdx].impact;
         return true;
     };
-    return detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+    FieldWeaponStepResult res =
+        detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+    if (res.shotResolved && !pendingPellets.empty()) {
+        res.pelletShots = std::move(pendingPellets);
+    }
+    return res;
 }
 
 inline FieldWeaponStepResult stepFieldWeapon(FieldWeaponState& state,
@@ -676,19 +816,63 @@ inline FieldWeaponStepResult stepFieldWeaponWithWorld(FieldWeaponState& state,
     if ((targets == nullptr || vitalStates == nullptr) && count > 0u) {
         return detail::field_weapon::makeInvalidBufferResult(state);
     }
+    std::vector<ShotResolution> pendingPellets;
     auto resolver = [&](ShotTraceResult& traceOut, ShotApplyResult& impactOut) -> bool {
-        const ShotQuery query = buildFieldWeaponShotQuery(config, ray);
-        traceOut = traceShotWithWorld(
-            query, targets, count, static_cast<WorldOccluder&&>(worldOccluder));
-        if (traceOut.status != ShotTraceStatus::Ok) {
+        const BallisticParams ballistic = buildFieldWeaponBallisticParams(config);
+        const ShotQuery baseQuery = buildFieldWeaponShotQuery(config, ray);
+
+        if (config.spreadShots <= 1u) {
+            traceOut = traceBallisticShotWithWorld(
+                baseQuery, ballistic, targets, count, static_cast<WorldOccluder&&>(worldOccluder));
+            if (traceOut.status != ShotTraceStatus::Ok) {
+                return false;
+            }
+            if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
+                impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+            }
+            return true;
+        }
+
+        const std::vector<Point> dirs =
+            buildFieldWeaponSpreadDirections(ray.direction, config.spreadAngleDeg, config.spreadShots);
+        if (dirs.empty()) {
+            traceOut.status = ShotTraceStatus::InvalidRay;
             return false;
         }
-        if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
-            impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+        pendingPellets.clear();
+        pendingPellets.reserve(dirs.size());
+        std::size_t primaryIdx = 0u;
+        bool foundActorHit = false;
+        for (std::size_t i = 0u; i < dirs.size(); ++i) {
+            ShotQuery pq = baseQuery;
+            pq.direction = dirs[i];
+            ShotResolution pr{};
+            pr.trace = traceBallisticShotWithWorld(
+                pq, ballistic, targets, count, static_cast<WorldOccluder&&>(worldOccluder));
+            if (pr.trace.status != ShotTraceStatus::Ok) {
+                traceOut = pr.trace;
+                pendingPellets.clear();
+                return false;
+            }
+            if (pr.trace.hitKind == ShotHitKind::Actor && pr.trace.hitActorIndex < count) {
+                pr.impact = applyShotPayload(vitalStates[pr.trace.hitActorIndex], config.payload);
+                if (!foundActorHit) {
+                    primaryIdx = i;
+                    foundActorHit = true;
+                }
+            }
+            pendingPellets.push_back(pr);
         }
+        traceOut = pendingPellets[primaryIdx].trace;
+        impactOut = pendingPellets[primaryIdx].impact;
         return true;
     };
-    return detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+    FieldWeaponStepResult res =
+        detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+    if (res.shotResolved && !pendingPellets.empty()) {
+        res.pelletShots = std::move(pendingPellets);
+    }
+    return res;
 }
 
 template <typename WorldOccluder>

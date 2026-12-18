@@ -641,41 +641,61 @@ public:
             scratchVitals,
             static_cast<WorldOccluder&&>(worldOccluder));
 
-        // 4. Apply wildlife shot reaction and deduplicated objective transition if an animal was hit.
-        if (result.weapon.fired &&
-            result.weapon.shotResolved &&
-            result.weapon.shot.trace.hitKind == ShotHitKind::Actor &&
-            result.weapon.shot.trace.hitActorIndex < animals_.size()) {
-            const std::size_t hitIdx = result.weapon.shot.trace.hitActorIndex;
-            FieldAnimalState& hitAnimal = animals_[hitIdx];
+        // 4. Apply wildlife shot reaction and deduplicated objective transition for every hit pellet.
+        if (result.weapon.fired && result.weapon.shotResolved) {
+            auto applyPelletHit = [&](const ShotResolution& pellet) {
+                if (pellet.trace.hitKind != ShotHitKind::Actor ||
+                    pellet.trace.hitActorIndex >= animals_.size()) {
+                    return;
+                }
+                const std::size_t hitIdx = pellet.trace.hitActorIndex;
+                FieldAnimalState& hitAnimal = animals_[hitIdx];
+                const WildlifeShotImpact impact = applyWildlifeShot(
+                    hitAnimal.agent,
+                    weaponConfig_.payload,
+                    hitAnimal.species,
+                    config_.wildlife,
+                    ray.origin,
+                    true);
+                ++hitAnimal.timesHit;
+                hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
 
-            result.shotHitAnimal = true;
-            result.hitAnimalIndex = hitIdx;
-            result.hitAnimalId = hitAnimal.agent.id;
-            result.wildlifeShotImpact = applyWildlifeShot(
-                hitAnimal.agent,
-                weaponConfig_.payload,
-                hitAnimal.species,
-                config_.wildlife,
-                ray.origin,
-                true);
-            ++hitAnimal.timesHit;
-            hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
+                if (!result.shotHitAnimal) {
+                    result.shotHitAnimal = true;
+                    result.hitAnimalIndex = hitIdx;
+                    result.hitAnimalId = hitAnimal.agent.id;
+                    result.wildlifeShotImpact = impact;
+                }
 
-            // Submit mission events only on actual incapacitation transitions; FieldMissionTracker
-            // additionally deduplicates by ActorId (including wake-and-resedate & escalation).
-            if (result.wildlifeShotImpact.vital.transitionedToDefeated) {
-                FieldTargetEvent ev{};
-                ev.target = hitAnimal.identity;
-                ev.outcome = TargetOutcome::Defeated;
-                result.objectiveEvent = tracker_.recordTargetEvent(ev);
-                result.objectiveEventSubmitted = true;
-            } else if (result.wildlifeShotImpact.vital.transitionedToAsleep) {
-                FieldTargetEvent ev{};
-                ev.target = hitAnimal.identity;
-                ev.outcome = TargetOutcome::Sedated;
-                result.objectiveEvent = tracker_.recordTargetEvent(ev);
-                result.objectiveEventSubmitted = true;
+                // Submit mission events only on actual incapacitation transitions; FieldMissionTracker
+                // additionally deduplicates by ActorId (including wake-and-resedate & escalation).
+                if (impact.vital.transitionedToDefeated) {
+                    FieldTargetEvent ev{};
+                    ev.target = hitAnimal.identity;
+                    ev.outcome = TargetOutcome::Defeated;
+                    const auto evRes = tracker_.recordTargetEvent(ev);
+                    if (!result.objectiveEventSubmitted) {
+                        result.objectiveEvent = evRes;
+                        result.objectiveEventSubmitted = true;
+                    }
+                } else if (impact.vital.transitionedToAsleep) {
+                    FieldTargetEvent ev{};
+                    ev.target = hitAnimal.identity;
+                    ev.outcome = TargetOutcome::Sedated;
+                    const auto evRes = tracker_.recordTargetEvent(ev);
+                    if (!result.objectiveEventSubmitted) {
+                        result.objectiveEvent = evRes;
+                        result.objectiveEventSubmitted = true;
+                    }
+                }
+            };
+
+            if (result.weapon.pelletShots.size() > 1u) {
+                for (const ShotResolution& pellet : result.weapon.pelletShots) {
+                    applyPelletHit(pellet);
+                }
+            } else {
+                applyPelletHit(result.weapon.shot);
             }
         }
 

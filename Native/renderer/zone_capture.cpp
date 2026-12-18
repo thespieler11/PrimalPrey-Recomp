@@ -9287,10 +9287,13 @@ struct RawZonePlacementEntry {
 struct HuntScriptsData {
     fs::path missionsPath;
     fs::path dinosaursPath;
+    std::optional<fs::path> projectilesPath;
     std::string missionsFilename;
     std::string dinosaursFilename;
+    std::string projectilesFilename;
     pp::MissionScript missions;
     pp::DinosaurScript dinosaurs;
+    std::optional<pp::ProjectileScript> projectiles;
 };
 
 std::string readTextFileBinary(const fs::path& path, const char* label) {
@@ -9393,6 +9396,7 @@ HuntScriptsData loadHuntScriptsFromDir(const fs::path& scriptsDir) {
     };
     std::vector<DiscoveredScript> missionsMatches;
     std::vector<DiscoveredScript> dinosaursMatches;
+    std::vector<DiscoveredScript> projectilesMatches;
 
     for (const auto& entry : fs::directory_iterator(scriptsDir, ec)) {
         pp::require(!ec, "failed while enumerating scripts directory");
@@ -9408,6 +9412,8 @@ HuntScriptsData loadHuntScriptsFromDir(const fs::path& scriptsDir) {
             missionsMatches.push_back(DiscoveredScript{entry.path(), filename, lowerLabel});
         } else if (lowerLabel == "dinosaurs.sss") {
             dinosaursMatches.push_back(DiscoveredScript{entry.path(), filename, lowerLabel});
+        } else if (lowerLabel == "projectiles.sss") {
+            projectilesMatches.push_back(DiscoveredScript{entry.path(), filename, lowerLabel});
         }
     }
     pp::require(!ec, "failed to finish enumerating scripts directory");
@@ -9416,6 +9422,7 @@ HuntScriptsData loadHuntScriptsFromDir(const fs::path& scriptsDir) {
     pp::require(missionsMatches.size() == 1u, "ambiguous Missions.sss entries in --scripts directory");
     pp::require(!dinosaursMatches.empty(), "Dinosaurs.sss not found in --scripts directory");
     pp::require(dinosaursMatches.size() == 1u, "ambiguous Dinosaurs.sss entries in --scripts directory");
+    pp::require(projectilesMatches.size() <= 1u, "ambiguous Projectiles.sss entries in --scripts directory");
 
     HuntScriptsData out{};
     out.missionsPath = missionsMatches[0].path;
@@ -9432,6 +9439,15 @@ HuntScriptsData loadHuntScriptsFromDir(const fs::path& scriptsDir) {
     out.missions = pp::parseMissionScript(missionsDoc);
     validateMissionScriptTimeOfDay(out.missions, out.missionsFilename);
     out.dinosaurs = pp::parseDinosaurScript(dinosaursDoc);
+    if (!projectilesMatches.empty()) {
+        out.projectilesPath = projectilesMatches[0].path;
+        out.projectilesFilename = projectilesMatches[0].filename;
+        const std::string projectilesText =
+            readTextFileBinary(*out.projectilesPath, "Projectiles.sss");
+        const pp::sss::Document projectilesDoc = pp::sss::parse(projectilesText);
+        validateUniqueSssObjectNames(projectilesDoc, out.projectilesFilename);
+        out.projectiles = pp::parseProjectileScript(projectilesDoc);
+    }
     return out;
 }
 
@@ -11068,6 +11084,7 @@ struct PlacedModelsPipelineState {
     pp::HuntSpawnResult huntSpawnResult{};
     std::optional<pp::MissionSpec> huntMissionSpec;
     std::optional<pp::DinosaurScript> huntDinosaurs;
+    std::optional<pp::ProjectileScript> huntProjectiles;
     std::size_t huntPlacementCount = 0u;
     std::size_t huntSkippedUnresolvedGround = 0u;
     std::size_t huntOrientationAppliedInstances = 0u;
@@ -11908,6 +11925,7 @@ int main(int argc, char** argv) {
                 placedModels->hasHuntSpawns = true;
                 placedModels->huntMissionSpec = *missionSpec;
                 placedModels->huntDinosaurs = scripts.dinosaurs;
+                placedModels->huntProjectiles = scripts.projectiles;
                 placedModels->huntMissionsFilename = scripts.missionsFilename;
                 placedModels->huntDinosaursFilename = scripts.dinosaursFilename;
                 placedModels->huntMissionsSssDiagnostics = scripts.missions.diagnostics.size();
@@ -12562,6 +12580,10 @@ int main(int argc, char** argv) {
                     pp::FieldBridgeConfig bridgeCfg{};
                     bridgeCfg.runtime.autoSelectWeaponPayloadFromMission = true;
                     bridgeCfg.runtime.yawSign = modelOpts.transform.yawSign;
+                    if (placedModels->huntProjectiles.has_value()) {
+                        pp::applyProjectileScriptToBridgeConfig(
+                            bridgeCfg, *placedModels->huntProjectiles);
+                    }
                     fieldBridge.emplace(pp::FieldBridge::create(
                         *walkRuntime,
                         placedModels->actorPlayback,

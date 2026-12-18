@@ -914,6 +914,112 @@ object ShrinkProj:Projectile
     }
 }
 
+void testSpreadAndBallistics() {
+    constexpr double kPi = 3.14159265358979323846;
+
+    // 1. Spread direction generation: 1 ray, 5 rays ShotgunProj (3 deg), 5 rays SonicProj (2 deg).
+    {
+        const auto single = pp::buildFieldWeaponSpreadDirections({0.0f, 0.0f, 1.0f}, 3.0f, 1u);
+        FW_REQUIRE(single.size() == 1u);
+        FW_REQUIRE_NEAR(single[0].z, 1.0, 1e-6);
+
+        const auto shotgun = pp::buildFieldWeaponSpreadDirections({0.0f, 0.0f, 1.0f}, 3.0f, 5u);
+        FW_REQUIRE(shotgun.size() == 5u);
+        FW_REQUIRE_NEAR(shotgun[0].x, 0.0, 1e-6);
+        FW_REQUIRE_NEAR(shotgun[0].y, 0.0, 1e-6);
+        FW_REQUIRE_NEAR(shotgun[0].z, 1.0, 1e-6);
+        const double expectedCosHalf = std::cos((3.0 * 0.5) * (kPi / 180.0));
+        for (std::size_t i = 1u; i < shotgun.size(); ++i) {
+            const double len = std::sqrt(
+                static_cast<double>(shotgun[i].x) * shotgun[i].x +
+                static_cast<double>(shotgun[i].y) * shotgun[i].y +
+                static_cast<double>(shotgun[i].z) * shotgun[i].z);
+            FW_REQUIRE_NEAR(len, 1.0, 1e-5);
+            FW_REQUIRE_NEAR(shotgun[i].z, expectedCosHalf, 1e-5);
+        }
+
+        const auto invalid = pp::buildFieldWeaponSpreadDirections({0.0f, 0.0f, 0.0f}, 3.0f, 5u);
+        FW_REQUIRE(invalid.empty());
+    }
+
+    // 2. Multi-pellet ShotgunProj pull hits 2 side-by-side targets & consumes 1 ammo.
+    {
+        pp::FieldWeaponConfig cfg{};
+        cfg.spreadAngleDeg = 10.0f; // Wide enough for clear geometric separation at z=20m
+        cfg.spreadShots = 5u;
+        cfg.payload = pp::makeDamageShotPayload(60.0f, false);
+        pp::FieldWeaponState st = pp::makeFieldWeaponState(cfg);
+
+        // Half-angle = 5 deg -> at z=20m, ring offset = 20 * tan(5 deg) ~= 1.75m
+        std::vector<pp::ShotActorTarget> targets{
+            makeBoxTarget(1u, { 1.75f, 1.0f, 20.0f}, {0.4f, 0.4f, 0.4f}),
+            makeBoxTarget(2u, {-1.75f, 1.0f, 20.0f}, {0.4f, 0.4f, 0.4f}),
+        };
+        std::vector<pp::ActorVitalState> vitals(2u);
+        vitals[0].maxHealth = vitals[0].health = 200.0f;
+        vitals[1].maxHealth = vitals[1].health = 200.0f;
+
+        pp::FieldWeaponRay ray{};
+        ray.origin = {0.0f, 1.0f, 0.0f};
+        ray.direction = {0.0f, 0.0f, 1.0f};
+        pp::FieldWeaponInput fire{};
+        fire.fireHeld = true;
+
+        const auto r = pp::stepFieldWeapon(st, cfg, fire, 0.0f, ray, targets, vitals);
+        FW_REQUIRE(r.fired && r.shotResolved);
+        FW_REQUIRE(st.ammoInMagazine == cfg.magazineCapacity - 1u);
+        FW_REQUIRE(r.pelletShots.size() == 5u);
+        FW_REQUIRE_NEAR(vitals[0].health, 140.0, 1e-5);
+        FW_REQUIRE_NEAR(vitals[1].health, 140.0, 1e-5);
+        FW_REQUIRE(r.shot.trace.hitKind == pp::ShotHitKind::Actor);
+    }
+
+    // 3. Ballistic drop & deceleration: TrankProj (v=250, decel=5, drop=40) drops ~3.2m at 100m.
+    {
+        pp::BallisticParams b{};
+        b.velocity = 250.0f;
+        b.deceleration = 5.0f;
+        b.dropAcceleration = 40.0f;
+        FW_REQUIRE(pp::isActiveBallistic(b));
+
+        const double t100 = pp::ballisticFlightTimeForDistance(b, 100.0);
+        FW_REQUIRE(t100 > 0.40 && t100 < 0.41); // Slightly slower than 0.40s due to decel=5
+        const pp::Point p100 = pp::sampleBallisticPosition(
+            {0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, b, static_cast<float>(t100));
+        FW_REQUIRE_NEAR(p100.z, 100.0, 1e-3);
+        FW_REQUIRE(p100.y < 1.8f && p100.y > 1.6f); // 5.0 - 0.5*40*t^2 ~= 1.74m
+
+        // Target sits directly at drop position (y=1.74m); straight ray at y=5.0m would miss.
+        std::vector<pp::ShotActorTarget> targets{
+            makeBoxTarget(77u, {0.0f, 1.75f, 100.0f}, {0.6f, 0.6f, 0.6f}),
+        };
+        const pp::ShotQuery q = pp::makeShotQueryFromRay({0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 120.0f);
+        const auto noWorld = [](pp::Point, pp::Point, float) noexcept { return pp::WorldOcclusionHit{}; };
+        const pp::ShotTraceResult hit = pp::traceBallisticShotWithWorld(q, b, targets.data(), targets.size(), noWorld);
+        FW_REQUIRE(hit.status == pp::ShotTraceStatus::Ok);
+        FW_REQUIRE(hit.hitKind == pp::ShotHitKind::Actor);
+        FW_REQUIRE(hit.hitActorId == 77u);
+        FW_REQUIRE(hit.hitTimeSeconds > 0.39f && hit.hitTimeSeconds < 0.42f);
+
+        // Straight-line hitscan (inactive ballistic) misses the dropped target.
+        const pp::BallisticParams inactive{};
+        FW_REQUIRE(!pp::isActiveBallistic(inactive));
+        const pp::ShotTraceResult miss = pp::traceBallisticShotWithWorld(q, inactive, targets.data(), targets.size(), noWorld);
+        FW_REQUIRE(miss.hitKind == pp::ShotHitKind::None);
+    }
+
+    // 4. Deceleration clamps reach (v=100, decel=10 -> max reach = 500m, stops at t=10s).
+    {
+        pp::BallisticParams stop{};
+        stop.velocity = 100.0f;
+        stop.deceleration = 10.0f;
+        const double tStop = pp::ballisticFlightTimeForDistance(stop, 1000.0);
+        FW_REQUIRE_NEAR(tStop, 10.0, 1e-6);
+        const pp::Point pFar = pp::sampleBallisticPosition({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, stop, 20.0f);
+        FW_REQUIRE_NEAR(pFar.z, 500.0, 1e-3);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -924,6 +1030,7 @@ int main() {
         testMovingTargetsWorldOcclusionAndPayloads();
         testValidationAndFailClosed();
         testProjectileSpecBinding();
+        testSpreadAndBallistics();
         std::cout << "field_weapon_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {
