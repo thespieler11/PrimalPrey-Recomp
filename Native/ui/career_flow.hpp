@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -205,8 +206,10 @@ struct CareerCatalog {
             if (auto it = m.resolvedFields.find("dinodesc"); it != m.resolvedFields.end()) {
                 entry.dinoDesc = it->second;
             }
-            if (auto it = m.resolvedFields.find("timeofday"); it != m.resolvedFields.end()) {
-                entry.timeOfDay = it->second;
+            if (m.resolvedFields.find("timeofday") != m.resolvedFields.end()) {
+                char buf[8]{};
+                std::snprintf(buf, sizeof(buf), "%02d:%02d", m.timeOfDayHour, m.timeOfDayMinute);
+                entry.timeOfDay = buf;
             }
             if (auto it = m.resolvedFields.find("winweight"); it != m.resolvedFields.end()) {
                 if (auto v = parseInt32(it->second)) entry.winWeight = *v;

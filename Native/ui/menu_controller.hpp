@@ -5,6 +5,7 @@
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
 #include "ui/screen_models.hpp"
+#include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
@@ -57,6 +58,17 @@ public:
 
     const StoreAssetReport* storeAssetReport() const noexcept { return storeAssets_; }
     void setStoreAssetReport(const StoreAssetReport* report) noexcept { storeAssets_ = report; }
+
+    std::optional<bool> dinopediaDietFilter() const noexcept { return dinopediaDietFilter_; }
+    void setDinopediaDietFilter(std::optional<bool> carnivoreFilter) noexcept {
+        dinopediaDietFilter_ = carnivoreFilter;
+    }
+    void clearDinopediaDietFilter() noexcept { dinopediaDietFilter_.reset(); }
+
+    std::optional<HuntLaunchDescriptor> buildLaunchDescriptor() const {
+        const SettingsSnapshot settings = loadSettings();
+        return CareerSessionBridge::buildDescriptor(flow_, &settings);
+    }
 
     std::optional<TrophyRoomInfoCard> inspectTrophyActor(std::string_view actorName) const {
         if (!flow_.activeProfile().has_value()) {
@@ -314,6 +326,23 @@ public:
                 return TransitionResult::success();
             }
         }
+        if (cur == ScreenId::Dinopedia) {
+            if (actionId == "filter_carnivore") {
+                dinopediaDietFilter_ = true;
+                lastStatus_ = "Filtered Dinopedia to Carnivores";
+                return TransitionResult::success();
+            }
+            if (actionId == "filter_herbivore") {
+                dinopediaDietFilter_ = false;
+                lastStatus_ = "Filtered Dinopedia to Herbivores";
+                return TransitionResult::success();
+            }
+            if (actionId == "clear_diet_filter") {
+                dinopediaDietFilter_.reset();
+                lastStatus_ = "Cleared Dinopedia diet filter";
+                return TransitionResult::success();
+            }
+        }
 
         // Standard navigation actions looked up from the current view-model.
         const ScreenViewModel vm = buildCurrentView();
@@ -365,11 +394,11 @@ public:
             }
             case ScreenId::Dinopedia:
                 if (dinopedia_) {
-                    return buildDinopediaView(*dinopedia_);
+                    return buildDinopediaView(*dinopedia_, dinopediaDietFilter_);
                 }
                 {
                     DinopediaCatalog empty;
-                    return buildDinopediaView(empty);
+                    return buildDinopediaView(empty, dinopediaDietFilter_);
                 }
             default: {
                 ScreenViewModel vm;
@@ -391,6 +420,7 @@ private:
     std::optional<std::string> pendingDeleteHunter_;
     TrophySortOrder trophySortOrder_ = TrophySortOrder::SlotIndex;
     std::string trophySpeciesFilter_;
+    std::optional<bool> dinopediaDietFilter_;
     std::string lastStatus_;
 };
 

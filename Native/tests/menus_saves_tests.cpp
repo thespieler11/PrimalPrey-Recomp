@@ -10,6 +10,7 @@
 #include "ui/dinopedia.hpp"
 #include "ui/menu_controller.hpp"
 #include "ui/screen_models.hpp"
+#include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
@@ -1022,6 +1023,135 @@ void testMenuControllerEdgeCasesAndStoreDiagnostics() {
                 "clearTrophySpeciesFilter restores all rows and disables clear_filter");
 }
 
+void testDinopediaFilterAndSessionBridge() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("dinopedia_bridge");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set mapname \"cretaceous11.zon\"\n"
+        "  set timeOfDay \"06:30\"\n"
+        "  set winWeight 1500\n"
+        "  set winTime 300\n"
+        "  set trophyHunt true\n"
+        "  set trigger1 \"Gastonia 450 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Price 200\n"
+        "  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object CoverScent\n{\n  set Name \"Cover Scent\"\n  set Price 100\n"
+        "  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string dinosText =
+        "object Dinosaur\n{\n  set Weight \"100:200:150:250:100:200:150:250\"\n}\n"
+        "object Herbivore:Dinosaur\n{\n  set Carnivore false\n}\n"
+        "object Carnivore:Dinosaur\n{\n  set Carnivore true\n}\n"
+        "object Gastonia:Herbivore\n{\n  set Desc \"Armored grazer.\"\n}\n"
+        "object TRex:Carnivore\n{\n  set Desc \"Apex predator.\"\n}\n"
+        "object Raptor:Carnivore\n{\n  set Desc \"Pack hunter.\"\n}\n";
+
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+    const auto dinos = DinopediaCatalog::buildFromSss(dinosText);
+
+    MenuController ctrl(store, catalog, &dinos);
+
+    // 1) Dinopedia diet filter state & dispatch actions.
+    pp::require(ctrl.dispatchAction("dinopedia").ok && ctrl.currentScreen() == ScreenId::Dinopedia,
+                "navigate MainMenu -> Dinopedia");
+    pp::require(!ctrl.dinopediaDietFilter().has_value(), "dinopedia filter initially unset");
+
+    auto vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 3u, "unfiltered Dinopedia lists all 3 species");
+    pp::require(vm.findAction("filter_carnivore") != nullptr &&
+                    vm.findAction("filter_herbivore") != nullptr &&
+                    vm.findAction("clear_diet_filter") != nullptr &&
+                    !vm.findAction("clear_diet_filter")->enabled,
+                "Dinopedia filter actions present and clear_diet_filter disabled initially");
+
+    pp::require(ctrl.dispatchAction("filter_carnivore").ok, "dispatch filter_carnivore");
+    pp::require(ctrl.dinopediaDietFilter().has_value() && *ctrl.dinopediaDietFilter(),
+                "filter_carnivore sets true");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 2u && vm.findAction("clear_diet_filter")->enabled,
+                "filter_carnivore narrows to 2 carnivores and enables clear_diet_filter");
+    bool hasCarnSummary = false;
+    for (const auto& line : vm.summaryLines) {
+        if (line == "Filter: Carnivores") hasCarnSummary = true;
+    }
+    pp::require(hasCarnSummary, "Dinopedia summary line shows Filter: Carnivores");
+
+    pp::require(ctrl.dispatchAction("filter_herbivore").ok, "dispatch filter_herbivore");
+    pp::require(ctrl.dinopediaDietFilter().has_value() && !*ctrl.dinopediaDietFilter(),
+                "filter_herbivore sets false");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 1u && vm.rows[0].id == "Gastonia",
+                "filter_herbivore narrows to Gastonia");
+    bool hasHerbSummary = false;
+    for (const auto& line : vm.summaryLines) {
+        if (line == "Filter: Herbivores") hasHerbSummary = true;
+    }
+    pp::require(hasHerbSummary, "Dinopedia summary line shows Filter: Herbivores");
+
+    pp::require(ctrl.dispatchAction("clear_diet_filter").ok, "dispatch clear_diet_filter");
+    pp::require(!ctrl.dinopediaDietFilter().has_value(), "clear_diet_filter resets optional");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 3u && !vm.findAction("clear_diet_filter")->enabled,
+                "clear_diet_filter restores all 3 species");
+
+    ctrl.setDinopediaDietFilter(true);
+    pp::require(ctrl.buildCurrentView().rows.size() == 2u, "setDinopediaDietFilter(true) filters");
+    ctrl.clearDinopediaDietFilter();
+    pp::require(ctrl.buildCurrentView().rows.size() == 3u, "clearDinopediaDietFilter resets");
+
+    // 2) CareerSessionBridge & MenuController::buildLaunchDescriptor.
+    HuntLaunchDescriptor emptyDesc;
+    pp::require(!emptyDesc.isValid(), "empty HuntLaunchDescriptor is invalid");
+    pp::require(!ctrl.buildLaunchDescriptor().has_value(),
+                "buildLaunchDescriptor returns nullopt before briefing");
+
+    SettingsSnapshot settings;
+    settings.fov = 80;
+    settings.autoReloadEnabled = false;
+    settings.hudEnabled = false;
+    ctrl.saveSettings(settings);
+
+    pp::require(ctrl.dispatchAction("main_menu").ok, "back to MainMenu");
+    pp::require(ctrl.createHunter("BridgeHunter", true).ok, "create BridgeHunter");
+    pp::require(ctrl.dispatchAction("contracts").ok, "to ContractSelect");
+    pp::require(ctrl.dispatchAction("select_contract", "Mission11").ok, "select Mission11");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TrankProj", true).ok,
+                "purchase & equip TrankProj");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "CoverScent", true).ok,
+                "purchase & equip CoverScent");
+    pp::require(ctrl.dispatchAction("briefing").ok, "enter HuntBriefing");
+
+    const auto desc = ctrl.buildLaunchDescriptor();
+    pp::require(desc.has_value() && desc->isValid(), "launch descriptor present and valid");
+    pp::require(desc->hunterName == "BridgeHunter", "descriptor hunterName");
+    pp::require(desc->contractObjectName == "Mission11" && desc->contractDisplayName == "Starter",
+                "descriptor contract names");
+    pp::require(desc->zoneName == "cretaceous11.zon" && desc->timeOfDay == "06:30",
+                "descriptor zone and timeOfDay");
+    pp::require(desc->rewardCredits == 450 && desc->winTimeSeconds == 300 &&
+                    desc->winWeight == 1500 && desc->isTrophyHunt,
+                "descriptor contract rules");
+    pp::require(desc->weaponId == "TrankProj" && desc->equippedEquipmentIds.size() == 1u &&
+                    desc->equippedEquipmentIds[0] == "CoverScent",
+                "descriptor loadout");
+    pp::require(desc->fov == 80 && !desc->autoReloadEnabled && !desc->hudEnabled,
+                "descriptor settings snapshot");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1055,6 +1185,7 @@ int main(int argc, char** argv) {
         testMenuControllerAndSettings();
         testStoreAssetsAndTrophyRoomController();
         testMenuControllerEdgeCasesAndStoreDiagnostics();
+        testDinopediaFilterAndSessionBridge();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

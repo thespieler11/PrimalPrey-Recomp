@@ -429,6 +429,14 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
     }
 
     vm.summaryLines.push_back("Entries: " + std::to_string(vm.rows.size()));
+    if (carnivoreFilter.has_value()) {
+        vm.summaryLines.push_back(*carnivoreFilter ? "Filter: Carnivores" : "Filter: Herbivores");
+    }
+    vm.actions.push_back({"filter_carnivore", "Carnivores", true, std::nullopt, {}});
+    vm.actions.push_back({"filter_herbivore", "Herbivores", true, std::nullopt, {}});
+    vm.actions.push_back({"clear_diet_filter", "All Species", carnivoreFilter.has_value(),
+                          std::nullopt,
+                          carnivoreFilter.has_value() ? "" : "No diet filter active."});
     vm.actions.push_back({"trophy_room", "Trophy Room", true, ScreenId::TrophyRoom, {}});
     vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
     return vm;
