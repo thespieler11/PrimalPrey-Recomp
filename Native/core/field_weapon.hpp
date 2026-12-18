@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/projectiles.hpp"
 #include "core/shot_trace.hpp"
 
 #include <cmath>
@@ -55,6 +56,13 @@ struct FieldWeaponConfig {
     float maxRange = 120.0f;               // ShotQuery::maxDistance (>= 0)
     float sweepDurationSeconds = 0.0f;     // ShotQuery::sweepDurationSeconds (>= 0; 0 = hitscan)
     ShotPayload payload{ShotEffectMode::Damage, 25.0f, 0.0f, false};
+    // Projectile simulation stats from Projectiles.sss (0/1 defaults when unbound).
+    float spreadAngleDeg = 0.0f;           // SpreadAngle (degrees; >= 0)
+    std::uint32_t spreadShots = 1u;        // SpreadShots (pellets/waves per pull; >= 1)
+    float projectileVelocity = 0.0f;       // Velocity (m/s; >= 0, 0 = unspecified/shell)
+    float projectileDeceleration = 0.0f;   // Deceleration (m/s/s; >= 0)
+    float projectileDropAcceleration = 0.0f; // DropAcceleration (m/s/s; >= 0)
+    float projectileDrift = 0.0f;          // Drift (wind acceleration multiplier; >= 0)
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell initial weapon runtime state defaults.
@@ -189,6 +197,69 @@ inline ShotPayload makeCombinedShotPayload(float healthDamage,
     return ShotPayload{ShotEffectMode::Combined, healthDamage, sleepDose, wakeOnDamage};
 }
 
+// Maps Projectiles.sss DmgType to currently supported ShotEffectMode values.
+// Stun (3), Foam (4), and Shrink (5) return std::nullopt until dedicated mechanics are ported.
+inline std::optional<ShotEffectMode> shotEffectModeFromProjectileDamageType(
+    ProjectileDamageType type) noexcept {
+    switch (type) {
+        case ProjectileDamageType::Wound: return ShotEffectMode::Damage;
+        case ProjectileDamageType::Tranquilize: return ShotEffectMode::Sleep;
+        default: return std::nullopt;
+    }
+}
+
+// Builds a ShotPayload from a ProjectileSpec's DmgHeadMin..DmgHeadMax range and DmgType.
+// Uses roll01 in [0, 1] (default 0.5 midpoint when no RNG roll is supplied).
+// Returns false for unsupported DmgType values or invalid/zero damage ranges.
+inline bool makeShotPayloadFromProjectile(const ProjectileSpec& spec,
+                                          ShotPayload& outPayload,
+                                          float roll01 = 0.5f) noexcept {
+    const auto mode = shotEffectModeFromProjectileDamageType(spec.dmgType);
+    if (!mode.has_value()) {
+        return false;
+    }
+    const double lo = spec.dmgHead.min;
+    const double hi = spec.dmgHead.max;
+    if (!std::isfinite(lo) || !std::isfinite(hi) || lo < 0.0 || hi < lo || hi <= 0.0) {
+        return false;
+    }
+    const double rawU = static_cast<double>(roll01);
+    const double u = std::isfinite(rawU) ? detail::shot_trace::clampD(rawU, 0.0, 1.0) : 0.5;
+    const float amount = detail::shot_trace::safeNarrowF(lo + (hi - lo) * u);
+    if (*mode == ShotEffectMode::Sleep) {
+        outPayload = makeSleepShotPayload(amount);
+    } else {
+        outPayload = makeDamageShotPayload(amount, false);
+    }
+    return true;
+}
+
+// Applies Projectiles.sss simulation payload, spread, and ballistic parameters to FieldWeaponConfig.
+// Leaves maxRange, sweepDurationSeconds, fire rate, magazine/reload, and zoom untouched
+// (ActorSpan in Projectiles.sss is post-hit persistence time, not range; weapon cadence is pending exe parity).
+// Returns false (leaving config unchanged) if spec has an unsupported DmgType or invalid DmgHead range.
+inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
+                                              const ProjectileSpec& spec,
+                                              float roll01 = 0.5f) noexcept {
+    ShotPayload payload{};
+    if (!makeShotPayloadFromProjectile(spec, payload, roll01)) {
+        return false;
+    }
+    config.payload = payload;
+    config.spreadAngleDeg = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.spreadAngleDeg) && spec.spreadAngleDeg >= 0.0) ? spec.spreadAngleDeg : 0.0);
+    config.spreadShots = (spec.spreadShots >= 1) ? static_cast<std::uint32_t>(spec.spreadShots) : 1u;
+    config.projectileVelocity = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.velocity) && spec.velocity >= 0.0) ? spec.velocity : 0.0);
+    config.projectileDeceleration = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.deceleration) && spec.deceleration >= 0.0) ? spec.deceleration : 0.0);
+    config.projectileDropAcceleration = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.dropAcceleration) && spec.dropAcceleration >= 0.0) ? spec.dropAcceleration : 0.0);
+    config.projectileDrift = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.drift) && spec.drift >= 0.0) ? spec.drift : 0.0);
+    return true;
+}
+
 // Validates all numeric and enum configuration invariants (fail-closed gate).
 inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
     if (!detail::field_weapon::isValidFireMode(config.fireMode)) {
@@ -207,6 +278,11 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
     const double sweepDur = static_cast<double>(config.sweepDurationSeconds);
     const double dmg = static_cast<double>(config.payload.healthDamage);
     const double sleep = static_cast<double>(config.payload.sleepDose);
+    const double spreadAngle = static_cast<double>(config.spreadAngleDeg);
+    const double vel = static_cast<double>(config.projectileVelocity);
+    const double decel = static_cast<double>(config.projectileDeceleration);
+    const double drop = static_cast<double>(config.projectileDropAcceleration);
+    const double drift = static_cast<double>(config.projectileDrift);
 
     return std::isfinite(interval) && interval >= 0.0 &&
            std::isfinite(reloadDur) && reloadDur >= 0.0 &&
@@ -217,7 +293,13 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
            std::isfinite(maxRange) && maxRange >= 0.0 &&
            std::isfinite(sweepDur) && sweepDur >= 0.0 &&
            std::isfinite(dmg) && dmg >= 0.0 &&
-           std::isfinite(sleep) && sleep >= 0.0;
+           std::isfinite(sleep) && sleep >= 0.0 &&
+           std::isfinite(spreadAngle) && spreadAngle >= 0.0 &&
+           config.spreadShots >= 1u &&
+           std::isfinite(vel) && vel >= 0.0 &&
+           std::isfinite(decel) && decel >= 0.0 &&
+           std::isfinite(drop) && drop >= 0.0 &&
+           std::isfinite(drift) && drift >= 0.0;
 }
 
 // Sanitizes and enforces invariants on a FieldWeaponState relative to config.

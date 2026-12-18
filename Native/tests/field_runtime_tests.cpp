@@ -1319,6 +1319,108 @@ OBJECT TRex:Dinosaur
             FR_REQUIRE(bridgeLog.str().find("wall_elapsed_seconds=") != std::string::npos);
             FR_REQUIRE(bridgeLog.str().find("sim_elapsed_seconds=") != std::string::npos);
         }
+
+        // Synthetic FieldBridge projectile binding (Projectiles.sss -> FieldBridgeConfig -> setPayloadMode / setProjectile).
+        {
+            constexpr const char* kProjSss = R"sss(
+object Projectile
+{
+    set SpreadAngle 0.0
+    set SpreadShots 1
+    set Velocity 1000
+    set Deceleration 5
+    set Drift 0.05
+    set DropAcceleration 40
+    set DmgType 1
+}
+object RifleProj:Projectile
+{
+    set Velocity 900
+    set DmgHeadMin 400
+    set DmgHeadMax 500
+    set DmgType 1
+}
+object RailProj:Projectile
+{
+    set IsRailgun 1
+    set Velocity 2000
+    set DmgHeadMin 1000
+    set DmgHeadMax 2000
+    set DmgType 1
+}
+object ShotgunProj:Projectile
+{
+    set Velocity 1500
+    set SpreadAngle 3.0
+    set SpreadShots 5
+    set DmgHeadMin 60
+    set DmgHeadMax 80
+    set DmgType 1
+}
+object TrankProj:Projectile
+{
+    set Velocity 250
+    set DmgHeadMin 175
+    set DmgHeadMax 275
+    set DmgType 2
+}
+object TrankRifleProj:Projectile
+{
+    set Velocity 900
+    set DmgHeadMin 250
+    set DmgHeadMax 350
+    set DmgType 2
+}
+object FoamProj:Projectile
+{
+    set DmgHeadMin 2
+    set DmgHeadMax 3
+    set DmgType 4
+}
+)sss";
+
+            const pp::ProjectileScript projScript = pp::parseProjectileScript(kProjSss);
+            pp::FieldBridgeConfig bCfg{};
+            bCfg.enableReticle = false;
+            FR_REQUIRE(pp::applyProjectileScriptToBridgeConfig(bCfg, projScript, "RifleProj", "TrankProj"));
+            FR_REQUIRE(bCfg.damageProjectile.has_value() && bCfg.sleepProjectile.has_value());
+
+            pp::WalkRuntime projWalk = pp::WalkRuntime::create(map, walkCfg);
+            const pp::ActorPlaybackScene emptyPlayback{};
+            const pp::HuntSpawnResult emptyHunt{};
+            pp::FieldBridge bridge = pp::FieldBridge::create(
+                projWalk, emptyPlayback, emptyHunt, nullptr, nullptr, bCfg);
+
+            const auto& initCfg = bridge.runtime().session().weaponConfig();
+            FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Damage);
+            FR_REQUIRE(initCfg.payload.mode == pp::ShotEffectMode::Damage);
+            FR_REQUIRE_NEAR(initCfg.payload.healthDamage, 450.0, 1e-6);
+            FR_REQUIRE_NEAR(initCfg.projectileVelocity, 900.0, 1e-6);
+
+            // Switching to Sleep binds TrankProj (225 sleep dose, 250 m/s) instead of shell 50.0f.
+            FR_REQUIRE(bridge.setPayloadMode(pp::FieldWeaponPayloadMode::Sleep));
+            const auto& sleepCfg = bridge.runtime().session().weaponConfig();
+            FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Sleep);
+            FR_REQUIRE_NEAR(sleepCfg.payload.sleepDose, 225.0, 1e-6);
+            FR_REQUIRE_NEAR(sleepCfg.projectileVelocity, 250.0, 1e-6);
+
+            // Explicit setProjectile switches to TrankRifleProj, RailProj, and ShotgunProj; rejects FoamProj.
+            FR_REQUIRE(bridge.setProjectile(*projScript.findById("TrankRifleProj"), 0.5f));
+            FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Sleep);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.sleepDose, 300.0, 1e-6);
+
+            FR_REQUIRE(bridge.setProjectile(*projScript.findById("RailProj"), 0.5f));
+            FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Damage);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 1500.0, 1e-6);
+
+            FR_REQUIRE(bridge.setProjectile(*projScript.findById("ShotgunProj"), 0.5f));
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().spreadShots == 5u);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().spreadAngleDeg, 3.0, 1e-6);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 70.0, 1e-6);
+
+            FR_REQUIRE(!bridge.setProjectile(*projScript.findById("FoamProj"), 0.5f));
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 70.0, 1e-6);
+        }
     }
 
     // Regression: ActorPlaybackScene public path on an original synthetic 1-triangle clip at

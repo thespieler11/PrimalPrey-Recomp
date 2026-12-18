@@ -14,6 +14,7 @@
 #include "core/geometry.hpp"
 #include "core/hunt.hpp"
 #include "core/playback.hpp"
+#include "core/projectiles.hpp"
 #include "core/scene.hpp"
 #include "renderer/actor_playback.hpp"
 #include "renderer/field_runtime.hpp"
@@ -45,6 +46,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -94,6 +96,9 @@ struct FieldBridgeConfig {
     }();
     float damagePerShot = 25.0f;
     float sleepDosePerShot = 50.0f;
+    std::optional<ProjectileSpec> damageProjectile;
+    std::optional<ProjectileSpec> sleepProjectile;
+    float projectileDamageRoll01 = 0.5f;
     bool enableReticle = true;
     bool tightenReticleOnAim = true;
     float aimReticleGapScale = 0.55f;
@@ -306,6 +311,33 @@ inline FieldWeaponConfig makeFieldWeaponConfigForPayload(
     return out;
 }
 
+// Binds damage (Wound) and sleep (Tranquilize) ProjectileSpecs from a parsed Projectiles.sss script
+// onto FieldBridgeConfig. Returns true when at least one valid spec was bound.
+inline bool applyProjectileScriptToBridgeConfig(
+    FieldBridgeConfig& config,
+    const ProjectileScript& script,
+    std::string_view damageProjectileId = "RifleProj",
+    std::string_view sleepProjectileId = "TrankProj") noexcept {
+    bool any = false;
+    if (const ProjectileSpec* dmg = script.findById(damageProjectileId)) {
+        ShotPayload check{};
+        if (makeShotPayloadFromProjectile(*dmg, check, config.projectileDamageRoll01) &&
+            check.mode == ShotEffectMode::Damage) {
+            config.damageProjectile = *dmg;
+            any = true;
+        }
+    }
+    if (const ProjectileSpec* slp = script.findById(sleepProjectileId)) {
+        ShotPayload check{};
+        if (makeShotPayloadFromProjectile(*slp, check, config.projectileDamageRoll01) &&
+            check.mode == ShotEffectMode::Sleep) {
+            config.sleepProjectile = *slp;
+            any = true;
+        }
+    }
+    return any;
+}
+
 // Converts assembled ActorPlaybackScene actors into FieldLoadedActor descriptors carrying
 // placement/playback indices and frame-0 world AABBs for accurate shot hitboxes.
 inline std::vector<FieldLoadedActor> buildFieldLoadedActorsFromPlayback(
@@ -385,6 +417,17 @@ public:
             (out.runtime_.session().weaponConfig().payload.mode == ShotEffectMode::Sleep)
                 ? FieldWeaponPayloadMode::Sleep
                 : FieldWeaponPayloadMode::Damage;
+        const std::optional<ProjectileSpec>& initProj =
+            (out.payloadMode_ == FieldWeaponPayloadMode::Sleep)
+                ? out.config_.sleepProjectile
+                : out.config_.damageProjectile;
+        if (initProj.has_value()) {
+            FieldWeaponConfig nextCfg = out.runtime_.session().weaponConfig();
+            if (applyProjectileSpecToWeaponConfig(
+                    nextCfg, *initProj, out.config_.projectileDamageRoll01)) {
+                out.runtime_.setWeapon(nextCfg, false);
+            }
+        }
 
         const auto& animActors = playback.actors();
         const auto& simActors = out.runtime_.actors();
@@ -675,16 +718,46 @@ public:
         if (mode == payloadMode_) {
             return true;
         }
-        const FieldWeaponConfig nextCfg = makeFieldWeaponConfigForPayload(
-            runtime_.session().weaponConfig(),
-            mode,
-            config_.damagePerShot,
-            config_.sleepDosePerShot);
+        FieldWeaponConfig nextCfg = runtime_.session().weaponConfig();
+        const std::optional<ProjectileSpec>& boundProj =
+            (mode == FieldWeaponPayloadMode::Sleep)
+                ? config_.sleepProjectile
+                : config_.damageProjectile;
+        if (!(boundProj.has_value() &&
+              applyProjectileSpecToWeaponConfig(
+                  nextCfg, *boundProj, config_.projectileDamageRoll01))) {
+            nextCfg = makeFieldWeaponConfigForPayload(
+                nextCfg, mode, config_.damagePerShot, config_.sleepDosePerShot);
+        }
         if (!runtime_.setWeapon(nextCfg, false)) {
             return false;
         }
         payloadMode_ = mode;
         ++stats_.payloadSwitches;
+        return true;
+    }
+
+    // Applies an explicit ProjectileSpec (e.g. RailProj, ShotgunProj, TrankRifleProj) to the
+    // active weapon configuration, updating payloadMode_ to match its damage type.
+    bool setProjectile(const ProjectileSpec& spec, float damageRoll01 = 0.5f) noexcept {
+        if (!runtime_.hasSession()) {
+            return false;
+        }
+        FieldWeaponConfig nextCfg = runtime_.session().weaponConfig();
+        if (!applyProjectileSpecToWeaponConfig(nextCfg, spec, damageRoll01)) {
+            return false;
+        }
+        if (!runtime_.setWeapon(nextCfg, false)) {
+            return false;
+        }
+        const FieldWeaponPayloadMode nextMode =
+            (nextCfg.payload.mode == ShotEffectMode::Sleep)
+                ? FieldWeaponPayloadMode::Sleep
+                : FieldWeaponPayloadMode::Damage;
+        if (nextMode != payloadMode_) {
+            payloadMode_ = nextMode;
+            ++stats_.payloadSwitches;
+        }
         return true;
     }
 

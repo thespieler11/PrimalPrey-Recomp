@@ -705,6 +705,215 @@ void testValidationAndFailClosed() {
     }
 }
 
+void testProjectileSpecBinding() {
+    constexpr const char* kSss = R"sss(
+object Projectile
+{
+    set SpreadAngle 0.0
+    set SpreadShots 1
+    set Velocity 1000
+    set Deceleration 1000
+    set Drift 0.05
+    set DropAcceleration 20
+    set DmgNonKZMin 0.05
+    set DmgNonKZMax 0.50
+    set DmgKZMin 0.50
+    set DmgKZMax 300.00
+    set DmgHeadMin 1.50
+    set DmgHeadMax 2.00
+    set DmgType 1
+    set ActorSpan 0.0001
+}
+object TrankProj:Projectile
+{
+    set Velocity 250
+    set Deceleration 5
+    set DropAcceleration 40
+    set DmgHeadMin 175
+    set DmgHeadMax 275
+    set DmgType 2
+    set ActorSpan 600
+}
+object TrankRifleProj:Projectile
+{
+    set Velocity 900
+    set Deceleration 5
+    set DropAcceleration 40
+    set DmgHeadMin 250
+    set DmgHeadMax 350
+    set DmgType 2
+    set ActorSpan 600
+}
+object RifleProj:Projectile
+{
+    set Velocity 900
+    set Deceleration 5
+    set DropAcceleration 40
+    set DmgHeadMin 400
+    set DmgHeadMax 500
+    set DmgType 1
+}
+object RailProj:Projectile
+{
+    set IsRailgun 1
+    set Velocity 2000
+    set Deceleration 5
+    set DropAcceleration 40
+    set DmgHeadMin 1000
+    set DmgHeadMax 2000
+    set DmgType 1
+}
+object ShotgunProj:Projectile
+{
+    set Velocity 1500
+    set Deceleration 5
+    set Drift 0.1
+    set DropAcceleration 40
+    set SpreadAngle 3.0
+    set SpreadShots 5
+    set DmgHeadMin 60
+    set DmgHeadMax 80
+    set DmgType 1
+}
+object FoamProj:Projectile
+{
+    set DmgHeadMin 2
+    set DmgHeadMax 3
+    set DmgType 4
+}
+object StasisProj:Projectile
+{
+    set DmgHeadMin 2
+    set DmgHeadMax 3
+    set DmgType 3
+}
+object ShrinkProj:Projectile
+{
+    set DmgHeadMin 5
+    set DmgHeadMax 15
+    set DmgType 5
+}
+)sss";
+
+    const pp::ProjectileScript script = pp::parseProjectileScript(kSss);
+    const auto* trank = script.findById("TrankProj");
+    const auto* trankRifle = script.findById("TrankRifleProj");
+    const auto* rifle = script.findById("RifleProj");
+    const auto* rail = script.findById("RailProj");
+    const auto* shotgun = script.findById("ShotgunProj");
+    const auto* foam = script.findById("FoamProj");
+    const auto* stasis = script.findById("StasisProj");
+    const auto* shrink = script.findById("ShrinkProj");
+    FW_REQUIRE(trank && trankRifle && rifle && rail && shotgun && foam && stasis && shrink);
+
+    // 1. TrankProj midpoint + bounds + maxRange preserved (ActorSpan 600 must NOT overwrite maxRange).
+    {
+        pp::FieldWeaponConfig cfg{};
+        const float origMaxRange = cfg.maxRange;
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *trank, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Sleep);
+        FW_REQUIRE_NEAR(cfg.payload.sleepDose, 225.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 0.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 250.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileDeceleration, 5.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileDropAcceleration, 40.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.maxRange, origMaxRange, 1e-6);
+        FW_REQUIRE(cfg.spreadShots == 1u);
+    }
+
+    // 2. TrankRifleProj roll clamping (min / max / out-of-range).
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *trankRifle, -5.0f));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Sleep);
+        FW_REQUIRE_NEAR(cfg.payload.sleepDose, 250.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 900.0, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *trankRifle, 9.0f));
+        FW_REQUIRE_NEAR(cfg.payload.sleepDose, 350.0, 1e-6);
+    }
+
+    // 3. RifleProj and RailProj Wound payloads.
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *rifle, 0.5f));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
+        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 450.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 900.0, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *rail, 1.0f));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
+        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 2000.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 2000.0, 1e-6);
+    }
+
+    // 4. ShotgunProj spread metadata preserved.
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *shotgun, 0.0f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
+        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 60.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.spreadAngleDeg, 3.0, 1e-6);
+        FW_REQUIRE(cfg.spreadShots == 5u);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 1500.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileDrift, 0.1, 1e-6);
+    }
+
+    // 5. Unsupported DmgTypes (Foam, Stasis, Shrink) fail closed and leave config untouched.
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *rifle, 0.5f));
+        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *foam, 0.5f));
+        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *stasis, 0.5f));
+        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *shrink, 0.5f));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
+        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 450.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 900.0, 1e-6);
+    }
+
+    // 6. Firing a TrankProj-configured weapon sedates an actor using real TranqPoints threshold.
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *trank, 0.5f)); // 225 sleep dose
+        pp::FieldWeaponState st = pp::makeFieldWeaponState(cfg);
+        std::vector<pp::ShotActorTarget> targets{makeBoxTarget(10u, {0.0f, 1.0f, 10.0f}, {1.0f, 1.0f, 1.0f})};
+        std::vector<pp::ActorVitalState> vitals(1u);
+        vitals[0].maxHealth = 1000.0f;
+        vitals[0].health = 1000.0f;
+        vitals[0].sleepThreshold = 300.0f; // Utahraptor-like TranqPoints midpoint
+
+        pp::FieldWeaponRay ray{};
+        ray.origin = {0.0f, 1.0f, 0.0f};
+        ray.direction = {0.0f, 0.0f, 1.0f};
+        pp::FieldWeaponInput fire{};
+        fire.fireHeld = true;
+
+        const auto r1 = pp::stepFieldWeapon(st, cfg, fire, 0.0f, ray, targets, vitals);
+        FW_REQUIRE(r1.fired && r1.shot.impact.affected);
+        FW_REQUIRE(vitals[0].status == pp::ActorVitalStatus::Awake);
+        FW_REQUIRE_NEAR(vitals[0].sleepMeter, 225.0, 1e-6);
+
+        fire.fireHeld = false;
+        (void)pp::stepFieldWeapon(st, cfg, fire, 0.6f, ray, targets, vitals);
+        fire.fireHeld = true;
+        const auto r2 = pp::stepFieldWeapon(st, cfg, fire, 0.0f, ray, targets, vitals);
+        FW_REQUIRE(r2.fired && r2.shot.impact.transitionedToAsleep);
+        FW_REQUIRE(vitals[0].status == pp::ActorVitalStatus::Asleep);
+    }
+
+    // 7. Invalid negative ballistics fail isValidFieldWeaponConfig.
+    {
+        pp::FieldWeaponConfig bad{};
+        bad.spreadShots = 0u;
+        FW_REQUIRE(!pp::isValidFieldWeaponConfig(bad));
+        bad = pp::FieldWeaponConfig{};
+        bad.projectileVelocity = -1.0f;
+        FW_REQUIRE(!pp::isValidFieldWeaponConfig(bad));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -714,6 +923,7 @@ int main() {
         testAmmoAndReload();
         testMovingTargetsWorldOcclusionAndPayloads();
         testValidationAndFailClosed();
+        testProjectileSpecBinding();
         std::cout << "field_weapon_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {
