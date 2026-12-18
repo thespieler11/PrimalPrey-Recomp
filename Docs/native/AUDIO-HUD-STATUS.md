@@ -712,3 +712,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2267` (`Run-AudioHud.ps1 -Action build -Num 2267`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.99s` with 0 errors and 0 warnings (`Exit=0`). (Run `2266` caught a 2-arg `SoftwareAudioMixer` constructor call in the new test, fixed immediately.)
 - Filtered CTest `2268` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.24s).
 - Full CTest `2269` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`).
+
+
+## Implemented (Turn 35)
+
+### Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added optional `IAudioBackend* liveTarget = nullptr` parameter to `WeaponLoopController::update()` so live gain updates for an already-playing weapon hum loop route through `liveTarget` (while start/stop always go through `backend`).
+- Wired `WeaponLoopController` into `SoundRuntime`:
+  - `SoundRuntime::update()` now keeps the equipped-weapon idle loop (`SDWRail` / `SDWShrink` vtable[17]/[18], `ElectronRod` corpus companion) synchronized with `snapshot.weapon.name` and live-scaled by `Sfx` bus gain, ducking, and `AreaLimitations::soundPct` via `resolvedTarget`.
+  - Added `stopWeaponLoop()`, `activeWeaponLoop()`, `activeWeaponLoopCue()`, `weaponLoopGain()`, and `weaponLoop()` accessors matching `callBoxLoop*`.
+  - `setSoundEnabled(false)`, `stopAllSounds()`, and `reset()` cleanly stop the weapon loop; `stopAllSounds()` also accounts for `weaponLoop_.isActive()` in its idle guard.
+  - `formatSoundStatus()` now reports `wp_loop=` and `wp_gain=`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSoundRuntimeWeaponLoop()` verifying end-to-end `AudioHudSession::step()` / `SoundRuntime::update()` Railgun start, `formatSoundStatus()` `wp_loop=`/`wp_gain=`, `AreaLimitations` + `Sfx` bus live-scaling through a `LiveSpy` `liveTarget`, weapon switch (`SDWShrink`), non-looping weapon stop (`Rifle`), `stopAllSounds()`, `setSoundEnabled(false)`, and `reset()`.
+
+## Verification (Turn 35)
+- Build `2271` (`Run-AudioHud.ps1 -Action build -Num 2271`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.9s` (`Exit=0`). (Initial build `2270` caught missing `noexcept`/`outputSampleRate` overrides on the new `LiveSpy` test double, fixed immediately.)
+- Filtered CTest `2272` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.28 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.26s).
+- Full CTest `2273` (no filter, 82 tests): `82/82` passed (`100%`, `20.44 sec`, `Exit=0`).

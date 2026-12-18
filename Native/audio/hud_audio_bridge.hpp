@@ -198,13 +198,16 @@ std::string_view weaponIdleLoopCueForName(std::string_view weaponName) noexcept;
 class WeaponLoopController {
 public:
     // Update the active weapon loop to match `activeWeaponName`.
+    // If `liveTarget` is non-null, live gain updates for an already-playing loop
+    // are sent through it; start/stop always go through `backend`.
     // Returns true if a new loop voice was started.
     bool update(IAudioBackend& backend,
                 const AudioBank& bank,
                 AudioCueTable& cues,
                 std::string_view activeWeaponName,
                 const ListenerState& listener,
-                float gainScale = 1.0f);
+                float gainScale = 1.0f,
+                IAudioBackend* liveTarget = nullptr);
 
     // Live-scale the currently active loop voice without restarting it.
     // Returns true if an active voice was updated.

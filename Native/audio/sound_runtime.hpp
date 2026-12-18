@@ -184,6 +184,13 @@ public:
         return callBoxLoopVoice_ != kInvalidVoice ? callBoxLoopEffectiveGain_ : 0.0f;
     }
 
+    // Equipped-weapon idle hum loop controls (SDWRail / SDWShrink vtable[17]/[18]).
+    void stopWeaponLoop() noexcept;
+    VoiceHandle activeWeaponLoop() const noexcept { return weaponLoop_.activeVoice(); }
+    const std::string& activeWeaponLoopCue() const noexcept { return weaponLoop_.activeCueId(); }
+    float weaponLoopGain() const noexcept { return weaponLoop_.effectiveGain(); }
+    const WeaponLoopController& weaponLoop() const noexcept { return weaponLoop_; }
+
     void reset() noexcept;
 
     IAudioBackend& backend() noexcept { return backend_; }
@@ -230,6 +237,7 @@ private:
     ScriptAudioConfig scriptConfig_;
     WeatherAudioController weather_;
     HudAudioDispatcher hudDispatcher_;
+    WeaponLoopController weaponLoop_;
     ScheduledSoundQueue scheduler_;
     std::vector<AmbientEmitter> emitters_;
     VoiceHandle callBoxLoopVoice_ = kInvalidVoice;

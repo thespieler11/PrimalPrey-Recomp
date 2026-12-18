@@ -3173,6 +3173,119 @@ void testWeaponLoopController() {
           "stop() on inactive WeaponLoopController is safe and idempotent");
 }
 
+void testSoundRuntimeWeaponLoop() {
+    using namespace pp::audio;
+
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    auto& rt = session.sound();
+
+    rt.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 1000));
+    rt.bank().addClip(makeConstClip("ws-shrinkray-hum-loop", 22050, 256, 1000));
+    rt.bank().addClip(makeConstClip("ws-electron-rod-humloop", 22050, 256, 1000));
+    rt.populateDefaultCues();
+
+    pp::hud::HudSnapshot snap{};
+    snap.weapon.name = "Railgun";
+    snap.areaLimitations.valid = true;
+    snap.areaLimitations.soundPct = 100.0f;
+
+    session.step(snap, 0.016);
+    const VoiceHandle railHandle = rt.activeWeaponLoop();
+    check(railHandle != kInvalidVoice &&
+              rt.activeWeaponLoopCue() == kWeaponCueRailgunLoop &&
+              mixer.isPlaying(railHandle) &&
+              std::fabs(rt.weaponLoopGain() - kWeaponLoopBaseGain) < 1e-4f,
+          "AudioHudSession::step starts Railgun idle loop via SoundRuntime");
+
+    const std::string statusOn = rt.formatSoundStatus();
+    check(statusOn.find("wp_loop=1") != std::string::npos &&
+              statusOn.find("wp_gain=") != std::string::npos,
+          "formatSoundStatus reports wp_loop=1 and wp_gain");
+
+    // Live-scale via AreaLimitations soundPct and Sfx bus gain through liveTarget.
+    struct LiveSpy final : IAudioBackend {
+        int updateCalls = 0;
+        VoiceHandle lastHandle = kInvalidVoice;
+        float lastGain = -1.0f;
+        std::uint32_t outputSampleRate() const noexcept override { return 44100; }
+        VoiceHandle play(const AudioClip&, const SpatialSoundParams&) override { return kInvalidVoice; }
+        void stop(VoiceHandle) override {}
+        void stopAll() override {}
+        bool isPlaying(VoiceHandle) const noexcept override { return false; }
+        std::size_t activeVoiceCount() const noexcept override { return 0; }
+        void setListener(const ListenerState&) noexcept override {}
+        void setMasterGain(float) noexcept override {}
+        float masterGain() const noexcept override { return 1.0f; }
+        bool updateVoiceParams(VoiceHandle h, const SpatialSoundParams& p) noexcept override {
+            ++updateCalls;
+            lastHandle = h;
+            lastGain = p.baseGain;
+            return true;
+        }
+    } spy;
+
+    snap.areaLimitations.soundPct = 50.0f;
+    rt.buses().setBusGain(AudioBus::Sfx, 0.5f);
+    session.step(snap, 0.016, {}, {}, 0.0f, &spy);
+    const float expectedScaled = kWeaponLoopBaseGain * 0.5f * 0.5f;
+    check(rt.activeWeaponLoop() == railHandle &&
+              std::fabs(rt.weaponLoopGain() - expectedScaled) < 1e-4f &&
+              spy.updateCalls == 1 &&
+              spy.lastHandle == railHandle &&
+              std::fabs(spy.lastGain - expectedScaled) < 1e-4f,
+          "SoundRuntime live-scales weapon loop via AreaLimitations and Sfx bus on liveTarget");
+
+    // Switch weapon to Shrink Ray -> old loop stopped, new loop started.
+    snap.weapon.name = "SDWShrink";
+    session.step(snap, 0.016);
+    const VoiceHandle shrinkHandle = rt.activeWeaponLoop();
+    check(shrinkHandle != kInvalidVoice &&
+              shrinkHandle != railHandle &&
+              !mixer.isPlaying(railHandle) &&
+              mixer.isPlaying(shrinkHandle) &&
+              rt.activeWeaponLoopCue() == kWeaponCueShrinkrayLoop,
+          "switching weapon to SDWShrink transitions active weapon loop");
+
+    // Switch to non-looping weapon -> loop stopped cleanly.
+    snap.weapon.name = "Rifle";
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() == kInvalidVoice &&
+              !mixer.isPlaying(shrinkHandle) &&
+              rt.weaponLoopGain() == 0.0f &&
+              rt.formatSoundStatus().find("wp_loop=0") != std::string::npos,
+          "switching to Rifle stops weapon loop and updates formatSoundStatus");
+
+    // Re-equip ElectronRod and verify stopAllSounds() stops it and reports count.
+    snap.weapon.name = "ElectronRod";
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() != kInvalidVoice,
+          "ElectronRod starts weapon loop before stopAllSounds");
+    std::string stopMsg;
+    const std::size_t stopped = rt.stopAllSounds(&stopMsg);
+    check(stopped == 1 && rt.activeWeaponLoop() == kInvalidVoice &&
+              mixer.activeVoiceCount() == 0,
+          "stopAllSounds stops active weapon loop voice");
+
+    // Re-equip and verify setSoundEnabled(false) stops it immediately.
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() != kInvalidVoice,
+          "weapon loop restarts after stopAllSounds while weapon stays equipped");
+    rt.setSoundEnabled(false);
+    check(rt.activeWeaponLoop() == kInvalidVoice && mixer.activeVoiceCount() == 0,
+          "setSoundEnabled(false) stops active weapon loop immediately");
+
+    // Re-enable, step, and verify reset() stops it cleanly.
+    rt.setSoundEnabled(true);
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() != kInvalidVoice,
+          "weapon loop starts again after re-enabling sound");
+    rt.reset();
+    check(rt.activeWeaponLoop() == kInvalidVoice && mixer.activeVoiceCount() == 0 &&
+              rt.weaponLoopGain() == 0.0f,
+          "SoundRuntime::reset stops active weapon loop and clears gain");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -3199,6 +3312,7 @@ int main(int argc, char** argv) {
         testAudioHudSession();
         testLiveTargetAndEmitterLifecycle();
         testWeaponLoopController();
+        testSoundRuntimeWeaponLoop();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

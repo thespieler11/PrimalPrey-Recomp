@@ -253,6 +253,11 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
         }
     }
 
+    // Keep live equipped-weapon idle loop (SDWRail / SDWShrink vtable[17]/[18])
+    // synchronized with snapshot.weapon.name and scaled by Sfx bus/duck/AreaLimitations.
+    weaponLoop_.update(backend_, bank_, cues_, snapshot.weapon.name,
+                       listener_, sfxGainScale(), &resolvedTarget);
+
     stats_.activeVoices = backend_.activeVoiceCount();
     stats_.pendingScheduled = scheduler_.pendingCount();
     return results;
@@ -460,7 +465,9 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
        << " wx_gain=" << weather_.effectiveLoopGain()
        << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
-       << " cb_gain=" << callBoxLoopGain();
+       << " cb_gain=" << callBoxLoopGain()
+       << " wp_loop=" << (weaponLoop_.isActive() ? 1 : 0)
+       << " wp_gain=" << weaponLoop_.effectiveGain();
     return ss.str();
 }
 
@@ -478,6 +485,7 @@ void SoundRuntime::setSoundEnabled(bool enabled) noexcept {
         scheduler_.clear();
         weather_.stopLoop(backend_);
         stopCallBoxLoop();
+        weaponLoop_.stop(backend_);
         stopAllEmitters();
         backend_.stopAll();
         stats_.activeVoices = backend_.activeVoiceCount();
@@ -511,6 +519,7 @@ std::size_t SoundRuntime::stopAllSounds(std::string* outMessage) noexcept {
         [](const AmbientEmitter& em) { return em.activeVoice != kInvalidVoice; });
     if (voicesBefore == 0 && pendingBefore == 0 &&
         callBoxLoopVoice_ == kInvalidVoice &&
+        !weaponLoop_.isActive() &&
         weather_.loopVoice() == kInvalidVoice &&
         !hasEmitterVoice) {
         if (outMessage) {
@@ -522,6 +531,7 @@ std::size_t SoundRuntime::stopAllSounds(std::string* outMessage) noexcept {
     scheduler_.clear();
     weather_.stopLoop(backend_);
     stopCallBoxLoop();
+    weaponLoop_.stop(backend_);
     stopAllEmitters();
     backend_.stopAll();
     stats_.activeVoices = backend_.activeVoiceCount();
@@ -760,11 +770,19 @@ void SoundRuntime::stopCallBoxLoop() noexcept {
     }
 }
 
+void SoundRuntime::stopWeaponLoop() noexcept {
+    if (weaponLoop_.isActive()) {
+        weaponLoop_.stop(backend_);
+        stats_.activeVoices = backend_.activeVoiceCount();
+    }
+}
+
 void SoundRuntime::reset() noexcept {
     hudDispatcher_.reset();
     scheduler_.clear();
     weather_.stopLoop(backend_);
     stopCallBoxLoop();
+    weaponLoop_.stop(backend_);
     clearEmitters();
     cues_.resetCursors();
     areaLimits_ = {};

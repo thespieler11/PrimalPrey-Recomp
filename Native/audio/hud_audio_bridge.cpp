@@ -425,7 +425,8 @@ bool WeaponLoopController::update(IAudioBackend& backend,
                                   AudioCueTable& cues,
                                   std::string_view activeWeaponName,
                                   const ListenerState& listener,
-                                  float gainScale) {
+                                  float gainScale,
+                                  IAudioBackend* liveTarget) {
     const std::string_view desiredCue = weaponIdleLoopCueForName(activeWeaponName);
     const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
 
@@ -441,7 +442,15 @@ bool WeaponLoopController::update(IAudioBackend& backend,
     }
 
     if (activeVoice_ != kInvalidVoice && activeCueId_ == desiredCue) {
-        updateGain(backend, listener, clampedScale);
+        if (liveTarget) {
+            SpatialSoundParams params =
+                makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
+            params.loop = true;
+            effectiveGain_ = params.baseGain;
+            liveTarget->updateVoiceParams(activeVoice_, params);
+        } else {
+            updateGain(backend, listener, clampedScale);
+        }
         return false;
     }
 
