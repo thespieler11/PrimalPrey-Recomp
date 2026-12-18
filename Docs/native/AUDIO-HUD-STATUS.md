@@ -208,6 +208,31 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2093` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.25 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 - Direct corpus output: `SOUND_SCENE_CORPUS step=as-footstep-big01 deathdrop=dyno-death-drop`, `AUDIO_HUD_TESTS passed`.
 
+## Implemented (Turn 11)
+
+### 1. Unified Audio Coordinator (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `pp::audio::SoundRuntime` integrating `AudioBank`, `AudioCueTable`, `HudAudioDispatcher`, `WeatherAudioController`, `ScheduledSoundQueue`, and `AreaLimitations` (`VA 0x005F331C`) sound scaling behind one deterministic frame-update interface:
+  - `loadCorpus(audioDir, scriptsDir, errors)`: loads WAV corpus, populates default cues, parses `weather.sss`, `Equip.sss`, `Dinosaurs.sss`, and `Projectiles.sss`, and binds script/projectile cues.
+  - `update(snapshot, dtSec, triggers, eyeHeight)`: syncs listener from `HudSnapshot`, caches `AreaLimitations`, dispatches HUD edge/action events with `soundPct` scaling, and ticks delayed one-shots.
+  - Convenience helpers `setWeather()`, `updateWeatherIntensity()`, `stopWeather()`, `triggerThunder()`, `playDinoCueAt()`, `playProjectileImpactAt()`, `scheduleDinoDeathDrop()`, and `SoundRuntimeStats` telemetry.
+
+### 2. Wind Conversion Constants & Cardinal Helper (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`)
+- Grounded `mpsToMph()` in exact `SWeather::vtable[1]` constants from `_local_disasm/floats_and_tables.txt`:
+  - `kSecondsPerHour = 3600.0` (`VA 0x005C4930`, xref `0x004D7DD6`).
+  - `kMetersPerMile = 1609.344` (`VA 0x005C4928`, xref `0x004D7DDC`).
+- Added `mphToMps()` inverse helper and `windDirectionCardinal(deg)` 8-point compass helper (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`).
+
+### 3. Build & Tests (`Native/CMakeLists.txt`, `Native/tests/audio_hud_tests.cpp`)
+- Registered `audio/sound_runtime.cpp` in `PreyAudioHudTests`.
+- Added `testSoundRuntimeAndWindConstants()` to `audio_hud_synthetic` verifying exact `SWeather` wind constants, round-trip `mpsToMph`/`mphToMps`, 8-point cardinal wraparound, `SoundRuntime` listener sync, `AreaLimitations` gain scaling on weapon fire and dino cues, projectile impact lookup, delayed death-drop scheduling, `SoundRuntimeStats`, and `reset()`.
+- Added `SOUND_RUNTIME_CORPUS` smoke test in `audio_hud_corpus` driving a full corpus frame (`loadCorpus`, footstep, shot, rain weather loop, thunder, and scheduled `TRex` death-drop).
+
+### 4. Verification (Turn 11)
+- Build `2097` (`Run-AudioHud.ps1 -Action build -Num 2097`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `2.24s` with 0 errors and 0 warnings (after fixing `using namespace pp::audio;` in the corpus block following `2094`, and tightening two `AreaLimitations` gain assertions following `2096`).
+- Filtered CTest `2098` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.13s).
+- Full CTest `2099` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.28 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+- Direct corpus output: `SOUND_RUNTIME_CORPUS wavs=118 script_cues=72 proj_cues=22 hud_ev=2 sched_ev=1 thunder=1`, `AUDIO_HUD_TESTS passed`.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.

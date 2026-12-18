@@ -624,6 +624,7 @@ if(BUILD_TESTING)
         audio/audio_mixer.cpp
         audio/hud_audio_bridge.cpp
         audio/script_audio.cpp
+        audio/sound_runtime.cpp
         audio/sound_scene.cpp
         audio/wasapi_backend.cpp
         audio/weather_audio.cpp

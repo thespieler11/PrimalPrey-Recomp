@@ -240,6 +240,14 @@ float normalizeAngleDeg(float deg) noexcept {
     return a;
 }
 
+const char* windDirectionCardinal(float deg) noexcept {
+    static constexpr std::array<const char*, 8> kCardinals = {
+        "N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    const float norm = normalizeAngleDeg(deg);
+    const std::size_t idx = static_cast<std::size_t>((norm + 22.5f) / 45.0f) % 8u;
+    return kCardinals[idx];
+}
+
 float computeBearingDegrees(float dx, float dz) noexcept {
     if (std::fabs(dx) < 1e-6f && std::fabs(dz) < 1e-6f) return 0.0f;
     // +Z is North (0 deg), +X is East (90 deg), clockwise.

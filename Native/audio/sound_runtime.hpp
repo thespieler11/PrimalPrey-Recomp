@@ -1,0 +1,117 @@
+#pragma once
+
+#include "audio/audio_mixer.hpp"
+#include "audio/hud_audio_bridge.hpp"
+#include "audio/script_audio.hpp"
+#include "audio/sound_scene.hpp"
+#include "audio/weather_audio.hpp"
+#include "hud/hud_layout.hpp"
+
+#include <cstddef>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::audio {
+
+struct SoundRuntimeStats {
+    std::size_t updateCalls = 0;
+    std::size_t dispatchedHudEvents = 0;
+    std::size_t firedScheduledEvents = 0;
+    std::size_t playedDinoCues = 0;
+    std::size_t playedProjectileImpacts = 0;
+    std::size_t playedThunder = 0;
+    std::size_t activeVoices = 0;
+    std::size_t pendingScheduled = 0;
+};
+
+// Unified headless audio runtime coordinator tying together:
+//   - AudioBank (decoded corpus WAVs)
+//   - AudioCueTable (default + Equip/Dinosaurs/Projectiles bindings)
+//   - HudAudioDispatcher (HUD snapshot edge detection & listener sync)
+//   - WeatherAudioController (ambient loop + deterministic thunder)
+//   - ScheduledSoundQueue (delayed one-shots such as DeathDropSoundDelay)
+//   - AreaLimitations sound scaling (PrimalPrey.exe VA 0x005F331C)
+class SoundRuntime {
+public:
+    explicit SoundRuntime(IAudioBackend& backend) noexcept : backend_(backend) {}
+
+    // Load WAV corpus from `audioDir` and optionally parse weather.sss,
+    // Equip.sss, Dinosaurs.sss, and Projectiles.sss from `scriptsDir`.
+    // Returns false if `audioDir` fails to load or any required script fails
+    // to parse. Missing optional scripts are recorded in `errors` only if
+    // unreadable.
+    bool loadCorpus(const std::filesystem::path& audioDir,
+                    const std::filesystem::path& scriptsDir,
+                    std::vector<std::string>* errors = nullptr);
+
+    // Populate cue defaults from the currently loaded bank (useful for
+    // synthetic tests that inject clips directly via bank()).
+    void populateDefaultCues();
+
+    // Advance one frame: sync listener from HUD snapshot, cache AreaLimitations,
+    // dispatch HUD edge/action audio events, and tick scheduled one-shots.
+    std::vector<CuePlayResult> update(const pp::hud::HudSnapshot& snapshot,
+                                      double dtSec,
+                                      const HudAudioTriggers& triggers = {},
+                                      float eyeHeight = 0.0f);
+
+    // Weather ambient loop & thunder helpers (using current listener/area limits).
+    bool setWeather(std::string_view elementName, float elementCount);
+    float updateWeatherIntensity(float elementCount, SoftwareAudioMixer* mixer = nullptr) noexcept;
+    void stopWeather() noexcept;
+    CuePlayResult triggerThunder(float precipLevel, const SpatialSoundParams& params = {});
+
+    // Scene helpers with automatic AreaLimitations soundPct scaling.
+    CuePlayResult playDinoCueAt(std::string_view dinoName,
+                                DinoCueKind kind,
+                                const SpatialSoundParams& params,
+                                std::size_t fallbackVariantIndex = 0);
+
+    CuePlayResult playProjectileImpactAt(std::string_view schemeName,
+                                         std::string_view material,
+                                         const SpatialSoundParams& params);
+
+    void scheduleDinoDeathDrop(std::string_view dinoName,
+                               const SpatialSoundParams& params,
+                               std::size_t fallbackVariantIndex = 0);
+
+    void reset() noexcept;
+
+    IAudioBackend& backend() noexcept { return backend_; }
+    AudioBank& bank() noexcept { return bank_; }
+    const AudioBank& bank() const noexcept { return bank_; }
+    AudioCueTable& cues() noexcept { return cues_; }
+    const AudioCueTable& cues() const noexcept { return cues_; }
+    ScriptAudioConfig& scriptConfig() noexcept { return scriptConfig_; }
+    const ScriptAudioConfig& scriptConfig() const noexcept { return scriptConfig_; }
+    WeatherAudioController& weather() noexcept { return weather_; }
+    const WeatherAudioController& weather() const noexcept { return weather_; }
+    ScheduledSoundQueue& scheduler() noexcept { return scheduler_; }
+    const ScheduledSoundQueue& scheduler() const noexcept { return scheduler_; }
+    const ListenerState& listener() const noexcept { return listener_; }
+    const pp::hud::AreaLimitations& areaLimitations() const noexcept { return areaLimits_; }
+    const SoundRuntimeStats& stats() const noexcept { return stats_; }
+
+    std::size_t boundScriptCues() const noexcept { return boundScriptCues_; }
+    std::size_t boundProjectileCues() const noexcept { return boundProjectileCues_; }
+
+private:
+    SpatialSoundParams scaleParams(SpatialSoundParams params) const noexcept;
+
+    IAudioBackend& backend_;
+    AudioBank bank_;
+    AudioCueTable cues_;
+    ScriptAudioConfig scriptConfig_;
+    WeatherAudioController weather_;
+    HudAudioDispatcher hudDispatcher_;
+    ScheduledSoundQueue scheduler_;
+    ListenerState listener_{};
+    pp::hud::AreaLimitations areaLimits_{};
+    SoundRuntimeStats stats_{};
+    std::size_t boundScriptCues_ = 0;
+    std::size_t boundProjectileCues_ = 0;
+};
+
+} // namespace pp::audio

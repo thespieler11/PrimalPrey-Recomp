@@ -239,7 +239,24 @@ struct HudVitalsState {
     float windSpeedMps = 0.0f;        // game_wind_mps
 };
 
-inline float mpsToMph(float mps) noexcept { return mps * 2.23693629f; }
+// Exact wind speed conversion constants cited from PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
+// - 0x005C4930 (f64 3600.0)   xref 0x004D7DD6 SWeather::vtable[1] (vt=0x005C4910)
+// - 0x005C4928 (f64 1609.344) xref 0x004D7DDC SWeather::vtable[1] (vt=0x005C4910)
+inline constexpr double kSecondsPerHour = 3600.0;
+inline constexpr double kMetersPerMile = 1609.344;
+
+inline float mpsToMph(float mps) noexcept {
+    return static_cast<float>(static_cast<double>(mps) * (kSecondsPerHour / kMetersPerMile));
+}
+
+inline float mphToMps(float mph) noexcept {
+    return static_cast<float>(static_cast<double>(mph) * (kMetersPerMile / kSecondsPerHour));
+}
+
+// 8-point compass cardinal label for a bearing/wind direction in degrees
+// (+Z = 0 deg "N", +X = 90 deg "E", clockwise).
+const char* windDirectionCardinal(float deg) noexcept;
 
 struct BitmapFontMetrics {
     float glyphWidth = 10.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity

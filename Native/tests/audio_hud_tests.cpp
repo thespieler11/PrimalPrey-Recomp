@@ -3,6 +3,7 @@
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/hud_audio_bridge.hpp"
 #include "audio/script_audio.hpp"
+#include "audio/sound_runtime.hpp"
 #include "audio/sound_scene.hpp"
 #include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
@@ -658,6 +659,53 @@ void runCorpusTests(int argc, char** argv) {
                 std::cout << "SOUND_SCENE_CORPUS step=" << dinoStep.stem
                           << " deathdrop=" << fired[0].stem << "\n";
             }
+
+            // Unified SoundRuntime corpus smoke test.
+            {
+                using namespace pp::audio;
+                SoftwareAudioMixer rtMixer(44100);
+                SoundRuntime runtime(rtMixer);
+                std::vector<std::string> rtErrs;
+                const bool rtLoaded = runtime.loadCorpus(waveRoot, sssRoot, &rtErrs);
+                check(rtLoaded && rtErrs.empty(), "SoundRuntime::loadCorpus succeeds on corpus");
+                check(runtime.bank().stats().fileCount == 118,
+                      "SoundRuntime loads 118 corpus WAVs");
+                check(runtime.boundScriptCues() > 0 && runtime.boundProjectileCues() > 0,
+                      "SoundRuntime binds script and projectile cues");
+
+                pp::hud::HudSnapshot s0{};
+                s0.viewerYawDeg = 0.0f;
+                s0.weapon.name = "Rifle";
+                s0.weapon.ammoInMag = 5;
+                s0.areaLimitations = {true, 100.0f, 100.0f, 60.0f};
+                HudAudioTriggers tr{};
+                tr.footstep = true;
+                auto r0 = runtime.update(s0, 0.016, tr);
+                check(!r0.empty(), "SoundRuntime::update emits corpus footstep");
+
+                pp::hud::HudSnapshot s1 = s0;
+                s1.weapon.ammoInMag = 4;
+                auto r1 = runtime.update(s1, 0.016);
+                check(!r1.empty(), "SoundRuntime::update emits corpus shot");
+
+                runtime.setWeather("WeatherElementRain", 120.0f);
+                auto thunder = runtime.triggerThunder(0.8f);
+                check(thunder.ok(), "SoundRuntime::triggerThunder plays corpus clip");
+
+                SpatialSoundParams dp{};
+                dp.position = {12.0f, 0.0f, 8.0f};
+                runtime.scheduleDinoDeathDrop("TRex", dp);
+                auto afterDeath = runtime.update(s1, 10.0);
+                check(!afterDeath.empty(), "SoundRuntime fires scheduled death-drop");
+
+                const auto& st = runtime.stats();
+                std::cout << "SOUND_RUNTIME_CORPUS wavs=" << runtime.bank().stats().fileCount
+                          << " script_cues=" << runtime.boundScriptCues()
+                          << " proj_cues=" << runtime.boundProjectileCues()
+                          << " hud_ev=" << st.dispatchedHudEvents
+                          << " sched_ev=" << st.firedScheduledEvents
+                          << " thunder=" << st.playedThunder << "\n";
+            }
         }
     }
 
@@ -1201,6 +1249,115 @@ void testSoundScene() {
           "ScheduledSoundQueue fires death-drop when delay expires");
 }
 
+void testSoundRuntimeAndWindConstants() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    // Exact SWeather::vtable[1] wind conversion constants (0x005C4930 / 0x005C4928).
+    check(near(static_cast<float>(kSecondsPerHour), 3600.0f), "kSecondsPerHour == 3600");
+    check(near(static_cast<float>(kMetersPerMile), 1609.344f), "kMetersPerMile == 1609.344");
+    const float mph = mpsToMph(10.0f);
+    check(near(mph, 22.36936f, 1e-3f), "mpsToMph(10) matches SWeather exact ratio");
+    check(near(mphToMps(mph), 10.0f, 1e-4f), "mphToMps round-trip");
+
+    // 8-point cardinal wind labels including wraparound.
+    check(std::string(windDirectionCardinal(0.0f)) == "N", "wind 0 -> N");
+    check(std::string(windDirectionCardinal(350.0f)) == "N", "wind 350 -> N");
+    check(std::string(windDirectionCardinal(45.0f)) == "NE", "wind 45 -> NE");
+    check(std::string(windDirectionCardinal(90.0f)) == "E", "wind 90 -> E");
+    check(std::string(windDirectionCardinal(135.0f)) == "SE", "wind 135 -> SE");
+    check(std::string(windDirectionCardinal(180.0f)) == "S", "wind 180 -> S");
+    check(std::string(windDirectionCardinal(225.0f)) == "SW", "wind 225 -> SW");
+    check(std::string(windDirectionCardinal(270.0f)) == "W", "wind 270 -> W");
+    check(std::string(windDirectionCardinal(315.0f)) == "NW", "wind 315 -> NW");
+
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime rt(mixer);
+    auto addClip = [&](const char* stem, AudioCueCategory cat) {
+        AudioClip c;
+        c.stem = stem;
+        c.category = cat;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(128, 9000);
+        rt.bank().addClip(std::move(c));
+    };
+    addClip("rifle_fire", AudioCueCategory::WeaponFire);
+    addClip("step_dirt", AudioCueCategory::FootstepDirt);
+    addClip("dino_die", AudioCueCategory::DinoDeath);
+    addClip("dino_step", AudioCueCategory::FootstepDirt);
+    addClip("ps-bhit-rock01", AudioCueCategory::Unknown);
+    rt.populateDefaultCues();
+
+    DinoAudioEntry dino{};
+    dino.name = "Raptor";
+    dino.deathDropSoundDelaySec = 0.4f;
+    dino.footSoundStems = {"dino_step"};
+    rt.scriptConfig().dinos.push_back(dino);
+
+    ProjectileCollisionAudio proj{};
+    proj.name = "ProjBullet";
+    proj.stemsByMaterial["rock"] = {"ps-bhit-rock01"};
+    rt.scriptConfig().projectileCollisions.push_back(proj);
+
+    bindScriptAudioCues(rt.cues(), rt.scriptConfig());
+    bindProjectileCollisionCues(rt.cues(), rt.scriptConfig().projectileCollisions);
+
+    HudSnapshot snap0{};
+    snap0.viewerX = 10.0f;
+    snap0.viewerZ = 20.0f;
+    snap0.viewerYawDeg = 90.0f;
+    snap0.weapon.name = "Rifle";
+    snap0.weapon.ammoInMag = 5;
+    snap0.areaLimitations = {true, 100.0f, 100.0f, 50.0f};
+
+    auto f0 = rt.update(snap0, 0.016);
+    check(f0.empty(), "SoundRuntime baseline update emits no weapon events");
+    check(near(rt.listener().position.x, 10.0f) && near(rt.listener().position.z, 20.0f),
+          "SoundRuntime syncs listener position");
+    check(near(rt.listener().forward.x, 1.0f, 1e-4f) &&
+              near(rt.listener().forward.z, 0.0f, 1e-4f),
+          "SoundRuntime syncs listener forward for yaw 90");
+
+    HudSnapshot snap1 = snap0;
+    snap1.weapon.ammoInMag = 4;
+    auto f1 = rt.update(snap1, 0.016);
+    check(f1.size() == 1 && f1[0].ok(), "SoundRuntime emits weapon fire on ammo drop");
+    check(f1[0].gains.leftGain <= 0.51f && f1[0].gains.rightGain <= 0.51f &&
+              f1[0].gains.leftGain > 0.0f && f1[0].gains.rightGain > 0.0f,
+          "SoundRuntime applies 50% AreaLimitations scaling to weapon fire");
+
+    SpatialSoundParams p{};
+    p.position = {10.0f, 0.0f, 20.0f};
+    auto dc = rt.playDinoCueAt("Raptor", DinoCueKind::Foot, p);
+    check(dc.ok() && dc.stem == "dino_step", "SoundRuntime plays dino cue");
+    check(dc.gains.leftGain <= 0.51f && dc.gains.rightGain <= 0.51f &&
+              dc.gains.leftGain > 0.0f && dc.gains.rightGain > 0.0f,
+          "SoundRuntime scales dino cue by AreaLimitations");
+
+    auto pi = rt.playProjectileImpactAt("ProjBullet", "rock", p);
+    check(pi.ok() && pi.stem == "ps-bhit-rock01", "SoundRuntime plays projectile impact");
+
+    rt.scheduleDinoDeathDrop("Raptor", p);
+    check(rt.scheduler().pendingCount() == 1, "SoundRuntime schedules death-drop");
+    auto noneYet = rt.update(snap1, 0.2);
+    check(noneYet.empty() && rt.scheduler().pendingCount() == 1,
+          "SoundRuntime holds death-drop before delay");
+    auto fired = rt.update(snap1, 0.25);
+    check(fired.size() == 1 && fired[0].ok() && fired[0].stem == "dino_die",
+          "SoundRuntime fires scheduled death-drop");
+
+    const auto& st = rt.stats();
+    check(st.updateCalls == 4 && st.dispatchedHudEvents == 1 &&
+              st.firedScheduledEvents == 1 && st.playedDinoCues == 1 &&
+              st.playedProjectileImpacts == 1,
+          "SoundRuntimeStats counters match");
+
+    rt.reset();
+    check(rt.stats().updateCalls == 0 && rt.scheduler().pendingCount() == 0,
+          "SoundRuntime::reset clears stats and pending queue");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1214,6 +1371,7 @@ int main(int argc, char** argv) {
         testWeatherAudio();
         testScriptAudio();
         testSoundScene();
+        testSoundRuntimeAndWindConstants();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
