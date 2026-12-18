@@ -7666,6 +7666,292 @@ void testPlacedModelVisibilityCacheAndCulledPassWarp(WarpHarness& harness) {
     }
 }
 
+void testPlacedModelVisibilityCacheHiddenReuseAndSubsetRebuild(WarpHarness& harness) {
+    constexpr std::array<float, 4> kBgClear{25.f / 255.f, 32.f / 255.f, 42.f / 255.f, 1.f};
+    constexpr Rgb8 kBgRgb{25u, 32u, 42u};
+    constexpr Rgb8 kNearLeftRgb{220u, 60u, 40u};
+    constexpr Rgb8 kNearRightRgb{235u, 195u, 35u};
+    constexpr Rgb8 kFarLeftRgb{55u, 110u, 230u};
+    constexpr Rgb8 kNearBotRightRgb{45u, 200u, 85u};
+    constexpr Rgb8 kFarCenterRgb{180u, 70u, 225u};
+    constexpr std::size_t kMaxVertsPerBatch = 10u;
+
+    const pp::Point eyeVis{0.f, 0.f, 0.f};
+    const pp::Point eyeHidden{0.f, 0.f, -50.f};
+    const pp::CameraMatrices camVisible =
+        makeTestCamera(eyeVis, pp::Point{0.f, 0.f, 1.f}, 1.f, 200.f);
+    const pp::CameraMatrices camHidden =
+        makeTestCamera(eyeHidden, pp::Point{0.f, 0.f, -1.f}, 1.f, 200.f);
+    const pp::CameraMatrices camSubset =
+        makeTestCamera(eyeVis, pp::Point{0.f, 0.f, 1.f}, 1.f, 80.f);
+    const pp::CameraMatrices camMixed =
+        makeTestCamera(eyeVis, pp::Point{0.f, 0.f, 1.f}, 1.f, 130.f);
+
+    const pp::FogParams fogA{true, 20.f, 220.f, kPolicyFogColor};
+    const pp::FogParams fogB{true, 0.f, 100.f, kAltPolicyFogColor};
+    const pp::FogParams fogHidden{true, 5.f, 50.f, kLegacyFogColor};
+    const pp::FogParams noFog{false, 0.f, 1.f, {0.f, 0.f, 0.f}};
+
+    auto makePlacedQuad = [&](std::size_t placementIndex,
+                              std::uint32_t textureId,
+                              pp::ModelRenderPass pass,
+                              pp::Point center,
+                              float halfExtent,
+                              const Rgb8& rgb,
+                              bool materialFogEnabled) -> pp::PlacedModelBatch {
+        pp::PlacedModelBatch pmb{};
+        pmb.placementIndex = placementIndex;
+        pmb.modelAssetId = static_cast<std::uint32_t>(placementIndex + 1u);
+        pmb.pass = pass;
+        pmb.worldOrigin = center;
+        pmb.materialFogEnabled = materialFogEnabled;
+        pmb.materialLit = false;
+        pmb.usesAdditiveBlend = false;
+
+        pp::DrawBatch& b = pmb.batch;
+        b.source = pp::BatchSourceKind::Model;
+        b.texture = pp::TextureRef{textureId, true, "vis_cache_tex_" + std::to_string(textureId)};
+        b.world = makeTranslationMatrix(center.x, center.y, center.z);
+        b.viewProjection = camVisible.viewProjection;
+        b.fog = materialFogEnabled ? fogA : noFog;
+        b.state.addressU = pp::AddressMode::Clamp;
+        b.state.addressV = pp::AddressMode::Clamp;
+        b.state.filter = pp::FilterMode::Point;
+        b.state.alpha = (pass == pp::ModelRenderPass::AlphaTest)
+                            ? pp::AlphaMode::AlphaTest
+                            : pp::AlphaMode::Opaque;
+        b.state.alphaReference = 0.5f;
+        b.state.depth = pp::DepthMode::ReadWrite;
+        b.state.cull = pp::CullMode::None;
+        b.state.frontCounterClockwise = false;
+        b.state.colorOrder = pp::ColorChannelOrder::Rgb;
+        b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+        const float h = halfExtent;
+        b.vertices = {
+            pp::SceneVertex{pp::Point{-h, -h, 0.f}, 0.f, 1.f, rgb, 255u},
+            pp::SceneVertex{pp::Point{+h, -h, 0.f}, 1.f, 1.f, rgb, 255u},
+            pp::SceneVertex{pp::Point{+h, +h, 0.f}, 1.f, 0.f, rgb, 255u},
+            pp::SceneVertex{pp::Point{-h, +h, 0.f}, 0.f, 0.f, rgb, 255u},
+        };
+        b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        return pmb;
+    };
+
+    // Synthetic 2-bucket scene with 5 non-overlapping quads:
+    //   Bucket 0 (Opaque, tex 1, fogged): 3 quads -> 2 split draw batches under kMaxVertsPerBatch=10
+    //     Chunk 0 (-20, +20,  40) -> (64,  64)
+    //     Chunk 1 (+20, +20,  40) -> (192, 64)
+    //     Chunk 2 (-60, -60, 120) -> (64, 192)
+    //   Bucket 1 (AlphaTest, tex 2, unfogged): 2 quads -> 1 draw batch
+    //     Chunk 3 (+20, -20,  40) -> (192, 192)
+    //     Chunk 4 (  0,   0, 140) -> (128, 128)
+    pp::PlacedModelScene scene{};
+    for (std::uint32_t texId : std::array<std::uint32_t, 2u>{{1u, 2u}}) {
+        pp::ModelTextureRequest req{};
+        req.textureId = texId;
+        req.kind = pp::ModelTextureKind::SolidColorRgba8;
+        req.label = "vis_cache_white_" + std::to_string(texId);
+        req.solidRgba = {255u, 255u, 255u, 255u};
+        scene.textureRequests.push_back(std::move(req));
+    }
+    scene.batches.push_back(makePlacedQuad(
+        0u, 1u, pp::ModelRenderPass::Opaque, pp::Point{-20.f, 20.f, 40.f}, 8.f, kNearLeftRgb, true));
+    scene.batches.push_back(makePlacedQuad(
+        1u, 1u, pp::ModelRenderPass::Opaque, pp::Point{20.f, 20.f, 40.f}, 8.f, kNearRightRgb, true));
+    scene.batches.push_back(makePlacedQuad(
+        2u, 1u, pp::ModelRenderPass::Opaque, pp::Point{-60.f, -60.f, 120.f}, 24.f, kFarLeftRgb, true));
+    scene.batches.push_back(makePlacedQuad(
+        3u, 2u, pp::ModelRenderPass::AlphaTest, pp::Point{20.f, -20.f, 40.f}, 8.f, kNearBotRightRgb, false));
+    scene.batches.push_back(makePlacedQuad(
+        4u, 2u, pp::ModelRenderPass::AlphaTest, pp::Point{0.f, 0.f, 140.f}, 28.f, kFarCenterRgb, false));
+
+    pp::d3d11::PlacedModelGpuCache gpuCache;
+    const pp::d3d11::PlacedModelUploadStats uploadStats =
+        gpuCache.uploadSceneTextures(harness.device(), scene);
+    BR_REQUIRE(uploadStats.failed == 0u && uploadStats.requested == 2u);
+
+    pp::PlacedModelVisibilityCache cache =
+        pp::PlacedModelVisibilityCache::build(scene, kMaxVertsPerBatch);
+    BR_REQUIRE(cache.staticBucketCount() == 2u && cache.unmergedBatchCount() == 0u);
+
+    const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+    auto renderCulledFrame = [&](pp::d3d11::PlacedModelSubmitStats& outStats,
+                                 const char* label) -> FrameReadback {
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(pp::d3d11::submitCulledPlacedModelPass(
+                          harness.renderer(), baseTarget, cache, gpuCache,
+                          pp::ModelPassFilter::OpaqueAndAlphaTest, &outStats, false),
+                      label);
+        return harness.readback();
+    };
+
+    auto expectFullClearFrame = [&](const FrameReadback& frame, const char* label) {
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8& px = frame.pixel(x, y);
+                if (std::abs(static_cast<int>(px[0]) - static_cast<int>(kBgRgb[0])) > 1 ||
+                    std::abs(static_cast<int>(px[1]) - static_cast<int>(kBgRgb[1])) > 1 ||
+                    std::abs(static_cast<int>(px[2]) - static_cast<int>(kBgRgb[2])) > 1) {
+                    BR_EXPECT_RGB(px, kBgRgb, 1, label);
+                }
+                if (frame.hasDepth) {
+                    BR_REQUIRE(frame.depthAt(x, y) == 1.f);
+                }
+            }
+        }
+    };
+
+    // Frame 1 (Visible): initial build of both buckets (3 split draw batches, 5 chunks).
+    cache.updateFrame(camVisible.viewProjection, eyeVis, &fogA);
+    const pp::PlacedModelFrameCullStats st1 = cache.lastFrameStats();
+    BR_REQUIRE(st1.visibleStaticChunks == 5u && st1.culledStaticChunks == 0u);
+    BR_REQUIRE(st1.activeStaticBuckets == 2u && st1.activeStaticDrawBatches == 3u);
+    BR_REQUIRE(st1.rebuiltStaticBuckets == 2u && st1.reusedStaticBuckets == 0u);
+    BR_REQUIRE(st1.copiedStaticVerticesThisFrame == 20u &&
+               st1.copiedStaticIndicesThisFrame == 30u);
+
+    pp::d3d11::PlacedModelSubmitStats sub1{};
+    const FrameReadback frame1 = renderCulledFrame(sub1, "vis cache frame 1 (visible)");
+    BR_REQUIRE(sub1.batchesSubmitted == 3u && sub1.trianglesSubmitted == 10u);
+    BR_EXPECT_RGB(frame1.pixel(64u, 64u), expectedFoggedRgb(kNearLeftRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 1 visible chunk 0 (near-left fogA)");
+    BR_EXPECT_RGB(frame1.pixel(192u, 64u), expectedFoggedRgb(kNearRightRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 1 visible chunk 1 (near-right fogA)");
+    BR_EXPECT_RGB(frame1.pixel(64u, 192u), expectedFoggedRgb(kFarLeftRgb, kPolicyFogColor, 0.50f), 3,
+                  "Frame 1 visible chunk 2 (far-left split batch fogA)");
+    BR_EXPECT_RGB(frame1.pixel(192u, 192u), kNearBotRightRgb, 1,
+                  "Frame 1 visible chunk 3 (unfogged alpha-test)");
+    BR_EXPECT_RGB(frame1.pixel(128u, 128u), kFarCenterRgb, 1,
+                  "Frame 1 visible chunk 4 (unfogged alpha-test)");
+    BR_EXPECT_RGB(frame1.pixel(16u, 16u), kBgRgb, 1, "Frame 1 clear corner");
+    if (frame1.hasDepth) {
+        BR_REQUIRE(frame1.depthAt(64u, 64u) < frame1.depthAt(64u, 192u));
+        BR_REQUIRE(frame1.depthAt(64u, 192u) < frame1.depthAt(128u, 128u));
+        BR_REQUIRE(frame1.depthAt(128u, 128u) < 1.f);
+        BR_REQUIRE(frame1.depthAt(16u, 16u) == 1.f);
+    }
+
+    // Frame 2 (Fully hidden): all chunks culled; retained buckets must stay inactive with zero draws.
+    cache.updateFrame(camHidden.viewProjection, eyeHidden, &fogHidden);
+    const pp::PlacedModelFrameCullStats st2 = cache.lastFrameStats();
+    BR_REQUIRE(st2.visibleStaticChunks == 0u && st2.culledStaticChunks == 5u);
+    BR_REQUIRE(st2.activeStaticBuckets == 0u && st2.activeStaticDrawBatches == 0u);
+    BR_REQUIRE(st2.rebuiltStaticBuckets == 0u && st2.reusedStaticBuckets == 0u);
+    BR_REQUIRE(st2.copiedStaticVerticesThisFrame == 0u &&
+               st2.copiedStaticIndicesThisFrame == 0u);
+
+    pp::d3d11::PlacedModelSubmitStats sub2{};
+    const FrameReadback frame2 = renderCulledFrame(sub2, "vis cache frame 2 (fully hidden)");
+    BR_REQUIRE(sub2.batchesSubmitted == 0u && sub2.trianglesSubmitted == 0u);
+    expectFullClearFrame(frame2, "Frame 2 fully hidden renders no stale retained geometry");
+
+    // Frame 3 (Identical returned): exact same visible set returns with fresh fogB ->
+    // both retained buckets reuse with zero CPU copying while updating per-frame VP/fog on all slots.
+    cache.updateFrame(camVisible.viewProjection, eyeVis, &fogB);
+    const pp::PlacedModelFrameCullStats st3 = cache.lastFrameStats();
+    BR_REQUIRE(st3.visibleStaticChunks == 5u && st3.culledStaticChunks == 0u);
+    BR_REQUIRE(st3.activeStaticBuckets == 2u && st3.activeStaticDrawBatches == 3u);
+    BR_REQUIRE(st3.reusedStaticBuckets == 2u && st3.rebuiltStaticBuckets == 0u);
+    BR_REQUIRE(st3.copiedStaticVerticesThisFrame == 0u &&
+               st3.copiedStaticIndicesThisFrame == 0u);
+
+    pp::d3d11::PlacedModelSubmitStats sub3{};
+    const FrameReadback frame3 = renderCulledFrame(sub3, "vis cache frame 3 (identical returned)");
+    BR_REQUIRE(sub3.batchesSubmitted == 3u && sub3.trianglesSubmitted == 10u);
+    BR_EXPECT_RGB(frame3.pixel(64u, 64u), expectedFoggedRgb(kNearLeftRgb, kAltPolicyFogColor, 0.40f), 3,
+                  "Frame 3 reused chunk 0 updates to fresh fogB");
+    BR_EXPECT_RGB(frame3.pixel(192u, 64u), expectedFoggedRgb(kNearRightRgb, kAltPolicyFogColor, 0.40f), 3,
+                  "Frame 3 reused chunk 1 updates to fresh fogB");
+    BR_EXPECT_RGB(frame3.pixel(64u, 192u), expectedFoggedRgb(kFarLeftRgb, kAltPolicyFogColor, 1.00f), 3,
+                  "Frame 3 reused chunk 2 (split slot 1) updates to fresh fogB");
+    BR_EXPECT_RGB(frame3.pixel(192u, 192u), kNearBotRightRgb, 1,
+                  "Frame 3 reused chunk 3 stays unfogged");
+    BR_EXPECT_RGB(frame3.pixel(128u, 128u), kFarCenterRgb, 1,
+                  "Frame 3 reused chunk 4 stays unfogged");
+    BR_EXPECT_RGB(frame3.pixel(16u, 16u), kBgRgb, 1, "Frame 3 clear corner");
+    BR_REQUIRE(frame3.pixel(64u, 192u) != frame1.pixel(64u, 192u));
+    if (frame1.hasDepth && frame3.hasDepth) {
+        BR_REQUIRE(frame3.depth.size() == frame1.depth.size());
+        for (std::size_t i = 0u; i < frame1.depth.size(); ++i) {
+            BR_REQUIRE(std::abs(frame3.depth[i] - frame1.depth[i]) <= 1e-6f);
+        }
+    }
+
+    // Frame 4 (Subset changed): tighter far plane culls chunks 2 and 4 -> both buckets rebuild
+    // (Bucket 0 shrinks from 2 split draw batches down to 1) and culled footprints clear cleanly.
+    cache.updateFrame(camSubset.viewProjection, eyeVis, &fogA);
+    const pp::PlacedModelFrameCullStats st4 = cache.lastFrameStats();
+    BR_REQUIRE(st4.visibleStaticChunks == 3u && st4.culledStaticChunks == 2u);
+    BR_REQUIRE(st4.activeStaticBuckets == 2u && st4.activeStaticDrawBatches == 2u);
+    BR_REQUIRE(st4.rebuiltStaticBuckets == 2u && st4.reusedStaticBuckets == 0u);
+    BR_REQUIRE(st4.copiedStaticVerticesThisFrame == 12u &&
+               st4.copiedStaticIndicesThisFrame == 18u);
+
+    pp::d3d11::PlacedModelSubmitStats sub4{};
+    const FrameReadback frame4 = renderCulledFrame(sub4, "vis cache frame 4 (subset changed)");
+    BR_REQUIRE(sub4.batchesSubmitted == 2u && sub4.trianglesSubmitted == 6u);
+    BR_EXPECT_RGB(frame4.pixel(64u, 64u), expectedFoggedRgb(kNearLeftRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 4 subset chunk 0 remains visible");
+    BR_EXPECT_RGB(frame4.pixel(192u, 64u), expectedFoggedRgb(kNearRightRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 4 subset chunk 1 remains visible");
+    BR_EXPECT_RGB(frame4.pixel(192u, 192u), kNearBotRightRgb, 1,
+                  "Frame 4 subset chunk 3 remains visible");
+    BR_EXPECT_RGB(frame4.pixel(64u, 192u), kBgRgb, 1,
+                  "Frame 4 culled chunk 2 footprint clears after split-batch shrink");
+    BR_EXPECT_RGB(frame4.pixel(128u, 128u), kBgRgb, 1,
+                  "Frame 4 culled chunk 4 footprint clears");
+    if (frame4.hasDepth) {
+        BR_REQUIRE(frame4.depthAt(64u, 64u) < 1.f);
+        BR_REQUIRE(frame4.depthAt(192u, 192u) < 1.f);
+        BR_REQUIRE(frame4.depthAt(64u, 192u) == 1.f);
+        BR_REQUIRE(frame4.depthAt(128u, 128u) == 1.f);
+    }
+
+    // Frame 5 -> Frame 6 (Hidden again -> mixed post-hidden return):
+    // Bucket 0 subset changes ({0,1} -> {0,1,2}, rebuilds & re-expands to 2 split batches) while
+    // Bucket 1 returns with identical subset ({3}, reuses across the hidden frame).
+    cache.updateFrame(camHidden.viewProjection, eyeHidden, &fogHidden);
+    const pp::PlacedModelFrameCullStats st5 = cache.lastFrameStats();
+    BR_REQUIRE(st5.visibleStaticChunks == 0u && st5.activeStaticBuckets == 0u &&
+               st5.activeStaticDrawBatches == 0u && st5.reusedStaticBuckets == 0u &&
+               st5.rebuiltStaticBuckets == 0u &&
+               st5.copiedStaticVerticesThisFrame == 0u &&
+               st5.copiedStaticIndicesThisFrame == 0u);
+    pp::d3d11::PlacedModelSubmitStats sub5{};
+    const FrameReadback frame5 = renderCulledFrame(sub5, "vis cache frame 5 (hidden before mixed)");
+    BR_REQUIRE(sub5.batchesSubmitted == 0u && sub5.trianglesSubmitted == 0u);
+    expectFullClearFrame(frame5, "Frame 5 second hidden frame renders no stale geometry");
+
+    cache.updateFrame(camMixed.viewProjection, eyeVis, &fogA);
+    const pp::PlacedModelFrameCullStats st6 = cache.lastFrameStats();
+    BR_REQUIRE(st6.visibleStaticChunks == 4u && st6.culledStaticChunks == 1u);
+    BR_REQUIRE(st6.activeStaticBuckets == 2u && st6.activeStaticDrawBatches == 3u);
+    BR_REQUIRE(st6.reusedStaticBuckets == 1u && st6.rebuiltStaticBuckets == 1u);
+    BR_REQUIRE(st6.copiedStaticVerticesThisFrame == 12u &&
+               st6.copiedStaticIndicesThisFrame == 18u);
+
+    pp::d3d11::PlacedModelSubmitStats sub6{};
+    const FrameReadback frame6 = renderCulledFrame(sub6, "vis cache frame 6 (post-hidden mixed)");
+    BR_REQUIRE(sub6.batchesSubmitted == 3u && sub6.trianglesSubmitted == 8u);
+    BR_EXPECT_RGB(frame6.pixel(64u, 64u), expectedFoggedRgb(kNearLeftRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 6 rebuilt bucket 0 chunk 0 visible");
+    BR_EXPECT_RGB(frame6.pixel(192u, 64u), expectedFoggedRgb(kNearRightRgb, kPolicyFogColor, 0.10f), 3,
+                  "Frame 6 rebuilt bucket 0 chunk 1 visible");
+    BR_EXPECT_RGB(frame6.pixel(64u, 192u), expectedFoggedRgb(kFarLeftRgb, kPolicyFogColor, 0.50f), 3,
+                  "Frame 6 rebuilt bucket 0 chunk 2 reappears on split slot 1");
+    BR_EXPECT_RGB(frame6.pixel(192u, 192u), kNearBotRightRgb, 1,
+                  "Frame 6 reused bucket 1 chunk 3 renders cleanly after hidden frame");
+    BR_EXPECT_RGB(frame6.pixel(128u, 128u), kBgRgb, 1,
+                  "Frame 6 culled chunk 4 remains absent");
+    if (frame6.hasDepth) {
+        BR_REQUIRE(frame6.depthAt(64u, 64u) < frame6.depthAt(64u, 192u));
+        BR_REQUIRE(frame6.depthAt(64u, 192u) < 1.f);
+        BR_REQUIRE(frame6.depthAt(192u, 192u) < 1.f);
+        BR_REQUIRE(frame6.depthAt(128u, 128u) == 1.f);
+    }
+}
+
 void testDynamicVertexPoseUpdatesReuseMeshStorageWarp(WarpHarness& harness) {
     const pp::Point eye{0.f, 0.f, 0.f};
     const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
@@ -8602,6 +8888,8 @@ int main() {
          &testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp},
         {"testPlacedModelVisibilityCacheAndCulledPassWarp",
          &testPlacedModelVisibilityCacheAndCulledPassWarp},
+        {"testPlacedModelVisibilityCacheHiddenReuseAndSubsetRebuild",
+         &testPlacedModelVisibilityCacheHiddenReuseAndSubsetRebuild},
         {"testDynamicVertexPoseUpdatesReuseMeshStorageWarp",
          &testDynamicVertexPoseUpdatesReuseMeshStorageWarp},
         {"testDynamicBufferGrowthAndShrinkReuse", &testDynamicBufferGrowthAndShrinkReuse},
