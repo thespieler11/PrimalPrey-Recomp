@@ -460,18 +460,21 @@ constexpr std::string_view weaponAnimKey(WeaponAnimState state) noexcept {
     return "Anim_Idle";
 }
 
-constexpr float defaultWeaponClipDurationSec(WeaponAnimState state) noexcept {
-    // PLACEHOLDER: pending original binary parity (.ssm weapon frame timings)
+constexpr float defaultWeaponClipDurationSec(WeaponAnimState state, bool isItem = false) noexcept {
+    // Grounded in observed corpus v_*.ssm medians (14 weapon/item viewmodels):
+    //   raise=0.825s, lower=0.66s, use=0.60s, reload_lower=0.715s,
+    //   reload_raise=0.77s, ready=8.0s (guns) / 0.1s (items).
+    // Note: Load ("Anim_Load") has no standalone clip in v_*.ssm and remains a placeholder.
     switch (state) {
-        case WeaponAnimState::Idle:      return 1.0f;
-        case WeaponAnimState::Open2Load: return 0.35f;
-        case WeaponAnimState::Load:      return 0.65f;
-        case WeaponAnimState::Load2Open: return 0.30f;
-        case WeaponAnimState::Fire:      return 0.25f;
-        case WeaponAnimState::Raise:     return 0.30f;
-        case WeaponAnimState::Lower:     return 0.25f;
+        case WeaponAnimState::Idle:      return isItem ? 0.10f : 8.00f;
+        case WeaponAnimState::Open2Load: return 0.715f;
+        case WeaponAnimState::Load:      return 0.65f; // PLACEHOLDER: pending original binary parity (no v_*.ssm standalone load clip)
+        case WeaponAnimState::Load2Open: return 0.77f;
+        case WeaponAnimState::Fire:      return 0.60f;
+        case WeaponAnimState::Raise:     return 0.825f;
+        case WeaponAnimState::Lower:     return 0.66f;
     }
-    return 1.0f;
+    return isItem ? 0.10f : 8.00f;
 }
 
 inline constexpr std::size_t weaponAnimStateIndex(WeaponAnimState state) noexcept {
@@ -503,6 +506,17 @@ struct WeaponAnimClipTable {
         return fromSsm[weaponAnimStateIndex(state)];
     }
 };
+
+// Returns a default WeaponAnimClipTable populated with corpus v_*.ssm medians
+// for either guns (isItem == false, Idle = 8.0s) or hand items (isItem == true, Idle = 0.1s).
+inline WeaponAnimClipTable defaultWeaponClipTable(bool isItem = false) noexcept {
+    WeaponAnimClipTable table{};
+    for (std::size_t i = 0; i < WeaponAnimClipTable::kStateCount; ++i) {
+        const auto st = static_cast<WeaponAnimState>(i);
+        table.durationsSec[i] = defaultWeaponClipDurationSec(st, isItem);
+    }
+    return table;
+}
 
 namespace detail {
 
@@ -715,6 +729,132 @@ struct WeaponAnimMachine {
                 break;
             case WeaponAnimState::Idle:
                 break;
+        }
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 4. Lightweight Animation Playback Bridge & Event Log (for renderer/session)
+// ---------------------------------------------------------------------------
+
+enum class AnimEventSource : std::uint8_t {
+    Dino = 0,
+    Weapon = 1,
+};
+
+enum class AnimEventKind : std::uint8_t {
+    StateChanged = 0,
+    OneShotCompleted = 1,
+};
+
+struct AnimEvent {
+    AnimEventSource source = AnimEventSource::Dino;
+    AnimEventKind kind = AnimEventKind::StateChanged;
+    std::string_view key;
+    std::uint8_t prevState = 0;
+    std::uint8_t nextState = 0;
+    float timeSec = 0.0f;
+};
+
+struct AnimPlaybackSnapshot {
+    DinoAnimState dinoState = DinoAnimState::Idle;
+    std::string_view dinoKey = dinoAnimKey(DinoAnimState::Idle);
+    float dinoNormalizedTime = 0.0f;
+    float dinoBlendWeight = 1.0f;
+    bool dinoTerminalDeath = false;
+
+    WeaponAnimState weaponState = WeaponAnimState::Idle;
+    std::string_view weaponKey = weaponAnimKey(WeaponAnimState::Idle);
+    float weaponNormalizedTime = 0.0f;
+    bool weaponBusy = false;
+    bool weaponLowered = false;
+};
+
+// Non-owning bridge pairing a DinoAnimMachine and WeaponAnimMachine with a
+// deterministic event log so field_session / renderer callers can poll animation
+// transitions without coupling directly to state-machine internals.
+struct AnimPlaybackBridge {
+    DinoAnimMachine dino{};
+    WeaponAnimMachine weapon{};
+    std::vector<AnimEvent> events{};
+    float elapsedSec = 0.0f;
+
+    void clearEvents() noexcept {
+        events.clear();
+    }
+
+    void reset(DinoAnimState dinoInit = DinoAnimState::Idle,
+               WeaponAnimState weaponInit = WeaponAnimState::Idle) {
+        dino.reset(dinoInit);
+        weapon.reset(weaponInit);
+        events.clear();
+        elapsedSec = 0.0f;
+    }
+
+    AnimPlaybackSnapshot snapshot() const noexcept {
+        AnimPlaybackSnapshot s{};
+        s.dinoState = dino.current;
+        s.dinoKey = dinoAnimKey(dino.current);
+        s.dinoNormalizedTime = dino.normalizedTime();
+        s.dinoBlendWeight = dino.blendWeight();
+        s.dinoTerminalDeath = (dino.current == DinoAnimState::Death && dino.finishedOneShot);
+
+        s.weaponState = weapon.current;
+        s.weaponKey = weaponAnimKey(weapon.current);
+        s.weaponNormalizedTime = weapon.normalizedTime();
+        s.weaponBusy = weapon.isBusy();
+        s.weaponLowered = weapon.lowered;
+        return s;
+    }
+
+    void step(float dtSec, float dinoSpeedScale = 1.0f) {
+        const float dt = std::max(0.0f, dtSec);
+        elapsedSec += dt;
+
+        const DinoAnimState dinoBefore = dino.current;
+        dino.step(dt, dinoSpeedScale);
+        if (dino.completedEventThisStep) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Dino,
+                AnimEventKind::OneShotCompleted,
+                dinoAnimKey(dinoBefore),
+                static_cast<std::uint8_t>(dinoBefore),
+                static_cast<std::uint8_t>(dino.current),
+                elapsedSec,
+            });
+        }
+        if (dino.current != dinoBefore) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Dino,
+                AnimEventKind::StateChanged,
+                dinoAnimKey(dino.current),
+                static_cast<std::uint8_t>(dinoBefore),
+                static_cast<std::uint8_t>(dino.current),
+                elapsedSec,
+            });
+        }
+
+        const WeaponAnimState wepBefore = weapon.current;
+        weapon.step(dt);
+        if (weapon.completedEventThisStep) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Weapon,
+                AnimEventKind::OneShotCompleted,
+                weaponAnimKey(wepBefore),
+                static_cast<std::uint8_t>(wepBefore),
+                static_cast<std::uint8_t>(weapon.current),
+                elapsedSec,
+            });
+        }
+        if (weapon.current != wepBefore) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Weapon,
+                AnimEventKind::StateChanged,
+                weaponAnimKey(weapon.current),
+                static_cast<std::uint8_t>(wepBefore),
+                static_cast<std::uint8_t>(weapon.current),
+                elapsedSec,
+            });
         }
     }
 };

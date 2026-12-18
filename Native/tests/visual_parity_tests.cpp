@@ -232,19 +232,26 @@ void testWaterAndAnimationsSynthetic() {
     check(dino.current == pp::visuals::DinoAnimState::Death, "Death stays terminal");
     check(!dino.transitionTo(pp::visuals::DinoAnimState::Walk), "Death rejects Walk transition");
 
-    // Weapon animation state machine
+    // Weapon animation state machine (grounded v_*.ssm median defaults)
     pp::visuals::WeaponAnimMachine wep{};
     check(wep.triggerFire(), "Idle -> Fire allowed");
     check(wep.triggerReload(), "reload queues during Fire");
-    wep.step(0.30f);
+    wep.step(0.62f);
     check(wep.current == pp::visuals::WeaponAnimState::Open2Load, "Fire transitions to queued Open2Load");
     check(pp::visuals::weaponAnimKey(wep.current) == "Anim_Open2Load", "Open2Load key matches exe");
-    wep.step(0.40f);
+    wep.step(0.75f);
     check(wep.current == pp::visuals::WeaponAnimState::Load, "Open2Load -> Load");
     wep.step(0.70f);
     check(wep.current == pp::visuals::WeaponAnimState::Load2Open, "Load -> Load2Open");
-    wep.step(0.35f);
+    wep.step(0.80f);
     check(wep.current == pp::visuals::WeaponAnimState::Idle, "Load2Open -> Idle");
+
+    const auto gunDefaults = pp::visuals::defaultWeaponClipTable(false);
+    const auto itemDefaults = pp::visuals::defaultWeaponClipTable(true);
+    check(approx(gunDefaults.durationSec(pp::visuals::WeaponAnimState::Idle), 8.0f), "gun default Idle is 8.0s");
+    check(approx(itemDefaults.durationSec(pp::visuals::WeaponAnimState::Idle), 0.10f), "item default Idle is 0.10s");
+    check(approx(gunDefaults.durationSec(pp::visuals::WeaponAnimState::Raise), 0.825f), "gun default Raise is 0.825s");
+    check(approx(gunDefaults.durationSec(pp::visuals::WeaponAnimState::Lower), 0.66f), "gun default Lower is 0.66s");
 
     // SSM clip timing extraction + table overrides
     const std::vector<pp::Clip> dinoClips{
@@ -358,14 +365,14 @@ void testWaterAndAnimationsSynthetic() {
     check(wep.isBusy(), "weapon is busy while lowering");
     check(!wep.triggerFire(), "Fire rejected while lowering");
     check(!wep.triggerReload(), "Reload rejected while lowering");
-    wep.step(0.125f);
-    check(approx(wep.normalizedTime(), 0.5f, 1e-3f), "Lower normalizedTime halfway at 0.125s");
-    wep.step(0.20f);
+    wep.step(0.33f);
+    check(approx(wep.normalizedTime(), 0.5f, 1e-3f), "Lower normalizedTime halfway at 0.33s");
+    wep.step(0.40f);
     check(wep.completedEventThisStep && wep.lowered && wep.current == pp::visuals::WeaponAnimState::Lower,
           "Lower finishes in terminal lowered state with completion event");
     check(!wep.triggerFire(), "Fire rejected while lowered");
     check(wep.triggerRaise(), "Lower -> Raise allowed");
-    wep.step(0.35f);
+    wep.step(0.85f);
     check(wep.completedEventThisStep && wep.current == pp::visuals::WeaponAnimState::Idle && !wep.lowered,
           "Raise finishes back in Idle and clears lowered");
 
@@ -399,6 +406,30 @@ void testWaterAndAnimationsSynthetic() {
           "stepEnvironment forwards FOG-WaterRGB to WaterSurfaceState");
     check(frame.lightningFlash < 1.0f && frame.lightningFlash > 0.0f,
           "SkyTodRig decays lightning flash across dt");
+
+    // AnimPlaybackBridge event log + snapshot
+    pp::visuals::AnimPlaybackBridge bridge{};
+    bridge.dino.transitionTo(pp::visuals::DinoAnimState::Roar);
+    bridge.weapon.triggerFire();
+    bridge.step(0.65f);
+    const auto snapMid = bridge.snapshot();
+    check(snapMid.dinoState == pp::visuals::DinoAnimState::Roar, "bridge dino still roaring at 0.65s");
+    check(snapMid.weaponState == pp::visuals::WeaponAnimState::Idle && !snapMid.weaponBusy,
+          "bridge weapon returned to Idle after Fire");
+    check(bridge.events.size() == 2, "bridge recorded weapon Fire completion and state change");
+    check(bridge.events[0].source == pp::visuals::AnimEventSource::Weapon &&
+              bridge.events[0].kind == pp::visuals::AnimEventKind::OneShotCompleted &&
+              bridge.events[0].key == "Anim_Fire",
+          "bridge weapon OneShotCompleted event reports Anim_Fire");
+    bridge.clearEvents();
+    bridge.step(3.5f);
+    const auto snapEnd = bridge.snapshot();
+    check(snapEnd.dinoState == pp::visuals::DinoAnimState::Idle, "bridge dino returned to Idle after Roar");
+    check(bridge.events.size() == 2 &&
+              bridge.events[0].source == pp::visuals::AnimEventSource::Dino &&
+              bridge.events[0].kind == pp::visuals::AnimEventKind::OneShotCompleted &&
+              bridge.events[0].key == "Animroar",
+          "bridge dino OneShotCompleted event reports Animroar");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
