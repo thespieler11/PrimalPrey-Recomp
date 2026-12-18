@@ -4718,21 +4718,98 @@ void testControllerPersistenceAndCatalogBoundaries() {
                     "ctrl err: completeHuntAndSave fails cleanly");
 
         // Now actually enter ScreenId::InHunt with a corrupt DinoPrefs.txt and verify
-        // completeHuntAndSave catches the save failure without throwing and records a failed trace.
+        // completeHuntAndSave catches the save failure without throwing, rolls back flow_,
+        // and records a failed trace entry.
         const std::size_t failCountBeforeInHunt = trace.failureCount();
         pp::require(ctrl.selectContract("Mission11").ok &&
                         ctrl.dispatchAction("briefing").ok &&
                         ctrl.dispatchAction("launch").ok &&
                         ctrl.flow().transitionTo(ScreenId::InHunt).ok,
                     "ctrl err: transition to InHunt");
+        const auto prevCredits = ctrl.flow().activeProfile()->credits;
+        const auto prevTrophyCount = ctrl.flow().activeProfile()->trophies.size();
+        const auto prevCompleted = ctrl.flow().activeProfile()->completedMissions;
+        const auto prevEp = ctrl.flow().activeProfile()->unlockedEpisode;
+        outcome.prizeMoney = 250;
+        outcome.trophy = pp::ui::TrophyRecord{"TRex", "male", 5000, "cretaceous11.zon", "Mission11"};
         const auto inHuntFinishRes = ctrl.completeHuntAndSave(outcome, true);
         pp::require(!inHuntFinishRes.ok,
                     "ctrl err: completeHuntAndSave fails cleanly in InHunt on corrupt DinoPrefs.txt");
+        pp::require(ctrl.currentScreen() == ScreenId::InHunt &&
+                        ctrl.flow().activeProfile()->credits == prevCredits &&
+                        ctrl.flow().activeProfile()->trophies.size() == prevTrophyCount &&
+                        ctrl.flow().activeProfile()->completedMissions == prevCompleted &&
+                        ctrl.flow().activeProfile()->unlockedEpisode == prevEp,
+                    "ctrl err: failed completeHuntAndSave rolls back CareerFlow state");
         pp::require(trace.failureCount() == failCountBeforeInHunt + 1u &&
                         !trace.entries().empty() &&
                         trace.entries().back().actionId == "complete_hunt" &&
                         !trace.entries().back().ok,
                     "ctrl err: failed completeHuntAndSave in InHunt records failed trace entry");
+
+        // Direct finishHuntAndSave rollback check when DinoPrefs.txt is corrupt.
+        pp::ui::CareerFlow adapterFlow = ctrl.flow();
+        bool adapterThrew = false;
+        try {
+            (void)pp::profile::finishHuntAndSave(store, adapterFlow, outcome);
+        } catch (const std::exception&) {
+            adapterThrew = true;
+        }
+        pp::require(adapterThrew &&
+                        adapterFlow.currentScreen() == ScreenId::InHunt &&
+                        adapterFlow.activeProfile()->credits == prevCredits &&
+                        adapterFlow.activeProfile()->trophies.size() == prevTrophyCount &&
+                        adapterFlow.activeProfile()->completedMissions == prevCompleted,
+                    "adapter err: finishHuntAndSave rolls back CareerFlow on throw");
+    }
+
+    // 2b) Verify purchaseItemAndSave / equipWeaponAndSave / equipEquipmentAndSave rollback
+    // on corrupt DinoPrefs.txt.
+    {
+        ScopedTempDir rbTmp("ctrl_store_rollback");
+        const auto rbRoot = pp::profile::SandboxRoot::fromPath(rbTmp.dir);
+        pp::profile::SandboxProfileStore rbStore(rbRoot);
+
+        pp::ProjectileScript ps;
+        decltype(ps.projectiles)::value_type w;
+        w.id = "RifleA";
+        w.ui.hasUiMetadata = true;
+        w.ui.displayName = "Rifle A";
+        w.ui.price = 100;
+        w.ui.baseEpisode = 1;
+        w.ui.subEpisode = 1;
+        ps.projectiles.push_back(w);
+        pp::EquipmentScript es;
+        decltype(es.items)::value_type eq;
+        eq.id = "ScopeA";
+        eq.ui.displayName = "Scope A";
+        eq.ui.price = 50;
+        eq.ui.baseEpisode = 1;
+        eq.ui.subEpisode = 1;
+        es.items.push_back(eq);
+        const CareerCatalog rbCat = CareerCatalog::build(pp::MissionScript{}, ps, es, nullptr);
+
+        MenuController rbCtrl(rbStore, rbCat, nullptr, true);
+        pp::require(rbCtrl.createHunter("RbHunter", true).ok, "ctrl rb: createHunter");
+        rbCtrl.flow().activeProfile()->ownedWeapons.insert("StarterWep");
+        rbCtrl.flow().activeProfile()->ownedEquipment.insert("StarterEq");
+        const auto startCredits = rbCtrl.flow().activeProfile()->credits;
+
+        rbRoot.writeTextFileAtomic(
+            rbRoot.resolveNested({"profiles", "RbHunter", pp::profile::kDinoPrefsFileName}),
+            "set hunter_name \"broken\r\n");
+
+        pp::require(!rbCtrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "RifleA", true).ok &&
+                        rbCtrl.flow().activeProfile()->credits == startCredits &&
+                        rbCtrl.flow().activeProfile()->ownedWeapons.count("RifleA") == 0u &&
+                        rbCtrl.flow().activeProfile()->equippedWeaponId.empty(),
+                    "ctrl rb: purchaseItemAndSave rolls back credits/owned/equipped on save throw");
+        pp::require(!rbCtrl.equipWeaponAndSave("StarterWep").ok &&
+                        rbCtrl.flow().activeProfile()->equippedWeaponId.empty(),
+                    "ctrl rb: equipWeaponAndSave rolls back on save throw");
+        pp::require(!rbCtrl.equipEquipmentAndSave("StarterEq", true).ok &&
+                        rbCtrl.flow().activeProfile()->equippedEquipmentIds.count("StarterEq") == 0u,
+                    "ctrl rb: equipEquipmentAndSave rolls back on save throw");
     }
 
     // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.

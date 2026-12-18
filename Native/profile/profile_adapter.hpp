@@ -294,12 +294,19 @@ inline void saveEpisodeProgress(const SandboxProfileStore& store,
 }
 
 // Complete the active hunt in CareerFlow and persist the updated profile inside the sandbox.
+// Rolls back `flow` if persistence throws so in-memory state stays consistent with disk.
 inline ui::TransitionResult finishHuntAndSave(const SandboxProfileStore& store,
                                               ui::CareerFlow& flow,
                                               ui::PostHuntOutcome outcome) {
+    ui::CareerFlow prevFlow = flow;
     const ui::TransitionResult res = flow.finishHunt(std::move(outcome));
     if (res.ok && flow.activeProfile().has_value()) {
-        saveProfileState(store, *flow.activeProfile(), true);
+        try {
+            saveProfileState(store, *flow.activeProfile(), true);
+        } catch (...) {
+            flow = std::move(prevFlow);
+            throw;
+        }
     }
     return res;
 }

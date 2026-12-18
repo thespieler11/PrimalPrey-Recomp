@@ -291,6 +291,7 @@ public:
                                          std::string_view itemId,
                                          bool autoEquip = true) {
         const ScreenId cur = flow_.currentScreen();
+        CareerFlow prevFlow = flow_;
         const TransitionResult res = flow_.purchaseItem(catalog_, kind, itemId);
         if (!res.ok) {
             recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, false, res.error);
@@ -307,6 +308,7 @@ public:
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
+                flow_ = std::move(prevFlow);
                 const auto failRes = TransitionResult::fail(ex.what());
                 recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, false, failRes.error);
                 return failRes;
@@ -319,11 +321,13 @@ public:
 
     TransitionResult equipWeaponAndSave(std::string_view weaponId) {
         const ScreenId cur = flow_.currentScreen();
+        CareerFlow prevFlow = flow_;
         const TransitionResult res = flow_.equipWeapon(weaponId);
         if (res.ok && flow_.activeProfile().has_value()) {
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
+                flow_ = std::move(prevFlow);
                 const auto failRes = TransitionResult::fail(ex.what());
                 recordTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, false, failRes.error);
                 return failRes;
@@ -338,11 +342,13 @@ public:
     TransitionResult equipEquipmentAndSave(std::string_view equipmentId, bool equipped) {
         const ScreenId cur = flow_.currentScreen();
         const std::string_view actionId = equipped ? "equip_equipment" : "unequip_equipment";
+        CareerFlow prevFlow = flow_;
         const TransitionResult res = flow_.equipEquipment(equipmentId, equipped);
         if (res.ok && flow_.activeProfile().has_value()) {
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
+                flow_ = std::move(prevFlow);
                 const auto failRes = TransitionResult::fail(ex.what());
                 recordTrace(cur, flow_.currentScreen(), actionId, equipmentId, false, failRes.error);
                 return failRes;
@@ -360,10 +366,12 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string missionName = outcome.missionObjectName;
         const bool succeeded = outcome.succeeded;
+        CareerFlow prevFlow = flow_;
         TransitionResult res;
         try {
             res = profile::finishHuntAndSave(store_, flow_, std::move(outcome));
         } catch (const std::exception& ex) {
+            flow_ = std::move(prevFlow);
             res = TransitionResult::fail(ex.what());
         }
         if (!res.ok) {
@@ -376,6 +384,7 @@ public:
                     profile::saveProfileState(store_, *flow_.activeProfile(), true);
                     profile::saveEpisodeProgress(store_, *flow_.activeProfile());
                 } catch (const std::exception& ex) {
+                    flow_ = std::move(prevFlow);
                     const auto failRes = TransitionResult::fail(ex.what());
                     recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false,
                                 failRes.error);
