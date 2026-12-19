@@ -5372,9 +5372,9 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<key>=<value>' payload for set_setting");
                 }
-                const std::string_view key = payload.substr(0, eq);
+                const std::string_view key = trimAscii(payload.substr(0, eq));
                 const std::string_view val = payload.substr(eq + 1);
-                if (!hasNonWhitespace(key)) {
+                if (key.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "setting key must not be empty");
                 }
@@ -5386,7 +5386,8 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<srcKey>-><dstKey>' payload for copy_setting");
                 }
-                return copySetting(payload.substr(0, sep), payload.substr(sep + 2));
+                return copySetting(trimAscii(payload.substr(0, sep)),
+                                   trimAscii(payload.substr(sep + 2)));
             }
             if (actionId == "clear_settings") {
                 return clearSettings();
@@ -5400,9 +5401,9 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<oldKey>=<newKey>' payload for rename_setting");
                 }
-                const std::string_view oldKey = payload.substr(0, eq);
-                const std::string_view newKey = payload.substr(eq + 1);
-                if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
+                const std::string_view oldKey = trimAscii(payload.substr(0, eq));
+                const std::string_view newKey = trimAscii(payload.substr(eq + 1));
+                if (oldKey.empty() || newKey.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<oldKey>=<newKey>' payload for rename_setting");
                 }
@@ -5414,9 +5415,9 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<keyA>=<keyB>' payload for swap_settings");
                 }
-                const std::string_view keyA = payload.substr(0, eq);
-                const std::string_view keyB = payload.substr(eq + 1);
-                if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
+                const std::string_view keyA = trimAscii(payload.substr(0, eq));
+                const std::string_view keyB = trimAscii(payload.substr(eq + 1));
+                if (keyA.empty() || keyB.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<keyA>=<keyB>' payload for swap_settings");
                 }
@@ -5443,9 +5444,9 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<key>=<int>' payload for set_setting_int");
                 }
-                const std::string_view key = payload.substr(0, eq);
-                const std::string_view valStr = payload.substr(eq + 1);
-                if (!hasNonWhitespace(key) || valStr.empty()) {
+                const std::string_view key = trimAscii(payload.substr(0, eq));
+                const std::string_view valStr = trimAscii(payload.substr(eq + 1));
+                if (key.empty() || valStr.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "expected '<key>=<int>' payload for set_setting_int");
                 }
@@ -5460,14 +5461,15 @@ public:
                 return setSettingInt(key, parsed);
             }
             if (actionId == "reset_settings") {
-                if (payload.empty() || payload == "keep_refs") {
+                const std::string_view mode = trimAscii(payload);
+                if (mode.empty() || mode == "keep_refs") {
                     return resetSettingsToDefaults(true);
                 }
-                if (payload == "clear_refs") {
+                if (mode == "clear_refs") {
                     return resetSettingsToDefaults(false);
                 }
                 return failAndTrace(cur, cur, actionId, payload,
-                                    "unknown reset_settings mode: " + std::string(payload));
+                                    "unknown reset_settings mode: " + std::string(mode));
             }
             if (actionId == "set_bind") {
                 const std::size_t eq = payload.find('=');
@@ -5476,18 +5478,18 @@ public:
                         cur, cur, actionId, payload,
                         "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
                 }
-                const std::string_view key = payload.substr(0, eq);
-                const std::string_view rest = payload.substr(eq + 1);
-                if (!hasNonWhitespace(key) || !hasNonWhitespace(rest)) {
+                const std::string_view key = trimAscii(payload.substr(0, eq));
+                const std::string_view rest = trimAscii(payload.substr(eq + 1));
+                if (key.empty() || rest.empty()) {
                     return failAndTrace(
                         cur, cur, actionId, payload,
                         "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
                 }
                 const std::size_t pipe = rest.find('|');
                 const std::string_view primary =
-                    pipe == std::string_view::npos ? rest : rest.substr(0, pipe);
+                    trimAscii(pipe == std::string_view::npos ? rest : rest.substr(0, pipe));
                 const std::string_view secondary =
-                    pipe == std::string_view::npos ? std::string_view{} : rest.substr(pipe + 1);
+                    trimAscii(pipe == std::string_view::npos ? std::string_view{} : rest.substr(pipe + 1));
                 return setControlBind(key, primary, secondary);
             }
             if (actionId == "remove_bind") {

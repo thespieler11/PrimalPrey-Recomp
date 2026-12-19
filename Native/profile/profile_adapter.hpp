@@ -231,7 +231,7 @@ inline void saveProfileStateImpl(const SandboxProfileStore& store,
     upsertSetInt(prefs, "total_earned", detail::clampToInt32(state.totalEarned), false);
     upsertSetInt(prefs, "unlocked_base_ep", state.unlockedEpisode.baseEpisode, false);
     upsertSetInt(prefs, "unlocked_sub_ep", state.unlockedEpisode.subEpisode, false);
-    upsertSetRecord(prefs, "equipped_weapon", state.equippedWeaponId, true);
+    upsertSetRecord(prefs, "equipped_weapon", ui::trimAscii(state.equippedWeaponId), true);
     upsertSetRecord(prefs, "equipped_weapons", detail::joinOrderedCsv(state.equippedWeaponIds), true);
     upsertSetRecord(prefs, "owned_weapons", detail::joinCsv(state.ownedWeapons), true);
     upsertSetRecord(prefs, "owned_equipment", detail::joinCsv(state.ownedEquipment), true);
@@ -323,9 +323,13 @@ inline void saveProfileStateImpl(const SandboxProfileStore& store,
 inline ui::HunterProfileState decodeProfileState(std::string_view fallbackName,
                                                const SaveScript& prefs) {
     ui::HunterProfileState state;
-    if (auto savedName = getLastSetValue(prefs, "hunter_name");
-        savedName.has_value() && ui::hasNonWhitespace(*savedName)) {
-        state.name = std::move(*savedName);
+    if (auto savedName = getLastSetValue(prefs, "hunter_name")) {
+        const std::string_view trimmed = ui::trimAscii(*savedName);
+        if (!trimmed.empty()) {
+            state.name.assign(trimmed);
+        } else {
+            state.name = std::string(fallbackName);
+        }
     } else {
         state.name = std::string(fallbackName);
     }
@@ -341,9 +345,11 @@ inline ui::HunterProfileState decodeProfileState(std::string_view fallbackName,
     if (auto subEp = getLastSetInt(prefs, "unlocked_sub_ep")) {
         state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
     }
-    if (auto eqW = getLastSetValue(prefs, "equipped_weapon");
-        eqW.has_value() && ui::hasNonWhitespace(*eqW)) {
-        state.equippedWeaponId = std::move(*eqW);
+    if (auto eqW = getLastSetValue(prefs, "equipped_weapon")) {
+        const std::string_view trimmed = ui::trimAscii(*eqW);
+        if (!trimmed.empty()) {
+            state.equippedWeaponId.assign(trimmed);
+        }
     }
     state.equippedWeaponIds =
         detail::splitOrderedCsv(getLastSetValue(prefs, "equipped_weapons").value_or(""));

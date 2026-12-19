@@ -15217,6 +15217,98 @@ void testGameConfigAndDispatchActionAsciiTrimming() {
                 "dispatch-trim: inspect_species trims unmatched species in error");
 }
 
+void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("adapter_mainmenu_trim_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // 1. saveProfileState trims equippedWeaponId; loadProfileState trims hunter_name
+    //    and equipped_weapon (and falls back cleanly on whitespace-only values).
+    HunterProfileState p;
+    p.name = "TrimSave";
+    p.equippedWeaponId = " \t RifleA \r\v\f ";
+    p.equippedWeaponIds = {"RifleA"};
+    saveProfileState(store, p, true);
+
+    const auto rawPrefs = store.loadDinoPrefs("TrimSave");
+    pp::require(rawPrefs.has_value(), "adapter-trim: DinoPrefs exists");
+    pp::require(getLastSetValue(*rawPrefs, "equipped_weapon") == std::optional<std::string>("RifleA"),
+                "adapter-trim: saveProfileState trims equipped_weapon");
+
+    pp::SaveScript dirtyPrefs = *rawPrefs;
+    upsertSetRecord(dirtyPrefs, "hunter_name", " \t SavedBob \t ", true);
+    upsertSetRecord(dirtyPrefs, "equipped_weapon", " \t ShotgunB \t ", true);
+    upsertSetRecord(dirtyPrefs, "equipped_weapons", "", true);
+    store.saveDinoPrefs("TrimSave", dirtyPrefs);
+
+    const auto loaded = loadProfileState(store, "TrimSave");
+    pp::require(loaded.has_value() && loaded->name == "SavedBob" &&
+                    loaded->equippedWeaponId == "ShotgunB" &&
+                    loaded->equippedWeaponIds == std::vector<std::string>{"ShotgunB"},
+                "adapter-trim: loadProfileState trims hunter_name and equipped_weapon");
+
+    // 2. MainMenu dispatchAction trims ASCII whitespace around =, ->, and | delimiters.
+    CareerCatalog cat;
+    MenuController ctrl(store, cat);
+
+    pp::require(ctrl.dispatchAction("set_setting", " \t cl_fov = 85").ok,
+                "mm-trim: set_setting trims key");
+    pp::require(getLastSetValue(store.loadConfig().script, "cl_fov") ==
+                    std::optional<std::string>(" 85"),
+                "mm-trim: set_setting preserves value while trimming key");
+
+    pp::require(ctrl.dispatchAction("set_setting_int", " \t cl_fov = 90 \t ").ok,
+                "mm-trim: set_setting_int trims key and int value");
+    pp::require(store.loadConfig().fov() == std::optional<std::int32_t>(90),
+                "mm-trim: set_setting_int persists parsed int");
+
+    pp::require(ctrl.dispatchAction("copy_setting", " \t cl_fov -> \t cl_fov_copy \t ").ok,
+                "mm-trim: copy_setting trims src and dst keys");
+    pp::require(getLastSetValue(store.loadConfig().script, "cl_fov_copy") ==
+                    std::optional<std::string>("90"),
+                "mm-trim: copy_setting copies to trimmed dst key");
+
+    pp::require(ctrl.dispatchAction("rename_setting", " \t cl_fov_copy = \t cl_fov_alt \t ").ok,
+                "mm-trim: rename_setting trims old and new keys");
+    pp::require(!getLastSetValue(store.loadConfig().script, "cl_fov_copy").has_value() &&
+                    getLastSetValue(store.loadConfig().script, "cl_fov_alt") ==
+                        std::optional<std::string>("90"),
+                "mm-trim: rename_setting moves value to trimmed new key");
+
+    pp::require(ctrl.dispatchAction("set_setting", " \t swap_other = 123").ok,
+                "mm-trim: seed swap_other");
+    pp::require(ctrl.dispatchAction("swap_settings", " \t cl_fov_alt = \t swap_other \t ").ok,
+                "mm-trim: swap_settings trims both keys");
+    pp::require(getLastSetValue(store.loadConfig().script, "cl_fov_alt") ==
+                    std::optional<std::string>(" 123") &&
+                    getLastSetValue(store.loadConfig().script, "swap_other") ==
+                        std::optional<std::string>("90"),
+                "mm-trim: swap_settings swaps trimmed keys");
+
+    pp::require(ctrl.dispatchAction("set_bind", " \t w = \t +forward \t | \t +sprint \t ").ok,
+                "mm-trim: set_bind trims key, primary, and secondary");
+    const auto cfgAfterBind = store.loadConfig();
+    const auto bindIt = std::find_if(
+        cfgAfterBind.script.entries.begin(), cfgAfterBind.script.entries.end(),
+        [](const pp::ScriptEntry& e) {
+            return e.kind == pp::ScriptKind::bind && !e.args.empty() && e.args[0].text == "w";
+        });
+    pp::require(bindIt != cfgAfterBind.script.entries.end() &&
+                    bindIt->args.size() == 3u &&
+                    bindIt->args[1].text == "+forward" &&
+                    bindIt->args[2].text == "+sprint",
+                "mm-trim: set_bind stores trimmed key and commands");
+
+    pp::require(ctrl.dispatchAction("reset_settings", " \t keep_refs \t ").ok,
+                "mm-trim: reset_settings accepts trimmed keep_refs");
+    const auto badReset = ctrl.dispatchAction("reset_settings", " \t bogus \t ");
+    pp::require(!badReset.ok && badReset.error == "unknown reset_settings mode: bogus",
+                "mm-trim: reset_settings trims unknown mode in error");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15352,6 +15444,7 @@ int main(int argc, char** argv) {
         testSessionBridgeCareerFlowStoreAndDinopediaTrimming();
         testScreenModelsAndControllerAsciiTrimming();
         testGameConfigAndDispatchActionAsciiTrimming();
+        testProfileAdapterAndMainMenuDispatchAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

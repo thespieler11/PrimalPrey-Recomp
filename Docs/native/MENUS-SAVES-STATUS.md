@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6025`: all targets compiled and linked cleanly (`Exit=0`, `11.09s`).
+- Full CTest run `6026`: **81/81 passed (100%)** (`21.59 sec`; `menus_saves_synthetic` `2.63 sec`).
+- Earlier runs: `6021` (build failed: unqualified `SaveScript`/`ScriptEntry`/`ScriptKind` in new test), `6022` (build OK, `10.56s`), `6023`/`6024` (failed on illegal `\r` char in synthetic `dirtyPrefs` fixture; fixed to `\t` before `6025`).
 - Build `6019`: all targets compiled and linked cleanly (`Exit=0`, `11.25s`).
 - Full CTest run `6020`: **81/81 passed (100%)** (`20.78 sec`; `menus_saves_synthetic` `2.55 sec`).
 - Earlier runs: `6015`/`6016` (invalid SSS `desc "..."` syntax in new test), `6017`/`6018` (`Trophy-0` vs `Trophy-TRex-0` actor name typo in new test), `6013` (build OK, `10.65s`), `6014` (full CTest 81/81 passed, `20.73 sec`; `menus_saves_synthetic` `2.74 sec`).
