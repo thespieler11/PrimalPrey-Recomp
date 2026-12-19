@@ -4538,6 +4538,50 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(elapsed[4] == std::numeric_limits<float>::max());
     }
 
+    // 48. Shared equipment/weapon vtable[2]/vtable[13]/vtable[19], scoped zoom, & SDWShrink arc
+    {
+        // vtable[2] "maxammo?" (0x00461156..0x00461214)
+        FR_REQUIRE(pp::getEquipmentMaxAmmoDisplay(pp::kEquipmentModeDiscrete, 6) == 6);
+        FR_REQUIRE(pp::getEquipmentMaxAmmoDisplay(0, 6) == pp::kEquipmentChargeBarMaxAmmo);
+        FR_REQUIRE(pp::kEquipmentChargeBarMaxAmmo == 10);
+
+        // vtable[13] primary fire gate (0x00461E14..0x00461EF3)
+        FR_REQUIRE(pp::canEquipmentFirePrimary(pp::kEquipmentModeDiscrete, 0.5f, 0.5f, 1, 0.0f, 1.0f));
+        FR_REQUIRE(!pp::canEquipmentFirePrimary(pp::kEquipmentModeDiscrete, 0.4f, 0.5f, 1, 0.0f, 1.0f));
+        FR_REQUIRE(!pp::canEquipmentFirePrimary(pp::kEquipmentModeDiscrete, 1.0f, 0.5f, 0, 0.0f, 1.0f));
+        FR_REQUIRE(pp::canEquipmentFirePrimary(0, 0.5f, 0.5f, 0, 0.25f, 0.25f));
+        FR_REQUIRE(!pp::canEquipmentFirePrimary(0, 0.5f, 0.5f, 5, 0.24f, 0.25f));
+        FR_REQUIRE(!pp::canEquipmentFirePrimary(0, std::numeric_limits<float>::quiet_NaN(), 0.5f, 5, 1.0f, 0.25f));
+        FR_REQUIRE(!pp::canEquipmentFirePrimary(0, 1.0f, 0.5f, 5, std::numeric_limits<float>::quiet_NaN(), 0.25f));
+
+        // vtable[19] release/reload check (0x00462A79..0x00462AC9)
+        std::uint32_t flags = pp::kEquipmentFlagPrimaryActive | pp::kEquipmentFlagSecondaryMask;
+        float timer160 = 1.25f;
+        FR_REQUIRE(pp::releaseEquipmentReloadCheck(flags, 6, 6, timer160));
+        FR_REQUIRE(flags == pp::kEquipmentFlagPrimaryActive);
+        FR_REQUIRE_NEAR(timer160, 1.25, 1e-6);
+
+        flags = pp::kEquipmentFlagSecondaryMask;
+        FR_REQUIRE(!pp::releaseEquipmentReloadCheck(flags, 5, 6, timer160));
+        FR_REQUIRE(flags == 0u);
+        FR_REQUIRE_NEAR(timer160, 0.0, 1e-6);
+
+        // Scoped weapon auto-unzoom (SDWRail/SDWRifle/SDWTranqR vtable[2])
+        bool zoomed = true;
+        FR_REQUIRE(!pp::updateScopedWeaponZoomState(pp::kEquipmentStateActive, zoomed));
+        FR_REQUIRE(zoomed);
+        FR_REQUIRE(pp::updateScopedWeaponZoomState(pp::kEquipmentStateAutoUnzoomA, zoomed));
+        FR_REQUIRE(!zoomed);
+        zoomed = true;
+        FR_REQUIRE(pp::updateScopedWeaponZoomState(pp::kEquipmentStateAutoUnzoomB, zoomed));
+        FR_REQUIRE(!zoomed);
+
+        // SDWShrink::vtable[4] shrink_arc visibility (0x00465AA7..0x00465AFA)
+        FR_REQUIRE(pp::isShrinkArcVisible(pp::kEquipmentStateActive, pp::kEquipmentFlagPrimaryActive));
+        FR_REQUIRE(!pp::isShrinkArcVisible(pp::kEquipmentStateActive, 0u));
+        FR_REQUIRE(!pp::isShrinkArcVisible(pp::kEquipmentStateAutoUnzoomA, pp::kEquipmentFlagPrimaryActive));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

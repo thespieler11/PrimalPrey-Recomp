@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Port shared equipment/weapon `vtable[2]`/`[13]`/`[19]`, scoped zoom, & `SDWShrink` arc rules)
+- **Added:**
+  - `Native/core/field_weapon.hpp`: ported verified helpers from `_local_disasm/disasm_gameplay.txt` (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):
+    - `vtable[2]` (`0x00461156..0x00461214`, `"maxammo?"`): `kEquipmentChargeBarMaxAmmo = 10` (`0x0A` @ `0x004611EF`) and `getEquipmentMaxAmmoDisplay(mode, maxAmmo)` (`[+0x16c]` in discrete mode `[+0x174] == 1`, `10` in charge/bar mode).
+    - `vtable[13]` (`0x00461E14..0x00461EF3`, primary fire gate): `canEquipmentFirePrimary(mode, fireElapsed, fireInterval, ammoCount, chargeValue, chargeCost)` (`[+0x144] >= [+0x13c]` in both modes; `[+0x170] > 0` in discrete mode; `[+0x138] >= [+0x12c]` in charge/bar mode; fail-closed on non-finite floats).
+    - `vtable[19]` (`0x00462A79..0x00462AC9`, release/reload check): `kEquipmentFlagPrimaryActive = 1u`, `kEquipmentFlagSecondaryMask = 2u`, `releaseEquipmentReloadCheck(flags, ammoCount, maxAmmo, timer160)` (clears bit 1 of `[+0x188]`; returns `true` if `ammoCount >= maxAmmo`, else clears `[+0x160] = 0.0f` and returns `false`).
+    - Scoped weapon `vtable[2]` (`SDWRail` `0x00463F1B..0x00463F53`, `SDWRifle` `0x004650E8..0x00465120`, `SDWTranqR` `0x00466D2B..0x00466D63`): `kEquipmentStateAutoUnzoomA = 3`, `kEquipmentStateAutoUnzoomB = 4`, `updateScopedWeaponZoomState(actorState, zoomed)` (forces `[+0x1a0] = 0` when `[+0x80]` is `3` or `4`).
+    - `SDWShrink::vtable[4]` (`0x00465AA7..0x00465AFA`): `kEquipmentStateActive = 2`, `isShrinkArcVisible(actorState, flags)` (`shrink_arc->visible` `[+0x14]` is true iff `[+0x80] == 2 && ([+0x188] & 1) != 0`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 48 covering `getEquipmentMaxAmmoDisplay`, `canEquipmentFirePrimary` (including NaN fail-closed), `releaseEquipmentReloadCheck`, `updateScopedWeaponZoomState`, and `isShrinkArcVisible`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2885` (`x64 Release build`, `Exit=0`, `25.12s`, `NOT_GAMING`, `idle=1283.48`, `ACQUIRED` -> `RELEASED`).
+  - `2886` (`x64 Release test`, `Exit=0`, `21.01s`, archive manifest verified, `NOT_GAMING`, `idle=1284.11`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2887` (`Win32 Release build`, `Exit=0`, `8.54s`, `NOT_GAMING`, `idle=1284.55`, `ACQUIRED` -> `RELEASED`).
+  - `2888` (`Win32 Release test`, `Exit=0`, `1.04s`, archive manifest verified, `NOT_GAMING`, `idle=1284.79`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** wiring the new equipment/weapon `vtable[2]`/`[4]`/`[6]`/`[13]`/`[19]` helpers into `FieldWeaponState` / `FieldBridge`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port shared equipment/weapon `vtable[6]` display count & `vtable[4]` 5-channel timer step)
 - **Added:**
   - `Native/core/field_weapon.hpp`: ported verified shared equipment/weapon helpers from `_local_disasm/disasm_gameplay.txt` (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):

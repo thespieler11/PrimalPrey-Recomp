@@ -219,6 +219,74 @@ inline std::uint32_t stepEquipmentTimers(float (&elapsed)[kEquipmentTimerChannel
     return activeMask;
 }
 
+// PrimalPrey.exe shared equipment/weapon vtable[2] (0x00461156..0x00461214; "maxammo?"):
+//   - If [this+0x174] == 1 (discrete/solidbar mode): returns [this+0x16c] (max ammo).
+//   - Otherwise (charge/bar mode): returns 10 (0x0A @ 0x004611EF), matching vtable[6] * 10.0f.
+inline constexpr std::int32_t kEquipmentChargeBarMaxAmmo = 10;
+
+inline std::int32_t getEquipmentMaxAmmoDisplay(std::int32_t mode,
+                                               std::int32_t maxAmmo) noexcept {
+    return (mode == kEquipmentModeDiscrete) ? maxAmmo : kEquipmentChargeBarMaxAmmo;
+}
+
+// PrimalPrey.exe shared equipment/weapon vtable[13] (0x00461E14..0x00461EF3; primary fire gate):
+//   - Both modes require [this+0x144] >= [this+0x13c] (fire timer elapsed >= fire interval).
+//   - Discrete mode ([this+0x174] == 1): requires [this+0x170] > 0 (ammoCount > 0).
+//   - Charge/bar mode ([this+0x174] != 1): requires [this+0x138] >= [this+0x12c] (charge >= cost).
+inline bool canEquipmentFirePrimary(std::int32_t mode,
+                                    float fireElapsed,
+                                    float fireInterval,
+                                    std::int32_t ammoCount,
+                                    float chargeValue,
+                                    float chargeCost) noexcept {
+    if (!std::isfinite(fireElapsed) || !std::isfinite(fireInterval) ||
+        fireElapsed < fireInterval) {
+        return false;
+    }
+    if (mode == kEquipmentModeDiscrete) {
+        return ammoCount > 0;
+    }
+    return std::isfinite(chargeValue) && std::isfinite(chargeCost) && chargeValue >= chargeCost;
+}
+
+// PrimalPrey.exe shared equipment/weapon flags ([this+0x188]) & actor state ([this+0x80], int16):
+//   - vtable[19] (0x00462A79..0x00462AC9): clears bit 1 (&= ~2), returns 1 if ammo >= maxAmmo,
+//     else clears [this+0x160] = 0 and returns 0.
+//   - Scoped vtable[2] (SDWRail 0x00463F1B, SDWRifle 0x004650E8, SDWTranqR 0x00466D2B):
+//     forces [this+0x1a0] = 0 (unzoomed) when [this+0x80] == 3 or [this+0x80] == 4.
+//   - SDWShrink::vtable[4] (0x00465AA7..0x00465AFA): shrink_arc->visible ([+0x14]) is 1 iff
+//     [this+0x80] == 2 && ([this+0x188] & 1) != 0.
+inline constexpr std::uint32_t kEquipmentFlagPrimaryActive = 1u;
+inline constexpr std::uint32_t kEquipmentFlagSecondaryMask = 2u;
+inline constexpr std::int16_t kEquipmentStateActive = 2;
+inline constexpr std::int16_t kEquipmentStateAutoUnzoomA = 3;
+inline constexpr std::int16_t kEquipmentStateAutoUnzoomB = 4;
+
+inline bool releaseEquipmentReloadCheck(std::uint32_t& flags,
+                                        std::int32_t ammoCount,
+                                        std::int32_t maxAmmo,
+                                        float& timer160) noexcept {
+    flags &= ~kEquipmentFlagSecondaryMask;
+    if (ammoCount >= maxAmmo) {
+        return true;
+    }
+    timer160 = 0.0f;
+    return false;
+}
+
+inline bool updateScopedWeaponZoomState(std::int16_t actorState, bool& zoomed) noexcept {
+    if (actorState == kEquipmentStateAutoUnzoomA || actorState == kEquipmentStateAutoUnzoomB) {
+        zoomed = false;
+        return true;
+    }
+    return false;
+}
+
+inline bool isShrinkArcVisible(std::int16_t actorState, std::uint32_t flags) noexcept {
+    return (actorState == kEquipmentStateActive) &&
+           ((flags & kEquipmentFlagPrimaryActive) != 0u);
+}
+
 struct FieldRailTrailStepResult {
     bool frameChanged = false;
     bool expired = false;
