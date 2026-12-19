@@ -640,6 +640,25 @@ object WeatherElementRain:WeatherElement
             passIn.windTimeSec = 1.5f;
             passIn.wind = cfg.wind;
             passIn.sceneBatches = &sceneEntries;
+            passIn.submitCloudPlane = true;
+            passIn.cloudTexture = fxTex;
+            passIn.cloudSrv = whiteSrv.get();
+            passIn.cloudAltitudeMeters = 0.8f;
+            passIn.cloudHalfExtentMeters = 2.0f;
+
+            LiveDinoAnimInstance dinoAnim{};
+            dinoAnim.actorId = 42u;
+            dinoAnim.speciesKey = "t_rex";
+            dinoAnim.machine.transitionTo(DinoAnimState::Run);
+            dinoAnim.machine.step(0.2f);
+            std::vector<LiveDinoBatchEntry> dinoEntries(1u);
+            dinoEntries[0].actorId = 42u;
+            dinoEntries[0].batch = sceneEntries[0].batch;
+            dinoEntries[0].textureSrv = whiteSrv.get();
+            dinoEntries[0].materialStem = "bark";
+            dinoEntries[0].animInstance = &dinoAnim;
+            passIn.dinoBatches = &dinoEntries;
+
             passIn.waterBatch = &waterBatch;
             passIn.waterSrv = whiteSrv.get();
             passIn.sceneDepthSrv = sceneDepthSrv.get();
@@ -666,12 +685,27 @@ object WeatherElementRain:WeatherElement
                   "submitLiveVisualsFrame skips optics overlay when inactive");
             check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
                   "submitLiveVisualsFrame submitted 1 world and 1 flora batch");
+            check(fullRes.cloudSubmitted && fullRes.dinoSubmitted == 1u,
+                  "submitLiveVisualsFrame submitted cloud plane and 1 animated dino batch");
             check(fullRes.fxSubmitted == 2u,
                   "submitLiveVisualsFrame submitted 2 live FX and skipped expired FX");
             check(fullRes.fogClampedToWall,
                   "submitLiveVisualsFrame reported mandatory fog wall clamp");
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame WARP render produced non-zero pixels");
+
+            // Untextured Blood FX fallback tint check.
+            TransientVisualFx bloodFx{};
+            bloodFx.kind = TransientFxKind::ImpactParticle;
+            bloodFx.textureStem = "Blood";
+            bloodFx.lifetimeSec = 1.0f;
+            bloodFx.remainingSec = 1.0f;
+            bloodFx.scale = 0.5f;
+            DrawBatch bloodBatch{};
+            check(buildTransientFxBatch(bloodFx, identityMatrix(), camRight, camUp, fxTex,
+                                        bloodBatch, /*hasTextureSrv=*/false) &&
+                      bloodBatch.vertices[0].color[0] > bloodBatch.vertices[0].color[1] * 3u,
+                  "buildTransientFxBatch tints untextured Blood FX crimson");
 
             // Optics overlay pass check (inactive vs active Binoculars/Thermal).
             DrawBatch opticBatch{};
@@ -727,6 +761,7 @@ object WeatherElementRain:WeatherElement
 #include "visuals/draw_batcher.hpp"
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
+#include "visuals/live_visuals_hook.hpp"
 #include "visuals/live_visuals_pipeline.hpp"
 #include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
@@ -13811,6 +13846,97 @@ static void testLiveVisualsD3D11BindingAndOpticsSynthetic() {
     }
 }
 
+void testLiveVisualsHookAndMotionsSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. Viewmodel reload dip/tilt motion (FieldTickResult reloadProgress01 + animState fallback).
+    LiveViewmodelState vm{};
+    vm.reloading = true;
+    vm.reloadProgress01 = 0.5f;
+    const LiveViewmodelTransform reloadTx = computeViewmodelTransform(vm);
+    check(reloadTx.offsetLocal[1] < -0.05f && reloadTx.pitchRad < -0.2f && reloadTx.rollRad > 0.05f,
+          "computeViewmodelTransform dips and tilts viewmodel at reload midpoint");
+
+    vm.reloading = false;
+    vm.animState = WeaponAnimState::Load;
+    const LiveViewmodelTransform loadTx = computeViewmodelTransform(vm);
+    check(loadTx.offsetLocal[1] < -0.05f && loadTx.pitchRad < -0.2f,
+          "computeViewmodelTransform holds reload dip during WeaponAnimState::Load");
+
+    // 2. Procedural dinosaur animation pose offsets across key states.
+    LiveDinoAnimInstance dino{};
+    dino.machine.transitionTo(DinoAnimState::Run);
+    dino.machine.step(0.12f);
+    const LiveDinoPoseOffset runPose = computeDinoAnimPoseOffset(dino);
+    check(runPose.offsetLocal[1] > 0.0f && runPose.pitchRad > 0.0f,
+          "computeDinoAnimPoseOffset lifts and leans running dinosaur");
+
+    dino.machine.transitionTo(DinoAnimState::Attack);
+    dino.machine.step(0.5f);
+    const LiveDinoPoseOffset attackPose = computeDinoAnimPoseOffset(dino);
+    check(attackPose.offsetLocal[2] > 0.0f && attackPose.pitchRad > 0.0f,
+          "computeDinoAnimPoseOffset lunges attacking dinosaur forward");
+
+    dino.machine.transitionTo(DinoAnimState::Death);
+    dino.machine.step(1.5f);
+    const LiveDinoPoseOffset deathPose = computeDinoAnimPoseOffset(dino);
+    check(deathPose.offsetLocal[1] < -0.1f && deathPose.rollRad > 0.5f,
+          "computeDinoAnimPoseOffset slumps and rolls dying dinosaur");
+
+    // 3. Single IGameLoopHooks adapter (LiveVisualsHook) wired into GameLoopStepper.
+    LiveVisualsHook hook{};
+    int worldCalls = 0;
+    int overlayCalls = 0;
+    bool providerSawCtx = false;
+    hook.setFrameInputProvider([&](const pp::GameLoopFrameContext& ctx, LiveVisualsFrameInput& in) {
+        providerSawCtx = (ctx.viewportWidth == 800u && ctx.viewportHeight == 600u);
+        in.activeOptic = OpticsOverlayKind::Binoculars;
+        in.opticsIntensity01 = 0.7f;
+    });
+    hook.setRenderWorldCallback([&](const pp::GameLoopFrameContext&,
+                                    const LiveVisualsFrameOutput&,
+                                    const D3D11VisualFrameBinding& binding) {
+        if (binding.hasActiveOpticOverlay && binding.activeOptic == OpticsOverlayKind::Binoculars) {
+            ++worldCalls;
+        }
+    });
+    hook.setRenderOverlayCallback([&](const pp::GameLoopFrameContext&,
+                                      const LiveVisualsFrameOutput& out,
+                                      const D3D11VisualFrameBinding&) {
+        if (out.viewmodel.opticsOverlay.has_value() && out.viewmodel.opticsOverlay->active) {
+            ++overlayCalls;
+        }
+    });
+
+    pp::GameLoopStepper stepper{};
+    pp::GameLoopConfig cfg{};
+    cfg.width = 640u;
+    cfg.height = 480u;
+    cfg.startInPlaying = true;
+    stepper.hooks().visuals = &hook;
+    check(stepper.initialize(cfg), "GameLoopStepper initializes with LiveVisualsHook");
+    check(hook.isInitialized() && hook.viewportWidth() == 640u && hook.viewportHeight() == 480u,
+          "LiveVisualsHook captures initial viewport dimensions");
+
+    stepper.notifyResize(800u, 600u);
+    check(hook.viewportWidth() == 800u && hook.viewportHeight() == 600u,
+          "LiveVisualsHook tracks viewport resize");
+
+    pp::FieldTickInput tickInput{};
+    stepper.runFrame(1.0 / 60.0, tickInput, true,
+                     [](const pp::GameLoopFrameContext&) {},
+                     [](const pp::GameLoopFrameContext&) {});
+    check(providerSawCtx && hook.hasFrame() && hook.framesStepped() == 1u,
+          "LiveVisualsHook steps LiveVisualsPipeline during GameLoopStepper::runFrame");
+    check(worldCalls == 1 && overlayCalls == 1 && hook.worldRenders() == 1u &&
+              hook.overlayRenders() == 1u,
+          "LiveVisualsHook dispatches world and overlay render callbacks");
+
+    stepper.shutdown();
+    check(!hook.isInitialized() && !hook.hasFrame(),
+          "LiveVisualsHook clears state cleanly on shutdown");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -13974,6 +14100,7 @@ int main(int argc, char** argv) {
         testDinoProfileAndStepFrameStrictParsingSynthetic();
         testLiveVisualsPipelineEndToEndSynthetic();
         testLiveVisualsD3D11BindingAndOpticsSynthetic();
+        testLiveVisualsHookAndMotionsSynthetic();
     }
 
     if (g_failures != 0) {

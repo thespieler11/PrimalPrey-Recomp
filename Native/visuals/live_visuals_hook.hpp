@@ -1,0 +1,211 @@
+#pragma once
+
+// Portable IGameLoopHooks adapter for W4 (Native/visuals).
+//
+// Register ONE instance of pp::visuals::LiveVisualsHook as hooks.visuals inside
+// pp::GameLoopStepper (Native/renderer/game_loop.hpp):
+//
+//   pp::visuals::LiveVisualsHook visualsHook;
+//   stepper.hooks().visuals = &visualsHook;
+//
+// Lifecycle:
+//   - onInit:          captures viewport dimensions & prepares LiveVisualsPipeline.
+//   - onResize:        tracks swap-chain / viewport dimensions.
+//   - onAfterStep:     extracts camera/weapon/fog state from GameLoopFrameContext,
+//                      steps LiveVisualsPipeline (dinos, viewmodel, weather, clouds,
+//                      water, flora, TOD lighting, transient FX), and updates the
+//                      D3D11VisualFrameBinding snapshot.
+//   - onRenderWorld:   forwards (ctx, lastFrame, lastBinding) to the registered
+//                      world-render callback (e.g. submitLiveVisualsFrame via
+//                      d3d11_visuals_adapter.hpp on Win64).
+//   - onRenderOverlay: forwards (ctx, lastFrame, lastBinding) to the registered
+//                      overlay-render callback (e.g. active optics overlay).
+//   - onShutdown:      clears runtime state cleanly.
+//
+// Kept free of <d3d11.h> so both Win32 and x64 targets can compile and test it.
+
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include "../renderer/game_loop.hpp"
+#include "live_visuals_pipeline.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+
+namespace pp::visuals {
+
+// Extracts a baseline LiveVisualsFrameInput from GameLoopFrameContext so hosts
+// do not duplicate camera/fog/weapon plumbing across subsystems.
+[[nodiscard]] inline LiveVisualsFrameInput buildLiveVisualsFrameInputFromContext(
+    const GameLoopFrameContext& ctx,
+    const LiveVisualsConfig& config = {}) noexcept {
+    LiveVisualsFrameInput in{};
+    const double rawDt = (ctx.simDtSeconds > 0.0) ? ctx.simDtSeconds : ctx.rawDtSeconds;
+    in.dtSec = (std::isfinite(rawDt) && rawDt > 0.0 && !ctx.paused)
+                   ? static_cast<float>(rawDt)
+                   : 0.0f;
+    in.farClip = config.defaultFarClip;
+    in.boundaryFog = ctx.boundaryFog;
+
+    if (ctx.walk != nullptr) {
+        const WalkRuntimeStats& ws = ctx.walk->stats();
+        in.cameraPos = {ws.currentEye.x, ws.currentEye.y, ws.currentEye.z};
+        in.cameraYawRad = ws.currentYawRadians;
+        in.cameraPitchRad = ws.currentPitchRadians;
+        in.boundaryCameraXZ = BoundaryPoint2D{ws.currentEye.x, ws.currentEye.z};
+    }
+
+    if (ctx.lastTick != nullptr) {
+        in.weaponAiming = ctx.lastTick->sim.weapon.aiming;
+        const float effZoom = ctx.lastTick->sim.weapon.effectiveZoom;
+        in.weaponAimZoom = (std::isfinite(effZoom) && effZoom > 1.0f) ? effZoom : 1.0f;
+        if (ctx.lastTick->walk.walk.step.moved && ctx.walk != nullptr) {
+            in.playerMoveSpeedMps =
+                static_cast<float>(ctx.walk->session().controller().config().ground.walkSpeed);
+        }
+    }
+
+    return in;
+}
+
+// Single W4 hook class implementing pp::IGameLoopHooks for GameLoopHookRegistry::visuals.
+class LiveVisualsHook final : public pp::IGameLoopHooks {
+public:
+    using FrameInputProvider = std::function<void(const GameLoopFrameContext&, LiveVisualsFrameInput&)>;
+    using RenderCallback = std::function<void(const GameLoopFrameContext&,
+                                              const LiveVisualsFrameOutput&,
+                                              const D3D11VisualFrameBinding&)>;
+
+    LiveVisualsHook() = default;
+    explicit LiveVisualsHook(ZoneVisualSession* externalSession)
+        : pipeline_(externalSession) {}
+
+    void configure(const LiveVisualsConfig& config) {
+        pipeline_.configure(config);
+    }
+
+    void attachSession(ZoneVisualSession* externalSession) noexcept {
+        pipeline_.attachSession(externalSession);
+    }
+
+    // Optional hook to supply host-specific inputs each frame (flora instances,
+    // weapon key, active optic, view/projection overrides, extra material stems).
+    void setFrameInputProvider(FrameInputProvider provider) {
+        frameInputProvider_ = std::move(provider);
+    }
+
+    // Optional world-pass callback invoked from onRenderWorld (e.g. calling
+    // pp::visuals::d3d11_adapter::submitLiveVisualsFrame on Win64).
+    void setRenderWorldCallback(RenderCallback callback) {
+        renderWorldCallback_ = std::move(callback);
+    }
+
+    // Optional overlay-pass callback invoked from onRenderOverlay (e.g. active
+    // optics overlay via submitOpticsOverlayWithVisualFrame on Win64).
+    void setRenderOverlayCallback(RenderCallback callback) {
+        renderOverlayCallback_ = std::move(callback);
+    }
+
+    bool onInit(const GameLoopFrameContext& ctx) override {
+        viewportWidth_ = ctx.viewportWidth;
+        viewportHeight_ = ctx.viewportHeight;
+        hasFrame_ = false;
+        framesStepped_ = 0u;
+        worldRenders_ = 0u;
+        overlayRenders_ = 0u;
+        lastPresentFrameIndex_ = 0u;
+        initialized_ = true;
+        return true;
+    }
+
+    void onResize(std::uint32_t width, std::uint32_t height) override {
+        if (width > 0u && height > 0u) {
+            viewportWidth_ = width;
+            viewportHeight_ = height;
+        }
+    }
+
+    void onBeforeStep(GameLoopFrameContext& /*ctx*/, FieldTickInput& /*input*/) override {}
+
+    void onAfterStep(const GameLoopFrameContext& ctx) override {
+        LiveVisualsFrameInput input =
+            buildLiveVisualsFrameInputFromContext(ctx, pipeline_.config());
+        if (frameInputProvider_) {
+            frameInputProvider_(ctx, input);
+        }
+
+        if (ctx.field != nullptr && ctx.lastTick != nullptr) {
+            lastFrame_ = pipeline_.stepFromFieldRuntime(*ctx.field, *ctx.lastTick, input);
+        } else {
+            lastFrame_ = pipeline_.stepFrame(input, ctx.lastTick,
+                                             ctx.field ? &ctx.field->actors() : nullptr);
+        }
+        lastBinding_ = buildD3D11VisualFrameBinding(lastFrame_);
+        hasFrame_ = true;
+        ++framesStepped_;
+    }
+
+    void onRenderWorld(const GameLoopFrameContext& ctx) override {
+        if (!hasFrame_) {
+            return;
+        }
+        if (renderWorldCallback_) {
+            renderWorldCallback_(ctx, lastFrame_, lastBinding_);
+        }
+        ++worldRenders_;
+    }
+
+    void onRenderOverlay(const GameLoopFrameContext& ctx) override {
+        if (!hasFrame_) {
+            return;
+        }
+        if (renderOverlayCallback_) {
+            renderOverlayCallback_(ctx, lastFrame_, lastBinding_);
+        }
+        ++overlayRenders_;
+    }
+
+    void onPresent(const GameLoopFrameContext& ctx) override {
+        lastPresentFrameIndex_ = ctx.frameIndex;
+    }
+
+    void onShutdown() override {
+        pipeline_.reset();
+        hasFrame_ = false;
+        initialized_ = false;
+    }
+
+    [[nodiscard]] LiveVisualsPipeline& pipeline() noexcept { return pipeline_; }
+    [[nodiscard]] const LiveVisualsPipeline& pipeline() const noexcept { return pipeline_; }
+    [[nodiscard]] const LiveVisualsFrameOutput& lastFrame() const noexcept { return lastFrame_; }
+    [[nodiscard]] const D3D11VisualFrameBinding& lastBinding() const noexcept { return lastBinding_; }
+    [[nodiscard]] bool hasFrame() const noexcept { return hasFrame_; }
+    [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
+    [[nodiscard]] std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
+    [[nodiscard]] std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
+    [[nodiscard]] std::uint64_t framesStepped() const noexcept { return framesStepped_; }
+    [[nodiscard]] std::uint64_t worldRenders() const noexcept { return worldRenders_; }
+    [[nodiscard]] std::uint64_t overlayRenders() const noexcept { return overlayRenders_; }
+    [[nodiscard]] std::uint64_t lastPresentFrameIndex() const noexcept { return lastPresentFrameIndex_; }
+
+private:
+    LiveVisualsPipeline pipeline_{};
+    LiveVisualsFrameOutput lastFrame_{};
+    D3D11VisualFrameBinding lastBinding_{};
+    FrameInputProvider frameInputProvider_{};
+    RenderCallback renderWorldCallback_{};
+    RenderCallback renderOverlayCallback_{};
+    std::uint32_t viewportWidth_ = 0u;
+    std::uint32_t viewportHeight_ = 0u;
+    std::uint64_t framesStepped_ = 0u;
+    std::uint64_t worldRenders_ = 0u;
+    std::uint64_t overlayRenders_ = 0u;
+    std::uint64_t lastPresentFrameIndex_ = 0u;
+    bool hasFrame_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace pp::visuals

@@ -170,9 +170,22 @@ struct LiveViewmodelTransform {
     float fovScale = 1.0f;
 };
 
-// Computes recoil, movement sway, and ADS FOV scaling for the active viewmodel.
+// Computes recoil, movement sway, reload dip/tilt, and ADS FOV scaling for the active viewmodel.
 [[nodiscard]] LiveViewmodelTransform computeViewmodelTransform(
     const LiveViewmodelState& vm) noexcept;
+
+// Local-space animation pose offset for rendering a 3D dinosaur synchronized with
+// its DinoAnimMachine state (idle breath, walk/run stride bob, roar tilt, attack lunge,
+// hurt flinch, sleep/death slump).
+struct LiveDinoPoseOffset {
+    std::array<float, 3> offsetLocal{0.0f, 0.0f, 0.0f};
+    float pitchRad = 0.0f;
+    float rollRad = 0.0f;
+    float scaleY = 1.0f;
+};
+
+[[nodiscard]] LiveDinoPoseOffset computeDinoAnimPoseOffset(
+    const LiveDinoAnimInstance& inst) noexcept;
 
 // Portable D3D11 frame binding snapshot extracted from LiveVisualsFrameOutput.
 // Bridges LiveVisualsPipeline directly to D3D11Renderer / ProductionD3D11Submitter
