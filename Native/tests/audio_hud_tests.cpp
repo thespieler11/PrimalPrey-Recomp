@@ -12376,6 +12376,9 @@ void testAudioHudGameLoopHook() {
         if (device &&
             SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
             SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put()))) {
+            const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            warpContext->ClearRenderTargetView(rtv.get(), clearBlack);
+
             pp::GameLoopFrameContext renderCtx = stepCtx;
             renderCtx.viewportWidth = 256u;
             renderCtx.viewportHeight = 256u;
@@ -12393,6 +12396,32 @@ void testAudioHudGameLoopHook() {
                   "AudioHudGameLoopHook::onRenderOverlay draws HUD onto live back-buffer RTV");
             check(hook.lastOverlayGlyphQuads() > 0u,
                   "AudioHudGameLoopHook::onRenderOverlay submits readable text glyph quads");
+
+            // Read back the RTV to confirm HUD quads and glyphs actually produce visible pixels.
+            D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+            stageDesc.Usage = D3D11_USAGE_STAGING;
+            stageDesc.BindFlags = 0u;
+            stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+            if (SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put()))) {
+                warpContext->CopyResource(stageTex.get(), rtTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                if (SUCCEEDED(warpContext->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                    std::size_t litPixels = 0u;
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (std::uint32_t y = 0u; y < 256u; ++y) {
+                        const auto* row = base + y * mapped.RowPitch;
+                        for (std::uint32_t x = 0u; x < 256u; ++x) {
+                            if (row[x * 4u + 0u] > 0u || row[x * 4u + 1u] > 0u || row[x * 4u + 2u] > 0u) {
+                                ++litPixels;
+                            }
+                        }
+                    }
+                    warpContext->Unmap(stageTex.get(), 0u);
+                    check(litPixels > 100u,
+                          "AudioHudGameLoopHook::onRenderOverlay renders visible non-zero pixels on back buffer");
+                }
+            }
         }
     }
 #endif

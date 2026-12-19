@@ -670,7 +670,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # M5 unified Audio + HUD static library target (ready to link into the playable executable)
-option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" OFF)
+option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" ${WIN32})
 option(PREY_HUD_ENABLE_D3D11 "Enable Win64 D3D11 HUD overlay adapter" ON)
 add_library(PreyAudioHud STATIC
     audio/audio_bus.cpp

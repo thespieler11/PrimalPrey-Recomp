@@ -3480,3 +3480,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2930` / `2932` (`Run-AudioHud.ps1 -Action build`): Release x64 succeeded cleanly (`2932` `Exit=0`, `12.30s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2931` (`audio_hud_synthetic` failed 3 glyph assertions due to reusing `textOnly` after appending skip quads; fixed in `audio_hud_tests.cpp`).
 - Full CTest `2933` (no filter, 88 tests): `88/88` passed (`100%`, `20.28 sec`, `Exit=0`).
+
+## Implemented (Turn 214 - Enable WASAPI Default on Windows & Verify Live HUD Pixel Output)
+- `Native/CMakeLists.txt`:
+  - Changed `PREY_AUDIO_ENABLE_WASAPI` default from `OFF` to `${WIN32}` so `PreyAudioHud` (and the native game target linking it) compiles with real `PP_AUDIO_ENABLE_WASAPI=1` shared-mode WASAPI output on Windows by default instead of silently falling back to `SoftwareAudioMixer`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testAudioHudGameLoopHook()` to clear the offscreen 256x256 RTV to black, invoke `AudioHudGameLoopHook::onRenderOverlay`, and read back pixels via a staging texture confirming `litPixels > 100` (verifying the live HUD and 5x7 bitmap text glyphs render visible non-zero pixels on the back buffer, even without pre-loaded STX textures).
+- Note on live windowed test (`89707b2e`):
+  - Existing CMake build caches configured before this change still hold `PREY_AUDIO_ENABLE_WASAPI:BOOL=OFF`; reconfigure with `-DPREY_AUDIO_ENABLE_WASAPI=ON` (or recreate the cache) so the native game target links real WASAPI output.
+  - In windowed mode, the host starts with `startInPlaying = false` (`GameLoopPhase::Menu`), where `FieldRuntime` is not stepped and `ctx.lastTick == nullptr`. Both `AudioHudHook` and `AudioHudGameLoopHook` intentionally draw the live HUD once the game transitions to `Playing` (and optionally `Paused`).
+
+## Verification (Turn 214)
+- Reconfigure `3201` / `3203` (`Run-AudioHud.ps1 -Action configure`): regenerated x64 project with `PREY_AUDIO_ENABLE_WASAPI:BOOL=ON` and confirmed `PP_AUDIO_ENABLE_WASAPI=1` in `PreyAudioHud.vcxproj`.
+- Build `3204` (`Run-AudioHud.ps1 -Action build -Num 3204`): Release x64 succeeded cleanly (`Exit=0`, `66.18s`), building `PreyAudioHud.lib`, `PreyAudioHudTests.exe`, `PreyGameLoopTests.exe`, `PreyAppShellTests.exe`, and the native game target with `PP_AUDIO_ENABLE_WASAPI=1`.
+- Full CTest `3205` (no filter, 90 tests): `90/90` passed (`100%`, `19.86 sec`, `Exit=0`; `audio_hud_synthetic` 3.72s, `game_loop_synthetic` 2.68s).
