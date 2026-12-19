@@ -301,6 +301,66 @@ ScopeAttachmentInitResult initScopedWeaponAttachment(bool baseInitOk,
                                                      bool modelFound,
                                                      bool isTranqR) noexcept;
 
+// Disassembly-grounded shrink ray arc attachment & lifecycle:
+// - SDWShrink::vtable[1]  (0x004656FA..0x0046584C, vt=0x005C2350):
+//     calls base init 0x45f1f0; returns 0 if != 1.
+//     allocates 0xA4 bytes for arc object, looks up "ModelFiles"/"Weapons"/"shrink_arc"
+//     (0x005F4328 / 0x005F4320 / 0x005F4314); returns 0 if lookup fails.
+//     attaches to [this+0xE0]+0x8C and replaces [this+0xE0]+0x6C with a 2-slot (8-byte) table.
+// - SDWShrink::vtable[4]  (0x00465A8D..0x00465B1C, vt=0x005C2350):
+//     [arc+0x14] = (int16([this+0x80]) == 2 && ([this+0x188] & 1) != 0) ? 1 : 0.
+// - SDWShrink::vtable[16] (0x00465E87..0x00465EE2, vt=0x005C2350):
+//     stops sound handle [this+0xF8]; if animState([this+0x4]) == 1 stops anim; calls base 0x43bf80.
+// - SDWStasis::vtable[1]  (0x004663D6..0x00466419, vt=0x005C23F8):
+//     calls base init 0x45f1f0; if ok sets [[this+0x18C]+0x88] = 1 and returns 1.
+// - SDWRail::vtable[1]    (0x00463D3B..0x00463E2A, vt=0x005C2254):
+//     registers sound "ws-railgun-loop" (0x005F3E08) in category "Weapon" (0x005F3E18)
+//     into handle slot [this+0x1A4].
+inline constexpr std::size_t kShrinkArcObjectBytes = 0xA4u;
+inline constexpr const char* kShrinkArcModelSource = "ModelFiles";
+inline constexpr const char* kShrinkArcModelClass = "Weapons";
+inline constexpr const char* kShrinkArcModelName = "shrink_arc";
+inline constexpr std::uint16_t kShrinkArcParentTableSlots = 2u;
+inline constexpr std::size_t kShrinkArcParentTableBytes = 8u;
+inline constexpr int kShrinkArcActiveWeaponState = 2;
+inline constexpr std::uint32_t kShrinkArcVisibleFlagMask = 0x1u;
+inline constexpr int kShrinkStopAnimActiveState = 1;
+inline constexpr const char* kRailLoopSoundCategory = "Weapon";
+inline constexpr const char* kRailLoopSoundName = "ws-railgun-loop";
+inline constexpr std::size_t kRailLoopSoundOffset = 0x1A4u;
+
+struct ShrinkArcInitResult {
+    bool ok = false;
+    bool attached = false;
+    std::size_t allocatedBytes = 0;
+    std::uint16_t parentTableSlots = 0;
+    std::size_t parentTableBytes = 0;
+    const char* modelSource = nullptr;
+    const char* modelClass = nullptr;
+    const char* modelName = nullptr;
+};
+
+ShrinkArcInitResult initShrinkWeaponAttachment(bool baseInitOk,
+                                               bool modelFound) noexcept;
+
+bool isShrinkArcVisible(int weaponState, std::uint32_t flags188) noexcept;
+
+struct ShrinkStopAction {
+    bool stopSoundHandleF8 = false;
+    bool stopAnimModel04 = false;
+    bool callBaseStop = false;
+};
+
+ShrinkStopAction planShrinkWeaponStop(int animState) noexcept;
+
+struct StasisInitResult {
+    bool ok = false;
+    bool wroteFlag88 = false;
+    std::uint32_t flag88Value = 0;
+};
+
+StasisInitResult initStasisWeapon(bool baseInitOk) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

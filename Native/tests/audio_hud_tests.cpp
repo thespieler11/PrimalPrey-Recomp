@@ -2684,6 +2684,55 @@ void testHudOptics() {
                   std::string_view(tranqOk.modelClass) == "Equipment" &&
                   std::string_view(tranqOk.modelName) == "Scope",
               "SDWTranqR scope attachment writes -4.0f offset and allocates 0xA4 bytes");
+
+        // SDWShrink::vtable[1] (0x004656FA), vtable[4] (0x00465A8D), vtable[16] (0x00465E87),
+        // SDWStasis::vtable[1] (0x004663D6), and SDWRail::vtable[1] (0x00463D3B) parity.
+        auto shrinkBaseFail = initShrinkWeaponAttachment(false, true);
+        check(!shrinkBaseFail.ok && !shrinkBaseFail.attached && shrinkBaseFail.allocatedBytes == 0,
+              "initShrinkWeaponAttachment returns early on base init failure");
+
+        auto shrinkMissing = initShrinkWeaponAttachment(true, false);
+        check(!shrinkMissing.ok && !shrinkMissing.attached &&
+                  shrinkMissing.allocatedBytes == 0xA4u &&
+                  std::string_view(shrinkMissing.modelSource) == "ModelFiles" &&
+                  std::string_view(shrinkMissing.modelClass) == "Weapons" &&
+                  std::string_view(shrinkMissing.modelName) == "shrink_arc",
+              "initShrinkWeaponAttachment fails cleanly when shrink_arc model lookup returns null");
+
+        auto shrinkOk = initShrinkWeaponAttachment(true, true);
+        check(shrinkOk.ok && shrinkOk.attached &&
+                  shrinkOk.allocatedBytes == 0xA4u &&
+                  shrinkOk.parentTableSlots == 2u &&
+                  shrinkOk.parentTableBytes == 8u,
+              "SDWShrink arc attachment allocates 0xA4 bytes and 2-slot parent table");
+
+        check(!isShrinkArcVisible(1, 0x1u),
+              "SDWShrink arc hidden when weaponState != 2");
+        check(!isShrinkArcVisible(2, 0x0u),
+              "SDWShrink arc hidden when flags188 bit 0 is clear");
+        check(isShrinkArcVisible(2, 0x3u),
+              "SDWShrink arc visible when weaponState == 2 and flags188 bit 0 is set");
+
+        auto shrinkStopIdle = planShrinkWeaponStop(0);
+        check(shrinkStopIdle.stopSoundHandleF8 && !shrinkStopIdle.stopAnimModel04 &&
+                  shrinkStopIdle.callBaseStop,
+              "SDWShrink::vtable[16] skips anim stop when animState != 1");
+        auto shrinkStopActive = planShrinkWeaponStop(1);
+        check(shrinkStopActive.stopSoundHandleF8 && shrinkStopActive.stopAnimModel04 &&
+                  shrinkStopActive.callBaseStop,
+              "SDWShrink::vtable[16] stops anim when animState == 1");
+
+        auto stasisFail = initStasisWeapon(false);
+        check(!stasisFail.ok && !stasisFail.wroteFlag88 && stasisFail.flag88Value == 0u,
+              "SDWStasis::vtable[1] returns early on base init failure");
+        auto stasisOk = initStasisWeapon(true);
+        check(stasisOk.ok && stasisOk.wroteFlag88 && stasisOk.flag88Value == 1u,
+              "SDWStasis::vtable[1] sets [[this+0x18C]+0x88] = 1 on success");
+
+        check(std::string_view(kRailLoopSoundCategory) == "Weapon" &&
+                  std::string_view(kRailLoopSoundName) == "ws-railgun-loop" &&
+                  kRailLoopSoundOffset == 0x1A4u,
+              "SDWRail::vtable[1] loop sound registration constants match disassembly");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.

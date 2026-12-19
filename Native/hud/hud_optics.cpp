@@ -310,6 +310,54 @@ ScopeAttachmentInitResult initScopedWeaponAttachment(bool baseInitOk,
     return result;
 }
 
+ShrinkArcInitResult initShrinkWeaponAttachment(bool baseInitOk,
+                                               bool modelFound) noexcept {
+    // Mirrors SDWShrink::vtable[1] (0x004656FA..0x0046584C, vt=0x005C2350).
+    ShrinkArcInitResult result;
+    if (!baseInitOk) {
+        return result;
+    }
+    result.allocatedBytes = kShrinkArcObjectBytes;
+    result.modelSource = kShrinkArcModelSource;
+    result.modelClass = kShrinkArcModelClass;
+    result.modelName = kShrinkArcModelName;
+    if (!modelFound) {
+        return result;
+    }
+    result.ok = true;
+    result.attached = true;
+    result.parentTableSlots = kShrinkArcParentTableSlots;
+    result.parentTableBytes = kShrinkArcParentTableBytes;
+    return result;
+}
+
+bool isShrinkArcVisible(int weaponState, std::uint32_t flags188) noexcept {
+    // Mirrors SDWShrink::vtable[4] (0x00465AA7..0x00465AF3, vt=0x005C2350).
+    return weaponState == kShrinkArcActiveWeaponState &&
+           (flags188 & kShrinkArcVisibleFlagMask) != 0u;
+}
+
+ShrinkStopAction planShrinkWeaponStop(int animState) noexcept {
+    // Mirrors SDWShrink::vtable[16] (0x00465E87..0x00465EE2, vt=0x005C2350).
+    ShrinkStopAction action;
+    action.stopSoundHandleF8 = true;
+    action.stopAnimModel04 = (animState == kShrinkStopAnimActiveState);
+    action.callBaseStop = true;
+    return action;
+}
+
+StasisInitResult initStasisWeapon(bool baseInitOk) noexcept {
+    // Mirrors SDWStasis::vtable[1] (0x004663D6..0x00466419, vt=0x005C23F8).
+    StasisInitResult result;
+    if (!baseInitOk) {
+        return result;
+    }
+    result.ok = true;
+    result.wroteFlag88 = true;
+    result.flag88Value = 1u;
+    return result;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

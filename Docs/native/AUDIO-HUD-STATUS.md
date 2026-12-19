@@ -1823,3 +1823,26 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 98)
 - Build `2492` (`Run-AudioHud.ps1 -Action build -Num 2492`): built Release x64 targets cleanly (`Exit=0`, `5.85s`).
 - Full CTest `2493` (no filter, 82 tests): `82/82` passed (`100%`, `21.00 sec`, `Exit=0`).
+
+
+## Implemented (Turn 99)
+
+### 1. Shrink Ray, Stasis & Railgun Disassembly Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDWShrink::vtable[1]` (`0x004656FA..0x0046584C`, `vt=0x005C2350`):
+  - Added `kShrinkArcObjectBytes = 0xA4u`, `kShrinkArcModelSource = "ModelFiles"` (`0x005F4328`), `kShrinkArcModelClass = "Weapons"` (`0x005F4320`), `kShrinkArcModelName = "shrink_arc"` (`0x005F4314`), `kShrinkArcParentTableSlots = 2u`, and `kShrinkArcParentTableBytes = 8u`.
+  - Added `ShrinkArcInitResult` and `initShrinkWeaponAttachment(baseInitOk, modelFound)`.
+- Grounded `SDWShrink::vtable[4]` (`0x00465A8D..0x00465B1C`, `vt=0x005C2350`):
+  - Added `kShrinkArcActiveWeaponState = 2`, `kShrinkArcVisibleFlagMask = 0x1u`, and `isShrinkArcVisible(weaponState, flags188)`.
+- Grounded `SDWShrink::vtable[16]` (`0x00465E87..0x00465EE2`, `vt=0x005C2350`):
+  - Added `kShrinkStopAnimActiveState = 1`, `ShrinkStopAction`, and `planShrinkWeaponStop(animState)`.
+- Grounded `SDWStasis::vtable[1]` (`0x004663D6..0x00466419`, `vt=0x005C23F8`):
+  - Added `StasisInitResult` and `initStasisWeapon(baseInitOk)` modeling `[[this+0x18C]+0x88] = 1` on success.
+- Grounded `SDWRail::vtable[1]` (`0x00463D3B..0x00463E2A`, `vt=0x005C2254`) loop sound registration metadata:
+  - Added `kRailLoopSoundCategory = "Weapon"` (`0x005F3E18`), `kRailLoopSoundName = "ws-railgun-loop"` (`0x005F3E08`), and `kRailLoopSoundOffset = 0x1A4u`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `initShrinkWeaponAttachment`, `isShrinkArcVisible`, `planShrinkWeaponStop`, `initStasisWeapon`, and `SDWRail::vtable[1]` loop sound constants.
+
+## Verification (Turn 99)
+- Build `2494` (`Run-AudioHud.ps1 -Action build -Num 2494`): built Release x64 targets cleanly (`Exit=0`, `5.91s`).
+- Full CTest `2495` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
