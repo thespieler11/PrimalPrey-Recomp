@@ -1375,12 +1375,16 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
-    const float panelW = 380.0f;
+    const float panelW = std::min(380.0f, std::max(220.0f, dl.viewportW - 96.0f));
     const float panelX = 48.0f;
     const float panelY = 96.0f;
-    const float rowH = 44.0f;
     const float gap = 8.0f;
-    const float panelH = 40.0f + static_cast<float>(vm.actions.size()) * (rowH + gap);
+    const float maxPanelH = std::max(120.0f, dl.viewportH - panelY - 68.0f);
+    const float maxRowStep = vm.actions.empty()
+        ? 52.0f
+        : std::min(52.0f, (maxPanelH - 36.0f) / static_cast<float>(vm.actions.size()));
+    const float rowH = std::max(26.0f, maxRowStep - gap);
+    const float panelH = 36.0f + static_cast<float>(vm.actions.size()) * (rowH + gap);
     pushRect(dl, {panelX, panelY, panelW, panelH}, kPanelBg, kPanelBorder);
 
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
@@ -1475,7 +1479,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
 
     const float startX = 40.0f;
     const float startY = 82.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
-    const float cardW = 370.0f;
+    const float cardW = std::min(370.0f, std::max(220.0f, dl.viewportW - 80.0f));
     const float cardH = 112.0f;
     const float gap = 16.0f;
     const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (cardW + gap)));
@@ -1712,14 +1716,18 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
     const float h = dl.viewportH;
     pushRect(dl, {0.0f, 0.0f, w, h}, kBgOverlay, kBgOverlay);
 
-    const float pw = 360.0f;
-    const float ph = 330.0f;
+    const float pw = std::min(360.0f, std::max(220.0f, w - 48.0f));
+    const float ph = std::min(330.0f, std::max(200.0f, h - 76.0f));
     const float px = (w - pw) * 0.5f;
-    const float py = (h - ph) * 0.5f;
+    const float py = std::max(12.0f, (h - 58.0f - ph) * 0.5f);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
     pushText(dl, {px + 24.0f, py + 18.0f, pw - 48.0f, 30.0f}, "PAUSED", kAccentGold, 22.0f, "pause_title");
 
     const auto items = buildNavItemsForCurrentView();
+    const float rowStep = items.empty()
+        ? 48.0f
+        : std::min(48.0f, (ph - 76.0f) / static_cast<float>(items.size()));
+    const float rowH = std::max(24.0f, rowStep - 8.0f);
     auto pauseTooltip = [](std::string_view id) -> std::string_view {
         if (id == "resume") return "Return to the active hunt.";
         if (id == "settings") return "Adjust field of view, audio, and gameplay settings.";
@@ -1732,7 +1740,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{px + 24.0f, py + 62.0f + static_cast<float>(i) * 48.0f, pw - 48.0f, 40.0f};
+        const UiRect r{px + 24.0f, py + 62.0f + static_cast<float>(i) * rowStep, pw - 48.0f, rowH};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !items[i].enabled),
                  resolveItemBorder(focused, hovered, !items[i].enabled),
                  focused, hovered, false, !items[i].enabled, items[i].id, idx);
@@ -1816,11 +1824,16 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
 
     const float startX = 40.0f;
     const float startY = 88.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
-    const float plaqueW = 360.0f;
-    const float plaqueH = 112.0f;
     const float gap = 16.0f;
-    const float gridW = inspectedTrophy_.has_value() ? (dl.viewportW - 380.0f) : (dl.viewportW - 64.0f);
-    const int cols = std::max(1, static_cast<int>(gridW / (plaqueW + gap)));
+    const float detailW = inspectedTrophy_.has_value()
+        ? std::min(292.0f, std::max(210.0f, dl.viewportW * 0.36f))
+        : 0.0f;
+    const float gridW = inspectedTrophy_.has_value()
+        ? std::max(200.0f, dl.viewportW - detailW - 96.0f)
+        : std::max(200.0f, dl.viewportW - 80.0f);
+    const float plaqueW = std::min(360.0f, gridW);
+    const float plaqueH = 112.0f;
+    const int cols = std::max(1, static_cast<int>((gridW + gap) / (plaqueW + gap)));
     const float availH = std::max(plaqueH, dl.viewportH - 112.0f - startY);
     const int maxRows = std::max(1, static_cast<int>((availH + gap) / (plaqueH + gap)));
     const std::size_t maxPlaques = static_cast<std::size_t>(cols * maxRows);
@@ -1869,7 +1882,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
             240.0f,
             std::min(dl.viewportH - startY - 112.0f,
                      56.0f + thumbH + static_cast<float>(inspectedTrophy_->detailLines.size()) * 22.0f + 16.0f));
-        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, detailH};
+        const UiRect detail{dl.viewportW - detailW - 40.0f, startY, detailW, detailH};
         pushRect(dl, detail, kPanelBg, kAccentGold, false, false, false, false, "trophy_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
                  inspectedTrophy_->title, kAccentGold, 16.0f, "trophy_detail_title");
@@ -1914,11 +1927,16 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
 
     const float startX = 40.0f;
     const float startY = 86.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
-    const float cardW = 360.0f;
-    const float cardH = 112.0f;
     const float gap = 16.0f;
-    const float gridW = inspectedSpecies_.has_value() ? (dl.viewportW - 380.0f) : (dl.viewportW - 64.0f);
-    const int cols = std::max(1, static_cast<int>(gridW / (cardW + gap)));
+    const float detailW = inspectedSpecies_.has_value()
+        ? std::min(292.0f, std::max(210.0f, dl.viewportW * 0.36f))
+        : 0.0f;
+    const float gridW = inspectedSpecies_.has_value()
+        ? std::max(200.0f, dl.viewportW - detailW - 96.0f)
+        : std::max(200.0f, dl.viewportW - 80.0f);
+    const float cardW = std::min(360.0f, gridW);
+    const float cardH = 112.0f;
+    const int cols = std::max(1, static_cast<int>((gridW + gap) / (cardW + gap)));
     const float availH = std::max(cardH, dl.viewportH - 112.0f - startY);
     const int maxRows = std::max(1, static_cast<int>((availH + gap) / (cardH + gap)));
     const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
@@ -1966,7 +1984,7 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
         const float detailH = std::max(
             260.0f,
             std::min(dl.viewportH - startY - 112.0f, 204.0f + thumbH));
-        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, detailH};
+        const UiRect detail{dl.viewportW - detailW - 40.0f, startY, detailW, detailH};
         pushRect(dl, detail, kPanelBg, kAccentAmber, false, false, false, false, "dino_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
                  inspectedSpecies_->speciesName, kAccentGold, 16.0f, "dino_detail_title");
@@ -2015,19 +2033,23 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     const float h = dl.viewportH;
     pushRect(dl, {0.0f, 0.0f, w, h}, kBgOverlay, kBgOverlay);
 
-    const float pw = 560.0f;
-    const float ph = 520.0f;
+    const float pw = std::min(560.0f, std::max(280.0f, w - 48.0f));
+    const float ph = std::min(520.0f, std::max(260.0f, h - 76.0f));
     const float px = (w - pw) * 0.5f;
-    const float py = (h - ph) * 0.5f;
+    const float py = std::max(12.0f, (h - 58.0f - ph) * 0.5f);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
     pushText(dl, {px + 24.0f, py + 18.0f, pw - 48.0f, 28.0f}, "SETTINGS", kAccentGold, 22.0f, "settings_title");
 
     const auto items = buildNavItemsForCurrentView();
+    const float rowStep = items.empty()
+        ? 42.0f
+        : std::min(42.0f, (ph - 72.0f) / static_cast<float>(items.size()));
+    const float rowH = std::max(22.0f, rowStep - 6.0f);
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{px + 24.0f, py + 60.0f + static_cast<float>(i) * 42.0f, pw - 48.0f, 36.0f};
+        const UiRect r{px + 24.0f, py + 58.0f + static_cast<float>(i) * rowStep, pw - 48.0f, rowH};
         if (items[i].id == "fov_slider") {
             const float fovNorm = clampFloat(static_cast<float>(workingSettings_.fov - 60) / 60.0f, 0.0f, 1.0f);
             pushSlider(dl, r, fovNorm, kAccentGreen, buildSettingsRowText(items[i].id),

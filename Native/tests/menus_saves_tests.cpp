@@ -19270,6 +19270,13 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(live.finishHuntLoad(), "finishHuntLoad after restart_hunt failed");
         pp::require(live.isInLiveHunt(), "must be back in live hunt after restart_hunt");
         pp::require(live.openPauseMenu(), "re-open pause menu after restart_hunt failed");
+        const UiDrawList narrowPause = live.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowPause.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "PauseMenu hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
     }
     pp::require(live.activateItem("resume").handled, "resume from PauseMenu failed");
     pp::require(live.currentAppState() == pp::app::AppState::LiveHunt, "router must return to LiveHunt");
@@ -19466,6 +19473,82 @@ void testLiveMenuEndToEndPlayableLoop() {
         for (const auto& h : narrowProfile.hitRegions) {
             pp::require(h.rect.x + h.rect.w <= 640.0f,
                         "ProfileSelect hit regions must fit within narrow viewport");
+        }
+
+        // Compact 640x480 checks for Settings, PauseMenu, MainMenu, TrophyRoom & Dinopedia detail panels.
+        pp::require(reloaded.openSettings(), "reloaded openSettings failed");
+        const UiDrawList narrowSettings = reloaded.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowSettings.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "Settings hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
+        pp::require(reloaded.closeSettings(false), "reloaded closeSettings failed");
+        pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu failed");
+
+        const UiDrawList narrowMain = reloaded.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowMain.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "MainMenu hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
+
+        // TrophyRoom & Dinopedia detail panels must not overlap grid cards at 640x480.
+        pp::require(reloaded.selectProfile("RaptorHunter"), "reloaded reselect RaptorHunter failed");
+        pp::require(reloaded.openTrophyRoom(), "reloaded openTrophyRoom failed");
+        const UiDrawList preTrophy = reloaded.buildDrawList(640.0f, 480.0f);
+        if (!preTrophy.hitRegions.empty() && preTrophy.hitRegions[0].itemId.rfind("trophy", 0) == 0) {
+            pp::ui::LiveMenuInputEvent clickTrophy;
+            clickTrophy.hasMousePos = true;
+            clickTrophy.mouseClick = true;
+            clickTrophy.mouseX = preTrophy.hitRegions[0].rect.x + 8.0f;
+            clickTrophy.mouseY = preTrophy.hitRegions[0].rect.y + 8.0f;
+            reloaded.handleInput(clickTrophy);
+        }
+        const UiDrawList narrowTrophy = reloaded.buildDrawList(640.0f, 480.0f);
+        const UiDrawPrimitive* trophyDetail = nullptr;
+        for (const auto& p : narrowTrophy.primitives) {
+            if (p.itemId == "trophy_detail") {
+                trophyDetail = &p;
+                break;
+            }
+        }
+        if (trophyDetail != nullptr) {
+            for (const auto& h : narrowTrophy.hitRegions) {
+                if (h.itemId.rfind("trophy", 0) == 0) {
+                    pp::require(h.rect.x + h.rect.w <= trophyDetail->rect.x,
+                                "TrophyRoom plaque must not overlap detail panel at 640x480");
+                }
+            }
+        }
+
+        pp::require(reloaded.openDinopedia(), "reloaded openDinopedia failed");
+        const UiDrawList preDino = reloaded.buildDrawList(640.0f, 480.0f);
+        if (!preDino.hitRegions.empty()) {
+            pp::ui::LiveMenuInputEvent clickDino;
+            clickDino.hasMousePos = true;
+            clickDino.mouseClick = true;
+            clickDino.mouseX = preDino.hitRegions[0].rect.x + 8.0f;
+            clickDino.mouseY = preDino.hitRegions[0].rect.y + 8.0f;
+            reloaded.handleInput(clickDino);
+        }
+        const UiDrawList narrowDino = reloaded.buildDrawList(640.0f, 480.0f);
+        const UiDrawPrimitive* dinoDetail = nullptr;
+        for (const auto& p : narrowDino.primitives) {
+            if (p.itemId == "dino_detail") {
+                dinoDetail = &p;
+                break;
+            }
+        }
+        if (dinoDetail != nullptr) {
+            for (const auto& h : narrowDino.hitRegions) {
+                if (h.rect.y < 360.0f) {
+                    pp::require(h.rect.x + h.rect.w <= dinoDetail->rect.x,
+                                "Dinopedia card must not overlap detail panel at 640x480");
+                }
+            }
         }
     }
 }
