@@ -1220,6 +1220,7 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
                     keys += b.key;
                 }
             }
+            row.selected = !keys.empty();
             row.subtitle = keys.empty() ? "Unbound" : ("Bound: " + keys);
         }
         vm.rows.push_back(std::move(row));

@@ -7273,17 +7273,49 @@ void testSandboxBindHelpersAndControllerBindings() {
                     controlsVm.summaryLines[1] == "Active key binds: 3",
                 "buildControlsViewModel reports active bind count");
     const auto* reloadRow = controlsVm.findRow("reload");
-    pp::require(reloadRow != nullptr && reloadRow->subtitle == "Bound: r",
-                "reload row shows bound key");
+    pp::require(reloadRow != nullptr && reloadRow->selected && reloadRow->subtitle == "Bound: r",
+                "reload row shows bound key and selected=true");
     const auto* binocRow = controlsVm.findRow("usebinoculars");
-    pp::require(binocRow != nullptr && binocRow->subtitle == "Bound: b",
-                "usebinoculars row shows bound key");
+    pp::require(binocRow != nullptr && binocRow->selected && binocRow->subtitle == "Bound: b",
+                "usebinoculars row shows bound key and selected=true");
     const auto* thermalRow = controlsVm.findRow("usethermal");
-    pp::require(thermalRow != nullptr && thermalRow->subtitle == "Bound: b",
-                "usethermal row shows secondary bound key");
+    pp::require(thermalRow != nullptr && thermalRow->selected && thermalRow->subtitle == "Bound: b",
+                "usethermal row shows secondary bound key and selected=true");
     const auto* baitRow = controlsVm.findRow("set weapon bait");
-    pp::require(baitRow != nullptr && baitRow->subtitle == "Unbound",
-                "unbound control row shows Unbound");
+    pp::require(baitRow != nullptr && !baitRow->selected && baitRow->subtitle == "Unbound",
+                "unbound control row shows Unbound and selected=false");
+
+    // bindForKey lookup on MenuController.
+    const auto bBind = ctrl.bindForKey("b");
+    pp::require(bBind.has_value() && bBind->key == "b" &&
+                    bBind->primaryCommand == "usebinoculars" &&
+                    bBind->secondaryCommand == "usethermal",
+                "bindForKey returns active primary and secondary command");
+    pp::require(!ctrl.bindForKey("z").has_value(), "bindForKey returns nullopt for unbound key");
+    pp::require(!ctrl.bindForKey("   ").has_value(),
+                "bindForKey returns nullopt for whitespace key");
+
+    // unbind_command promotes secondary command to primary when only primary matches.
+    pp::require(ctrl.dispatchAction("unbind_command", "usebinoculars").ok,
+                "unbind_command usebinoculars ok");
+    const auto bPromoted = ctrl.bindForKey("b");
+    pp::require(bPromoted.has_value() && bPromoted->primaryCommand == "usethermal" &&
+                    bPromoted->secondaryCommand.empty(),
+                "unbind_command promotes secondary command to primary");
+    pp::require(ctrl.boundKeysForCommand("usebinoculars").empty(),
+                "usebinoculars no longer bound after unbind_command");
+    pp::require(ctrl.boundKeysForCommand("usethermal").size() == 1u,
+                "usethermal remains bound after primary unbind");
+    pp::require(ctrl.unbindControlCommand("nonexistent_cmd").ok,
+                "unbindControlCommand is clean no-op when command not bound");
+    pp::require(ctrl.lastStatusMessage() == "No key binds found for nonexistent_cmd",
+                "unbindControlCommand reports no matching binds");
+    pp::require(!ctrl.unbindControlCommand("   ").ok,
+                "unbindControlCommand rejects whitespace command");
+
+    // Restore b dual-bind for the remove_bind check below.
+    pp::require(ctrl.setControlBind("b", "usebinoculars", "usethermal").ok,
+                "restore b bind ok");
 
     // Remove bind via dispatchAction and direct call.
     pp::require(ctrl.dispatchAction("remove_bind", "b").ok, "remove_bind b ok");
@@ -7313,12 +7345,23 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(ctrl.lastStatusMessage() == "No key binds to clear",
                 "idempotent clearControlBinds reports no binds");
 
-    // GameConfig::clearBinds convenience helper.
+    // GameConfig::clearBinds and unbindCommand convenience helpers.
     {
         GameConfig cfg;
         cfg.setLastHunter("Rex");
         cfg.setBind("r", "reload");
+        cfg.setBind("b", "usebinoculars", "usethermal");
         cfg.setBind("c", "crouch");
+        pp::require(cfg.unbindCommand("usethermal") == 1u,
+                    "unbindCommand clears secondary command and counts entry");
+        pp::require(cfg.bindForKey("b").has_value() &&
+                        cfg.bindForKey("b")->primaryCommand == "usebinoculars" &&
+                        cfg.bindForKey("b")->secondaryCommand.empty(),
+                    "unbindCommand preserves primary when clearing secondary");
+        pp::require(cfg.unbindCommand("reload") == 1u,
+                    "unbindCommand removes single-command bind entry");
+        pp::require(!cfg.bindForKey("r").has_value(), "r bind removed by unbindCommand");
+        pp::require(cfg.unbindCommand("") == 0u, "unbindCommand empty is no-op");
         pp::require(cfg.clearBinds() == 2u, "GameConfig::clearBinds returns removed count");
         pp::require(cfg.binds().empty(), "GameConfig::clearBinds empties binds");
         pp::require(cfg.lastHunter() == "Rex", "GameConfig::clearBinds preserves cvars");

@@ -507,7 +507,24 @@ public:
         return keys;
     }
 
-    // with any active `bind` entries from sandbox config.cfg.
+    // Returns the active `bind` entry for <key> from sandbox config.cfg (nullopt on missing/corrupt config).
+    std::optional<ActiveControlBind> bindForKey(std::string_view key) const {
+        if (!hasNonWhitespace(key)) {
+            return std::nullopt;
+        }
+        try {
+            const auto b = store_.loadConfig().bindForKey(key);
+            if (!b.has_value()) {
+                return std::nullopt;
+            }
+            return ActiveControlBind{b->key, b->primaryCommand, b->secondaryCommand};
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds the Controls screen view model populated with any active `bind` entries
+    // from sandbox config.cfg.
     ScreenViewModel buildControlsViewModel() const {
         return buildControlsView(activeControlBinds());
     }
@@ -578,6 +595,33 @@ public:
         lastStatus_ = removed == 0 ? "No key binds to clear"
                                    : ("Cleared " + std::to_string(removed) + " key bind(s)");
         recordTrace(cur, cur, "clear_binds", {}, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all bindings referencing <command> from sandbox config.cfg while
+    // preserving unrelated binds and cvars.
+    TransitionResult unbindControlCommand(std::string_view command) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(command)) {
+            return failAndTrace(cur, cur, "unbind_command", command,
+                                "command must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t changed = 0;
+        try {
+            cfg = store_.loadConfig();
+            changed = cfg.unbindCommand(command);
+            if (changed > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "unbind_command", command, ex.what());
+        }
+        lastStatus_ = changed == 0
+                          ? ("No key binds found for " + std::string(command))
+                          : ("Unbound " + std::string(command) + " (" +
+                             std::to_string(changed) + " bind(s) updated)");
+        recordTrace(cur, cur, "unbind_command", command, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -816,6 +860,9 @@ public:
             }
             if (actionId == "clear_binds") {
                 return clearControlBinds();
+            }
+            if (actionId == "unbind_command") {
+                return unbindControlCommand(payload);
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {

@@ -666,6 +666,51 @@ inline std::size_t removeAllBindRecords(SaveScript& script) {
     return before - script.entries.size();
 }
 
+// Removes all bindings referencing <command> (primary or secondary).
+// When only the primary slot matches and a secondary command exists, the
+// secondary command is promoted to primary. Entries left with both slots empty
+// are erased. Returns the number of bind entries modified or removed.
+inline std::size_t removeBindsForCommand(SaveScript& script, std::string_view command) {
+    if (command.empty()) {
+        return 0;
+    }
+    std::size_t changed = 0;
+    std::vector<ScriptEntry> kept;
+    kept.reserve(script.entries.size());
+    for (auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
+            kept.push_back(std::move(entry));
+            continue;
+        }
+        const bool matchPrimary = (entry.args[1].text == command);
+        const bool matchSecondary = (entry.args[2].text == command);
+        if (!matchPrimary && !matchSecondary) {
+            kept.push_back(std::move(entry));
+            continue;
+        }
+        ++changed;
+        if (matchPrimary && matchSecondary) {
+            continue;
+        }
+        if (matchPrimary) {
+            if (entry.args[2].text.empty()) {
+                continue;
+            }
+            entry.args[1] = std::move(entry.args[2]);
+            entry.args[2] = {std::string{}, entry.args[1].quoted};
+            kept.push_back(std::move(entry));
+        } else {
+            if (entry.args[1].text.empty()) {
+                continue;
+            }
+            entry.args[2].text.clear();
+            kept.push_back(std::move(entry));
+        }
+    }
+    script.entries = std::move(kept);
+    return changed;
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -909,6 +954,9 @@ struct GameConfig {
     }
     std::size_t clearBinds() {
         return removeAllBindRecords(script);
+    }
+    std::size_t unbindCommand(std::string_view command) {
+        return removeBindsForCommand(script, command);
     }
 };
 
