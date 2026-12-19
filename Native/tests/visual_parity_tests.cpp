@@ -580,6 +580,90 @@ object WeatherElementRain:WeatherElement
         check(SUCCEEDED(hr), "submitCelestialWithVisualFrame sun succeeded");
         const double sunLuma = measureAverageLuma();
         check(sunLuma > 1.0, "celestial sun billboard WARP submission produced non-zero pixels");
+
+        // ---------------------------------------------------------------------
+        // Single-call submitLiveVisualsFrame orchestrated WARP smoke check
+        // ---------------------------------------------------------------------
+        {
+            LiveVisualsFramePassInput invalidInput{};
+            const LiveVisualsFramePassResult invalidRes =
+                submitLiveVisualsFrame(submitter, target, invalidInput);
+            check(!invalidRes.succeeded() && invalidRes.firstError == E_INVALIDARG,
+                  "submitLiveVisualsFrame rejects null frame/materials");
+
+            pipeline.setTimeOfDay(720); // midday so celestial sun is above horizon
+            pipeline.setWeatherIntensity(0.7f);
+            LiveVisualsFrameInput fullIn = in;
+            fullIn.activeOptic = OpticsOverlayKind::None;
+            const LiveVisualsFrameOutput fullOut = pipeline.stepFrame(fullIn, nullptr, nullptr);
+
+            const DrawBatch worldBatch =
+                makeQuadBatch(0.55f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            const DrawBatch floraBatch =
+                makeQuadBatch(0.45f, 0.0f, 0.6f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            const DrawBatch waterBatch =
+                makeQuadBatch(0.65f, -0.8f, -0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            const DrawBatch vmBatch =
+                makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite);
+
+            std::vector<LiveSceneBatchEntry> sceneEntries;
+            sceneEntries.push_back(LiveSceneBatchEntry{
+                &worldBatch, whiteSrv.get(), barkItem, false, 0.05f, 0.015f});
+            sceneEntries.push_back(LiveSceneBatchEntry{
+                &floraBatch, whiteSrv.get(), barkItem, true, 0.05f, 0.015f});
+
+            std::vector<TransientVisualFx> fxList{muzzle, footprint, expired};
+
+            const D3D11VisualFrameBinding fullBind = buildD3D11VisualFrameBinding(fullOut);
+            viewCfg.original = BoundaryFogRange{fullBind.fog.start, fullBind.fog.end, fullBind.farClip};
+            viewCfg.custom = BoundaryFogRange{fullBind.fog.start, fullBind.fog.end, fullBind.farClip};
+            viewCfg.color = fullBind.fog.color;
+            BoundaryFogPolicy fullPolicy(poly, viewCfg, 5.f);
+            target.boundaryFog = &fullPolicy;
+
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+            LiveVisualsFramePassInput passIn{};
+            passIn.frame = &fullOut;
+            passIn.materials = &sess.rig.materials;
+            passIn.transientFx = &fxList;
+            passIn.viewProjection = identityMatrix();
+            passIn.cameraPos = camPos;
+            passIn.cameraRight = camRight;
+            passIn.cameraUp = camUp;
+            passIn.windTimeSec = 1.5f;
+            passIn.wind = cfg.wind;
+            passIn.sceneBatches = &sceneEntries;
+            passIn.waterBatch = &waterBatch;
+            passIn.waterSrv = whiteSrv.get();
+            passIn.sceneDepthSrv = sceneDepthSrv.get();
+            passIn.weatherTexture = rainTex;
+            passIn.weatherSrv = whiteSrv.get();
+            passIn.maxWeatherParticles = 32u;
+            passIn.celestialTexture = fxTex;
+            passIn.celestialSrv = whiteSrv.get();
+            passIn.celestialDistanceMeters = 0.7f;
+            passIn.celestialHalfSizeMeters = 0.2f;
+            passIn.fxTexture = fxTex;
+            passIn.fxSrv = whiteSrv.get();
+            passIn.viewmodelBatch = &vmBatch;
+            passIn.viewmodelSrv = whiteSrv.get();
+
+            const LiveVisualsFramePassResult fullRes =
+                submitLiveVisualsFrame(submitter, target, passIn);
+            check(fullRes.succeeded(), "submitLiveVisualsFrame succeeded across all passes");
+            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted,
+                  "submitLiveVisualsFrame submitted sky, water, and viewmodel passes");
+            check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
+                  "submitLiveVisualsFrame submitted 1 world and 1 flora batch");
+            check(fullRes.fxSubmitted == 2u,
+                  "submitLiveVisualsFrame submitted 2 live FX and skipped expired FX");
+            check(fullRes.fogClampedToWall,
+                  "submitLiveVisualsFrame reported mandatory fog wall clamp");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame WARP render produced non-zero pixels");
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());

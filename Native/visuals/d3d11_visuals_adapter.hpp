@@ -510,4 +510,206 @@ inline HRESULT submitCelestialWithVisualFrame(
     return submitter.submitBatch(clampedTarget, batch, textureSrv, pp::d3d11::BlendMode::Additive);
 }
 
+// Per-item batch entry for caller-supplied world or flora geometry submitted through
+// submitLiveVisualsFrame in deterministic pass order.
+struct LiveSceneBatchEntry {
+    const pp::DrawBatch* batch = nullptr;
+    ID3D11ShaderResourceView* textureSrv = nullptr;
+    DrawQueueItem item{};
+    bool isFlora = false;
+    float floraHeightThresholdY = 0.05f;
+    float floraSwayGain = 0.015f;
+};
+
+// Lightweight non-owning inputs for one-call ordered D3D11 submission of a
+// LiveVisualsPipeline frame. All pointers are optional except frame/materials.
+struct LiveVisualsFramePassInput {
+    const LiveVisualsFrameOutput* frame = nullptr;
+    const VisualMaterialCache* materials = nullptr;
+    const std::vector<TransientVisualFx>* transientFx = nullptr;
+    const pp::d3d11::BoundarySkyboxParams* skyboxParams = nullptr;
+    float skyFallbackHorizonY = 0.5f;
+
+    pp::Matrix viewProjection = pp::identityMatrix();
+    std::array<float, 3> cameraPos{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> cameraRight{1.0f, 0.0f, 0.0f};
+    std::array<float, 3> cameraUp{0.0f, 1.0f, 0.0f};
+    float windTimeSec = 0.0f;
+    WindState wind{};
+
+    const std::vector<LiveSceneBatchEntry>* sceneBatches = nullptr;
+
+    const pp::DrawBatch* waterBatch = nullptr;
+    ID3D11ShaderResourceView* waterSrv = nullptr;
+    ID3D11ShaderResourceView* sceneDepthSrv = nullptr;
+
+    pp::TextureRef weatherTexture{};
+    ID3D11ShaderResourceView* weatherSrv = nullptr;
+    float weatherRibbonHalfWidth = 0.015f;
+    std::size_t maxWeatherParticles = 256u;
+
+    pp::TextureRef celestialTexture{};
+    ID3D11ShaderResourceView* celestialSrv = nullptr;
+    float celestialDistanceMeters = 90.0f;
+    float celestialHalfSizeMeters = 6.0f;
+
+    pp::TextureRef fxTexture{};
+    ID3D11ShaderResourceView* fxSrv = nullptr;
+
+    const pp::DrawBatch* viewmodelBatch = nullptr;
+    ID3D11ShaderResourceView* viewmodelSrv = nullptr;
+    bool viewmodelApplyFog = true;
+    pp::d3d11::BlendMode viewmodelBlendMode = pp::d3d11::BlendMode::Standard;
+};
+
+// Diagnostic summary returned by submitLiveVisualsFrame.
+struct LiveVisualsFramePassResult {
+    HRESULT firstError = S_OK;
+    bool skySubmitted = false;
+    std::size_t celestialSubmitted = 0u;
+    std::size_t sceneSubmitted = 0u;
+    std::size_t floraSubmitted = 0u;
+    bool waterSubmitted = false;
+    bool weatherSubmitted = false;
+    std::size_t fxSubmitted = 0u;
+    bool viewmodelSubmitted = false;
+    bool nightVisionActive = false;
+    bool fogClampedToWall = false;
+
+    [[nodiscard]] bool succeeded() const noexcept { return SUCCEEDED(firstError); }
+};
+
+// Executes the complete ordered D3D11 visuals pass sequence for one LiveVisualsPipeline
+// frame: NightVision sync -> Sky -> Celestial -> World/Flora -> Water -> Weather particles
+// -> Transient FX -> Viewmodel. Stops recording new errors after firstError fails while
+// continuing no further GPU draws.
+inline LiveVisualsFramePassResult submitLiveVisualsFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const LiveVisualsFramePassInput& input) noexcept {
+    LiveVisualsFramePassResult result{};
+    if (input.frame == nullptr || input.materials == nullptr) {
+        result.firstError = E_INVALIDARG;
+        return result;
+    }
+
+    const LiveVisualsFrameOutput& frame = *input.frame;
+    const VisualMaterialCache& materials = *input.materials;
+    const D3D11VisualFrameBinding binding = buildD3D11VisualFrameBinding(frame);
+    result.nightVisionActive = binding.nightVisionActive;
+    result.fogClampedToWall = binding.fogClampedToWall;
+
+    applyVisualFrameToSubmitter(submitter, binding);
+
+    // 1. Sky pass.
+    HRESULT hr = submitSkyPassWithVisualFrame(
+        submitter, target, binding, input.skyboxParams, input.skyFallbackHorizonY);
+    if (FAILED(hr)) {
+        result.firstError = hr;
+        return result;
+    }
+    result.skySubmitted = true;
+
+    // 2. Celestial sun/moon billboards (no_fog, additive).
+    for (const CelestialObjectDrawDesc& desc : frame.submission.celestialDraws) {
+        hr = submitCelestialWithVisualFrame(
+            submitter, target, binding, desc,
+            input.cameraPos, input.cameraRight, input.cameraUp,
+            input.viewProjection, input.celestialTexture, input.celestialSrv,
+            input.celestialDistanceMeters, input.celestialHalfSizeMeters);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        if (desc.opacity > 0.0f) {
+            ++result.celestialSubmitted;
+        }
+    }
+
+    // 3. World & flora batches.
+    if (input.sceneBatches != nullptr) {
+        for (const LiveSceneBatchEntry& entry : *input.sceneBatches) {
+            if (entry.batch == nullptr) {
+                continue;
+            }
+            if (entry.isFlora) {
+                hr = submitFloraBatchWithVisualFrame(
+                    submitter, target, binding, *entry.batch, entry.textureSrv,
+                    input.wind, input.windTimeSec, entry.item, materials,
+                    entry.floraHeightThresholdY, entry.floraSwayGain);
+                if (FAILED(hr)) {
+                    result.firstError = hr;
+                    return result;
+                }
+                ++result.floraSubmitted;
+            } else {
+                hr = submitSceneBatchWithVisualFrame(
+                    submitter, target, binding, *entry.batch, entry.textureSrv,
+                    entry.item, materials);
+                if (FAILED(hr)) {
+                    result.firstError = hr;
+                    return result;
+                }
+                ++result.sceneSubmitted;
+            }
+        }
+    }
+
+    // 4. Water surface pass (requires separate scene depth SRV).
+    if (input.waterBatch != nullptr && input.sceneDepthSrv != nullptr) {
+        hr = submitWaterBatchWithVisualFrame(
+            submitter, target, binding, *input.waterBatch, input.waterSrv, input.sceneDepthSrv);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        result.waterSubmitted = true;
+    }
+
+    // 5. Weather particle box (rain streaks / snow sprites).
+    if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u) {
+        hr = submitWeatherParticlesWithVisualFrame(
+            submitter, target, binding, frame.weatherParticles, input.viewProjection,
+            input.weatherTexture, input.weatherSrv,
+            input.weatherRibbonHalfWidth, input.maxWeatherParticles,
+            pp::d3d11::BlendMode::Additive);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        result.weatherSubmitted = true;
+    }
+
+    // 6. Live transient FX (muzzle flashes, rail trails, impacts, decals, ripples).
+    if (input.transientFx != nullptr) {
+        for (const TransientVisualFx& fx : *input.transientFx) {
+            if (!fx.isAlive()) {
+                continue;
+            }
+            hr = submitTransientFxWithVisualFrame(
+                submitter, target, binding, fx, input.viewProjection,
+                input.cameraRight, input.cameraUp, input.fxTexture, input.fxSrv);
+            if (FAILED(hr)) {
+                result.firstError = hr;
+                return result;
+            }
+            ++result.fxSubmitted;
+        }
+    }
+
+    // 7. First-person weapon/equipment viewmodel.
+    if (input.viewmodelBatch != nullptr) {
+        hr = submitViewmodelBatchWithVisualFrame(
+            submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
+            input.viewmodelApplyFog, input.viewmodelBlendMode);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        result.viewmodelSubmitted = true;
+    }
+
+    return result;
+}
+
 } // namespace pp::visuals::d3d11_adapter
