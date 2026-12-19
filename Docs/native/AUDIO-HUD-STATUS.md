@@ -2863,3 +2863,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2714` failed due to unqualified `CallBoxState`/`HudScreenState`/`OpticsState` inside `testNonFiniteAndParseHardening()`; qualified with `pp::hud::`.
 - Build `2715` (`Run-AudioHud.ps1 -Action build -Num 2715`): built Release x64 targets cleanly (`Exit=0`, `5.42s`).
 - Full CTest `2716` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).
+
+
+## Implemented (Turn 167)
+- `Native/audio/audio_hud_session.cpp`:
+  - Added `outMessage` error reporting for `session` unknown subcommands (`Unknown session subcommand: <sub>`) and excess arity (`Usage: session [status|stats|audit|help|?|reset]`), plus early empty-command guard.
+  - Prevented `HudRuntime::executeConsoleCommand` from overwriting specific `SoundRuntime` usage/error messages when both delegates fail (falling back to `hudMsg` only when `soundMsg` is empty or starts with `Unknown audio bus command:`).
+- `Native/hud/hud_runtime.cpp`:
+  - Forwarded `outMessage` through to `HudScreenState::executeCommand`, `CallBoxState::executeCommand`, and `OpticsState::executeConsoleCommand` (including `set cl_scopeindex`), keeping generic `Usage:` strings only as empty-message fallbacks.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Updated 3 existing `HudRuntime` assertions to expect the forwarded delegate messages (`Unknown callbox action: bogus`, `usescope requires loaded scope`, `Usage: cl_scopeindex <int>`).
+  - Added regression assertions verifying `HudRuntime` delegate forwarding and `AudioHudSession` `session` subcommand/arity errors, `SoundRuntime` error preservation (`sound format 44100 extra`), `layout` error forwarding, and `HudRuntime` unknown-command fallback (`totallyunknown 1`).
+
+## Verification (Turn 167)
+- Build `2720` (`Run-AudioHud.ps1 -Action build -Num 2720`): built Release x64 targets cleanly (`Exit=0`, `6.85s`).
+- CTest `2721` failed 6/82 in `audio_hud_synthetic` (3 outdated generic-fallback assertions, missing `unloadScope()` on new `hr` test, `sound status extra` non-existent subcommand, and 1-token `totallyunknown` hitting arity usage); updated expectations in `audio_hud_tests.cpp`.
+- Build `2722` (`Run-AudioHud.ps1 -Action build -Num 2722`): built Release x64 targets cleanly (`Exit=0`, `5.49s`).
+- Full CTest `2723` (no filter, 82 tests): `82/82` passed (`100%`, `21.02 sec`, `Exit=0`).

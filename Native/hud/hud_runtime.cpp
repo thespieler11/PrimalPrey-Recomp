@@ -321,28 +321,34 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     // layout s|h|sm <layer> [target]
     if (first == "layout") {
-        const bool ok = screens_.executeCommand(trimmed);
+        std::string delegateMsg;
+        const bool ok = screens_.executeCommand(trimmed, outMessage ? &delegateMsg : nullptr);
         if (ok) {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = std::string(trimmed);
         } else if (outMessage) {
-            *outMessage = "Usage: layout s|h|sm <layer> [target]";
+            *outMessage = delegateMsg.empty()
+                              ? "Usage: layout s|h|sm <layer> [target]"
+                              : std::move(delegateMsg);
         }
         return ok;
     }
 
     // callbox <next|prev|use|stop|on|off> / usecallbox [0|1|on|off] (VA 0x005EF5C8)
     if (first == "callbox" || first == "usecallbox") {
-        const bool ok = callBox_.executeCommand(trimmed, &screens_);
+        std::string delegateMsg;
+        const bool ok = callBox_.executeCommand(trimmed, &screens_, outMessage ? &delegateMsg : nullptr);
         if (ok) {
             ++stats_.consoleCommands;
             if (outMessage) {
                 *outMessage = std::string("callbox=") + callBoxPhaseName(callBox_.phase());
             }
         } else if (outMessage) {
-            *outMessage = (first == "callbox")
-                              ? "Usage: callbox <next|prev|use|stop|on|off>"
-                              : "Usage: usecallbox [0|1|on|off]";
+            *outMessage = !delegateMsg.empty()
+                              ? std::move(delegateMsg)
+                              : (first == "callbox"
+                                     ? "Usage: callbox <next|prev|use|stop|on|off>"
+                                     : "Usage: usecallbox [0|1|on|off]");
         }
         return ok;
     }
@@ -369,7 +375,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         first == "usebinoculars" || first == "usenightvision" || first == "usethermal" ||
         first == "loadscope" || first == "usescope" || first == "unusescope" ||
         first == "cl_scopeindex") {
-        const bool ok = optics_.executeConsoleCommand(trimmed);
+        std::string delegateMsg;
+        const bool ok = optics_.executeConsoleCommand(trimmed, outMessage ? &delegateMsg : nullptr);
         if (ok) {
             optics_.syncScreenState(screens_, config_.viewportWidth);
             ++stats_.consoleCommands;
@@ -377,7 +384,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
                 *outMessage = std::string("optics=") + opticsModeName(optics_.mode());
             }
         } else if (outMessage) {
-            if (first == "setbinoc")            *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
+            if (!delegateMsg.empty())           *outMessage = std::move(delegateMsg);
+            else if (first == "setbinoc")       *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
             else if (first == "setscope")       *outMessage = "Usage: setscope <0|1|on|off> [index]";
             else if (first == "setscopefov")    *outMessage = "Usage: setscopefov <fovInt>";
             else if (first == "usebinoculars")  *outMessage = "Usage: usebinoculars [0|1|on|off]";
@@ -497,7 +505,9 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     if (key == "cl_scopeindex" && keyIdx == 1) {
         const std::size_t offset =
             static_cast<std::size_t>(tokens[keyIdx].data() - trimmed.data());
-        const bool ok = optics_.executeConsoleCommand(trimmed.substr(offset));
+        std::string delegateMsg;
+        const bool ok = optics_.executeConsoleCommand(
+            trimmed.substr(offset), outMessage ? &delegateMsg : nullptr);
         if (ok) {
             optics_.syncScreenState(screens_, config_.viewportWidth);
             ++stats_.consoleCommands;
@@ -505,7 +515,9 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
                 *outMessage = "cl_scopeindex=" + std::to_string(optics_.scopeIndex());
             }
         } else if (outMessage) {
-            *outMessage = "Usage: set cl_scopeindex <int>";
+            *outMessage = delegateMsg.empty()
+                              ? "Usage: set cl_scopeindex <int>"
+                              : std::move(delegateMsg);
         }
         return ok;
     }

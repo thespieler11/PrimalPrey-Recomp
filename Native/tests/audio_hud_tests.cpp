@@ -9771,7 +9771,7 @@ object HexDino
                       hudMsg == "Usage: layout s|h|sm <layer> [target]",
                   "layout rejects invalid syntax with usage message");
             check(!hud.executeConsoleCommand("callbox bogus", &hudMsg) &&
-                      hudMsg == "Usage: callbox <next|prev|use|stop|on|off>",
+                      hudMsg == "Unknown callbox action: bogus",
                   "callbox rejects invalid subcommand with usage message");
             check(!hud.executeConsoleCommand("usecallbox maybe", &hudMsg) &&
                       hudMsg == "Usage: usecallbox [0|1|on|off]",
@@ -9787,7 +9787,7 @@ object HexDino
                   "setbinoc with missing arg returns usage message");
             hud.optics().unloadScope();
             check(!hud.executeConsoleCommand("usescope 1", &hudMsg) &&
-                      hudMsg == "Usage: usescope [0|1|on|off] (requires loaded scope)",
+                      hudMsg == "usescope requires loaded scope",
                   "usescope without loaded scope returns usage message");
             check(!hud.executeConsoleCommand("cl_scopeindex nope", &hudMsg) &&
                       hudMsg == "Usage: cl_scopeindex <int>",
@@ -9817,7 +9817,7 @@ object HexDino
                       hudMsg == "Usage: tsu_key <0|1|on|off>",
                   "tsu_key rejects invalid bool with usage message");
             check(!hud.executeConsoleCommand("set cl_scopeindex nope", &hudMsg) &&
-                      hudMsg == "Usage: set cl_scopeindex <int>",
+                      hudMsg == "Usage: cl_scopeindex <int>",
                   "set cl_scopeindex rejects non-int with usage message");
             check(!hud.executeConsoleCommand("unknownhudcmd 1", &hudMsg) &&
                       hudMsg == "Unknown HUD command: unknownhudcmd",
@@ -9935,6 +9935,55 @@ object HexDino
                 check(!sc.executeCommand("layout h hudweapon screens.scr:missing", &msg) &&
                           msg == "Unknown layout slot: hudweapon screens.scr:missing",
                       "HudScreenState unknown slot on hide reports error");
+            }
+
+            // HudRuntime::executeConsoleCommand forwards delegate outMessage.
+            {
+                pp::hud::HudRuntime hr;
+                std::string msg;
+                check(!hr.executeConsoleCommand("layout s hudweapon screens.scr:missing", &msg) &&
+                          msg == "Unknown layout slot: hudweapon screens.scr:missing",
+                      "HudRuntime forwards HudScreenState unknown layout slot error");
+                check(!hr.executeConsoleCommand("callbox select nonexistent", &msg) &&
+                          msg == "Unknown callbox target: nonexistent",
+                      "HudRuntime forwards CallBoxState unknown target error");
+                check(!hr.executeConsoleCommand("callbox bogus", &msg) &&
+                          msg == "Unknown callbox action: bogus",
+                      "HudRuntime forwards CallBoxState unknown action error");
+                hr.optics().unloadScope();
+                check(!hr.executeConsoleCommand("usescope 1", &msg) &&
+                          msg == "usescope requires loaded scope",
+                      "HudRuntime forwards OpticsState usescope unloaded error");
+                check(!hr.executeConsoleCommand("setbinoc 1 bogus", &msg) &&
+                          msg == "Usage: setbinoc <0|1|on|off> [nightvision|0|1]",
+                      "HudRuntime forwards OpticsState setbinoc usage error");
+            }
+
+            // AudioHudSession::executeConsoleCommand outMessage symmetry & sound error preservation.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::AudioHudSession sess(nullBackend);
+                std::string msg = "stale";
+                check(!sess.executeConsoleCommand("   ", &msg),
+                      "AudioHudSession rejects empty command");
+                check(!sess.executeConsoleCommand("session bogus", &msg) &&
+                          msg == "Unknown session subcommand: bogus",
+                      "AudioHudSession unknown session subcommand sets outMessage");
+                check(!sess.executeConsoleCommand("session status extra", &msg) &&
+                          msg == "Usage: session [status|stats|audit|help|?|reset]",
+                      "AudioHudSession session excess arity sets Usage");
+                check(!sess.executeConsoleCommand("session help extra", &msg) &&
+                          msg == "Usage: session [status|stats|audit|help|?|reset]",
+                      "AudioHudSession session help excess arity sets Usage");
+                check(!sess.executeConsoleCommand("sound format 44100 extra", &msg) &&
+                          msg == "Usage: sound format [rate channels bits]",
+                      "AudioHudSession preserves SoundRuntime usage error instead of HudRuntime overwrite");
+                check(!sess.executeConsoleCommand("layout s hudweapon screens.scr:missing", &msg) &&
+                          msg == "Unknown layout slot: hudweapon screens.scr:missing",
+                      "AudioHudSession forwards HudRuntime layout error");
+                check(!sess.executeConsoleCommand("totallyunknown 1", &msg) &&
+                          msg == "Unknown HUD command: totallyunknown",
+                      "AudioHudSession falls back to HudRuntime unknown command message");
             }
         }
     }

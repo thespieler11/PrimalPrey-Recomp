@@ -520,7 +520,10 @@ void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
 
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
-    if (!tokens.empty() && toLowerAscii(tokens[0]) == "session") {
+    if (tokens.empty()) {
+        return false;
+    }
+    if (toLowerAscii(tokens[0]) == "session") {
         if (tokens.size() == 1 ||
             (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
             ++stats_.consoleCommands;
@@ -549,16 +552,33 @@ bool AudioHudSession::executeConsoleCommand(std::string_view command, std::strin
                 if (outMessage) *outMessage = "AudioHudSession reset.";
                 return true;
             }
+            if (outMessage) {
+                *outMessage = "Unknown session subcommand: " + sub;
+            }
+            return false;
+        }
+        if (outMessage) {
+            *outMessage = "Usage: session [status|stats|audit|help|?|reset]";
         }
         return false;
     }
-    if (sound_.executeConsoleCommand(command, outMessage)) {
+    std::string soundMsg;
+    if (sound_.executeConsoleCommand(command, outMessage ? &soundMsg : nullptr)) {
         ++stats_.consoleCommands;
+        if (outMessage) *outMessage = std::move(soundMsg);
         return true;
     }
-    if (hud_.executeConsoleCommand(command, outMessage)) {
+    std::string hudMsg;
+    if (hud_.executeConsoleCommand(command, outMessage ? &hudMsg : nullptr)) {
         ++stats_.consoleCommands;
+        if (outMessage) *outMessage = std::move(hudMsg);
         return true;
+    }
+    if (outMessage) {
+        const bool soundUnknown =
+            soundMsg.empty() ||
+            soundMsg.rfind("Unknown audio bus command:", 0) == 0;
+        *outMessage = soundUnknown ? std::move(hudMsg) : std::move(soundMsg);
     }
     return false;
 }
