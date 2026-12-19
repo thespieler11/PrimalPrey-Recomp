@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5374` (`Run-AppShell.ps1 -Action build -Num 5374`): `Exit=0`, `9.09s`.
-- Full CTest `5375` (`Run-AppShell.ps1 -Action test -Num 5375`): `Exit=0`, `81/81` tests passed (`100%`, `21.24s` elapsed / `21.17s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5377` (`Run-AppShell.ps1 -Action build -Num 5377`): `Exit=0`, `9.34s`.
+- Full CTest `5378` (`Run-AppShell.ps1 -Action test -Num 5378`): `Exit=0`, `81/81` tests passed (`100%`, `20.57s` elapsed / `20.51s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_CLOSE` sequence emits clean diagnostics and persists updated resolution on shutdown.
-2. Add a `MenuNavigator` + `ShellController` test verifying wrap-around selection skips consecutive disabled items at both ends of the menu list and preserves selection across idle frames.
-3. Add a `FrameLimiter` test verifying 60/120/144/240 Hz pacing decisions handle zero/negative elapsed time, `vsync=false` uncapped mode, and exact frame-budget boundary cleanly.
+1. Add a `ShellAudioCueTracker` test verifying state-entry cue deduping across steady `LiveHunt` frames and ring-buffer truncation after `clearHistory()`.
+2. Add a `SettingsMenuModel` + `AppSettings` test verifying conflict-free rebinding of weapon slots `1..6` round-trips through `serializeAppSettings`/`parseAppSettings`.
+3. Add a `ShellCliArgs` + `ShellHostSession` test verifying `--contract` with valid `--sss` selects the matching `ContractCatalogEntry` and rejects unknown contract IDs cleanly.

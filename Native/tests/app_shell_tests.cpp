@@ -9664,6 +9664,227 @@ void testContractCatalogMultiBitSpeciesMaskAndBriefingTrigger1() {
     CHECK(formatBriefingCardText(card2).find("Type: Egg Retrieval") != std::string::npos);
 }
 
+void testWin32DisplayChangeDpiClosePersistsResolution() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_disp_dpi_close_test.ini";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+    const std::string settingsArg = std::string("--settings=") + iniPath.string();
+
+    auto packSize = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(h) << 16) | static_cast<std::uint32_t>(w));
+    };
+    auto packDpi = [](std::uint16_t dpiX, std::uint16_t dpiY) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(dpiY) << 16) | static_cast<std::uint32_t>(dpiX));
+    };
+
+    // 1. Launch at 1280x720@60, receive WM_DISPLAYCHANGE -> WM_DPICHANGED -> WM_SIZE -> WM_CLOSE,
+    //    verify diagnostics contain all three transitions + quit=1, then persist updated resolution.
+    {
+        const char* argv[] = {
+            "app_shell",
+            settingsArg.c_str(),
+            "--width=1280",
+            "--height=720",
+            "--refresh=60",
+            "--headless",
+        };
+        AppShellWin32Host host;
+        const auto st = host.startup(6, argv);
+        CHECK(st.ok && !st.exitEarly);
+        CHECK(host.windowDpi() == kWin32DefaultDpi);
+        CHECK(approxEq(host.windowDpiScale(), 1.0, 1e-6));
+
+        const auto dispRes = host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packSize(2560, 1440));
+        CHECK(dispRes.handled && dispRes.displayChanged);
+        CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+
+        const auto dpiRes = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+        CHECK(dpiRes.handled && dpiRes.dpiChanged);
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5, 1e-6));
+
+        const auto sizeRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(2560, 1440));
+        CHECK(sizeRes.handled && sizeRes.sizeChanged && !sizeRes.minimized);
+        CHECK(host.driver().controller().shell().display().width == 2560);
+        CHECK(host.driver().controller().shell().display().height == 1440);
+
+        const auto closeRes = host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+        CHECK(closeRes.handled && closeRes.closeRequested);
+        CHECK(host.shouldQuit());
+        CHECK(host.driver().controller().shell().router().isExiting());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+        CHECK(rep.shouldQuit);
+        CHECK(rep.displayChanged);
+        CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
+        CHECK(rep.dpiChanged);
+        CHECK(rep.prevDpi == 96 && rep.dpiX == 144 && rep.dpiY == 144);
+        CHECK(rep.displayResized);
+        CHECK(rep.clientWidth == 2560 && rep.clientHeight == 1440);
+
+        const std::string diag = host.formatFrameDiagnostics(rep);
+        CHECK(diag.find("resized=2560x1440(from 1280x720)") != std::string::npos);
+        CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+        CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+        CHECK(diag.find("quit=1") != std::string::npos);
+
+        CHECK(host.shutdown(true));
+        CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+        CHECK(host.lastShutdownSummary().find("res=2560x1440") != std::string::npos);
+    }
+
+    // 2. Reload from INI in a fresh host and confirm updated 2560x1440 resolution persisted.
+    {
+        const char* argv[] = {"app_shell", settingsArg.c_str(), "--headless"};
+        AppShellWin32Host host2;
+        const auto st2 = host2.startup(3, argv);
+        CHECK(st2.ok && st2.loadedSettings);
+        CHECK(host2.driver().controller().shell().display().width == 2560);
+        CHECK(host2.driver().controller().shell().display().height == 1440);
+        CHECK(host2.shutdown(false));
+    }
+
+    fs::remove(iniPath, ec);
+}
+
+void testMenuNavWrapAroundConsecutiveDisabledAndIdleSelection() {
+    using namespace pp::app;
+
+    // 1. MenuNavigator skips consecutive disabled items at both ends of the list on wrap-around.
+    {
+        MenuNavigator nav({
+            {"d0", "Disabled Top 0", false},
+            {"d1", "Disabled Top 1", false},
+            {"e2", "Enabled A", true},
+            {"d3", "Disabled Mid", false},
+            {"e4", "Enabled B", true},
+            {"d5", "Disabled Bot 0", false},
+            {"d6", "Disabled Bot 1", false},
+        });
+        CHECK(nav.selectedIndex() == 2); // skips d0, d1
+
+        // Wrapping backward from first enabled (2) skips d1, d0, d6, d5 -> lands on 4.
+        const auto prevWrap = nav.step(MenuNavInput{true, false, false, false, -1, false});
+        CHECK(prevWrap.selectionChanged);
+        CHECK(prevWrap.action == MenuAction::MovePrev);
+        CHECK(prevWrap.selectedIndex == 4);
+
+        // Wrapping forward from last enabled (4) skips d5, d6, d0, d1 -> lands on 2.
+        const auto nextWrap = nav.step(MenuNavInput{false, true, false, false, -1, false});
+        CHECK(nextWrap.selectionChanged);
+        CHECK(nextWrap.action == MenuAction::MoveNext);
+        CHECK(nextWrap.selectedIndex == 2);
+
+        // Idle frames preserve selection cleanly without firing selectionChanged.
+        for (int i = 0; i < 5; ++i) {
+            const auto idle = nav.step(MenuNavInput{});
+            CHECK(!idle.selectionChanged);
+            CHECK(!idle.activated());
+            CHECK(!idle.cancelled);
+            CHECK(idle.action == MenuAction::None);
+            CHECK(idle.selectedIndex == 2);
+        }
+
+        // Disabling the currently selected item jumps to next enabled (4).
+        CHECK(nav.setItemEnabled(2, false));
+        CHECK(nav.selectedIndex() == 4);
+    }
+
+    // 2. ShellController preserves menu selection across idle frames.
+    {
+        ShellController ctrl;
+        CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+        const int startIdx = ctrl.menu().selectedIndex();
+        CHECK(startIdx >= 0);
+
+        // Move down once to select a non-default enabled item.
+        CHECK(ctrl.menu().moveNext());
+        const int movedIdx = ctrl.menu().selectedIndex();
+        CHECK(movedIdx != startIdx);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        for (int i = 0; i < 10; ++i) {
+            const auto step = ctrl.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+            CHECK(step.frame.state == AppState::MainMenu);
+            CHECK(!step.stateChanged);
+            CHECK(!step.cancelled);
+            CHECK(step.activatedItemId.empty());
+            CHECK(ctrl.menu().selectedIndex() == movedIdx);
+        }
+    }
+}
+
+void testFrameLimiterBudgetBoundaryAndUncappedModes() {
+    using namespace pp::app;
+
+    // 1. vsync=false with targetFps=0 is uncapped (inactive) at any elapsed time.
+    {
+        FrameLimiter uncapped(FrameLimiterConfig{0, false, 0.0015});
+        CHECK(!uncapped.isActive());
+        CHECK(uncapped.targetFrameSeconds() == 0.0);
+        const auto dZero = uncapped.evaluate(0.0);
+        CHECK(!dZero.active && !dZero.overBudget);
+        CHECK(dZero.elapsedSeconds == 0.0 && dZero.remainingSeconds == 0.0);
+        const auto dNeg = uncapped.evaluate(-0.005);
+        CHECK(!dNeg.active && !dNeg.overBudget && dNeg.elapsedSeconds == 0.0);
+        const auto dBig = uncapped.evaluate(0.05);
+        CHECK(!dBig.active && !dBig.overBudget && approxEq(dBig.elapsedSeconds, 0.05, 1e-9));
+    }
+
+    // 2. vsync=true delegates pacing to present sync (inactive) even when targetFps > 0.
+    {
+        FrameLimiter vsyncOn(FrameLimiterConfig{144, true, 0.0015});
+        CHECK(!vsyncOn.isActive());
+        const auto dec = vsyncOn.evaluate(0.002);
+        CHECK(!dec.active && !dec.overBudget);
+        CHECK(dec.sleepSeconds == 0.0 && dec.spinSeconds == 0.0);
+    }
+
+    // 3. 60/120/144/240 Hz pacing: zero, negative, sub-budget, exact boundary, and over-budget.
+    const int rates[] = {60, 120, 144, 240};
+    for (int hz : rates) {
+        FrameLimiter limiter(FrameLimiterConfig{hz, false, 0.0015});
+        CHECK(limiter.isActive());
+        const double budget = 1.0 / static_cast<double>(hz);
+
+        // Zero elapsed -> full budget remaining.
+        const auto z = limiter.evaluate(0.0);
+        CHECK(z.active && !z.overBudget);
+        CHECK(z.elapsedSeconds == 0.0);
+        CHECK(approxEq(z.remainingSeconds, budget, 1e-9));
+        CHECK(approxEq(z.sleepSeconds + z.spinSeconds, budget, 1e-9));
+
+        // Negative elapsed -> clamped to 0.0, full budget remaining.
+        const auto n = limiter.evaluate(-0.004);
+        CHECK(n.active && !n.overBudget);
+        CHECK(n.elapsedSeconds == 0.0);
+        CHECK(approxEq(n.remainingSeconds, budget, 1e-9));
+
+        // Just under budget -> not overBudget, pure spin wait.
+        const auto justUnder = limiter.evaluate(budget - 0.0002);
+        CHECK(justUnder.active && !justUnder.overBudget);
+        CHECK(approxEq(justUnder.remainingSeconds, 0.0002, 1e-9));
+        CHECK(justUnder.sleepSeconds == 0.0);
+        CHECK(approxEq(justUnder.spinSeconds, 0.0002, 1e-9));
+
+        // Exact frame-budget boundary -> overBudget with zero wait.
+        const auto exact = limiter.evaluate(budget);
+        CHECK(exact.active && exact.overBudget);
+        CHECK(exact.remainingSeconds == 0.0 && exact.sleepSeconds == 0.0 && exact.spinSeconds == 0.0);
+
+        // Over budget -> overBudget with zero wait.
+        const auto over = limiter.evaluate(budget + 0.003);
+        CHECK(over.active && over.overBudget);
+        CHECK(over.remainingSeconds == 0.0 && over.sleepSeconds == 0.0 && over.spinSeconds == 0.0);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -9755,6 +9976,9 @@ int main(int argc, char** argv) {
             testWin32DpiChangedNegativeMonitorAndSizeMaximized();
             testFieldSessionBridgeCrouchSprintOverrideAndZoomDelta3Step();
             testContractCatalogMultiBitSpeciesMaskAndBriefingTrigger1();
+            testWin32DisplayChangeDpiClosePersistsResolution();
+            testMenuNavWrapAroundConsecutiveDisabledAndIdleSelection();
+            testFrameLimiterBudgetBoundaryAndUncappedModes();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
