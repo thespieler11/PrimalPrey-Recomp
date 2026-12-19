@@ -1188,6 +1188,9 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
             out.message = lastStatus_;
             return out;
         }
+        if (menu_.currentScreen() == ScreenId::Loading) {
+            return activateItem("cancel");
+        }
         if (menu_.currentScreen() != ScreenId::MainMenu &&
             menu_.currentScreen() != ScreenId::InHunt) {
             return activateItem("back");
@@ -1616,7 +1619,8 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
     const std::size_t maxSummary = std::min<std::size_t>(vm.summaryLines.size(), 4u);
-    const float panelH = 140.0f + static_cast<float>(maxSummary) * 22.0f;
+    const float actionsH = vm.actions.empty() ? 0.0f : 56.0f;
+    const float panelH = 140.0f + static_cast<float>(maxSummary) * 22.0f + actionsH;
     const float pw = std::min(680.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = (dl.viewportH - panelH) * 0.5f;
@@ -1630,8 +1634,30 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
         ly += 22.0f;
     }
 
-    pushSlider(dl, {px + 24.0f, py + panelH - 54.0f, pw - 48.0f, 28.0f},
+    const float sliderY = py + panelH - 54.0f - actionsH;
+    pushSlider(dl, {px + 24.0f, sliderY, pw - 48.0f, 28.0f},
                shell_->router().loadProgress(), kAccentGreen, "Loading Zone", false, false, "load_progress");
+
+    if (!vm.actions.empty()) {
+        float bx = px + 24.0f;
+        const float by = py + panelH - 54.0f;
+        const int baseIdx = static_cast<int>(vm.rows.size());
+        for (std::size_t i = 0; i < vm.actions.size(); ++i) {
+            const auto& a = vm.actions[i];
+            const int idx = baseIdx + static_cast<int>(i);
+            const bool focused = (nav_.selectedIndex() == idx);
+            const bool hovered = (hoveredIndex_ == idx);
+            const UiRect r{bx, by, 160.0f, 36.0f};
+            pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                     resolveItemBorder(focused, hovered, !a.enabled),
+                     focused, hovered, false, !a.enabled, a.id, idx);
+            pushText(dl, {r.x + 12.0f, r.y + 8.0f, r.w - 24.0f, 20.0f},
+                     a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, idx);
+            pushHitRegion(dl, r, a.id, idx, a.enabled);
+            if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
+            bx += 172.0f;
+        }
+    }
 }
 
 void LiveMenuIntegration::emitInHuntPrimitives(UiDrawList& dl) const {
@@ -1974,9 +2000,11 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     const float pw = std::min(680.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 100.0f;
+    const float by = py + 300.0f;
     pushRect(dl, {px, py, pw, 360.0f}, kPanelBg, kPanelBorder);
     float ly = py + 24.0f;
     for (const auto& line : vm.summaryLines) {
+        if (ly + 22.0f > by - 10.0f) break;
         pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 15.0f);
         ly += 26.0f;
     }
@@ -1988,7 +2016,7 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
         const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{bx, py + 300.0f, 160.0f, 40.0f};
+        const UiRect r{bx, by, 160.0f, 40.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, idx);

@@ -19166,6 +19166,19 @@ void testLiveMenuEndToEndPlayableLoop() {
             if (p.itemId == "load_summary_line") sawLoadSummary = true;
         }
         pp::require(sawLoadSummary, "Loading draw list must emit load_summary_line primitives");
+        pp::require(loadDl.findHitById("enter_hunt") != nullptr,
+                    "Loading draw list must emit enter_hunt hit region");
+        pp::require(loadDl.findHitById("cancel") != nullptr,
+                    "Loading draw list must emit cancel hit region");
+
+        // Verify Esc/cancel exits Loading screen back to ContractSelect
+        LiveMenuInputEvent cancelLoadEv;
+        cancelLoadEv.cancel = true;
+        const auto cancelRes = live.handleInput(cancelLoadEv);
+        pp::require(cancelRes.handled && live.currentScreen() == ScreenId::ContractSelect,
+                    "cancel input on Loading must return to ContractSelect");
+        pp::require(live.openHuntBriefing(), "re-open HuntBriefing after cancel failed");
+        pp::require(live.beginHuntLoad(), "re-enter beginHuntLoad after cancel failed");
     }
 
     // Build a default ZoneWalkSampler for FieldRuntime::create
