@@ -364,6 +364,13 @@ public:
 
         syncCardsForState(shell_.router().state());
 
+        if (report.pauseToggleSuppressed && !settingsOpen_ && rawInput.focused) {
+            // Re-latch raw inputs into ControlsState so holding a shared Pause/Cancel
+            // key (e.g. Escape) while closing the pause settings overlay does not
+            // spuriously emit a Pause rising edge and unpause on the next frame.
+            shell_.controls().syncHeldFromRaw(rawInput);
+        }
+
         report.stateAfter = shell_.router().state();
         report.stateChanged = (report.stateAfter != report.stateBefore);
         report.settingsOpen = settingsOpen_;

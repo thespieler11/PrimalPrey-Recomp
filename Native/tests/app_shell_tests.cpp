@@ -24812,6 +24812,147 @@ void testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings() {
     CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
 }
 
+void testInputMenuNavWin32AndPauseSettingsAudit() {
+    using namespace pp::app;
+
+    // 1. Holding shared Escape across closing the PauseMenu settings overlay must NOT
+    // spuriously emit a Pause rising edge and unpause to LiveHunt on the next frame.
+    {
+        ShellController ctrl;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "esc_relatch";
+        entry.selection.title = "Escape Relatch";
+        entry.selection.zoneFile = "flat.z";
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().state() == AppState::LiveHunt);
+
+        // Pause into PauseMenu and open settings overlay.
+        CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.shouldSuppressPauseToggle());
+        CHECK(ctrl.pauseAndCancelShareBinding());
+
+        // Frame 1: Press Escape to close the settings overlay.
+        RawFrameInput escDown{};
+        escDown.focused = true;
+        escDown.setKey(AppKey::Escape, true);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto r1 = ctrl.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(r1.pauseToggleSuppressed);
+        CHECK(r1.cancelled);
+        CHECK(!r1.settingsOpen);
+        CHECK(r1.stateAfter == AppState::PauseMenu);
+
+        // Frame 2: Escape is STILL held down — must remain in PauseMenu!
+        const auto r2 = ctrl.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(!r2.pauseToggleSuppressed);
+        CHECK(r2.stateAfter == AppState::PauseMenu);
+
+        // Frame 3: Release Escape, then Frame 4: press Escape again -> resumes LiveHunt.
+        RawFrameInput escUp{};
+        escUp.focused = true;
+        const auto r3 = ctrl.advanceFrame(1.0 / 60.0, escUp, noop);
+        CHECK(r3.stateAfter == AppState::PauseMenu);
+        const auto r4 = ctrl.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(r4.stateAfter == AppState::LiveHunt);
+    }
+
+    // 2. applyRadialDeadzone extreme vector / NaN deadzone and MenuNavigator confirm+cancel precedence.
+    {
+        float ox = -1.0f, oy = -1.0f;
+        controls_detail::applyRadialDeadzone(0.5f, 0.0f, std::numeric_limits<float>::quiet_NaN(), ox, oy);
+        CHECK(approxEq(ox, 0.5f, 1e-6));
+        CHECK(approxEq(oy, 0.0f, 1e-6));
+
+        controls_detail::applyRadialDeadzone(0.5f, 0.0f, std::numeric_limits<float>::infinity(), ox, oy);
+        CHECK(ox == 0.0f && oy == 0.0f);
+
+        controls_detail::applyRadialDeadzone(0.5f, 0.0f, 1.0f, ox, oy);
+        CHECK(ox == 0.0f && oy == 0.0f);
+
+        MenuNavigator nav({{"a", "A", true}, {"b", "B", true}});
+        MenuNavInput both{};
+        both.confirmPressed = true;
+        both.cancelPressed = true;
+        both.hoveredIndex = 1;
+        both.confirmClick = true;
+        const MenuNavResult res = nav.step(both);
+        CHECK(res.cancelled);
+        CHECK(!res.activated());
+        CHECK(res.action == MenuAction::Cancel);
+    }
+
+    // 3. Win32InputAccumulator wheel flip precision & INT32_MIN raw counts; Win32WindowPump WM_SIZE sequence.
+    {
+        auto packWheel = [](std::int16_t d) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(d)) << 16);
+        };
+        Win32InputAccumulator acc;
+        acc.handleMessage(win32_msg::kMouseWheel, packWheel(100), 0);
+        CHECK(acc.wheelDeltaRemainder() == 100);
+        // Flipping direction clears the stale +100 remainder cleanly.
+        acc.handleMessage(win32_msg::kMouseWheel, packWheel(-30), 0);
+        CHECK(acc.wheelDeltaRemainder() == -30);
+
+        acc.addWin32RawMouseCounts(std::numeric_limits<std::int32_t>::min(),
+                                   std::numeric_limits<std::int32_t>::min());
+        const RawFrameInput raw = acc.consumeFrameInput();
+        CHECK(std::isfinite(raw.mouseDeltaX));
+        CHECK(std::isfinite(raw.mouseDeltaY));
+        CHECK(raw.mouseDeltaX < 0.0f);
+        CHECK(raw.mouseDeltaY > 0.0f);
+
+        Win32WindowPump pump;
+        const auto minRes = pump.dispatchMessage(
+            win32_window_msg::kSize,
+            win32_window_msg::kSizeMinimized,
+            static_cast<std::intptr_t>((720u << 16) | 1280u));
+        CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+
+        const auto zeroRes = pump.dispatchMessage(
+            win32_window_msg::kSize,
+            win32_window_msg::kSizeRestored,
+            static_cast<std::intptr_t>(1280u)); // height == 0
+        CHECK(zeroRes.handled && zeroRes.sizeChanged && zeroRes.minimized);
+
+        const auto restoreRes = pump.dispatchMessage(
+            win32_window_msg::kSize,
+            win32_window_msg::kSizeRestored,
+            static_cast<std::intptr_t>((720u << 16) | 1280u));
+        CHECK(restoreRes.handled && restoreRes.sizeChanged && !restoreRes.minimized);
+        CHECK(restoreRes.width == 1280 && restoreRes.height == 720);
+    }
+
+    // 4. PauseQuickSettingsDelta boundary clamping (no-op at max/min FOV, extreme/non-finite deltas).
+    {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.verticalFovDegrees = 120.0f;
+        shell.setDisplay(disp);
+
+        PauseQuickSettingsDelta overFov{};
+        overFov.fovDegreesDelta = 10.0f;
+        CHECK(!applyPauseQuickSettingsDelta(shell, overFov));
+        CHECK(approxEq(shell.display().verticalFovDegrees, 120.0f, 1e-4));
+
+        PauseQuickSettingsDelta badSens{};
+        badSens.mouseSensScaleDelta = -0.99f; // factor 0.01 <= 0.05 -> ignored
+        badSens.scopeSensDelta = std::numeric_limits<float>::quiet_NaN();
+        CHECK(!applyPauseQuickSettingsDelta(shell, badSens));
+
+        PauseQuickSettingsDelta hugeSens{};
+        hugeSens.mouseSensScaleDelta = 1e30f; // factor >= 10 -> ignored
+        CHECK(!applyPauseQuickSettingsDelta(shell, hugeSens));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25101,6 +25242,7 @@ int main(int argc, char** argv) {
             testAppSettingsAndCliExtremeRoundTripStability();
             testCatalogBriefingAndTrophyExtremeMetadata();
             testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings();
+            testInputMenuNavWin32AndPauseSettingsAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
