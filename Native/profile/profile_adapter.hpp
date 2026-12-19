@@ -1107,4 +1107,201 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setGameProjectilesEnabled(s.gameProjectilesEnabled);
 }
 
+// Result of safely importing an external hunter profile into a sandboxed store.
+// Source directories are strictly read-only; no writes ever target sourceDir.
+struct ImportProfileResult {
+    bool ok = false;
+    std::string hunterName;
+    std::string error;
+    std::vector<std::string> warnings;
+    std::size_t trophiesImported = 0;
+    std::size_t episodeMarkersImported = 0;
+    bool configImported = false;
+};
+
+namespace detail {
+
+inline std::optional<std::string> readExternalTextFileReadOnly(
+    const std::filesystem::path& path,
+    std::string& outError) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        return std::nullopt;
+    }
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        outError = "source entry is not a regular file: " + path.filename().string();
+        return std::nullopt;
+    }
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec || sz > kMaxSaveInputBytes) {
+        outError = "source file exceeds 1 MiB limit or size unreadable: " +
+                   path.filename().string();
+        return std::nullopt;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        outError = "failed to open source file for reading: " + path.filename().string();
+        return std::nullopt;
+    }
+    std::string data;
+    data.resize(static_cast<std::size_t>(sz));
+    if (sz > 0) {
+        in.read(data.data(), static_cast<std::streamsize>(sz));
+        if (!in) {
+            outError = "failed to read source file: " + path.filename().string();
+            return std::nullopt;
+        }
+    }
+    return data;
+}
+
+} // namespace detail
+
+// Safely imports a hunter profile directory (real or synthetic) into destStore
+// using strictly read-only reads on sourceDir. All writes go solely through
+// SandboxProfileStore inside the validated sandbox root.
+inline ImportProfileResult importProfileReadOnly(const std::filesystem::path& sourceDir,
+                                                 std::string_view destHunterName,
+                                                 const SandboxProfileStore& destStore,
+                                                 bool importConfig = false) {
+    ImportProfileResult result;
+    const std::string_view trimmedDest = ui::trimAscii(destHunterName);
+    result.hunterName = std::string(trimmedDest);
+
+    try {
+        SandboxRoot::validateComponent(trimmedDest);
+    } catch (const std::exception& ex) {
+        result.error = ex.what();
+        return result;
+    }
+
+    if (sourceDir.empty()) {
+        result.error = "source profile directory must not be empty";
+        return result;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(sourceDir, ec) || ec ||
+        !std::filesystem::is_directory(sourceDir, ec) || ec) {
+        result.error = "source profile directory does not exist or is not a directory";
+        return result;
+    }
+
+    // Read DinoPrefs.txt (required).
+    std::string readErr;
+    const auto prefsText =
+        detail::readExternalTextFileReadOnly(sourceDir / std::string(kDinoPrefsFileName), readErr);
+    if (!prefsText.has_value()) {
+        result.error = readErr.empty() ? "source profile is missing DinoPrefs.txt" : readErr;
+        return result;
+    }
+
+    ui::HunterProfileState state;
+    try {
+        const SaveScript prefs = parseSaveScript(*prefsText);
+        state = detail::decodeProfileState(trimmedDest, prefs);
+        state.name = std::string(trimmedDest);
+    } catch (const std::exception& ex) {
+        result.error = std::string("failed to parse source DinoPrefs.txt: ") + ex.what();
+        return result;
+    }
+
+    // Optionally read trophies.txt read-only.
+    readErr.clear();
+    const auto trophiesText =
+        detail::readExternalTextFileReadOnly(sourceDir / std::string(kTrophiesFileName), readErr);
+    if (!readErr.empty()) {
+        result.warnings.push_back(readErr);
+    } else if (trophiesText.has_value()) {
+        try {
+            const TrophyDocument doc = parseTrophies(*trophiesText);
+            if (doc.status == TrophyStatus::observedSixLine && doc.observed.has_value()) {
+                const TrophyObserved& obs = *doc.observed;
+                if (state.trophies.empty() && ui::hasNonWhitespace(obs.firstWord)) {
+                    ui::TrophyRecord tr;
+                    tr.species = obs.firstWord;
+                    tr.sex = ui::hasNonWhitespace(obs.secondWord) ? obs.secondWord : "unknown";
+                    tr.weight = obs.rowValues[0];
+                    state.trophies.push_back(std::move(tr));
+                }
+            }
+        } catch (const std::exception& ex) {
+            result.warnings.push_back(std::string("ignored malformed trophies.txt: ") + ex.what());
+        }
+    }
+
+    // Collect valid episode markers (epXY.dat) read-only before writing anything.
+    std::vector<EpisodeMarker> markers;
+    for (std::filesystem::directory_iterator it(sourceDir, ec), end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code entryEc;
+        if (!it->is_regular_file(entryEc) || entryEc) {
+            continue;
+        }
+        const std::string fname = it->path().filename().string();
+        const std::string lower = detail::toLowerKeyAscii(fname);
+        if (lower.size() != 8u || lower.rfind("ep", 0) != 0 ||
+            lower.compare(4u, 4u, ".dat") != 0) {
+            continue;
+        }
+        std::string markerErr;
+        const auto markerText = detail::readExternalTextFileReadOnly(it->path(), markerErr);
+        if (!markerText.has_value()) {
+            if (!markerErr.empty()) {
+                result.warnings.push_back(markerErr);
+            }
+            continue;
+        }
+        try {
+            markers.push_back(parseEpisodeMarker(fname, *markerText));
+        } catch (const std::exception& ex) {
+            result.warnings.push_back("ignored invalid episode marker " + fname + ": " +
+                                      ex.what());
+        }
+    }
+
+    // Optionally read config.cfg read-only before writing anything.
+    std::optional<ui::SettingsSnapshot> importedSettings;
+    if (importConfig) {
+        readErr.clear();
+        const auto cfgText =
+            detail::readExternalTextFileReadOnly(sourceDir / std::string(kConfigFileName), readErr);
+        if (!readErr.empty()) {
+            result.warnings.push_back(readErr);
+        } else if (cfgText.has_value()) {
+            try {
+                GameConfig srcCfg;
+                srcCfg.script = parseSaveScript(*cfgText);
+                importedSettings = toSettingsSnapshot(srcCfg);
+            } catch (const std::exception& ex) {
+                result.warnings.push_back(std::string("ignored malformed config.cfg: ") +
+                                          ex.what());
+            }
+        }
+    }
+
+    // Persist strictly into the validated sandbox store.
+    try {
+        saveProfileState(destStore, state, /*setAsLastHunter=*/true);
+        result.trophiesImported = state.trophies.size();
+        for (const auto& marker : markers) {
+            destStore.saveEpisodeMarker(trimmedDest, marker);
+            ++result.episodeMarkersImported;
+        }
+        if (importedSettings.has_value()) {
+            GameConfig destCfg = destStore.loadConfig();
+            applySettingsSnapshot(destCfg, *importedSettings);
+            destCfg.setLastHunter(trimmedDest);
+            destStore.saveConfig(destCfg);
+            result.configImported = true;
+        }
+    } catch (const std::exception& ex) {
+        result.error = std::string("failed to persist imported profile to sandbox: ") + ex.what();
+        return result;
+    }
+
+    result.ok = true;
+    return result;
+}
+
 } // namespace pp::profile

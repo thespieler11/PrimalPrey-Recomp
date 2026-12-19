@@ -8,6 +8,7 @@
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
+#include "ui/live_menu_integration.hpp"
 #include "ui/menu_controller.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/session_bridge.hpp"
@@ -19011,6 +19012,293 @@ void testMenuControllerBackupDiffAndSummaryConsistency() {
                 "ctrl-backup-audit: buildProfileSummariesViewModel Last badge matches case-insensitively");
 }
 
+void testLiveMenuEndToEndPlayableLoop() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    ScopedTempDir tmp("live_e2e");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // Build a minimal CareerCatalog with 1 episode-1 contract, 1 weapon, and 1 equipment item.
+    CareerCatalog catalog;
+    {
+        ContractEntry c;
+        c.objectName = "E1M1_TestHunt";
+        c.displayName = "Valley Patrol";
+        c.mapName = "cretaceous13.zon";
+        c.timeOfDay = "08:00";
+        c.description = "Track and secure the target.";
+        c.requiredBaseEpisode = 1;
+        c.requiredSubEpisode = 1;
+        c.rewardCredits = 500;
+        c.winTime = 600;
+        catalog.contracts.push_back(c);
+
+        StoreItem w;
+        w.id = "rifle_308";
+        w.displayName = ".308 Rifle";
+        w.kind = StoreItem::Kind::Weapon;
+        w.price = 250;
+        w.baseEpisode = 1;
+        w.subEpisode = 1;
+        catalog.weapons.push_back(w);
+
+        StoreItem eq;
+        eq.id = "binocs";
+        eq.displayName = "Binoculars";
+        eq.kind = StoreItem::Kind::Equipment;
+        eq.price = 100;
+        eq.baseEpisode = 1;
+        eq.subEpisode = 1;
+        catalog.equipment.push_back(eq);
+    }
+
+    // Minimal Dinopedia catalog
+    DinopediaCatalog dinopedia = DinopediaCatalog::buildFromSss(
+        "object Carnivore\n{\n"
+        "  set Carnivore true\n"
+        "}\n"
+        "object Allosaurus:Carnivore\n{\n"
+        "  set Desc \"Large theropod.\"\n"
+        "  set RunSpeed 10.0\n"
+        "  set NumLegs 2\n"
+        "}\n");
+
+    pp::ui::ScreenFlowTrace trace;
+    LiveMenuIntegration live(store, catalog, &dinopedia);
+    live.setFlowTrace(&trace);
+
+    // 1. Title / MainMenu draw-list check
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::MainMenu, "initial screen must be MainMenu");
+        pp::require(dl.appState == pp::app::AppState::MainMenu, "initial app state must be MainMenu");
+        pp::require(dl.countKind(UiPrimitiveKind::FilledRect) > 0, "MainMenu must emit filled rects");
+        pp::require(dl.countKind(UiPrimitiveKind::Text) > 0, "MainMenu must emit text primitives");
+        pp::require(!dl.hitRegions.empty(), "MainMenu must emit hit regions");
+    }
+
+    // 2. ProfileSelect -> Create & Select hunter
+    pp::require(live.openProfileSelect(), "openProfileSelect failed");
+    pp::require(live.createAndSelectProfile("RaptorHunter"), "createAndSelectProfile failed");
+    // Give starting credits and weapon so loadout purchase works cleanly
+    {
+        HunterProfileState profile = *live.flow().activeProfile();
+        profile.credits = 1000;
+        profile.ownedWeapons.insert("rifle_308");
+        profile.equippedWeaponId = "rifle_308";
+        profile.equippedWeaponIds = {"rifle_308"};
+        pp::profile::saveProfileState(store, profile, true);
+        pp::require(live.selectProfile("RaptorHunter"), "reselect RaptorHunter failed");
+    }
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::ProfileSelect, "expected ProfileSelect screen");
+        pp::require(dl.countKind(UiPrimitiveKind::Badge) > 0, "ProfileSelect should render badges");
+    }
+
+    // 3. Mission / Zone Select
+    pp::require(live.openContractSelect(), "openContractSelect failed");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::ContractSelect, "expected ContractSelect screen");
+        pp::require(dl.findHitById("E1M1_TestHunt") != nullptr,
+                    "ContractSelect must emit hit region for mission card");
+    }
+    pp::require(live.selectContract("E1M1_TestHunt"), "selectContract failed");
+
+    // 4. Loadout / Shop -> purchase & equip equipment
+    pp::require(live.openLoadoutStore(), "openLoadoutStore failed");
+    const auto buyRes = live.menu().purchaseItemAndSave(StoreItem::Kind::Equipment, "binocs");
+    pp::require(buyRes.ok, "buying binoculars failed");
+    const auto eqRes = live.menu().equipEquipmentAndSave("binocs", true);
+    pp::require(eqRes.ok, "equipping binoculars failed");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::LoadoutStore, "expected LoadoutStore screen");
+        pp::require(dl.countKind(UiPrimitiveKind::Badge) > 0, "LoadoutStore must emit badges");
+    }
+
+    // 5. Hunt Briefing -> Loading -> FieldRuntime hunt start
+    pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
+    pp::require(live.currentAppState() == pp::app::AppState::ContractBriefing,
+                "AppShell router must be in ContractBriefing");
+    pp::require(live.pendingLaunch().has_value() && live.pendingLaunch()->isValid(),
+                "pendingLaunch descriptor must be valid");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::HuntBriefing, "expected HuntBriefing screen");
+    }
+
+    // Build a default ZoneWalkSampler for FieldRuntime::create
+    pp::ZoneWalkSampler sampler{};
+
+    pp::FieldRuntime fieldRuntime = live.startFieldRuntimeHunt(sampler);
+    pp::require(live.currentScreen() == ScreenId::InHunt, "screen must be InHunt after hunt start");
+    pp::require(live.currentAppState() == pp::app::AppState::LiveHunt,
+                "AppShell router must be in LiveHunt after hunt start");
+    pp::require(live.lastFieldConfig().has_value(), "lastFieldConfig must be recorded");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::InHunt, "expected InHunt draw list");
+        pp::require(dl.findHitById("pause_hint") == nullptr &&
+                        dl.countKind(UiPrimitiveKind::Badge) >= 1,
+                    "InHunt should emit minimal pause badge");
+    }
+
+    // 6. Live Hunt Pause Menu -> Settings -> adjust FOV slider -> Apply -> Resume
+    {
+        LiveMenuInputEvent pauseEv;
+        pauseEv.pause = true;
+        const auto pauseRes = live.handleInput(pauseEv);
+        pp::require(pauseRes.handled && live.isPauseMenuOpen(), "pause toggle must open PauseMenu");
+        pp::require(live.currentAppState() == pp::app::AppState::PauseMenu,
+                    "AppShell router must be in PauseMenu");
+        const UiDrawList pauseDl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(pauseDl.pauseMenuOpen, "PauseMenu draw list must set pauseMenuOpen");
+        pp::require(pauseDl.findHitById("resume") != nullptr, "PauseMenu must have resume hit region");
+        pp::require(pauseDl.findHitById("settings") != nullptr, "PauseMenu must have settings hit region");
+    }
+
+    pp::require(live.activateItem("settings").handled, "open settings from PauseMenu failed");
+    pp::require(live.isSettingsOpen(), "settings overlay must be open");
+    {
+        const UiDrawList setDl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(setDl.settingsOpen, "Settings draw list must set settingsOpen");
+        pp::require(setDl.countKind(UiPrimitiveKind::SliderBar) >= 1,
+                    "Settings must emit FOV SliderBar primitive");
+        const auto* sliderHit = setDl.findHitById("fov_slider");
+        pp::require(sliderHit != nullptr && sliderHit->isSlider,
+                    "Settings must emit fov_slider hit region");
+        // Click near 75% of FOV slider (60 + 0.75 * 60 = 105)
+        LiveMenuInputEvent dragEv;
+        dragEv.hasMousePos = true;
+        dragEv.mouseX = sliderHit->rect.x + sliderHit->rect.w * 0.75f;
+        dragEv.mouseY = sliderHit->rect.y + sliderHit->rect.h * 0.5f;
+        dragEv.mouseClick = true;
+        pp::require(live.handleInput(dragEv, 1280.0f, 720.0f).handled, "FOV slider click failed");
+        pp::require(live.workingSettings().fov >= 100 && live.workingSettings().fov <= 110,
+                    "FOV slider click must update FOV toward 105");
+    }
+    pp::require(live.activateItem("apply_settings").settingsApplied, "apply_settings failed");
+    pp::require(live.isPauseMenuOpen(), "closing settings opened from PauseMenu returns to PauseMenu");
+    pp::require(live.activateItem("resume").handled, "resume from PauseMenu failed");
+    pp::require(live.currentAppState() == pp::app::AppState::LiveHunt, "router must return to LiveHunt");
+
+    // 7. Mission Complete -> PostHuntSummary -> TrophyRoom -> Dinopedia
+    TrophyRecord trophy;
+    trophy.species = "Allosaurus";
+    trophy.sex = "male";
+    trophy.weight = 1850;
+    trophy.mapName = "cretaceous13.zon";
+    trophy.missionName = "E1M1_TestHunt";
+
+    const auto completeRes = live.completeHuntFromFieldRuntime(fieldRuntime, trophy, true, "ABCDE");
+    pp::require(completeRes.handled, "completeHuntFromFieldRuntime failed");
+    pp::require(live.currentScreen() == ScreenId::PostHuntSummary,
+                "screen must transition to PostHuntSummary");
+    pp::require(live.currentAppState() == pp::app::AppState::TrophySummary,
+                "router must transition to TrophySummary");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::PostHuntSummary, "expected PostHuntSummary draw list");
+    }
+
+    pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::TrophyRoom, "expected TrophyRoom draw list");
+        pp::require(dl.countKind(UiPrimitiveKind::StrokedRect) >= 1,
+                    "TrophyRoom must emit plaque border primitives");
+    }
+
+    pp::require(live.openDinopedia(), "openDinopedia failed");
+    {
+        const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(dl.screenId == ScreenId::Dinopedia, "expected Dinopedia draw list");
+        pp::require(dl.countKind(UiPrimitiveKind::FilledRect) >= 1, "Dinopedia must emit cards");
+    }
+
+    // 8. Sandbox Save round-trip in a fresh LiveMenuIntegration instance
+    LiveMenuIntegration reloaded(store, catalog, &dinopedia);
+    pp::require(reloaded.selectProfile("RaptorHunter"), "reloaded profile select failed");
+    pp::require(reloaded.flow().activeProfile().has_value(), "reloaded activeProfile missing");
+    pp::require(reloaded.flow().activeProfile()->trophies.size() == 1u,
+                "reloaded profile must preserve trophy count");
+    pp::require(reloaded.flow().activeProfile()->trophies[0].species == "Allosaurus",
+                "reloaded trophy species mismatch");
+    pp::require(reloaded.flow().activeProfile()->equippedWeaponId == "rifle_308",
+                "reloaded equipped weapon mismatch");
+    pp::require(reloaded.workingSettings().fov >= 100 && reloaded.workingSettings().fov <= 110,
+                "reloaded FOV setting must persist in sandbox config.cfg");
+}
+
+void testLiveMenuReadOnlyProfileImport() {
+    using namespace pp::profile;
+
+    ScopedTempDir extDir("ext_ro_src");
+    ScopedTempDir sbxDir("ext_ro_dst");
+
+    // Populate a synthetic external source profile directory
+    const std::string prefsContent =
+        "set hunter_name \"LegacyHunter\"\n"
+        "set credits 2500\n"
+        "set total_earned 4000\n"
+        "set unlocked_base_ep 2\n"
+        "set unlocked_sub_ep 1\n"
+        "set equipped_weapon \"sniper\"\n";
+    const std::string trophyContent =
+        "1 0 0\n"
+        "1 Tyrannosaurus male 6200 0 0 0 0 0 0 0 0\n"
+        "0\n"
+        "\n"
+        "0\n"
+        "\n";
+    const std::string epContent = "ABCDE";
+
+    {
+        std::ofstream(extDir.dir / "DinoPrefs.txt", std::ios::binary) << prefsContent;
+        std::ofstream(extDir.dir / "trophies.txt", std::ios::binary) << trophyContent;
+        std::ofstream(extDir.dir / "ep21.dat", std::ios::binary) << epContent;
+    }
+
+    const SandboxRoot root = SandboxRoot::fromPath(sbxDir.dir);
+    SandboxProfileStore store(root);
+    pp::ui::CareerCatalog catalog;
+    pp::ui::LiveMenuIntegration live(store, catalog);
+
+    const auto res = live.importProfileReadOnly(extDir.dir, "ImportedHunter", false, true);
+    pp::require(res.ok, "importProfileReadOnly failed");
+    pp::require(res.hunterName == "ImportedHunter", "imported hunter name mismatch");
+    pp::require(res.trophiesImported == 1u, "expected 1 backfilled trophy from trophies.txt");
+    pp::require(res.episodeMarkersImported == 1u, "expected 1 episode marker imported");
+
+    // Verify source files are untouched byte-for-byte and no extra files were created.
+    pp::require(readWholeFile(extDir.dir / "DinoPrefs.txt") == prefsContent,
+                "source DinoPrefs.txt must remain untouched");
+    pp::require(readWholeFile(extDir.dir / "trophies.txt") == trophyContent,
+                "source trophies.txt must remain untouched");
+    pp::require(readWholeFile(extDir.dir / "ep21.dat") == epContent,
+                "source ep21.dat must remain untouched");
+    std::size_t srcFileCount = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(extDir.dir)) {
+        (void)entry;
+        ++srcFileCount;
+    }
+    pp::require(srcFileCount == 3u, "no files may be created inside read-only source dir");
+
+    // Verify imported data exists in the sandbox store
+    const auto loaded = loadProfileState(store, "ImportedHunter");
+    pp::require(loaded.has_value(), "imported hunter must load from sandbox store");
+    pp::require(loaded->credits == 2500, "imported credits mismatch");
+    pp::require(loaded->trophies.size() == 1u && loaded->trophies[0].species == "Tyrannosaurus",
+                "imported trophy mismatch");
+    const auto markers = store.listProfileEpisodeMarkers("ImportedHunter");
+    pp::require(markers.size() == 1u && markers[0] == "ep21.dat",
+                "imported episode marker mismatch");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -19193,6 +19481,8 @@ int main(int argc, char** argv) {
         testSandboxStoreCaseOnlyCopyAndRename();
         testMenuControllerCaseOnlyProfileEdgeCases();
         testMenuControllerBackupDiffAndSummaryConsistency();
+        testLiveMenuEndToEndPlayableLoop();
+        testLiveMenuReadOnlyProfileImport();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

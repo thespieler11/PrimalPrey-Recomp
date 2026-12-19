@@ -1,0 +1,1652 @@
+#include "ui/live_menu_integration.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace pp::ui {
+
+namespace {
+
+constexpr UiColor kBgDark{16, 20, 22, 235};
+constexpr UiColor kBgOverlay{8, 10, 12, 190};
+constexpr UiColor kPanelBg{28, 34, 38, 240};
+constexpr UiColor kPanelBorder{92, 108, 104, 255};
+constexpr UiColor kItemBg{38, 46, 50, 230};
+constexpr UiColor kItemHoverBg{56, 70, 74, 245};
+constexpr UiColor kItemFocusBg{70, 96, 78, 250};
+constexpr UiColor kItemSelectedBg{52, 82, 60, 248};
+constexpr UiColor kItemDisabledBg{28, 30, 32, 175};
+constexpr UiColor kAccentGold{218, 182, 92, 255};
+constexpr UiColor kAccentGreen{96, 196, 118, 255};
+constexpr UiColor kAccentRed{208, 86, 82, 255};
+constexpr UiColor kAccentAmber{216, 152, 64, 255};
+constexpr UiColor kTextPrimary{236, 238, 232, 255};
+constexpr UiColor kTextSecondary{182, 192, 186, 255};
+constexpr UiColor kTextMuted{128, 136, 132, 255};
+constexpr UiColor kSliderTrack{44, 52, 56, 255};
+constexpr UiColor kHeaderBg{20, 26, 28, 248};
+constexpr UiColor kFooterBg{18, 22, 24, 245};
+
+float clampFloat(float v, float lo, float hi) noexcept {
+    if (!std::isfinite(v)) return lo;
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+int clampInt(int v, int lo, int hi) noexcept {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+void pushRect(UiDrawList& dl,
+              UiRect r,
+              UiColor fill,
+              UiColor border,
+              bool focused = false,
+              bool hovered = false,
+              bool selected = false,
+              bool disabled = false,
+              std::string_view itemId = {},
+              int itemIndex = -1) {
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::FilledRect;
+    p.rect = r;
+    p.color = fill;
+    p.borderColor = border;
+    p.focused = focused;
+    p.hovered = hovered;
+    p.selected = selected;
+    p.disabled = disabled;
+    p.itemId = std::string(itemId);
+    p.itemIndex = itemIndex;
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushBorder(UiDrawList& dl,
+                UiRect r,
+                UiColor border,
+                bool focused = false,
+                bool hovered = false,
+                std::string_view itemId = {},
+                int itemIndex = -1) {
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::StrokedRect;
+    p.rect = r;
+    p.color = border;
+    p.borderColor = border;
+    p.focused = focused;
+    p.hovered = hovered;
+    p.itemId = std::string(itemId);
+    p.itemIndex = itemIndex;
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushText(UiDrawList& dl,
+              UiRect r,
+              std::string_view text,
+              UiColor color,
+              float fontSize = 14.0f,
+              std::string_view itemId = {},
+              int itemIndex = -1) {
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::Text;
+    p.rect = r;
+    p.color = color;
+    p.text = std::string(text);
+    p.fontSize = fontSize;
+    p.itemId = std::string(itemId);
+    p.itemIndex = itemIndex;
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushBadge(UiDrawList& dl,
+               UiRect r,
+               std::string_view text,
+               UiColor bg,
+               UiColor fg,
+               std::string_view itemId = {}) {
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::Badge;
+    p.rect = r;
+    p.color = bg;
+    p.borderColor = fg;
+    p.text = std::string(text);
+    p.fontSize = 12.0f;
+    p.itemId = std::string(itemId);
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushImage(UiDrawList& dl,
+               UiRect r,
+               std::string_view assetKey,
+               std::string_view itemId = {}) {
+    if (assetKey.empty()) return;
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::ImageQuad;
+    p.rect = r;
+    p.color = UiColor{255, 255, 255, 255};
+    p.assetKey = std::string(assetKey);
+    p.itemId = std::string(itemId);
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushSlider(UiDrawList& dl,
+                UiRect r,
+                float progress01,
+                UiColor fillColor,
+                std::string_view label,
+                bool focused = false,
+                bool hovered = false,
+                std::string_view itemId = {},
+                int itemIndex = -1) {
+    UiDrawPrimitive p;
+    p.kind = UiPrimitiveKind::SliderBar;
+    p.rect = r;
+    p.color = fillColor;
+    p.borderColor = focused ? kAccentGold : kPanelBorder;
+    p.text = std::string(label);
+    p.progress = clampFloat(progress01, 0.0f, 1.0f);
+    p.focused = focused;
+    p.hovered = hovered;
+    p.itemId = std::string(itemId);
+    p.itemIndex = itemIndex;
+    dl.primitives.push_back(std::move(p));
+}
+
+void pushHitRegion(UiDrawList& dl,
+                   UiRect r,
+                   std::string_view itemId,
+                   int itemIndex,
+                   bool enabled,
+                   bool isSlider = false) {
+    UiHitRegion hit;
+    hit.rect = r;
+    hit.itemId = std::string(itemId);
+    hit.itemIndex = itemIndex;
+    hit.isSlider = isSlider;
+    hit.enabled = enabled;
+    dl.hitRegions.push_back(std::move(hit));
+}
+
+UiColor resolveItemFill(bool focused, bool hovered, bool selected, bool disabled) noexcept {
+    if (disabled) return kItemDisabledBg;
+    if (focused) return kItemFocusBg;
+    if (hovered) return kItemHoverBg;
+    if (selected) return kItemSelectedBg;
+    return kItemBg;
+}
+
+UiColor resolveItemBorder(bool focused, bool hovered, bool disabled) noexcept {
+    if (disabled) return UiColor{60, 64, 66, 180};
+    if (focused) return kAccentGold;
+    if (hovered) return kAccentGreen;
+    return kPanelBorder;
+}
+
+} // namespace
+
+// ============================================================================
+// UiDrawList helpers
+// ============================================================================
+
+const UiHitRegion* UiDrawList::hitTest(float x, float y) const noexcept {
+    for (auto it = hitRegions.rbegin(); it != hitRegions.rend(); ++it) {
+        if (it->rect.contains(x, y)) {
+            return &(*it);
+        }
+    }
+    return nullptr;
+}
+
+const UiHitRegion* UiDrawList::findHitById(std::string_view id) const noexcept {
+    for (const auto& h : hitRegions) {
+        if (h.itemId == id) return &h;
+    }
+    return nullptr;
+}
+
+std::size_t UiDrawList::countKind(UiPrimitiveKind kind) const noexcept {
+    std::size_t n = 0;
+    for (const auto& p : primitives) {
+        if (p.kind == kind) ++n;
+    }
+    return n;
+}
+
+// ============================================================================
+// LiveMenuInputEvent builders
+// ============================================================================
+
+LiveMenuInputEvent LiveMenuInputEvent::fromMenuNavInput(
+    const pp::app::MenuNavInput& nav) noexcept {
+    LiveMenuInputEvent ev;
+    ev.moveUp = nav.movePrevPressed;
+    ev.moveDown = nav.moveNextPressed;
+    ev.confirm = nav.confirmPressed;
+    ev.cancel = nav.cancelPressed;
+    ev.mouseClick = nav.confirmClick;
+    return ev;
+}
+
+LiveMenuInputEvent LiveMenuInputEvent::fromRawFrameInput(
+    const pp::app::RawFrameInput& raw,
+    const pp::app::ActionBindingTable& bindings,
+    float mouseX,
+    float mouseY,
+    bool hasMousePos,
+    bool mouseClick) noexcept {
+    LiveMenuInputEvent ev;
+    if (!raw.focused) {
+        return ev;
+    }
+    auto isActive = [&](pp::app::AppAction action) noexcept {
+        const auto& b = bindings.get(action);
+        return raw.hasKey(b.primaryKey) || raw.hasKey(b.secondaryKey) ||
+               raw.hasMouse(b.mouse) || raw.hasPad(b.pad);
+    };
+    ev.moveUp = raw.hasKey(pp::app::AppKey::Up) || raw.hasKey(pp::app::AppKey::W) ||
+                raw.hasPad(pp::app::AppPadBtn::DPadUp) ||
+                (raw.padConnected && raw.moveStickY > 0.6f);
+    ev.moveDown = raw.hasKey(pp::app::AppKey::Down) || raw.hasKey(pp::app::AppKey::S) ||
+                  raw.hasPad(pp::app::AppPadBtn::DPadDown) ||
+                  (raw.padConnected && raw.moveStickY < -0.6f);
+    ev.moveLeft = raw.hasKey(pp::app::AppKey::Left) || raw.hasKey(pp::app::AppKey::A) ||
+                  raw.hasPad(pp::app::AppPadBtn::DPadLeft) ||
+                  (raw.padConnected && raw.moveStickX < -0.6f);
+    ev.moveRight = raw.hasKey(pp::app::AppKey::Right) || raw.hasKey(pp::app::AppKey::D) ||
+                   raw.hasPad(pp::app::AppPadBtn::DPadRight) ||
+                   (raw.padConnected && raw.moveStickX > 0.6f);
+    ev.confirm = isActive(pp::app::AppAction::Confirm);
+    ev.cancel = isActive(pp::app::AppAction::Cancel);
+    ev.pause = isActive(pp::app::AppAction::Pause);
+    ev.mouseX = mouseX;
+    ev.mouseY = mouseY;
+    ev.hasMousePos = hasMousePos;
+    ev.mouseClick = mouseClick;
+    return ev;
+}
+
+// ============================================================================
+// LiveMenuIntegration implementation
+// ============================================================================
+
+LiveMenuIntegration::LiveMenuIntegration(const pp::profile::SandboxProfileStore& store,
+                                         const CareerCatalog& catalog,
+                                         const DinopediaCatalog* dinopedia,
+                                         const StoreAssetReport* storeAssets,
+                                         pp::app::AppShell* externalShell,
+                                         bool enforceEpisodeGate)
+    : store_(store),
+      catalog_(catalog),
+      dinopedia_(dinopedia),
+      menu_(store_, catalog_, dinopedia_, enforceEpisodeGate) {
+    if (storeAssets != nullptr) {
+        menu_.setStoreAssetReport(storeAssets);
+    }
+    if (externalShell != nullptr) {
+        shell_ = externalShell;
+    } else {
+        ownedShell_ = std::make_unique<pp::app::AppShell>();
+        shell_ = ownedShell_.get();
+    }
+    workingSettings_ = menu_.loadSettings();
+    syncNavigation();
+}
+
+std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentView() const {
+    if (pauseMenuOpen_) {
+        return {
+            {"resume", "Resume Hunt", true},
+            {"settings", "Settings", true},
+            {"restart_hunt", "Restart Hunt", true},
+            {"main_menu", "Main Menu", true},
+            {"exit", "Exit Game", true},
+        };
+    }
+
+    if (settingsOpen_) {
+        return {
+            {"fov_slider", "Field of View", true},
+            {"toggle_autoreload", "Auto Reload", true},
+            {"toggle_hud", "Show HUD", true},
+            {"toggle_sound3d", "3D Sound", true},
+            {"toggle_music", "Music", true},
+            {"toggle_ambient", "Ambient Animals", true},
+            {"toggle_fastscopes", "Fast Scopes", true},
+            {"toggle_interfacemusic", "Menu Music", true},
+            {"apply_settings", "Apply Settings", true},
+            {"back", "Back", true},
+        };
+    }
+
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    std::vector<pp::app::MenuNavItem> items;
+    items.reserve(vm.rows.size() + vm.actions.size());
+    for (const auto& r : vm.rows) {
+        items.push_back({r.id, r.title, r.selectable && !r.locked});
+    }
+    for (const auto& a : vm.actions) {
+        items.push_back({a.id, a.label, a.enabled});
+    }
+    return items;
+}
+
+void LiveMenuIntegration::syncNavigation() {
+    nav_.setItems(buildNavItemsForCurrentView());
+    hoveredIndex_ = -1;
+}
+
+pp::app::ContractSelection LiveMenuIntegration::makeContractSelection(
+    const HuntLaunchDescriptor& desc) const {
+    pp::app::ContractSelection sel;
+    sel.contractId = desc.contractObjectName;
+    sel.title = desc.contractDisplayName.empty() ? desc.contractObjectName : desc.contractDisplayName;
+    sel.zoneFile = desc.zoneName;
+    sel.missionKey = desc.contractObjectName;
+    return sel;
+}
+
+void LiveMenuIntegration::syncRouterToScreen(ScreenId screen) {
+    auto& r = shell_->router();
+    if (r.isExiting()) return;
+
+    switch (screen) {
+        case ScreenId::MainMenu:
+        case ScreenId::ProfileSelect:
+        case ScreenId::ContractSelect:
+        case ScreenId::LoadoutStore:
+        case ScreenId::TrophyRoom:
+        case ScreenId::Dinopedia:
+        case ScreenId::Credits:
+            pauseMenuOpen_ = false;
+            if (r.state() != pp::app::AppState::MainMenu) {
+                r.backToMenu();
+            }
+            break;
+        case ScreenId::HuntBriefing:
+            pauseMenuOpen_ = false;
+            if (auto desc = menu_.buildLaunchDescriptor()) {
+                pendingLaunch_ = *desc;
+                r.selectContract(makeContractSelection(*desc));
+            }
+            break;
+        case ScreenId::Loading:
+            pauseMenuOpen_ = false;
+            if (auto desc = menu_.buildLaunchDescriptor()) {
+                pendingLaunch_ = *desc;
+                if (r.state() == pp::app::AppState::MainMenu ||
+                    r.state() == pp::app::AppState::TrophySummary) {
+                    r.selectContract(makeContractSelection(*desc));
+                }
+            }
+            if (r.state() == pp::app::AppState::ContractBriefing ||
+                r.state() == pp::app::AppState::MainMenu ||
+                r.state() == pp::app::AppState::LiveHunt ||
+                r.state() == pp::app::AppState::PauseMenu ||
+                r.state() == pp::app::AppState::TrophySummary) {
+                r.startLoad();
+            }
+            break;
+        case ScreenId::InHunt:
+            pauseMenuOpen_ = false;
+            if (r.state() == pp::app::AppState::Loading) {
+                r.completeLoad();
+            } else if (r.state() == pp::app::AppState::PauseMenu) {
+                r.resume();
+            }
+            break;
+        case ScreenId::PostHuntSummary:
+            pauseMenuOpen_ = false;
+            if (r.state() == pp::app::AppState::LiveHunt ||
+                r.state() == pp::app::AppState::PauseMenu) {
+                r.completeHunt(pp::HuntSummary{});
+            }
+            break;
+    }
+}
+
+bool LiveMenuIntegration::openProfileSelect() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::ProfileSelect);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(menu_.currentScreen());
+    lastStatus_ = "Profile Select";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::createAndSelectProfile(std::string_view hunterName) {
+    const auto res = menu_.createHunter(hunterName);
+    lastStatus_ = menu_.lastStatusMessage();
+    if (res.ok) {
+        syncNavigation();
+    }
+    return res.ok;
+}
+
+bool LiveMenuIntegration::selectProfile(std::string_view hunterName) {
+    const auto res = menu_.selectHunter(hunterName);
+    lastStatus_ = menu_.lastStatusMessage();
+    if (res.ok) {
+        syncNavigation();
+    }
+    return res.ok;
+}
+
+bool LiveMenuIntegration::openContractSelect() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::ContractSelect);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(menu_.currentScreen());
+    lastStatus_ = "Mission Select";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
+    const auto res = menu_.selectContract(contractObjectName);
+    lastStatus_ = menu_.lastStatusMessage();
+    if (!res.ok) {
+        return false;
+    }
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openLoadoutStore() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::LoadoutStore);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(menu_.currentScreen());
+    lastStatus_ = "Loadout / Shop";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openHuntBriefing() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().enterHuntBriefing();
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    pendingLaunch_ = menu_.buildLaunchDescriptor();
+    syncRouterToScreen(ScreenId::HuntBriefing);
+    lastStatus_ = "Hunt Briefing";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::beginHuntLoad() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::Loading);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    pendingLaunch_ = menu_.buildLaunchDescriptor();
+    lastFieldConfig_ = buildFieldRuntimeConfig();
+    syncRouterToScreen(ScreenId::Loading);
+    lastStatus_ = "Loading Hunt";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::setLoadProgress(float progress) {
+    shell_->router().setLoadProgress(progress);
+    return true;
+}
+
+bool LiveMenuIntegration::finishHuntLoad() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    if (menu_.currentScreen() == ScreenId::Loading) {
+        const auto res = menu_.flow().transitionTo(ScreenId::InHunt);
+        if (!res.ok) {
+            lastStatus_ = res.error;
+            return false;
+        }
+    }
+    if (shell_->router().state() == pp::app::AppState::Loading) {
+        shell_->router().completeLoad();
+    }
+    lastStatus_ = "Live Hunt Active";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openPauseMenu() {
+    if (shell_->router().state() != pp::app::AppState::LiveHunt &&
+        menu_.currentScreen() != ScreenId::InHunt) {
+        return false;
+    }
+    pauseMenuOpen_ = true;
+    settingsOpen_ = false;
+    if (shell_->router().state() == pp::app::AppState::LiveHunt) {
+        shell_->router().requestPause();
+    }
+    lastStatus_ = "Paused";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::resumeHunt() {
+    if (!pauseMenuOpen_ && shell_->router().state() != pp::app::AppState::PauseMenu) {
+        return false;
+    }
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    if (shell_->router().state() == pp::app::AppState::PauseMenu) {
+        shell_->router().resume();
+    }
+    lastStatus_ = "Live Hunt Active";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openSettings() {
+    workingSettings_ = menu_.loadSettings();
+    settingsReturnScreen_ = menu_.currentScreen();
+    settingsReturnToPause_ = pauseMenuOpen_;
+    pauseMenuOpen_ = false;
+    settingsOpen_ = true;
+    lastStatus_ = "Settings";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::closeSettings(bool applyChanges) {
+    if (!settingsOpen_) return false;
+    bool applied = false;
+    if (applyChanges) {
+        applied = applyWorkingSettings();
+    }
+    settingsOpen_ = false;
+    if (settingsReturnToPause_) {
+        pauseMenuOpen_ = true;
+        settingsReturnToPause_ = false;
+        lastStatus_ = applied ? "Settings saved" : "Paused";
+    } else {
+        lastStatus_ = applied ? "Settings saved" : "Settings cancelled";
+    }
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::adjustFov(int deltaDegrees) {
+    workingSettings_.fov = clampInt(workingSettings_.fov + deltaDegrees, 60, 120);
+    lastStatus_ = "FOV: " + std::to_string(workingSettings_.fov);
+    return true;
+}
+
+bool LiveMenuIntegration::toggleSetting(std::string_view settingKey) {
+    if (settingKey == "toggle_autoreload") {
+        workingSettings_.autoReloadEnabled = !workingSettings_.autoReloadEnabled;
+        lastStatus_ = std::string("Auto Reload: ") + (workingSettings_.autoReloadEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_hud") {
+        workingSettings_.hudEnabled = !workingSettings_.hudEnabled;
+        lastStatus_ = std::string("Show HUD: ") + (workingSettings_.hudEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_sound3d") {
+        workingSettings_.sound3DEnabled = !workingSettings_.sound3DEnabled;
+        lastStatus_ = std::string("3D Sound: ") + (workingSettings_.sound3DEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_music") {
+        workingSettings_.soundMusicEnabled = !workingSettings_.soundMusicEnabled;
+        lastStatus_ = std::string("Music: ") + (workingSettings_.soundMusicEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_ambient") {
+        workingSettings_.ambientAnimalsEnabled = !workingSettings_.ambientAnimalsEnabled;
+        lastStatus_ = std::string("Ambient Animals: ") +
+                      (workingSettings_.ambientAnimalsEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_fastscopes") {
+        workingSettings_.fastScopesEnabled = !workingSettings_.fastScopesEnabled;
+        lastStatus_ = std::string("Fast Scopes: ") +
+                      (workingSettings_.fastScopesEnabled ? "ON" : "OFF");
+        return true;
+    }
+    if (settingKey == "toggle_interfacemusic") {
+        workingSettings_.interfaceMusicEnabled = !workingSettings_.interfaceMusicEnabled;
+        lastStatus_ = std::string("Menu Music: ") +
+                      (workingSettings_.interfaceMusicEnabled ? "ON" : "OFF");
+        return true;
+    }
+    return false;
+}
+
+bool LiveMenuIntegration::applyWorkingSettings() {
+    workingSettings_.fov = clampInt(workingSettings_.fov, 60, 120);
+    try {
+        menu_.saveSettings(workingSettings_);
+        auto disp = shell_->display();
+        disp.verticalFovDegrees = static_cast<float>(workingSettings_.fov);
+        shell_->setDisplay(disp);
+        lastStatus_ = "Settings saved";
+        return true;
+    } catch (const std::exception& ex) {
+        lastStatus_ = ex.what();
+        return false;
+    }
+}
+
+bool LiveMenuIntegration::openTrophyRoom() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::TrophyRoom);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(ScreenId::TrophyRoom);
+    lastStatus_ = "Trophy Room";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openDinopedia() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::Dinopedia);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(ScreenId::Dinopedia);
+    lastStatus_ = "Dinopedia";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::openCredits() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    const auto res = menu_.flow().transitionTo(ScreenId::Credits);
+    if (!res.ok) {
+        lastStatus_ = res.error;
+        return false;
+    }
+    syncRouterToScreen(ScreenId::Credits);
+    lastStatus_ = "Credits";
+    syncNavigation();
+    return true;
+}
+
+bool LiveMenuIntegration::returnToMainMenu() {
+    pauseMenuOpen_ = false;
+    settingsOpen_ = false;
+    menu_.flow().transitionTo(ScreenId::MainMenu);
+    syncRouterToScreen(ScreenId::MainMenu);
+    lastStatus_ = "Main Menu";
+    syncNavigation();
+    return true;
+}
+
+pp::profile::ImportProfileResult LiveMenuIntegration::importProfileReadOnly(
+    const std::filesystem::path& sourceDir,
+    std::string_view destHunterName,
+    bool importConfig,
+    bool selectAfterImport) {
+    auto res = pp::profile::importProfileReadOnly(sourceDir, destHunterName, store_, importConfig);
+    if (res.ok && selectAfterImport) {
+        menu_.selectHunter(res.hunterName);
+        if (importConfig) {
+            workingSettings_ = menu_.loadSettings();
+        }
+        syncNavigation();
+    }
+    lastStatus_ = res.ok ? ("Imported profile: " + res.hunterName) : res.error;
+    return res;
+}
+
+std::optional<pp::FieldRuntimeConfig> LiveMenuIntegration::buildFieldRuntimeConfig(
+    std::uint32_t fallbackSeed) const {
+    const auto desc = menu_.buildLaunchDescriptor();
+    if (!desc.has_value()) {
+        return std::nullopt;
+    }
+    pp::FieldRuntimeConfig cfg{};
+    cfg.fallbackRngSeed = fallbackSeed;
+    cfg.autoSelectWeaponPayloadFromMission = true;
+    cfg.syncWildlifeBoundsFromSampler = true;
+    return cfg;
+}
+
+pp::FieldRuntime LiveMenuIntegration::startFieldRuntimeHunt(
+    const pp::ZoneWalkSampler& walkSampler,
+    const pp::HuntSpawnResult* huntResult,
+    const pp::MissionSpec* missionSpec,
+    const pp::DinosaurScript* dinosaurs,
+    const std::vector<pp::FieldLoadedActor>* loadedActorsOverride,
+    const pp::ZoneWalkFrame* initialWalkFrame) {
+    if (menu_.currentScreen() == ScreenId::HuntBriefing ||
+        menu_.currentScreen() == ScreenId::ContractSelect ||
+        menu_.currentScreen() == ScreenId::LoadoutStore) {
+        beginHuntLoad();
+    }
+    auto cfgOpt = buildFieldRuntimeConfig();
+    pp::FieldRuntimeConfig cfg = cfgOpt.has_value() ? *cfgOpt : pp::FieldRuntimeConfig{};
+    lastFieldConfig_ = cfg;
+    if (auto desc = menu_.buildLaunchDescriptor()) {
+        auto disp = shell_->display();
+        disp.verticalFovDegrees = static_cast<float>(clampInt(desc->fov, 60, 120));
+        shell_->setDisplay(disp);
+    }
+    setLoadProgress(1.0f);
+    pp::FieldRuntime runtime = pp::FieldRuntime::create(
+        walkSampler, huntResult, missionSpec, dinosaurs, cfg, loadedActorsOverride, initialWalkFrame);
+    finishHuntLoad();
+    return runtime;
+}
+
+LiveMenuStepResult LiveMenuIntegration::completeHuntFromFieldRuntime(
+    const pp::FieldRuntime& runtime,
+    std::optional<TrophyRecord> trophy,
+    bool persistEpisodeMarker,
+    std::string_view episodeToken) {
+    LiveMenuStepResult out;
+    const pp::HuntSummary sum = runtime.summary();
+    const bool succeeded = (runtime.missionStatus() == pp::MissionStatus::Succeeded) ||
+                           (sum.status == pp::MissionStatus::Succeeded);
+
+    if (shell_->router().state() == pp::app::AppState::PauseMenu) {
+        pauseMenuOpen_ = false;
+        shell_->router().resume();
+    }
+
+    PostHuntOutcome outcome;
+    outcome.succeeded = succeeded;
+    if (auto c = menu_.flow().selectedContract()) {
+        outcome.missionObjectName = c->objectName;
+        outcome.prizeMoney = succeeded ? c->rewardCredits : 0;
+    }
+    outcome.elapsedSeconds = static_cast<std::int32_t>(
+        sum.elapsedSeconds > 0.0 ? sum.elapsedSeconds : 0.0);
+    outcome.trophy = std::move(trophy);
+
+    const auto tr = menu_.completeHuntAndSave(std::move(outcome), persistEpisodeMarker, episodeToken);
+    out.handled = tr.ok;
+    out.stateChanged = tr.ok;
+    out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
+    lastStatus_ = out.message;
+
+    if (tr.ok && (shell_->router().state() == pp::app::AppState::LiveHunt ||
+                  shell_->router().state() == pp::app::AppState::PauseMenu)) {
+        shell_->router().completeHunt(sum);
+    }
+    if (tr.ok) {
+        syncNavigation();
+    }
+    return out;
+}
+
+LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
+    LiveMenuStepResult out;
+    out.activatedId = std::string(itemId);
+
+    // Pause menu overlay
+    if (pauseMenuOpen_) {
+        if (itemId == "resume") {
+            out.handled = resumeHunt();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "settings") {
+            out.handled = openSettings();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "restart_hunt") {
+            out.handled = beginHuntLoad();
+            out.stateChanged = out.handled;
+            out.launchedHunt = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "main_menu") {
+            out.handled = returnToMainMenu();
+            out.stateChanged = out.handled;
+            out.returnedToMenu = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "exit") {
+            pauseMenuOpen_ = false;
+            shell_->router().requestExit();
+            out.handled = true;
+            out.stateChanged = true;
+            out.exitedApp = true;
+            out.message = "Exiting";
+            lastStatus_ = out.message;
+            return out;
+        }
+        return out;
+    }
+
+    // Settings overlay
+    if (settingsOpen_) {
+        if (itemId == "fov_slider") {
+            out.handled = adjustFov(5);
+            out.message = lastStatus_;
+            return out;
+        }
+        if (toggleSetting(itemId)) {
+            out.handled = true;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "apply_settings") {
+            out.handled = closeSettings(true);
+            out.stateChanged = out.handled;
+            out.settingsApplied = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "back") {
+            out.handled = closeSettings(false);
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        return out;
+    }
+
+    // Screen-level dispatch
+    const ScreenId screen = menu_.currentScreen();
+    if (itemId == "settings") {
+        out.handled = openSettings();
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
+    if (screen == ScreenId::MainMenu && itemId == "exit") {
+        shell_->router().requestExit();
+        out.handled = true;
+        out.stateChanged = true;
+        out.exitedApp = true;
+        out.message = "Exiting";
+        lastStatus_ = out.message;
+        return out;
+    }
+    if (screen == ScreenId::HuntBriefing &&
+        (itemId == "start_hunt" || itemId == "begin_loading" || itemId == "launch")) {
+        out.handled = beginHuntLoad();
+        out.stateChanged = out.handled;
+        out.launchedHunt = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
+    if (screen == ScreenId::Loading && itemId == "enter_hunt") {
+        out.handled = finishHuntLoad();
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
+    if (screen == ScreenId::InHunt && itemId == "pause") {
+        out.handled = openPauseMenu();
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
+
+    const auto tr = menu_.dispatchAction(itemId);
+    out.handled = tr.ok;
+    out.stateChanged = tr.ok && (menu_.currentScreen() != screen);
+    out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
+    lastStatus_ = out.message;
+    if (tr.ok) {
+        syncRouterToScreen(menu_.currentScreen());
+        if (menu_.currentScreen() == ScreenId::MainMenu && screen != ScreenId::MainMenu) {
+            out.returnedToMenu = true;
+        }
+        syncNavigation();
+    }
+    return out;
+}
+
+LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev,
+                                                    float viewportW,
+                                                    float viewportH) {
+    LiveMenuStepResult out;
+
+    // Pause toggle during live hunt or pause overlay.
+    if (ev.pause) {
+        if (pauseMenuOpen_) {
+            out.handled = resumeHunt();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (settingsOpen_) {
+            out.handled = closeSettings(false);
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (menu_.currentScreen() == ScreenId::InHunt ||
+            shell_->router().state() == pp::app::AppState::LiveHunt) {
+            out.handled = openPauseMenu();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+    }
+
+    // Cancel / back navigation.
+    if (ev.cancel) {
+        if (settingsOpen_) {
+            out.handled = closeSettings(false);
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (pauseMenuOpen_) {
+            out.handled = resumeHunt();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (menu_.currentScreen() != ScreenId::MainMenu &&
+            menu_.currentScreen() != ScreenId::InHunt) {
+            return activateItem("back");
+        }
+    }
+
+    // Settings slider left/right adjustment.
+    if (settingsOpen_) {
+        const auto* sel = nav_.selectedItem();
+        if (sel != nullptr && sel->id == "fov_slider") {
+            if (ev.moveLeft) {
+                out.handled = adjustFov(-5);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (ev.moveRight) {
+                out.handled = adjustFov(5);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (std::fabs(ev.sliderDelta) > 1e-4f) {
+                out.handled = adjustFov(static_cast<int>(std::lround(ev.sliderDelta * 60.0f)));
+                out.message = lastStatus_;
+                return out;
+            }
+        }
+    }
+
+    pp::app::MenuNavInput navIn;
+    navIn.movePrevPressed = ev.moveUp;
+    navIn.moveNextPressed = ev.moveDown;
+    navIn.confirmPressed = ev.confirm;
+    navIn.confirmClick = ev.mouseClick;
+
+    if (ev.hasMousePos) {
+        const UiDrawList dl = buildDrawList(viewportW, viewportH);
+        const UiHitRegion* hit = dl.hitTest(ev.mouseX, ev.mouseY);
+        if (hit != nullptr && hit->enabled && hit->itemIndex >= 0) {
+            hoveredIndex_ = hit->itemIndex;
+            navIn.hoveredIndex = hit->itemIndex;
+            if (ev.mouseClick && settingsOpen_ && hit->isSlider && hit->itemId == "fov_slider") {
+                const float t = clampFloat((ev.mouseX - hit->rect.x) /
+                                               std::max(hit->rect.w, 1.0f),
+                                           0.0f, 1.0f);
+                workingSettings_.fov = clampInt(static_cast<int>(std::lround(60.0f + t * 60.0f)), 60, 120);
+                out.handled = true;
+                out.message = "FOV: " + std::to_string(workingSettings_.fov);
+                lastStatus_ = out.message;
+                return out;
+            }
+        } else {
+            hoveredIndex_ = -1;
+        }
+    }
+
+    const pp::app::MenuNavResult navRes = nav_.step(navIn);
+    if (navRes.activated()) {
+        const auto* item = nav_.selectedItem();
+        if (item != nullptr) {
+            return activateItem(item->id);
+        }
+    }
+    if (navRes.selectionChanged) {
+        out.handled = true;
+        if (const auto* item = nav_.selectedItem()) {
+            out.message = item->label;
+        }
+    }
+    return out;
+}
+
+std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const {
+    if (id == "fov_slider") return "Field of View: " + std::to_string(workingSettings_.fov) + " deg";
+    if (id == "toggle_autoreload") return std::string("Auto Reload: ") + (workingSettings_.autoReloadEnabled ? "ON" : "OFF");
+    if (id == "toggle_hud") return std::string("Show HUD: ") + (workingSettings_.hudEnabled ? "ON" : "OFF");
+    if (id == "toggle_sound3d") return std::string("3D Sound: ") + (workingSettings_.sound3DEnabled ? "ON" : "OFF");
+    if (id == "toggle_music") return std::string("Music: ") + (workingSettings_.soundMusicEnabled ? "ON" : "OFF");
+    if (id == "toggle_ambient") return std::string("Ambient Animals: ") + (workingSettings_.ambientAnimalsEnabled ? "ON" : "OFF");
+    if (id == "toggle_fastscopes") return std::string("Fast Scopes: ") + (workingSettings_.fastScopesEnabled ? "ON" : "OFF");
+    if (id == "toggle_interfacemusic") return std::string("Menu Music: ") + (workingSettings_.interfaceMusicEnabled ? "ON" : "OFF");
+    if (id == "apply_settings") return "Apply Settings";
+    if (id == "back") return "Back";
+    return std::string(id);
+}
+
+// ============================================================================
+// Concrete 2D UI Draw-List Emission
+// ============================================================================
+
+void LiveMenuIntegration::emitChrome(UiDrawList& dl,
+                                     std::string_view headerTitle,
+                                     std::string_view backgroundAssetKey) const {
+    const float w = dl.viewportW;
+    const float h = dl.viewportH;
+    pushRect(dl, {0.0f, 0.0f, w, h}, kBgDark, kBgDark);
+    if (!backgroundAssetKey.empty()) {
+        pushImage(dl, {0.0f, 0.0f, w, h}, backgroundAssetKey, "backdrop");
+    }
+    pushRect(dl, {0.0f, 0.0f, w, 58.0f}, kHeaderBg, kPanelBorder);
+    pushText(dl, {24.0f, 14.0f, w * 0.55f, 30.0f}, headerTitle, kAccentGold, 22.0f, "header_title");
+    if (!dl.creditsBadge.empty()) {
+        pushBadge(dl, {w - 220.0f, 14.0f, 196.0f, 30.0f}, dl.creditsBadge,
+                  UiColor{42, 54, 40, 240}, kAccentGold, "credits_badge");
+    }
+    pushRect(dl, {0.0f, h - 40.0f, w, 40.0f}, kFooterBg, kPanelBorder);
+    pushText(dl, {24.0f, h - 30.0f, w - 260.0f, 20.0f},
+             dl.statusLine.empty() ? "Ready" : dl.statusLine, kTextSecondary, 13.0f, "status_line");
+    pushText(dl, {w - 230.0f, h - 30.0f, 210.0f, 20.0f},
+             "Up/Down Enter Esc", kTextMuted, 12.0f, "nav_hint");
+}
+
+void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float panelW = 380.0f;
+    const float panelX = 48.0f;
+    const float panelY = 96.0f;
+    const float rowH = 44.0f;
+    const float gap = 8.0f;
+    const float panelH = 40.0f + static_cast<float>(vm.actions.size()) * (rowH + gap);
+    pushRect(dl, {panelX, panelY, panelW, panelH}, kPanelBg, kPanelBorder);
+
+    for (std::size_t i = 0; i < vm.actions.size(); ++i) {
+        const auto& a = vm.actions[i];
+        const int idx = static_cast<int>(i);
+        const bool focused = (nav_.selectedIndex() == idx);
+        const bool hovered = (hoveredIndex_ == idx);
+        const UiRect r{panelX + 16.0f, panelY + 20.0f + static_cast<float>(i) * (rowH + gap),
+                       panelW - 32.0f, rowH};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, idx);
+        pushText(dl, {r.x + 14.0f, r.y + 11.0f, r.w - 28.0f, 22.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 16.0f, a.id, idx);
+        pushHitRegion(dl, r, a.id, idx, a.enabled);
+        if (focused && !a.tooltip.empty()) {
+            dl.activeTooltip = a.tooltip;
+        }
+    }
+}
+
+void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float x = 48.0f;
+    float y = 88.0f;
+    const float w = dl.viewportW - 96.0f;
+    pushRect(dl, {x, y - 12.0f, w, dl.viewportH - 150.0f}, kPanelBg, kPanelBorder);
+
+    int navIdx = 0;
+    for (const auto& row : vm.rows) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{x + 20.0f, y, w - 40.0f, 52.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 resolveItemBorder(focused, hovered, row.locked),
+                 focused, hovered, row.selected, row.locked, row.id, navIdx);
+        pushText(dl, {r.x + 14.0f, r.y + 8.0f, r.w - 180.0f, 20.0f},
+                 row.title, kTextPrimary, 15.0f, row.id, navIdx);
+        pushText(dl, {r.x + 14.0f, r.y + 29.0f, r.w - 180.0f, 16.0f},
+                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + r.w - 140.0f, r.y + 13.0f, 124.0f, 26.0f},
+                      row.badge, UiColor{42, 62, 52, 240}, kAccentGold, row.id);
+        }
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        y += 60.0f;
+        ++navIdx;
+    }
+
+    float bx = x + 20.0f;
+    const float by = dl.viewportH - 110.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 180.0f, 38.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 192.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float startX = 40.0f;
+    const float startY = 82.0f;
+    const float cardW = 370.0f;
+    const float cardH = 112.0f;
+    const float gap = 16.0f;
+    const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (cardW + gap)));
+
+    int navIdx = 0;
+    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+        const auto& row = vm.rows[i];
+        const int col = static_cast<int>(i) % cols;
+        const int rIdx = static_cast<int>(i) / cols;
+        const UiRect r{startX + static_cast<float>(col) * (cardW + gap),
+                       startY + static_cast<float>(rIdx) * (cardH + gap),
+                       cardW, cardH};
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 resolveItemBorder(focused, hovered, row.locked),
+                 focused, hovered, row.selected, row.locked, row.id, navIdx);
+        if (!row.previewAssetKey.empty()) {
+            pushImage(dl, {r.x + 8.0f, r.y + 8.0f, 96.0f, 96.0f}, row.previewAssetKey, row.id);
+        }
+        pushText(dl, {r.x + 114.0f, r.y + 10.0f, r.w - 126.0f, 22.0f},
+                 row.title, row.locked ? kTextMuted : kTextPrimary, 15.0f, row.id, navIdx);
+        pushText(dl, {r.x + 114.0f, r.y + 36.0f, r.w - 126.0f, 18.0f},
+                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + 114.0f, r.y + 72.0f, 110.0f, 24.0f},
+                      row.badge, row.locked ? kItemDisabledBg : UiColor{42, 62, 52, 240},
+                      row.locked ? kAccentRed : kAccentGold, row.id);
+        }
+        if (!row.starAssetKey.empty()) {
+            pushImage(dl, {r.x + r.w - 36.0f, r.y + 72.0f, 24.0f, 24.0f}, row.starAssetKey, row.id);
+        }
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
+        ++navIdx;
+    }
+
+    float bx = 40.0f;
+    const float by = dl.viewportH - 96.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 180.0f, 38.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 192.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    float y = 76.0f;
+    for (const auto& line : vm.summaryLines) {
+        pushText(dl, {40.0f, y, dl.viewportW - 80.0f, 18.0f}, line, kAccentGold, 13.0f);
+        y += 20.0f;
+    }
+    y += 6.0f;
+
+    int navIdx = 0;
+    const float rowW = dl.viewportW - 80.0f;
+    for (const auto& row : vm.rows) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{40.0f, y, rowW, 48.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 resolveItemBorder(focused, hovered, row.locked),
+                 focused, hovered, row.selected, row.locked, row.id, navIdx);
+        pushText(dl, {r.x + 14.0f, r.y + 6.0f, r.w - 240.0f, 18.0f},
+                 row.title, row.locked ? kTextMuted : kTextPrimary, 15.0f, row.id, navIdx);
+        pushText(dl, {r.x + 14.0f, r.y + 26.0f, r.w - 240.0f, 16.0f},
+                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + r.w - 190.0f, r.y + 11.0f, 174.0f, 26.0f},
+                      row.badge, row.selected ? UiColor{40, 88, 52, 245} : UiColor{44, 52, 58, 240},
+                      row.locked ? kAccentAmber : kAccentGold, row.id);
+        }
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
+        y += 54.0f;
+        ++navIdx;
+    }
+
+    float bx = 40.0f;
+    const float by = dl.viewportH - 96.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 185.0f, 38.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 196.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float pw = std::min(760.0f, dl.viewportW - 120.0f);
+    const float px = (dl.viewportW - pw) * 0.5f;
+    const float py = 100.0f;
+    const float ph = 380.0f;
+    pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
+    pushText(dl, {px + 24.0f, py + 20.0f, pw - 48.0f, 28.0f}, vm.title, kAccentGold, 20.0f);
+
+    float ly = py + 62.0f;
+    for (const auto& line : vm.summaryLines) {
+        pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 14.0f);
+        ly += 26.0f;
+    }
+
+    float bx = px + 24.0f;
+    const float by = py + ph - 64.0f;
+    for (std::size_t i = 0; i < vm.actions.size(); ++i) {
+        const auto& a = vm.actions[i];
+        const int idx = static_cast<int>(i);
+        const bool focused = (nav_.selectedIndex() == idx);
+        const bool hovered = (hoveredIndex_ == idx);
+        const UiRect r{bx, by, 180.0f, 42.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, idx);
+        pushText(dl, {r.x + 14.0f, r.y + 11.0f, r.w - 28.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 15.0f, a.id, idx);
+        pushHitRegion(dl, r, a.id, idx, a.enabled);
+        bx += 196.0f;
+    }
+}
+
+void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float pw = std::min(680.0f, dl.viewportW - 120.0f);
+    const float px = (dl.viewportW - pw) * 0.5f;
+    const float py = dl.viewportH * 0.5f - 70.0f;
+    pushRect(dl, {px, py, pw, 140.0f}, kPanelBg, kPanelBorder);
+    pushText(dl, {px + 24.0f, py + 22.0f, pw - 48.0f, 26.0f}, vm.title, kTextPrimary, 18.0f);
+    pushSlider(dl, {px + 24.0f, py + 70.0f, pw - 48.0f, 28.0f},
+               shell_->router().loadProgress(), kAccentGreen, "Loading Zone", false, false, "load_progress");
+}
+
+void LiveMenuIntegration::emitInHuntPrimitives(UiDrawList& dl) const {
+    // Minimal non-intrusive badge during live hunt; full gameplay HUD is rendered by Native/hud.
+    pushBadge(dl, {dl.viewportW - 176.0f, 14.0f, 156.0f, 28.0f},
+              "ESC: Pause Menu", UiColor{16, 22, 24, 175}, kTextSecondary, "pause_hint");
+}
+
+void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
+    const float w = dl.viewportW;
+    const float h = dl.viewportH;
+    pushRect(dl, {0.0f, 0.0f, w, h}, kBgOverlay, kBgOverlay);
+
+    const float pw = 360.0f;
+    const float ph = 330.0f;
+    const float px = (w - pw) * 0.5f;
+    const float py = (h - ph) * 0.5f;
+    pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
+    pushText(dl, {px + 24.0f, py + 18.0f, pw - 48.0f, 30.0f}, "PAUSED", kAccentGold, 22.0f, "pause_title");
+
+    const auto items = buildNavItemsForCurrentView();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const bool focused = (nav_.selectedIndex() == idx);
+        const bool hovered = (hoveredIndex_ == idx);
+        const UiRect r{px + 24.0f, py + 62.0f + static_cast<float>(i) * 48.0f, pw - 48.0f, 40.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !items[i].enabled),
+                 resolveItemBorder(focused, hovered, !items[i].enabled),
+                 focused, hovered, false, !items[i].enabled, items[i].id, idx);
+        pushText(dl, {r.x + 14.0f, r.y + 10.0f, r.w - 28.0f, 20.0f},
+                 items[i].label, kTextPrimary, 15.0f, items[i].id, idx);
+        pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
+    }
+}
+
+void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float pw = std::min(720.0f, dl.viewportW - 120.0f);
+    const float px = (dl.viewportW - pw) * 0.5f;
+    const float py = 96.0f;
+    pushRect(dl, {px, py, pw, 400.0f}, kPanelBg, kAccentGold);
+
+    float ly = py + 24.0f;
+    for (const auto& line : vm.summaryLines) {
+        pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 15.0f);
+        ly += 26.0f;
+    }
+
+    int navIdx = 0;
+    for (const auto& row : vm.rows) {
+        const UiRect r{px + 24.0f, ly, pw - 48.0f, 40.0f};
+        pushRect(dl, r, kItemBg, kPanelBorder, false, false, false, false, row.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 10.0f, r.w - 120.0f, 20.0f},
+                 row.title + " - " + row.subtitle, kAccentGold, 13.0f, row.id, navIdx);
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable);
+        ly += 46.0f;
+        ++navIdx;
+    }
+
+    float bx = px + 24.0f;
+    const float by = py + 334.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 180.0f, 42.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 11.0f, r.w - 24.0f, 20.0f},
+                 a.label, kTextPrimary, 14.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 192.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float startX = 40.0f;
+    const float startY = 88.0f;
+    const float plaqueW = 360.0f;
+    const float plaqueH = 112.0f;
+    const float gap = 16.0f;
+    const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (plaqueW + gap)));
+
+    int navIdx = 0;
+    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+        const auto& row = vm.rows[i];
+        const int col = static_cast<int>(i) % cols;
+        const int rIdx = static_cast<int>(i) / cols;
+        const UiRect r{startX + static_cast<float>(col) * (plaqueW + gap),
+                       startY + static_cast<float>(rIdx) * (plaqueH + gap),
+                       plaqueW, plaqueH};
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 kAccentGold, focused, hovered, row.selected, row.locked, row.id, navIdx);
+        pushBorder(dl, {r.x + 4.0f, r.y + 4.0f, r.w - 8.0f, r.h - 8.0f}, kPanelBorder,
+                   focused, hovered, row.id, navIdx);
+        if (!row.previewAssetKey.empty()) {
+            pushImage(dl, {r.x + 10.0f, r.y + 10.0f, 92.0f, 92.0f}, row.previewAssetKey, row.id);
+        }
+        pushText(dl, {r.x + 114.0f, r.y + 14.0f, r.w - 128.0f, 22.0f},
+                 row.title, kAccentGold, 15.0f, row.id, navIdx);
+        pushText(dl, {r.x + 114.0f, r.y + 42.0f, r.w - 128.0f, 18.0f},
+                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + 114.0f, r.y + 72.0f, 130.0f, 24.0f},
+                      row.badge, UiColor{46, 52, 42, 240}, kTextPrimary, row.id);
+        }
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        ++navIdx;
+    }
+
+    float bx = 40.0f;
+    const float by = dl.viewportH - 96.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 160.0f, 38.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 170.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float startX = 40.0f;
+    const float startY = 86.0f;
+    const float cardW = 360.0f;
+    const float cardH = 112.0f;
+    const float gap = 16.0f;
+    const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (cardW + gap)));
+
+    int navIdx = 0;
+    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+        const auto& row = vm.rows[i];
+        const int col = static_cast<int>(i) % cols;
+        const int rIdx = static_cast<int>(i) / cols;
+        const UiRect r{startX + static_cast<float>(col) * (cardW + gap),
+                       startY + static_cast<float>(rIdx) * (cardH + gap),
+                       cardW, cardH};
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 resolveItemBorder(focused, hovered, row.locked),
+                 focused, hovered, row.selected, row.locked, row.id, navIdx);
+        if (!row.previewAssetKey.empty()) {
+            pushImage(dl, {r.x + 10.0f, r.y + 10.0f, 92.0f, 92.0f}, row.previewAssetKey, row.id);
+        }
+        pushText(dl, {r.x + 114.0f, r.y + 12.0f, r.w - 128.0f, 22.0f},
+                 row.title, kTextPrimary, 15.0f, row.id, navIdx);
+        pushText(dl, {r.x + 114.0f, r.y + 38.0f, r.w - 128.0f, 18.0f},
+                 row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + 114.0f, r.y + 72.0f, 118.0f, 24.0f},
+                      row.badge, UiColor{54, 46, 40, 240}, kAccentAmber, row.id);
+        }
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        ++navIdx;
+    }
+
+    float bx = 40.0f;
+    const float by = dl.viewportH - 96.0f;
+    for (const auto& a : vm.actions) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
+        const UiRect r{bx, by, 175.0f, 38.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, navIdx);
+        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+                 a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
+        pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        bx += 186.0f;
+        ++navIdx;
+    }
+}
+
+void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
+    const float w = dl.viewportW;
+    const float h = dl.viewportH;
+    pushRect(dl, {0.0f, 0.0f, w, h}, kBgOverlay, kBgOverlay);
+
+    const float pw = 560.0f;
+    const float ph = 520.0f;
+    const float px = (w - pw) * 0.5f;
+    const float py = (h - ph) * 0.5f;
+    pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
+    pushText(dl, {px + 24.0f, py + 18.0f, pw - 48.0f, 28.0f}, "SETTINGS", kAccentGold, 22.0f, "settings_title");
+
+    const auto items = buildNavItemsForCurrentView();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const bool focused = (nav_.selectedIndex() == idx);
+        const bool hovered = (hoveredIndex_ == idx);
+        const UiRect r{px + 24.0f, py + 60.0f + static_cast<float>(i) * 42.0f, pw - 48.0f, 36.0f};
+        if (items[i].id == "fov_slider") {
+            const float fovNorm = clampFloat(static_cast<float>(workingSettings_.fov - 60) / 60.0f, 0.0f, 1.0f);
+            pushSlider(dl, r, fovNorm, kAccentGreen, buildSettingsRowText(items[i].id),
+                       focused, hovered, items[i].id, idx);
+            pushHitRegion(dl, r, items[i].id, idx, true, true);
+        } else {
+            pushRect(dl, r, resolveItemFill(focused, hovered, false, !items[i].enabled),
+                     resolveItemBorder(focused, hovered, !items[i].enabled),
+                     focused, hovered, false, !items[i].enabled, items[i].id, idx);
+            pushText(dl, {r.x + 12.0f, r.y + 8.0f, r.w - 24.0f, 20.0f},
+                     buildSettingsRowText(items[i].id), kTextPrimary, 14.0f, items[i].id, idx);
+            pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
+        }
+    }
+}
+
+void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    emitChrome(dl, vm.title, vm.backgroundAssetKey);
+
+    const float pw = std::min(680.0f, dl.viewportW - 120.0f);
+    const float px = (dl.viewportW - pw) * 0.5f;
+    const float py = 100.0f;
+    pushRect(dl, {px, py, pw, 360.0f}, kPanelBg, kPanelBorder);
+    float ly = py + 24.0f;
+    for (const auto& line : vm.summaryLines) {
+        pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 15.0f);
+        ly += 26.0f;
+    }
+
+    for (std::size_t i = 0; i < vm.actions.size(); ++i) {
+        const auto& a = vm.actions[i];
+        const int idx = static_cast<int>(i);
+        const bool focused = (nav_.selectedIndex() == idx);
+        const bool hovered = (hoveredIndex_ == idx);
+        const UiRect r{px + 24.0f, py + 300.0f, 160.0f, 40.0f};
+        pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
+                 resolveItemBorder(focused, hovered, !a.enabled),
+                 focused, hovered, false, !a.enabled, a.id, idx);
+        pushText(dl, {r.x + 12.0f, r.y + 10.0f, r.w - 24.0f, 20.0f},
+                 a.label, kTextPrimary, 14.0f, a.id, idx);
+        pushHitRegion(dl, r, a.id, idx, a.enabled);
+    }
+}
+
+UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) const {
+    UiDrawList dl;
+    dl.viewportW = (std::isfinite(viewportW) && viewportW > 64.0f) ? viewportW : 1280.0f;
+    dl.viewportH = (std::isfinite(viewportH) && viewportH > 64.0f) ? viewportH : 720.0f;
+    dl.screenId = menu_.currentScreen();
+    dl.appState = shell_->router().state();
+    dl.pauseMenuOpen = pauseMenuOpen_;
+    dl.settingsOpen = settingsOpen_;
+    dl.statusLine = !lastStatus_.empty() ? lastStatus_ : menu_.lastStatusMessage();
+
+    if (menu_.flow().activeProfile().has_value()) {
+        dl.creditsBadge = formatCreditsBadge(menu_.flow().activeProfile()->credits);
+    }
+
+    if (pauseMenuOpen_) {
+        dl.title = "Paused";
+        emitPauseMenuPrimitives(dl);
+        return dl;
+    }
+    if (settingsOpen_) {
+        dl.title = "Settings";
+        emitSettingsPrimitives(dl);
+        return dl;
+    }
+
+    switch (menu_.currentScreen()) {
+        case ScreenId::MainMenu:
+            dl.title = "Primal Prey";
+            emitMainMenuPrimitives(dl);
+            break;
+        case ScreenId::ProfileSelect:
+            dl.title = "Select Hunter";
+            emitProfileSelectPrimitives(dl);
+            break;
+        case ScreenId::ContractSelect:
+            dl.title = "Choose Mission";
+            emitContractSelectPrimitives(dl);
+            break;
+        case ScreenId::LoadoutStore:
+            dl.title = "Loadout & Shop";
+            emitLoadoutStorePrimitives(dl);
+            break;
+        case ScreenId::HuntBriefing:
+            dl.title = "Hunt Briefing";
+            emitHuntBriefingPrimitives(dl);
+            break;
+        case ScreenId::Loading:
+            dl.title = "Loading...";
+            emitLoadingPrimitives(dl);
+            break;
+        case ScreenId::InHunt:
+            dl.title = "Live Hunt";
+            emitInHuntPrimitives(dl);
+            break;
+        case ScreenId::PostHuntSummary:
+            dl.title = "Hunt Summary";
+            emitPostHuntSummaryPrimitives(dl);
+            break;
+        case ScreenId::TrophyRoom:
+            dl.title = "Trophy Room";
+            emitTrophyRoomPrimitives(dl);
+            break;
+        case ScreenId::Dinopedia:
+            dl.title = "Dinopedia";
+            emitDinopediaPrimitives(dl);
+            break;
+        case ScreenId::Credits:
+            dl.title = "Credits";
+            emitCreditsPrimitives(dl);
+            break;
+    }
+
+    return dl;
+}
+
+} // namespace pp::ui
