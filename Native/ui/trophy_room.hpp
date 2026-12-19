@@ -122,6 +122,36 @@ struct TrophyBucketSnapshot {
     std::optional<TrophyRoomSign> lightest;
 };
 
+enum class TrophyBucketSortOrder : std::uint8_t {
+    LabelAscending = 0u,
+    CountDescending,
+    TotalWeightDescending,
+    AverageWeightDescending,
+    MaxWeightDescending,
+};
+
+inline std::string_view bucketSortOrderName(TrophyBucketSortOrder order) noexcept {
+    switch (order) {
+        case TrophyBucketSortOrder::LabelAscending: return "Label";
+        case TrophyBucketSortOrder::CountDescending: return "Count";
+        case TrophyBucketSortOrder::TotalWeightDescending: return "TotalWeight";
+        case TrophyBucketSortOrder::AverageWeightDescending: return "AverageWeight";
+        case TrophyBucketSortOrder::MaxWeightDescending: return "MaxWeight";
+    }
+    return "Label";
+}
+
+inline TrophyBucketSortOrder nextBucketSortOrder(TrophyBucketSortOrder order) noexcept {
+    switch (order) {
+        case TrophyBucketSortOrder::LabelAscending: return TrophyBucketSortOrder::CountDescending;
+        case TrophyBucketSortOrder::CountDescending: return TrophyBucketSortOrder::TotalWeightDescending;
+        case TrophyBucketSortOrder::TotalWeightDescending: return TrophyBucketSortOrder::AverageWeightDescending;
+        case TrophyBucketSortOrder::AverageWeightDescending: return TrophyBucketSortOrder::MaxWeightDescending;
+        case TrophyBucketSortOrder::MaxWeightDescending: return TrophyBucketSortOrder::LabelAscending;
+    }
+    return TrophyBucketSortOrder::LabelAscending;
+}
+
 // Renderer-agnostic display card for "layout s gameinfo screens.scr:trophyroominfo" (VA 0x005FAFB4).
 struct TrophyRoomInfoCard {
     std::size_t slotIndex = 0;
@@ -396,6 +426,26 @@ public:
         return makeBucketSnapshot(*found);
     }
 
+    static std::string formatBucketLine(std::string_view label,
+                                        const TrophyWeightStats& stats,
+                                        const TrophyRoomSign* heaviest) {
+        std::string out;
+        out.reserve(96);
+        out += std::string(label) + " | Count: " + std::to_string(stats.count) +
+               " | Total: " + std::to_string(stats.totalWeight) +
+               " lbs | Avg: " + formatAverageWeightLabel(stats.averageWeight) +
+               " | Range: " + std::to_string(stats.minWeight) + "-" +
+               std::to_string(stats.maxWeight) + " lbs";
+        if (heaviest) {
+            const std::string bestSpecies =
+                hasNonWhitespace(heaviest->trophy.species)
+                    ? heaviest->trophy.species
+                    : std::string("Unknown");
+            out += " | Best: " + bestSpecies + " " + heaviest->weightLabel;
+        }
+        return out;
+    }
+
     static std::string exportBucketSummaryText(
         const std::vector<TrophyBucketSummary>& buckets,
         std::string_view heading = {}) {
@@ -408,21 +458,71 @@ public:
             return out;
         }
         for (const auto& b : buckets) {
-            out += b.label + " | Count: " + std::to_string(b.stats.count) +
-                   " | Total: " + std::to_string(b.stats.totalWeight) +
-                   " lbs | Avg: " + formatAverageWeightLabel(b.stats.averageWeight) +
-                   " | Range: " + std::to_string(b.stats.minWeight) + "-" +
-                   std::to_string(b.stats.maxWeight) + " lbs";
-            if (b.heaviest) {
-                const std::string bestSpecies =
-                    hasNonWhitespace(b.heaviest->trophy.species)
-                        ? b.heaviest->trophy.species
-                        : std::string("Unknown");
-                out += " | Best: " + bestSpecies + " " + b.heaviest->weightLabel;
-            }
-            out += "\n";
+            out += formatBucketLine(b.label, b.stats, b.heaviest) + "\n";
         }
         return out;
+    }
+
+    static std::string exportBucketSnapshotText(
+        const std::vector<TrophyBucketSnapshot>& buckets,
+        std::string_view heading = {}) {
+        std::string out;
+        if (hasNonWhitespace(heading)) {
+            out += std::string(heading) + "\n";
+        }
+        if (buckets.empty()) {
+            out += "None\n";
+            return out;
+        }
+        for (const auto& b : buckets) {
+            const TrophyRoomSign* heaviest = b.heaviest.has_value() ? &(*b.heaviest) : nullptr;
+            out += formatBucketLine(b.label, b.stats, heaviest) + "\n";
+        }
+        return out;
+    }
+
+    static void sortBucketSnapshots(std::vector<TrophyBucketSnapshot>& buckets,
+                                    TrophyBucketSortOrder order) {
+        std::sort(buckets.begin(), buckets.end(),
+                  [order](const TrophyBucketSnapshot& a, const TrophyBucketSnapshot& b) {
+                      switch (order) {
+                          case TrophyBucketSortOrder::LabelAscending:
+                              if (a.key != b.key) return a.key < b.key;
+                              return a.label < b.label;
+                          case TrophyBucketSortOrder::CountDescending:
+                              if (a.stats.count != b.stats.count) {
+                                  return a.stats.count > b.stats.count;
+                              }
+                              return a.key < b.key;
+                          case TrophyBucketSortOrder::TotalWeightDescending:
+                              if (a.stats.totalWeight != b.stats.totalWeight) {
+                                  return a.stats.totalWeight > b.stats.totalWeight;
+                              }
+                              return a.key < b.key;
+                          case TrophyBucketSortOrder::AverageWeightDescending:
+                              if (a.stats.averageWeight != b.stats.averageWeight) {
+                                  return a.stats.averageWeight > b.stats.averageWeight;
+                              }
+                              return a.key < b.key;
+                          case TrophyBucketSortOrder::MaxWeightDescending:
+                              if (a.stats.maxWeight != b.stats.maxWeight) {
+                                  return a.stats.maxWeight > b.stats.maxWeight;
+                              }
+                              return a.key < b.key;
+                      }
+                      return a.key < b.key;
+                  });
+    }
+
+    static std::optional<TrophyBucketSnapshot> topBucketSnapshot(
+        const std::vector<TrophyBucketSummary>& buckets,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending) {
+        if (buckets.empty()) {
+            return std::nullopt;
+        }
+        std::vector<TrophyBucketSnapshot> ranked = snapshotBuckets(buckets);
+        sortBucketSnapshots(ranked, order);
+        return std::move(ranked.front());
     }
 
     std::vector<const TrophyRoomSign*> signsForZone(
