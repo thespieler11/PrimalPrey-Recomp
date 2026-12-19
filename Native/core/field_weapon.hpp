@@ -3,10 +3,12 @@
 #include "core/projectiles.hpp"
 #include "core/shot_trace.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace pp {
@@ -285,6 +287,93 @@ inline bool updateScopedWeaponZoomState(std::int16_t actorState, bool& zoomed) n
 inline bool isShrinkArcVisible(std::int16_t actorState, std::uint32_t flags) noexcept {
     return (actorState == kEquipmentStateActive) &&
            ((flags & kEquipmentFlagPrimaryActive) != 0u);
+}
+
+// PrimalPrey.exe SDWTranqR::vtable[1] (0x004668EA, vt=0x005C24A0):
+//   mov dword ptr [ecx + 0x3c], 0xc0800000  (-4.0f)
+inline constexpr float kTranqRifleInitOffset3C = -4.0f;
+
+// PrimalPrey.exe scoped weapon vtable[2] command dispatch:
+//   - SDWRail::vtable[2]   (0x00463E2B, vt=0x005C2254)
+//   - SDWRifle::vtable[2]  (0x00465025, vt=0x005C22A8)
+//   - SDWTranqR::vtable[2] (0x00466C68, vt=0x005C24A0)
+// Query order matches the original binary:
+//   1. "zoomfov" -> returns [this+0x19c] (before auto-unzoom)
+//   2. "zoomed"  -> returns [this+0x1a0] (before auto-unzoom)
+//   3. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
+//   4. "loadscope" -> sets [this+0x198] = 1, returns 1
+//   5. "usescope"  -> returns 0 if [this+0x198] == 0, else 1 (tail past 0x465185 pending dump)
+struct ScopedWeaponState {
+    std::int16_t actorState = 0;   // [this+0x80]
+    std::int32_t scopeLoaded = 0;  // [this+0x198]
+    std::int32_t zoomFov = 0;      // [this+0x19c]
+    std::int32_t zoomed = 0;       // [this+0x1a0]
+};
+
+struct ScopedWeaponQueryResult {
+    bool handled = false;
+    bool autoUnzoomed = false;
+    std::int32_t value = 0;
+};
+
+inline ScopedWeaponQueryResult queryScopedWeaponCommand(ScopedWeaponState& state,
+                                                        std::string_view cmd) noexcept {
+    ScopedWeaponQueryResult out{};
+    if (cmd == "zoomfov") {
+        out.handled = true;
+        out.value = state.zoomFov;
+        return out;
+    }
+    if (cmd == "zoomed") {
+        out.handled = true;
+        out.value = state.zoomed;
+        return out;
+    }
+    bool zoomedBool = (state.zoomed != 0);
+    if (updateScopedWeaponZoomState(state.actorState, zoomedBool)) {
+        state.zoomed = 0;
+        out.autoUnzoomed = true;
+    }
+    if (cmd == "loadscope") {
+        state.scopeLoaded = 1;
+        out.handled = true;
+        out.value = 1;
+        return out;
+    }
+    if (cmd == "usescope") {
+        out.handled = true;
+        out.value = (state.scopeLoaded == 0) ? 0 : 1;
+        return out;
+    }
+    return out;
+}
+
+// PrimalPrey.exe Reclaimer vtable[2]/[4] (vt=0x005C447C):
+//   - Reclaimer::vtable[2] (0x004B75A0..0x004B7668): player equipment [player+0x268]
+//     increments [item+0x16c] by 1, clears first matching active slot in
+//     {[item+0x194], [item+0x198], [item+0x19c]}, returns 1.
+//   - Reclaimer::vtable[4] (0x004B7670..0x004B76C3): player equipment [player+0x26c]
+//     increments [item+0x16c] by 1, clears [item+0x194] = 0, returns 1.
+inline constexpr std::size_t kReclaimerMultiSlotCount = 3u;
+
+inline bool reclaimMultiSlotEquipment(std::int32_t& countField16C,
+                                      std::array<std::uintptr_t, kReclaimerMultiSlotCount>& activeSlots,
+                                      std::uintptr_t reclaimedInstance) noexcept {
+    countField16C += 1;
+    for (std::uintptr_t& slot : activeSlots) {
+        if (slot == reclaimedInstance) {
+            slot = 0u;
+            break;
+        }
+    }
+    return true;
+}
+
+inline bool reclaimSingleSlotEquipment(std::int32_t& countField16C,
+                                       std::uintptr_t& activeSlot) noexcept {
+    countField16C += 1;
+    activeSlot = 0u;
+    return true;
 }
 
 struct FieldRailTrailStepResult {

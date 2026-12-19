@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Port scoped weapon `vtable[2]` command dispatch, `SDWTranqR::vtable[1]` offset, and `Reclaimer::vtable[2]`/`[4]`)
+- **Added:**
+  - `Native/core/field_weapon.hpp`:
+    - `kTranqRifleInitOffset3C = -4.0f` (`0xc0800000`, `SDWTranqR::vtable[1]` `0x004668EA`, `vt=0x005C24A0`).
+    - `ScopedWeaponState`, `ScopedWeaponQueryResult`, and `queryScopedWeaponCommand` matching `SDWRail::vtable[2]` (`0x00463E2B`), `SDWRifle::vtable[2]` (`0x00465025`), and `SDWTranqR::vtable[2]` (`0x00466C68`): `"zoomfov"` (`[this+0x19c]`) and `"zoomed"` (`[this+0x1a0]`) returned prior to auto-unzoom; states `3`/`4` force `[this+0x1a0] = 0`; `"loadscope"` sets `[this+0x198] = 1` and returns `1`; `"usescope"` returns `0` when `[this+0x198] == 0` (else `1`; tail past `0x465185` pending full dump).
+    - `kReclaimerMultiSlotCount = 3u`, `reclaimMultiSlotEquipment` (`Reclaimer::vtable[2]`, `0x004B75A0..0x004B7668`, `vt=0x005C447C`, `[player+0x268]`), and `reclaimSingleSlotEquipment` (`Reclaimer::vtable[4]`, `0x004B7670..0x004B76C3`, `vt=0x005C447C`, `[player+0x26c]`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 50 covering `kTranqRifleInitOffset3C`, `queryScopedWeaponCommand` (order of `"zoomfov"`/`"zoomed"` vs auto-unzoom, `"loadscope"`, `"usescope"`, unknown command in state `4`), `reclaimMultiSlotEquipment`, and `reclaimSingleSlotEquipment`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2895` (`x64 Release build`, `Exit=0`, `24.53s`, `NOT_GAMING`, `idle=1295.8`, `ACQUIRED` -> `RELEASED`).
+  - `2896` (`x64 Release test`, `Exit=0`, `20.27s`, archive manifest verified, `NOT_GAMING`, `idle=1296.29`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2897` (`Win32 Release build`, `Exit=0`, `8.49s`, `NOT_GAMING`, `idle=1296.74`, `ACQUIRED` -> `RELEASED`).
+  - `2898` (`Win32 Release test`, `Exit=0`, `1s`, archive manifest verified, `NOT_GAMING`, `idle=1297.03`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets` (also closes the Win32 gap left by `2894` on `2673a00`).
+- **Still pending (placeholders):** full `"usescope"` tail past `0x463F9B`/`0x465168`/`0x466DAB`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire shared equipment `vtable[2]`/`[4]`/`[6]`/`[13]`/`[19]` & scoped auto-unzoom into `FieldWeapon` / `FieldSession` / HUD)
 - **Wired:**
   - `Native/core/field_weapon.hpp`:

@@ -4678,6 +4678,66 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(session.weaponMaxAmmoDisplay() == 10);
     }
 
+    // 50. Scoped weapon vtable[2] command dispatch, SDWTranqR offset, and Reclaimer vtable[2]/[4].
+    {
+        FR_REQUIRE_NEAR(pp::kTranqRifleInitOffset3C, -4.0, 1e-6);
+
+        pp::ScopedWeaponState sw{};
+        sw.zoomFov = 25;
+        sw.zoomed = 1;
+        sw.actorState = pp::kEquipmentStateAutoUnzoomA;
+
+        // "zoomfov" and "zoomed" return raw fields before auto-unzoom runs.
+        const auto qFov = pp::queryScopedWeaponCommand(sw, "zoomfov");
+        FR_REQUIRE(qFov.handled && !qFov.autoUnzoomed && qFov.value == 25);
+        FR_REQUIRE(sw.zoomed == 1);
+
+        const auto qZoomed = pp::queryScopedWeaponCommand(sw, "zoomed");
+        FR_REQUIRE(qZoomed.handled && !qZoomed.autoUnzoomed && qZoomed.value == 1);
+        FR_REQUIRE(sw.zoomed == 1);
+
+        // "usescope" triggers auto-unzoom for state 3 and returns 0 before "loadscope".
+        const auto qUseBeforeLoad = pp::queryScopedWeaponCommand(sw, "usescope");
+        FR_REQUIRE(qUseBeforeLoad.handled && qUseBeforeLoad.autoUnzoomed && qUseBeforeLoad.value == 0);
+        FR_REQUIRE(sw.zoomed == 0);
+
+        // "loadscope" sets scopeLoaded = 1 and returns 1.
+        sw.actorState = pp::kEquipmentStateActive;
+        sw.zoomed = 1;
+        const auto qLoad = pp::queryScopedWeaponCommand(sw, "loadscope");
+        FR_REQUIRE(qLoad.handled && !qLoad.autoUnzoomed && qLoad.value == 1);
+        FR_REQUIRE(sw.scopeLoaded == 1);
+        FR_REQUIRE(sw.zoomed == 1);
+
+        const auto qUseAfterLoad = pp::queryScopedWeaponCommand(sw, "usescope");
+        FR_REQUIRE(qUseAfterLoad.handled && !qUseAfterLoad.autoUnzoomed && qUseAfterLoad.value == 1);
+
+        // Unknown command still runs auto-unzoom for state 4.
+        sw.actorState = pp::kEquipmentStateAutoUnzoomB;
+        const auto qOther = pp::queryScopedWeaponCommand(sw, "other");
+        FR_REQUIRE(!qOther.handled && qOther.autoUnzoomed);
+        FR_REQUIRE(sw.zoomed == 0);
+
+        // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
+        std::int32_t multiCount = 2;
+        std::array<std::uintptr_t, pp::kReclaimerMultiSlotCount> slots = {0x100u, 0x200u, 0x200u};
+        FR_REQUIRE(pp::reclaimMultiSlotEquipment(multiCount, slots, 0x200u));
+        FR_REQUIRE(multiCount == 3);
+        FR_REQUIRE(slots[0] == 0x100u && slots[1] == 0u && slots[2] == 0x200u);
+
+        // Unmatched instance still increments count and leaves slots intact.
+        FR_REQUIRE(pp::reclaimMultiSlotEquipment(multiCount, slots, 0x999u));
+        FR_REQUIRE(multiCount == 4);
+        FR_REQUIRE(slots[0] == 0x100u && slots[1] == 0u && slots[2] == 0x200u);
+
+        // Reclaimer::vtable[4]: increments count, clears single active slot, returns true.
+        std::int32_t singleCount = 0;
+        std::uintptr_t singleSlot = 0x300u;
+        FR_REQUIRE(pp::reclaimSingleSlotEquipment(singleCount, singleSlot));
+        FR_REQUIRE(singleCount == 1);
+        FR_REQUIRE(singleSlot == 0u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
