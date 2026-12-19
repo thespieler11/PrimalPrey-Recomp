@@ -1998,3 +1998,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 107)
 - Build `2512` (`Run-AudioHud.ps1 -Action build -Num 2512`): built Release x64 targets cleanly (`Exit=0`, `3.85s`).
 - Full CTest `2513` (no filter, 82 tests): `82/82` passed (`100%`, `22.38 sec`, `Exit=0`).
+
+## Implemented (Turn 108)
+
+### 1. `SPlayer::vtable[38]/[39]` Posture Transitions (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Added `PlayerPostureResult` and `planPlayerPostureTransition(currentState, requestedState)`:
+  - Grounded in `_local_disasm/disasm_gameplay.txt` (`SPlayer::vtable[38]` `0x004B67EE`, `SPlayer::vtable[39]` `0x004B6836`, `vt=0x005C43A0`).
+  - Allows `Stand` (`1`) and `Crouch` (`2`) transitions when alive; ignores requests when `isPlayerDeadState(currentState)` (`{7, 8, 9}`) or when `requestedState` is not a posture state.
+
+### 2. `AudioHudSession` Player Combat/Audio/Toast Integration (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `AudioHudPlayerHitResult` and `AudioHudSession::applyPlayerProjectileHit(...)` composing `SPlayer::vtable[27]`/`[37]`/`[40]`:
+  - Invulnerable early-out, `kPlayerStunDamageType` (`3`) halving + `30.0f` stun timer, hurt flash (`1.125f` s) + already-hurt suppression, `AreaLimitations::soundPct` and `AudioBus::Sfx` scaling.
+  - Lethal hits clear stun/hurt timers, stop active callbox and weapon loops, and dispatch ordered `BoneCrunch` (`10`) -> `Death` (`9`) slots through `dispatchPlayerSoundSlots(...)`.
+- Added `AudioHudSession::requestPlayerPosture(...)` and `AudioHudSession::applyPlayerCollisionToast(...)` (wiring `pp::hud::planPlayerCollisionToast` for `SPlayer::vtable[26]` `0x004B6AED`).
+- Ticks `playerHurtFlashRemainingSec_` and `playerStunTimerSec_` down in `step()`, clears all player reaction state in `reset()`, and reports `dmgHits=`, `toasts=`, and `pstate=` in `formatStats()`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testPlayerPostureAndSessionReactions()` covering `planPlayerPostureTransition`, `applyPlayerProjectileHit` (invulnerable, stun/flash/pain, repeat hurt suppression, timer decay, lethal maul hit loop stop + cue ordering), dead posture guard, out-of-bounds collision toast routing, `formatStats()`, and `reset()`.
+
+## Verification (Turn 108)
+- Build `2514` (`Run-AudioHud.ps1 -Action build -Num 2514`): built Release x64 targets cleanly (`Exit=0`, `7.34s`).
+- Full CTest `2515` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).

@@ -689,6 +689,24 @@ std::string_view playerSoundSlotCueId(PlayerSoundSlot slot) noexcept {
     }
 }
 
+PlayerPostureResult planPlayerPostureTransition(int currentState,
+                                                PlayerAnimState requestedState) noexcept {
+    PlayerPostureResult out{};
+    out.state = static_cast<PlayerAnimState>(currentState);
+    if (isPlayerDeadState(currentState)) {
+        // SPlayer::vtable[38] (0x004B6807..0x004B6827) and
+        // SPlayer::vtable[39] (0x004B684F..0x004B686F): no-op when dead.
+        return out;
+    }
+    if (requestedState != PlayerAnimState::Stand &&
+        requestedState != PlayerAnimState::Crouch) {
+        return out;
+    }
+    out.applied = true;
+    out.state = requestedState;
+    return out;
+}
+
 PlayerDamageResult evaluatePlayerProjectileDamage(float currentHealth,
                                                   int currentState,
                                                   bool invulnerable,

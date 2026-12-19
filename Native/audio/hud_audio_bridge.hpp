@@ -296,6 +296,16 @@ bool isPlayerDeadState(int state) noexcept;
 bool isPlayerHurtState(int state, bool hasActiveEquipment) noexcept;
 std::string_view playerSoundSlotCueId(PlayerSoundSlot slot) noexcept;
 
+struct PlayerPostureResult {
+    bool applied = false;
+    PlayerAnimState state = PlayerAnimState::Stand;
+};
+
+// SPlayer::vtable[38] (0x004B67EE) requests Stand (1) if not dead.
+// SPlayer::vtable[39] (0x004B6836) requests Crouch (2) if not dead.
+PlayerPostureResult planPlayerPostureTransition(int currentState,
+                                                PlayerAnimState requestedState) noexcept;
+
 struct PlayerDamageResult {
     bool applied = false;
     float normalizedDamage = 0.0f;

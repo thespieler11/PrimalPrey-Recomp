@@ -50,6 +50,18 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     AudioHudStepResult out{};
     ++stats_.stepCalls;
 
+    if (dtSec > 0.0) {
+        const float dtF = static_cast<float>(dtSec);
+        if (playerHurtFlashRemainingSec_ > 0.0f) {
+            playerHurtFlashRemainingSec_ =
+                playerHurtFlashRemainingSec_ > dtF ? (playerHurtFlashRemainingSec_ - dtF) : 0.0f;
+        }
+        if (playerStunTimerSec_ > 0.0f) {
+            playerStunTimerSec_ =
+                playerStunTimerSec_ > dtF ? (playerStunTimerSec_ - dtF) : 0.0f;
+        }
+    }
+
     out.hudFrame = hud_.update(snapshot, dtSec, hudInputs);
 
     // Sync listener, AreaLimitations, HUD edge triggers, scheduler, and emitters.
@@ -105,6 +117,96 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     return out;
 }
 
+AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
+    float currentHealth,
+    bool invulnerable,
+    float rawProjectileDamage,
+    int damageType,
+    bool hasActiveEquipment,
+    int attackerKind,
+    int randomValue,
+    const pp::hud::AreaLimitations* areaLimitations) {
+    AudioHudPlayerHitResult out{};
+    const int curState = static_cast<int>(playerAnimState_);
+    out.damage = evaluatePlayerProjectileDamage(
+        currentHealth, curState, invulnerable, rawProjectileDamage, damageType);
+    if (!out.damage.applied) {
+        return out;
+    }
+
+    ++stats_.playerDamageHits;
+    if (out.damage.halvedAndStunned) {
+        playerStunTimerSec_ = out.damage.stunTimerSec;
+    }
+
+    float gain = sound_.buses().effectiveGain(AudioBus::Sfx);
+    if (areaLimitations && areaLimitations->valid) {
+        const float pct = areaLimitations->soundPct;
+        const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+        gain *= clamped * 0.01f;
+    }
+
+    if (out.damage.triggeredDeath) {
+        out.death = planPlayerDeathReaction(curState, attackerKind);
+        if (out.death.applied) {
+            playerAnimState_ = out.death.state;
+            if (out.death.clearActiveTimer) {
+                playerStunTimerSec_ = 0.0f;
+                playerHurtFlashRemainingSec_ = 0.0f;
+            }
+            sound_.stopCallBoxLoop();
+            sound_.stopWeaponLoop();
+            if (sound_.soundEnabled() && !out.death.soundSlots.empty()) {
+                out.soundEvents = dispatchPlayerSoundSlots(
+                    sound_.backend(), sound_.bank(), sound_.cues(),
+                    out.death.soundSlots, sound_.listener(), gain);
+                stats_.dispatchedSoundEvents += out.soundEvents.size();
+            }
+        }
+        return out;
+    }
+
+    out.hurt = planPlayerHurtReaction(
+        out.damage.newHealth, curState, hasActiveEquipment, randomValue);
+    if (out.hurt.applied) {
+        playerAnimState_ = out.hurt.state;
+        if (out.hurt.triggerFlashAndPain) {
+            playerHurtFlash_ = out.hurt.flash;
+            playerHurtFlashRemainingSec_ = out.hurt.flash.durationOrScale;
+            if (sound_.soundEnabled()) {
+                const std::vector<PlayerSoundSlot> slots{out.hurt.painSlot};
+                out.soundEvents = dispatchPlayerSoundSlots(
+                    sound_.backend(), sound_.bank(), sound_.cues(),
+                    slots, sound_.listener(), gain);
+                stats_.dispatchedSoundEvents += out.soundEvents.size();
+            }
+        }
+    }
+    return out;
+}
+
+PlayerPostureResult AudioHudSession::requestPlayerPosture(
+    PlayerAnimState requestedState) noexcept {
+    const PlayerPostureResult res =
+        planPlayerPostureTransition(static_cast<int>(playerAnimState_), requestedState);
+    if (res.applied) {
+        playerAnimState_ = res.state;
+    }
+    return res;
+}
+
+pp::hud::PlayerCollisionToastPlan AudioHudSession::applyPlayerCollisionToast(
+    std::uint32_t collisionFlags,
+    bool terrainOutOfBounds,
+    bool outOfBoundsActive) noexcept {
+    lastCollisionToast_ =
+        pp::hud::planPlayerCollisionToast(collisionFlags, terrainOutOfBounds, outOfBoundsActive);
+    if (lastCollisionToast_.showOutOfBoundsToast) {
+        ++stats_.collisionToastsShown;
+    }
+    return lastCollisionToast_;
+}
+
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
     if (!tokens.empty() && toLowerAscii(tokens[0]) == "session") {
@@ -156,6 +258,9 @@ std::string AudioHudSession::formatStats() const {
         << " soundEvents=" << stats_.dispatchedSoundEvents
         << " forwardedCallBox=" << stats_.forwardedCallBoxEvents
         << " forwardedEquip=" << stats_.forwardedEquipmentEvents
+        << " dmgHits=" << stats_.playerDamageHits
+        << " toasts=" << stats_.collisionToastsShown
+        << " pstate=" << static_cast<int>(playerAnimState_)
         << " commands=" << stats_.consoleCommands
         << " hudUpdates=" << hud_.stats().updateCalls
         << " hudCommands=" << hud_.stats().consoleCommands;
@@ -199,6 +304,11 @@ void AudioHudSession::reset() noexcept {
     hud_.reset();
     sound_.reset();
     stats_ = AudioHudSessionStats{};
+    playerAnimState_ = PlayerAnimState::Stand;
+    playerStunTimerSec_ = 0.0f;
+    playerHurtFlash_ = PlayerHurtFlashParams{};
+    playerHurtFlashRemainingSec_ = 0.0f;
+    lastCollisionToast_ = pp::hud::PlayerCollisionToastPlan{};
 }
 
 } // namespace pp::audio

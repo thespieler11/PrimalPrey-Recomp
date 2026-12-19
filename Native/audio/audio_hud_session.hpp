@@ -16,7 +16,16 @@ struct AudioHudSessionStats {
     std::size_t forwardedCallBoxEvents = 0;
     std::size_t forwardedEquipmentEvents = 0;
     std::size_t dispatchedSoundEvents = 0;
+    std::size_t playerDamageHits = 0;
+    std::size_t collisionToastsShown = 0;
     std::size_t consoleCommands = 0;
+};
+
+struct AudioHudPlayerHitResult {
+    PlayerDamageResult damage{};
+    PlayerHurtPlan hurt{};
+    PlayerDeathPlan death{};
+    std::vector<CuePlayResult> soundEvents;
 };
 
 struct AudioHudStepResult {
@@ -51,6 +60,27 @@ public:
                             float eyeHeight = 0.0f,
                             IAudioBackend* liveTarget = nullptr);
 
+    // Evaluate SPlayer::vtable[27]/[37]/[40] projectile damage, hurt/death state,
+    // camera hurt flash, stun timer, loop stop on death, and ordered sound slots.
+    AudioHudPlayerHitResult applyPlayerProjectileHit(
+        float currentHealth,
+        bool invulnerable,
+        float rawProjectileDamage,
+        int damageType,
+        bool hasActiveEquipment = true,
+        int attackerKind = 0,
+        int randomValue = 0,
+        const pp::hud::AreaLimitations* areaLimitations = nullptr);
+
+    // SPlayer::vtable[38]/[39] stand/crouch request gated by isPlayerDeadState().
+    PlayerPostureResult requestPlayerPosture(PlayerAnimState requestedState) noexcept;
+
+    // Evaluate SPlayer::vtable[26] collision bitmask priority and out-of-bounds toast.
+    pp::hud::PlayerCollisionToastPlan applyPlayerCollisionToast(
+        std::uint32_t collisionFlags,
+        bool terrainOutOfBounds,
+        bool outOfBoundsActive) noexcept;
+
     // Route a console command to session diagnostics, SoundRuntime, or HudRuntime.
     // Supported session commands:
     //   "session [status|stats|audit|help|?|reset]"
@@ -71,11 +101,23 @@ public:
     pp::hud::HudRuntime& hud() noexcept { return hud_; }
     const pp::hud::HudRuntime& hud() const noexcept { return hud_; }
     const AudioHudSessionStats& stats() const noexcept { return stats_; }
+    PlayerAnimState playerAnimState() const noexcept { return playerAnimState_; }
+    float playerStunTimerSec() const noexcept { return playerStunTimerSec_; }
+    const PlayerHurtFlashParams& playerHurtFlash() const noexcept { return playerHurtFlash_; }
+    float playerHurtFlashRemainingSec() const noexcept { return playerHurtFlashRemainingSec_; }
+    const pp::hud::PlayerCollisionToastPlan& lastCollisionToast() const noexcept {
+        return lastCollisionToast_;
+    }
 
 private:
     SoundRuntime sound_;
     pp::hud::HudRuntime hud_{};
     AudioHudSessionStats stats_{};
+    PlayerAnimState playerAnimState_ = PlayerAnimState::Stand;
+    float playerStunTimerSec_ = 0.0f;
+    PlayerHurtFlashParams playerHurtFlash_{};
+    float playerHurtFlashRemainingSec_ = 0.0f;
+    pp::hud::PlayerCollisionToastPlan lastCollisionToast_{};
 };
 
 } // namespace pp::audio

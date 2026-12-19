@@ -7320,6 +7320,143 @@ void testPlayerDamageHurtDeathParity() {
           "dispatchPlayerSoundSlots plays BoneCrunch then Death in exact order");
 }
 
+void testPlayerPostureAndSessionReactions() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    // SPlayer::vtable[38]/[39] posture transitions.
+    const auto crouchOk = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::Stand), PlayerAnimState::Crouch);
+    check(crouchOk.applied && crouchOk.state == PlayerAnimState::Crouch,
+          "vtable[39] transitions Stand -> Crouch when alive");
+
+    const auto standOk = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::Crouch), PlayerAnimState::Stand);
+    check(standOk.applied && standOk.state == PlayerAnimState::Stand,
+          "vtable[38] transitions Crouch -> Stand when alive");
+
+    const auto deadNoOp1 = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::DieDefault), PlayerAnimState::Stand);
+    const auto deadNoOp2 = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::DieMaul), PlayerAnimState::Crouch);
+    const auto deadNoOp3 = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::DieOther), PlayerAnimState::Stand);
+    check(!deadNoOp1.applied && deadNoOp1.state == PlayerAnimState::DieDefault &&
+              !deadNoOp2.applied && deadNoOp2.state == PlayerAnimState::DieMaul &&
+              !deadNoOp3.applied && deadNoOp3.state == PlayerAnimState::DieOther,
+          "vtable[38]/[39] ignore posture requests while dead");
+
+    const auto invalidReq = planPlayerPostureTransition(
+        static_cast<int>(PlayerAnimState::Stand), PlayerAnimState::HurtHigh);
+    check(!invalidReq.applied && invalidReq.state == PlayerAnimState::Stand,
+          "planPlayerPostureTransition rejects non-posture target state");
+
+    // End-to-end AudioHudSession wiring.
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    auto& rt = session.sound();
+    rt.bank().addClip(makeConstClip("bone-crunch", 22050, 2205, 16384));
+    rt.bank().addClip(makeConstClip("player-death", 22050, 2205, 12000));
+    rt.bank().addClip(makeConstClip("player-pain01", 22050, 2205, 20000));
+    rt.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 1000));
+    rt.populateDefaultCues();
+    rt.cues().bind(kPlayerCueBoneCrunch, "bone-crunch");
+    rt.cues().bind(kPlayerCueDeath, "player-death");
+    rt.cues().bind(kPlayerCuePain, "player-pain01");
+
+    // Start an active weapon loop so we can confirm death stops it.
+    HudSnapshot snap{};
+    snap.weapon.name = "Railgun";
+    snap.vitals.health = 1.0f;
+    snap.areaLimitations.valid = true;
+    snap.areaLimitations.soundPct = 50.0f;
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() != kInvalidVoice,
+          "session starts railgun loop before hit tests");
+
+    // Posture request while alive.
+    const auto crouchRes = session.requestPlayerPosture(PlayerAnimState::Crouch);
+    check(crouchRes.applied && session.playerAnimState() == PlayerAnimState::Crouch,
+          "session requestPlayerPosture crouches alive player");
+
+    // Invulnerable hit is ignored.
+    const auto invulnHit = session.applyPlayerProjectileHit(
+        1.0f, true, 500.0f, 0, true, 0, 0, &snap.areaLimitations);
+    check(!invulnHit.damage.applied && invulnHit.soundEvents.empty() &&
+              session.stats().playerDamageHits == 0,
+          "session ignores projectile hit when invulnerable");
+
+    // Stun hit halves damage, sets 30s stun timer, activates hurt flash, plays pain.
+    const auto stunHit = session.applyPlayerProjectileHit(
+        1.0f, false, 800.0f, kPlayerStunDamageType, true, 0, 1, &snap.areaLimitations);
+    check(stunHit.damage.applied && stunHit.damage.halvedAndStunned &&
+              std::fabs(stunHit.damage.newHealth - 0.8f) < 1e-5f &&
+              std::fabs(session.playerStunTimerSec() - kPlayerStunTimerSec) < 1e-4f &&
+              session.playerAnimState() == PlayerAnimState::HurtHigh &&
+              std::fabs(session.playerHurtFlashRemainingSec() - kPlayerHurtFlashDuration) < 1e-4f &&
+              stunHit.soundEvents.size() == 1 && stunHit.soundEvents[0].ok() &&
+              stunHit.soundEvents[0].stem == "player-pain01",
+          "session stun hit halves damage, starts stun/flash timers, and plays pain cue");
+
+    // Already-hurt hit suppresses duplicate flash/pain sound.
+    const auto repeatHit = session.applyPlayerProjectileHit(
+        0.8f, false, 800.0f, 0, true, 0, 2, &snap.areaLimitations);
+    check(repeatHit.damage.applied && repeatHit.hurt.applied &&
+              !repeatHit.hurt.triggerFlashAndPain && repeatHit.soundEvents.empty() &&
+              session.playerAnimState() == PlayerAnimState::HurtMid,
+          "session suppresses pain/flash when already in hurt state with active equip");
+
+    // Timers decay cleanly in step().
+    session.step(snap, 0.5);
+    check(std::fabs(session.playerHurtFlashRemainingSec() - (kPlayerHurtFlashDuration - 0.5f)) < 1e-4f &&
+              std::fabs(session.playerStunTimerSec() - (kPlayerStunTimerSec - 0.5f)) < 1e-4f,
+          "session step decays hurt flash and stun timers");
+
+    // Lethal maul hit plays bone crunch then death, clears timers, stops weapon loop.
+    const auto lethalHit = session.applyPlayerProjectileHit(
+        0.2f, false, 1000.0f, 0, true, 1, 0, &snap.areaLimitations);
+    check(lethalHit.damage.triggeredDeath && lethalHit.death.applied &&
+              session.playerAnimState() == PlayerAnimState::DieMaul &&
+              session.playerStunTimerSec() == 0.0f &&
+              session.playerHurtFlashRemainingSec() == 0.0f &&
+              rt.activeWeaponLoop() == kInvalidVoice &&
+              lethalHit.soundEvents.size() == 2 &&
+              lethalHit.soundEvents[0].stem == "bone-crunch" &&
+              lethalHit.soundEvents[1].stem == "player-death",
+          "session lethal maul hit clears timers, stops weapon loop, and orders BoneCrunch -> Death");
+
+    // Posture request while dead is ignored.
+    const auto deadStand = session.requestPlayerPosture(PlayerAnimState::Stand);
+    check(!deadStand.applied && session.playerAnimState() == PlayerAnimState::DieMaul,
+          "session blocks Stand posture transition after death");
+
+    // Collision toast routing and stats.
+    const auto toast = session.applyPlayerCollisionToast(
+        kPlayerCollisionTerrain | kPlayerCollisionWater, true, false);
+    check(toast.matchedFlag == kPlayerCollisionTerrain &&
+              toast.showOutOfBoundsToast &&
+              toast.toastDurationMs == kHudToastDefaultDurationMs &&
+              session.lastCollisionToast().showOutOfBoundsToast &&
+              session.stats().collisionToastsShown == 1,
+          "session routes out-of-bounds terrain collision toast");
+
+    const std::string stats = session.formatStats();
+    check(stats.find("dmgHits=3") != std::string::npos &&
+              stats.find("toasts=1") != std::string::npos &&
+              stats.find("pstate=8") != std::string::npos,
+          "session formatStats reports dmgHits, toasts, and pstate");
+
+    // Reset clears all player reaction state.
+    session.reset();
+    check(session.playerAnimState() == PlayerAnimState::Stand &&
+              session.playerStunTimerSec() == 0.0f &&
+              session.playerHurtFlashRemainingSec() == 0.0f &&
+              !session.lastCollisionToast().showOutOfBoundsToast &&
+              session.stats().playerDamageHits == 0 &&
+              session.stats().collisionToastsShown == 0,
+          "session reset clears player state, timers, toast, and counters");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -7367,6 +7504,7 @@ int main(int argc, char** argv) {
         testOutputBalanceAndMono();
         testDinoSoundAttenuationAndCullParity();
         testPlayerDamageHurtDeathParity();
+        testPlayerPostureAndSessionReactions();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
