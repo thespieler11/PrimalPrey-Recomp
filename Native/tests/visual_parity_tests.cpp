@@ -9291,6 +9291,121 @@ void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
     }
     check(trophyModelsChecked == 18u,
           "corpus draw_batcher routing parity verified all 18 trophy mounts");
+
+    // 3. submitModelByStem matches resolveModelVisualRoute and real corpus .sss cache
+    //    across all 113 corpus .SSM models.
+    std::size_t allModelsChecked = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".ssm") continue;
+        const std::string filename = entry.path().filename().string();
+        ++allModelsChecked;
+
+        RenderDrawBatcher b{};
+        const bool ok = submitModelByStem(b, cache, filename, meshId++, 12.0f, 4u);
+        const ModelVisualRoute route = resolveModelVisualRoute(filename);
+        check(ok && b.size() == 1u && route.category != ModelVisualCategory::Unknown,
+              "submitModelByStem submits every corpus .SSM model");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            // Overlay scripts (crosshair*.sss, tsu.sss) omit TXT-RSFog so the cache
+            // defaults fogEnabled=true even though Overlay routes mark noFog=true.
+            const bool fogMatches =
+                item.fogEnabled == cache.isFogEnabled(route.materialStem) &&
+                (route.pass == VisualDrawPass::Overlay || item.fogEnabled == !route.noFog);
+            check(item.pass == route.pass && item.materialStem == route.materialStem && fogMatches,
+                  "submitModelByStem agrees with resolveModelVisualRoute and corpus .sss cache");
+        }
+    }
+    check(allModelsChecked == 113u,
+          "corpus draw_batcher routing parity verified all 113 SSMs");
+
+    // 4. submitFloraByAssetRule matches resolveTextureVisualRoute and real .sss cache
+    //    for all stock flora/aquatic rules.
+    for (const FloraAssetRule& rule : kStockFloraAssetRules) {
+        RenderDrawBatcher b{};
+        const FloraAssetRule* matched =
+            submitFloraByAssetRule(b, cache, rule.stem, meshId++, 5u, 15.0f);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(rule.stem);
+        check(matched != nullptr && b.size() == 1u,
+              "submitFloraByAssetRule matches every stock flora rule");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == texRoute.pass && item.materialStem == texRoute.materialStem &&
+                      item.fogEnabled == cache.isFogEnabled(texRoute.materialStem),
+                  "submitFloraByAssetRule agrees with resolveTextureVisualRoute and corpus .sss");
+        }
+    }
+
+    // 5. submitWaterSurfaceByStem matches resolveTextureVisualRoute for both water STXs.
+    const std::string_view kWaterStxs[] = {"0095-swamp_water.stx", "0096-water.stx"};
+    for (std::string_view stem : kWaterStxs) {
+        RenderDrawBatcher b{};
+        const WaterSurfaceKind kind = submitWaterSurfaceByStem(b, cache, stem, meshId++, 6u, 20.0f);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(stem);
+        check(kind != WaterSurfaceKind::None && b.size() == 1u,
+              "submitWaterSurfaceByStem submits corpus water STX");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == texRoute.pass && item.materialStem == texRoute.materialStem &&
+                      item.fogEnabled == !texRoute.noFog,
+                  "submitWaterSurfaceByStem agrees with resolveTextureVisualRoute");
+        }
+    }
+
+    // 6. submitCrosshairTextureByStem matches resolveTextureVisualRoute and real .sss cache
+    //    for all 14 stock crosshair overlay rules.
+    for (const CrosshairTextureRule& ch : kStockCrosshairTextureRules) {
+        RenderDrawBatcher b{};
+        const CrosshairTextureRule* matched =
+            submitCrosshairTextureByStem(b, cache, ch.stem, meshId++, 7u);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(ch.stem);
+        check(matched != nullptr && b.size() == 1u,
+              "submitCrosshairTextureByStem matches every stock crosshair rule");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == VisualDrawPass::Overlay &&
+                      item.pass == texRoute.pass &&
+                      item.materialStem == texRoute.materialStem &&
+                      item.fogEnabled == cache.isFogEnabled(texRoute.materialStem),
+                  "submitCrosshairTextureByStem agrees with resolveTextureVisualRoute and corpus .sss");
+        }
+    }
+
+    // 7. submitWeaponModelByStem matches resolveTextureVisualRoute for all stock weapon STXs.
+    for (std::string_view stem : kStockWeaponTextureStems) {
+        RenderDrawBatcher b{};
+        const std::string_view resolved =
+            submitWeaponModelByStem(b, cache, stem, meshId++, 8u, 4.0f);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(stem);
+        check(!resolved.empty() && b.size() == 1u,
+              "submitWeaponModelByStem submits every stock weapon STX");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == texRoute.pass && item.materialStem == texRoute.materialStem &&
+                      item.fogEnabled == !texRoute.noFog,
+                  "submitWeaponModelByStem agrees with resolveTextureVisualRoute");
+        }
+    }
+
+    // 8. submitParticleByKey agrees with resolveTextureVisualRoute for standard alpha sprites.
+    const std::string_view kAlphaParticleStxs[] = {
+        "0047-Blood.stx", "0048-Dirt.stx", "0051-Rain01.stx",
+    };
+    for (std::string_view stem : kAlphaParticleStxs) {
+        RenderDrawBatcher b{};
+        const std::string_view resolved =
+            submitParticleByKey(b, cache, stem, meshId++, 9u, 6.0f);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(stem);
+        check(!resolved.empty() && b.size() == 1u,
+              "submitParticleByKey submits corpus alpha particle STX");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == texRoute.pass && item.materialStem == texRoute.materialStem &&
+                      item.fogEnabled == !texRoute.noFog,
+                  "submitParticleByKey alpha sprite agrees with resolveTextureVisualRoute");
+        }
+    }
     (void)textureRoot;
 }
 
