@@ -1480,8 +1480,12 @@ inline ScreenViewModel buildLayoutsView(
     vm.screenKey = "layouts";
     vm.title = "Layouts";
 
-    std::size_t shownCount = 0u;
-    std::size_t hiddenCount = 0u;
+    struct DedupLayout {
+        std::string_view target;
+        std::string_view mode;
+        std::string_view screenRef;
+    };
+    std::vector<DedupLayout> uniqueLayouts;
     for (const auto& layout : activeLayouts) {
         const std::string_view target = trimAscii(layout.target);
         if (target.empty()) {
@@ -1489,6 +1493,24 @@ inline ScreenViewModel buildLayoutsView(
         }
         const std::string_view mode = trimAscii(layout.mode);
         const std::string_view screenRef = trimAscii(layout.screenRef);
+        auto it = std::find_if(uniqueLayouts.begin(), uniqueLayouts.end(),
+                               [target](const DedupLayout& entry) {
+                                   return entry.target == target;
+                               });
+        if (it != uniqueLayouts.end()) {
+            it->mode = mode;
+            it->screenRef = screenRef;
+        } else {
+            uniqueLayouts.push_back({target, mode, screenRef});
+        }
+    }
+
+    std::size_t shownCount = 0u;
+    std::size_t hiddenCount = 0u;
+    for (const auto& layout : uniqueLayouts) {
+        const std::string_view target = layout.target;
+        const std::string_view mode = layout.mode;
+        const std::string_view screenRef = layout.screenRef;
         ScreenRow row;
         row.id.assign(target);
         row.title.assign(target);
@@ -1672,15 +1694,33 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     vm.screenKey = "cvars";
     vm.title = "Config Variables";
 
-    std::size_t totalNonBlank = 0u;
-    std::size_t verifiedCount = 0u;
-    std::size_t customCount = 0u;
+    struct DedupSetting {
+        std::string_view key;
+        std::string_view value;
+    };
+    std::vector<DedupSetting> uniqueSettings;
     for (const auto& setting : activeSettings) {
         const std::string_view key = trimAscii(setting.key);
         if (key.empty()) {
             continue;
         }
-        ++totalNonBlank;
+        const std::string_view value = trimAscii(setting.value);
+        auto it = std::find_if(uniqueSettings.begin(), uniqueSettings.end(),
+                               [key](const DedupSetting& entry) {
+                                   return entry.key == key;
+                               });
+        if (it != uniqueSettings.end()) {
+            it->value = value;
+        } else {
+            uniqueSettings.push_back({key, value});
+        }
+    }
+
+    std::size_t totalNonBlank = uniqueSettings.size();
+    std::size_t verifiedCount = 0u;
+    std::size_t customCount = 0u;
+    for (const auto& setting : uniqueSettings) {
+        const std::string_view key = setting.key;
         if (!effectivePrefix.empty() && key.rfind(effectivePrefix, 0) != 0) {
             continue;
         }
@@ -1697,7 +1737,7 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
         ScreenRow row;
         row.id.assign(key);
         row.title.assign(key);
-        row.value.assign(trimAscii(setting.value));
+        row.value.assign(setting.value);
         if (known != nullptr) {
             row.badge = std::string(cvarKindName(known->kind));
             row.subtitle = "Verified";
@@ -1772,15 +1812,32 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
     const std::string_view trimmedTitle = trimAscii(title);
     vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle) : std::string("Config Differences");
 
-    std::size_t addedCount = 0u;
-    std::size_t removedCount = 0u;
-    std::size_t changedCount = 0u;
-
+    struct DedupCvarDiff {
+        std::string_view key;
+        const CvarDiffEntry* entry = nullptr;
+    };
+    std::vector<DedupCvarDiff> uniqueDiffs;
     for (const auto& diff : diffs) {
         const std::string_view key = trimAscii(diff.key);
         if (key.empty()) {
             continue;
         }
+        auto it = std::find_if(uniqueDiffs.begin(), uniqueDiffs.end(),
+                               [key](const DedupCvarDiff& d) { return d.key == key; });
+        if (it != uniqueDiffs.end()) {
+            it->entry = &diff;
+        } else {
+            uniqueDiffs.push_back({key, &diff});
+        }
+    }
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& item : uniqueDiffs) {
+        const std::string_view key = item.key;
+        const auto& diff = *item.entry;
         const std::string_view baseText =
             diff.baseValue.has_value() ? trimAscii(*diff.baseValue) : std::string_view{};
         const std::string_view otherText =
@@ -1867,15 +1924,32 @@ inline ScreenViewModel buildControlsDiffView(
     vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
                                      : std::string("Control Bind Differences");
 
-    std::size_t addedCount = 0u;
-    std::size_t removedCount = 0u;
-    std::size_t changedCount = 0u;
-
+    struct DedupBindDiff {
+        std::string_view key;
+        const ControlBindDiffEntry* entry = nullptr;
+    };
+    std::vector<DedupBindDiff> uniqueDiffs;
     for (const auto& diff : diffs) {
         const std::string_view key = trimAscii(diff.key);
         if (key.empty()) {
             continue;
         }
+        auto it = std::find_if(uniqueDiffs.begin(), uniqueDiffs.end(),
+                               [key](const DedupBindDiff& d) { return d.key == key; });
+        if (it != uniqueDiffs.end()) {
+            it->entry = &diff;
+        } else {
+            uniqueDiffs.push_back({key, &diff});
+        }
+    }
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& item : uniqueDiffs) {
+        const std::string_view key = item.key;
+        const auto& diff = *item.entry;
         const std::string baseText =
             diff.baseBind.has_value() ? detail::formatControlBindSummary(*diff.baseBind)
                                       : std::string{};
@@ -1956,15 +2030,32 @@ inline ScreenViewModel buildLayoutsDiffView(
     vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
                                      : std::string("Layout Differences");
 
-    std::size_t addedCount = 0u;
-    std::size_t removedCount = 0u;
-    std::size_t changedCount = 0u;
-
+    struct DedupLayoutDiff {
+        std::string_view target;
+        const LayoutDiffEntry* entry = nullptr;
+    };
+    std::vector<DedupLayoutDiff> uniqueDiffs;
     for (const auto& diff : diffs) {
         const std::string_view target = trimAscii(diff.target);
         if (target.empty()) {
             continue;
         }
+        auto it = std::find_if(uniqueDiffs.begin(), uniqueDiffs.end(),
+                               [target](const DedupLayoutDiff& d) { return d.target == target; });
+        if (it != uniqueDiffs.end()) {
+            it->entry = &diff;
+        } else {
+            uniqueDiffs.push_back({target, &diff});
+        }
+    }
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& item : uniqueDiffs) {
+        const std::string_view target = item.target;
+        const auto& diff = *item.entry;
         auto formatLayout = [](const ActiveLayoutDirective& l) {
             const std::string_view mode = trimAscii(l.mode);
             const std::string_view ref = trimAscii(l.screenRef);

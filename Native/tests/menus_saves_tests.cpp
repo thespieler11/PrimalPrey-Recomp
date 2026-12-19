@@ -18028,6 +18028,86 @@ void testScreenModelsBackupDedupAndHunterTrimParity() {
                 "hunter-trim: ContractSelect shows Episode line when hunter name is blank");
 }
 
+void testScreenModelsLastWinsDeduplication() {
+    using namespace pp::ui;
+
+    // 1. buildLayoutsView deduplicates trimmed target with last-wins semantics.
+    const ScreenViewModel layoutVm = buildLayoutsView({
+        {"s", "screen:mainmenu", "old.scr"},
+        {"h", " screen:mainmenu ", "mainmenu.scr"},
+        {"s", "   ", "ignored.scr"},
+        {"sm", "dialog:entername", "screens.scr:GetHunterName"},
+    });
+    pp::require(layoutVm.rows.size() == 2u &&
+                    layoutVm.rows[0].id == "screen:mainmenu" &&
+                    layoutVm.rows[0].badge == "h" &&
+                    layoutVm.rows[0].value == "mainmenu.scr" &&
+                    layoutVm.rows[1].id == "dialog:entername" &&
+                    layoutVm.rows[1].badge == "sm",
+                "last-wins-dedup: buildLayoutsView keeps first-seen order with last-wins values");
+    pp::require(layoutVm.summaryLines.size() == 2u &&
+                    layoutVm.summaryLines[0] == "Active layout directives: 2" &&
+                    layoutVm.summaryLines[1] == "Shown: 1, Hidden: 1",
+                "last-wins-dedup: buildLayoutsView summary counts match deduplicated rows");
+
+    // 2. buildCvarsView deduplicates trimmed key with last-wins semantics.
+    const ScreenViewModel cvarVm = buildCvarsView({
+        {"cl_fov", "75"},
+        {" cl_fov ", "90"},
+        {"   ", "1"},
+        {"my_custom", "foo"},
+        {"my_custom", "bar"},
+    });
+    pp::require(cvarVm.rows.size() == 2u &&
+                    cvarVm.rows[0].id == "cl_fov" && cvarVm.rows[0].value == "90" &&
+                    cvarVm.rows[1].id == "my_custom" && cvarVm.rows[1].value == "bar",
+                "last-wins-dedup: buildCvarsView keeps first-seen order with last-wins values");
+    pp::require(cvarVm.summaryLines.size() == 2u &&
+                    cvarVm.summaryLines[0] == "Active cvars: 2" &&
+                    cvarVm.summaryLines[1] == "Verified: 1, Custom: 1",
+                "last-wins-dedup: buildCvarsView summary counts match deduplicated rows");
+
+    // 3. Diff views deduplicate trimmed keys/targets with last-wins semantics,
+    //    so a later no-op entry overrides an earlier diff.
+    const ScreenViewModel cvarDiffVm = buildCvarsDiffView({
+        {"cl_hud", std::string("0"), std::string("1")},
+        {" cl_hud ", std::string("1"), std::string("1")},
+        {"cl_fov", std::nullopt, std::string("80")},
+        {"cl_fov", std::nullopt, std::string("95")},
+    });
+    pp::require(cvarDiffVm.rows.size() == 1u &&
+                    cvarDiffVm.rows[0].id == "cl_fov" &&
+                    cvarDiffVm.rows[0].badge == "Added" &&
+                    cvarDiffVm.rows[0].value == "95",
+                "last-wins-dedup: buildCvarsDiffView applies last-wins before emitting rows");
+    pp::require(cvarDiffVm.summaryLines.size() == 2u &&
+                    cvarDiffVm.summaryLines[0] == "Differences: 1" &&
+                    cvarDiffVm.summaryLines[1] == "Added: 1, Removed: 0, Changed: 0",
+                "last-wins-dedup: buildCvarsDiffView summary counts deduplicated diffs");
+
+    const ScreenViewModel bindDiffVm = buildControlsDiffView({
+        {"f", std::nullopt, ActiveControlBind{"f", "fire", ""}},
+        {" f ", ActiveControlBind{"f", "fire", ""}, ActiveControlBind{"f", "fire", ""}},
+        {"r", std::nullopt, ActiveControlBind{"r", "reload", ""}},
+        {"r", std::nullopt, ActiveControlBind{"r", "weapon_reload", ""}},
+    });
+    pp::require(bindDiffVm.rows.size() == 1u &&
+                    bindDiffVm.rows[0].id == "r" &&
+                    bindDiffVm.rows[0].value == "weapon_reload",
+                "last-wins-dedup: buildControlsDiffView applies last-wins before emitting rows");
+
+    const ScreenViewModel layoutDiffVm = buildLayoutsDiffView({
+        {"hud", std::nullopt, ActiveLayoutDirective{"s", "hud", "a.scr"}},
+        {" hud ", ActiveLayoutDirective{"s", "hud", "a.scr"}, ActiveLayoutDirective{"s", "hud", "a.scr"}},
+        {"gameinfo", std::nullopt, ActiveLayoutDirective{"s", "gameinfo", "b.scr"}},
+        {"gameinfo", std::nullopt, ActiveLayoutDirective{"h", "gameinfo", "c.scr"}},
+    });
+    pp::require(layoutDiffVm.rows.size() == 1u &&
+                    layoutDiffVm.rows[0].id == "gameinfo" &&
+                    layoutDiffVm.rows[0].value == "h c.scr",
+                "last-wins-dedup: buildLayoutsDiffView applies last-wins before emitting rows");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18197,6 +18277,7 @@ int main(int argc, char** argv) {
         testTrophySignPreviewAssetKeys();
         testScreenModelsProfileDedupAndBriefingParity();
         testScreenModelsBackupDedupAndHunterTrimParity();
+        testScreenModelsLastWinsDeduplication();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -78,6 +78,8 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6162`: all targets compiled and linked cleanly (`Exit=0`, `11.69s`).
+- Full CTest run `6163`: **81/81 passed (100%)** (`20.93 sec`; `menus_saves_synthetic` `3.13 sec`).
 - Build `6160`: all targets compiled and linked cleanly (`Exit=0`, `11.75s`).
 - Full CTest run `6161`: **81/81 passed (100%)** (`20.91 sec`; `menus_saves_synthetic` `3.20 sec`).
 - Earlier runs: `6158` (build failed: `flow.selectProfile` takes `HunterProfileState`), `6159` (build failed: `CareerFlow` is default-constructed; both fixed in `testScreenModelsBackupDedupAndHunterTrimParity` before `6160`).
