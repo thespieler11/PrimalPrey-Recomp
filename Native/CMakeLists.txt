@@ -674,6 +674,7 @@ option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend
 option(PREY_HUD_ENABLE_D3D11 "Enable Win64 D3D11 HUD overlay adapter" ON)
 add_library(PreyAudioHud STATIC
     audio/audio_bus.cpp
+    audio/audio_hud_game_loop_hook.cpp
     audio/audio_hud_session.cpp
     audio/audio_mixer.cpp
     audio/hud_audio_bridge.cpp
