@@ -338,4 +338,128 @@ inline bool submitOpticsOverlay(RenderDrawBatcher& batcher,
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// 3D crosshair visual state controller (SDECrosshair, vt=0x005C1B30)
+// Grounded in:
+//   - SDECrosshair::vtable[2] (0x00441116): showweapon/setscopefov/setbinoc/setscope
+//   - SDECrosshair::vtable[4] (0x0044010A): bar_right_10.. sub-part state slots
+//   - Strings: 0x005F1B2C crosshair_indicator, 0x005F1BDC bar_right_10,
+//     0x005F1BEC bar_right_20, 0x005F1D04 icon_ammo, 0x005F1D68 reticle_dot,
+//     0x005F1D74 reticle_red, 0x005F1D80 reticle_green, 0x005F1D90 showweapon,
+//     0x005F1D9C setscopefov, 0x005F1DA8 setbinoc, 0x005F1DC8 setscope.
+// ---------------------------------------------------------------------------
+
+enum class CrosshairReticleKind : std::uint8_t {
+    Dot = 0,
+    Red = 1,
+    Green = 2,
+};
+
+inline constexpr const char* crosshairReticleKey(CrosshairReticleKind kind) noexcept {
+    switch (kind) {
+    case CrosshairReticleKind::Dot:   return "reticle_dot";   // 0x005F1D68
+    case CrosshairReticleKind::Red:   return "reticle_red";   // 0x005F1D74
+    case CrosshairReticleKind::Green: return "reticle_green"; // 0x005F1D80
+    }
+    return "reticle_dot";
+}
+
+inline constexpr std::array<std::string_view, 10> kStockCrosshairBarPartNames{
+    "bar_right_10",  // 0x005F1BDC
+    "bar_right_20",  // 0x005F1BEC
+    "bar_right_30",
+    "bar_right_40",
+    "bar_right_50",
+    "bar_right_60",
+    "bar_right_70",
+    "bar_right_80",
+    "bar_right_90",
+    "bar_right_100",
+};
+
+struct CrosshairVisualState {
+    bool isBinoculars = false;          // [this+0xb4] (setbinoc "yes")
+    bool isScope = false;               // [this+0xb0] (setscope "yes")
+    std::int32_t altPaletteMode = 0;    // [this+0xb8] (== 1 shifts slot indices by +3)
+    std::int32_t barLevel = 0;          // [this+0xbc] (segments with idx >= barLevel hidden)
+    std::int32_t indicatorActive = 0;   // [this+0xa4] (> 0 forces active slot index)
+    std::int32_t scopeFovDeg = 0;       // [this+0xc8] (setscopefov)
+    CrosshairReticleKind reticle = CrosshairReticleKind::Dot;
+
+    // SDECrosshair::vtable[2] (0x00441116) "showweapon" (0x005F1D90):
+    // returns false when in binoculars ([+0xb4]==1) or scope ([+0xb0]==1) mode.
+    bool shouldShowWeapon() const noexcept {
+        if (isBinoculars || isScope) {
+            return false;
+        }
+        return true;
+    }
+
+    OpticsOverlayKind activeOpticsKind() const noexcept {
+        if (isBinoculars) {
+            return OpticsOverlayKind::Binoculars;
+        }
+        if (isScope) {
+            return OpticsOverlayKind::WeaponScope;
+        }
+        return OpticsOverlayKind::None;
+    }
+
+    // Dispatches SDECrosshair::vtable[2] (0x00441116) string commands.
+    // Returns 1/0 for "showweapon", 0 otherwise.
+    std::int32_t handleCommand(std::string_view cmd, std::string_view arg = {}) noexcept {
+        const std::string lowCmd = detail::toLowerAscii(cmd);
+        if (lowCmd == "showweapon") {
+            return shouldShowWeapon() ? 1 : 0;
+        }
+        if (lowCmd == "setscopefov") {
+            const std::string argStr(arg);
+            scopeFovDeg = static_cast<std::int32_t>(std::strtol(argStr.c_str(), nullptr, 10));
+            return 0;
+        }
+        if (lowCmd == "setbinoc") {
+            isBinoculars = (detail::toLowerAscii(arg) == "yes");
+            return 0;
+        }
+        if (lowCmd == "setscope") {
+            isScope = (detail::toLowerAscii(arg) == "yes");
+            return 0;
+        }
+        return 0;
+    }
+
+    // SDECrosshair::vtable[4] (0x0044010A):
+    // Exact slot-index override order for segment i (0 = bar_right_10, 1 = bar_right_20, ...):
+    //   base: active=0, dim=1, hidden=2 (shifted by +3 when altPaletteMode == 1)
+    //   1. Start with dim (1 or 4)
+    //   2. If barLevel <= segmentIndex -> override to hidden (2 or 5)
+    //   3. If indicatorActive > 0      -> override to active (0 or 3)
+    std::uint16_t barSegmentSlotIndex(std::int32_t segmentIndex) const noexcept {
+        std::uint16_t activeSlot = 0;
+        std::uint16_t dimSlot = 1;
+        std::uint16_t hiddenSlot = 2;
+        if (altPaletteMode == 1) {
+            activeSlot = static_cast<std::uint16_t>(activeSlot + 3);
+            dimSlot = static_cast<std::uint16_t>(dimSlot + 3);
+            hiddenSlot = static_cast<std::uint16_t>(hiddenSlot + 3);
+        }
+        std::uint16_t slot = dimSlot;
+        if (barLevel <= segmentIndex) {
+            slot = hiddenSlot;
+        }
+        if (indicatorActive > 0) {
+            slot = activeSlot;
+        }
+        return slot;
+    }
+
+    std::array<std::uint16_t, 10> evaluateBarSegments() const noexcept {
+        std::array<std::uint16_t, 10> out{};
+        for (std::int32_t i = 0; i < 10; ++i) {
+            out[static_cast<std::size_t>(i)] = barSegmentSlotIndex(i);
+        }
+        return out;
+    }
+};
+
 } // namespace pp::visuals

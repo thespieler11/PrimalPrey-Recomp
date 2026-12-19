@@ -5663,6 +5663,88 @@ void testCorpusZoneVisuals(const std::filesystem::path& sssRoot,
 
 } // namespace
 
+void testCrosshairStateAndDinoSpeedSynthetic() {
+    using namespace pp::visuals;
+
+    // Crosshair reticle strings (0x005F1D68..0x005F1D80)
+    check(std::string_view(crosshairReticleKey(CrosshairReticleKind::Dot)) == "reticle_dot", "reticle dot");
+    check(std::string_view(crosshairReticleKey(CrosshairReticleKind::Red)) == "reticle_red", "reticle red");
+    check(std::string_view(crosshairReticleKey(CrosshairReticleKind::Green)) == "reticle_green", "reticle green");
+    check(kStockCrosshairBarPartNames[0] == "bar_right_10", "bar_right_10");
+    check(kStockCrosshairBarPartNames[1] == "bar_right_20", "bar_right_20");
+
+    // SDECrosshair::vtable[2] (0x00441116) commands
+    CrosshairVisualState ch{};
+    check(ch.handleCommand("showweapon") == 1, "default showweapon == 1");
+    check(ch.activeOpticsKind() == OpticsOverlayKind::None, "default optics None");
+
+    ch.handleCommand("setbinoc", "yes");
+    check(ch.isBinoculars, "setbinoc yes enables binoculars");
+    check(ch.handleCommand("showweapon") == 0, "binoculars hides weapon");
+    check(ch.activeOpticsKind() == OpticsOverlayKind::Binoculars, "binoc optics kind");
+
+    ch.handleCommand("setbinoc", "no");
+    ch.handleCommand("setscope", "yes");
+    ch.handleCommand("setscopefov", "25");
+    check(ch.scopeFovDeg == 25, "setscopefov parses int");
+    check(ch.handleCommand("showweapon") == 0, "scope hides weapon");
+    check(ch.activeOpticsKind() == OpticsOverlayKind::WeaponScope, "scope optics kind");
+
+    // SDECrosshair::vtable[4] (0x0044010A) slot override order
+    ch.altPaletteMode = 0;
+    ch.barLevel = 2;
+    ch.indicatorActive = 0;
+    check(ch.barSegmentSlotIndex(0) == 1, "seg 0 below barLevel -> dim (1)");
+    check(ch.barSegmentSlotIndex(1) == 1, "seg 1 below barLevel -> dim (1)");
+    check(ch.barSegmentSlotIndex(2) == 2, "seg 2 at barLevel -> hidden (2)");
+
+    ch.indicatorActive = 1;
+    check(ch.barSegmentSlotIndex(0) == 0, "seg 0 indicatorActive -> active (0)");
+    check(ch.barSegmentSlotIndex(5) == 0, "seg 5 indicatorActive overrides hidden -> active (0)");
+
+    ch.altPaletteMode = 1;
+    check(ch.barSegmentSlotIndex(0) == 3, "altPaletteMode +3 active -> 3");
+    ch.indicatorActive = 0;
+    check(ch.barSegmentSlotIndex(1) == 4, "altPaletteMode +3 dim -> 4");
+    check(ch.barSegmentSlotIndex(2) == 5, "altPaletteMode +3 hidden -> 5");
+
+    const auto bars = ch.evaluateBarSegments();
+    check(bars[0] == 4 && bars[1] == 4 && bars[2] == 5 && bars[9] == 5, "evaluateBarSegments array");
+
+    // SDinosaur::vtable[37] (0x0044D838) speed selection & 0.1f walk fallback
+    DinoLocomotionSpeedInput sp{};
+    sp.hasAnimData = false;
+    sp.walkSpeed = 3.5f;
+    sp.runSpeed = 9.0f;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "null animData -> 0");
+
+    sp.hasAnimData = true;
+    sp.baseSpeedFactor = 1.25f;
+    sp.instanceScale = 0.8f;
+    sp.rawState = 2;
+    auto res = computeDinoLocomotionSpeed(sp);
+    check(approx(res.effectiveScale, 1.0f), "effectiveScale product");
+    check(approx(res.targetSpeed, 3.5f), "state 2 -> walkSpeed");
+
+    sp.rawState = 4;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 9.0f), "state 4 -> runSpeed");
+    sp.rawState = 6;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 9.0f), "state 6 -> runSpeed");
+
+    sp.rawState = 0;
+    sp.moveInputMag = 0.05f;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "below 0.1f no fallback");
+    sp.moveInputMag = 0.15f;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 3.5f), "above 0.1f walk fallback");
+    sp.rawState = 0xb;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "state 0xb exempt");
+    sp.rawState = 0xc;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "state 0xc exempt");
+    sp.rawState = 0;
+    sp.exemptFromWalkFallback = true;
+    check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "explicit exempt flag");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -5748,6 +5830,7 @@ int main(int argc, char** argv) {
         testModelRoutingSynthetic();
         testTextureRoutingSynthetic();
         testZoneVisualsSynthetic();
+        testCrosshairStateAndDinoSpeedSynthetic();
     }
 
     if (g_failures != 0) {

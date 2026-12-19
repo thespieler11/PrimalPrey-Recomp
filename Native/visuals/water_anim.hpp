@@ -905,6 +905,57 @@ inline std::vector<DinoAuxClipEntry> extractDinoAuxClipsFromModel(const Model& m
     return extractDinoAuxClips(model.clips, primaryTable);
 }
 
+// Verified .rdata threshold from SDinosaur::vtable[37] (0x0044D838, xref 0x0044D901):
+// movement magnitude above 0.1f triggers walk-speed fallback when state speed is 0.
+inline constexpr float kStockDinoWalkFallbackSpeedThreshold = 0.1f; // 0x005C1638
+
+struct DinoLocomotionSpeedInput {
+    bool hasAnimData = true;      // [this+0x1cc] != nullptr
+    std::int32_t rawState = 0;    // [this+0x234] (2=walk, 4=run, 6=attack-run, 0xb/0xc=exempt)
+    float walkSpeed = 0.0f;       // [animData+0x28]
+    float runSpeed = 0.0f;        // [animData+0x24]
+    float baseSpeedFactor = 1.0f; // return of 0x425a70
+    float instanceScale = 1.0f;   // [this+0x2f4]
+    float moveInputMag = 0.0f;    // [this+0x1dc]
+    bool exemptFromWalkFallback = false;
+};
+
+struct DinoLocomotionSpeedResult {
+    float effectiveScale = 0.0f;  // baseSpeedFactor * instanceScale
+    float targetSpeed = 0.0f;     // selected walk/run/fallback speed
+};
+
+// Mirrors the verified state-selection and walk-fallback logic in
+// SDinosaur::vtable[37] (0x0044D838).
+inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
+    const DinoLocomotionSpeedInput& in) noexcept {
+    DinoLocomotionSpeedResult out{};
+    if (!in.hasAnimData) {
+        return out;
+    }
+    out.effectiveScale = in.baseSpeedFactor * in.instanceScale;
+    switch (in.rawState) {
+    case 2:
+        out.targetSpeed = in.walkSpeed;
+        break;
+    case 4:
+    case 6:
+        out.targetSpeed = in.runSpeed;
+        break;
+    default:
+        out.targetSpeed = 0.0f;
+        break;
+    }
+    if (in.moveInputMag > kStockDinoWalkFallbackSpeedThreshold &&
+        !in.exemptFromWalkFallback &&
+        in.rawState != 0xb &&
+        in.rawState != 0xc &&
+        out.targetSpeed == 0.0f) {
+        out.targetSpeed = in.walkSpeed;
+    }
+    return out;
+}
+
 struct DinoAnimMachine {
     DinoAnimState current = DinoAnimState::Idle;
     DinoAnimState previous = DinoAnimState::Idle;
