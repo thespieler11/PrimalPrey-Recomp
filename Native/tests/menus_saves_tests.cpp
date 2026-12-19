@@ -6762,6 +6762,66 @@ void testLoaderBackgroundKeysAndControlBindingCommands() {
                 "control bindings: missing label returns empty");
 }
 
+void testControlsViewAndMenuConfigCvars() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    // 1) buildControlsView() exposes all default control bindings.
+    const ScreenViewModel vm = buildControlsView();
+    pp::require(vm.screenId == ScreenId::MainMenu,
+                "controls view: screenId should be MainMenu");
+    pp::require(vm.screenKey == "controls",
+                "controls view: screenKey should be controls");
+    pp::require(vm.title == "Controls",
+                "controls view: title should be Controls");
+    pp::require(!vm.summaryLines.empty() && vm.summaryLines[0] == "Bindings: 9",
+                "controls view: summaryLines should report 9 bindings");
+    pp::require(vm.rows.size() == kDefaultControlBindings.size(),
+                "controls view: row count should match kDefaultControlBindings");
+    const ScreenRow* reloadRow = vm.findRow("reload");
+    pp::require(reloadRow != nullptr && reloadRow->title == kControlReloadWeaponLabel &&
+                    reloadRow->value == "reload",
+                "controls view: reload row mismatch");
+    const ScreenRow* collectRow = vm.findRow("set weapon TSU");
+    pp::require(collectRow != nullptr && collectRow->title == kControlCollectDinoLabel &&
+                    collectRow->value == "set weapon TSU",
+                "controls view: collect dino row mismatch");
+    const ScreenAction* backAction = vm.findAction("back");
+    pp::require(backAction != nullptr && backAction->enabled &&
+                    backAction->targetScreen == ScreenId::MainMenu &&
+                    backAction->tooltip == kReturnToMainMenuTip,
+                "controls view: back action mismatch");
+
+    // 2) GameConfig interfacemusic / quickexitmenu round-trip via SandboxProfileStore.
+    ScopedTempDir tmp("controls_cfg");
+    SandboxProfileStore store(SandboxRoot::fromPath(tmp.dir));
+    GameConfig cfg = store.loadConfig();
+    pp::require(!cfg.interfaceMusicEnabled().has_value(),
+                "game config: interfacemusic defaults to unset");
+    pp::require(!cfg.quickExitMenuEnabled().has_value(),
+                "game config: quickexitmenu defaults to unset");
+
+    cfg.setInterfaceMusicEnabled(true);
+    cfg.setQuickExitMenuEnabled(true);
+    store.saveConfig(cfg);
+
+    GameConfig loaded = store.loadConfig();
+    pp::require(loaded.interfaceMusicEnabled() == 1,
+                "game config: interfacemusic round-trips 1");
+    pp::require(loaded.quickExitMenuEnabled() == 1,
+                "game config: quickexitmenu round-trips 1");
+
+    loaded.setInterfaceMusicEnabled(false);
+    loaded.setQuickExitMenuEnabled(false);
+    store.saveConfig(loaded);
+
+    const GameConfig loadedOff = store.loadConfig();
+    pp::require(loadedOff.interfaceMusicEnabled() == 0,
+                "game config: interfacemusic round-trips 0");
+    pp::require(loadedOff.quickExitMenuEnabled() == 0,
+                "game config: quickexitmenu round-trips 0");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6832,6 +6892,7 @@ int main(int argc, char** argv) {
         testAssetKeysSettingsTipsAndInspectTrophyShortcut();
         testControlLabelsMissionLabelAndInspectSpeciesShortcut();
         testLoaderBackgroundKeysAndControlBindingCommands();
+        testControlsViewAndMenuConfigCvars();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

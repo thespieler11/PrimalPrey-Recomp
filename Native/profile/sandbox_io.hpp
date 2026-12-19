@@ -631,6 +631,8 @@ struct GameConfig {
     //   cl_showwind      VA 0x005EEE04
     //   cl_scopeindex    VA 0x005EEE38
     //   cl_fov           VA 0x005EEE5C
+    //   interfacemusic   VA 0x005F0508 / 0x005F5FB0 / 0x005F60F8 / 0x005F9FA0
+    //   quickexitmenu    VA 0x005F57C4 / 0x005F5F58
     SaveScript script;
 
     std::string lastHunter() const {
@@ -686,6 +688,18 @@ struct GameConfig {
     }
     void setAutoReloadEnabled(bool enabled) {
         upsertSetInt(script, "game_autoreload", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> interfaceMusicEnabled() const {
+        return getLastSetInt(script, "interfacemusic");
+    }
+    void setInterfaceMusicEnabled(bool enabled) {
+        upsertSetInt(script, "interfacemusic", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> quickExitMenuEnabled() const {
+        return getLastSetInt(script, "quickexitmenu");
+    }
+    void setQuickExitMenuEnabled(bool enabled) {
+        upsertSetInt(script, "quickexitmenu", enabled ? 1 : 0, false);
     }
 };
 

@@ -1020,4 +1020,27 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     return vm;
 }
 
+// Renderer-agnostic controls/keybind reference view model built from the
+// authentic control labels (0x005FA0A8-0x005FA18C) and console commands
+// (0x005FA1B0-0x005FA274) in _local_disasm/strings_gameplay.txt.
+inline ScreenViewModel buildControlsView() {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "controls";
+    vm.title = "Controls";
+    vm.summaryLines.push_back("Bindings: " + std::to_string(kDefaultControlBindings.size()));
+
+    for (const auto& binding : kDefaultControlBindings) {
+        ScreenRow row;
+        row.id = std::string(binding.command);
+        row.title = std::string(binding.label);
+        row.value = std::string(binding.command);
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
 } // namespace pp::ui
