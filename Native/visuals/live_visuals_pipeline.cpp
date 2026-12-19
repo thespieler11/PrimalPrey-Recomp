@@ -838,4 +838,35 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
     }
 }
 
+void applyTodLightingToBatch(DrawBatch& batch,
+                             float daylightFactor,
+                             float lightningFlash,
+                             float minNightAmbient) noexcept {
+    const float day = clamp01(daylightFactor);
+    const float flash = (std::isfinite(lightningFlash) && lightningFlash > 0.0f)
+                            ? std::min(lightningFlash, 1.0f)
+                            : 0.0f;
+    if (day >= 0.999f && flash <= 0.001f) {
+        return;
+    }
+    const float floorVal = clamp01(minNightAmbient);
+    const float baseScale = floorVal + (1.0f - floorVal) * day;
+    const float rScale = std::min(1.0f, baseScale + flash * 0.55f);
+    const float gScale = std::min(1.0f, baseScale + flash * 0.60f);
+    const float bScale = std::min(1.0f, baseScale + flash * 0.72f);
+    if (batch.state.vertexColor == VertexColorMode::Ignore) {
+        batch.state.vertexColor = VertexColorMode::ModulateRgb;
+    } else if (batch.state.vertexColor == VertexColorMode::AlphaOnly) {
+        batch.state.vertexColor = VertexColorMode::ModulateRgba;
+    }
+    for (SceneVertex& v : batch.vertices) {
+        v.color[0] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[0] * rScale)), 0, 255));
+        v.color[1] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[1] * gScale)), 0, 255));
+        v.color[2] = static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(v.color[2] * bScale)), 0, 255));
+    }
+}
+
 } // namespace pp::visuals

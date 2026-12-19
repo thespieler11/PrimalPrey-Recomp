@@ -240,6 +240,15 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
                                float heightThresholdY = 0.05f,
                                float swayGain = 0.015f) noexcept;
 
+// Modulates vertex RGB channels by time-of-day daylight factor and lightning flash
+// while keeping alpha untouched and preserving a minimum moonlight floor so night
+// silhouettes (dinos, terrain, flora, viewmodel) remain visible.
+// No-op when daylightFactor >= 1.0f and lightningFlash <= 0.0f.
+void applyTodLightingToBatch(DrawBatch& batch,
+                             float daylightFactor,
+                             float lightningFlash = 0.0f,
+                             float minNightAmbient = 0.28f) noexcept;
+
 // Real-time frame coordinator connecting all Native/visuals modules to
 // FieldRuntime / FieldBridge and D3D11Renderer frame submission.
 class LiveVisualsPipeline {

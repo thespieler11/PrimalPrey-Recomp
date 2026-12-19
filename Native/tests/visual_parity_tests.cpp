@@ -790,6 +790,30 @@ object WeatherElementRain:WeatherElement
                       std::abs(snowBatch.vertices[2].position.z - 0.10f) < 1e-5f &&
                       std::abs(snowBatch.vertices[2].position.x - 0.10f) < 1e-5f,
                   "buildWeatherParticleBatch billboards snow sprites along cameraRight and cameraUp");
+
+            // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
+            // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
+            pp::DrawBatch todBatch =
+                makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            todBatch.state.vertexColor = VertexColorMode::Ignore;
+            applyTodLightingToBatch(todBatch, 1.0f, 0.0f);
+            check(todBatch.state.vertexColor == VertexColorMode::Ignore &&
+                      todBatch.vertices[0].color[0] == 255u,
+                  "applyTodLightingToBatch is a no-op at bright midday");
+            applyTodLightingToBatch(todBatch, 0.0f, 0.0f);
+            check(todBatch.state.vertexColor == VertexColorMode::ModulateRgb &&
+                      todBatch.vertices[0].color[0] >= 68u &&
+                      todBatch.vertices[0].color[0] <= 74u,
+                  "applyTodLightingToBatch darkens night vertices to moonlight floor");
+            pp::DrawBatch flashBatch =
+                makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            flashBatch.state.vertexColor = VertexColorMode::AlphaOnly;
+            flashBatch.vertices[0].alpha = 180u;
+            applyTodLightingToBatch(flashBatch, 0.0f, 1.0f);
+            check(flashBatch.state.vertexColor == VertexColorMode::ModulateRgba &&
+                      flashBatch.vertices[0].alpha == 180u &&
+                      flashBatch.vertices[0].color[2] > flashBatch.vertices[0].color[0],
+                  "applyTodLightingToBatch promotes AlphaOnly and tints lightning cool blue-white");
         }
     }
     } catch (const std::exception& e) {

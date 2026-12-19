@@ -85,6 +85,9 @@ inline HRESULT submitSceneBatchWithVisualFrame(
     const VisualMaterialCache& materials) noexcept {
     pp::DrawBatch submitted = batch;
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
 
     const pp::d3d11::BlendMode blendMode = isAdditiveDrawItem(item, materials)
@@ -127,6 +130,9 @@ inline HRESULT submitFloraBatchWithVisualFrame(
     float swayGain = 0.015f) noexcept {
     pp::DrawBatch submitted = batch;
     const bool materialFogEnabled = materials.isFogEnabled(item.materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
     applyFloraWindSwayToBatch(submitted, wind, timeSec, heightThresholdY, swayGain);
 
@@ -200,6 +206,9 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
     pp::DrawBatch submitted = batch;
     applyViewmodelTransformToBatch(submitted, binding.viewmodelTransform);
+    if (applyFog) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, applyFog);
 
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
@@ -748,6 +757,9 @@ inline HRESULT submitDinoBatchWithVisualFrame(
         applyDinoAnimTransformToBatch(submitted, *animInstance);
     }
     const bool materialFogEnabled = materials.isFogEnabled(materialStem);
+    if (materialFogEnabled) {
+        applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     return submitter.submitBatch(clampedTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
