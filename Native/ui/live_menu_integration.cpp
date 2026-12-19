@@ -1451,10 +1451,12 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
     int navIdx = static_cast<int>(vm.rows.size());
     float bx = x + 20.0f;
     const float by = dl.viewportH - 110.0f;
+    const float btnGap = 12.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), w - 40.0f, btnGap, 96.0f, 180.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 180.0f, 38.0f};
+        const UiRect r{bx, by, btnW, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1462,7 +1464,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 192.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
@@ -1526,10 +1528,12 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
+    const float btnGap = 12.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), dl.viewportW - 80.0f, btnGap, 96.0f, 180.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 180.0f, 38.0f};
+        const UiRect r{bx, by, btnW, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1537,7 +1541,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 192.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
@@ -1546,12 +1550,9 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
-    float y = 76.0f;
-    for (const auto& line : vm.summaryLines) {
-        pushText(dl, {40.0f, y, dl.viewportW - 80.0f, 18.0f}, line, kAccentGold, 13.0f);
-        y += 20.0f;
-    }
-    y += 6.0f;
+    float y = 66.0f;
+    y += emitSummaryBar(dl, vm.summaryLines, 40.0f, y, dl.viewportW - 220.0f);
+    y += 4.0f;
 
     const float rowH = 48.0f;
     const float rowGap = 6.0f;
@@ -1593,10 +1594,12 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
+    const float btnGap = 11.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), dl.viewportW - 80.0f, btnGap, 96.0f, 185.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 185.0f, 38.0f};
+        const UiRect r{bx, by, btnW, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1604,7 +1607,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 196.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
@@ -1631,12 +1634,14 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
     }
 
     const int baseIdx = static_cast<int>(vm.rows.size());
+    const float btnGap = 16.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), pw - 48.0f, btnGap, 100.0f, 180.0f);
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
         const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{bx, by, 180.0f, 42.0f};
+        const UiRect r{bx, by, btnW, 42.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, idx);
@@ -1644,7 +1649,7 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 15.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 196.0f;
+        bx += btnW + btnGap;
     }
 }
 
@@ -1675,13 +1680,15 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
     if (!vm.actions.empty()) {
         float bx = px + 24.0f;
         const float by = py + panelH - 54.0f;
+        const float btnGap = 12.0f;
+        const float btnW = computeButtonWidth(vm.actions.size(), pw - 48.0f, btnGap, 96.0f, 160.0f);
         const int baseIdx = static_cast<int>(vm.rows.size());
         for (std::size_t i = 0; i < vm.actions.size(); ++i) {
             const auto& a = vm.actions[i];
             const int idx = baseIdx + static_cast<int>(i);
             const bool focused = (nav_.selectedIndex() == idx);
             const bool hovered = (hoveredIndex_ == idx);
-            const UiRect r{bx, by, 160.0f, 36.0f};
+            const UiRect r{bx, by, btnW, 36.0f};
             pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                      resolveItemBorder(focused, hovered, !a.enabled),
                      focused, hovered, false, !a.enabled, a.id, idx);
@@ -1689,7 +1696,7 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
                      a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, idx);
             pushHitRegion(dl, r, a.id, idx, a.enabled);
             if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-            bx += 172.0f;
+            bx += btnW + btnGap;
         }
     }
 }
@@ -2058,12 +2065,14 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
 
     const int baseIdx = static_cast<int>(vm.rows.size());
     float bx = px + 24.0f;
+    const float btnGap = 12.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), pw - 48.0f, btnGap, 96.0f, 160.0f);
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
         const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{bx, by, 160.0f, 40.0f};
+        const UiRect r{bx, by, btnW, 40.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, idx);
@@ -2071,7 +2080,7 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
                  a.label, kTextPrimary, 14.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 172.0f;
+        bx += btnW + btnGap;
     }
 }
 

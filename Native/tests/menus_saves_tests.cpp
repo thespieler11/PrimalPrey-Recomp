@@ -19441,10 +19441,32 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(emptyLive.openLoadoutStore(), "emptyLive openLoadoutStore failed");
         const UiDrawList sDl = emptyLive.buildDrawList(1280.0f, 720.0f);
         bool sawStoreEmpty = false;
+        bool sawStoreSummary = false;
         for (const auto& p : sDl.primitives) {
             if (p.itemId == "store_empty_hint") sawStoreEmpty = true;
+            if (p.itemId == "summary_bar") sawStoreSummary = true;
         }
         pp::require(sawStoreEmpty, "LoadoutStore must emit store_empty_hint when empty");
+        pp::require(sawStoreSummary, "LoadoutStore must emit summary_bar when profile is active");
+
+        // Narrow viewport check: action buttons fit inside viewport width on selection/store/credits.
+        const UiDrawList narrowStore = emptyLive.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowStore.hitRegions) {
+            pp::require(h.rect.x + h.rect.w <= 640.0f,
+                        "LoadoutStore hit regions must fit within narrow viewport");
+        }
+        pp::require(emptyLive.openContractSelect(), "emptyLive reopen ContractSelect failed");
+        const UiDrawList narrowContract = emptyLive.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowContract.hitRegions) {
+            pp::require(h.rect.x + h.rect.w <= 640.0f,
+                        "ContractSelect hit regions must fit within narrow viewport");
+        }
+        pp::require(emptyLive.openProfileSelect(), "emptyLive reopen ProfileSelect failed");
+        const UiDrawList narrowProfile = emptyLive.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowProfile.hitRegions) {
+            pp::require(h.rect.x + h.rect.w <= 640.0f,
+                        "ProfileSelect hit regions must fit within narrow viewport");
+        }
     }
 }
 
