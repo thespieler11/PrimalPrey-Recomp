@@ -18641,6 +18641,593 @@ void testLoadingCoordinatorGuardsAndAudioCueHistoryShrink() {
     CHECK(formatShellAudioCueHistory(tracker.history()).empty());
 }
 
+void testWin32ShutdownSummaryAfterDisplayChangeAndSizeBeforeClose() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Helper to pack WIDTH (low word) and HEIGHT (high word) into Win32 LPARAM.
+    auto packSize = [](std::int32_t w, std::int32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uintptr_t>(w) & 0xFFFFu) |
+            ((static_cast<std::uintptr_t>(h) & 0xFFFFu) << 16));
+    };
+
+    // 1. With a non-empty settingsPath: saved/failed/skipped combinations after
+    //    WM_DISPLAYCHANGE + WM_SIZE arriving right before WM_CLOSE.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--preset", "high_refresh_competitive", "--fps-cap", "60", "--settings", "H:/nonexistent_dir_xyz/app_shell_test.ini"};
+        const auto start = host.startup(7, argv);
+        CHECK(start.ok);
+        CHECK(!host.hostSession().startup.settingsPath.empty());
+
+        // Advance one paced frame so budget stats are non-empty.
+        host.stepFrame(1.0 / 60.0, 0.004, noop);
+        CHECK(host.budgetStats().pacedFrames == 1);
+
+        // WM_DISPLAYCHANGE (2560x1440) + WM_SIZE (1920x1080) right before WM_CLOSE.
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, packSize(2560, 1440));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1920, 1080));
+        host.dispatchWindowMessage(win32_window_msg::kClose, 0u, 0);
+        CHECK(host.shouldQuit());
+
+        const auto closeRep = host.stepFrame(1.0 / 60.0, 0.003, noop);
+        CHECK(closeRep.displayChanged);
+        CHECK(closeRep.displayChangeWidth == 2560);
+        CHECK(closeRep.displayChangeHeight == 1440);
+        CHECK(closeRep.displayResized);
+        CHECK(closeRep.clientWidth == 1920);
+        CHECK(closeRep.clientHeight == 1080);
+        CHECK(closeRep.shouldQuit);
+
+        const std::string expectedDisp =
+            formatDisplaySummaryLine(host.driver().controller().shell().display());
+        CHECK(expectedDisp.find("res=1920x1080") != std::string::npos);
+
+        const std::string savedLine = host.formatShutdownSummary(true, true);
+        CHECK(savedLine.find("shutdown settings=saved ") == 0);
+        CHECK(savedLine.find("budget=") != std::string::npos);
+        CHECK(savedLine.find(expectedDisp) != std::string::npos);
+
+        const std::string failedLine = host.formatShutdownSummary(false, true);
+        CHECK(failedLine.find("shutdown settings=failed ") == 0);
+        CHECK(failedLine.find(expectedDisp) != std::string::npos);
+
+        const std::string skippedLine = host.formatShutdownSummary(true, false);
+        CHECK(skippedLine.find("shutdown settings=skipped ") == 0);
+        CHECK(skippedLine.find(expectedDisp) != std::string::npos);
+
+        const std::string skippedFalseLine = host.formatShutdownSummary(false, false);
+        CHECK(skippedFalseLine.find("shutdown settings=skipped ") == 0);
+        CHECK(skippedFalseLine.find(expectedDisp) != std::string::npos);
+
+        // Actual shutdown with persistSettings=false returns true and records skipped summary.
+        CHECK(host.shutdown(false));
+        CHECK(host.lastShutdownSummary().find("shutdown settings=skipped ") == 0);
+        CHECK(host.lastShutdownSummary().find(expectedDisp) != std::string::npos);
+    }
+
+    // 2. With empty settingsPath: even savedSettings=true & persistRequested=true reports skipped.
+    {
+        AppShellWin32Host host;
+        host.hostSession().startup.settingsPath.clear();
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, packSize(1600, 900));
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packSize(1280, 720));
+        host.dispatchWindowMessage(win32_window_msg::kClose, 0u, 0);
+        CHECK(host.shouldQuit());
+
+        const std::string line = host.formatShutdownSummary(true, true);
+        CHECK(line.find("shutdown settings=skipped ") == 0);
+        CHECK(line.find("budget=off ") != std::string::npos);
+        CHECK(line.find(formatDisplaySummaryLine(host.driver().controller().shell().display())) != std::string::npos);
+    }
+}
+
+void testZoneWalkBridgeMultiStepEdgesAndRefreshSwitchAlpha() {
+    using namespace pp::app;
+
+    auto makeZoneWalk = []() -> pp::ZoneWalkSession {
+        std::vector<char> bytes;
+        auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+        auto pushU16 = [&](std::uint16_t v) {
+            pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+            pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto pushU32 = [&](std::uint32_t v) {
+            pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+            pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+        };
+        auto pushF32 = [&](float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            pushU32(bits);
+        };
+        auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+        auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+        pushRaw("SMAP", 4u);
+        pushU16(0x0202u);
+        pushU32(1u); pushU32(1u);
+        pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(14u); pushU32(0u);
+        const char psName[] = "PlayerStart";
+        pushU16(5u); pushU32(66u); pushU32(1u);
+        pushU16(11u); pushRaw(psName, 11u);
+        pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+        pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(29u);
+        pushU16(7u); pushU32(4u); pushU32(0u);
+        pushU16(10u); pushU32(4u); pushU32(0u);
+        pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+        pushU16(13u); pushU32(4u); pushU32(0u);
+        pushU16(15u); pushU32(4u); pushU16(0u);
+        pushU16(16u); pushU32(4u); pushU32(0u);
+        pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+        pushU16(20u); pushU32(1u); pushU8(0u);
+        pushU16(21u); pushU32(1u); pushU8(0u);
+        pushU16(22u); pushU32(0u); pushU32(0u);
+        pushU16(23u); pushU32(4u); pushU32(0u);
+        pushU8(2u);
+
+        pp::Reader reader(bytes);
+        pp::ZoneMap map(reader);
+        map.vertices = {
+            {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        };
+        pp::ZoneMap::Triangle t0{};
+        t0.code = 0x07u;
+        t0.vertices = {0u, 2u, 1u};
+        pp::ZoneMap::Triangle t1{};
+        t1.code = 0x07u;
+        t1.vertices = {0u, 3u, 2u};
+        map.triangles = {t0, t1};
+
+        pp::ZoneWalkSamplerOptions sOpts{};
+        sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+        pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+        pp::ZonePlayerStartInfo start{};
+        start.found = true;
+        start.x = 50.0f;
+        start.z = 50.0f;
+        start.yawRadians = 0.0f;
+        pp::ZoneWalkOptions wOpts{};
+        wOpts.sampler = sOpts;
+        wOpts.syncBoundsFromSampler = false;
+        return pp::ZoneWalkSession(std::move(sampler), start, wOpts);
+    };
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_60_240";
+    sCfg.mission.missionName = "Bridge Refresh Switch";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+
+    pp::ZoneWalkSession zoneWalk = makeZoneWalk();
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 60;
+    disp.vsync = false;
+    shell.setDisplay(disp);
+    shell.clock().reset();
+    CHECK(shell.router().selectContract(ContractSelection{"bridge_60_240", "Bridge Refresh Switch", "flat.zon"}) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Step once in Loading to consume the startLoad() release edge.
+    advanceAppShellWithZoneWalkSession(shell, zoneWalk, session, 1.0 / 60.0, RawFrameInput{});
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+
+    // 1. Multi-step frame at 60Hz (dt = 0.05s => 3 fixed steps):
+    //    lookYaw, reload, and zoomDelta must each be consumed only ONCE (not 3x).
+    RawFrameInput input{};
+    input.focused = true;
+    input.mouseDeltaX = 100.0f;
+    input.setKey(AppKey::R, true);
+    const float yawBefore = zoneWalk.controller().state().yaw;
+    const float zoomBefore = session.weaponState().effectiveZoom;
+
+    const auto multi = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 0.05, input, false, false, 1.0f);
+    CHECK(multi.walkedThisFrame);
+    CHECK(multi.steppedSessionThisFrame);
+    CHECK(multi.frame.stepsExecuted == 3);
+    CHECK(multi.frame.interpolationAlpha >= 0.0 && multi.frame.interpolationAlpha < 1.0);
+
+    // Compare yaw delta against a single-step reference with identical mouseDeltaX.
+    const float multiYawDelta = zoneWalk.controller().state().yaw - yawBefore;
+    CHECK(std::fabs(multiYawDelta) > 1e-5f);
+
+    pp::ZoneWalkSession refWalk = makeZoneWalk();
+    pp::FieldSession refSession(sCfg);
+    AppShell refShell;
+    refShell.setDisplay(disp);
+    refShell.clock().reset();
+    CHECK(refShell.router().selectContract(ContractSelection{"bridge_60_240", "Bridge Refresh Switch", "flat.zon"}) == TransitionResult::Ok);
+    CHECK(refShell.router().startLoad() == TransitionResult::Ok);
+    advanceAppShellWithZoneWalkSession(refShell, refWalk, refSession, 1.0 / 60.0, RawFrameInput{});
+    CHECK(refShell.router().completeLoad() == TransitionResult::Ok);
+    const float refYawBefore = refWalk.controller().state().yaw;
+    const auto single = advanceAppShellWithZoneWalkSession(
+        refShell, refWalk, refSession, 1.0 / 60.0, input, false, false, 1.0f);
+    CHECK(single.frame.stepsExecuted == 1);
+    const float singleYawDelta = refWalk.controller().state().yaw - refYawBefore;
+    CHECK(approxEq(multiYawDelta, singleYawDelta, 1e-4f));
+
+    // Zoom step should advance by exactly one step (not 3x).
+    CHECK(approxEq(session.weaponState().effectiveZoom, refSession.weaponState().effectiveZoom, 1e-4f));
+    CHECK(session.weaponState().effectiveZoom >= zoomBefore);
+
+    // 2. Switch display from 60Hz -> 240Hz and inject extreme dt spike (10.0s).
+    disp.refreshHz = 240;
+    shell.setDisplay(disp);
+    const auto spike = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 10.0, RawFrameInput{}, false, false, 0.0f);
+    CHECK(spike.frame.droppedTime);
+    CHECK(spike.frame.stepsExecuted <= shell.clock().config().maxStepsPerFrame);
+    CHECK(spike.frame.interpolationAlpha >= 0.0 && spike.frame.interpolationAlpha < 1.0);
+
+    // Run 8 steady 240Hz frames and verify alpha remains strictly bounded in [0, 1).
+    for (int i = 0; i < 8; ++i) {
+        const auto f = advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, session, 1.0 / 240.0, RawFrameInput{}, false, false, 0.0f);
+        CHECK(f.frame.interpolationAlpha >= 0.0 && f.frame.interpolationAlpha < 1.0);
+    }
+}
+
+void testCatalogFiltersAndCardFormattingWithEmptyOptionalFields() {
+    using namespace pp::app;
+
+    // 1. Combined filterContractsBySpecies + filterTrophyHunts edge cases.
+    ContractCatalogEntry trophyRaptor{};
+    trophyRaptor.selection.contractId = "t_raptor";
+    trophyRaptor.selection.title = "Apex Raptor";
+    trophyRaptor.selection.zoneFile = "jungle.zon";
+    trophyRaptor.isTrophyHunt = true;
+    trophyRaptor.hasParsedTrigger1 = true;
+    trophyRaptor.parsedTrigger1.species = "Utahraptor";
+    trophyRaptor.parsedTrigger1.pay = 0;
+    trophyRaptor.parsedTrigger1.timeSeconds = 0;
+    trophyRaptor.parsedTrigger1.otherDinosMask = 0;
+
+    ContractCatalogEntry stdRaptor{};
+    stdRaptor.selection.contractId = "s_raptor";
+    stdRaptor.selection.title = "Pack Control";
+    stdRaptor.selection.zoneFile = "plains.zon";
+    stdRaptor.isTrophyHunt = false;
+    stdRaptor.hasParsedTrigger1 = true;
+    stdRaptor.parsedTrigger1.species = "utahraptor";
+
+    ContractCatalogEntry trophyNoTrigger{};
+    trophyNoTrigger.selection.contractId = "t_notrig";
+    trophyNoTrigger.selection.title = "";
+    trophyNoTrigger.selection.zoneFile = "swamp.zon";
+    trophyNoTrigger.isTrophyHunt = true;
+    trophyNoTrigger.hasParsedTrigger1 = false;
+
+    const std::vector<ContractCatalogEntry> catalog = {trophyRaptor, stdRaptor, trophyNoTrigger};
+
+    // Case-insensitive species filter skips entries without parsedTrigger1.
+    const auto raptors = filterContractsBySpecies(catalog, "UTAHRAPTOR");
+    CHECK(raptors.size() == 2);
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+    CHECK(filterContractsBySpecies(catalog, "TRex").empty());
+
+    // Trophy filter keeps both trophy entries regardless of trigger1 presence.
+    const auto trophies = filterTrophyHunts(catalog);
+    CHECK(trophies.size() == 2);
+    CHECK(trophies[0]->selection.contractId == "t_raptor");
+    CHECK(trophies[1]->selection.contractId == "t_notrig");
+
+    // Empty catalog yields empty results.
+    const std::vector<ContractCatalogEntry> emptyCatalog;
+    CHECK(filterContractsBySpecies(emptyCatalog, "Utahraptor").empty());
+    CHECK(filterTrophyHunts(emptyCatalog).empty());
+
+    // 2. BriefingCard formatting when optional fields (time limit, rewards, other species) are zero/empty.
+    const BriefingCard zeroCard = buildBriefingCard(trophyRaptor);
+    CHECK(zeroCard.valid());
+    CHECK(zeroCard.payDollars == 0);
+    CHECK(zeroCard.timeLimitSeconds == 0);
+    CHECK(zeroCard.otherSpecies.empty());
+    const std::string zeroBriefText = formatBriefingCardText(zeroCard);
+    CHECK(zeroBriefText.find("Pay: $0") != std::string::npos);
+    CHECK(zeroBriefText.find("Limit: Unlimited") != std::string::npos);
+    CHECK(zeroBriefText.find("Other Wildlife: None") != std::string::npos);
+    CHECK(zeroBriefText.find("Min Weight:") == std::string::npos);
+    CHECK(zeroBriefText.find("Type: Trophy Hunt") != std::string::npos);
+
+    const BriefingCard noTrigCard = buildBriefingCard(trophyNoTrigger);
+    CHECK(noTrigCard.valid());
+    CHECK(noTrigCard.title == "t_notrig");
+    const std::string noTrigText = formatBriefingCardText(noTrigCard);
+    CHECK(noTrigText.find("Target:") == std::string::npos);
+    CHECK(noTrigText.find("Pay:") == std::string::npos);
+    CHECK(noTrigText.find("Type: Trophy Hunt") != std::string::npos);
+
+    // 3. TrophyCard formatting when optional fields (missionName, mapName, reward, time limit, species) are empty/zero.
+    pp::HuntSummary minimal{};
+    minimal.status = pp::MissionStatus::Succeeded;
+    minimal.earnedReward = 0;
+    minimal.maxPossibleReward = 0;
+    minimal.elapsedSeconds = 0.0;
+    minimal.hasTimeLimit = false;
+    minimal.timeLimitSeconds = 0.0;
+    minimal.heaviestTargetWeight = 0.0f;
+
+    const TrophyCard minCard = buildTrophyCard(minimal);
+    CHECK(minCard.succeeded());
+    const std::string minText = formatTrophyCardText(minCard);
+    CHECK(minText.find("Mission: (Unnamed)") != std::string::npos);
+    CHECK(minText.find("Map:") == std::string::npos);
+    CHECK(minText.find("Status: Succeeded") != std::string::npos);
+    CHECK(minText.find("Payout: $0") != std::string::npos);
+    CHECK(minText.find(" / $") == std::string::npos);
+    CHECK(minText.find("Time: 0:00") != std::string::npos);
+    CHECK(minText.find("Objectives: 0/0 required, 0/0 optional") != std::string::npos);
+}
+
+void testWin32DpiMinimizeRestoreDisplayChangeDiagnostics() {
+    using namespace pp::app;
+
+    auto packU16Pair = [](std::uint16_t lo, std::uint16_t hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
+    };
+
+    AppShellWin32Host host;
+    const char* argv[] = {
+        "app_shell_dpi_min_restore",
+        "--width", "1280",
+        "--height", "720",
+        "--refresh", "120",
+        "--no-vsync",
+    };
+    const auto start = host.startup(7, argv);
+    CHECK(start.ok);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5f));
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    // Interleave WM_DPICHANGED -> WM_SIZE(MINIMIZED) -> WM_SIZE(RESTORED) -> WM_DISPLAYCHANGE
+    // within one frame before stepFrame().
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged,
+        packU16Pair(144, 144),
+        0);
+    CHECK(dpiRes.dpiChanged);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    const auto minRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize,
+        win32_window_msg::kSizeMinimized,
+        static_cast<std::intptr_t>(packU16Pair(0, 0)));
+    CHECK(minRes.sizeChanged);
+    CHECK(minRes.minimized);
+    CHECK(host.isMinimized());
+    // Minimize must not clobber the active display dimensions.
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    const auto restRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize,
+        win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>(packU16Pair(1920, 1080)));
+    CHECK(restRes.sizeChanged);
+    CHECK(!restRes.minimized);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange,
+        32,
+        static_cast<std::intptr_t>(packU16Pair(2560, 1440)));
+    CHECK(dispRes.displayChanged);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto rep = host.stepFrame(1.0 / 120.0, 0.004, noop);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.prevDpi == 96);
+    CHECK(rep.dpiX == 144);
+    CHECK(rep.dpiY == 144);
+    CHECK(rep.displayResized);
+    CHECK(rep.prevClientWidth == 1280);
+    CHECK(rep.prevClientHeight == 720);
+    CHECK(rep.clientWidth == 1920);
+    CHECK(rep.clientHeight == 1080);
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 2560);
+    CHECK(rep.displayChangeHeight == 1440);
+
+    const std::string diag = host.formatFrameDiagnostics(rep);
+    CHECK(diag.find("resized=1920x1080(from 1280x720)") != std::string::npos);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+
+    // Next frame clears single-frame flags while preserving coherent DPI & dimensions.
+    const auto next = host.stepFrame(1.0 / 120.0, 0.004, noop);
+    CHECK(!next.dpiChanged);
+    CHECK(!next.displayResized);
+    CHECK(!next.displayChanged);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+}
+
+void testSettingsResetApplyRevertAspectClipWithPresetsIniRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+
+    // Set custom aspect override and clip planes, apply, and verify INI round-trip.
+    model.setAspectOverride(2.3889f);
+    model.setClipPlanes(0.25f, 4500.0f);
+    CHECK(model.isDirty());
+    const std::string customDiff = formatSettingsDiff(model);
+    CHECK(customDiff.find("display.aspect_override") != std::string::npos);
+    CHECK(customDiff.find("display.near_clip") != std::string::npos);
+    CHECK(customDiff.find("display.far_clip") != std::string::npos);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    // Switch to HighRefreshCompetitive preset and verify aspect/clip remain intact unless overwritten.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 2.3889f, 1e-4f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(model.working().display.farClip, 4500.0f, 1e-2f));
+
+    // Revert restores committed custom aspect/clip without preset changes.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 2.3889f, 1e-4f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(model.working().display.farClip, 4500.0f, 1e-2f));
+
+    // Apply ControllerCouch preset, then revert keeps custom values; re-apply and verify INI round-trip.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    model.revert();
+    CHECK(!model.isDirty());
+
+    const std::string iniCustom = serializeAppSettings(captureSettings(shell));
+    AppSettings parsedCustom{};
+    CHECK(parseAppSettings(iniCustom, parsedCustom).ok);
+    CHECK(approxEq(parsedCustom.display.aspectOverride, 2.3889f, 1e-4f));
+    CHECK(approxEq(parsedCustom.display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(parsedCustom.display.farClip, 4500.0f, 1e-2f));
+
+    // resetWorkingToDefaults stages factory defaults (including aspectOverride=0.0 and default clips)
+    // without mutating committed shell until apply().
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+    const AppSettings defaults{};
+    CHECK(approxEq(model.working().display.aspectOverride, defaults.display.aspectOverride, 1e-5f));
+    CHECK(approxEq(model.working().display.nearClip, defaults.display.nearClip, 1e-5f));
+    CHECK(approxEq(model.working().display.farClip, defaults.display.farClip, 1e-3f));
+    CHECK(approxEq(shell.display().aspectOverride, 2.3889f, 1e-4f));
+
+    // Applying defaults clears custom aspect/clip and round-trips cleanly through INI.
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    const std::string iniDefault = serializeAppSettings(captureSettings(shell));
+    AppSettings parsedDefault{};
+    CHECK(parseAppSettings(iniDefault, parsedDefault).ok);
+    CHECK(approxEq(parsedDefault.display.aspectOverride, defaults.display.aspectOverride, 1e-5f));
+    CHECK(approxEq(parsedDefault.display.nearClip, defaults.display.nearClip, 1e-5f));
+    CHECK(approxEq(parsedDefault.display.farClip, defaults.display.farClip, 1e-3f));
+}
+
+void testShellMainAndPauseSettingsOverlayPauseCancelAfterReset() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "overlay_reset_contract";
+    entry.selection.title = "Overlay Reset Hunt";
+    entry.selection.zoneFile = "overlay.zon";
+    driver.controller().setCatalog({entry});
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Shared Pause/Cancel (default Escape) in MainMenu & PauseMenu.
+    CHECK(driver.controller().pauseAndCancelShareBinding());
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(!driver.shouldSuppressPauseToggle());
+
+    // Cancel closes MainMenu settings overlay.
+    RawFrameInput escDown{};
+    escDown.focused = true;
+    escDown.setKey(AppKey::Escape, true);
+    const auto mmClose = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+    CHECK(mmClose.controller.cancelled);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    // Enter LiveHunt -> PauseMenu -> open settings -> verify shared Escape closes overlay without unpausing.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    CHECK(driver.shouldSuppressPauseToggle());
+
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)driver.advanceFrame(1.0 / 60.0, idle, noop);
+    const auto pmCloseShared = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+    CHECK(pmCloseShared.controller.pauseToggleSuppressed);
+    CHECK(pmCloseShared.controller.cancelled);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    // Reopen dirty settings overlay and resetToMainMenu() to verify teardown clears overlay & dirty state.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(85.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+
+    // 2. Distinct Pause/Cancel bindings (gamepad Start vs East, clearing shared Escape on Pause).
+    ActionBindingTable binds = driver.controller().shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::Tab, false);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+    binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+    driver.controller().shell().controls().bindings().setAll(binds.all());
+    driver.syncSettingsFromShell();
+    CHECK(!driver.controller().pauseAndCancelShareBinding());
+
+    // Re-enter PauseMenu and open settings overlay after resetToMainMenu().
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    CHECK(driver.shouldSuppressPauseToggle());
+    (void)driver.advanceFrame(1.0 / 60.0, idle, noop);
+
+    // Pressing Start (Pause) must be suppressed AND must not cancel the overlay.
+    RawFrameInput startDown{};
+    startDown.focused = true;
+    startDown.padConnected = true;
+    startDown.setPad(AppPadBtn::Start, true);
+    const auto suppressedPause = driver.advanceFrame(1.0 / 60.0, startDown, noop);
+    CHECK(suppressedPause.controller.pauseToggleSuppressed);
+    CHECK(!suppressedPause.controller.cancelled);
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    // Pressing East (Cancel) closes the overlay cleanly while remaining in PauseMenu.
+    RawFrameInput eastDown{};
+    eastDown.focused = true;
+    eastDown.padConnected = true;
+    eastDown.setPad(AppPadBtn::East, true);
+    const auto cancelClose = driver.advanceFrame(1.0 / 60.0, eastDown, noop);
+    CHECK(cancelClose.controller.cancelled);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -18834,6 +19421,12 @@ int main(int argc, char** argv) {
             testCliFlagFormParityAndStartupSummaryPresetDisplay();
             testHudWeaponSlotBarAndStatusLineAcrossDevicesAndRebinds();
             testLoadingCoordinatorGuardsAndAudioCueHistoryShrink();
+            testWin32ShutdownSummaryAfterDisplayChangeAndSizeBeforeClose();
+            testZoneWalkBridgeMultiStepEdgesAndRefreshSwitchAlpha();
+            testCatalogFiltersAndCardFormattingWithEmptyOptionalFields();
+            testWin32DpiMinimizeRestoreDisplayChangeDiagnostics();
+            testSettingsResetApplyRevertAspectClipWithPresetsIniRoundTrip();
+            testShellMainAndPauseSettingsOverlayPauseCancelAfterReset();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5553` (`Run-AppShell.ps1 -Action build -Num 5553`): `Exit=0`, `10.78s`.
-- Full CTest `5554` (`Run-AppShell.ps1 -Action test -Num 5554`): `Exit=0`, `81/81` tests passed (`100%`, `20.25s` elapsed / `20.19s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5567` (`Run-AppShell.ps1 -Action build -Num 5567`): `Exit=0`, `11.11s`.
+- Full CTest `5568` (`Run-AppShell.ps1 -Action test -Num 5568`): `Exit=0`, `81/81` tests passed (`100%`, `22.19s` elapsed / `22.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `formatShutdownSummary` across `savedSettings` / `persistRequested` combinations when `WM_DISPLAYCHANGE` and `WM_SIZE` arrive right before `WM_CLOSE`.
-2. Add a `field_session_bridge.hpp` + `zone_walk_session` test verifying multi-step frame look/reload/`zoomDelta` single-consumption invariants and `InterpolationAlpha` clamping when `dt` spikes during a `60Hz -> 240Hz` refresh switch.
-3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying `filterContractsBySpecies` and `filterTrophyHunts` combined edge cases alongside `formatBriefingCardText` / `formatTrophyCardText` formatting when optional fields (time limit, target species, rewards) are zero or empty.
+1. Add a `win32_raw_input_reg.hpp` + `win32_input.hpp` test verifying `WM_CAPTURECHANGED` + `WM_KILLFOCUS` combined with `WM_MOUSEWHEEL` remainder flips and raw mouse scale non-finite clamping.
+2. Add a `loading_coordinator.hpp` + `shell_audio_cue_bridge.hpp` test verifying multi-stage failure recovery with `setMaxHistory` shrinking mid-load preserves newest failure/retry cues.
+3. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatPauseSettingsFooter` and `weaponSlotBarText` across keyboard/mouse and gamepad when weapon slots and `Pause`/`Cancel` are rebound.
