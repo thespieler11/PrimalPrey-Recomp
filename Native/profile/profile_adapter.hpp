@@ -466,6 +466,10 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.autoReloadEnabled()) s.autoReloadEnabled = (*v != 0);
     if (auto v = cfg.interfaceMusicEnabled()) s.interfaceMusicEnabled = (*v != 0);
     if (auto v = cfg.quickExitMenuEnabled()) s.quickExitMenuEnabled = (*v != 0);
+    if (auto v = cfg.sound3DEnabled()) s.sound3DEnabled = (*v != 0);
+    if (auto v = cfg.soundMusicEnabled()) s.soundMusicEnabled = (*v != 0);
+    if (auto v = cfg.ambientAnimalsEnabled()) s.ambientAnimalsEnabled = (*v != 0);
+    if (auto v = cfg.fastScopesEnabled()) s.fastScopesEnabled = (*v != 0);
     return s;
 }
 
@@ -485,6 +489,10 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setAutoReloadEnabled(s.autoReloadEnabled);
     cfg.setInterfaceMusicEnabled(s.interfaceMusicEnabled);
     cfg.setQuickExitMenuEnabled(s.quickExitMenuEnabled);
+    cfg.setSound3DEnabled(s.sound3DEnabled);
+    cfg.setSoundMusicEnabled(s.soundMusicEnabled);
+    cfg.setAmbientAnimalsEnabled(s.ambientAnimalsEnabled);
+    cfg.setFastScopesEnabled(s.fastScopesEnabled);
 }
 
 } // namespace pp::profile

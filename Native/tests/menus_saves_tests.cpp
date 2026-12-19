@@ -2008,11 +2008,15 @@ void testMenuControllerAndSettings() {
                     !loaded.autoReloadEnabled,
                 "settings cvars round-trip through config.cfg");
     const auto settingsVm = buildSettingsView(loaded);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 9u &&
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 13u &&
                     settingsVm.findRow("cl_fov")->value == "75" &&
                     settingsVm.findRow("game_autoreload")->value == "Off" &&
                     settingsVm.findRow("interfacemusic")->value == "On" &&
-                    settingsVm.findRow("quickexitmenu")->value == "Off",
+                    settingsVm.findRow("quickexitmenu")->value == "Off" &&
+                    settingsVm.findRow("snd_3denabled")->value == "On" &&
+                    settingsVm.findRow("snd_music")->value == "On" &&
+                    settingsVm.findRow("ambient_animals")->value == "On" &&
+                    settingsVm.findRow("gfx_fastscopes")->value == "Off",
                 "settings view-model reflects loaded cvars");
 
     // Disabled MainMenu action before profile exists.
@@ -3630,7 +3634,7 @@ void testMenuControllerAllScreensWithoutProfile() {
 
     const SettingsSnapshot defaults;
     const auto settingsVm = buildSettingsView(defaults);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 9u,
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 13u,
                 "Settings view valid without profile");
 }
 
@@ -6851,6 +6855,54 @@ void testControlsViewAndMenuConfigCvars() {
                 "settings view: interfacemusic On row and tooltip");
     pp::require(quickOnRow != nullptr && quickOnRow->value == "On",
                 "settings view: quickexitmenu On row");
+
+    // 3) GameConfig snd_3denabled / snd_music / ambient_animals / gfx_fastscopes round-trip.
+    GameConfig avCfg;
+    pp::require(!avCfg.sound3DEnabled().has_value() && !avCfg.soundMusicEnabled().has_value() &&
+                    !avCfg.ambientAnimalsEnabled().has_value() && !avCfg.fastScopesEnabled().has_value(),
+                "game config: audio/ambient/scope cvars default to unset");
+    avCfg.setSound3DEnabled(false);
+    avCfg.setSoundMusicEnabled(false);
+    avCfg.setAmbientAnimalsEnabled(false);
+    avCfg.setFastScopesEnabled(true);
+    store.saveConfig(avCfg);
+    const GameConfig avLoaded = store.loadConfig();
+    pp::require(avLoaded.sound3DEnabled() == 0 && avLoaded.soundMusicEnabled() == 0 &&
+                    avLoaded.ambientAnimalsEnabled() == 0 && avLoaded.fastScopesEnabled() == 1,
+                "game config: snd_3denabled/snd_music/ambient_animals/gfx_fastscopes round-trip");
+
+    SettingsSnapshot avSnap = toSettingsSnapshot(avLoaded);
+    pp::require(!avSnap.sound3DEnabled && !avSnap.soundMusicEnabled &&
+                    !avSnap.ambientAnimalsEnabled && avSnap.fastScopesEnabled,
+                "settings snapshot: reads audio/ambient/scope cvars");
+    const auto avVmOff = buildSettingsView(avSnap);
+    pp::require(avVmOff.findRow("snd_3denabled")->value == "Off" &&
+                    avVmOff.findRow("snd_3denabled")->tooltip == kSet3DSoundOffTip &&
+                    avVmOff.findRow("snd_music")->value == "Off" &&
+                    avVmOff.findRow("snd_music")->tooltip == kSetMusicOffTip &&
+                    avVmOff.findRow("ambient_animals")->value == "Off" &&
+                    avVmOff.findRow("ambient_animals")->tooltip == kSetAmbientAnimalsOffTip &&
+                    avVmOff.findRow("gfx_fastscopes")->value == "On",
+                "settings view: off tooltips and fast scopes On");
+
+    avSnap.sound3DEnabled = true;
+    avSnap.soundMusicEnabled = true;
+    avSnap.ambientAnimalsEnabled = true;
+    avSnap.fastScopesEnabled = false;
+    GameConfig avCfgOn;
+    applySettingsSnapshot(avCfgOn, avSnap);
+    pp::require(avCfgOn.sound3DEnabled() == 1 && avCfgOn.soundMusicEnabled() == 1 &&
+                    avCfgOn.ambientAnimalsEnabled() == 1 && avCfgOn.fastScopesEnabled() == 0,
+                "settings snapshot: applySettingsSnapshot writes audio/ambient/scope cvars");
+    const auto avVmOn = buildSettingsView(toSettingsSnapshot(avCfgOn));
+    pp::require(avVmOn.findRow("snd_3denabled")->value == "On" &&
+                    avVmOn.findRow("snd_3denabled")->tooltip == kSet3DSoundOnTip &&
+                    avVmOn.findRow("snd_music")->value == "On" &&
+                    avVmOn.findRow("snd_music")->tooltip == kSetMusicOnTip &&
+                    avVmOn.findRow("ambient_animals")->value == "On" &&
+                    avVmOn.findRow("ambient_animals")->tooltip == kSetAmbientAnimalsOnTip &&
+                    avVmOn.findRow("gfx_fastscopes")->value == "Off",
+                "settings view: on tooltips and fast scopes Off");
 }
 
 int main(int argc, char** argv) {

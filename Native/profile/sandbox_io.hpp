@@ -633,6 +633,10 @@ struct GameConfig {
     //   cl_fov           VA 0x005EEE5C
     //   interfacemusic   VA 0x005F0508 / 0x005F5FB0 / 0x005F60F8 / 0x005F9FA0
     //   quickexitmenu    VA 0x005F57C4 / 0x005F5F58
+    //   snd_3denabled    VA 0x006023F8 (-- Sound settings 0x006024AD)
+    //   snd_music        VA 0x00602470
+    //   ambient_animals  VA 0x005F4EAC (also ambientanimals 0x005F04A4)
+    //   gfx_fastscopes   VA 0x0060024C
     SaveScript script;
 
     std::string lastHunter() const {
@@ -700,6 +704,30 @@ struct GameConfig {
     }
     void setQuickExitMenuEnabled(bool enabled) {
         upsertSetInt(script, "quickexitmenu", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> sound3DEnabled() const {
+        return getLastSetInt(script, "snd_3denabled");
+    }
+    void setSound3DEnabled(bool enabled) {
+        upsertSetInt(script, "snd_3denabled", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> soundMusicEnabled() const {
+        return getLastSetInt(script, "snd_music");
+    }
+    void setSoundMusicEnabled(bool enabled) {
+        upsertSetInt(script, "snd_music", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> ambientAnimalsEnabled() const {
+        return getLastSetInt(script, "ambient_animals");
+    }
+    void setAmbientAnimalsEnabled(bool enabled) {
+        upsertSetInt(script, "ambient_animals", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> fastScopesEnabled() const {
+        return getLastSetInt(script, "gfx_fastscopes");
+    }
+    void setFastScopesEnabled(bool enabled) {
+        upsertSetInt(script, "gfx_fastscopes", enabled ? 1 : 0, false);
     }
 };
 

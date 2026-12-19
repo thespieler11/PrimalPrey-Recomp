@@ -983,6 +983,10 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 //   0x005EEE5C  cl_fov
 //   0x005F0508  interfacemusic (also 0x005F5FB0 / 0x005F60F8 / 0x005F9FA0)
 //   0x005F57C4  quickexitmenu (also 0x005F5F58)
+//   0x006023F8  snd_3denabled (-- Sound settings 0x006024AD)
+//   0x00602470  snd_music
+//   0x005F4EAC  ambient_animals (also ambientanimals 0x005F04A4)
+//   0x0060024C  gfx_fastscopes
 struct SettingsSnapshot {
     std::string lastHunter;
     std::string lastMission;
@@ -995,6 +999,10 @@ struct SettingsSnapshot {
     bool autoReloadEnabled = true;
     bool interfaceMusicEnabled = true;
     bool quickExitMenuEnabled = false;
+    bool sound3DEnabled = true;
+    bool soundMusicEnabled = true;
+    bool ambientAnimalsEnabled = true;
+    bool fastScopesEnabled = false;
 };
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
@@ -1036,6 +1044,50 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
         quickExitRow.selectable = true;
         quickExitRow.selected = s.quickExitMenuEnabled;
         vm.rows.push_back(std::move(quickExitRow));
+    }
+    {
+        ScreenRow sound3DRow;
+        sound3DRow.id = "snd_3denabled";
+        sound3DRow.title = "3D Sound";
+        sound3DRow.subtitle = "Enable 3D sound buffers";
+        sound3DRow.value = s.sound3DEnabled ? "On" : "Off";
+        sound3DRow.selectable = true;
+        sound3DRow.selected = s.sound3DEnabled;
+        sound3DRow.tooltip = std::string(s.sound3DEnabled ? kSet3DSoundOnTip : kSet3DSoundOffTip);
+        vm.rows.push_back(std::move(sound3DRow));
+    }
+    {
+        ScreenRow soundMusicRow;
+        soundMusicRow.id = "snd_music";
+        soundMusicRow.title = "In-Game Music";
+        soundMusicRow.subtitle = "Enable soundtrack music";
+        soundMusicRow.value = s.soundMusicEnabled ? "On" : "Off";
+        soundMusicRow.selectable = true;
+        soundMusicRow.selected = s.soundMusicEnabled;
+        soundMusicRow.tooltip = std::string(s.soundMusicEnabled ? kSetMusicOnTip : kSetMusicOffTip);
+        vm.rows.push_back(std::move(soundMusicRow));
+    }
+    {
+        ScreenRow ambientRow;
+        ambientRow.id = "ambient_animals";
+        ambientRow.title = "Ambient Animals";
+        ambientRow.subtitle = "Display ambient wildlife";
+        ambientRow.value = s.ambientAnimalsEnabled ? "On" : "Off";
+        ambientRow.selectable = true;
+        ambientRow.selected = s.ambientAnimalsEnabled;
+        ambientRow.tooltip = std::string(s.ambientAnimalsEnabled ? kSetAmbientAnimalsOnTip
+                                                                 : kSetAmbientAnimalsOffTip);
+        vm.rows.push_back(std::move(ambientRow));
+    }
+    {
+        ScreenRow fastScopesRow;
+        fastScopesRow.id = "gfx_fastscopes";
+        fastScopesRow.title = "Fast Scopes";
+        fastScopesRow.subtitle = "Use fast scope rendering";
+        fastScopesRow.value = s.fastScopesEnabled ? "On" : "Off";
+        fastScopesRow.selectable = true;
+        fastScopesRow.selected = s.fastScopesEnabled;
+        vm.rows.push_back(std::move(fastScopesRow));
     }
 
     vm.actions.push_back({"save_settings", "Save Settings", true, std::nullopt, {},
