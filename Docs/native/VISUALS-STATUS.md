@@ -54,6 +54,11 @@ M3/M4 clean-room visual parity modules under `Native/visuals/`.
   - Provides portable D3D11 frame-binding adapters (`D3D11VisualFrameBinding`, `applyFogToBatch`, `isAdditiveDrawItem`, `applyWaterUvScrollToBatch`, `applyFloraWindSwayToBatch`, `computeViewmodelTransform`) ready for direct consumption by `D3D11Renderer` / `ProductionD3D11Submitter` without coupling `PreyVisuals` to `<d3d11.h>`.
 - **End-to-end integration tests (`testLiveVisualsPipelineEndToEndSynthetic`, `testLiveVisualsD3D11BindingAndOpticsSynthetic`)**: Step a real synthetic `ZoneMap` + `WalkRuntime` + `FieldRuntime` + `ZoneVisualSession` + `LiveVisualsPipeline` sequence across 60+ frames verifying draw-batch invariants, weather particles/lightning decay, water ripple progression, celestial TOD advancement, mandatory fog wall clamping against stock-range `rangeFarScaled = 2000.0f` skybox fog, flora wind sway vertex displacement, water UV scrolling, `no_fog` material bypass, additive blend detection, weapon fire/recoil/reload/ADS FOV scaling/NightVision optic coupling, dino animation classification, and transient FX lifetime decay.
 
+### `Native/visuals/d3d11_visuals_adapter.hpp` (`PreyVisualsD3D11Smoke` / `visuals_d3d11_warp_smoke`)
+- **Win64 header-only D3D11 submission adapter (`pp::visuals::d3d11_adapter`)**: Connects `D3D11VisualFrameBinding` / `LiveVisualsPipeline` directly to `pp::d3d11::ProductionD3D11Submitter` while keeping `PreyVisuals` portable and `<d3d11.h>`-free. Includes `live_visuals_pipeline.hpp` before `../renderer/d3d11.hpp` (with `#undef DrawState` after) to avoid `<winuser.h>` renaming `pp::DrawState`.
+- Provides `makeMandatoryFogTarget`, `applyVisualFrameToSubmitter`, `submitSkyPassWithVisualFrame`, `submitSceneBatchWithVisualFrame`, `submitWaterBatchWithVisualFrame`, and `submitFloraBatchWithVisualFrame`.
+- Headless D3D11 WARP smoke test (`PP_VISUALS_D3D11_SMOKE_ONLY` in `Native/tests/visual_parity_tests.cpp`, CTest `visuals_d3d11_warp_smoke`) verifies end-to-end submission of sky, opaque world, flora wind-sway, depth-aware UV-scrolled water, and additive `no_fog` FX passes with mandatory fog-wall clamping (`AtLeastFogEnd`) and NightVision optic sync against a real WARP D3D11 device with non-zero readback pixels.
+
 ## Corpus Verification Data
 - **All 8 stock skybox `*_top.stx` textures** contain full `FOG-*` tags:
   - `0059-dawn2_top.stx`: color `(230,245,92)`, near `0`, far `750`, water `(19,17,35)`
@@ -78,7 +83,11 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4825`: `Exit=0`, `Elapsed=9.41s` (after `4823`: `Exit=0`, `Elapsed=12.9s`; `PreyVisuals.lib`, `PreyVisualParityTests.exe`, and all unified targets).
+- Build `4841`: `Exit=0`, `Elapsed=12.02s` (`PreyVisuals.lib`, `PreyVisualsD3D11Smoke.exe`, `PreyVisualParityTests.exe`, and all unified targets).
+- Full unified CTest `4842`: **89/89 passed (100%)** in `23.28s` (`Exit=0 Elapsed=23.35`), including `visuals_d3d11_warp_smoke`.
+- Previous: Build `4839` / full CTest `4840` (`88/89`, caught `submitWaterBatch` requiring non-null `depthTarget` and `DepthMode::ReadOnly`).
+- Previous: Build `4837` / full CTest `4838` (`88/89`, caught `ProductionD3D11Submitter` rejecting non-`AtLeastFogEnd` `BoundaryViewFogConfig`).
+- Previous: Build `4825`: `Exit=0`, `Elapsed=9.41s` (after `4823`: `Exit=0`, `Elapsed=12.9s`; `PreyVisuals.lib`, `PreyVisualParityTests.exe`, and all unified targets).
 - Full unified CTest `4826`: **88/88 passed (100%)** in `20.95s` (`Exit=0 Elapsed=21.01`).
 - Previous: Configure `4801` / Build `4815` / full CTest `4816` (**88/88 passed**, `24.31s`) — added `LiveVisualsPipeline` and `PreyVisuals` target.
 - Previous: Build `4721` / full CTest `4722` (**81/81 passed**, `20.98s`) — replaced `try/catch` + `std::stoi`/`std::stof` in `water_anim.hpp` with exception-free strict parsing and `detail::valueToFloat` overflow guards.

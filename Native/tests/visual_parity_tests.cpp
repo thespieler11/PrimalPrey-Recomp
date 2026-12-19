@@ -1,3 +1,297 @@
+#ifdef PP_VISUALS_D3D11_SMOKE_ONLY
+
+#include "visuals/d3d11_visuals_adapter.hpp"
+#include "core/boundary_fog.hpp"
+#include "renderer/d3d11.hpp"
+
+#include <d3d11.h>
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <vector>
+
+int main() {
+    using namespace pp;
+    using namespace pp::visuals;
+    using namespace pp::visuals::d3d11_adapter;
+
+    int failures = 0;
+    auto check = [&](bool cond, const char* msg) {
+        if (!cond) {
+            std::cerr << "FAIL: " << msg << "\n";
+            ++failures;
+        }
+    };
+
+    // Create headless WARP D3D11 device + context.
+    d3d11::ComRef<ID3D11Device> device;
+    d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_9_1;
+    HRESULT hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_WARP,
+        nullptr,
+        0,
+        nullptr,
+        0,
+        D3D11_SDK_VERSION,
+        device.put(),
+        &fl,
+        context.put());
+    check(SUCCEEDED(hr) && device && context && fl >= D3D_FEATURE_LEVEL_11_0,
+          "create D3D11 WARP device feature level >= 11.0");
+    if (failures != 0) {
+        return 1;
+    }
+
+    constexpr UINT kW = 64u;
+    constexpr UINT kH = 64u;
+
+    // Color RT + staging readback.
+    D3D11_TEXTURE2D_DESC colorDesc{};
+    colorDesc.Width = kW;
+    colorDesc.Height = kH;
+    colorDesc.MipLevels = 1u;
+    colorDesc.ArraySize = 1u;
+    colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    colorDesc.SampleDesc.Count = 1u;
+    colorDesc.Usage = D3D11_USAGE_DEFAULT;
+    colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    d3d11::ComRef<ID3D11Texture2D> colorTex;
+    hr = device->CreateTexture2D(&colorDesc, nullptr, colorTex.put());
+    check(SUCCEEDED(hr) && colorTex, "create offscreen color RT");
+
+    d3d11::ComRef<ID3D11RenderTargetView> rtv;
+    hr = device->CreateRenderTargetView(colorTex.get(), nullptr, rtv.put());
+    check(SUCCEEDED(hr) && rtv, "create RTV");
+
+    D3D11_TEXTURE2D_DESC stagingDesc = colorDesc;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0u;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d3d11::ComRef<ID3D11Texture2D> stagingTex;
+    hr = device->CreateTexture2D(&stagingDesc, nullptr, stagingTex.put());
+    check(SUCCEEDED(hr) && stagingTex, "create staging texture");
+
+    // Depth buffer with both DSV and SRV for water submission.
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = kW;
+    depthDesc.Height = kH;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    d3d11::ComRef<ID3D11Texture2D> depthTex;
+    hr = device->CreateTexture2D(&depthDesc, nullptr, depthTex.put());
+    check(SUCCEEDED(hr) && depthTex, "create typeless depth texture");
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    d3d11::ComRef<ID3D11DepthStencilView> dsv;
+    hr = device->CreateDepthStencilView(depthTex.get(), &dsvDesc, dsv.put());
+    check(SUCCEEDED(hr) && dsv, "create DSV");
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+    depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+    depthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    depthSrvDesc.Texture2D.MipLevels = 1u;
+    d3d11::ComRef<ID3D11ShaderResourceView> depthSrv;
+    hr = device->CreateShaderResourceView(depthTex.get(), &depthSrvDesc, depthSrv.put());
+    check(SUCCEEDED(hr) && depthSrv, "create depth SRV");
+
+    // 1x1 white RGBA8 texture SRV.
+    const std::uint32_t whitePixel = 0xFFFFFFFFu;
+    D3D11_TEXTURE2D_DESC texDesc{};
+    texDesc.Width = 1u;
+    texDesc.Height = 1u;
+    texDesc.MipLevels = 1u;
+    texDesc.ArraySize = 1u;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1u;
+    texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = &whitePixel;
+    initData.SysMemPitch = 4u;
+    d3d11::ComRef<ID3D11Texture2D> whiteTex;
+    hr = device->CreateTexture2D(&texDesc, &initData, whiteTex.put());
+    check(SUCCEEDED(hr) && whiteTex, "create 1x1 white texture");
+    d3d11::ComRef<ID3D11ShaderResourceView> whiteSrv;
+    hr = device->CreateShaderResourceView(whiteTex.get(), nullptr, whiteSrv.put());
+    check(SUCCEEDED(hr) && whiteSrv, "create white SRV");
+
+    // Clear target to transparent black.
+    const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
+    context->ClearRenderTargetView(rtv.get(), clearColor);
+    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+    // Initialize ProductionD3D11Submitter.
+    d3d11::ProductionD3D11Submitter submitter;
+    hr = submitter.initialize(device.get(), context.get());
+    check(SUCCEEDED(hr) && submitter.isInitialized(), "initialize ProductionD3D11Submitter");
+
+    // Build a stock-range LiveVisualsPipeline frame (fogEnd=2000 clamped to farClip=80) + NightVision.
+    LiveVisualsPipeline pipeline;
+    LiveVisualsConfig cfg{};
+    cfg.defaultFarClip = 80.0f;
+    cfg.wind.setFromMps(90.0f, 8.0f);
+    pipeline.configure(cfg);
+    ZoneVisualSession& sess = pipeline.session();
+    sess.rig.materials.loadFromSss(
+        "no_fog", "Object Tags\n{\n  set TXT-RSFog \"No\"\n  set TXT-RSAlphaBlend \"Yes\"\n"
+                  "  set TXT-RSSrcBlend \"One\"\n  set TXT-RSDstBlend \"One\"\n  set TXT-RSZWrite \"No\"\n}\n");
+    sess.rig.materials.loadFromSss(
+        "bark", "Object Tags\n{\n  set TXT-RSFog \"Yes\"\n  set TXT-SortType \"Opaque\"\n}\n");
+    StockTodFogEntry todEntry{};
+    todEntry.slot.slotIndex = 0u;
+    todEntry.slot.backgroundFile = "day.stx";
+    todEntry.slot.skyboxStem = "day";
+    todEntry.slot.startMinute = 0;
+    todEntry.slot.endMinute = 1440;
+    todEntry.slot.hasExplicitStart = true;
+    todEntry.slot.hasExplicitEnd = true;
+    todEntry.fog.hasFog = true;
+    todEntry.fog.hasColorRgbTag = true;
+    todEntry.fog.hasRangeNearTag = true;
+    todEntry.fog.hasRangeFarTag = true;
+    todEntry.fog.fogGateEnabled = true;
+    todEntry.fog.colorRgb = {188u, 246u, 255u};
+    todEntry.fog.packedColorRgb = 0x00BCF6FFu;
+    todEntry.fog.waterRgb = StockRgb8{19u, 17u, 35u};
+    todEntry.fog.rangeNearScaled = 10.0f;
+    todEntry.fog.rangeFarScaled = 2000.0f;
+    sess.rig.sky.entries.push_back(todEntry);
+
+    LiveVisualsFrameInput in{};
+    in.dtSec = 1.0f / 30.0f;
+    in.farClip = 80.0f;
+    in.activeOptic = OpticsOverlayKind::NightVision;
+    const LiveVisualsFrameOutput out = pipeline.stepFrame(in, nullptr, nullptr);
+    const D3D11VisualFrameBinding binding = buildD3D11VisualFrameBinding(out);
+    check(binding.fogClampedToWall && binding.fog.end <= binding.farClip,
+          "WARP smoke verifies mandatory fog wall clamp");
+    check(binding.nightVisionActive, "WARP smoke verifies NightVision active in binding");
+
+    applyVisualFrameToSubmitter(submitter, binding);
+    check(submitter.nightVisionActive(), "submitter nightVisionActive synced from binding");
+
+    // Mandatory boundary fog policy (polygon covers [-100, 100]), fed with the clamped fog wall range.
+    std::vector<BoundaryPoint2D> polyPts{
+        {-100.f, -100.f}, {100.f, -100.f}, {100.f, 100.f}, {-100.f, 100.f}};
+    BoundaryZonePolygon poly(polyPts);
+    BoundaryViewFogConfig viewCfg{};
+    viewCfg.original = BoundaryFogRange{binding.fog.start, binding.fog.end, binding.farClip};
+    viewCfg.custom = BoundaryFogRange{binding.fog.start, binding.fog.end, binding.farClip};
+    viewCfg.color = binding.fog.color;
+    viewCfg.blendWidth = 10.f;
+    viewCfg.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
+    BoundaryFogPolicy policy(poly, viewCfg, 5.f);
+
+    d3d11::OffscreenPassTarget target{};
+    target.colorTarget = rtv.get();
+    target.depthTarget = dsv.get();
+    target.viewport = Viewport{0.f, 0.f, static_cast<float>(kW), static_cast<float>(kH), 0.f, 1.f};
+    target.boundaryFog = &policy;
+    target.cameraXZ = BoundaryPoint2D{0.f, 0.f};
+    target.boundaryFogRangePolicy = d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+    // 1. Sky pass (must clamp policy via adapter).
+    hr = submitSkyPassWithVisualFrame(submitter, target, binding, nullptr, 0.5f);
+    check(SUCCEEDED(hr), "submitSkyPassWithVisualFrame succeeded");
+
+    auto makeQuadBatch = [&](float z, float y0, float y1, AlphaMode alpha, DepthMode depth) {
+        DrawBatch b{};
+        b.source = BatchSourceKind::Custom;
+        b.texture.id = 1u;
+        b.texture.bound = true;
+        b.texture.name = "white";
+        b.state.alpha = alpha;
+        b.state.depth = depth;
+        b.state.cull = CullMode::None;
+        b.world = identityMatrix();
+        b.viewProjection = identityMatrix();
+        b.vertices.push_back(SceneVertex{{-0.5f, y0, z}, 0.f, 1.f});
+        b.vertices.push_back(SceneVertex{{0.5f, y0, z}, 1.f, 1.f});
+        b.vertices.push_back(SceneVertex{{0.5f, y1, z}, 1.f, 0.f});
+        b.vertices.push_back(SceneVertex{{-0.5f, y1, z}, 0.f, 0.f});
+        b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        return b;
+    };
+
+    // 2. Opaque world batch.
+    DrawQueueItem barkItem{};
+    barkItem.materialStem = "bark";
+    hr = submitSceneBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite),
+        whiteSrv.get(), barkItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitSceneBatchWithVisualFrame (opaque) succeeded");
+
+    // 3. Flora wind-sway batch.
+    hr = submitFloraBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.4f, 0.0f, 0.6f, AlphaMode::Opaque, DepthMode::ReadWrite),
+        whiteSrv.get(), cfg.wind, 1.25f, barkItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitFloraBatchWithVisualFrame succeeded");
+
+    // 4. Water UV-scrolled batch (separate scene depth SRV copy + ReadOnly depth testing).
+    d3d11::ComRef<ID3D11Texture2D> sceneDepthTex;
+    hr = device->CreateTexture2D(&depthDesc, nullptr, sceneDepthTex.put());
+    check(SUCCEEDED(hr) && sceneDepthTex, "create scene depth copy texture");
+    context->CopyResource(sceneDepthTex.get(), depthTex.get());
+    d3d11::ComRef<ID3D11ShaderResourceView> sceneDepthSrv;
+    hr = device->CreateShaderResourceView(sceneDepthTex.get(), &depthSrvDesc, sceneDepthSrv.put());
+    check(SUCCEEDED(hr) && sceneDepthSrv, "create scene depth copy SRV");
+    hr = submitWaterBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.6f, -0.8f, -0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly),
+        whiteSrv.get(), sceneDepthSrv.get());
+    check(SUCCEEDED(hr), "submitWaterBatchWithVisualFrame succeeded");
+
+    // 5. Additive no_fog FX batch.
+    DrawQueueItem fxItem{};
+    fxItem.materialStem = "no_fog";
+    hr = submitSceneBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.3f, -0.2f, 0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly),
+        whiteSrv.get(), fxItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitSceneBatchWithVisualFrame (additive no_fog) succeeded");
+
+    // Readback & confirm non-blank rendered output.
+    context->CopyResource(stagingTex.get(), colorTex.get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped);
+    check(SUCCEEDED(hr) && mapped.pData != nullptr, "map staging texture");
+    if (SUCCEEDED(hr) && mapped.pData != nullptr) {
+        std::size_t nonZeroPixels = 0u;
+        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+        for (UINT y = 0u; y < kH; ++y) {
+            const auto* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+            for (UINT x = 0u; x < kW; ++x) {
+                if (row[x * 4u + 0u] != 0u || row[x * 4u + 1u] != 0u ||
+                    row[x * 4u + 2u] != 0u || row[x * 4u + 3u] != 0u) {
+                    ++nonZeroPixels;
+                }
+            }
+        }
+        context->Unmap(stagingTex.get(), 0u);
+        check(nonZeroPixels > 0u, "WARP smoke rendered non-zero pixels");
+    }
+
+    if (failures != 0) {
+        std::cerr << failures << " visuals D3D11 WARP smoke check(s) failed\n";
+        return 1;
+    }
+    std::cout << "visuals D3D11 WARP smoke passed\n";
+    return 0;
+}
+
+#else // !PP_VISUALS_D3D11_SMOKE_ONLY
+
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/zone.hpp"
@@ -13260,3 +13554,5 @@ int main(int argc, char** argv) {
     std::cout << "visual parity tests passed\n";
     return 0;
 }
+
+#endif // PP_VISUALS_D3D11_SMOKE_ONLY
