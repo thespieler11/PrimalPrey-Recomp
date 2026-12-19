@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Bind remaining `Missions.sss` metadata/threshold fields and add typed `weather.sss` loader)
+- **Game-data & string-table evidence:**
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`: bound `desc` (`description`), `dinodesc` (`dinoDescription`, original binary string table `0x005EEA48` / `0x005FA890`), `image` (`imageName`), `winweight` (`winWeightLbs`, pounds), and `wintime` (`winTimeSeconds`, seconds) into `MissionSpec` with strict non-negative integer parsing. No unverified win/fail behavior guessed for `winweight`/`wintime`.
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\weather.sss`: added typed loader `Native/core/weather.hpp` parsing `Weather` (`ThunderXX`, `LightningXX`, `ElementXX`) and `WeatherElement*` (`WeatherElementRain`, `WeatherElementSnow`) with SSS inheritance (`MinElements`, `MaxElements`, `MinAddRate`, `DragFactor`, `FallRate`, `DropRange`, `LoopSound`, `LoopMinVolume`, `MapTagName`, `HasThunder`, `IsWet`, `VoiceClass`, `BoxSize`, `Texture`, `TextureScale`, `IsSprite`, `MinLength`, `MaxLength`, `LineHead`, `LineHeadTint`, `LineTail`, `LineTailTint`, `IntensityRange`).
+- **Changed:**
+  - `Native/core/hunt.hpp`: added `description`, `dinoDescription`, `imageName`, `winWeightLbs`, `winTimeSeconds` to `MissionSpec` and parsed them in `parseMissionScript`.
+  - `Native/core/weather.hpp`: new header-only typed loader for `weather.sss`.
+  - `Native/tests/hunt_tests.cpp`: added synthetic tests (including negative `winweight`/`wintime` rejection) and corpus `Mission11` assertions (`winWeightLbs == 4000`, `winTimeSeconds == 200`, non-empty `description`/`dinoDescription`).
+  - `Native/tests/field_runtime_tests.cpp`: added synthetic `parseWeatherScript` checks (inheritance, RGB/tint, thunder cues) and corpus `weather.sss` checks (`2` thunder cues, `1` lightning model, `1` element, `MapAllowRain` & `MapAllowSnow`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3099` (`x64 Release build`): `Exit=0`, `22.45s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3100` (`x64 Release test`): `Exit=0`, `20.95s` (`20.88s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3101` (`Win32 Release build`): `Exit=0`, `11.03s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3102` (`Win32 Release test`): `Exit=0`, `1.19s` (`1.12s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Exact original binary runtime semantics for `winweight`/`wintime` and weather particle spawning; weapon fire-rate/magazine/reload/zoom constants (`SDW*` constructors not yet in `_local_disasm/`); `SClientPhysics` gravity, max walkable slope, and water-depth limits; wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Fix `ElectroProj`/`SonicVisible` gun-kind mapping and bind remaining `Projectiles.sss` simulation fields)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Projectiles.sss`):**
   - `ElectroProj` (line 115, `object ElectroProj:Projectile`) was previously missed by `fieldGunKindFromProjectileId` (which only checked `"ElectronProj"`/`"ElectronRod"`), silently falling back to `WildlifeGunKind::AnyGun` (`1`) instead of `ElectronRod` (`5`) and bypassing `Dinosaurs.sss` `FearElectronRod`/`AngerElectronRod` emotion rules.

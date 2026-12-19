@@ -714,10 +714,15 @@ struct MissionSpec {
     std::string parentName;
     std::optional<int> missionRank;
     std::string displayName;
+    std::string description;        // Missions.sss "desc"
+    std::string dinoDescription;    // Missions.sss "dinodesc" (exe string 0x005EEA48 / 0x005FA890)
+    std::string imageName;          // Missions.sss "image"
     std::string mapName;
     int timeOfDayHour = 12;
     int timeOfDayMinute = 0;
     int timeOfDaySeconds = 12 * 3600;
+    std::int32_t winWeightLbs = 0;   // Missions.sss "winweight" (pounds)
+    std::int32_t winTimeSeconds = 0; // Missions.sss "wintime" (seconds)
     bool isRandom = false;
     bool isTrophyHunt = false;
     int numNeed = 0;
@@ -813,8 +818,33 @@ inline MissionScript parseMissionScript(const sss::Document& doc) {
         if (const auto it = obj.fieldsLower.find("name"); it != obj.fieldsLower.end()) {
             spec.displayName = detail::hunt::sssValueToString(it->second);
         }
+        if (const auto it = obj.fieldsLower.find("desc"); it != obj.fieldsLower.end()) {
+            spec.description = detail::hunt::sssValueToString(it->second);
+        }
+        if (const auto it = obj.fieldsLower.find("dinodesc"); it != obj.fieldsLower.end()) {
+            spec.dinoDescription = detail::hunt::sssValueToString(it->second);
+        }
+        if (const auto it = obj.fieldsLower.find("image"); it != obj.fieldsLower.end()) {
+            spec.imageName = detail::hunt::sssValueToString(it->second);
+        }
         if (const auto it = obj.fieldsLower.find("mapname"); it != obj.fieldsLower.end()) {
             spec.mapName = detail::hunt::sssValueToString(it->second);
+        }
+        if (const auto it = obj.fieldsLower.find("winweight"); it != obj.fieldsLower.end()) {
+            const std::string raw = detail::hunt::sssValueToString(it->second);
+            if (!detail::hunt::trimAscii(raw).empty()) {
+                const auto w = detail::hunt::parseStrictInt64(raw);
+                require(w.has_value() && *w >= 0, "invalid mission winweight");
+                spec.winWeightLbs = static_cast<std::int32_t>(*w);
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("wintime"); it != obj.fieldsLower.end()) {
+            const std::string raw = detail::hunt::sssValueToString(it->second);
+            if (!detail::hunt::trimAscii(raw).empty()) {
+                const auto t = detail::hunt::parseStrictInt64(raw);
+                require(t.has_value() && *t >= 0, "invalid mission wintime");
+                spec.winTimeSeconds = static_cast<std::int32_t>(*t);
+            }
         }
         if (const auto it = obj.fieldsLower.find("timeofday"); it != obj.fieldsLower.end()) {
             const auto pair = detail::hunt::sssValueToStrictColonPair(it->second);

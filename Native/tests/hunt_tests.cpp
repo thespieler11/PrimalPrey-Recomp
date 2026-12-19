@@ -1034,6 +1034,44 @@ void testSyntheticSssParsingAndInheritance() {
                     m31->timeOfDayHour == 19 && m31->missionRank == 31,
                 "Mission31 inheritance and rank");
 
+    // Verify new Missions.sss metadata & win-threshold bindings (desc/dinodesc/image/winweight/wintime).
+    {
+        const pp::MissionScript meta = pp::parseMissionScript(
+            "object Mission {\n"
+            "  set desc \"Base desc\"\n"
+            "  set dinodesc \"Base dino\"\n"
+            "  set image \"base.bmp\"\n"
+            "  set winweight \"0\"\n"
+            "  set wintime \"0\"\n"
+            "}\n"
+            "object Mission99:Mission {\n"
+            "  set name \"Test Hunt\"\n"
+            "  set winweight \"4000\"\n"
+            "  set wintime \"200\"\n"
+            "  set dinodesc \"Shell protection.\"\n"
+            "}\n");
+        const pp::MissionSpec* m99 = meta.findMission("Mission99");
+        pp::require(m99 != nullptr && m99->description == "Base desc" &&
+                        m99->dinoDescription == "Shell protection." &&
+                        m99->imageName == "base.bmp" &&
+                        m99->winWeightLbs == 4000 && m99->winTimeSeconds == 200,
+                    "MissionSpec metadata & winweight/wintime bindings");
+        bool rejectedNegWeight = false;
+        try {
+            (void)pp::parseMissionScript("object Bad { set winweight \"-1\" }\n");
+        } catch (const std::exception&) {
+            rejectedNegWeight = true;
+        }
+        pp::require(rejectedNegWeight, "negative winweight must be rejected");
+        bool rejectedNegTime = false;
+        try {
+            (void)pp::parseMissionScript("object Bad { set wintime \"-5\" }\n");
+        } catch (const std::exception&) {
+            rejectedNegTime = true;
+        }
+        pp::require(rejectedNegTime, "negative wintime must be rejected");
+    }
+
     // Duplicate key last-wins (Mission37 numneed: 7 overwritten by 2).
     const pp::MissionSpec* m37 = missions.findMission("Mission37");
     pp::require(m37 != nullptr && m37->numNeed == 2 && m37->needGroups.size() == 2u,
@@ -2750,6 +2788,10 @@ void verifyCorpusScripts(const pp::MissionScript& missions,
                     m21->triggers[0].targetSpecies == pp::DinosaurSpecies::Iguanodon &&
                     m21->triggers[0].otherDinosMask == 21u,
                 "Mission21 authored Missions.sss trigger/map/tod parity check");
+    const pp::MissionSpec* m11 = missions.findMission("Mission11");
+    pp::require(m11 != nullptr && m11->winWeightLbs == 4000 && m11->winTimeSeconds == 200 &&
+                    !m11->description.empty() && !m11->dinoDescription.empty(),
+                "Mission11 winweight/wintime/desc/dinodesc corpus binding");
     const auto m21Species = pp::collectMissionSpeciesNames(*m21);
     const auto m21SpeciesDedup = pp::collectMissionSpeciesNames(
         *m21, std::nullopt, pp::HuntSpeciesListPolicy::DeduplicatedOrder);

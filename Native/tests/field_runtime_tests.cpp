@@ -16,6 +16,7 @@
 #include "core/saves.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
+#include "core/weather.hpp"
 #include "core/zone.hpp"
 
 #include <algorithm>
@@ -2128,6 +2129,69 @@ object MappingDevice {
         pp::applyCoverScentToStimulus(stim, cover->reducesPlayerScent);
         FR_REQUIRE_NEAR(stim.scentLevel, pp::kOriginalCoverScentMultiplier, 1e-6);
         FR_REQUIRE_NEAR(stim.scentLevel, 0.0, 1e-6);
+
+        // Weather script (weather.sss) typed loader & inheritance check.
+        const std::string weatherText = R"(
+object Weather {
+    set Thunder00 "0.0:1.0:[Weather:thunder01]"
+    set Lightning00 "Model_Misc:Other:Lightning1"
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement {
+    set MinElements 0
+    set MaxElements 0
+    set BoxSize 32
+    set LoopMinVolume -10000
+    set IsSprite 1
+    set LineHead "0,0,0"
+    set LineTailTint 255
+}
+object WeatherElementRain:WeatherElement {
+    set MapTagName "MapAllowRain"
+    set MinElements 80
+    set MaxElements 240
+    set BoxSize 4
+    set FallRate 9.0
+    set LoopSound "Ambient:rain"
+    set LoopMinVolume -2000
+    set HasThunder 1
+    set IsWet 1
+    set VoiceClass "rain"
+    set LineHead "120,120,150"
+    set LineTail "120,120,120"
+    set LineTailTint 90
+    set IsSprite 0
+    set IntensityRange 32
+}
+object WeatherElementSnow:WeatherElement {
+    set MapTagName "MapAllowSnow"
+    set MinElements 120
+    set MaxElements 350
+    set FallRate 0.7
+    set TextureScale 0.08
+    set IsSprite 1
+}
+)";
+        const pp::WeatherScript ws = pp::parseWeatherScript(weatherText);
+        FR_REQUIRE(ws.diagnostics.empty());
+        FR_REQUIRE(ws.hasWeatherObject);
+        FR_REQUIRE(ws.weather.thunderCues.size() == 1u);
+        FR_REQUIRE_NEAR(ws.weather.thunderCues[0].minPrecipitation, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(ws.weather.thunderCues[0].maxPrecipitation, 1.0, 1e-6);
+        FR_REQUIRE(ws.weather.thunderCues[0].soundRef == "[Weather:thunder01]");
+        FR_REQUIRE(ws.weather.lightningModels.size() == 1u);
+        FR_REQUIRE(ws.weather.elementNames.size() == 1u);
+        const pp::WeatherElementSpec* rain = ws.findElementByMapTag("MapAllowRain");
+        FR_REQUIRE(rain != nullptr && rain->minElements == 80 && rain->maxElements == 240);
+        FR_REQUIRE_NEAR(rain->fallRate, 9.0, 1e-5);
+        FR_REQUIRE(rain->hasThunder && rain->isWet && !rain->isSprite);
+        FR_REQUIRE(rain->loopMinVolume == -2000 && rain->intensityRange == 32);
+        FR_REQUIRE(rain->lineHead.r == 120u && rain->lineHead.g == 120u && rain->lineHead.b == 150u);
+        FR_REQUIRE(rain->lineTailTint == 90u);
+        const pp::WeatherElementSpec* snow = ws.findElementByMapTag("MapAllowSnow");
+        FR_REQUIRE(snow != nullptr && snow->isSprite && !snow->hasThunder && !snow->isWet);
+        FR_REQUIRE(snow->loopMinVolume == -10000); // inherited from WeatherElement
+        FR_REQUIRE_NEAR(snow->textureScale, 0.08, 1e-5);
 
         const std::string dinoText = R"(
 object Dinosaur {
@@ -6626,6 +6690,17 @@ void runCorpusTests(const fs::path& sssRoot,
         FR_REQUIRE(equip.findByKind(pp::EquipmentKind::MappingDevice) != nullptr);
         FR_REQUIRE(equip.findByKind(pp::EquipmentKind::CoverScent) != nullptr);
         equipCount = equip.items.size();
+    }
+    const fs::path weatherPath = sssRoot / "weather.sss";
+    if (fs::exists(weatherPath)) {
+        const pp::WeatherScript weather = pp::parseWeatherScript(readTextFile(weatherPath));
+        FR_REQUIRE(weather.diagnostics.empty());
+        FR_REQUIRE(weather.hasWeatherObject);
+        FR_REQUIRE(weather.weather.thunderCues.size() == 2u);
+        FR_REQUIRE(weather.weather.lightningModels.size() == 1u);
+        FR_REQUIRE(weather.weather.elementNames.size() == 1u);
+        FR_REQUIRE(weather.findElementByMapTag("MapAllowRain") != nullptr);
+        FR_REQUIRE(weather.findElementByMapTag("MapAllowSnow") != nullptr);
     }
 
     std::optional<pp::Catalog> catalog;
