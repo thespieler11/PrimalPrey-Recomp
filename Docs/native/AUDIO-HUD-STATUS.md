@@ -2900,3 +2900,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2727`: Release x64 succeeded cleanly (`Exit=0`, `8.13s`).
   - Full CTest `2728`: `82/82` passed (`100%`, `21.40 sec`, `Exit=0`).
+
+## Turn 170 — `AudioBusController` & `SoundRuntime` `set`/Cvar Arity Hardening
+- **Changed**:
+  - `Native/audio/audio_bus.cpp`:
+    - Rejected multi-line commands (`\r`/`\n`) in `AudioBusController::executeCommand` with `"Single-line audio bus command required."`.
+    - Populated `outMessage` with `"Usage: [set] <interfacemusic|snd_music|bus|duck> <value>"` on empty/whitespace input instead of returning `false` silently.
+  - `Native/audio/sound_runtime.cpp`:
+    - Handled bare `set` with an explicit `Usage: set <...>` message.
+    - Hardened `set`-prefixed and bare sound cvar dispatch (`sound`, `sound3d`/`3dsound`/`snd_3denabled`, `snd_3dsoftware`, `snd_3dresolution`, `ambisounds`, `ambientanimals`/`snd_ambientanimals`) so missing values and excess arity return each cvar's own `Usage:` message instead of falling through to `AudioBusController::executeCommand`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 15 regression assertions covering bare `set`, missing/excess arity on sound cvars (bare and `set`-prefixed), and `AudioBusController` empty/multi-line rejection.
+- **Verification**:
+  - Build `2729`: Release x64 succeeded cleanly (`Exit=0`, `8.28s`).
+  - Full CTest `2730`: `82/82` passed (`100%`, `20.99 sec`, `Exit=0`).

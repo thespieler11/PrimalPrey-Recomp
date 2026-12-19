@@ -10120,6 +10120,57 @@ object HexDino
                 check(!rt.executeConsoleCommand("sound boguscmd extra", &msg) &&
                           msg == "Unknown sound subcommand: boguscmd (try: sound help)",
                       "sound rejects unknown multi-token subcommand with message");
+                check(!rt.executeConsoleCommand("set", &msg) &&
+                          msg.rfind("Usage: set ", 0) == 0,
+                      "bare set command returns Usage message");
+                check(!rt.executeConsoleCommand("set sound", &msg) &&
+                          msg == "Usage: sound <0|1|on|off>",
+                      "set sound missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set sound 1 extra", &msg) &&
+                          msg == "Usage: sound <0|1|on|off>",
+                      "set sound excess arity returns Usage message");
+                check(!rt.executeConsoleCommand("sound3d", &msg) &&
+                          msg == "Usage: sound3d <0|1|on|off>",
+                      "sound3d missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set snd_3denabled 1 extra", &msg) &&
+                          msg == "Usage: snd_3denabled <0|1|on|off>",
+                      "set snd_3denabled excess arity returns Usage message");
+                check(!rt.executeConsoleCommand("snd_3dsoftware", &msg) &&
+                          msg == "Usage: snd_3dsoftware <0|1|on|off>",
+                      "snd_3dsoftware missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set snd_3dsoftware 1 extra", &msg) &&
+                          msg == "Usage: snd_3dsoftware <0|1|on|off>",
+                      "set snd_3dsoftware excess arity returns Usage message");
+                check(!rt.executeConsoleCommand("snd_3dresolution", &msg) &&
+                          msg == "Usage: snd_3dresolution <int>",
+                      "snd_3dresolution missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set snd_3dresolution 2 extra", &msg) &&
+                          msg == "Usage: snd_3dresolution <int>",
+                      "set snd_3dresolution excess arity returns Usage message");
+                check(!rt.executeConsoleCommand("ambisounds", &msg) &&
+                          msg == "Usage: ambisounds <0|1|on|off>",
+                      "ambisounds missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set ambisounds 1 extra", &msg) &&
+                          msg == "Usage: ambisounds <0|1|on|off>",
+                      "set ambisounds excess arity returns Usage message");
+                check(!rt.executeConsoleCommand("ambientanimals", &msg) &&
+                          msg == "Usage: ambientanimals <0|1|on|off>",
+                      "ambientanimals missing value returns Usage message");
+                check(!rt.executeConsoleCommand("set ambientanimals 1 extra", &msg) &&
+                          msg == "Usage: ambientanimals <0|1|on|off>",
+                      "set ambientanimals excess arity returns Usage message");
+            }
+
+            // AudioBusController empty & multi-line command symmetry.
+            {
+                pp::audio::AudioBusController bus;
+                std::string msg = "stale";
+                check(!bus.executeCommand("   ", &msg) &&
+                          msg == "Usage: [set] <interfacemusic|snd_music|bus|duck> <value>",
+                      "AudioBusController empty command sets Usage message");
+                check(!bus.executeCommand("bus sfx 0.5\nbus ui 0.2", &msg) &&
+                          msg == "Single-line audio bus command required.",
+                      "AudioBusController rejects multi-line command");
             }
         }
     }

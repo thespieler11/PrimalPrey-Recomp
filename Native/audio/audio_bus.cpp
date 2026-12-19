@@ -180,8 +180,18 @@ SpatialSoundParams AudioBusController::applyBusGain(AudioBus bus,
 }
 
 bool AudioBusController::executeCommand(std::string_view command, std::string* outMessage) {
+    if (command.find_first_of("\r\n") != std::string_view::npos) {
+        if (outMessage) {
+            *outMessage = "Single-line audio bus command required.";
+        }
+        return false;
+    }
+
     const auto tokens = splitTokens(command);
     if (tokens.empty()) {
+        if (outMessage) {
+            *outMessage = "Usage: [set] <interfacemusic|snd_music|bus|duck> <value>";
+        }
         return false;
     }
 

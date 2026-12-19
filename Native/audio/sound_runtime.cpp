@@ -3341,14 +3341,22 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
     }
 
-    std::size_t varIdx = (tokens[0] == "set" && tokens.size() >= 3) ? 1 : 0;
-    if (tokens.size() == varIdx + 2) {
+    if (tokens[0] == "set" && tokens.size() == 1) {
+        if (outMessage) {
+            *outMessage = "Usage: set <sound|sound3d|snd_3denabled|snd_3dsoftware|snd_3dresolution|ambisounds|ambientanimals|interfacemusic|snd_music|bus|duck> <value>";
+        }
+        return false;
+    }
+
+    const std::size_t varIdx = (tokens[0] == "set" && tokens.size() >= 2) ? 1 : 0;
+    if (varIdx < tokens.size()) {
         const std::string_view var = tokens[varIdx];
-        const std::string_view valTok = tokens[varIdx + 1];
+        const bool hasValue = (tokens.size() == varIdx + 2);
+        const std::string_view valTok = hasValue ? std::string_view(tokens[varIdx + 1]) : std::string_view{};
         bool flag = false;
 
         if (var == "sound") {
-            if (parseBoolToken(valTok, flag)) {
+            if (hasValue && parseBoolToken(valTok, flag)) {
                 setSoundEnabled(flag);
                 if (outMessage) {
                     *outMessage = std::string(flag ? kMsgSoundOn : kMsgSoundOff);
@@ -3361,7 +3369,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (var == "sound3d" || var == "3dsound" || var == kCvarSnd3DEnabled) {
-            if (parseBoolToken(valTok, flag)) {
+            if (hasValue && parseBoolToken(valTok, flag)) {
                 setSound3DEnabled(flag);
                 if (outMessage) {
                     *outMessage = std::string(flag ? kMsgSound3DOn : kMsgSound3DOff);
@@ -3374,7 +3382,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (var == kCvarSnd3DSoftware) {
-            if (parseBoolToken(valTok, flag)) {
+            if (hasValue && parseBoolToken(valTok, flag)) {
                 setSound3DSoftware(flag);
                 if (outMessage) {
                     *outMessage = flag ? "3D software mixing enabled." : "3D software mixing disabled.";
@@ -3388,7 +3396,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         if (var == kCvarSnd3DResolution) {
             int parsed = 0;
-            if (parseIntToken(valTok, parsed)) {
+            if (hasValue && parseIntToken(valTok, parsed)) {
                 setSound3DResolution(parsed);
                 if (outMessage) {
                     *outMessage = "snd_3dresolution = " + std::to_string(sound3DResolution_);
@@ -3401,7 +3409,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (var == kCmdAmbiSounds) {
-            if (parseBoolToken(valTok, flag)) {
+            if (hasValue && parseBoolToken(valTok, flag)) {
                 setAmbientSoundsEnabled(flag);
                 if (outMessage) {
                     *outMessage = flag ? "Ambient sounds enabled." : "Ambient sounds disabled.";
@@ -3414,7 +3422,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (var == kCvarAmbientAnimals || var == kCvarAmbientAnimalsAlias) {
-            if (parseBoolToken(valTok, flag)) {
+            if (hasValue && parseBoolToken(valTok, flag)) {
                 setAmbientAnimalsEnabled(flag);
                 if (outMessage) {
                     *outMessage = std::string(flag ? kMsgAmbientAnimalsOn : kMsgAmbientAnimalsOff);
