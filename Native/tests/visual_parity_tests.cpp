@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <iostream>
 #include <vector>
 
@@ -18,7 +19,8 @@ int main() {
     int failures = 0;
     auto check = [&](bool cond, const char* msg) {
         if (!cond) {
-            std::cerr << "FAIL: " << msg << "\n";
+            std::fprintf(stderr, "FAIL: %s\n", msg);
+            std::fflush(stderr);
             ++failures;
         }
     };
@@ -282,11 +284,214 @@ int main() {
         check(nonZeroPixels > 0u, "WARP smoke rendered non-zero pixels");
     }
 
+    // -------------------------------------------------------------------------
+    // Multi-frame WARP verification:
+    //   a) Dynamic viewmodel transform updates (recoil kick -> recovery)
+    //   b) Weather particle submission + lightning flash decay + water UV scroll
+    //   c) TOD fog-color transitions (day vs night) producing distinct D3D11 output
+    // -------------------------------------------------------------------------
+    try {
+    constexpr std::string_view kSmokeWeatherSss = R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set BoxSize 16
+    set IsSprite 1
+}
+object WeatherElementRain:WeatherElement
+{
+    set MinElements 16
+    set MaxElements 48
+    set DragFactor 0.05
+    set FallRate 9.0
+    set DropRange 0.4
+    set IsWet 1
+    set BoxSize 4
+    set LineHead "180,190,220"
+    set LineHeadTint 255
+    set LineTail "120,120,160"
+    set LineTailTint 90
+    set IsSprite 0
+    set IntensityRange 32
+}
+)";
+    const WeatherProfile weatherProfile = parseWeatherSss(kSmokeWeatherSss);
+    sess.weatherProfile = &weatherProfile;
+    sess.rig.sky.activeWeatherSpec = weatherProfile.findElement("WeatherElementRain");
+    sess.report.activeWeatherElementName = "WeatherElementRain";
+    sess.rig.sky.entries.clear();
+
+    StockTodFogEntry dayEntry{};
+    dayEntry.slot.slotIndex = 0u;
+    dayEntry.slot.backgroundFile = "day.stx";
+    dayEntry.slot.skyboxStem = "day";
+    dayEntry.slot.startMinute = 360;
+    dayEntry.slot.endMinute = 1080;
+    dayEntry.slot.hasExplicitStart = true;
+    dayEntry.slot.hasExplicitEnd = true;
+    dayEntry.fog.hasFog = true;
+    dayEntry.fog.hasColorRgbTag = true;
+    dayEntry.fog.hasRangeNearTag = true;
+    dayEntry.fog.hasRangeFarTag = true;
+    dayEntry.fog.fogGateEnabled = true;
+    dayEntry.fog.colorRgb = {188u, 246u, 255u};
+    dayEntry.fog.packedColorRgb = 0x00BCF6FFu;
+    dayEntry.fog.waterRgb = StockRgb8{19u, 17u, 35u};
+    dayEntry.fog.rangeNearScaled = 10.0f;
+    dayEntry.fog.rangeFarScaled = 2000.0f;
+
+    StockTodFogEntry nightEntry = dayEntry;
+    nightEntry.slot.slotIndex = 1u;
+    nightEntry.slot.backgroundFile = "night.stx";
+    nightEntry.slot.skyboxStem = "night";
+    nightEntry.slot.startMinute = 1080;
+    nightEntry.slot.endMinute = 1800; // wraps past midnight [18:00..06:00)
+    nightEntry.fog.colorRgb = {12u, 18u, 42u};
+    nightEntry.fog.packedColorRgb = 0x000C122Au;
+    nightEntry.fog.rangeFarScaled = 500.0f;
+
+    sess.rig.sky.entries.push_back(dayEntry);
+    sess.rig.sky.entries.push_back(nightEntry);
+
+    auto measureAverageLuma = [&]() -> double {
+        context->CopyResource(stagingTex.get(), colorTex.get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+        if (FAILED(mapHr) || m.pData == nullptr) {
+            return -1.0;
+        }
+        double sum = 0.0;
+        const auto* base = static_cast<const std::uint8_t*>(m.pData);
+        for (UINT y = 0u; y < kH; ++y) {
+            const auto* row = base + static_cast<std::size_t>(y) * m.RowPitch;
+            for (UINT x = 0u; x < kW; ++x) {
+                sum += static_cast<double>(row[x * 4u + 0u]) +
+                       static_cast<double>(row[x * 4u + 1u]) +
+                       static_cast<double>(row[x * 4u + 2u]);
+            }
+        }
+        context->Unmap(stagingTex.get(), 0u);
+        return sum / (static_cast<double>(kW) * static_cast<double>(kH) * 3.0);
+    };
+
+    pipeline.setTimeOfDay(720); // Noon
+    pipeline.setWeatherIntensity(1.0f);
+    pipeline.triggerLightning(1.0f);
+    in.activeOptic = OpticsOverlayKind::None;
+    in.nightVisionActive = false;
+    in.playerMoveSpeedMps = 4.0f;
+
+    TextureRef rainTex{};
+    rainTex.id = 2u;
+    rainTex.bound = true;
+    rainTex.name = "rain_streak";
+
+    float prevLightning = 2.0f;
+    float prevWaterU = -1.0f;
+    float firstVmZ = 0.0f;
+    float lastVmZ = 0.0f;
+    double dayLuma = 0.0;
+    std::size_t submittedParticleFrames = 0u;
+
+    for (int f = 0; f < 5; ++f) {
+        FieldTickResult tick{};
+        if (f == 0) {
+            tick.sim.weapon.fired = true;
+        }
+        const LiveVisualsFrameOutput fo = pipeline.stepFrame(in, (f == 0) ? &tick : nullptr, nullptr);
+        const D3D11VisualFrameBinding fb = buildD3D11VisualFrameBinding(fo);
+        applyVisualFrameToSubmitter(submitter, fb);
+
+        check(fb.fogClampedToWall && fb.fog.end <= fb.farClip,
+              "multi-frame WARP enforces mandatory fog wall clamp");
+        check(!submitter.nightVisionActive(),
+              "multi-frame WARP clears nightVisionActive when optic disabled");
+        check(fb.lightningFlash < prevLightning,
+              "multi-frame WARP lightning flash decays monotonically");
+        prevLightning = fb.lightningFlash;
+        check(fb.waterUvOffset[0] > prevWaterU,
+              "multi-frame WARP water UV offset advances monotonically");
+        prevWaterU = fb.waterUvOffset[0];
+
+        DrawBatch vmBatch = makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite);
+        applyViewmodelTransformToBatch(vmBatch, fb.viewmodelTransform);
+        if (f == 0) {
+            firstVmZ = vmBatch.world[3][2];
+        }
+        lastVmZ = vmBatch.world[3][2];
+
+        // Refresh policy with frame's clamped fog range and color.
+        viewCfg.original = BoundaryFogRange{fb.fog.start, fb.fog.end, fb.farClip};
+        viewCfg.custom = BoundaryFogRange{fb.fog.start, fb.fog.end, fb.farClip};
+        viewCfg.color = fb.fog.color;
+        BoundaryFogPolicy framePolicy(poly, viewCfg, 5.f);
+        target.boundaryFog = &framePolicy;
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+        hr = submitSkyPassWithVisualFrame(submitter, target, fb, nullptr, 0.5f);
+        check(SUCCEEDED(hr), "multi-frame sky pass succeeded");
+
+        if (!fo.weatherParticles.empty()) {
+            hr = submitWeatherParticlesWithVisualFrame(
+                submitter, target, fb, fo.weatherParticles, identityMatrix(),
+                rainTex, whiteSrv.get(), 0.02f, 48u, d3d11::BlendMode::Additive);
+            check(SUCCEEDED(hr), "multi-frame weather particles pass succeeded");
+            ++submittedParticleFrames;
+        }
+
+        hr = submitViewmodelBatchWithVisualFrame(
+            submitter, target, fb,
+            makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite),
+            whiteSrv.get(), true, d3d11::BlendMode::Standard);
+        check(SUCCEEDED(hr), "multi-frame viewmodel pass succeeded");
+
+        if (f == 4) {
+            dayLuma = measureAverageLuma();
+        }
+    }
+
+    check(submittedParticleFrames == 5u,
+          "multi-frame WARP submitted live weather particles on all 5 frames");
+    check(firstVmZ < 0.0f && lastVmZ > firstVmZ,
+          "multi-frame WARP viewmodel recoil kick recovered toward rest");
+
+    // Step to midnight (0) and verify sky/fog color transition changes rendered D3D11 luminance.
+    pipeline.setTimeOfDay(0);
+    pipeline.setWeatherIntensity(0.0f);
+    const LiveVisualsFrameOutput nightOut = pipeline.stepFrame(in, nullptr, nullptr);
+    const D3D11VisualFrameBinding nightBind = buildD3D11VisualFrameBinding(nightOut);
+    viewCfg.original = BoundaryFogRange{nightBind.fog.start, nightBind.fog.end, nightBind.farClip};
+    viewCfg.custom = BoundaryFogRange{nightBind.fog.start, nightBind.fog.end, nightBind.farClip};
+    viewCfg.color = nightBind.fog.color;
+    BoundaryFogPolicy nightPolicy(poly, viewCfg, 5.f);
+    target.boundaryFog = &nightPolicy;
+    context->ClearRenderTargetView(rtv.get(), clearColor);
+    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+    hr = submitSkyPassWithVisualFrame(submitter, target, nightBind, nullptr, 0.5f);
+    check(SUCCEEDED(hr), "night sky pass succeeded");
+    const double nightLuma = measureAverageLuma();
+    check(dayLuma > nightLuma + 20.0,
+          "TOD fog/sky transition lowers rendered D3D11 luminance from day to night");
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
+        std::fflush(stderr);
+        ++failures;
+    }
+
     if (failures != 0) {
-        std::cerr << failures << " visuals D3D11 WARP smoke check(s) failed\n";
+        std::fprintf(stderr, "%d visuals D3D11 WARP smoke check(s) failed\n", failures);
+        std::fflush(stderr);
         return 1;
     }
-    std::cout << "visuals D3D11 WARP smoke passed\n";
+    std::fprintf(stdout, "visuals D3D11 WARP smoke passed\n");
+    std::fflush(stdout);
     return 0;
 }
 
