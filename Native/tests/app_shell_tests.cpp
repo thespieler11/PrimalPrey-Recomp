@@ -3392,6 +3392,90 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(tracker.history().size() > 0u);
         host.shutdown(false);
     }
+
+    // Corpus preset-switch INI round-trip + WM_DPICHANGED / WM_DISPLAYCHANGE on AppShellWin32Host.
+    {
+        const std::filesystem::path tmpIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_corpus_preset_dpi.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+
+        const std::string sssArg = "--sss=" + missionsPath.string();
+        const std::string iniArg = "--settings=" + tmpIni.string();
+        const std::string contractArg = "--contract=" + catalog.front().selection.contractId;
+        const char* argv[] = {"app_shell", sssArg.c_str(), iniArg.c_str(), contractArg.c_str()};
+
+        AppShellWin32Host host;
+        const ShellHostStartupResult startRes = host.startup(4, argv);
+        CHECK(startRes.ok && !startRes.exitEarly && startRes.loadedCatalog && startRes.selectedInitialContract);
+
+        auto& driver = host.driver();
+        auto& settings = driver.settingsModel();
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        auto packWH = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+            return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+        };
+        auto packDpi = [](std::uint16_t x, std::uint16_t y) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(y) << 16) | x);
+        };
+
+        // Switch Default -> HighRefreshCompetitive -> apply & persist via host.shutdown(true).
+        applySettingsPreset(settings, ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(settings.isDirty());
+        CHECK(host.applyWorkingSettings());
+        CHECK(driver.controller().shell().display().refreshHz == 240);
+        CHECK(!driver.controller().shell().display().vsync);
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 90.0f, 1e-4));
+
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packWH(2560, 1440));
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+        const Win32HostFrameReport rep1 = host.stepFrame(1.0 / 240.0, 0.001, noop);
+        CHECK(rep1.displayChanged && rep1.displayChangeWidth == 2560 && rep1.displayChangeHeight == 1440);
+        CHECK(rep1.dpiChanged && rep1.prevDpi == 96 && rep1.dpiX == 144 && rep1.dpiY == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4));
+        const std::string diag1 = host.formatFrameDiagnostics(rep1);
+        CHECK(diag1.find("displayChanged=1(2560x1440)") != std::string::npos);
+        CHECK(diag1.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+
+        CHECK(host.shutdown(true));
+        CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+
+        // Reload INI in a fresh host instance, verify HighRefreshCompetitive persisted,
+        // then switch to ControllerCouch, apply with WM_DPICHANGED(192), and save again.
+        AppShellWin32Host host2;
+        const ShellHostStartupResult startRes2 = host2.startup(4, argv);
+        CHECK(startRes2.ok && startRes2.loadedSettings && startRes2.loadedCatalog);
+        CHECK(host2.driver().controller().shell().display().refreshHz == 240);
+        CHECK(!host2.driver().controller().shell().display().vsync);
+        CHECK(approxEq(host2.driver().controller().shell().display().verticalFovDegrees, 90.0f, 1e-4));
+
+        auto& settings2 = host2.driver().settingsModel();
+        applySettingsPreset(settings2, ShellSettingsPreset::ControllerCouch);
+        CHECK(settings2.isDirty());
+        CHECK(host2.applyWorkingSettings());
+        CHECK(host2.driver().controller().shell().display().refreshHz == 60);
+        CHECK(host2.driver().controller().shell().display().vsync);
+        CHECK(approxEq(host2.driver().controller().shell().display().verticalFovDegrees, 68.0f, 1e-4));
+
+        host2.dispatchWindowMessage(win32_window_msg::kDpiChanged, packDpi(192, 192), 0);
+        const Win32HostFrameReport rep2 = host2.stepFrame(1.0 / 60.0, 0.002, noop);
+        CHECK(rep2.dpiChanged && rep2.prevDpi == 96 && rep2.dpiX == 192);
+        CHECK(approxEq(host2.windowDpiScale(), 2.0f, 1e-4));
+        CHECK(host2.shutdown(true));
+
+        // Verify ControllerCouch survived final INI round-trip.
+        AppSettings reloaded{};
+        const AppSettingsParseResult parseRes = loadAppSettingsFile(tmpIni, reloaded);
+        CHECK(parseRes.ok && parseRes.malformedLines == 0 && parseRes.ignoredKeys == 0);
+        CHECK(reloaded.display.refreshHz == 60);
+        CHECK(reloaded.display.vsync);
+        CHECK(approxEq(reloaded.display.verticalFovDegrees, 68.0f, 1e-4));
+        CHECK(approxEq(reloaded.sensitivity.moveDeadzone, 0.16f, 1e-4));
+        CHECK(reloaded.sensitivity.toggleCrouch && reloaded.sensitivity.toggleSprint && reloaded.sensitivity.autoReload);
+
+        std::filesystem::remove(tmpIni, ec);
+    }
 }
 
 } // namespace
