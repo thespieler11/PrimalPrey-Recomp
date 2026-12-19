@@ -2534,3 +2534,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 143)
 - Build `2659` (`Run-AudioHud.ps1 -Action build -Num 2659`): built Release x64 targets cleanly (`Exit=0`, `6.54s`).
 - Full CTest `2660` (no filter, 82 tests): `82/82` passed (`100%`, `21.10 sec`, `Exit=0`).
+
+## Implemented (Turn 144)
+- `Native/audio/weather_audio.cpp`:
+  - Rejected inverted thunder precipitation bounds (`minVal > maxVal`) in `parseThunderValue()` so unmatchable entries are dropped instead of silently polluting `WeatherAudioConfig::thunder`.
+  - Normalized `elem.maxElements = elem.minElements` when `elem.maxElements < elem.minElements` in `parseWeatherAudioConfig()` after applying inheritance chain and element fields.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Fixed the `kHexWeather` test fixture to use `object Weather` (so `parseThunderValue()` is actually exercised) and added assertions for inverted thunder bounds (`"0.8:0.2:[Weather:thunder_inv]"`) alongside a valid control (`"0.2:0.8:[Weather:thunder_ok]"`).
+  - Added `WeatherElementInverted` (`MinElements 200`, `MaxElements 50`) normalization check verifying `maxElements == 200`.
+
+## Verification (Turn 144)
+- Build `2661` (`Run-AudioHud.ps1 -Action build -Num 2661`): built Release x64 targets cleanly (`Exit=0`, `4.69s`).
+- Full CTest `2662` (no filter, 82 tests): `82/82` passed (`100%`, `20.98 sec`, `Exit=0`).

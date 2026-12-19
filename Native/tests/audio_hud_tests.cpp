@@ -8688,15 +8688,25 @@ object TestDino
               "AudioBusController rejects uppercase hex float music token 0X1p0");
 
         constexpr const char* kHexWeather = R"(
-object WeatherElementHex:WeatherElement
+object Weather
 {
-    set Thunder00 0x1p0:1.0:[Weather:thunder_hex_min]
-    set Thunder01 0.0:0X1p0:[Weather:thunder_hex_max]
+    set Thunder00 "0x1p0:1.0:[Weather:thunder_hex_min]"
+    set Thunder01 "0.0:0X1p0:[Weather:thunder_hex_max]"
+    set Thunder02 "0.8:0.2:[Weather:thunder_inv]"
+    set Thunder03 "0.2:0.8:[Weather:thunder_ok]"
+}
+object WeatherElementInverted:WeatherElement
+{
+    set MinElements 200
+    set MaxElements 50
 }
 )";
         const auto hexWeather = pp::audio::parseWeatherAudioConfig(pp::sss::parse(kHexWeather));
-        check(hexWeather.thunder.empty(),
-              "parseWeatherAudioConfig rejects hex float thunder bounds");
+        check(hexWeather.thunder.size() == 1 && hexWeather.thunder[0].soundStem == "thunder_ok",
+              "parseWeatherAudioConfig rejects hex float and inverted thunder bounds");
+        const auto* invElem = hexWeather.findElement("WeatherElementInverted");
+        check(invElem != nullptr && invElem->minElements == 200 && invElem->maxElements == 200,
+              "parseWeatherAudioConfig normalizes maxElements >= minElements");
 
         constexpr const char* kHexDino = R"(
 object HexDino

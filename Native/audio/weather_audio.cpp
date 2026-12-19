@@ -136,6 +136,9 @@ bool parseThunderValue(std::string_view key,
     if (errno != 0 || endMax != maxStr.c_str() + maxStr.size() || !std::isfinite(maxVal)) {
         return false;
     }
+    if (minVal > maxVal) {
+        return false;
+    }
 
     std::string_view ref = trimAscii(s.substr(secondColon + 1));
     if (ref.size() >= 2 && ref.front() == '[' && ref.back() == ']') {
@@ -286,6 +289,9 @@ WeatherAudioConfig parseWeatherAudioConfig(const pp::sss::Document& doc) {
             applyElementFields(elem, **it);
         }
         applyElementFields(elem, obj);
+        if (elem.maxElements < elem.minElements) {
+            elem.maxElements = elem.minElements;
+        }
 
         config.elements.push_back(std::move(elem));
     }
