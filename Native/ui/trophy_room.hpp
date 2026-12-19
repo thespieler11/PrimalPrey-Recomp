@@ -233,9 +233,10 @@ public:
     }
 
     const TrophyRoomSign* findByActor(std::string_view actorName) const noexcept {
-        if (!hasNonWhitespace(actorName)) return nullptr;
+        const std::string_view trimmed = trimAscii(actorName);
+        if (trimmed.empty()) return nullptr;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.actorName, actorName)) {
+            if (::pp::detail::hunt::iequalsAscii(s.actorName, trimmed)) {
                 return &s;
             }
         }
@@ -295,9 +296,10 @@ public:
 
     TrophyWeightStats weightStatsForSpecies(std::string_view species) const noexcept {
         TrophyWeightStats stats;
-        if (!hasNonWhitespace(species)) return stats;
+        const std::string_view trimmed = trimAscii(species);
+        if (trimmed.empty()) return stats;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, trimmed)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -307,9 +309,10 @@ public:
 
     TrophyWeightStats weightStatsForZone(std::string_view zone) const noexcept {
         TrophyWeightStats stats;
-        if (!hasNonWhitespace(zone)) return stats;
+        const std::string_view trimmed = trimAscii(zone);
+        if (trimmed.empty()) return stats;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.mapName, zone)) {
+            if (matchesKeyOrUnknown(s.trophy.mapName, trimmed)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -319,9 +322,10 @@ public:
 
     TrophyWeightStats weightStatsForMission(std::string_view mission) const noexcept {
         TrophyWeightStats stats;
-        if (!hasNonWhitespace(mission)) return stats;
+        const std::string_view trimmed = trimAscii(mission);
+        if (trimmed.empty()) return stats;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.missionLabel, mission)) {
+            if (matchesKeyOrUnknown(s.missionLabel, trimmed)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -331,9 +335,10 @@ public:
 
     TrophyWeightStats weightStatsForSex(std::string_view sex) const noexcept {
         TrophyWeightStats stats;
-        if (!hasNonWhitespace(sex)) return stats;
+        const std::string_view trimmed = trimAscii(sex);
+        if (trimmed.empty()) return stats;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.sexLabel, sex)) {
+            if (matchesKeyOrUnknown(s.sexLabel, trimmed)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -388,10 +393,11 @@ public:
     static const TrophyBucketSummary* findBucketByKey(
         const std::vector<TrophyBucketSummary>& buckets,
         std::string_view query) noexcept {
-        if (!hasNonWhitespace(query)) return nullptr;
+        const std::string_view trimmed = trimAscii(query);
+        if (trimmed.empty()) return nullptr;
         for (const auto& bucket : buckets) {
-            if (::pp::detail::hunt::iequalsAscii(bucket.key, query) ||
-                ::pp::detail::hunt::iequalsAscii(bucket.label, query)) {
+            if (::pp::detail::hunt::iequalsAscii(bucket.key, trimmed) ||
+                ::pp::detail::hunt::iequalsAscii(bucket.label, trimmed)) {
                 return &bucket;
             }
         }
@@ -569,9 +575,10 @@ public:
         std::string_view zone,
         TrophySortOrder order = TrophySortOrder::SlotIndex) const {
         std::vector<const TrophyRoomSign*> out;
-        if (!hasNonWhitespace(zone)) return out;
+        const std::string_view trimmed = trimAscii(zone);
+        if (trimmed.empty()) return out;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.mapName, zone)) {
+            if (matchesKeyOrUnknown(s.trophy.mapName, trimmed)) {
                 out.push_back(&s);
             }
         }
@@ -583,9 +590,10 @@ public:
         std::string_view mission,
         TrophySortOrder order = TrophySortOrder::SlotIndex) const {
         std::vector<const TrophyRoomSign*> out;
-        if (!hasNonWhitespace(mission)) return out;
+        const std::string_view trimmed = trimAscii(mission);
+        if (trimmed.empty()) return out;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.missionLabel, mission)) {
+            if (matchesKeyOrUnknown(s.missionLabel, trimmed)) {
                 out.push_back(&s);
             }
         }
@@ -595,9 +603,10 @@ public:
 
     std::vector<const TrophyRoomSign*> signsForSpecies(std::string_view species) const {
         std::vector<const TrophyRoomSign*> out;
-        if (!hasNonWhitespace(species)) return out;
+        const std::string_view trimmed = trimAscii(species);
+        if (trimmed.empty()) return out;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, trimmed)) {
                 out.push_back(&s);
             }
         }
@@ -625,10 +634,11 @@ public:
     }
 
     const TrophyRoomSign* heaviestForSpecies(std::string_view species) const noexcept {
-        if (!hasNonWhitespace(species)) return nullptr;
+        const std::string_view trimmed = trimAscii(species);
+        if (trimmed.empty()) return nullptr;
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, trimmed)) {
                 if (!best || s.trophy.weight > best->trophy.weight) {
                     best = &s;
                 }
@@ -638,10 +648,11 @@ public:
     }
 
     const TrophyRoomSign* lightestForSpecies(std::string_view species) const noexcept {
-        if (!hasNonWhitespace(species)) return nullptr;
+        const std::string_view trimmed = trimAscii(species);
+        if (trimmed.empty()) return nullptr;
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
-            if (matchesKeyOrUnknown(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, trimmed)) {
                 if (!best || s.trophy.weight < best->trophy.weight) {
                     best = &s;
                 }
@@ -682,12 +693,12 @@ public:
     std::vector<const TrophyRoomSign*> filter(std::string_view species = {},
                                               std::string_view sex = {},
                                               std::int32_t minWeight = 0) const {
-        const bool filterSpecies = hasNonWhitespace(species);
-        const bool filterSex = hasNonWhitespace(sex);
+        const std::string_view trimmedSpecies = trimAscii(species);
+        const std::string_view trimmedSex = trimAscii(sex);
         std::vector<const TrophyRoomSign*> out;
         for (const auto& s : signs_) {
-            if (filterSpecies && !matchesKeyOrUnknown(s.trophy.species, species)) continue;
-            if (filterSex && !matchesKeyOrUnknown(s.sexLabel, sex)) continue;
+            if (!trimmedSpecies.empty() && !matchesKeyOrUnknown(s.trophy.species, trimmedSpecies)) continue;
+            if (!trimmedSex.empty() && !matchesKeyOrUnknown(s.sexLabel, trimmedSex)) continue;
             if (s.trophy.weight < minWeight) continue;
             out.push_back(&s);
         }

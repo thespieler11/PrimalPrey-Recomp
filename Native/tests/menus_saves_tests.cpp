@@ -14731,6 +14731,97 @@ void testCareerFlowWeaponSlotNormalizationAndGuards() {
                 "profile-adapter: parseTrophyEntry normalizes blank sex to unknown");
 }
 
+void testLookupTrimmingAndFinishHuntTrophySexNormalization() {
+    // 1. CareerCatalog lookup methods trim ASCII whitespace and reject blank queries.
+    pp::ui::CareerCatalog cat;
+    pp::ui::ContractEntry contract;
+    contract.objectName = "Mission11";
+    contract.displayName = "Test Hunt";
+    contract.mapName = "zone01";
+    cat.contracts.push_back(contract);
+    pp::ui::StoreItem weapon;
+    weapon.kind = pp::ui::StoreItem::Kind::Weapon;
+    weapon.id = "TrankProj";
+    cat.weapons.push_back(weapon);
+    pp::ui::StoreItem equip;
+    equip.kind = pp::ui::StoreItem::Kind::Equipment;
+    equip.id = "Binoculars";
+    cat.equipment.push_back(equip);
+
+    pp::require(cat.findContract("  mission11\t") != nullptr,
+                "career-catalog: findContract trims ASCII whitespace");
+    pp::require(cat.findContract("   ") == nullptr,
+                "career-catalog: findContract rejects whitespace-only query");
+    pp::require(cat.findWeapon("\ttrankproj ") != nullptr,
+                "career-catalog: findWeapon trims ASCII whitespace");
+    pp::require(cat.findWeapon(" \t ") == nullptr,
+                "career-catalog: findWeapon rejects whitespace-only query");
+    pp::require(cat.findEquipment(" binoculars\r\n") != nullptr,
+                "career-catalog: findEquipment trims ASCII whitespace");
+    pp::require(cat.findEquipment("   ") == nullptr,
+                "career-catalog: findEquipment rejects whitespace-only query");
+
+    // 2. CareerFlow::finishHunt normalizes blank/whitespace-only trophy sex to "unknown".
+    pp::ui::HunterProfileState prof;
+    prof.name = "Alex";
+    pp::ui::CareerFlow flow;
+    pp::require(flow.selectProfile(prof).ok, "finish-hunt: selectProfile ok");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::ContractSelect).ok, "finish-hunt: ContractSelect ok");
+    pp::require(flow.selectContract(cat, "Mission11", false).ok, "finish-hunt: selectContract ok");
+    pp::require(flow.enterHuntBriefing().ok, "finish-hunt: enterHuntBriefing ok");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::Loading).ok, "finish-hunt: Loading ok");
+    pp::require(flow.transitionTo(pp::ui::ScreenId::InHunt).ok, "finish-hunt: InHunt ok");
+    pp::ui::PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "Mission11";
+    outcome.trophy = pp::ui::TrophyRecord{"TRex", "   \t", 5000, "zone01", "Mission11"};
+    pp::require(flow.finishHunt(outcome).ok, "finish-hunt: finishHunt ok");
+    pp::require(flow.activeProfile()->trophies.size() == 1u &&
+                    flow.activeProfile()->trophies.front().sex == "unknown",
+                "finish-hunt: normalizes blank trophy sex to unknown");
+
+    // 3. TrophyRoomGallery lookup/filter methods trim leading/trailing ASCII whitespace.
+    const auto gallery = pp::ui::TrophyRoomGallery::build({
+        {"TRex", "male", 5000, "zone01", "Mission11"},
+        {"Raptor", "female", 600, "zone02", "Mission12"},
+    });
+    pp::require(gallery.findByActor("  trophy-trex-0\t") != nullptr,
+                "trophy-gallery: findByActor trims ASCII whitespace");
+    pp::require(gallery.weightStatsForSpecies("  trex  ").count == 1u,
+                "trophy-gallery: weightStatsForSpecies trims ASCII whitespace");
+    pp::require(gallery.weightStatsForZone(" zone02\t").count == 1u,
+                "trophy-gallery: weightStatsForZone trims ASCII whitespace");
+    pp::require(gallery.weightStatsForMission("\tmission11 ").count == 1u,
+                "trophy-gallery: weightStatsForMission trims ASCII whitespace");
+    pp::require(gallery.weightStatsForSex("  MALE ").count == 1u,
+                "trophy-gallery: weightStatsForSex trims ASCII whitespace");
+    pp::require(gallery.signsForZone(" zone01 ").size() == 1u,
+                "trophy-gallery: signsForZone trims ASCII whitespace");
+    pp::require(gallery.signsForMission(" mission12 ").size() == 1u,
+                "trophy-gallery: signsForMission trims ASCII whitespace");
+    pp::require(gallery.signsForSpecies(" raptor ").size() == 1u,
+                "trophy-gallery: signsForSpecies trims ASCII whitespace");
+    pp::require(gallery.heaviestForSpecies("  trex ") != nullptr,
+                "trophy-gallery: heaviestForSpecies trims ASCII whitespace");
+    pp::require(gallery.lightestForSpecies("  raptor\t") != nullptr,
+                "trophy-gallery: lightestForSpecies trims ASCII whitespace");
+    pp::require(gallery.filter("  trex ", "  male ", 4000).size() == 1u,
+                "trophy-gallery: filter trims ASCII whitespace");
+    const auto speciesBuckets = gallery.speciesSummaries();
+    pp::require(pp::ui::TrophyRoomGallery::findBucketByKey(speciesBuckets, "  trex\t") != nullptr,
+                "trophy-gallery: findBucketByKey trims ASCII whitespace");
+
+    // 4. DinopediaCatalog::find trims leading/trailing ASCII whitespace.
+    const auto dinoCat = pp::ui::DinopediaCatalog::buildFromSss(
+        "object TestRaptor:Carnivore\n{\n"
+        "  set desc Swift\n"
+        "}\n");
+    pp::require(dinoCat.find("  testraptor\t") != nullptr,
+                "dinopedia: find trims ASCII whitespace");
+    pp::require(dinoCat.find("   ") == nullptr,
+                "dinopedia: find rejects whitespace-only query");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14860,6 +14951,7 @@ int main(int argc, char** argv) {
         testStrictAsciiIntAndCsvWhitespace();
         testTrophyViewUnknownFilterAndSessionBridgeBackfill();
         testCareerFlowWeaponSlotNormalizationAndGuards();
+        testLookupTrimmingAndFinishHuntTrophySexNormalization();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

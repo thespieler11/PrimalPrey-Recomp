@@ -22,13 +22,14 @@ inline bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
 }
 
+inline std::string_view trimAscii(std::string_view s) noexcept {
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
 inline bool hasNonWhitespace(std::string_view s) noexcept {
-    for (const char c : s) {
-        if (!isSpaceAscii(static_cast<unsigned char>(c))) {
-            return true;
-        }
-    }
-    return false;
+    return !trimAscii(s).empty();
 }
 
 inline std::optional<std::int32_t> parseInt32(std::string_view s) noexcept {
@@ -203,22 +204,28 @@ struct CareerCatalog {
     std::size_t catalogRecordCount = 0; // Optional Dino.cat record count for verification.
 
     const ContractEntry* findContract(std::string_view objectName) const noexcept {
+        const std::string_view trimmed = trimAscii(objectName);
+        if (trimmed.empty()) return nullptr;
         for (const auto& c : contracts) {
-            if (detail::hunt::iequalsAscii(c.objectName, objectName)) return &c;
+            if (detail::hunt::iequalsAscii(c.objectName, trimmed)) return &c;
         }
         return nullptr;
     }
 
     const StoreItem* findWeapon(std::string_view id) const noexcept {
+        const std::string_view trimmed = trimAscii(id);
+        if (trimmed.empty()) return nullptr;
         for (const auto& w : weapons) {
-            if (detail::hunt::iequalsAscii(w.id, id)) return &w;
+            if (detail::hunt::iequalsAscii(w.id, trimmed)) return &w;
         }
         return nullptr;
     }
 
     const StoreItem* findEquipment(std::string_view id) const noexcept {
+        const std::string_view trimmed = trimAscii(id);
+        if (trimmed.empty()) return nullptr;
         for (const auto& e : equipment) {
-            if (detail::hunt::iequalsAscii(e.id, id)) return &e;
+            if (detail::hunt::iequalsAscii(e.id, trimmed)) return &e;
         }
         return nullptr;
     }
@@ -684,7 +691,11 @@ public:
             }
         }
         if (outcome.trophy.has_value() && hasNonWhitespace(outcome.trophy->species)) {
-            activeProfile_->trophies.push_back(*outcome.trophy);
+            TrophyRecord trophy = *outcome.trophy;
+            if (!hasNonWhitespace(trophy.sex)) {
+                trophy.sex = "unknown";
+            }
+            activeProfile_->trophies.push_back(std::move(trophy));
         }
         lastOutcome_ = std::move(outcome);
         return transitionTo(ScreenId::PostHuntSummary);

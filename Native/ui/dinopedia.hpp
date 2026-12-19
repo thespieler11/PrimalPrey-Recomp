@@ -339,14 +339,15 @@ public:
     const std::vector<DinopediaCard>& cards() const noexcept { return cards_; }
 
     const DinopediaCard* find(std::string_view speciesName) const noexcept {
-        bool hasContent = false;
-        for (unsigned char c : speciesName) {
-            if (!detail::dinopedia::isSpaceAscii(c)) {
-                hasContent = true;
-                break;
-            }
+        while (!speciesName.empty() &&
+               detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(speciesName.front()))) {
+            speciesName.remove_prefix(1);
         }
-        if (!hasContent) {
+        while (!speciesName.empty() &&
+               detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(speciesName.back()))) {
+            speciesName.remove_suffix(1);
+        }
+        if (speciesName.empty()) {
             return nullptr;
         }
         for (const auto& c : cards_) {
