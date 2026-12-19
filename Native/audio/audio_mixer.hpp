@@ -325,12 +325,23 @@ public:
     virtual std::size_t setStemPositional(std::string_view /*stem*/, bool /*positional*/) {
         return 0;
     }
+    // Move all active voices matching stem (case-insensitive) in 3D world space
+    // and recompute spatial gains immediately. Returns voices updated.
+    virtual std::size_t setStemPosition(std::string_view /*stem*/, const Vec3& /*position*/) {
+        return 0;
+    }
     // Update 3D attenuation range [minDistance, maxDistance] and rolloffFactor
     // on all active voices matching stem (case-insensitive). Returns voices updated.
     virtual std::size_t setStemRange(std::string_view /*stem*/,
                                      float /*minDistance*/,
                                      float /*maxDistance*/,
                                      float /*rolloffFactor*/ = 1.0f) {
+        return 0;
+    }
+    // Seek all active voices matching stem (case-insensitive) to a playback
+    // position in seconds (clamped for non-looping, wrapped for looping).
+    // Returns voices updated.
+    virtual std::size_t setStemPositionSec(std::string_view /*stem*/, double /*seconds*/) {
         return 0;
     }
     // Smoothly ramp gain on all active voices matching stem (case-insensitive).
@@ -451,10 +462,12 @@ public:
     std::size_t setStemPlaybackRate(std::string_view stem, float rate) override;
     std::size_t setStemLoop(std::string_view stem, bool loop) override;
     std::size_t setStemPositional(std::string_view stem, bool positional) override;
+    std::size_t setStemPosition(std::string_view stem, const Vec3& position) override;
     std::size_t setStemRange(std::string_view stem,
                              float minDistance,
                              float maxDistance,
                              float rolloffFactor = 1.0f) override;
+    std::size_t setStemPositionSec(std::string_view stem, double seconds) override;
     std::size_t fadeStem(std::string_view stem,
                          float targetGain,
                          double durationSec,

@@ -1467,3 +1467,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 77)
 - Build `2433` (`Run-AudioHud.ps1 -Action build -Num 2433`): built Release x64 targets cleanly (`Exit=0`, `3.59s`). (Initial build `2431` succeeded in `11.8s`; test `2432` passed `81/82` and caught the two old `sound help` assertions in `testVoicePosition()` and `testVoiceRange()`, fixed in `2433`.)
 - Full CTest `2434` (no filter, 82 tests): `82/82` passed (`100%`, `20.86 sec`, `Exit=0`).
+
+## Implemented (Turn 78)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setStemPosition(stem, position)` and `setStemPositionSec(stem, seconds)` with default no-op implementations returning `0`.
+- Implemented both in `SoftwareAudioMixer` (case-insensitive stem matching, empty/non-finite input rejection, immediate spatial gain refresh for `setStemPosition`, and non-looping clamp / looping modulo wrap for `setStemPositionSec`). Forwarded both under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND POS <id|stem> <x> <y> <z>` and `SOUND SEEK <id|stem> <sec>` to support non-numeric stem targets (case-insensitive), completing stem-target symmetry across live voice controls.
+- Updated `formatSoundHelp()` entries for `POS` and `SEEK`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testStemPositionAndSeek()` covering `NullAudioBackend` defaults, `setStemPosition` (validation, case-insensitive matching), `setStemPositionSec` (validation, non-looping clamp, looping wrap), and `SoundRuntime` `sound pos <stem>`, `sound seek <stem>`, and `sound help`.
+- Updated the `POS` help assertion in `testVoicePosition()`.
+
+## Verification (Turn 78)
+- Build `2442` (`Run-AudioHud.ps1 -Action build -Num 2442`): built Release x64 targets cleanly (`Exit=0`, `3.73s`). (Initial build `2441` caught `approxEqual` vs `near` helper name in the new test, fixed before `2442`.)
+- Full CTest `2443` (no filter, 82 tests): `82/82` passed (`100%`, `21.64 sec`, `Exit=0`).

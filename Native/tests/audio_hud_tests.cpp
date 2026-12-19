@@ -5180,7 +5180,7 @@ static void testVoicePosition() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("POS <id> <x> <y> <z>") != std::string::npos,
+    check(msg.find("POS <id|stem> <x> <y> <z>") != std::string::npos,
           "sound help documents POS command");
     check(msg.find("3D <id|stem> <on|off>") != std::string::npos,
           "sound help documents 3D command");
@@ -5820,6 +5820,107 @@ static void testStemLoopPositionalAndRange() {
           "sound help documents RANGE <id|stem> <min> <max> [rolloff]");
 }
 
+static void testStemPositionAndSeek() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(nullBackend.setStemPosition("foo", Vec3{1.0f, 2.0f, 3.0f}) == 0,
+          "NullAudioBackend::setStemPosition returns 0");
+    check(nullBackend.setStemPositionSec("foo", 0.5) == 0,
+          "NullAudioBackend::setStemPositionSec returns 0");
+
+    AudioClip clipA;
+    clipA.stem = "pos_seek_a";
+    clipA.sampleRate = 1000;
+    clipA.pcm.assign(2000, 5000); // 2.0 s
+
+    AudioClip clipB;
+    clipB.stem = "pos_seek_b";
+    clipB.sampleRate = 1000;
+    clipB.pcm.assign(2000, 5000);
+
+    SoftwareAudioMixer mixer(44100);
+    SpatialSoundParams pA{};
+    pA.positional = true;
+    pA.loop = false;
+    pA.position = Vec3{0.0f, 0.0f, 5.0f};
+    SpatialSoundParams pALoop = pA;
+    pALoop.loop = true;
+
+    const VoiceHandle a1 = mixer.play(clipA, pA);
+    const VoiceHandle a2 = mixer.play(clipA, pALoop);
+    const VoiceHandle b1 = mixer.play(clipB, pA);
+    check(a1 != kInvalidVoice && a2 != kInvalidVoice && b1 != kInvalidVoice,
+          "played voices for setStemPosition/setStemPositionSec");
+
+    // Validation guards
+    check(mixer.setStemPosition("", Vec3{1.0f, 2.0f, 3.0f}) == 0,
+          "setStemPosition rejects empty stem");
+    check(mixer.setStemPosition("pos_seek_a", Vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}) == 0,
+          "setStemPosition rejects NaN coordinate");
+    check(mixer.setStemPositionSec("", 0.5) == 0,
+          "setStemPositionSec rejects empty stem");
+    check(mixer.setStemPositionSec("pos_seek_a", std::numeric_limits<double>::infinity()) == 0,
+          "setStemPositionSec rejects non-finite seconds");
+
+    // setStemPosition updates only matching stem (case-insensitive)
+    check(mixer.setStemPosition("POS_SEEK_A", Vec3{10.0f, 0.0f, 0.0f}) == 2,
+          "setStemPosition updates both matching voices case-insensitively");
+    check(near(mixer.voicePosition(a1).x, 10.0f, 1e-4f) &&
+              near(mixer.voicePosition(a2).x, 10.0f, 1e-4f),
+          "matching voices moved to x=10");
+    check(near(mixer.voicePosition(b1).x, 0.0f, 1e-4f) &&
+              near(mixer.voicePosition(b1).z, 5.0f, 1e-4f),
+          "non-matching voice position unchanged");
+
+    // setStemPositionSec clamps non-looping and wraps looping voices
+    check(mixer.setStemPositionSec("POS_SEEK_A", 2.5) == 2,
+          "setStemPositionSec updates both matching voices case-insensitively");
+    check(near(static_cast<float>(mixer.voicePositionSec(a1)), 1.999f, 1e-3f),
+          "non-looping voice clamped to clip end");
+    check(near(static_cast<float>(mixer.voicePositionSec(a2)), 0.5f, 1e-3f),
+          "looping voice wrapped modulo clip length");
+    check(near(static_cast<float>(mixer.voicePositionSec(b1)), 0.0f, 1e-3f),
+          "non-matching voice cursor unchanged");
+
+    // SoundRuntime console commands: sound pos <stem> / sound seek <stem>
+    SoftwareAudioMixer rtMixer(44100);
+    SoundRuntime runtime(rtMixer);
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play pos_seek_a 0 0 5 1 0", &msg),
+          "play pos_seek_a #1 for stem pos/seek");
+    check(runtime.executeConsoleCommand("sound play pos_seek_a 0 0 5 1 1", &msg),
+          "play pos_seek_a #2 for stem pos/seek");
+    check(runtime.executeConsoleCommand("sound play pos_seek_b 0 0 5 1 0", &msg),
+          "play pos_seek_b for stem pos/seek");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound pos pos_seek_a 3 4 5", &msg),
+          "sound pos <stem> succeeds");
+    check(msg.find("2 voice(s): pos_seek_a (3.00,4.00,5.00)") != std::string::npos,
+          "sound pos <stem> reports count, stem, and coords");
+    check(!runtime.executeConsoleCommand("sound pos unknown_stem 1 2 3", &msg),
+          "sound pos <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound seek pos_seek_a 1.25", &msg),
+          "sound seek <stem> succeeds");
+    check(msg.find("2 voice(s): pos_seek_a pos=1.25s") != std::string::npos,
+          "sound seek <stem> reports count, stem, and position");
+    check(!runtime.executeConsoleCommand("sound seek unknown_stem 0.5", &msg),
+          "sound seek <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("POS <id|stem> <x> <y> <z>") != std::string::npos,
+          "sound help documents POS <id|stem> <x> <y> <z>");
+    check(msg.find("SEEK <id|stem> <sec>") != std::string::npos,
+          "sound help documents SEEK <id|stem> <sec>");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5858,6 +5959,7 @@ int main(int argc, char** argv) {
         testStemFadeAndPause();
         testStemGainRateAndPauseAll();
         testStemLoopPositionalAndRange();
+        testStemPositionAndSeek();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

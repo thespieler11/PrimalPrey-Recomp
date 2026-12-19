@@ -82,10 +82,12 @@ public:
     std::size_t setStemPlaybackRate(std::string_view stem, float rate) override;
     std::size_t setStemLoop(std::string_view stem, bool loop) override;
     std::size_t setStemPositional(std::string_view stem, bool positional) override;
+    std::size_t setStemPosition(std::string_view stem, const Vec3& position) override;
     std::size_t setStemRange(std::string_view stem,
                              float minDistance,
                              float maxDistance,
                              float rolloffFactor = 1.0f) override;
+    std::size_t setStemPositionSec(std::string_view stem, double seconds) override;
     std::size_t fadeStem(std::string_view stem,
                          float targetGain,
                          double durationSec,

@@ -772,6 +772,56 @@ std::size_t SoftwareAudioMixer::setStemRange(std::string_view stem,
     return updated;
 }
 
+std::size_t SoftwareAudioMixer::setStemPosition(std::string_view stem,
+                                                const Vec3& position) {
+    if (stem.empty() || !std::isfinite(position.x) ||
+        !std::isfinite(position.y) || !std::isfinite(position.z)) {
+        return 0;
+    }
+    const std::string target = normalizeAsciiLower(stem);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            v.params.position = position;
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+std::size_t SoftwareAudioMixer::setStemPositionSec(std::string_view stem,
+                                                   double seconds) {
+    if (stem.empty() || !std::isfinite(seconds)) {
+        return 0;
+    }
+    const std::string target = normalizeAsciiLower(stem);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && v.clip->sampleRate > 0 &&
+            normalizeAsciiLower(v.clip->stem) == target) {
+            const std::size_t srcLen = v.clip->pcm.size();
+            if (srcLen == 0) {
+                v.frameCursor = 0.0;
+            } else {
+                const double sr = static_cast<double>(v.clip->sampleRate);
+                const double lenD = static_cast<double>(srcLen);
+                double cursor = (seconds <= 0.0) ? 0.0 : seconds * sr;
+                if (v.params.loop) {
+                    cursor = std::fmod(cursor, lenD);
+                    if (cursor < 0.0) cursor += lenD;
+                } else {
+                    const double maxFrame = static_cast<double>(srcLen - 1);
+                    if (cursor > maxFrame) cursor = maxFrame;
+                }
+                v.frameCursor = cursor;
+            }
+            ++updated;
+        }
+    }
+    return updated;
+}
+
 std::size_t SoftwareAudioMixer::fadeStem(std::string_view stem,
                                          float targetGain,
                                          double durationSec,

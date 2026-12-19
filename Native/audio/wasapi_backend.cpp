@@ -460,12 +460,22 @@ std::size_t WasapiAudioBackend::setStemPositional(std::string_view stem, bool po
     return mixer_.setStemPositional(stem, positional);
 }
 
+std::size_t WasapiAudioBackend::setStemPosition(std::string_view stem, const Vec3& position) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setStemPosition(stem, position);
+}
+
 std::size_t WasapiAudioBackend::setStemRange(std::string_view stem,
                                              float minDistance,
                                              float maxDistance,
                                              float rolloffFactor) {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.setStemRange(stem, minDistance, maxDistance, rolloffFactor);
+}
+
+std::size_t WasapiAudioBackend::setStemPositionSec(std::string_view stem, double seconds) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setStemPositionSec(stem, seconds);
 }
 
 std::size_t WasapiAudioBackend::fadeStem(std::string_view stem,
