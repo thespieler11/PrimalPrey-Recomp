@@ -9592,6 +9592,35 @@ object HexDino
             check(rt.executeConsoleCommand("sound fade reset_test_clip 0 0 stop", &cmdMsg) &&
                       rt.stats().activeEmitters == 0,
                   "sound fade <stem> 0 0 stop clears activeEmitters immediately");
+
+            // sound rate / gain / loop / pos / 3d / seek usage-error symmetry.
+            check(!rt.executeConsoleCommand("sound rate reset_test_clip nan", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound rate") == 0,
+                  "sound rate rejects non-finite rate with usage message");
+            check(!rt.executeConsoleCommand("sound rate all bogus", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound rate") == 0,
+                  "sound rate rejects non-numeric rate with usage message");
+            check(!rt.executeConsoleCommand("sound gain reset_test_clip inf", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound gain") == 0,
+                  "sound gain rejects non-finite gain with usage message");
+            check(!rt.executeConsoleCommand("sound gain all bogus", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound gain") == 0,
+                  "sound gain rejects non-numeric gain with usage message");
+            check(!rt.executeConsoleCommand("sound loop reset_test_clip maybe", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound loop") == 0,
+                  "sound loop rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("sound pos reset_test_clip 1 nan 3", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound pos") == 0,
+                  "sound pos rejects non-finite coordinate with usage message");
+            check(!rt.executeConsoleCommand("sound 3d reset_test_clip maybe", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound 3d") == 0,
+                  "sound 3d rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("sound seek reset_test_clip inf", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound seek") == 0,
+                  "sound seek rejects non-finite seconds with usage message");
+            check(!rt.executeConsoleCommand("sound seek all bogus", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound seek") == 0,
+                  "sound seek rejects non-numeric seconds with usage message");
         }
     }
 }

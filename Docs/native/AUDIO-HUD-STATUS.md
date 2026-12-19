@@ -2787,3 +2787,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 161)
 - Build `2702` (`Run-AudioHud.ps1 -Action build -Num 2702`): built Release x64 targets cleanly (`Exit=0`, `6.84s`). (Earlier test run `2701` caught existing negative-gain clamping expectation on `sound fade all`; restored negative `targetGain` clamping before `2702`.)
 - Full CTest `2703` (no filter, 82 tests): `82/82` passed (`100%`, `22.37 sec`, `Exit=0`).
+
+## Implemented (Turn 162)
+- `Native/audio/sound_runtime.cpp`:
+  - Audited `sound rate`, `sound gain`, `sound loop`, `sound pos`, `sound 3d`, and `sound seek` console commands for error-message symmetry.
+  - Replaced fall-through `kMsgStopNotFoundPrefix` errors on invalid numeric/boolean arguments with early-return usage messages:
+    - `Usage: sound rate <all|id|stem> <rate>`
+    - `Usage: sound gain <all|id|stem> <gain>`
+    - `Usage: sound loop <all|id|stem> <0|1|on|off>`
+    - `Usage: sound pos <all|id|stem> <x> <y> <z>`
+    - `Usage: sound 3d <all|id|stem> <0|1|on|off>`
+    - `Usage: sound seek <all|id|stem> <sec>`
+  - Preserved existing clamping semantics (`sound seek` clamps negative seconds to `0.0`, `sound rate` clamps to `[kMinPlaybackRate, kMaxPlaybackRate]`, `sound gain` clamps to `[0.0f, 2.0f]`).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks asserting all 6 commands return their `Usage: sound <cmd>` message on invalid/non-finite numeric or boolean arguments.
+
+## Verification (Turn 162)
+- Build `2704` (`Run-AudioHud.ps1 -Action build -Num 2704`): built Release x64 targets cleanly (`Exit=0`, `7s`).
+- Full CTest `2705` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
