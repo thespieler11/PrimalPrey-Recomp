@@ -27,6 +27,16 @@ inline bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
+inline std::string_view trimAscii(std::string_view s) noexcept {
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
 inline std::optional<std::int32_t> parseStrictInt32(std::string_view tok) noexcept {
     if (tok.empty()) {
         return std::nullopt;
@@ -157,16 +167,6 @@ public:
             std::map<std::string, sss::Value> fields;
         };
 
-        auto trimAscii = [](std::string_view s) noexcept -> std::string_view {
-            while (!s.empty() && detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(s.front()))) {
-                s.remove_prefix(1);
-            }
-            while (!s.empty() && detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(s.back()))) {
-                s.remove_suffix(1);
-            }
-            return s;
-        };
-
         auto lower = [](std::string_view s) {
             std::string out;
             out.reserve(s.size());
@@ -187,10 +187,10 @@ public:
             RawObj r;
             const std::size_t colon = obj.name.find(':');
             if (colon == std::string::npos) {
-                r.name = std::string(trimAscii(obj.name));
+                r.name = std::string(detail::dinopedia::trimAscii(obj.name));
             } else {
-                r.name = std::string(trimAscii(std::string_view(obj.name).substr(0, colon)));
-                r.parent = std::string(trimAscii(std::string_view(obj.name).substr(colon + 1)));
+                r.name = std::string(detail::dinopedia::trimAscii(std::string_view(obj.name).substr(0, colon)));
+                r.parent = std::string(detail::dinopedia::trimAscii(std::string_view(obj.name).substr(colon + 1)));
             }
             for (const auto& f : obj.fields) {
                 r.fields[lower(f.key)] = f.value;
@@ -339,14 +339,7 @@ public:
     const std::vector<DinopediaCard>& cards() const noexcept { return cards_; }
 
     const DinopediaCard* find(std::string_view speciesName) const noexcept {
-        while (!speciesName.empty() &&
-               detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(speciesName.front()))) {
-            speciesName.remove_prefix(1);
-        }
-        while (!speciesName.empty() &&
-               detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(speciesName.back()))) {
-            speciesName.remove_suffix(1);
-        }
+        speciesName = detail::dinopedia::trimAscii(speciesName);
         if (speciesName.empty()) {
             return nullptr;
         }

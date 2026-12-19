@@ -15418,6 +15418,59 @@ void testSettingsSnapshotAndConfigViewsAsciiTrimming() {
                 "cfg-view-trim: buildConfigBackupsView trims title, name, and error");
 }
 
+void testDinopediaAsciiTrimming() {
+    using pp::ui::DinopediaCatalog;
+    using pp::ui::StatRange8;
+
+    pp::require(!StatRange8::parse(" \t 10 : 20 : 30 : 40 : 50 : 60 : 70 : 80 \r\n ").valid,
+                "dinopedia-trim: StatRange8::parse stays strict on outer and token ASCII whitespace");
+    pp::require(!StatRange8::parse("   \t\r\n  ").valid,
+                "dinopedia-trim: whitespace-only StatRange8 input should be invalid");
+    pp::require(!StatRange8::parse("10: :30:40:50:60:70:80").valid,
+                "dinopedia-trim: whitespace-only StatRange8 token should be invalid");
+
+    const std::string sss =
+        "object Raptor:Carnivore\n"
+        "{\n"
+        "  set desc \"  Fast pack hunter  \"\n"
+        "  set herdsize \"2:5\"\n"
+        "  set weight \"100:120:130:150:105:125:135:160\"\n"
+        "}\n"
+        "object Compy:Herbivore\n"
+        "{\n"
+        "  set desc \"   \t  \"\n"
+        "  set herdsize \" 4:6\"\n"
+        "}\n";
+    const DinopediaCatalog catalog = DinopediaCatalog::buildFromSss(sss);
+    const auto* raptor = catalog.find(" \t raptor \t ");
+    pp::require(raptor != nullptr &&
+                    raptor->herdSizeMin == 2 && raptor->herdSizeMax == 5 &&
+                    raptor->weightLbs.valid && raptor->weightLbs.minValue() == 100 &&
+                    raptor->weightLbs.maxValue() == 160,
+                "dinopedia-trim: DinopediaCatalog should trim find() lookups and parse valid stats");
+
+    const auto* compy = catalog.find("compy");
+    pp::require(compy != nullptr && compy->herdSizeMin == 0 && compy->herdSizeMax == 0,
+                "dinopedia-trim: leading-space herdsize string stays rejected");
+
+    const auto vm = pp::ui::buildDinopediaView(catalog);
+    pp::require(vm.rows.size() == 2u, "dinopedia-trim: expected 2 Dinopedia rows");
+    bool sawRaptor = false;
+    bool sawCompy = false;
+    for (const auto& row : vm.rows) {
+        if (row.id == "Raptor") {
+            pp::require(row.subtitle == "Fast pack hunter",
+                        "dinopedia-trim: buildDinopediaView should trim description subtitle");
+            sawRaptor = true;
+        } else if (row.id == "Compy") {
+            pp::require(row.subtitle.empty(),
+                        "dinopedia-trim: whitespace-only description should trim to empty subtitle");
+            sawCompy = true;
+        }
+    }
+    pp::require(sawRaptor && sawCompy, "dinopedia-trim: expected Raptor and Compy rows");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15555,6 +15608,7 @@ int main(int argc, char** argv) {
         testGameConfigAndDispatchActionAsciiTrimming();
         testProfileAdapterAndMainMenuDispatchAsciiTrimming();
         testSettingsSnapshotAndConfigViewsAsciiTrimming();
+        testDinopediaAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

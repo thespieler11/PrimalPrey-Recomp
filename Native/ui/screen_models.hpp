@@ -983,7 +983,7 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
         ScreenRow row;
         row.id = c.speciesName;
         row.title = c.speciesName;
-        row.subtitle = c.description;
+        row.subtitle = std::string(trimAscii(c.description));
         row.badge = c.isCarnivore ? "Carnivore" : "Herbivore";
         row.previewAssetKey = dinopediaPreviewAssetKey(c.speciesName);
         if (c.weightLbs.valid) {
