@@ -774,6 +774,22 @@ object WeatherElementRain:WeatherElement
                       std::abs(rainBatch.vertices[0].position.z - (-0.05f)) < 1e-5f &&
                       std::abs(rainBatch.vertices[1].position.z - 0.05f) < 1e-5f,
                   "buildWeatherParticleBatch billboards rain streaks along cameraRight");
+
+            // Snow sprite quads billboard along cameraRight and cameraUp so flakes remain visible from any look angle.
+            WeatherParticleInstance snowP{};
+            snowP.isSprite = true;
+            snowP.spriteScale = 5.0f; // s = max(0.05, 0.10) = 0.10
+            snowP.headPos = {0.0f, 1.0f, 0.0f};
+            pp::DrawBatch snowBatch{};
+            const std::array<float, 3> upX{1.0f, 0.0f, 0.0f};
+            check(buildWeatherParticleBatch({snowP}, pp::identityMatrix(), pp::TextureRef{}, 0.05f, 4u,
+                                            snowBatch, &sideZ, &upX) &&
+                      snowBatch.vertices.size() == 4u &&
+                      std::abs(snowBatch.vertices[0].position.z - (-0.10f)) < 1e-5f &&
+                      std::abs(snowBatch.vertices[0].position.x - (-0.10f)) < 1e-5f &&
+                      std::abs(snowBatch.vertices[2].position.z - 0.10f) < 1e-5f &&
+                      std::abs(snowBatch.vertices[2].position.x - 0.10f) < 1e-5f,
+                  "buildWeatherParticleBatch billboards snow sprites along cameraRight and cameraUp");
         }
     }
     } catch (const std::exception& e) {

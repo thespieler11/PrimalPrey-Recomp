@@ -215,7 +215,8 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     float ribbonHalfWidth,
     std::size_t maxParticles,
     pp::DrawBatch& outBatch,
-    const std::array<float, 3>* cameraRight = nullptr) {
+    const std::array<float, 3>* cameraRight = nullptr,
+    const std::array<float, 3>* cameraUp = nullptr) {
     outBatch = pp::DrawBatch{};
     if (particles.empty() || maxParticles == 0u) {
         return false;
@@ -237,17 +238,30 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     outBatch.vertices.reserve(count * 4u);
     outBatch.indices.reserve(count * 6u);
 
-    std::array<float, 3> side{halfW, 0.0f, 0.0f};
+    std::array<float, 3> rightDir{1.0f, 0.0f, 0.0f};
     if (cameraRight != nullptr) {
         const float rx = (*cameraRight)[0];
         const float ry = (*cameraRight)[1];
         const float rz = (*cameraRight)[2];
         const float lenSq = rx * rx + ry * ry + rz * rz;
         if (std::isfinite(lenSq) && lenSq > 1e-6f) {
-            const float invLen = halfW / std::sqrt(lenSq);
-            side = {rx * invLen, ry * invLen, rz * invLen};
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            rightDir = {rx * invLen, ry * invLen, rz * invLen};
         }
     }
+    std::array<float, 3> upDir{0.0f, 1.0f, 0.0f};
+    if (cameraUp != nullptr) {
+        const float ux = (*cameraUp)[0];
+        const float uy = (*cameraUp)[1];
+        const float uz = (*cameraUp)[2];
+        const float lenSq = ux * ux + uy * uy + uz * uz;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            upDir = {ux * invLen, uy * invLen, uz * invLen};
+        }
+    }
+    const std::array<float, 3> side{
+        rightDir[0] * halfW, rightDir[1] * halfW, rightDir[2] * halfW};
 
     for (std::size_t i = 0u; i < count; ++i) {
         const WeatherParticleInstance& p = particles[i];
@@ -262,13 +276,15 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
             const float s = (std::isfinite(p.spriteScale) && p.spriteScale > 0.0f)
                                 ? std::max(halfW, p.spriteScale * 0.02f)
                                 : halfW;
+            const std::array<float, 3> sx{rightDir[0] * s, rightDir[1] * s, rightDir[2] * s};
+            const std::array<float, 3> sy{upDir[0] * s, upDir[1] * s, upDir[2] * s};
             const float cx = p.headPos[0];
             const float cy = p.headPos[1];
             const float cz = p.headPos[2];
-            outBatch.vertices.push_back(pp::SceneVertex{{cx - s, cy - s, cz}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx + s, cy - s, cz}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx + s, cy + s, cz}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{cx - s, cy + s, cz}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx - sx[0] - sy[0], cy - sx[1] - sy[1], cz - sx[2] - sy[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx + sx[0] - sy[0], cy + sx[1] - sy[1], cz + sx[2] - sy[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx + sx[0] + sy[0], cy + sx[1] + sy[1], cz + sx[2] + sy[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{cx - sx[0] + sy[0], cy - sx[1] + sy[1], cz - sx[2] + sy[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
         } else {
             outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] - side[0], p.tailPos[1] - side[1], p.tailPos[2] - side[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
             outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] + side[0], p.tailPos[1] + side[1], p.tailPos[2] + side[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
@@ -299,11 +315,12 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
     float ribbonHalfWidth = 0.015f,
     std::size_t maxParticles = 256u,
     pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Additive,
-    const std::array<float, 3>* cameraRight = nullptr) noexcept {
+    const std::array<float, 3>* cameraRight = nullptr,
+    const std::array<float, 3>* cameraUp = nullptr) noexcept {
     pp::DrawBatch batch{};
     if (!buildWeatherParticleBatch(
             particles, viewProjection, texture, ribbonHalfWidth, maxParticles, batch,
-            cameraRight)) {
+            cameraRight, cameraUp)) {
         return S_OK;
     }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
@@ -969,7 +986,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             submitter, target, binding, frame.weatherParticles, input.viewProjection,
             input.weatherTexture, input.weatherSrv,
             input.weatherRibbonHalfWidth, input.maxWeatherParticles,
-            pp::d3d11::BlendMode::Additive, &input.cameraRight);
+            pp::d3d11::BlendMode::Additive, &input.cameraRight, &input.cameraUp);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
