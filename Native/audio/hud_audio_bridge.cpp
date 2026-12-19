@@ -745,10 +745,13 @@ PlayerHurtPlan planPlayerHurtReaction(float health,
         return plan;
     }
 
+    // SPlayer::vtable[37] (0x004B66EC..0x004B6729):
+    //   fcomp [0x5c18f0] (0.5);  fnstsw ax; test ah, 0x41; jne -> <= 0.5 (or NaN) skips HurtHigh
+    //   fcomp [0x5c4470] (0.25); fnstsw ax; test ah, 0x41; jne -> <= 0.25 (or NaN) skips HurtMid
     plan.applied = true;
-    if (health >= kPlayerHurtThresholdHigh) {
+    if (health > kPlayerHurtThresholdHigh) {
         plan.state = PlayerAnimState::HurtHigh;
-    } else if (health >= kPlayerHurtThresholdLow) {
+    } else if (health > kPlayerHurtThresholdLow) {
         plan.state = PlayerAnimState::HurtMid;
     } else {
         plan.state = PlayerAnimState::HurtLow;

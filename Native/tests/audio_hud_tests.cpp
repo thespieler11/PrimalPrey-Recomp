@@ -7271,11 +7271,11 @@ void testPlayerDamageHurtDeathParity() {
     check(!overkill.triggeredDeath,
           "vtable[27] lethal hit does not re-trigger death when already dead");
 
-    // SPlayer::vtable[37] (0x004B669C): hurt thresholds 0.5 / 0.25, flash params, pain slots 11..13.
+    // SPlayer::vtable[37] (0x004B669C): strict-`>` hurt thresholds 0.5 / 0.25, flash params, pain slots 11..13.
     const auto hurtDead = planPlayerHurtReaction(0.1f, 8, true, 0);
     check(!hurtDead.applied, "vtable[37] ignores hurt when dead");
 
-    const auto hurtHigh = planPlayerHurtReaction(0.5f, 1, true, 0);
+    const auto hurtHigh = planPlayerHurtReaction(0.51f, 1, true, 0);
     check(hurtHigh.applied && hurtHigh.state == PlayerAnimState::HurtHigh &&
               hurtHigh.triggerFlashAndPain &&
               hurtHigh.painSlot == PlayerSoundSlot::Pain1 &&
@@ -7285,17 +7285,31 @@ void testPlayerDamageHurtDeathParity() {
               near(hurtHigh.flash.g, 0.0f) &&
               near(hurtHigh.flash.b, 0.0f) &&
               near(hurtHigh.flash.alpha, 0.8f),
-          "vtable[37] health>=0.5 selects HurtHigh, flash (1.125,1,0,0,0.8), and pain slot 11");
+          "vtable[37] health>0.5 selects HurtHigh, flash (1.125,1,0,0,0.8), and pain slot 11");
 
-    const auto hurtMid = planPlayerHurtReaction(0.25f, 1, true, 1);
+    const auto hurtAtHigh = planPlayerHurtReaction(0.5f, 1, true, 1);
+    check(hurtAtHigh.applied && hurtAtHigh.state == PlayerAnimState::HurtMid &&
+              hurtAtHigh.painSlot == PlayerSoundSlot::Pain2,
+          "vtable[37] health==0.5 selects HurtMid (strict >) and pain slot 12");
+
+    const auto hurtMid = planPlayerHurtReaction(0.26f, 1, true, 1);
     check(hurtMid.applied && hurtMid.state == PlayerAnimState::HurtMid &&
               hurtMid.painSlot == PlayerSoundSlot::Pain2,
-          "vtable[37] health>=0.25 selects HurtMid and pain slot 12");
+          "vtable[37] health>0.25 selects HurtMid and pain slot 12");
+
+    const auto hurtAtLow = planPlayerHurtReaction(0.25f, 1, true, -1);
+    check(hurtAtLow.applied && hurtAtLow.state == PlayerAnimState::HurtLow &&
+              hurtAtLow.painSlot == PlayerSoundSlot::Pain3,
+          "vtable[37] health==0.25 selects HurtLow (strict >) and wraps negative rand to pain slot 13");
 
     const auto hurtLow = planPlayerHurtReaction(0.24f, 1, true, -1);
     check(hurtLow.applied && hurtLow.state == PlayerAnimState::HurtLow &&
               hurtLow.painSlot == PlayerSoundSlot::Pain3,
           "vtable[37] health<0.25 selects HurtLow and wraps negative rand to pain slot 13");
+
+    const auto hurtNan = planPlayerHurtReaction(std::numeric_limits<float>::quiet_NaN(), 1, true, 0);
+    check(hurtNan.applied && hurtNan.state == PlayerAnimState::HurtLow,
+          "vtable[37] NaN health falls through test ah,0x41 to HurtLow");
 
     const auto alreadyHurt = planPlayerHurtReaction(0.1f, 5, true, 0);
     check(alreadyHurt.applied && alreadyHurt.state == PlayerAnimState::HurtLow &&

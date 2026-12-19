@@ -2229,3 +2229,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 123)
 - Build `2574` (`Run-AudioHud.ps1 -Action build -Num 2574`): built Release x64 targets cleanly (`Exit=0`, `4.82s`).
 - Full CTest `2575` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`). (Note: initial `2575` attempt took over a stale lock from `pp-audio-hud`, which was cleanly released before re-running `2575`.)
+
+## Implemented (Turn 124)
+- `Native/audio/hud_audio_bridge.cpp`:
+  - Fixed `planPlayerHurtReaction()` hurt-tier threshold comparisons from `>=` to strict `>` matching `SPlayer::vtable[37]` (`0x004B66EC..0x004B6729`): `fcomp qword ptr [0x5c18f0]` (`0.5`) / `[0x5c4470]` (`0.25`) followed by `fnstsw ax; test ah, 0x41; jne`, so `<= 0.5` (and NaN) skips `HurtHigh` (4) and `<= 0.25` (and NaN) skips `HurtMid` (5) into `HurtLow` (6).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Updated `SPlayer::vtable[37]` boundary assertions to verify `0.51f -> HurtHigh`, `0.5f -> HurtMid`, `0.26f -> HurtMid`, `0.25f -> HurtLow`, `0.24f -> HurtLow`, and `NaN -> HurtLow`.
+
+## Verification (Turn 124)
+- Build `2576` (`Run-AudioHud.ps1 -Action build -Num 2576`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
+- Full CTest `2577` (no filter, 82 tests): `82/82` passed (`100%`, `20.76 sec`, `Exit=0`).
