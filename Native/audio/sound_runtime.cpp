@@ -1033,8 +1033,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " STOP [id|stem] - Stops one, matching stem, or all playing sounds\n"
        << " PAUSE <id|all|stem> - Pauses one, matching stem, or all playing sounds\n"
        << " RESUME <id|all|stem> - Resumes one, matching stem, or all paused sounds\n"
-       << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound\n"
-       << " GAIN <id> <gain> - Sets base linear gain [0.0..2.0] on a playing sound\n"
+       << " RATE <id|stem> <rate> - Sets playback rate [0.25..4.0] on playing sound(s)\n"
+       << " GAIN <id|stem> <gain> - Sets base linear gain [0.0..2.0] on playing sound(s)\n"
        << " FADE <id|all|stem> <gain> <sec> [stop] - Smoothly fades voice gain\n"
        << " LOOP <id> <on|off> - Enables or disables looping on a playing sound\n"
        << " POS <id> <x> <y> <z> - Moves a playing sound in 3D world space\n"
@@ -1871,13 +1871,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 3 && (tokens[1] == "pause" || tokens[1] == "resume")) {
             const bool pauseFlag = (tokens[1] == "pause");
             if (tokens[2] == "all") {
-                const auto snapshots = backend_.activeVoiceSnapshots();
-                std::size_t count = 0;
-                for (const auto& v : snapshots) {
-                    if (backend_.setVoicePaused(v.handle, pauseFlag)) {
-                        ++count;
-                    }
-                }
+                const std::size_t count = backend_.setAllVoicesPaused(pauseFlag);
                 if (outMessage) {
                     *outMessage = (pauseFlag ? "Sound paused: " : "Sound resumed: ") +
                                   std::to_string(count) + " voice(s)";
@@ -1927,25 +1921,51 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (tokens.size() == 4 && tokens[1] == "rate") {
-            try {
-                std::size_t consumed = 0;
-                const std::string idStr(tokens[2]);
-                const unsigned long long parsed = std::stoull(idStr, &consumed);
-                float rate = 1.0f;
-                if (consumed == idStr.size() && parseFloatToken(tokens[3], rate)) {
-                    const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
-                    const auto handle = static_cast<VoiceHandle>(parsed);
-                    if (backend_.setVoicePlaybackRate(handle, clamped)) {
+            float rate = 1.0f;
+            if (parseFloatToken(tokens[3], rate) && std::isfinite(rate)) {
+                const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
+                bool isNumeric = !tokens[2].empty();
+                for (unsigned char c : tokens[2]) {
+                    if (!std::isdigit(c)) {
+                        isNumeric = false;
+                        break;
+                    }
+                }
+                if (!isNumeric) {
+                    const std::size_t count = backend_.setStemPlaybackRate(tokens[2], clamped);
+                    if (count > 0) {
                         if (outMessage) {
                             std::ostringstream ss;
                             ss << std::fixed << std::setprecision(2)
-                               << "Sound rate: #" << idStr << " rate=" << clamped;
+                               << "Sound rate: " << count << " voice(s): "
+                               << tokens[2] << " rate=" << clamped;
                             *outMessage = ss.str();
                         }
                         return true;
                     }
+                    if (outMessage) {
+                        *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+                    }
+                    return false;
                 }
-            } catch (const std::exception&) {
+                try {
+                    std::size_t consumed = 0;
+                    const std::string idStr(tokens[2]);
+                    const unsigned long long parsed = std::stoull(idStr, &consumed);
+                    if (consumed == idStr.size()) {
+                        const auto handle = static_cast<VoiceHandle>(parsed);
+                        if (backend_.setVoicePlaybackRate(handle, clamped)) {
+                            if (outMessage) {
+                                std::ostringstream ss;
+                                ss << std::fixed << std::setprecision(2)
+                                   << "Sound rate: #" << idStr << " rate=" << clamped;
+                                *outMessage = ss.str();
+                            }
+                            return true;
+                        }
+                    }
+                } catch (const std::exception&) {
+                }
             }
             if (outMessage) {
                 *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
@@ -1953,24 +1973,51 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (tokens.size() == 4 && tokens[1] == "gain") {
-            try {
-                std::size_t consumed = 0;
-                const std::string idStr(tokens[2]);
-                const unsigned long long parsed = std::stoull(idStr, &consumed);
-                float gain = 1.0f;
-                if (consumed == idStr.size() && parseFloatToken(tokens[3], gain)) {
-                    const auto handle = static_cast<VoiceHandle>(parsed);
-                    if (backend_.setVoiceGain(handle, gain)) {
+            float gain = 1.0f;
+            if (parseFloatToken(tokens[3], gain) && std::isfinite(gain)) {
+                const float clamped = std::clamp(gain, 0.0f, 2.0f);
+                bool isNumeric = !tokens[2].empty();
+                for (unsigned char c : tokens[2]) {
+                    if (!std::isdigit(c)) {
+                        isNumeric = false;
+                        break;
+                    }
+                }
+                if (!isNumeric) {
+                    const std::size_t count = backend_.setStemGain(tokens[2], clamped);
+                    if (count > 0) {
                         if (outMessage) {
                             std::ostringstream ss;
                             ss << std::fixed << std::setprecision(2)
-                               << "Sound gain: #" << idStr << " gain=" << backend_.voiceGain(handle);
+                               << "Sound gain: " << count << " voice(s): "
+                               << tokens[2] << " gain=" << clamped;
                             *outMessage = ss.str();
                         }
                         return true;
                     }
+                    if (outMessage) {
+                        *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+                    }
+                    return false;
                 }
-            } catch (const std::exception&) {
+                try {
+                    std::size_t consumed = 0;
+                    const std::string idStr(tokens[2]);
+                    const unsigned long long parsed = std::stoull(idStr, &consumed);
+                    if (consumed == idStr.size()) {
+                        const auto handle = static_cast<VoiceHandle>(parsed);
+                        if (backend_.setVoiceGain(handle, clamped)) {
+                            if (outMessage) {
+                                std::ostringstream ss;
+                                ss << std::fixed << std::setprecision(2)
+                                   << "Sound gain: #" << idStr << " gain=" << backend_.voiceGain(handle);
+                                *outMessage = ss.str();
+                            }
+                            return true;
+                        }
+                    }
+                } catch (const std::exception&) {
+                }
             }
             if (outMessage) {
                 *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);

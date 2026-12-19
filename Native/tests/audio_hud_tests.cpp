@@ -5566,6 +5566,126 @@ static void testStemFadeAndPause() {
           "sound fade all 0 0 stop cleared active voices");
 }
 
+static void testStemGainRateAndPauseAll() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(nullBackend.setAllVoicesPaused(true) == 0,
+          "NullAudioBackend setAllVoicesPaused returns 0");
+    check(nullBackend.activeStemCount("tone") == 0,
+          "NullAudioBackend activeStemCount returns 0");
+    check(nullBackend.setStemGain("tone", 0.5f) == 0,
+          "NullAudioBackend setStemGain returns 0");
+    check(nullBackend.setStemPlaybackRate("tone", 1.5f) == 0,
+          "NullAudioBackend setStemPlaybackRate returns 0");
+
+    SoftwareAudioMixer mixer(44100);
+    AudioClip clipA;
+    clipA.stem = "Group_One";
+    clipA.basename = "Group_One.wav";
+    clipA.sampleRate = 44100;
+    clipA.channels = 1;
+    clipA.pcm.assign(44100, 10000);
+    clipA.decodedFrames = clipA.pcm.size();
+
+    AudioClip clipB;
+    clipB.stem = "Group_Two";
+    clipB.basename = "Group_Two.wav";
+    clipB.sampleRate = 44100;
+    clipB.channels = 1;
+    clipB.pcm.assign(44100, 10000);
+    clipB.decodedFrames = clipB.pcm.size();
+
+    SpatialSoundParams params{};
+    params.positional = false;
+    params.baseGain = 1.0f;
+    params.loop = true;
+
+    const VoiceHandle hA1 = mixer.play(clipA, params);
+    const VoiceHandle hA2 = mixer.play(clipA, params);
+    const VoiceHandle hB = mixer.play(clipB, params);
+
+    // activeStemCount
+    check(mixer.activeStemCount("") == 0, "activeStemCount ignores empty stem");
+    check(mixer.activeStemCount("missing") == 0, "activeStemCount returns 0 for unknown stem");
+    check(mixer.activeStemCount("group_one") == 2,
+          "activeStemCount matches case-insensitively");
+    check(mixer.activeStemCount("GROUP_TWO") == 1,
+          "activeStemCount counts single voice");
+
+    // setAllVoicesPaused
+    check(mixer.setAllVoicesPaused(true) == 3, "setAllVoicesPaused pauses all voices");
+    check(mixer.isVoicePaused(hA1) && mixer.isVoicePaused(hA2) && mixer.isVoicePaused(hB),
+          "all voices paused by setAllVoicesPaused(true)");
+    check(mixer.setAllVoicesPaused(false) == 3, "setAllVoicesPaused resumes all voices");
+    check(!mixer.isVoicePaused(hA1) && !mixer.isVoicePaused(hA2) && !mixer.isVoicePaused(hB),
+          "all voices resumed by setAllVoicesPaused(false)");
+
+    // setStemGain validation, clamping, and fade cancellation
+    check(mixer.fadeStem("group_one", 0.2f, 1.0, false) == 2,
+          "start fade on group_one before setStemGain");
+    check(mixer.setStemGain("", 0.5f) == 0, "setStemGain ignores empty stem");
+    check(mixer.setStemGain("group_one", std::numeric_limits<float>::quiet_NaN()) == 0,
+          "setStemGain rejects NaN");
+    check(mixer.setStemGain("group_one", 5.0f) == 2, "setStemGain clamps high gain");
+    check(near(mixer.voiceGain(hA1), 2.0f, 1e-5f) &&
+              near(mixer.voiceGain(hA2), 2.0f, 1e-5f) &&
+              near(mixer.voiceGain(hB), 1.0f, 1e-5f),
+          "setStemGain updated only matching voices and clamped to 2.0");
+    check(!mixer.isVoiceFading(hA1) && !mixer.isVoiceFading(hA2),
+          "setStemGain cancels active fades on matching voices");
+
+    // setStemPlaybackRate validation and clamping
+    check(mixer.setStemPlaybackRate("", 1.5f) == 0, "setStemPlaybackRate ignores empty stem");
+    check(mixer.setStemPlaybackRate("group_one", std::numeric_limits<float>::infinity()) == 0,
+          "setStemPlaybackRate rejects infinity");
+    check(mixer.setStemPlaybackRate("group_one", 10.0f) == 2,
+          "setStemPlaybackRate clamps high rate");
+    check(near(mixer.voicePlaybackRate(hA1), kMaxPlaybackRate, 1e-5f) &&
+              near(mixer.voicePlaybackRate(hA2), kMaxPlaybackRate, 1e-5f) &&
+              near(mixer.voicePlaybackRate(hB), 1.0f, 1e-5f),
+          "setStemPlaybackRate updated only matching voices and clamped to max");
+
+    // SoundRuntime console commands: GAIN <stem>, RATE <stem>, HELP
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+    runtime.cues().bind("group_one", "group_one");
+    runtime.cues().bind("group_two", "group_two");
+
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play Group_One 0 0 0 1 1", &msg),
+          "play Group_One #1 for stem gain/rate");
+    check(runtime.executeConsoleCommand("sound play Group_One 0 0 0 1 1", &msg),
+          "play Group_One #2 for stem gain/rate");
+    check(runtime.executeConsoleCommand("sound play Group_Two 0 0 0 1 1", &msg),
+          "play Group_Two for stem gain/rate");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound gain group_one 0.4", &msg),
+          "sound gain <stem> succeeds");
+    check(msg.find("2 voice(s): group_one gain=0.40") != std::string::npos,
+          "sound gain <stem> reports count, stem, and gain");
+    check(!runtime.executeConsoleCommand("sound gain unknown_stem 0.4", &msg),
+          "sound gain <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound rate group_one 1.75", &msg),
+          "sound rate <stem> succeeds");
+    check(msg.find("2 voice(s): group_one rate=1.75") != std::string::npos,
+          "sound rate <stem> reports count, stem, and rate");
+    check(!runtime.executeConsoleCommand("sound rate unknown_stem 1.75", &msg),
+          "sound rate <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("RATE <id|stem> <rate>") != std::string::npos,
+          "sound help documents RATE <id|stem> <rate>");
+    check(msg.find("GAIN <id|stem> <gain>") != std::string::npos,
+          "sound help documents GAIN <id|stem> <gain>");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5602,6 +5722,7 @@ int main(int argc, char** argv) {
         testVoiceRange();
         testVoiceQueriesAndBulkControls();
         testStemFadeAndPause();
+        testStemGainRateAndPauseAll();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

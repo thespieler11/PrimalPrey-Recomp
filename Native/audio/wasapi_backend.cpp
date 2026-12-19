@@ -430,6 +430,26 @@ std::size_t WasapiAudioBackend::setStemPaused(std::string_view stem, bool paused
     return mixer_.setStemPaused(stem, paused);
 }
 
+std::size_t WasapiAudioBackend::setAllVoicesPaused(bool paused) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setAllVoicesPaused(paused);
+}
+
+std::size_t WasapiAudioBackend::activeStemCount(std::string_view stem) const {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.activeStemCount(stem);
+}
+
+std::size_t WasapiAudioBackend::setStemGain(std::string_view stem, float gain) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setStemGain(stem, gain);
+}
+
+std::size_t WasapiAudioBackend::setStemPlaybackRate(std::string_view stem, float rate) {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setStemPlaybackRate(stem, rate);
+}
+
 std::size_t WasapiAudioBackend::fadeStem(std::string_view stem,
                                          float targetGain,
                                          double durationSec,

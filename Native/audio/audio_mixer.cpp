@@ -666,6 +666,60 @@ std::size_t SoftwareAudioMixer::setStemPaused(std::string_view stem, bool paused
     return updated;
 }
 
+std::size_t SoftwareAudioMixer::setAllVoicesPaused(bool paused) {
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active) {
+            v.paused = paused;
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+std::size_t SoftwareAudioMixer::activeStemCount(std::string_view stem) const {
+    if (stem.empty()) return 0;
+    const std::string target = normalizeAsciiLower(stem);
+    std::size_t count = 0;
+    for (const auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::size_t SoftwareAudioMixer::setStemGain(std::string_view stem, float gain) {
+    if (stem.empty() || !std::isfinite(gain)) return 0;
+    const std::string target = normalizeAsciiLower(stem);
+    const float clampedGain = clampf(gain, 0.0f, 2.0f);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            v.fadeActive = false;
+            v.fadeStopAtEnd = false;
+            v.params.baseGain = clampedGain;
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+std::size_t SoftwareAudioMixer::setStemPlaybackRate(std::string_view stem, float rate) {
+    if (stem.empty() || !std::isfinite(rate)) return 0;
+    const std::string target = normalizeAsciiLower(stem);
+    const float clampedRate = clampf(rate, kMinPlaybackRate, kMaxPlaybackRate);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            v.params.playbackRate = clampedRate;
+            ++updated;
+        }
+    }
+    return updated;
+}
+
 std::size_t SoftwareAudioMixer::fadeStem(std::string_view stem,
                                          float targetGain,
                                          double durationSec,

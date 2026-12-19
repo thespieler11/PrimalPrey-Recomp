@@ -76,6 +76,10 @@ public:
     bool isVoicePositional(VoiceHandle handle) const noexcept override;
     std::size_t stopStem(std::string_view stem) override;
     std::size_t setStemPaused(std::string_view stem, bool paused) override;
+    std::size_t setAllVoicesPaused(bool paused) override;
+    std::size_t activeStemCount(std::string_view stem) const override;
+    std::size_t setStemGain(std::string_view stem, float gain) override;
+    std::size_t setStemPlaybackRate(std::string_view stem, float rate) override;
     std::size_t fadeStem(std::string_view stem,
                          float targetGain,
                          double durationSec,

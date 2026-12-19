@@ -297,6 +297,24 @@ public:
     virtual std::size_t setStemPaused(std::string_view /*stem*/, bool /*paused*/) {
         return 0;
     }
+    // Pause or resume all active voices. Returns the number of voices updated.
+    virtual std::size_t setAllVoicesPaused(bool /*paused*/) {
+        return 0;
+    }
+    // Count active voices playing the given stem (case-insensitive).
+    virtual std::size_t activeStemCount(std::string_view /*stem*/) const {
+        return 0;
+    }
+    // Adjust base linear gain [0.0..2.0] on all active voices matching stem
+    // (case-insensitive), cancelling active fades. Returns voices updated.
+    virtual std::size_t setStemGain(std::string_view /*stem*/, float /*gain*/) {
+        return 0;
+    }
+    // Adjust playback rate [kMinPlaybackRate..kMaxPlaybackRate] on all active
+    // voices matching stem (case-insensitive). Returns voices updated.
+    virtual std::size_t setStemPlaybackRate(std::string_view /*stem*/, float /*rate*/) {
+        return 0;
+    }
     // Smoothly ramp gain on all active voices matching stem (case-insensitive).
     // Returns the number of voices updated.
     virtual std::size_t fadeStem(std::string_view /*stem*/,
@@ -409,6 +427,10 @@ public:
     bool isVoicePositional(VoiceHandle handle) const noexcept override;
     std::size_t stopStem(std::string_view stem) override;
     std::size_t setStemPaused(std::string_view stem, bool paused) override;
+    std::size_t setAllVoicesPaused(bool paused) override;
+    std::size_t activeStemCount(std::string_view stem) const override;
+    std::size_t setStemGain(std::string_view stem, float gain) override;
+    std::size_t setStemPlaybackRate(std::string_view stem, float rate) override;
     std::size_t fadeStem(std::string_view stem,
                          float targetGain,
                          double durationSec,

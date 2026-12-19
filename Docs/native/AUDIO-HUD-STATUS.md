@@ -1431,3 +1431,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 75)
 - Build `2427` (`Run-AudioHud.ps1 -Action build -Num 2427`): built Release x64 targets cleanly (`Exit=0`, `3.58s`). (Initial build `2425` succeeded in `12.02s`; test `2426` passed `81/82` and caught the old `FADE <id> <gain> <sec> [stop]` assertion in `testVoiceFade()`, fixed in `2427`.)
 - Full CTest `2428` (no filter, 82 tests): `82/82` passed (`100%`, `21.52 sec`, `Exit=0`).
+
+## Implemented (Turn 76)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setAllVoicesPaused(paused)`, `activeStemCount(stem)`, `setStemGain(stem, gain)`, and `setStemPlaybackRate(stem, rate)` with default no-op implementations returning `0`.
+- Implemented all four in `SoftwareAudioMixer` (case-insensitive stem matching, rejecting empty stems and non-finite values, clamping gain to `[0.0..2.0]` and playback rate to `[kMinPlaybackRate, kMaxPlaybackRate]`, and cancelling active fades on `setStemGain`). Forwarded all four under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Updated `SOUND PAUSE all` / `SOUND RESUME all` to call `backend_.setAllVoicesPaused(pauseFlag)` directly without allocating voice snapshots.
+- Extended `SOUND GAIN <id|stem> <gain>` and `SOUND RATE <id|stem> <rate>` to support non-numeric stem targets (case-insensitive).
+- Updated `formatSoundHelp()` entries for `RATE` and `GAIN`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testStemGainRateAndPauseAll()` covering `NullAudioBackend` defaults, `activeStemCount`, `setAllVoicesPaused`, `setStemGain` (validation, clamping, fade cancellation), `setStemPlaybackRate` (validation, clamping), and `SoundRuntime` `sound gain <stem>`, `sound rate <stem>`, and `sound help`.
+
+## Verification (Turn 76)
+- Build `2429` (`Run-AudioHud.ps1 -Action build -Num 2429`): built Release x64 targets cleanly (`Exit=0`, `12.02s`).
+- Full CTest `2430` (no filter, 82 tests): `82/82` passed (`100%`, `20.38 sec`, `Exit=0`).
