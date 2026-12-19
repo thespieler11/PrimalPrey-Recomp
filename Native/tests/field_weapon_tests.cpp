@@ -901,9 +901,9 @@ object ShrinkProj:Projectile
 
         const auto rShrink = pp::applyShotPayload(vs, pp::makeShrinkShotPayload(10.0f));
         FW_REQUIRE(rShrink.affected);
-        FW_REQUIRE_NEAR(rShrink.shrinkApplied, 5.0, 1e-6); // 10 * (50/100)
-        FW_REQUIRE_NEAR(vs.shrinkAmount, 5.0, 1e-6);
-        FW_REQUIRE(vs.shrinkScale < 1.0f && vs.shrinkScale >= 0.25f);
+        FW_REQUIRE_NEAR(rShrink.shrinkApplied, 0.05, 1e-5); // (10 * 50) / 10000 (0x0044BF6A..0x0044BFDC)
+        FW_REQUIRE_NEAR(vs.shrinkScale, 0.95, 1e-5);
+        FW_REQUIRE(vs.shrinkScale < 1.0f && vs.shrinkScale >= pp::kDinosaurShrinkMinScale);
     }
 
     // 6. Firing a TrankProj-configured weapon sedates an actor using real TranqPoints threshold.

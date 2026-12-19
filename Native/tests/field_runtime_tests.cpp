@@ -6234,10 +6234,10 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(0.05f, 0.0f), 0.1, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(0.7f, -10.0f), 0.7, 1e-5);
 
-        // applyShotPayload with useExeShrinkFormula=true invokes computeDinosaurShrinkScaleStep directly.
+        // applyShotPayload defaults to useExeShrinkFormula=true (verified vs Dinosaurs.sss ShrinkPct & Projectiles.sss ShrinkProj).
         {
             pp::ActorVitalState exeShrink{};
-            exeShrink.useExeShrinkFormula = true;
+            FR_REQUIRE(exeShrink.useExeShrinkFormula);
             exeShrink.shrinkPct = 2.0f;
             exeShrink.shrinkScale = 1.0f;
             pp::ShotPayload sp = pp::makeShrinkShotPayload(1000.0f);
@@ -6258,6 +6258,33 @@ OBJECT Quetzalcoatlus:Dinosaur
             const auto r3 = pp::applyShotPayload(exeShrink, sp);
             FR_REQUIRE(r3.affected);
             FR_REQUIRE_NEAR(exeShrink.shrinkScale, 0.1, 1e-5);
+
+            // Real ShrinkProj midpoint (DmgHeadMin=5, DmgHeadMax=15 -> 10.0) against Dinosaurs.sss ShrinkPct:
+            // TRex (100) steps 1.0 -> 0.90; Styracosaurus (50) steps 1.0 -> 0.95 (0.95 -> 0.925 at DamageScale=2.0).
+            pp::ActorVitalState trexShrink{};
+            trexShrink.shrinkPct = 100.0f;
+            const auto rTrex = pp::applyShotPayload(trexShrink, pp::makeShrinkShotPayload(10.0f));
+            FR_REQUIRE(rTrex.affected);
+            FR_REQUIRE_NEAR(trexShrink.shrinkScale, 0.9, 1e-5);
+
+            pp::ActorVitalState styraShrink{};
+            styraShrink.shrinkPct = 50.0f;
+            pp::ShotPayload styraShot = pp::makeShrinkShotPayload(10.0f);
+            const auto rStyra1 = pp::applyShotPayload(styraShrink, styraShot);
+            FR_REQUIRE(rStyra1.affected);
+            FR_REQUIRE_NEAR(styraShrink.shrinkScale, 0.95, 1e-5);
+            styraShot.damageScale = 2.0f;
+            const auto rStyra2 = pp::applyShotPayload(styraShrink, styraShot);
+            FR_REQUIRE(rStyra2.affected);
+            FR_REQUIRE_NEAR(styraShrink.shrinkScale, 0.925, 1e-5);
+
+            // Legacy shell opt-out preserves [0, 100] linear mapping.
+            pp::ActorVitalState shellShrink{};
+            shellShrink.useExeShrinkFormula = false;
+            shellShrink.shrinkPct = 100.0f;
+            const auto rShell = pp::applyShotPayload(shellShrink, pp::makeShrinkShotPayload(10.0f));
+            FR_REQUIRE(rShell.affected);
+            FR_REQUIRE_NEAR(shellShrink.shrinkScale, 0.91, 1e-5);
         }
 
         // normalizeActorVitalState clamps shrinkScale to [0.1f, 1.0f].

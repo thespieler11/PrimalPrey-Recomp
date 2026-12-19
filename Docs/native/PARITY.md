@@ -1,5 +1,27 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Verify `Dinosaurs.sss` `ShrinkPct` / `Projectiles.sss` `ShrinkProj` units & enable `useExeShrinkFormula` by default)
+- **Evidence verified:**
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`: `ShrinkPct` is `"00090:00110"` (Gastonia, Triceratops, Lambeosaurus, Quetzalcoatlus, Troodon, TRex) or `"00050:00075"` (Styracosaurus, Iguanodon, Utahraptor).
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\Projectiles.sss`: `ShrinkProj` has `DmgHeadMin=5`, `DmgHeadMax=15`, `DmgType=5`.
+  - `SDinosaur::vtable[36]` (`0x00449CB0..0x00449CC6`): reads `"ShrinkPct"` via `atof` (`0x005C07AC`) directly into `[this+0x39c]` with no `/100.0f` division.
+  - `SDinosaur::vtable[27]` (`0x0044BF6A..0x0044BFDC`): divides `damage * shrinkPct` by `10000.0f * damageScale` (`0x0044BF93`) and clamps floor to `0.1f` (`0x0044BFC5`/`0x0044BFD8`).
+  - With midpoint `ShrinkProj` (`10.0`) against `TRex` (`ShrinkPct=100`): `(10 * 100) / 10000 = 0.10` scale reduction per hit (`Styracosaurus` `50`: `0.05` per hit, halved again by `DamageScale=2.0` to `0.025`).
+- **Changed:**
+  - `Native/core/shot_trace.hpp`:
+    - Flipped `ActorVitalState::useExeShrinkFormula` default from `false` to `true`, enabling the original binary shrink step formula for all live callers by default.
+    - Updated `shrinkPct` comment with `Dinosaurs.sss` range `50..110` and `0x00449CB0..0x00449CC6`; labeled the `useExeShrinkFormula=false` branch as legacy shell opt-out instead of placeholder.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Updated block 77 to assert `useExeShrinkFormula == true` by default and added real-unit `ShrinkProj` (`10.0`) checks for `TRex` (`100 -> 0.90`), `Styracosaurus` (`50 -> 0.95`, then `DamageScale=2.0 -> 0.925`), and legacy opt-out (`useExeShrinkFormula=false -> 0.91`).
+  - `Native/tests/field_weapon_tests.cpp`:
+    - Updated section 5 `ShrinkProj` expectation from legacy shell (`shrinkApplied=5.0, shrinkAmount=5.0, >=0.25f`) to exe formula (`shrinkApplied=0.05, shrinkScale=0.95, >=kDinosaurShrinkMinScale`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3042` (`x64 Release build`): `Exit=0`, `25.39s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3043` (`x64 Release test`): `Exit=8`, `78/79` (only `field_weapon_synthetic` #73 failed on the stale legacy shell expectation, fixed before `3044`).
+  - `3044` (`x64 Release build`): `Exit=0`, `2.81s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3045` (`x64 Release test`): `Exit=0`, `21.25s` (`21.18s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Win32 `3046` build was queued behind a sibling lane `unity-lock` hold and cancelled after 120s (`NOT_GAMING` check passed before cancel). `SPlayer::vtable[27]` (`0x004B5FE6`) confirmed already ported in `Native/core/field_session.hpp`. Exact `SDENightVision` tint/alpha curve and `SPlayer` `WalkSpeed`/`RunSpeed` / eye-height values remain open.
+
 ## 2026-12-19 (Correct `SDinosaur` `[+0x39c]` ShrinkPct label from `vtable[36]` & add `useExeShrinkFormula` path)
 - **Changed:**
   - `Native/core/shot_trace.hpp`:

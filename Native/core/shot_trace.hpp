@@ -305,10 +305,10 @@ struct ActorVitalState {
     bool useDiscreteFoamHits = false;      // True to decrement foamHitsRemaining via stepDinosaurFoamHitCount
     bool foamed = false;                   // True once foamMeter >= foamThreshold or foamHitsRemaining reaches 0
     bool allowStasisAndFoam = true;        // False mirrors actor [+0x1dc] <= 0.0f (Stasis/Foam -> Lethal fallback)
-    float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct ([this+0x39c] at 0x00449CC6; exe default 1.0f at 0x00448CDD)
+    float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct raw scale: 50..110 (atof at 0x00449CB0..0x00449CC6; ctor default 1.0f at 0x00448CDD)
     float shrinkAmount = 0.0f;             // Accumulated shrink progress in [0, 100]
     float shrinkScale = 1.0f;              // Effective runtime scale factor in [0.1, 1.0] (0x0044BFC5/0x0044BFD8)
-    bool useExeShrinkFormula = false;      // True to step shrinkScale via computeDinosaurShrinkScaleStep (0x0044BF6A..0x0044BFDC)
+    bool useExeShrinkFormula = true;       // Steps shrinkScale via computeDinosaurShrinkScaleStep (0x0044BF6A..0x0044BFDC; verified vs Dinosaurs.sss/Projectiles.sss)
     bool immuneToDamage = false;
     bool immuneToSleep = false;
     ActorVitalStatus status = ActorVitalStatus::Awake;
@@ -1306,7 +1306,7 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
                 const double effShrink = shrinkIn * speedMod;
                 const double nextAmt = detail::shot_trace::clampD(static_cast<double>(state.shrinkAmount) + effShrink, 0.0, 100.0);
                 state.shrinkAmount = detail::shot_trace::safeNarrowF(nextAmt);
-                // PLACEHOLDER: pending PrimalPrey.exe parity — shell linear map over [0, 100] using real exe floor 0.1f (0x0044BFD8).
+                // Legacy shell opt-out: linear map over [0, 100] using real exe floor 0.1f (0x0044BFD8).
                 const double span = 1.0 - static_cast<double>(kDinosaurShrinkMinScale);
                 state.shrinkScale = detail::shot_trace::safeNarrowF(1.0 - span * (nextAmt * 0.01));
                 out.shrinkApplied = detail::shot_trace::safeNarrowF(effShrink);
