@@ -8772,6 +8772,31 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badSpriteScale)
                       .has(SubmissionInvariantIssue::InvalidWeatherRender),
                   "validator rejects active sprite weatherRender with non-positive textureScale");
+
+            VisualDrawSubmission badDryWaveBob = valid;
+            EvaluatedFloraInstance dryBob{};
+            dryBob.visible = true;
+            dryBob.billboardAlpha = 1.0f;
+            dryBob.floatingOnWater = false;
+            dryBob.waveBobOffsetRaw = 0.05f;
+            badDryWaveBob.floraInstances.push_back(dryBob);
+            check(validateVisualSubmission(badDryWaveBob)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects non-floating flora with nonzero waveBobOffsetRaw");
+
+            VisualDrawSubmission badCelZeroDir = valid;
+            badCelZeroDir.celestialDraws.clear();
+            CelestialObjectDrawDesc zeroDir{};
+            zeroDir.type = CelestialObjectType::Sun;
+            zeroDir.textureStem = kStockSunTextureStems[0];
+            zeroDir.direction = {0.0f, 0.0f, 0.0f};
+            zeroDir.elevationRad = 1.0f;
+            zeroDir.opacity = 1.0f;
+            badCelZeroDir.uniforms.lighting.sunVisible = true;
+            badCelZeroDir.celestialDraws.push_back(zeroDir);
+            check(validateVisualSubmission(badCelZeroDir)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects celestial draw with zero direction vector");
         }
     }
     // 12. stepZoneVisualSequence invariant aggregation
@@ -8790,6 +8815,27 @@ void testValidateVisualSubmissionSynthetic() {
                   std::isfinite(session.todRemainderMinutes) &&
                   session.todRemainderMinutes == beforeNanRem,
               "stepZoneVisualFrame ignores non-finite minutesPerSecond");
+
+        const VisualDrawSubmission subNanDt = stepZoneVisualFrame(
+            session, std::numeric_limits<float>::quiet_NaN(), wind, {}, {},
+            std::numeric_limits<float>::quiet_NaN(), nullptr, 10.0f);
+        const VisualDrawSubmission subNegDt = stepZoneVisualFrame(
+            session, -1.0f, wind, {}, {}, std::numeric_limits<float>::infinity(), nullptr, 10.0f);
+        check(validateVisualSubmission(subNanDt).ok() &&
+                  validateVisualSubmission(subNegDt).ok() &&
+                  session.currentMinuteOfDay == beforeNanMin &&
+                  std::isfinite(session.todRemainderMinutes),
+              "stepZoneVisualFrame guards non-finite/negative dtSec and non-finite dinoSpeedScale");
+
+        const VisualDrawSubmission subHugeMps = stepZoneVisualFrame(
+            session, 1.0f, wind, {}, {}, 1.0f, nullptr, 1e25f);
+        check(validateVisualSubmission(subHugeMps).ok() &&
+                  session.currentMinuteOfDay >= 0 &&
+                  session.currentMinuteOfDay < pp::kStockMinutesPerDay &&
+                  std::isfinite(session.todRemainderMinutes),
+              "stepZoneVisualFrame wraps huge finite minutesPerSecond without overflow");
+        session.currentMinuteOfDay = 720;
+        session.todRemainderMinutes = 0.0;
         SubmissionInvariantReport seqInvariants{};
         VisualDrawSubmission lastSub{};
         const VisualSequenceDigest seq = stepZoneVisualSequence(

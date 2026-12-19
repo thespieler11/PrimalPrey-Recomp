@@ -1140,26 +1140,35 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
     float opticsIntensity01 = 1.0f,
     float claimPortalDistance = 15.0f) {
-    if (std::isfinite(dtSec) && dtSec > 0.0f &&
-        std::isfinite(minutesPerSecond) && minutesPerSecond != 0.0f) {
-        session.todRemainderMinutes +=
-            static_cast<double>(minutesPerSecond) * static_cast<double>(dtSec);
-        const double wholeMinutesD = std::trunc(session.todRemainderMinutes);
-        if (wholeMinutesD != 0.0) {
-            const std::int64_t deltaMinutes = static_cast<std::int64_t>(wholeMinutesD);
-            session.todRemainderMinutes -= wholeMinutesD;
-            session.currentMinuteOfDay = detail::wrapMinuteOfDay(
-                static_cast<std::int64_t>(session.currentMinuteOfDay) + deltaMinutes);
+    const float safeDtSec = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+    const float safeDinoSpeedScale =
+        (std::isfinite(dinoSpeedScale) && dinoSpeedScale >= 0.0f) ? dinoSpeedScale : 0.0f;
+
+    if (safeDtSec > 0.0f && std::isfinite(minutesPerSecond) && minutesPerSecond != 0.0f) {
+        const double nextRem = session.todRemainderMinutes +
+            static_cast<double>(minutesPerSecond) * static_cast<double>(safeDtSec);
+        if (std::isfinite(nextRem)) {
+            const double wholeMinutesD = std::trunc(nextRem);
+            if (wholeMinutesD != 0.0) {
+                const double wrappedWhole =
+                    std::fmod(wholeMinutesD, static_cast<double>(pp::kStockMinutesPerDay));
+                const std::int64_t deltaMinutes = static_cast<std::int64_t>(wrappedWhole);
+                session.todRemainderMinutes = nextRem - wholeMinutesD;
+                session.currentMinuteOfDay = detail::wrapMinuteOfDay(
+                    static_cast<std::int64_t>(session.currentMinuteOfDay) + deltaMinutes);
+            } else {
+                session.todRemainderMinutes = nextRem;
+            }
         }
     }
 
-    if (std::isfinite(dtSec) && dtSec > 0.0f) {
-        session.transientFx.step(dtSec);
-        session.equip.step(dtSec);
+    if (safeDtSec > 0.0f) {
+        session.transientFx.step(safeDtSec);
+        session.equip.step(safeDtSec);
     }
 
     const VisualFrameState& frame =
-        session.rig.step(session.currentMinuteOfDay, dtSec, wind, dinoSpeedScale);
+        session.rig.step(session.currentMinuteOfDay, safeDtSec, wind, safeDinoSpeedScale);
     session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
         session.rig.sky, frame.sky, session.skyboxBaseName);
 

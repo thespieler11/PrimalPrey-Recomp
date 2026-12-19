@@ -1681,6 +1681,7 @@ struct SubmissionInvariantReport {
             !std::isfinite(f.windSwayOffset) ||
             !std::isfinite(f.billboardAlpha) || f.billboardAlpha < 0.0f || f.billboardAlpha > 1.0f ||
             (f.visible && f.billboardAlpha <= 0.0f) ||
+            (!f.floatingOnWater && f.waveBobOffsetRaw != 0.0f) ||
             (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater ||
                             f.waveBobOffsetRaw != 0.0f || f.windSwayOffset != 0.0f ||
                             f.shorelineFoam != 0.0f)) ||
@@ -1694,10 +1695,13 @@ struct SubmissionInvariantReport {
         const bool visibilityMismatch =
             (c.type == CelestialObjectType::Sun && !u.lighting.sunVisible) ||
             (c.type == CelestialObjectType::Moon && !u.lighting.moonVisible);
+        const bool zeroDir = allFinite3(c.direction) &&
+            c.direction[0] == 0.0f && c.direction[1] == 0.0f && c.direction[2] == 0.0f;
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
             visibilityMismatch ||
             c.textureStem.empty() ||
             !allFinite3(c.direction) ||
+            zeroDir ||
             !std::isfinite(c.elevationRad) ||
             !std::isfinite(c.opacity) || c.opacity <= 0.0f || c.opacity > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidCelestialDraw, i);
