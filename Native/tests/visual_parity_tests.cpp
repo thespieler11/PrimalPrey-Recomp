@@ -7901,6 +7901,85 @@ void testZoneSessionFractionalTodSynthetic() {
           "fractional TOD sequence digest is deterministic (12/60s * 15 = +3 min)");
 }
 
+void testPopulateFullSceneBatchParitySynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.materials.loadFromSss(
+        "no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    pack.materials.loadFromSss(
+        "alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+    pack.materials.loadFromSss(
+        "bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSFog \"Yes\"\n}\n");
+    pack.materials.loadFromSss(
+        "crosshair", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
+
+    ZoneWeatherFlags flags{};
+    ZoneVisualSession session =
+        initializeZoneVisualSession(pack, {}, flags, "batch_parity_zone", {}, 720);
+    WindState wind{};
+    wind.speedMps = 4.0f;
+
+    std::vector<std::string_view> extras{"bark"};
+    FloraInstanceDesc flora{};
+    flora.modelStem = "fern01";
+    flora.materialStem = "alpha";
+    flora.cameraDistanceRaw = 12.0f;
+    std::vector<FloraInstanceDesc> floraList{flora};
+
+    // 1. Direct populateFullSceneBatch matches buildFullSceneBatch digest & item count.
+    const VisualFrameState frame =
+        buildVisualFrameState(session.rig.lastFrame.sky, session.rig.water, session.rig.anim);
+    const WeatherRenderDesc wr = evaluateSessionWeatherRender(session);
+    RenderDrawBatcher directBatcher;
+    const SceneBatchPopulated populated = populateFullSceneBatch(
+        directBatcher, frame, session.rig.materials, session.skyboxBaseName,
+        extras, floraList, &wr, wind.speedMps, &session.transientFx);
+    VisualDrawSubmission directSub = finalizeVisualSubmission(frame, directBatcher);
+    directSub.floraInstances = populated.floraInstances;
+    directSub.celestialDraws = populated.celestialDraws;
+    directSub.weatherRender = wr;
+
+    const VisualDrawSubmission fullSub = buildFullSceneBatch(
+        frame, session.rig.materials, session.skyboxBaseName,
+        extras, floraList, &wr, wind.speedMps, &session.transientFx);
+
+    check(directSub.sortedItems.size() == fullSub.sortedItems.size(),
+          "populateFullSceneBatch item count matches buildFullSceneBatch");
+    check(computeSubmissionDigest(directSub).combinedHash ==
+              computeSubmissionDigest(fullSub).combinedHash,
+          "populateFullSceneBatch digest matches buildFullSceneBatch");
+    check(populated.nextMeshId > 1u,
+          "populateFullSceneBatch advances nextMeshId past base scene items");
+
+    // 2. Activating equip overlay + claim portal appends cleanly on top of the
+    //    shared base batch and preserves non-mutating rebuild parity.
+    handleSessionEquipCommand(session, "usebinoculars");
+    activateSessionClaimPortal(session, "time portal");
+    check(hasSessionActiveOptic(session) && isSessionClaimPortalVisible(session),
+          "equip optic and claim portal active for combined batch parity check");
+
+    const VisualDrawSubmission rebuiltSub =
+        buildCurrentZoneVisualFrame(session, wind, extras, floraList);
+    check(rebuiltSub.sortedItems.size() == fullSub.sortedItems.size() + 2u,
+          "active optic + claim portal append exactly 2 items onto shared base batch");
+    bool sawPortalMesh = false;
+    for (const auto& item : rebuiltSub.sortedItems) {
+        if (item.materialId == 600u) {
+            sawPortalMesh = true;
+            check(item.meshId >= populated.nextMeshId,
+                  "claim portal meshId is allocated strictly after base scene nextMeshId");
+        }
+    }
+    check(sawPortalMesh, "combined submission includes claim portal materialId 600");
+
+    const VisualDrawSubmission zeroDtSub =
+        stepZoneVisualFrame(session, 0.0f, wind, extras, floraList);
+    check(computeSubmissionDigest(rebuiltSub).combinedHash ==
+              computeSubmissionDigest(zeroDtSub).combinedHash,
+          "buildCurrentZoneVisualFrame matches zero-dt stepZoneVisualFrame with active equip+portal");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -8017,6 +8096,7 @@ int main(int argc, char** argv) {
         testZoneSessionEnvAndQueryHelpersSynthetic();
         testZoneSessionRebuildAndSequenceSynthetic();
         testZoneSessionFractionalTodSynthetic();
+        testPopulateFullSceneBatchParitySynthetic();
     }
 
     if (g_failures != 0) {

@@ -1010,6 +1010,72 @@ inline VisualDrawSubmission buildImpactFxDrawBatch(
 // Builds a complete deterministic scene submission containing the 5 skybox faces,
 // cloud plane, water plane, extra world/overlay material stems, evaluated flora
 // instances, and optional active weather particles / lightning bolt draw items.
+// Outputs from populateFullSceneBatch so callers can append extra drawables
+// (e.g. active equipment or claim portals) before finalizing the submission.
+struct SceneBatchPopulated {
+    std::uint32_t nextMeshId = 1;
+    std::vector<EvaluatedFloraInstance> floraInstances{};
+    std::vector<CelestialObjectDrawDesc> celestialDraws{};
+};
+
+// Populates batcher with the 5 skybox faces, celestial sun/moon billboards,
+// cloud plane, water plane, extra world/overlay material stems, evaluated flora
+// instances, optional active weather/lightning draws, and optional transient FX.
+inline SceneBatchPopulated populateFullSceneBatch(
+    RenderDrawBatcher& batcher,
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    const WeatherRenderDesc* weatherRender = nullptr,
+    float windSpeedMps = 0.0f,
+    const TransientFxQueue* fxQueue = nullptr,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f}) {
+    SceneBatchPopulated out{};
+    const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
+    std::uint32_t meshId = 1;
+    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                       static_cast<std::uint16_t>(i), 1000.0f);
+    }
+    out.celestialDraws =
+        buildCelestialObjectDraws(frame.sky.celestial, frame.sky.precipitation);
+    for (std::size_t i = 0; i < out.celestialDraws.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "alpha", meshId++,
+                       static_cast<std::uint16_t>(50u + i), 950.0f);
+    }
+    batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
+
+    std::uint16_t extraMatId = 200u;
+    for (std::string_view stem : extraMaterialStems) {
+        batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
+    }
+
+    out.floraInstances.reserve(floraInstances.size());
+    for (const auto& flora : floraInstances) {
+        FloraInstanceDesc desc = flora;
+        if (desc.meshId == 0) {
+            desc.meshId = meshId++;
+        }
+        out.floraInstances.push_back(
+            evaluateAndSubmitFloraInstance(batcher, frame, cache, desc, windSpeedMps));
+    }
+
+    if (weatherRender) {
+        buildWeatherDrawBatch(batcher, cache, *weatherRender, meshId);
+    }
+
+    if (fxQueue && fxQueue->size() > 0u) {
+        submitTransientFx(batcher, cache, *fxQueue, meshId, cameraPos);
+    }
+
+    out.nextMeshId = meshId;
+    return out;
+}
+
 inline VisualDrawSubmission buildFullSceneBatch(
     const VisualFrameState& frame,
     const VisualMaterialCache& cache,
@@ -1024,49 +1090,13 @@ inline VisualDrawSubmission buildFullSceneBatch(
     batcher.reserve(kStockSkyboxFaceSuffixes.size() + 4 + extraMaterialStems.size() +
                     floraInstances.size() + (fxQueue ? fxQueue->size() : 0u));
 
-    const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
-    std::uint32_t meshId = 1;
-    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
-        batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
-                       static_cast<std::uint16_t>(i), 1000.0f);
-    }
-    const std::vector<CelestialObjectDrawDesc> celestialDraws =
-        buildCelestialObjectDraws(frame.sky.celestial, frame.sky.precipitation);
-    for (std::size_t i = 0; i < celestialDraws.size(); ++i) {
-        batcher.submit(VisualDrawPass::Sky, cache, "alpha", meshId++,
-                       static_cast<std::uint16_t>(50u + i), 950.0f);
-    }
-    batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
-                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
-    batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
-
-    std::uint16_t extraMatId = 200u;
-    for (std::string_view stem : extraMaterialStems) {
-        batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
-    }
-
-    std::vector<EvaluatedFloraInstance> evaluated;
-    evaluated.reserve(floraInstances.size());
-    for (const auto& flora : floraInstances) {
-        FloraInstanceDesc desc = flora;
-        if (desc.meshId == 0) {
-            desc.meshId = meshId++;
-        }
-        evaluated.push_back(
-            evaluateAndSubmitFloraInstance(batcher, frame, cache, desc, windSpeedMps));
-    }
-
-    if (weatherRender) {
-        buildWeatherDrawBatch(batcher, cache, *weatherRender, meshId);
-    }
-
-    if (fxQueue && fxQueue->size() > 0u) {
-        submitTransientFx(batcher, cache, *fxQueue, meshId, cameraPos);
-    }
+    SceneBatchPopulated populated = populateFullSceneBatch(
+        batcher, frame, cache, skyboxBaseName, extraMaterialStems,
+        floraInstances, weatherRender, windSpeedMps, fxQueue, cameraPos);
 
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
-    sub.floraInstances = std::move(evaluated);
-    sub.celestialDraws = celestialDraws;
+    sub.floraInstances = std::move(populated.floraInstances);
+    sub.celestialDraws = std::move(populated.celestialDraws);
     if (weatherRender) {
         sub.weatherRender = *weatherRender;
     }
