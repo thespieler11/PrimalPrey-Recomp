@@ -576,6 +576,12 @@ public:
     const FieldPlayerState& player() const noexcept { return player_; }
     const FieldWeaponConfig& weaponConfig() const noexcept { return weaponConfig_; }
     const FieldWeaponState& weaponState() const noexcept { return weaponState_; }
+    std::int32_t weaponDisplayCount() const noexcept {
+        return fieldWeaponDisplayCount(weaponState_, weaponConfig_);
+    }
+    std::int32_t weaponMaxAmmoDisplay() const noexcept {
+        return fieldWeaponMaxAmmoDisplay(weaponConfig_);
+    }
     const FieldCrosshairState& crosshairState() const noexcept { return crosshairState_; }
     const std::vector<FieldRailTrailInstance>& activeRailTrails() const noexcept {
         return railTrails_;

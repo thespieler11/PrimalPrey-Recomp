@@ -452,7 +452,15 @@ inline FieldHudStatusLines formatFieldHudStatusLines(
 
     const char* modeText = (payloadMode == FieldWeaponPayloadMode::Sleep) ? "SLEEP" : "DAMAGE";
     char ammoBuf[96]{};
-    if (weaponConfig.infiniteReserve) {
+    if (weaponConfig.equipmentMode != kEquipmentModeDiscrete) {
+        const std::int32_t disp = fieldWeaponDisplayCount(weaponState, weaponConfig);
+        const std::int32_t dispMax = fieldWeaponMaxAmmoDisplay(weaponConfig);
+        if (weaponState.reloading) {
+            std::snprintf(ammoBuf, sizeof(ammoBuf), "%s RLD %d/%d", modeText, disp, dispMax);
+        } else {
+            std::snprintf(ammoBuf, sizeof(ammoBuf), "%s %d/%d", modeText, disp, dispMax);
+        }
+    } else if (weaponConfig.infiniteReserve) {
         if (weaponState.reloading) {
             std::snprintf(ammoBuf, sizeof(ammoBuf), "%s RLD %u/INF",
                           modeText, weaponState.ammoInMagazine);

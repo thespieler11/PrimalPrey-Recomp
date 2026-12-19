@@ -434,6 +434,8 @@ struct FieldWeaponConfig {
     float projectileDropAcceleration = 0.0f; // DropAcceleration (m/s/s; >= 0)
     float projectileDrift = 0.0f;          // Drift (wind acceleration multiplier; >= 0)
     std::uint8_t gunKind = 0u;             // Matches pp::WildlifeGunKind (0=None, 1=AnyGun..11=RailGun)
+    std::int32_t equipmentMode = kEquipmentModeDiscrete; // [this+0x174]: 1=discrete ammo, !=1=charge/bar
+    float chargeCost = 0.0f;               // [this+0x12c]: required chargeValue per shot in charge/bar mode
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell initial weapon runtime state defaults.
@@ -454,6 +456,11 @@ struct FieldWeaponState {
     std::uint64_t shotsFired = 0u;
     std::int16_t exeWeaponState = kWeaponStateActive; // PrimalPrey.exe [this+0x80]: 3/4 clear zoom
     std::uint32_t exeWeaponFlags = 0u;                // PrimalPrey.exe [this+0x188]: bit 0 = active beam/loop
+    float chargeValue = 1.0f;                         // [this+0x138]: charge/bar value (scaled by 10 for display)
+    float reloadCheckTimer160 = 0.0f;                 // [this+0x160]: cleared by vtable[19] when ammo < maxAmmo
+    bool useEquipmentTimers = false;                  // When true, steps vtable[4] 5-channel timers in stepCore
+    float equipmentTimers[kEquipmentTimerChannelCount] = {};         // [this+0x144..0x154]
+    float equipmentTimerDurations[kEquipmentTimerChannelCount] = {}; // [this+0x158..0x168]
 };
 
 struct FieldWeaponInput {
@@ -489,9 +496,14 @@ struct FieldWeaponStepResult {
     float aimBlend = 0.0f;
     float effectiveZoom = 1.0f;
     bool shotResolved = false;
-    bool showShrinkBeam = false;       // SDWShrink::vtable[4] (0x00465A8D) beam visibility
+    bool showShrinkBeam = false;       // SDWShrink::vtable[4] (0x00465AA7..0x00465AFA) beam visibility
     bool loopSoundActive = false;      // SDWRail::vtable[17]/[18] (0x00464086/0x004640C8) loop state
     const char* loopSoundName = nullptr; // "ws-railgun-loop" (RailGun) or "ws-shrinkray-hum-loop" (ShrinkRay)
+    std::int32_t displayCount = 0;     // vtable[6] (0x0045F194) HUD ammo/charge count
+    std::int32_t maxAmmoDisplay = 0;   // vtable[2] (0x00461156..0x00461214) HUD max ammo/charge
+    std::uint32_t equipmentTimerActiveMask = 0u; // vtable[4] (0x0045FF5E..0x00460115) active channel bitmask
+    bool reloadCheckFullOnRelease = false;       // vtable[19] (0x00462A79..0x00462AC9) result on fireReleased
+    bool autoUnzoomed = false;                   // scoped vtable[2] forced unzoom due to state 3/4
     ShotResolution shot{};
     // Populated only when config.spreadShots > 1 and a shot resolves (one entry per pellet/wave).
     std::vector<ShotResolution> pelletShots{};
@@ -709,6 +721,7 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
     const double decel = static_cast<double>(config.projectileDeceleration);
     const double drop = static_cast<double>(config.projectileDropAcceleration);
     const double drift = static_cast<double>(config.projectileDrift);
+    const double chargeCost = static_cast<double>(config.chargeCost);
 
     return std::isfinite(interval) && interval >= 0.0 &&
            std::isfinite(reloadDur) && reloadDur >= 0.0 &&
@@ -728,7 +741,20 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
            std::isfinite(vel) && vel >= 0.0 &&
            std::isfinite(decel) && decel >= 0.0 &&
            std::isfinite(drop) && drop >= 0.0 &&
-           std::isfinite(drift) && drift >= 0.0;
+           std::isfinite(drift) && drift >= 0.0 &&
+           std::isfinite(chargeCost) && chargeCost >= 0.0;
+}
+
+inline std::int32_t fieldWeaponDisplayCount(const FieldWeaponState& state,
+                                            const FieldWeaponConfig& config) noexcept {
+    return getEquipmentDisplayCount(config.equipmentMode,
+                                    static_cast<std::int32_t>(state.ammoInMagazine),
+                                    state.chargeValue);
+}
+
+inline std::int32_t fieldWeaponMaxAmmoDisplay(const FieldWeaponConfig& config) noexcept {
+    return getEquipmentMaxAmmoDisplay(config.equipmentMode,
+                                      static_cast<std::int32_t>(config.magazineCapacity));
 }
 
 // Sanitizes and enforces invariants on a FieldWeaponState relative to config.
@@ -994,11 +1020,16 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
         resetFieldWeaponInputEdges(state);
     }
 
-    // 1. Advance cooldown and active reload timers.
+    // 1. Advance cooldown, active reload timers, and optional vtable[4] 5-channel equipment timers.
     if (state.cooldownRemainingSeconds > 0.0f && dt > 0.0) {
         const double nextCd = static_cast<double>(state.cooldownRemainingSeconds) - dt;
         state.cooldownRemainingSeconds =
             nextCd > 0.0 ? detail::shot_trace::safeNarrowF(nextCd) : 0.0f;
+    }
+    if (state.useEquipmentTimers && dt > 0.0) {
+        out.equipmentTimerActiveMask = stepEquipmentTimers(
+            state.equipmentTimers, state.equipmentTimerDurations,
+            detail::shot_trace::safeNarrowF(dt));
     }
 
     if (state.reloading) {
@@ -1018,8 +1049,7 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
 
     // 3. Update aim state, adjustable zoom target, aim blend, and effective magnification.
     const bool aimBlockedByReload = state.reloading && !config.allowAimWhileReloading;
-    const bool aimBlockedByExeState = !canWeaponKeepZoom(state.exeWeaponState);
-    if (!input.focused || aimBlockedByReload || aimBlockedByExeState) {
+    if (!input.focused || aimBlockedByReload) {
         state.aiming = false;
         state.aimLatched = false;
     } else if (config.toggleAim) {
@@ -1030,6 +1060,10 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
     } else {
         state.aimLatched = false;
         state.aiming = input.aimHeld;
+    }
+    if (updateScopedWeaponZoomState(state.exeWeaponState, state.aiming)) {
+        state.aimLatched = false;
+        out.autoUnzoomed = true;
     }
 
     if (state.aiming && input.focused) {
@@ -1061,6 +1095,20 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
     state.effectiveZoom = computeEffectiveZoomF(state.aimZoomTarget, state.aimBlend);
 
     // 4. Evaluate fire trigger edges, gates, and optional shot_trace resolution.
+    if (out.fireReleased) {
+        out.reloadCheckFullOnRelease = releaseEquipmentReloadCheck(
+            state.exeWeaponFlags,
+            static_cast<std::int32_t>(state.ammoInMagazine),
+            static_cast<std::int32_t>(config.magazineCapacity),
+            state.reloadCheckTimer160);
+    }
+    const bool chargeMode = (config.equipmentMode != kEquipmentModeDiscrete);
+    const float fireElapsed =
+        chargeMode ? (config.fireIntervalSeconds - state.cooldownRemainingSeconds)
+                   : (state.cooldownRemainingSeconds > 0.0f ? 0.0f : config.fireIntervalSeconds);
+    const bool equipmentCanFire = canEquipmentFirePrimary(
+        config.equipmentMode, fireElapsed, config.fireIntervalSeconds,
+        static_cast<std::int32_t>(state.ammoInMagazine), state.chargeValue, config.chargeCost);
     const bool effectiveFireHeld = input.focused && input.fireHeld;
     if (!effectiveFireHeld) {
         out.blockReason = FieldWeaponBlockReason::NoFireInput;
@@ -1070,10 +1118,10 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
         out.blockReason = FieldWeaponBlockReason::Reloading;
     } else if (state.cooldownRemainingSeconds > 0.0f) {
         out.blockReason = FieldWeaponBlockReason::Cooldown;
-    } else if (state.ammoInMagazine == 0u) {
+    } else if (chargeMode ? !equipmentCanFire : (state.ammoInMagazine == 0u)) {
         out.blockReason = FieldWeaponBlockReason::Empty;
         out.dryFired = out.firePressed;
-        if (config.autoReloadOnEmpty && canStartFieldWeaponReload(state, config)) {
+        if (!chargeMode && config.autoReloadOnEmpty && canStartFieldWeaponReload(state, config)) {
             beginReload(state, config, out);
             if (state.reloading && !config.allowAimWhileReloading) {
                 state.aiming = false;
@@ -1102,7 +1150,14 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
         if (commitShot) {
             out.fired = true;
             out.blockReason = FieldWeaponBlockReason::None;
-            --state.ammoInMagazine;
+            if (chargeMode) {
+                const double nextCharge =
+                    static_cast<double>(state.chargeValue) - static_cast<double>(config.chargeCost);
+                state.chargeValue =
+                    nextCharge > 0.0 ? detail::shot_trace::safeNarrowF(nextCharge) : 0.0f;
+            } else {
+                --state.ammoInMagazine;
+            }
             state.cooldownRemainingSeconds = config.fireIntervalSeconds;
             ++state.shotsFired;
         }
@@ -1112,11 +1167,13 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
     out.aimBlend = state.aimBlend;
     out.effectiveZoom = state.effectiveZoom;
     out.showShrinkBeam = (config.gunKind == kWeaponGunKindShrinkRay) &&
-                         shouldShowShrinkBeam(state.exeWeaponState, state.exeWeaponFlags);
+                         isShrinkArcVisible(state.exeWeaponState, state.exeWeaponFlags);
     out.loopSoundName = weaponLoopSoundName(config.gunKind);
     out.loopSoundActive = (out.loopSoundName != nullptr) &&
                           (state.exeWeaponState == kWeaponStateActive) &&
-                          ((state.exeWeaponFlags & 1u) != 0u);
+                          ((state.exeWeaponFlags & kEquipmentFlagPrimaryActive) != 0u);
+    out.displayCount = fieldWeaponDisplayCount(state, config);
+    out.maxAmmoDisplay = fieldWeaponMaxAmmoDisplay(config);
     return out;
 }
 

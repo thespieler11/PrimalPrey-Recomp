@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire shared equipment `vtable[2]`/`[4]`/`[6]`/`[13]`/`[19]` & scoped auto-unzoom into `FieldWeapon` / `FieldSession` / HUD)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`:
+    - `FieldWeaponConfig`: added `equipmentMode` (`[this+0x174]`, default `kEquipmentModeDiscrete = 1`) and `chargeCost` (`[this+0x12c]`, validated finite & `>= 0.0` in `isValidFieldWeaponConfig`).
+    - `FieldWeaponState`: added `chargeValue` (`[this+0x138]`, default `1.0f`), `reloadCheckTimer160` (`[this+0x160]`), `useEquipmentTimers` (default `false`), and `equipmentTimers[5]` / `equipmentTimerDurations[5]` (`[this+0x144..0x168]`).
+    - Added `fieldWeaponDisplayCount` (`vtable[6]`, `0x0045F194`) and `fieldWeaponMaxAmmoDisplay` (`vtable[2]`, `0x00461156..0x00461214`).
+    - `FieldWeaponStepResult`: added `displayCount`, `maxAmmoDisplay`, `equipmentTimerActiveMask`, `reloadCheckFullOnRelease`, and `autoUnzoomed`.
+    - `stepCore`: wired `stepEquipmentTimers` (`vtable[4]`, gated by `useEquipmentTimers`), `updateScopedWeaponZoomState` (scoped `vtable[2]` auto-unzoom for states `3`/`4`), `releaseEquipmentReloadCheck` (`vtable[19]` on `fireReleased`), `canEquipmentFirePrimary` (`vtable[13]` charge/bar mode gate & charge deduction), and `isShrinkArcVisible` (`SDWShrink::vtable[4]`).
+  - `Native/core/field_session.hpp`: added `FieldSession::weaponDisplayCount()` and `FieldSession::weaponMaxAmmoDisplay()`.
+  - `Native/renderer/field_bridge.hpp`: updated `formatFieldHudStatusLines` to format charge/bar mode (`equipmentMode != kEquipmentModeDiscrete`) using `fieldWeaponDisplayCount` / `fieldWeaponMaxAmmoDisplay` while preserving existing discrete-mode output.
+  - `Native/tests/field_runtime_tests.cpp`: added block 49 covering `chargeCost` validation, charge/bar fire gate & deduction, `displayCount`/`maxAmmoDisplay`, `equipmentTimers`, HUD charge/bar formatting with zoom, `releaseEquipmentReloadCheck` on release, `autoUnzoomed`, and `FieldSession` display accessors.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2889` (`x64 Release build`, `Exit=1`, `18.28s`): caught missing `FieldSessionConfig{}` arg in block 49 test; fixed.
+  - `2890` (`x64 Release build`, `Exit=0`, `8.99s`, `NOT_GAMING`, `idle=1288.74`, `ACQUIRED` -> `RELEASED`).
+  - Initial `2891` (`x64 Release test`, `Exit=8`, `21.13s`): `78/79`; caught block 49 HUD assertion missing `" 2.0X"` suffix while `aimHeld = true`; fixed expectations.
+  - `2892` (`x64 Release build`, `Exit=0`, `9.02s`, `NOT_GAMING`, `idle=1289.8`, `ACQUIRED` -> `RELEASED`).
+  - `2893` (`x64 Release test`, `Exit=0`, `20.46s`, archive manifest verified, `NOT_GAMING`, `idle=1290.02`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `Win32 Release build` (`2894`): **Not verified** — `Run.ps1` stayed blocked waiting on unity-lock (`NOT_GAMING`, no `.run` created after 120s); canceled cleanly.
+- **Still pending (placeholders):** recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port shared equipment/weapon `vtable[2]`/`[13]`/`[19]`, scoped zoom, & `SDWShrink` arc rules)
 - **Added:**
   - `Native/core/field_weapon.hpp`: ported verified helpers from `_local_disasm/disasm_gameplay.txt` (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):

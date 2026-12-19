@@ -4582,6 +4582,102 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!pp::isShrinkArcVisible(pp::kEquipmentStateAutoUnzoomA, pp::kEquipmentFlagPrimaryActive));
     }
 
+    // 49. Wired equipment vtable[2]/[4]/[6]/[13]/[19] & scoped zoom integration in FieldWeapon/Session/HUD.
+    {
+        pp::FieldWeaponConfig wc{};
+        wc.equipmentMode = 0; // charge/bar mode
+        wc.chargeCost = 0.25f;
+        wc.fireIntervalSeconds = 0.5f;
+        wc.aimTransitionSeconds = 0.0f;
+        wc.toggleAim = true;
+        FR_REQUIRE(pp::isValidFieldWeaponConfig(wc));
+
+        pp::FieldWeaponConfig badWc = wc;
+        badWc.chargeCost = -0.1f;
+        FR_REQUIRE(!pp::isValidFieldWeaponConfig(badWc));
+        badWc.chargeCost = std::numeric_limits<float>::quiet_NaN();
+        FR_REQUIRE(!pp::isValidFieldWeaponConfig(badWc));
+
+        pp::FieldWeaponState ws = pp::makeFieldWeaponState(wc);
+        ws.chargeValue = 0.75f;
+        ws.exeWeaponFlags = pp::kEquipmentFlagPrimaryActive | pp::kEquipmentFlagSecondaryMask;
+        ws.reloadCheckTimer160 = 1.5f;
+        ws.useEquipmentTimers = true;
+        ws.equipmentTimerDurations[0] = 0.2f;
+        ws.equipmentTimers[1] = 0.5f;
+        ws.equipmentTimerDurations[1] = 0.1f;
+
+        pp::FieldWeaponInput in{};
+        in.fireHeld = true;
+        in.aimHeld = true;
+        const auto r1 = pp::stepFieldWeaponState(ws, wc, in, 0.05f);
+        FR_REQUIRE(r1.fired);
+        FR_REQUIRE_NEAR(ws.chargeValue, 0.50, 1e-6);
+        FR_REQUIRE(r1.displayCount == 5);
+        FR_REQUIRE(r1.maxAmmoDisplay == 10);
+        FR_REQUIRE(r1.aiming);
+        FR_REQUIRE(!r1.autoUnzoomed);
+        FR_REQUIRE((r1.equipmentTimerActiveMask & 1u) != 0u);
+        FR_REQUIRE((r1.equipmentTimerActiveMask & 2u) == 0u);
+        FR_REQUIRE(ws.equipmentTimers[1] == std::numeric_limits<float>::max());
+
+        // HUD status line formats charge/bar mode via vtable[6]/vtable[2] (with active 2.0X zoom).
+        const auto hud = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Damage, wc, ws, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f);
+        FR_REQUIRE(hud.weaponAmmoLine == "DAMAGE 5/10 2.0X");
+        ws.reloading = true;
+        const auto hudRld = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Sleep, wc, ws, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f);
+        FR_REQUIRE(hudRld.weaponAmmoLine == "SLEEP RLD 5/10 2.0X");
+        ws.reloading = false;
+
+        // Release fire while ammoInMagazine == magazineCapacity -> keeps timer160, clears bit 1.
+        in.fireHeld = false;
+        in.aimHeld = false;
+        const auto r2 = pp::stepFieldWeaponState(ws, wc, in, 0.1f);
+        FR_REQUIRE(r2.fireReleased);
+        FR_REQUIRE(r2.reloadCheckFullOnRelease);
+        FR_REQUIRE((ws.exeWeaponFlags & pp::kEquipmentFlagSecondaryMask) == 0u);
+        FR_REQUIRE_NEAR(ws.reloadCheckTimer160, 1.5, 1e-6);
+
+        // Release fire when ammoInMagazine < magazineCapacity -> clears timer160.
+        ws.ammoInMagazine = wc.magazineCapacity - 1u;
+        ws.exeWeaponFlags |= pp::kEquipmentFlagSecondaryMask;
+        in.fireHeld = true;
+        (void)pp::stepFieldWeaponState(ws, wc, in, 0.5f);
+        in.fireHeld = false;
+        const auto r3 = pp::stepFieldWeaponState(ws, wc, in, 0.1f);
+        FR_REQUIRE(r3.fireReleased);
+        FR_REQUIRE(!r3.reloadCheckFullOnRelease);
+        FR_REQUIRE((ws.exeWeaponFlags & pp::kEquipmentFlagSecondaryMask) == 0u);
+        FR_REQUIRE_NEAR(ws.reloadCheckTimer160, 0.0, 1e-6);
+
+        // Auto-unzoom when exeWeaponState enters 3 or 4.
+        ws.exeWeaponState = pp::kEquipmentStateAutoUnzoomA;
+        in.aimHeld = true;
+        const auto r4 = pp::stepFieldWeaponState(ws, wc, in, 0.05f);
+        FR_REQUIRE(r4.autoUnzoomed);
+        FR_REQUIRE(!r4.aiming);
+        FR_REQUIRE(!ws.aimLatched);
+
+        // Insufficient charge blocks fire as Empty.
+        ws.exeWeaponState = pp::kEquipmentStateActive;
+        ws.chargeValue = 0.10f;
+        ws.cooldownRemainingSeconds = 0.0f;
+        in.fireHeld = true;
+        const auto r5 = pp::stepFieldWeaponState(ws, wc, in, 0.05f);
+        FR_REQUIRE(!r5.fired);
+        FR_REQUIRE(r5.blockReason == pp::FieldWeaponBlockReason::Empty);
+        FR_REQUIRE(r5.displayCount == 1);
+        FR_REQUIRE(r5.maxAmmoDisplay == 10);
+
+        // FieldSession exposes weaponDisplayCount() / weaponMaxAmmoDisplay().
+        pp::FieldSession session(pp::FieldSessionConfig{});
+        FR_REQUIRE(session.setWeapon(wc, ws));
+        FR_REQUIRE(session.weaponDisplayCount() == 1);
+        FR_REQUIRE(session.weaponMaxAmmoDisplay() == 10);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
