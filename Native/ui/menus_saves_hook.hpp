@@ -1,0 +1,331 @@
+#pragma once
+
+// Single IGameLoopHooks adapter for W3 (menus, career/trophy UI, sandbox saves).
+//
+// Integration contract for W1 (Native/main.cpp):
+//   pp::ui::MenusSavesGameLoopHook menusHook(liveMenuIntegration);
+//   stepper.hooks().menusSaves = &menusHook;
+//
+// Responsibilities:
+//   - Drains queued keyboard/mouse/gamepad LiveMenuInputEvents in onBeforeStep().
+//   - Drives ctx.phase / ctx.paused from LiveMenuIntegration state and clears
+//     FieldTickInput whenever the game is not actively in LiveHunt so menu keys
+//     cannot move or fire in the background.
+//   - Captures HuntLaunchDescriptor + FieldRuntimeConfig when the player enters
+//     Loading so W1 can create/swap the live FieldRuntime and call markHuntStarted().
+//   - Detects mission completion in onAfterStep() and persists trophies, credits,
+//     and episode progress strictly into the sandbox store, routing to PostHuntSummary.
+//   - Rebuilds the renderer-agnostic UiDrawList in onRenderOverlay() whenever not in
+//     LiveHunt (and forwards it to an optional DrawListCallback for D3D11 overlay rendering).
+
+#include "renderer/game_loop.hpp"
+#include "ui/live_menu_integration.hpp"
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <utility>
+
+namespace pp::ui {
+
+class MenusSavesGameLoopHook final : public pp::IGameLoopHooks {
+public:
+    using DrawListCallback =
+        std::function<void(const UiDrawList&, const pp::GameLoopFrameContext&)>;
+    using HuntLaunchCallback =
+        std::function<void(const HuntLaunchDescriptor&, const pp::FieldRuntimeConfig&)>;
+    using HuntCompleteCallback =
+        std::function<void(const LiveMenuStepResult&, const pp::GameLoopFrameContext&)>;
+
+    explicit MenusSavesGameLoopHook(LiveMenuIntegration& integration) noexcept
+        : integration_(integration) {}
+
+    LiveMenuIntegration& integration() noexcept { return integration_; }
+    const LiveMenuIntegration& integration() const noexcept { return integration_; }
+
+    // Input queueing (called by W5/Win32 host before runFrame).
+    void enqueueInput(const LiveMenuInputEvent& ev) { pendingInputs_.push_back(ev); }
+
+    void enqueueMenuNav(const pp::app::MenuNavInput& nav) {
+        enqueueInput(LiveMenuInputEvent::fromMenuNavInput(nav));
+    }
+
+    void enqueueRawFrameInput(const pp::app::RawFrameInput& raw,
+                              const pp::app::ActionBindingTable& bindings,
+                              float mouseX = 0.0f,
+                              float mouseY = 0.0f,
+                              bool hasMousePos = false,
+                              bool mouseClick = false) {
+        const LiveMenuInputEvent ev = LiveMenuInputEvent::fromRawFrameInput(
+            raw, bindings, mouseX, mouseY, hasMousePos, mouseClick);
+        if (ev.moveUp || ev.moveDown || ev.moveLeft || ev.moveRight || ev.confirm ||
+            ev.cancel || ev.pause || ev.hasMousePos || ev.mouseClick ||
+            ev.sliderDelta != 0.0f) {
+            pendingInputs_.push_back(ev);
+        }
+    }
+
+    void enqueuePauseToggle() {
+        LiveMenuInputEvent ev{};
+        ev.pause = true;
+        pendingInputs_.push_back(ev);
+    }
+
+    // Optional host callbacks.
+    void setDrawListCallback(DrawListCallback cb) { onDrawList_ = std::move(cb); }
+    void setHuntLaunchCallback(HuntLaunchCallback cb) { onHuntLaunch_ = std::move(cb); }
+    void setHuntCompleteCallback(HuntCompleteCallback cb) { onHuntComplete_ = std::move(cb); }
+
+    // Launch handoff helpers for W1 (Native/main.cpp).
+    bool hasPendingHuntLaunch() const noexcept { return huntLaunchRequested_; }
+
+    std::optional<std::pair<HuntLaunchDescriptor, pp::FieldRuntimeConfig>>
+    consumePendingHuntLaunch() {
+        if (!huntLaunchRequested_) {
+            return std::nullopt;
+        }
+        huntLaunchRequested_ = false;
+        if (!pendingLaunchDescriptor_.has_value()) {
+            pendingLaunchDescriptor_ = integration_.pendingLaunch();
+        }
+        if (!pendingLaunchDescriptor_.has_value()) {
+            pendingLaunchDescriptor_ = integration_.menu().buildLaunchDescriptor();
+        }
+        if (!pendingLaunchDescriptor_.has_value()) {
+            pendingFieldConfig_.reset();
+            return std::nullopt;
+        }
+        pp::FieldRuntimeConfig cfg = pendingFieldConfig_.has_value()
+                                         ? *pendingFieldConfig_
+                                         : integration_.buildFieldRuntimeConfig().value_or(
+                                               pp::FieldRuntimeConfig{});
+        auto result = std::make_pair(*pendingLaunchDescriptor_, cfg);
+        pendingLaunchDescriptor_.reset();
+        pendingFieldConfig_.reset();
+        return result;
+    }
+
+    // Called by W1 after constructing/swapping the live FieldRuntime for a hunt.
+    void markHuntStarted() {
+        activeHuntCompleted_ = false;
+        huntLaunchRequested_ = false;
+        pendingLaunchDescriptor_.reset();
+        pendingFieldConfig_.reset();
+        if (integration_.currentScreen() == ScreenId::Loading) {
+            integration_.finishHuntLoad();
+        }
+        desiredPhase_ = computeDesiredPhase();
+    }
+
+    // Latest renderer-agnostic UI draw list (valid when hasDrawList() is true).
+    bool hasDrawList() const noexcept { return hasDrawList_; }
+    const UiDrawList& lastDrawList() const noexcept { return lastDrawList_; }
+
+    // Phase and diagnostics for W1 (e.g. stepper.setPhase(hook.desiredPhase())).
+    pp::GameLoopPhase desiredPhase() const noexcept { return desiredPhase_; }
+    bool isInitialized() const noexcept { return initialized_; }
+    std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
+    std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
+    std::uint64_t overlayBuildCount() const noexcept { return overlayBuildCount_; }
+    std::uint64_t inputEventsProcessed() const noexcept { return inputEventsProcessed_; }
+
+    // IGameLoopHooks implementation.
+    bool onInit(const pp::GameLoopFrameContext& ctx) override {
+        if (ctx.viewportWidth > 0u) {
+            viewportWidth_ = ctx.viewportWidth;
+        }
+        if (ctx.viewportHeight > 0u) {
+            viewportHeight_ = ctx.viewportHeight;
+        }
+        initialized_ = true;
+        activeHuntCompleted_ = false;
+        huntLaunchRequested_ = false;
+        pendingInputs_.clear();
+        integration_.syncNavigation();
+        desiredPhase_ = computeDesiredPhase();
+        hasDrawList_ = false;
+        lastDrawList_ = UiDrawList{};
+        return true;
+    }
+
+    void onResize(std::uint32_t width, std::uint32_t height) override {
+        if (width == 0u || height == 0u) {
+            return;
+        }
+        viewportWidth_ = width;
+        viewportHeight_ = height;
+        if (hasDrawList_ && !integration_.isInLiveHunt()) {
+            lastDrawList_ = integration_.buildDrawList(
+                static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_));
+        }
+    }
+
+    void onBeforeStep(pp::GameLoopFrameContext& ctx, pp::FieldTickInput& input) override {
+        if (ctx.viewportWidth > 0u) {
+            viewportWidth_ = ctx.viewportWidth;
+        }
+        if (ctx.viewportHeight > 0u) {
+            viewportHeight_ = ctx.viewportHeight;
+        }
+
+        const ScreenId prevScreen = integration_.currentScreen();
+        const float vw = static_cast<float>(viewportWidth_);
+        const float vh = static_cast<float>(viewportHeight_);
+
+        while (!pendingInputs_.empty()) {
+            const LiveMenuInputEvent ev = pendingInputs_.front();
+            pendingInputs_.pop_front();
+            ++inputEventsProcessed_;
+
+            const ScreenId beforeScreen = integration_.currentScreen();
+            const LiveMenuStepResult res = integration_.handleInput(ev, vw, vh);
+            const ScreenId afterScreen = integration_.currentScreen();
+
+            if (res.launchedHunt ||
+                (afterScreen == ScreenId::Loading && beforeScreen != ScreenId::Loading)) {
+                captureLaunchRequest();
+            }
+            if (afterScreen == ScreenId::InHunt && beforeScreen != ScreenId::InHunt) {
+                activeHuntCompleted_ = false;
+            }
+            if (res.exitedApp) {
+                break;
+            }
+        }
+
+        // Also catch direct LiveMenuIntegration::beginHuntLoad() calls from outside the queue.
+        if (!huntLaunchRequested_ &&
+            prevScreen != ScreenId::Loading &&
+            integration_.currentScreen() == ScreenId::Loading) {
+            captureLaunchRequest();
+        }
+
+        desiredPhase_ = computeDesiredPhase();
+        ctx.phase = desiredPhase_;
+
+        if (!integration_.isInLiveHunt()) {
+            ctx.paused = true;
+            input = pp::FieldTickInput{};
+            input.focused = false;
+        } else {
+            ctx.paused = false;
+        }
+    }
+
+    void onAfterStep(const pp::GameLoopFrameContext& ctx) override {
+        if (integration_.isInLiveHunt() &&
+            !activeHuntCompleted_ &&
+            ctx.field != nullptr &&
+            ctx.mission != nullptr &&
+            ctx.mission->status != pp::MissionStatus::Active) {
+            const LiveMenuStepResult res =
+                integration_.completeHuntFromFieldRuntime(*ctx.field);
+            activeHuntCompleted_ = true;
+            desiredPhase_ = computeDesiredPhase();
+            if (onHuntComplete_) {
+                onHuntComplete_(res, ctx);
+            }
+            return;
+        }
+        desiredPhase_ = computeDesiredPhase();
+    }
+
+    void onRenderOverlay(const pp::GameLoopFrameContext& ctx) override {
+        if (ctx.viewportWidth > 0u) {
+            viewportWidth_ = ctx.viewportWidth;
+        }
+        if (ctx.viewportHeight > 0u) {
+            viewportHeight_ = ctx.viewportHeight;
+        }
+
+        if (!integration_.isInLiveHunt()) {
+            lastDrawList_ = integration_.buildDrawList(
+                static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_));
+            hasDrawList_ = true;
+            ++overlayBuildCount_;
+            if (onDrawList_) {
+                onDrawList_(lastDrawList_, ctx);
+            }
+        } else {
+            hasDrawList_ = false;
+            lastDrawList_ = UiDrawList{};
+        }
+    }
+
+    void onShutdown() override {
+        pendingInputs_.clear();
+        pendingLaunchDescriptor_.reset();
+        pendingFieldConfig_.reset();
+        huntLaunchRequested_ = false;
+        activeHuntCompleted_ = false;
+        hasDrawList_ = false;
+        lastDrawList_ = UiDrawList{};
+        initialized_ = false;
+    }
+
+private:
+    pp::GameLoopPhase computeDesiredPhase() const noexcept {
+        if (integration_.router().isExiting()) {
+            return pp::GameLoopPhase::Exiting;
+        }
+        if (integration_.isPauseMenuOpen() || integration_.isSettingsOpen()) {
+            return (integration_.currentScreen() == ScreenId::InHunt)
+                       ? pp::GameLoopPhase::Paused
+                       : pp::GameLoopPhase::Menu;
+        }
+        switch (integration_.currentScreen()) {
+            case ScreenId::Loading:
+                return pp::GameLoopPhase::Loading;
+            case ScreenId::InHunt:
+                return pp::GameLoopPhase::Playing;
+            case ScreenId::PostHuntSummary:
+                return pp::GameLoopPhase::Summary;
+            case ScreenId::MainMenu:
+            case ScreenId::ProfileSelect:
+            case ScreenId::ContractSelect:
+            case ScreenId::LoadoutStore:
+            case ScreenId::HuntBriefing:
+            case ScreenId::TrophyRoom:
+            case ScreenId::Dinopedia:
+            case ScreenId::Credits:
+                return pp::GameLoopPhase::Menu;
+        }
+        return pp::GameLoopPhase::Menu;
+    }
+
+    void captureLaunchRequest() {
+        huntLaunchRequested_ = true;
+        activeHuntCompleted_ = false;
+        pendingLaunchDescriptor_ = integration_.pendingLaunch();
+        if (!pendingLaunchDescriptor_.has_value()) {
+            pendingLaunchDescriptor_ = integration_.menu().buildLaunchDescriptor();
+        }
+        pendingFieldConfig_ = integration_.buildFieldRuntimeConfig();
+        if (onHuntLaunch_ && pendingLaunchDescriptor_.has_value()) {
+            const pp::FieldRuntimeConfig cfg = pendingFieldConfig_.value_or(
+                pp::FieldRuntimeConfig{});
+            onHuntLaunch_(*pendingLaunchDescriptor_, cfg);
+        }
+    }
+
+    LiveMenuIntegration& integration_;
+    std::deque<LiveMenuInputEvent> pendingInputs_;
+    std::uint32_t viewportWidth_ = 1280u;
+    std::uint32_t viewportHeight_ = 720u;
+    bool initialized_ = false;
+    bool huntLaunchRequested_ = false;
+    bool activeHuntCompleted_ = false;
+    std::optional<HuntLaunchDescriptor> pendingLaunchDescriptor_;
+    std::optional<pp::FieldRuntimeConfig> pendingFieldConfig_;
+    UiDrawList lastDrawList_{};
+    bool hasDrawList_ = false;
+    pp::GameLoopPhase desiredPhase_ = pp::GameLoopPhase::Menu;
+    std::uint64_t overlayBuildCount_ = 0u;
+    std::uint64_t inputEventsProcessed_ = 0u;
+    DrawListCallback onDrawList_;
+    HuntLaunchCallback onHuntLaunch_;
+    HuntCompleteCallback onHuntComplete_;
+};
+
+} // namespace pp::ui
