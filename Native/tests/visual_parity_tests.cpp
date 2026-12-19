@@ -6,6 +6,7 @@
 #include "visuals/impact_fx.hpp"
 #include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
+#include "visuals/texture_routing.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -5396,6 +5397,106 @@ void testCorpusModelRouting(const std::filesystem::path& modelRoot) {
     check(batcher.size() == total, "corpus model routing submitted every SSM to batcher");
 }
 
+void testTextureRoutingSynthetic() {
+    using namespace pp::visuals;
+
+    // Disambiguation of duplicate archive stems (Blood / Dirt / Water).
+    const TextureVisualRoute decalBlood = resolveTextureVisualRoute("0030-Blood.stx");
+    check(decalBlood.category == TextureVisualCategory::ImpactDecal &&
+              decalBlood.pass == VisualDrawPass::WorldAlphaBlend,
+          "0030-Blood.stx routes to ImpactDecal");
+    const TextureVisualRoute particleBlood = resolveTextureVisualRoute("0047-Blood.stx");
+    check(particleBlood.category == TextureVisualCategory::Particle &&
+              particleBlood.pass == VisualDrawPass::WorldAlphaBlend,
+          "0047-Blood.stx routes to Particle");
+    const TextureVisualRoute terrainDirt = resolveTextureVisualRoute("0007-Dirt.stx");
+    check(terrainDirt.category == TextureVisualCategory::Terrain &&
+              terrainDirt.pass == VisualDrawPass::WorldOpaque,
+          "0007-Dirt.stx routes to Terrain");
+    const TextureVisualRoute particleDirt = resolveTextureVisualRoute("0048-Dirt.stx");
+    check(particleDirt.category == TextureVisualCategory::Particle,
+          "0048-Dirt.stx routes to Particle");
+    const TextureVisualRoute particleWater = resolveTextureVisualRoute("0054-Water.stx");
+    check(particleWater.category == TextureVisualCategory::Particle &&
+              particleWater.pass == VisualDrawPass::WorldAlphaBlend,
+          "0054-Water.stx routes to Particle");
+    const TextureVisualRoute surfaceWater = resolveTextureVisualRoute("0096-water.stx");
+    check(surfaceWater.category == TextureVisualCategory::WaterSurface &&
+              surfaceWater.pass == VisualDrawPass::Water,
+          "0096-water.stx routes to WaterSurface");
+
+    // Key categories and material scripts.
+    const TextureVisualRoute sky = resolveTextureVisualRoute("0074-day_top.stx");
+    check(sky.category == TextureVisualCategory::SkyboxFace &&
+              sky.pass == VisualDrawPass::Sky && sky.noFog,
+          "0074-day_top.stx routes to Sky/no_fog");
+    const TextureVisualRoute sun = resolveTextureVisualRoute("0172-Sun.stx");
+    check(sun.category == TextureVisualCategory::CelestialBody &&
+              sun.pass == VisualDrawPass::Sky && sun.noFog,
+          "0172-Sun.stx routes to CelestialBody");
+    const TextureVisualRoute dinoAlpha = resolveTextureVisualRoute("0139-stys_c_a.stx");
+    check(dinoAlpha.category == TextureVisualCategory::DinoSkin &&
+              dinoAlpha.pass == VisualDrawPass::WorldAlphaTest &&
+              dinoAlpha.materialStem == "branches" && dinoAlpha.isAlphaMask,
+          "0139-stys_c_a.stx routes to DinoSkin/WorldAlphaTest/branches");
+    const TextureVisualRoute lily = resolveTextureVisualRoute("0205-Lilly_pad.stx");
+    check(lily.category == TextureVisualCategory::AquaticFlora &&
+              lily.pass == VisualDrawPass::Water,
+          "0205-Lilly_pad.stx routes to AquaticFlora/Water");
+    const TextureVisualRoute hud = resolveTextureVisualRoute("0248-hud_icon_health.stx");
+    check(hud.category == TextureVisualCategory::HudOverlay &&
+              hud.pass == VisualDrawPass::Overlay && hud.isHudOrOverlay,
+          "0248-hud_icon_health.stx routes to HudOverlay/Overlay");
+    const TextureVisualRoute portal = resolveTextureVisualRoute("0296-time_portal.stx");
+    check(portal.category == TextureVisualCategory::WorldProp &&
+              portal.pass == VisualDrawPass::WorldAlphaBlend && portal.noFog,
+          "0296-time_portal.stx routes to WorldProp/WorldAlphaBlend/no_fog");
+    const TextureVisualRoute unknown = resolveTextureVisualRoute("9999-nonexistent_tex.stx");
+    check(unknown.category == TextureVisualCategory::Unknown, "unknown STX returns Unknown");
+}
+
+void testCorpusTextureRouting(const std::filesystem::path& textureRoot) {
+    using namespace pp::visuals;
+
+    std::size_t total = 0u;
+    std::size_t unmapped = 0u;
+    std::size_t skyFaces = 0u;
+    std::size_t dinoSkins = 0u;
+    std::size_t hudOverlays = 0u;
+    std::size_t crosshairs = 0u;
+    std::size_t particles = 0u;
+    std::size_t waterSurfaces = 0u;
+
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = detail::toLowerAscii(entry.path().extension().string());
+        if (ext != ".stx") continue;
+        const std::string name = entry.path().filename().string();
+        ++total;
+        const TextureVisualRoute route = resolveTextureVisualRoute(name);
+        if (route.category == TextureVisualCategory::Unknown) {
+            std::cerr << "UNMAPPED STX: " << name << "\n";
+            ++unmapped;
+            continue;
+        }
+        if (route.category == TextureVisualCategory::SkyboxFace) ++skyFaces;
+        if (route.category == TextureVisualCategory::DinoSkin) ++dinoSkins;
+        if (route.category == TextureVisualCategory::HudOverlay) ++hudOverlays;
+        if (route.category == TextureVisualCategory::CrosshairOverlay) ++crosshairs;
+        if (route.category == TextureVisualCategory::Particle) ++particles;
+        if (route.category == TextureVisualCategory::WaterSurface) ++waterSurfaces;
+    }
+
+    check(total == 307u, "corpus texture routing scanned all 307 STX files");
+    check(unmapped == 0u, "corpus texture routing maps 100% of STX files with zero Unknown");
+    check(skyFaces == 40u, "corpus texture routing classifies all 40 skybox face STXs");
+    check(dinoSkins == 68u, "corpus texture routing classifies all 68 dinosaur skin STXs");
+    check(hudOverlays == 23u, "corpus texture routing classifies all 23 HUD overlay STXs");
+    check(crosshairs == 14u, "corpus texture routing classifies all 14 crosshair overlay STXs");
+    check(particles == 8u, "corpus texture routing classifies all 8 particle STXs");
+    check(waterSurfaces == 2u, "corpus texture routing classifies both water surface STXs");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5449,6 +5550,7 @@ int main(int argc, char** argv) {
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
+            testCorpusTextureRouting(textureRoot);
         }
         if (!sssRoot.empty() && !modelRoot.empty() && !textureRoot.empty() && !zoneRoot.empty()) {
             testCorpusVisualSoak(sssRoot, modelRoot, textureRoot, zoneRoot);
@@ -5479,6 +5581,7 @@ int main(int argc, char** argv) {
         testSurfaceFloraEndToEndPipelineSynthetic();
         testWeaponCrosshairAndTrophyRegistriesSynthetic();
         testModelRoutingSynthetic();
+        testTextureRoutingSynthetic();
     }
 
     if (g_failures != 0) {
