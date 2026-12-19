@@ -735,6 +735,29 @@ object WeatherElementRain:WeatherElement
                   "submitLiveVisualsFrame submits active optics overlay pass");
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame optics overlay WARP render produced non-zero pixels");
+
+            // Optional SRV resilience & depthless water fallback check.
+            LiveVisualsFramePassInput partialPassIn = passIn;
+            partialPassIn.celestialSrv = nullptr;
+            partialPassIn.cloudSrv = nullptr;
+            partialPassIn.weatherSrv = nullptr;
+            partialPassIn.fxSrv = nullptr;
+            partialPassIn.sceneDepthSrv = nullptr;
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            const LiveVisualsFramePassResult partialRes =
+                submitLiveVisualsFrame(submitter, target, partialPassIn);
+            check(partialRes.succeeded(),
+                  "submitLiveVisualsFrame succeeds when optional SRVs are null");
+            check(partialRes.skySubmitted && partialRes.waterSubmitted &&
+                      partialRes.viewmodelSubmitted && partialRes.dinoSubmitted == 1u &&
+                      partialRes.sceneSubmitted == 1u && partialRes.floraSubmitted == 1u,
+                  "submitLiveVisualsFrame still draws core world, dino, viewmodel, and water fallback");
+            check(!partialRes.cloudSubmitted && partialRes.celestialSubmitted == 0u &&
+                      !partialRes.weatherSubmitted && partialRes.fxSubmitted == 0u,
+                  "submitLiveVisualsFrame skips only sub-passes missing SRVs");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame partial-SRV WARP render produced non-zero pixels");
         }
     }
     } catch (const std::exception& e) {

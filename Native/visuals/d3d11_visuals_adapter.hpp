@@ -844,23 +844,25 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     result.skySubmitted = true;
 
     // 2. Celestial sun/moon billboards (no_fog, additive).
-    for (const CelestialObjectDrawDesc& desc : frame.submission.celestialDraws) {
-        hr = submitCelestialWithVisualFrame(
-            submitter, target, binding, desc,
-            input.cameraPos, input.cameraRight, input.cameraUp,
-            input.viewProjection, input.celestialTexture, input.celestialSrv,
-            input.celestialDistanceMeters, input.celestialHalfSizeMeters);
-        if (FAILED(hr)) {
-            result.firstError = hr;
-            return result;
-        }
-        if (desc.opacity > 0.0f) {
-            ++result.celestialSubmitted;
+    if (input.celestialSrv != nullptr) {
+        for (const CelestialObjectDrawDesc& desc : frame.submission.celestialDraws) {
+            hr = submitCelestialWithVisualFrame(
+                submitter, target, binding, desc,
+                input.cameraPos, input.cameraRight, input.cameraUp,
+                input.viewProjection, input.celestialTexture, input.celestialSrv,
+                input.celestialDistanceMeters, input.celestialHalfSizeMeters);
+            if (FAILED(hr)) {
+                result.firstError = hr;
+                return result;
+            }
+            if (desc.opacity > 0.0f) {
+                ++result.celestialSubmitted;
+            }
         }
     }
 
     // 2b. Wind-scrolled cloud plane.
-    if (input.submitCloudPlane) {
+    if (input.submitCloudPlane && input.cloudSrv != nullptr) {
         hr = submitCloudPlaneWithVisualFrame(
             submitter, target, binding, input.cameraPos, input.viewProjection,
             input.cloudTexture, input.cloudSrv,
@@ -875,7 +877,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     // 3. World & flora batches.
     if (input.sceneBatches != nullptr) {
         for (const LiveSceneBatchEntry& entry : *input.sceneBatches) {
-            if (entry.batch == nullptr) {
+            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
             }
             if (entry.isFlora) {
@@ -904,7 +906,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     // 3b. Animated 3D dinosaur batches.
     if (input.dinoBatches != nullptr) {
         for (const LiveDinoBatchEntry& entry : *input.dinoBatches) {
-            if (entry.batch == nullptr) {
+            if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
             }
             hr = submitDinoBatchWithVisualFrame(
@@ -918,10 +920,23 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
         }
     }
 
-    // 4. Water surface pass (requires separate scene depth SRV).
-    if (input.waterBatch != nullptr && input.sceneDepthSrv != nullptr) {
-        hr = submitWaterBatchWithVisualFrame(
-            submitter, target, binding, *input.waterBatch, input.waterSrv, input.sceneDepthSrv);
+    // 4. Water surface pass. Uses depth-aware soft shoreline fade when sceneDepthSrv
+    //    is provided; falls back to standard fogged, UV-scrolled alpha blending when
+    //    a separate depth SRV copy is not bound on the live frame.
+    if (input.waterBatch != nullptr && input.waterSrv != nullptr) {
+        if (input.sceneDepthSrv != nullptr) {
+            hr = submitWaterBatchWithVisualFrame(
+                submitter, target, binding, *input.waterBatch, input.waterSrv,
+                input.sceneDepthSrv);
+        } else {
+            pp::DrawBatch submitted = *input.waterBatch;
+            binding.applyFogToBatch(
+                submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
+            applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
+            const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+            hr = submitter.submitBatch(
+                clampedTarget, submitted, input.waterSrv, pp::d3d11::BlendMode::Standard);
+        }
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;
@@ -930,7 +945,8 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 5. Weather particle box (rain streaks / snow sprites).
-    if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u) {
+    if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u &&
+        input.weatherSrv != nullptr) {
         hr = submitWeatherParticlesWithVisualFrame(
             submitter, target, binding, frame.weatherParticles, input.viewProjection,
             input.weatherTexture, input.weatherSrv,
@@ -944,7 +960,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 6. Live transient FX (muzzle flashes, rail trails, impacts, decals, ripples).
-    if (input.transientFx != nullptr) {
+    if (input.transientFx != nullptr && input.fxSrv != nullptr) {
         for (const TransientVisualFx& fx : *input.transientFx) {
             if (!fx.isAlive()) {
                 continue;
@@ -961,7 +977,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 7. First-person weapon/equipment viewmodel.
-    if (input.viewmodelBatch != nullptr) {
+    if (input.viewmodelBatch != nullptr && input.viewmodelSrv != nullptr) {
         hr = submitViewmodelBatchWithVisualFrame(
             submitter, target, binding, *input.viewmodelBatch, input.viewmodelSrv,
             input.viewmodelApplyFog, input.viewmodelBlendMode);
