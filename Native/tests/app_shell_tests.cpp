@@ -22137,6 +22137,167 @@ void testHeadlessRunnerInfDtAndHostEntrySettingsWarnings() {
     }
 }
 
+void testWin32InputOverflowWheelAndDuplicateKillFocus() {
+    using namespace pp::app;
+    Win32WindowPump pump;
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(pump.isFocused());
+
+    // Extreme int16_t WM_MOUSEMOVE coordinates must not overflow signed arithmetic.
+    const auto packCoord = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16));
+    };
+    pump.dispatchMessage(win32_msg::kMouseMove, 0, packCoord(-32768, -32768));
+    pump.dispatchMessage(win32_msg::kMouseMove, 0, packCoord(32767, 32767));
+    RawFrameInput moveSnap = pump.consumeFrameInput();
+    CHECK(std::isfinite(moveSnap.mouseDeltaX));
+    CHECK(std::isfinite(moveSnap.mouseDeltaY));
+    CHECK(approxEq(moveSnap.mouseDeltaX, 65535.0, 1.0));
+    CHECK(approxEq(moveSnap.mouseDeltaY, -65535.0, 1.0));
+
+    // Extreme INT16_MIN wheel delta must not overflow wheelDeltaAccum_.
+    const std::uintptr_t minWheel =
+        static_cast<std::uintptr_t>(static_cast<std::uint16_t>(std::numeric_limits<std::int16_t>::min())) << 16;
+    pump.dispatchMessage(win32_msg::kMouseWheel, minWheel, 0);
+    RawFrameInput wheelSnap = pump.consumeFrameInput();
+    CHECK(wheelSnap.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(pump.accumulator().wheelDeltaRemainder() > -win32_msg::kWheelDelta);
+    CHECK(pump.accumulator().wheelDeltaRemainder() <= 0);
+
+    // Finite raw deltas whose sum overflows float must preserve prior finite value.
+    pump.accumulator().setRawMouseScale(1.0f);
+    pump.accumulator().addRawMouseDelta(std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+    pump.accumulator().addRawMouseDelta(std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+    RawFrameInput rawSnap = pump.consumeFrameInput();
+    CHECK(std::isfinite(rawSnap.mouseDeltaX));
+    CHECK(std::isfinite(rawSnap.mouseDeltaY));
+
+    // Duplicate WM_KILLFOCUS is cleanly idempotent.
+    pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+    pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+    pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!pump.isFocused());
+    RawFrameInput blurSnap = pump.consumeFrameInput();
+    CHECK(!blurSnap.focused);
+    CHECK(blurSnap.keyMask == 0);
+    CHECK(blurSnap.mouseMask == 0);
+
+    // WM_DESTROY must clear focus as well as transient input state.
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    pump.dispatchMessage(win32_msg::kKeyDown, 'D', 0);
+    CHECK(pump.isFocused());
+    const auto destroyRes = pump.dispatchMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.destroyReceived);
+    CHECK(!pump.isFocused());
+    RawFrameInput destroySnap = pump.consumeFrameInput();
+    CHECK(!destroySnap.focused);
+    CHECK(destroySnap.keyMask == 0);
+}
+
+void testHudEmptyStateNonFiniteAndAudioCueRingBatch() {
+    using namespace pp::app;
+    ShellHudViewState view{};
+    view.state = AppState::Loading;
+    view.loadStatus.progress = std::numeric_limits<float>::quiet_NaN();
+    view.elapsedHuntSeconds = -42.0;
+    CHECK(formatPauseSettingsFooter(view).empty());
+
+    const std::string statusNan = formatShellHudStatusLine(view);
+    CHECK(statusNan.find("load=0%") != std::string::npos);
+    CHECK(statusNan.find("hunt=0.0s") != std::string::npos);
+    CHECK(statusNan.find("nan") == std::string::npos);
+    const std::string overlayNan = formatShellHudOverlaySummary(view);
+    CHECK(overlayNan.find("0%") != std::string::npos);
+
+    view.loadStatus.progress = 2.5f;
+    view.elapsedHuntSeconds = std::numeric_limits<double>::infinity();
+    const std::string statusClamp = formatShellHudStatusLine(view);
+    CHECK(statusClamp.find("load=100%") != std::string::npos);
+    CHECK(statusClamp.find("hunt=0.0s") != std::string::npos);
+    const std::string overlayClamp = formatShellHudOverlaySummary(view);
+    CHECK(overlayClamp.find("100%") != std::string::npos);
+
+    // Bounded ring buffer: maxHistory == 0, large batch >= maxHistory, and resize shrink.
+    ShellAudioCueTracker tracker;
+    CHECK(tracker.maxHistory() == 0);
+    const std::vector<ShellAudioCueEvent> batch{
+        {ShellAudioCueId::MenuMove, AppState::MainMenu, LoadStage::Idle, "1"},
+        {ShellAudioCueId::MenuMove, AppState::MainMenu, LoadStage::Idle, "2"},
+        {ShellAudioCueId::MenuConfirm, AppState::MainMenu, LoadStage::Idle, "3"},
+        {ShellAudioCueId::StateEnterBriefing, AppState::ContractBriefing, LoadStage::Idle, "4"},
+        {ShellAudioCueId::StateEnterLoading, AppState::Loading, LoadStage::ZoneGeometry, "5"},
+    };
+    tracker.recordHistory(batch);
+    CHECK(tracker.history().empty());
+
+    tracker.setMaxHistory(3);
+    tracker.recordHistory(batch);
+    CHECK(tracker.history().size() == 3);
+    CHECK(tracker.history()[0].detail == "3");
+    CHECK(tracker.history()[1].detail == "4");
+    CHECK(tracker.history()[2].detail == "5");
+
+    tracker.setMaxHistory(1);
+    CHECK(tracker.history().size() == 1);
+    CHECK(tracker.history()[0].detail == "5");
+
+    tracker.setMaxHistory(0);
+    CHECK(tracker.history().empty());
+    CHECK(formatShellAudioCueHistory(tracker.history()).empty());
+}
+
+void testPauseQuickDeltaClampingAndPresetRoundTrip() {
+    using namespace pp::app;
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.verticalFovDegrees = 110.0f;
+    shell.setDisplay(disp);
+
+    // Extreme finite FOV delta clamps to DisplayConfig max; repeating same delta returns false.
+    PauseQuickSettingsDelta hugeFov{};
+    hugeFov.fovDegreesDelta = 500.0f;
+    const bool firstClamp = applyPauseQuickSettingsDelta(shell, hugeFov);
+    const float clampedFov = shell.display().verticalFovDegrees;
+    CHECK(firstClamp);
+    CHECK(clampedFov > 110.0f);
+    CHECK(!applyPauseQuickSettingsDelta(shell, hugeFov));
+    CHECK(approxEq(shell.display().verticalFovDegrees, clampedFov, 1e-4));
+
+    // NaN / extreme-negative mouseSensScaleDelta return false without corrupting settings.
+    PauseQuickSettingsDelta badSens{};
+    badSens.mouseSensScaleDelta = -5.0f;
+    badSens.scopeSensDelta = std::numeric_limits<float>::quiet_NaN();
+    badSens.fovDegreesDelta = std::numeric_limits<float>::infinity();
+    CHECK(!applyPauseQuickSettingsDelta(shell, badSens));
+    CHECK(std::isfinite(shell.controls().settings().mouseYawDegPerCount));
+    CHECK(std::isfinite(shell.controls().settings().scopeZoomSensMultiplier));
+
+    // All presets round-trip through INI serialize/parse cleanly.
+    const ShellSettingsPreset presets[] = {
+        ShellSettingsPreset::Default,
+        ShellSettingsPreset::HighRefreshCompetitive,
+        ShellSettingsPreset::ControllerCouch,
+    };
+    for (ShellSettingsPreset preset : presets) {
+        const AppSettings built = buildShellSettingsPreset(preset);
+        const std::string ini = serializeAppSettings(built);
+        AppSettings parsed{};
+        const AppSettingsParseResult parseRes = parseAppSettings(ini, parsed);
+        CHECK(parseRes.ok);
+        CHECK(parseRes.malformedLines == 0);
+        CHECK(parsed.display.mode == built.display.mode);
+        CHECK(parsed.display.refreshHz == built.display.refreshHz);
+        CHECK(parsed.display.vsync == built.display.vsync);
+        CHECK(approxEq(parsed.display.verticalFovDegrees, built.display.verticalFovDegrees, 1e-3));
+        CHECK(approxEq(parsed.sensitivity.mouseYawDegPerCount, built.sensitivity.mouseYawDegPerCount, 1e-4));
+        CHECK(approxEq(parsed.sensitivity.moveDeadzone, built.sensitivity.moveDeadzone, 1e-4));
+        CHECK(parsed.sensitivity.toggleCrouch == built.sensitivity.toggleCrouch);
+        CHECK(parsed.sensitivity.autoReload == built.sensitivity.autoReload);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22372,6 +22533,9 @@ int main(int argc, char** argv) {
             testBriefingEmptyTargetAndFieldBridgeNonFiniteZoom();
             testWin32BudgetStatsNonFiniteSanitization();
             testHeadlessRunnerInfDtAndHostEntrySettingsWarnings();
+            testWin32InputOverflowWheelAndDuplicateKillFocus();
+            testHudEmptyStateNonFiniteAndAudioCueRingBatch();
+            testPauseQuickDeltaClampingAndPresetRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

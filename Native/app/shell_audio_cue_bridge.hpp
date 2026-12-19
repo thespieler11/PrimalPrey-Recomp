@@ -250,6 +250,14 @@ struct ShellAudioCueTracker {
         if (maxHistory_ == 0 || events.empty()) {
             return;
         }
+        if (events.size() >= maxHistory_) {
+            history_.clear();
+            const std::size_t start = events.size() - maxHistory_;
+            history_.insert(history_.end(),
+                            events.begin() + static_cast<std::ptrdiff_t>(start),
+                            events.end());
+            return;
+        }
         for (const auto& ev : events) {
             history_.push_back(ev);
         }

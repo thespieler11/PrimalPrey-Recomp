@@ -3,6 +3,7 @@
 #include "app/shell_input_prompt_hints.hpp"
 #include "app/shell_session_driver.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -128,6 +129,18 @@ inline ShellHudViewState buildShellHudViewState(
 }
 
 inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
+    double loadProgress = std::isfinite(view.loadStatus.progress)
+        ? static_cast<double>(view.loadStatus.progress)
+        : 0.0;
+    if (loadProgress < 0.0) {
+        loadProgress = 0.0;
+    } else if (loadProgress > 1.0) {
+        loadProgress = 1.0;
+    }
+    const double huntSeconds = (std::isfinite(view.elapsedHuntSeconds) && view.elapsedHuntSeconds > 0.0)
+        ? view.elapsedHuntSeconds
+        : 0.0;
+
     char buf[256];
     std::snprintf(
         buf,
@@ -137,8 +150,8 @@ inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
         view.layoutTag != nullptr ? view.layoutTag : "",
         view.settingsOpen ? "open" : "closed",
         view.settingsDirty ? "dirty" : "clean",
-        static_cast<double>(view.loadStatus.progress) * 100.0,
-        view.elapsedHuntSeconds);
+        loadProgress * 100.0,
+        huntSeconds);
     std::string out(buf);
     out += formatDisplaySummaryLine(view.display);
     if (!view.settingsDiffSummary.empty()) {
@@ -179,12 +192,20 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
             out += ")";
         }
     } else if (view.state == AppState::Loading) {
+        double loadProgress = std::isfinite(view.loadStatus.progress)
+            ? static_cast<double>(view.loadStatus.progress)
+            : 0.0;
+        if (loadProgress < 0.0) {
+            loadProgress = 0.0;
+        } else if (loadProgress > 1.0) {
+            loadProgress = 1.0;
+        }
         char buf[64];
         std::snprintf(
             buf,
             sizeof(buf),
             " | %.0f%%",
-            static_cast<double>(view.loadStatus.progress) * 100.0);
+            loadProgress * 100.0);
         out += buf;
         if (!view.loadStatus.statusMessage.empty()) {
             out += " ";

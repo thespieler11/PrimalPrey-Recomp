@@ -109,7 +109,7 @@ public:
             return res;
 
         case win32_window_msg::kDestroy:
-            accumulator_.clearTransientState();
+            accumulator_.handleMessage(win32_msg::kKillFocus, 0, 0);
 #ifdef _WIN32
             detachRawMouse();
 #endif

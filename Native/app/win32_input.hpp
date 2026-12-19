@@ -221,13 +221,19 @@ public:
     float rawMouseScale() const noexcept { return rawMouseScale_; }
 
     // Adds relative raw mouse counts (e.g. from WM_INPUT / GetRawInputData).
-    // dx: +X right, dy: +Y up. Non-finite inputs are ignored.
+    // dx: +X right, dy: +Y up. Non-finite inputs or sums are ignored.
     void addRawMouseDelta(float dx, float dy) noexcept {
         if (std::isfinite(dx)) {
-            state_.mouseDeltaX += dx * rawMouseScale_;
+            const float nextX = state_.mouseDeltaX + dx * rawMouseScale_;
+            if (std::isfinite(nextX)) {
+                state_.mouseDeltaX = nextX;
+            }
         }
         if (std::isfinite(dy)) {
-            state_.mouseDeltaY += dy * rawMouseScale_;
+            const float nextY = state_.mouseDeltaY + dy * rawMouseScale_;
+            if (std::isfinite(nextY)) {
+                state_.mouseDeltaY = nextY;
+            }
         }
     }
 

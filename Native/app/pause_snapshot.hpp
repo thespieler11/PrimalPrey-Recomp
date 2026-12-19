@@ -136,8 +136,10 @@ inline bool applyPauseQuickSettingsDelta(AppShell& shell, const PauseQuickSettin
     if (changed) {
         const DisplayConfig prev = shell.display();
         const DisplayConfig clean = sanitizeDisplayConfig(disp);
-        shell.setDisplay(clean);
         changed = (clean.verticalFovDegrees != prev.verticalFovDegrees) || (clean.vsync != prev.vsync);
+        if (changed) {
+            shell.setDisplay(clean);
+        }
     }
 
     const SensitivitySettings prevSens = shell.controls().settings();
