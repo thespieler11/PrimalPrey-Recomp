@@ -1332,6 +1332,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoNormalizedTime);
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoBlendWeight);
     detail::fnv1aMixU8(fh, submission.frame.anim.dinoTerminalDeath ? 1u : 0u);
+    detail::fnv1aMixU64(fh, static_cast<std::uint64_t>(submission.frame.anim.dinoTriggeredCountThisStep));
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.weaponState));
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.weaponNormalizedTime);
     detail::fnv1aMixU8(fh, submission.frame.anim.weaponBusy ? 1u : 0u);
@@ -1424,6 +1425,10 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.totalItems));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.passChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.materialChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.alphaStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.depthStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.cullStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.fogStateChanges));
 
     VisualSubmissionDigest digest{};
     digest.frameHash = fh;
@@ -1577,7 +1582,8 @@ struct SubmissionInvariantReport {
                std::isfinite(v[1]) && v[1] >= 0.0f && v[1] <= 1.0f &&
                std::isfinite(v[2]) && v[2] >= 0.0f && v[2] <= 1.0f;
     };
-    if (!std::isfinite(u.fog.start) ||
+    if (u.fog.packedRgb > 0x00FFFFFFu ||
+        !std::isfinite(u.fog.start) ||
         !std::isfinite(u.fog.end) ||
         u.fog.end < u.fog.start ||
         !std::isfinite(u.fog.baseStartScaled) ||
@@ -1613,6 +1619,8 @@ struct SubmissionInvariantReport {
         u.water.reflectivity < 0.0f || u.water.reflectivity > 1.0f ||
         !allUnitColor3(u.water.waterFogRgb) ||
         u.weather.activeParticles < 0 ||
+        u.weather.loopVolumeDb100 < -10000 ||
+        u.weather.loopVolumeDb100 > 0 ||
         !std::isfinite(u.weather.lightningFlash) ||
         u.weather.lightningFlash < 0.0f ||
         u.weather.lightningFlash > 1.0f ||
@@ -1623,6 +1631,10 @@ struct SubmissionInvariantReport {
         !std::isfinite(submission.frame.anim.dinoBlendWeight) ||
         submission.frame.anim.dinoBlendWeight < 0.0f ||
         submission.frame.anim.dinoBlendWeight > 1.0f ||
+        static_cast<std::uint8_t>(submission.frame.anim.dinoState) >
+            static_cast<std::uint8_t>(DinoAnimState::Death) ||
+        static_cast<std::uint8_t>(submission.frame.anim.weaponState) >
+            static_cast<std::uint8_t>(WeaponAnimState::Lower) ||
         !std::isfinite(submission.frame.anim.weaponNormalizedTime) ||
         submission.frame.anim.weaponNormalizedTime < 0.0f ||
         submission.frame.anim.weaponNormalizedTime > 1.0f) {
@@ -1642,7 +1654,8 @@ struct SubmissionInvariantReport {
 
     for (std::size_t i = 0; i < submission.celestialDraws.size(); ++i) {
         const CelestialObjectDrawDesc& c = submission.celestialDraws[i];
-        if (!allFinite3(c.direction) ||
+        if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
+            !allFinite3(c.direction) ||
             !std::isfinite(c.elevationRad) ||
             !std::isfinite(c.opacity) || c.opacity < 0.0f || c.opacity > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidCelestialDraw, i);

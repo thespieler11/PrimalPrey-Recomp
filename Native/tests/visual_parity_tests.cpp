@@ -8464,6 +8464,47 @@ void testValidateVisualSubmissionSynthetic() {
         check(validateVisualSubmission(badDinoBlend)
                   .has(SubmissionInvariantIssue::NonFiniteUniform),
               "validator rejects anim.dinoBlendWeight > 1.0");
+
+        VisualDrawSubmission dinoTrigShift = valid;
+        dinoTrigShift.frame.anim.dinoTriggeredCountThisStep += 1u;
+        check(!(computeSubmissionDigest(dinoTrigShift) == baseDigest),
+              "computeSubmissionDigest detects anim.dinoTriggeredCountThisStep drift");
+
+        VisualDrawSubmission fogStatShift = valid;
+        fogStatShift.stats.fogStateChanges += 1u;
+        check(!(computeSubmissionDigest(fogStatShift) == baseDigest),
+              "computeSubmissionDigest detects stats.fogStateChanges drift");
+
+        VisualDrawSubmission badPackedFog = valid;
+        badPackedFog.uniforms.fog.packedRgb = 0x01000000u;
+        check(validateVisualSubmission(badPackedFog)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects fog.packedRgb outside 0x00FFFFFF");
+
+        VisualDrawSubmission badLoopVol = valid;
+        badLoopVol.uniforms.weather.loopVolumeDb100 = 100;
+        check(validateVisualSubmission(badLoopVol)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects weather.loopVolumeDb100 > 0");
+
+        VisualDrawSubmission badDinoState = valid;
+        badDinoState.frame.anim.dinoState = static_cast<DinoAnimState>(99u);
+        check(validateVisualSubmission(badDinoState)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects out-of-range anim.dinoState");
+
+        VisualDrawSubmission badWeapState = valid;
+        badWeapState.frame.anim.weaponState = static_cast<WeaponAnimState>(99u);
+        check(validateVisualSubmission(badWeapState)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects out-of-range anim.weaponState");
+
+        VisualDrawSubmission badCelestialType = valid;
+        badCelestialType.celestialDraws.push_back(CelestialObjectDrawDesc{});
+        badCelestialType.celestialDraws.back().type = static_cast<CelestialObjectType>(99u);
+        check(validateVisualSubmission(badCelestialType)
+                  .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+              "validator rejects out-of-range celestialDraws.type");
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {
