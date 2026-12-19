@@ -458,11 +458,12 @@ void LiveMenuIntegration::syncRouterToScreen(ScreenId screen) {
                     r.selectContract(makeContractSelection(*desc));
                 }
             }
-            if (r.state() == pp::app::AppState::ContractBriefing ||
-                r.state() == pp::app::AppState::MainMenu ||
-                r.state() == pp::app::AppState::LiveHunt ||
-                r.state() == pp::app::AppState::PauseMenu ||
-                r.state() == pp::app::AppState::TrophySummary) {
+            if (r.state() == pp::app::AppState::LiveHunt ||
+                r.state() == pp::app::AppState::PauseMenu) {
+                r.restartHunt();
+            } else if (r.state() == pp::app::AppState::ContractBriefing ||
+                       r.state() == pp::app::AppState::MainMenu ||
+                       r.state() == pp::app::AppState::TrophySummary) {
                 r.startLoad();
             }
             break;
@@ -1007,13 +1008,19 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         }
         if (screen == ScreenId::LoadoutStore) {
             if (const auto active = menu_.flow().activeProfile(); active.has_value()) {
+                auto containsCaseInsensitive = [](const auto& container, std::string_view key) noexcept {
+                    for (const auto& entry : container) {
+                        if (pp::detail::hunt::iequalsAscii(entry, key)) return true;
+                    }
+                    return false;
+                };
                 auto handleStoreItem = [&](StoreItem::Kind kind,
                                            const std::vector<StoreItem>& items,
                                            const std::set<std::string>& ownedSet,
                                            bool isWeapon) -> TransitionResult {
                     for (const auto& item : items) {
-                        if (item.id != itemId) continue;
-                        const bool owned = ownedSet.count(item.id) > 0;
+                        if (!pp::detail::hunt::iequalsAscii(item.id, itemId)) continue;
+                        const bool owned = containsCaseInsensitive(ownedSet, item.id);
                         if (!owned) {
                             return menu_.purchaseItemAndSave(kind, item.id);
                         }
@@ -1022,9 +1029,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                             return menu_.equipWeaponSlotAndSave(item.id, !equipped);
                         }
                         const bool equipped =
-                            std::find(active->equippedEquipmentIds.begin(),
-                                      active->equippedEquipmentIds.end(),
-                                      item.id) != active->equippedEquipmentIds.end();
+                            containsCaseInsensitive(active->equippedEquipmentIds, item.id);
                         return menu_.equipEquipmentAndSave(item.id, !equipped);
                     }
                     return TransitionResult::fail("store item not found: " +
@@ -1033,7 +1038,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                 bool matched = false;
                 TransitionResult tr = TransitionResult::fail("item not found");
                 for (const auto& w : catalog_.weapons) {
-                    if (w.id == itemId) {
+                    if (pp::detail::hunt::iequalsAscii(w.id, itemId)) {
                         matched = true;
                         tr = handleStoreItem(StoreItem::Kind::Weapon, catalog_.weapons,
                                              active->ownedWeapons, true);
@@ -1042,7 +1047,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                 }
                 if (!matched) {
                     for (const auto& eq : catalog_.equipment) {
-                        if (eq.id == itemId) {
+                        if (pp::detail::hunt::iequalsAscii(eq.id, itemId)) {
                             matched = true;
                             tr = handleStoreItem(StoreItem::Kind::Equipment, catalog_.equipment,
                                                  active->ownedEquipment, false);

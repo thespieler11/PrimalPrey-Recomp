@@ -19242,6 +19242,22 @@ void testLiveMenuEndToEndPlayableLoop() {
     }
     pp::require(live.activateItem("apply_settings").settingsApplied, "apply_settings failed");
     pp::require(live.isPauseMenuOpen(), "closing settings opened from PauseMenu returns to PauseMenu");
+    // Verify PauseMenu -> restart_hunt -> Loading -> LiveHunt works end-to-end
+    {
+        const auto restartRes = live.activateItem("restart_hunt");
+        pp::require(restartRes.handled && restartRes.launchedHunt,
+                    "restart_hunt from PauseMenu must succeed");
+        pp::require(live.currentScreen() == ScreenId::Loading,
+                    "restart_hunt must transition CareerFlow to Loading");
+        pp::require(live.currentAppState() == pp::app::AppState::Loading,
+                    "restart_hunt must transition router to Loading");
+        pp::require(!live.router().history().empty() &&
+                        live.router().history().back().event == pp::app::RouterEventKind::RestartHunt,
+                    "restart_hunt must record RouterEventKind::RestartHunt");
+        pp::require(live.finishHuntLoad(), "finishHuntLoad after restart_hunt failed");
+        pp::require(live.isInLiveHunt(), "must be back in live hunt after restart_hunt");
+        pp::require(live.openPauseMenu(), "re-open pause menu after restart_hunt failed");
+    }
     pp::require(live.activateItem("resume").handled, "resume from PauseMenu failed");
     pp::require(live.currentAppState() == pp::app::AppState::LiveHunt, "router must return to LiveHunt");
 

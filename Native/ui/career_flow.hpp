@@ -845,6 +845,7 @@ private:
                        to == ScreenId::ContractSelect;
             case ScreenId::InHunt:
                 return to == ScreenId::PostHuntSummary ||
+                       to == ScreenId::Loading ||
                        to == ScreenId::MainMenu;
             case ScreenId::PostHuntSummary:
                 return to == ScreenId::TrophyRoom ||
