@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5292` (`Run-AppShell.ps1 -Action build -Num 5292`): `Exit=0`, `7.78s`.
-- Full CTest `5293` (`Run-AppShell.ps1 -Action test -Num 5293`): `Exit=0`, `81/81` tests passed (`100%`, `20.06s` elapsed / `19.99s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5298` (`Run-AppShell.ps1 -Action build -Num 5298`): `Exit=0`, `7.76s`.
+- Full CTest `5299` (`Run-AppShell.ps1 -Action test -Num 5299`): `Exit=0`, `81/81` tests passed (`100%`, `20.72s` elapsed / `20.65s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Verify `AppShellWin32Host::shutdown(persistSettings=true/false)` preserves and logs `lastShutdownSummary()` with canonical `formatDisplaySummaryLine(...)`, frame-budget breakdown, and `settings=saved|skipped|failed`.
-2. Add a `FrameLimiter` + `AppShellWin32Host` 240 Hz vsync-off pacing test covering mixed `Loading` spikes and steady `LiveHunt` frames to confirm `formatWin32StateBudgetBreakdown` isolates `Loading` spikes from `LiveHunt`.
-3. Add a `ShellInputPromptHints` test confirming keyboard/mouse vs gamepad label formatting when `Pause`/`Cancel` are rebound to distinct keys/buttons and `pauseToggleSuppressed` is active in `PauseMenu` settings overlay.
+1. Add a `ShellHudViewState` test confirming `formatShellHudStatusLine(...)` and `formatShellHudOverlaySummary(...)` stay aligned on `pending=[...]` / `pending: ...` diff text and canonical `formatDisplaySummaryLine(...)` across `MainMenu` and `PauseMenu` dirty settings overlays.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test covering rapid `WM_MOUSEWHEEL` high-DPI sub-notch accumulation across direction flips and `WM_CAPTURECHANGED` clearing mouse buttons without dropping held movement keys or focus.
+3. Add a `SimulationClock` + `AppShell` test confirming 60/120/144/240 Hz interpolation alpha monotonicity and zero residual drift after repeated pause/unpause cycles in `LiveHunt`.

@@ -6716,6 +6716,250 @@ void testSettingsResetDefaultsAndPresetDiffFromIni() {
     fs::remove(tmpIni, ec);
 }
 
+void testHostShutdownSummarySavedSkippedFailed() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path tmpIni = fs::temp_directory_path() / "pp_app_shell_shutdown_summary.ini";
+    const fs::path badDir = fs::temp_directory_path() / "pp_app_shell_dir_as_ini_1218";
+    const fs::path oldNested = fs::temp_directory_path() / "pp_app_shell_nonexistent_dir_1218";
+    std::error_code ec;
+    fs::remove_all(oldNested, ec);
+    fs::remove_all(badDir, ec);
+    fs::create_directories(badDir, ec);
+    fs::remove(tmpIni, ec);
+
+    // 1. Valid INI path + persistSettings=true -> settings=saved + display summary + budget breakdown.
+    {
+        AppSettings seed{};
+        seed.display.width = 1280;
+        seed.display.height = 720;
+        seed.display.refreshHz = 60;
+        seed.display.verticalFovDegrees = 65.0f;
+        CHECK(saveAppSettingsFile(tmpIni.string(), seed));
+
+        const std::string iniArg = tmpIni.string();
+        const char* argv[] = {"app_shell", "--settings", iniArg.c_str(), "--refresh", "144", "--no-vsync"};
+        AppShellWin32Host host;
+        const auto startRes = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(startRes.ok && !startRes.exitEarly && host.isInitialized());
+        CHECK(host.lastShutdownSummary().empty());
+
+        // Step one frame so budget breakdown contains a state bucket.
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        host.stepFrame(1.0 / 144.0, 0.002, noop);
+
+        // Mutate live FOV before shutdown so persistence can be verified.
+        host.driver().settingsModel().setVerticalFovDegrees(88.0f);
+        CHECK(host.applyWorkingSettings());
+
+        const std::string expectedDisplay =
+            formatDisplaySummaryLine(host.driver().controller().shell().display());
+        const bool saved = host.shutdown(true);
+        CHECK(saved);
+        CHECK(!host.isInitialized());
+
+        const std::string summary = host.lastShutdownSummary();
+        CHECK(summary.find("shutdown settings=saved ") == 0);
+        CHECK(summary.find("[MainMenu=0/1(") != std::string::npos);
+        CHECK(summary.find(expectedDisplay) != std::string::npos);
+
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(tmpIni.string(), reloaded).ok);
+        CHECK(approxEq(reloaded.display.verticalFovDegrees, 88.0f));
+    }
+
+    // 2. Valid INI path + persistSettings=false -> settings=skipped and file left untouched.
+    {
+        const std::string iniArg = tmpIni.string();
+        const char* argv[] = {"app_shell", "--settings", iniArg.c_str()};
+        AppShellWin32Host host;
+        const auto startRes = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(startRes.ok && host.isInitialized());
+        // Startup clears previous shutdown summary.
+        CHECK(host.lastShutdownSummary().empty());
+
+        host.driver().settingsModel().setVerticalFovDegrees(72.0f);
+        CHECK(host.applyWorkingSettings());
+
+        const std::string expectedDisplay =
+            formatDisplaySummaryLine(host.driver().controller().shell().display());
+        CHECK(host.shutdown(false));
+        const std::string summary = host.lastShutdownSummary();
+        CHECK(summary.find("shutdown settings=skipped ") == 0);
+        CHECK(summary.find("budget=off ") != std::string::npos);
+        CHECK(summary.find(expectedDisplay) != std::string::npos);
+
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(tmpIni.string(), reloaded).ok);
+        CHECK(approxEq(reloaded.display.verticalFovDegrees, 88.0f));
+    }
+
+    // 3. No INI path + persistSettings=true -> settings=skipped.
+    {
+        const char* argv[] = {"app_shell", "--width", "1920", "--height", "1080"};
+        AppShellWin32Host host;
+        CHECK(host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv).ok);
+        CHECK(host.shutdown(true));
+        const std::string summary = host.lastShutdownSummary();
+        CHECK(summary.find("shutdown settings=skipped ") == 0);
+        CHECK(summary.find("res=1920x1080") != std::string::npos);
+    }
+
+    // 4. Existing directory used as INI path + persistSettings=true -> settings=failed.
+    {
+        const std::string badIniArg = badDir.string();
+        const char* argv[] = {"app_shell", "--settings", badIniArg.c_str()};
+        AppShellWin32Host host;
+        CHECK(host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv).ok);
+        const bool saved = host.shutdown(true);
+        CHECK(!saved);
+        const std::string summary = host.lastShutdownSummary();
+        CHECK(summary.find("shutdown settings=failed ") == 0);
+        CHECK(summary.find("budget=off ") != std::string::npos);
+        CHECK(summary.find(formatDisplaySummaryLine(host.driver().controller().shell().display())) !=
+              std::string::npos);
+    }
+
+    fs::remove(tmpIni, ec);
+    fs::remove_all(badDir, ec);
+}
+
+void testHost240HzLoadingSpikeIsolation() {
+    using namespace pp::app;
+
+    const char* argv[] = {
+        "app_shell",
+        "--width", "1920",
+        "--height", "1080",
+        "--refresh", "240",
+        "--no-vsync",
+        "--fps-cap", "240",
+    };
+
+    AppShellWin32Host host;
+    const auto startRes = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(startRes.ok && !startRes.exitEarly && host.isInitialized());
+    CHECK(host.frameLimiter().isActive());
+    CHECK(host.frameLimiter().config().targetFps == 240);
+    CHECK(!host.frameLimiter().config().vsyncEnabled);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pace_240_iso";
+    entry.selection.title = "240Hz Spike Isolation";
+    entry.selection.zoneFile = "Zone240.zon";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().controller().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Two severe Loading spikes well over the 4.17 ms (240 Hz) budget.
+    const auto loadRep1 = host.stepFrame(1.0 / 240.0, 0.025, noop);
+    const auto loadRep2 = host.stepFrame(1.0 / 240.0, 0.040, noop);
+    CHECK(loadRep1.pace.active && loadRep1.pace.overBudget);
+    CHECK(loadRep2.pace.active && loadRep2.pace.overBudget);
+    CHECK(loadRep1.session.controller.stateAfter == AppState::Loading);
+    CHECK(loadRep2.session.controller.stateAfter == AppState::Loading);
+
+    // Finish load and run 10 steady LiveHunt frames under 4.17 ms.
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+    for (int i = 0; i < 10; ++i) {
+        const auto liveRep = host.stepFrame(1.0 / 240.0, (i % 2 == 0) ? 0.0020 : 0.0030, noop);
+        CHECK(liveRep.pace.active && !liveRep.pace.overBudget);
+        CHECK(liveRep.session.controller.stateAfter == AppState::LiveHunt);
+    }
+
+    // Verify Loading spikes are strictly isolated from LiveHunt bucket.
+    const auto loadStats = host.budgetStats().stateStats(AppState::Loading);
+    const auto liveStats = host.budgetStats().stateStats(AppState::LiveHunt);
+    CHECK(loadStats.pacedFrames == 2 && loadStats.overBudgetFrames == 2);
+    CHECK(approxEq(loadStats.maxElapsedSeconds, 0.040, 1e-6));
+    CHECK(liveStats.pacedFrames == 10 && liveStats.overBudgetFrames == 0);
+    CHECK(approxEq(liveStats.maxElapsedSeconds, 0.0030, 1e-6));
+
+    const std::string breakdown = formatWin32StateBudgetBreakdown(host.budgetStats());
+    CHECK(breakdown.find("Loading=2/2(max=40.00ms)") != std::string::npos);
+    CHECK(breakdown.find("LiveHunt=0/10(max=3.00ms)") != std::string::npos);
+
+    const std::string budgetSummary = host.formatBudgetSummary();
+    CHECK(budgetSummary.find("budget=2/12(") == 0);
+    CHECK(budgetSummary.find("[" + breakdown + "]") != std::string::npos);
+
+    // Reset clears both global stats and per-state buckets.
+    host.resetBudgetStats();
+    CHECK(host.budgetStats().pacedFrames == 0);
+    CHECK(formatWin32StateBudgetBreakdown(host.budgetStats()) == "none");
+    CHECK(host.formatBudgetSummary() == "budget=off");
+}
+
+void testPromptHintsReboundPauseCancelSuppressed() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "prompt_pause_cancel";
+    entry.selection.title = "Pause Prompt Hint Test";
+    entry.selection.zoneFile = "ZoneHints.zon";
+    host.driver().controller().setCatalog({entry});
+
+    // Rebind Pause and Cancel to distinct keyboard keys and distinct gamepad buttons.
+    auto& binds = host.driver().controller().shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::Tab, false);
+    binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+    host.driver().syncSettingsFromShell();
+
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().controller().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(host.driver().openSettings());
+    CHECK(host.driver().controller().shouldSuppressPauseToggle());
+    CHECK(!host.driver().controller().pauseAndCancelShareBinding());
+
+    // Direct helper checks for KeyboardMouse, Gamepad, and Auto.
+    const auto kbDirect = buildPauseSettingsPromptHints(binds, false, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbDirect.size() == 2);
+    CHECK(kbDirect[0].label == "Close" && kbDirect[0].preferredLabel == "Esc");
+    CHECK(kbDirect[1].label == "Pause (Suppressed)" && kbDirect[1].preferredLabel == "Tab");
+
+    const auto padDirect = buildPauseSettingsPromptHints(binds, false, PromptDeviceFamily::Gamepad);
+    CHECK(padDirect.size() == 2);
+    CHECK(padDirect[0].label == "Close" && padDirect[0].preferredLabel == "B");
+    CHECK(padDirect[1].label == "Pause (Suppressed)" && padDirect[1].preferredLabel == "Start");
+
+    // HUD view-state & overlay summary checks while dirty in PauseMenu settings overlay.
+    host.driver().settingsModel().setVerticalFovDegrees(84.0f);
+    const ShellHudViewState kbView = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbView.pauseToggleSuppressed);
+    CHECK(!kbView.pauseAndCancelShareBinding);
+    CHECK(kbView.promptBarText == "[Esc] Close  |  [Tab] Pause (Suppressed)");
+    CHECK(kbView.pauseSettingsFooterText.find("[Esc] Close  |  [Tab] Pause (Suppressed)  |  Apply / Revert (") == 0);
+    CHECK(kbView.pauseSettingsFooterText.find("display.cl_fov:") != std::string::npos);
+
+    const ShellHudViewState padView = host.buildOverlayViewState(PromptDeviceFamily::Gamepad);
+    CHECK(padView.promptBarText == "[B] Close  |  [Start] Pause (Suppressed)");
+    CHECK(padView.pauseSettingsFooterText.find("[B] Close  |  [Start] Pause (Suppressed)  |  Apply / Revert (") == 0);
+
+    const std::string kbOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbOverlay.find("PauseMenu | Pause Prompt Hint Test | [Esc] Close  |  [Tab] Pause (Suppressed)") == 0);
+
+    const std::string padOverlay = host.formatOverlaySummary(PromptDeviceFamily::Gamepad);
+    CHECK(padOverlay.find("PauseMenu | Pause Prompt Hint Test | [B] Close  |  [Start] Pause (Suppressed)") == 0);
+
+    // When Pause is unbound on keyboard and only bound on gamepad, Auto falls back cleanly.
+    binds.bindKey(AppAction::Pause, AppKey::None, false);
+    const auto autoHints = buildPauseSettingsPromptHints(binds, false, PromptDeviceFamily::Auto);
+    CHECK(autoHints.size() == 2);
+    CHECK(autoHints[0].preferredLabel == "Esc");
+    CHECK(autoHints[1].preferredLabel == "Start");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -6771,6 +7015,9 @@ int main(int argc, char** argv) {
             testWin32InterleavedDisplayDpiMinimizeDiagnostics();
             testAudioCuePauseSettingsAndMaxHistoryBoundaries();
             testSettingsResetDefaultsAndPresetDiffFromIni();
+            testHostShutdownSummarySavedSkippedFailed();
+            testHost240HzLoadingSpikeIsolation();
+            testPromptHintsReboundPauseCancelSuppressed();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
