@@ -239,12 +239,15 @@ private:
 };
 
 inline float interpolateScalar(float prev, float curr, double alpha) noexcept {
-    const double t = (alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+    const double t = (std::isnan(alpha) || alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
     return static_cast<float>(static_cast<double>(prev) + (static_cast<double>(curr) - static_cast<double>(prev)) * t);
 }
 
 inline float interpolateAngleRad(float prevRad, float currRad, double alpha) noexcept {
-    const double t = (alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
+    if (!std::isfinite(prevRad) || !std::isfinite(currRad)) {
+        return std::isfinite(currRad) ? currRad : (std::isfinite(prevRad) ? prevRad : 0.0f);
+    }
+    const double t = (std::isnan(alpha) || alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
     double diff = static_cast<double>(currRad) - static_cast<double>(prevRad);
     while (diff > kPi) diff -= 2.0 * kPi;
     while (diff < -kPi) diff += 2.0 * kPi;

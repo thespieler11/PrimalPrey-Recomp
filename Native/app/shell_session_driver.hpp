@@ -69,7 +69,14 @@ public:
              (itemId == "replay" || itemId == "restart_hunt"))) {
             return restartHunt();
         }
+        const bool wasSettingsOpen = controller_.isSettingsOpen();
         const bool ok = controller_.activateMenuItemId(itemId);
+        const bool isSettingsOpen = controller_.isSettingsOpen();
+        if (!wasSettingsOpen && isSettingsOpen) {
+            settingsModel_.syncFromShell(controller_.shell());
+        } else if (wasSettingsOpen && !isSettingsOpen && settingsModel_.isDirty()) {
+            settingsModel_.revert();
+        }
         const AppState stateAfter = controller_.shell().router().state();
         if (ok &&
             autoBeginLoadOnEnter_ &&

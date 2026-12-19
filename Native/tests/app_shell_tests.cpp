@@ -21528,6 +21528,119 @@ void testInputControlsAndAppSettingsNonFiniteAndOverflowSanitization() {
     }
 }
 
+void testDisplayInterpolationFrameLimiterInfAndRawMouseIntMin() {
+    using namespace pp::app;
+
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+    const double nanD = std::numeric_limits<double>::quiet_NaN();
+    const double infD = std::numeric_limits<double>::infinity();
+
+    // 1. interpolateScalar handles non-finite alpha without propagating NaN.
+    CHECK(approxEq(interpolateScalar(10.0f, 20.0f, nanD), 10.0f));
+    CHECK(approxEq(interpolateScalar(10.0f, 20.0f, -infD), 10.0f));
+    CHECK(approxEq(interpolateScalar(10.0f, 20.0f, infD), 20.0f));
+
+    // 2. interpolateAngleRad guards non-finite angles (no infinite loop) and NaN alpha.
+    CHECK(std::isfinite(interpolateAngleRad(0.0f, infF, 0.5)));
+    CHECK(approxEq(interpolateAngleRad(0.5f, infF, 0.5), 0.5f));
+    CHECK(approxEq(interpolateAngleRad(nanF, 1.0f, 0.5), 1.0f));
+    CHECK(approxEq(interpolateAngleRad(nanF, infF, 0.5), 0.0f));
+    CHECK(approxEq(interpolateAngleRad(0.25f, 1.25f, nanD), 0.25f));
+
+    // 3. FrameLimiter::evaluate sanitizes all non-finite elapsed values (+Inf, NaN, -Inf) to 0.0.
+    FrameLimiter limiter;
+    limiter.setConfig(FrameLimiterConfig{120, false, 0.0015});
+    const FramePaceDecision infDec = limiter.evaluate(infD);
+    CHECK(infDec.active);
+    CHECK(!infDec.overBudget);
+    CHECK(approxEq(infDec.elapsedSeconds, 0.0));
+    CHECK(infDec.remainingSeconds > 0.0);
+
+    const FramePaceDecision nanDec = limiter.evaluate(nanD);
+    CHECK(nanDec.active);
+    CHECK(!nanDec.overBudget);
+    CHECK(approxEq(nanDec.elapsedSeconds, 0.0));
+    CHECK(nanDec.remainingSeconds > 0.0);
+
+    const FramePaceDecision negInfDec = limiter.evaluate(-infD);
+    CHECK(negInfDec.active);
+    CHECK(!negInfDec.overBudget);
+    CHECK(approxEq(negInfDec.elapsedSeconds, 0.0));
+
+    // 4. Win32InputAccumulator::addWin32RawMouseCounts handles INT32_MIN safely.
+    Win32InputAccumulator accum;
+    accum.addWin32RawMouseCounts(0, std::numeric_limits<std::int32_t>::min());
+    const RawFrameInput raw = accum.consumeFrameInput();
+    CHECK(std::isfinite(raw.mouseDeltaX) && std::isfinite(raw.mouseDeltaY));
+    CHECK(approxEq(raw.mouseDeltaX, 0.0f));
+    CHECK(raw.mouseDeltaY > 0.0f);
+}
+
+void testShellSessionDriverDirectActivateMenuItemSyncAndUnknownIds() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    // Empty catalog: "select_contract" is disabled and must fail without changing state.
+    CHECK(!driver.activateMenuItemId("select_contract"));
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.controller().isSettingsOpen());
+
+    // Direct open via activateMenuItemId("settings") syncs working copy from live shell.
+    DisplayConfig disp = driver.controller().shell().display();
+    disp.verticalFovDegrees = 77.0f;
+    driver.controller().shell().setDisplay(disp);
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 77.0f));
+
+    // Unknown ID while settings overlay is open must return false and preserve overlay + dirty edits.
+    driver.settingsModel().setVerticalFovDegrees(95.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(!driver.activateMenuItemId("does_not_exist"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    // Direct close via activateMenuItemId("settings") auto-reverts unsaved edits.
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 77.0f));
+
+    // Enter PauseMenu with a contract and repeat unknown/sync checks.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "direct_activate_sync";
+    entry.selection.title = "Direct Activate Sync";
+    entry.selection.zoneFile = "ZoneSync.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.activateMenuItemId("select_contract"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(!driver.activateMenuItemId("settings")); // invalid in ContractBriefing
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    DisplayConfig pauseDisp = driver.controller().shell().display();
+    pauseDisp.verticalFovDegrees = 82.0f;
+    driver.controller().shell().setDisplay(pauseDisp);
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 82.0f));
+    driver.settingsModel().setVerticalFovDegrees(100.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(!driver.activateMenuItemId("unknown_pause_id"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 82.0f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -21752,6 +21865,8 @@ int main(int argc, char** argv) {
             testLoadingCoordinatorNonFiniteProgressAndAppShellNonFiniteDt();
             testAppShellPausePressedIgnoredInNonHuntStates();
             testInputControlsAndAppSettingsNonFiniteAndOverflowSanitization();
+            testDisplayInterpolationFrameLimiterInfAndRawMouseIntMin();
+            testShellSessionDriverDirectActivateMenuItemSyncAndUnknownIds();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

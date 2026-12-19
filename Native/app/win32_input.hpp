@@ -234,7 +234,8 @@ public:
     // Portable helper converting Windows RAWMOUSE relative counts (lLastX +X right,
     // lLastY +Y down) into RawFrameInput deltas (+X right, +Y up).
     void addWin32RawMouseCounts(std::int32_t lastX, std::int32_t lastY) noexcept {
-        addRawMouseDelta(static_cast<float>(lastX), static_cast<float>(-lastY));
+        // Cast before negating so INT32_MIN never triggers signed overflow UB.
+        addRawMouseDelta(static_cast<float>(lastX), -static_cast<float>(lastY));
     }
 
 #ifdef _WIN32
