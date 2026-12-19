@@ -17775,6 +17775,315 @@ void testAudioCueSettingsAppliedVsRevertedMainMenuAndPauseBoundedRing() {
           "SettingsOpened -> SettingsReverted -> SettingsApplied -> SettingsClosed");
 }
 
+void testWin32RawMouseFlagsDisplayDpiLiveHuntAndCloseShutdown() {
+    using namespace pp::app;
+
+    // 1. computeRawMouseFlags combinations.
+    RawMouseRegistrationOptions allOpts{};
+    allOpts.disableLegacyMouseMessages = true;
+    allOpts.captureMouse = true;
+    allOpts.inputSink = true;
+    CHECK(computeRawMouseFlags(false, allOpts) == win32_raw_input::kFlagRemove);
+    CHECK(computeRawMouseFlags(false) == win32_raw_input::kFlagRemove);
+    CHECK(computeRawMouseFlags(true) == 0u);
+    CHECK(computeRawMouseFlags(true, allOpts) ==
+          (win32_raw_input::kFlagNoLegacy |
+           win32_raw_input::kFlagCaptureMouse |
+           win32_raw_input::kFlagInputSink));
+
+    RawMouseRegistrationOptions sinkOnly{};
+    sinkOnly.inputSink = true;
+    CHECK(computeRawMouseFlags(true, sinkOnly) == win32_raw_input::kFlagInputSink);
+
+    RawMouseRegistrationOptions legacyCapture{};
+    legacyCapture.disableLegacyMouseMessages = true;
+    legacyCapture.captureMouse = true;
+    CHECK(computeRawMouseFlags(true, legacyCapture) ==
+          (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse));
+
+    // 2. WM_DISPLAYCHANGE + WM_DPICHANGED diagnostics during active LiveHunt.
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "144", "--no-vsync", "--headless"};
+    const auto startup = host.startup(9, argv);
+    CHECK(startup.ok);
+    CHECK(!startup.exitEarly);
+
+    ContractSelection contract{};
+    contract.contractId = "win32_live_diag";
+    contract.title = "Live Hunt Diagnostics";
+    contract.zoneFile = "ZoneDiag.zon";
+    auto& router = host.driver().controller().shell().router();
+    CHECK(router.selectContract(contract) == TransitionResult::Ok);
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    CHECK(router.completeLoad() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(router.state() == AppState::LiveHunt);
+
+    const std::intptr_t displayLParam =
+        static_cast<std::intptr_t>((1440u << 16) | 2560u);
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, displayLParam);
+    CHECK(dispRes.displayChanged);
+    CHECK(dispRes.width == 2560);
+    CHECK(dispRes.height == 1440);
+
+    const std::uintptr_t dpiWParam =
+        (static_cast<std::uintptr_t>(144u) << 16) | static_cast<std::uintptr_t>(144u);
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged, dpiWParam, 0);
+    CHECK(dpiRes.dpiChanged);
+    CHECK(dpiRes.dpiX == 144);
+    CHECK(dpiRes.dpiY == 144);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+    const auto report = host.stepFrame(1.0 / 144.0, 0.004, noopStep);
+    CHECK(report.displayChanged);
+    CHECK(report.displayChangeWidth == 2560);
+    CHECK(report.displayChangeHeight == 1440);
+    CHECK(report.dpiChanged);
+    CHECK(report.prevDpi == kWin32DefaultDpi);
+    CHECK(report.dpiX == 144);
+    CHECK(report.dpiY == 144);
+    CHECK(!report.shouldQuit);
+
+    const std::string diag = host.formatFrameDiagnostics(report);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+    CHECK(diag.find("LiveHunt") != std::string::npos);
+
+    // 3. Clean WM_CLOSE / WM_DESTROY shutdown summary reporting.
+    const auto closeRes = host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.closeRequested);
+    CHECK(host.shouldQuit());
+    CHECK(router.isExiting());
+
+    const auto destroyRes = host.dispatchWindowMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.destroyReceived);
+    CHECK(host.shouldQuit());
+
+    CHECK(host.shutdown(false));
+    const std::string shutdownSummary = host.lastShutdownSummary();
+    CHECK(shutdownSummary.find("shutdown settings=skipped") != std::string::npos);
+    CHECK(shutdownSummary.find("LiveHunt=0/1") != std::string::npos);
+    CHECK(shutdownSummary.find("res=1280x720@144Hz") != std::string::npos);
+}
+
+void testContractCatalogFiltersAndCardFormattingEdgeCases() {
+    using namespace pp::app;
+
+    // 1. Species mask decoding including unknown high bits.
+    CHECK(std::string(speciesNameFromMask(0)) == "");
+    CHECK(std::string(speciesNameFromMask(512)) == "");
+    CHECK(decodeOtherDinosMask(0).empty());
+    const std::int32_t mixedMask =
+        dino_species_mask::kUtahraptor |
+        dino_species_mask::kTriceratops |
+        dino_species_mask::kTRex |
+        1024; // unknown bit ignored
+    const auto decoded = decodeOtherDinosMask(mixedMask);
+    CHECK(decoded.size() == 3);
+    CHECK(decoded[0] == "Utahraptor");
+    CHECK(decoded[1] == "Triceratops");
+    CHECK(decoded[2] == "TRex");
+    CHECK(joinSpeciesList(decoded) == "Utahraptor, Triceratops, TRex");
+    CHECK(joinSpeciesList({}) == "None");
+
+    // 2. filterContractsBySpecies & filterTrophyHunts.
+    std::vector<ContractCatalogEntry> catalog;
+
+    ContractCatalogEntry c1{};
+    c1.selection.contractId = "c_raptor";
+    c1.selection.title = "Raptor Sweep";
+    c1.selection.zoneFile = "z1.zon";
+    c1.trigger1 = "Utahraptor 500 male 0 2 0 0 0 0 0 1 0";
+    c1.hasParsedTrigger1 = parseMissionTrigger1(c1.trigger1, c1.parsedTrigger1);
+    CHECK(c1.hasParsedTrigger1);
+    catalog.push_back(c1);
+
+    ContractCatalogEntry c2{};
+    c2.selection.contractId = "c_trex_trophy";
+    c2.selection.title = "Apex Trophy";
+    c2.selection.zoneFile = "z2.zon";
+    c2.isTrophyHunt = true;
+    c2.trigger1 = "TRex 5000 male 0 1 " + std::to_string(mixedMask) + " 600 0 0 0 2 9000";
+    c2.hasParsedTrigger1 = parseMissionTrigger1(c2.trigger1, c2.parsedTrigger1);
+    CHECK(c2.hasParsedTrigger1);
+    catalog.push_back(c2);
+
+    ContractCatalogEntry c3{};
+    c3.selection.contractId = "c_no_trigger";
+    c3.selection.title = "Empty Objective Contract";
+    c3.selection.zoneFile = "z3.zon";
+    c3.hasParsedTrigger1 = false;
+    catalog.push_back(c3);
+
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+    CHECK(filterContractsBySpecies(catalog, "Stegosaurus").empty());
+    const auto raptors = filterContractsBySpecies(catalog, "utahraptor");
+    CHECK(raptors.size() == 1);
+    CHECK(raptors[0]->selection.contractId == "c_raptor");
+
+    const auto trophies = filterTrophyHunts(catalog);
+    CHECK(trophies.size() == 1);
+    CHECK(trophies[0]->selection.contractId == "c_trex_trophy");
+
+    // 3. BriefingCard edge cases: zero/negative time limit, empty other species, no trigger data.
+    CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(-30) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(125) == "2:05");
+
+    const BriefingCard zeroLimitCard = buildBriefingCard(c1);
+    CHECK(zeroLimitCard.valid());
+    CHECK(zeroLimitCard.otherSpecies.empty());
+    const std::string zeroLimitText = formatBriefingCardText(zeroLimitCard);
+    CHECK(zeroLimitText.find("Limit: Unlimited") != std::string::npos);
+    CHECK(zeroLimitText.find("Other Wildlife: None") != std::string::npos);
+
+    const BriefingCard noTriggerCard = buildBriefingCard(c3);
+    CHECK(noTriggerCard.valid());
+    CHECK(!noTriggerCard.hasTriggerData);
+    const std::string noTriggerText = formatBriefingCardText(noTriggerCard);
+    CHECK(noTriggerText.find("Target:") == std::string::npos);
+    CHECK(noTriggerText.find("Contract: Empty Objective Contract (c_no_trigger)") != std::string::npos);
+
+    // 4. TrophyCard edge cases: empty objectives, unnamed mission, non-finite/negative elapsed time.
+    CHECK(formatElapsedTime(0.0) == "0:00");
+    CHECK(formatElapsedTime(-15.0) == "0:00");
+    CHECK(formatElapsedTime(std::numeric_limits<double>::quiet_NaN()) == "0:00");
+    CHECK(formatElapsedTime(std::numeric_limits<double>::infinity()) == "0:00");
+    CHECK(formatElapsedTime(185.9) == "3:05");
+
+    pp::HuntSummary emptySummary{};
+    emptySummary.status = pp::MissionStatus::Succeeded;
+    emptySummary.elapsedSeconds = std::numeric_limits<double>::quiet_NaN();
+    emptySummary.hasTimeLimit = false;
+    emptySummary.timeLimitSeconds = 0.0;
+    const TrophyCard emptyCard = buildTrophyCard(emptySummary);
+    CHECK(emptyCard.succeeded());
+    CHECK(emptyCard.objectives.empty());
+    CHECK(emptyCard.speciesLines.empty());
+    const std::string emptyCardText = formatTrophyCardText(emptyCard);
+    CHECK(emptyCardText.find("Mission: (Unnamed)") != std::string::npos);
+    CHECK(emptyCardText.find("Time: 0:00") != std::string::npos);
+    CHECK(emptyCardText.find("Objectives: 0/0 required, 0/0 optional") != std::string::npos);
+    CHECK(emptyCardText.find("Heaviest Target:") == std::string::npos);
+}
+
+void testFrameLimiterHybridBoundariesAndDisplayNonFiniteSanitization() {
+    using namespace pp::app;
+
+    // 1. FrameLimiter hybrid sleep/spin boundaries across 60/120/144/240/360 Hz.
+    const int rates[] = {60, 120, 144, 240, 360};
+    constexpr double kSpinGuard = 0.0015;
+    for (int hz : rates) {
+        FrameLimiterConfig cfg{};
+        cfg.targetFps = hz;
+        cfg.vsyncEnabled = false;
+        cfg.spinGuardSeconds = kSpinGuard;
+        FrameLimiter limiter(cfg);
+        CHECK(limiter.isActive());
+
+        const double budget = 1.0 / static_cast<double>(hz);
+        CHECK(approxEq(limiter.targetFrameSeconds(), budget, 1e-12));
+
+        // Sleep + spin branch (remaining > spinGuard).
+        const double fastElapsed = budget * 0.25;
+        const auto dSleep = limiter.evaluate(fastElapsed);
+        CHECK(dSleep.active);
+        CHECK(!dSleep.overBudget);
+        CHECK(approxEq(dSleep.remainingSeconds, budget - fastElapsed, 1e-12));
+        CHECK(approxEq(dSleep.sleepSeconds, (budget - fastElapsed) - kSpinGuard, 1e-12));
+        CHECK(approxEq(dSleep.spinSeconds, kSpinGuard, 1e-12));
+
+        // Exact spinGuard boundary -> spin only, no sleep.
+        const double exactBoundaryElapsed = budget - kSpinGuard;
+        const auto dBoundary = limiter.evaluate(exactBoundaryElapsed);
+        CHECK(dBoundary.active);
+        CHECK(!dBoundary.overBudget);
+        CHECK(approxEq(dBoundary.sleepSeconds, 0.0, 1e-12));
+        CHECK(approxEq(dBoundary.spinSeconds, kSpinGuard, 1e-12));
+
+        // Spin-only branch (0 < remaining < spinGuard).
+        const double tightElapsed = budget - 0.0005;
+        const auto dSpin = limiter.evaluate(tightElapsed);
+        CHECK(dSpin.active);
+        CHECK(!dSpin.overBudget);
+        CHECK(approxEq(dSpin.sleepSeconds, 0.0, 1e-12));
+        CHECK(approxEq(dSpin.spinSeconds, 0.0005, 1e-12));
+
+        // Exact budget & over-budget.
+        const auto dExact = limiter.evaluate(budget);
+        CHECK(dExact.active);
+        CHECK(dExact.overBudget);
+        CHECK(approxEq(dExact.remainingSeconds, 0.0, 1e-12));
+
+        const auto dOver = limiter.evaluate(budget + 0.002);
+        CHECK(dOver.active);
+        CHECK(dOver.overBudget);
+
+        // Non-finite / negative elapsed treated as 0.
+        const auto dNan = limiter.evaluate(std::numeric_limits<double>::quiet_NaN());
+        CHECK(dNan.active);
+        CHECK(!dNan.overBudget);
+        CHECK(approxEq(dNan.elapsedSeconds, 0.0, 1e-12));
+        CHECK(approxEq(dNan.remainingSeconds, budget, 1e-12));
+    }
+
+    // Config clamping and vsync-on deactivation.
+    FrameLimiter clamped(FrameLimiterConfig{5000, false, 0.5});
+    CHECK(clamped.config().targetFps == 1000);
+    CHECK(approxEq(clamped.config().spinGuardSeconds, 0.02, 1e-12));
+    clamped.setConfig(FrameLimiterConfig{-10, true, std::numeric_limits<double>::quiet_NaN()});
+    CHECK(clamped.config().targetFps == 0);
+    CHECK(approxEq(clamped.config().spinGuardSeconds, 0.0, 1e-12));
+    CHECK(!clamped.isActive());
+    CHECK(!clamped.evaluate(0.001).active);
+
+    // 2. DisplayConfig sanitization under non-finite and extreme inputs.
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+
+    DisplayConfig bad{};
+    bad.width = 100;
+    bad.height = 99999;
+    bad.refreshHz = 10;
+    bad.verticalFovDegrees = nanF;
+    bad.nearClip = nanF;
+    bad.farClip = infF;
+    bad.aspectOverride = nanF;
+    DisplayConfig sanitized = sanitizeDisplayConfig(bad);
+    CHECK(sanitized.width == 320);
+    CHECK(sanitized.height == 16384);
+    CHECK(sanitized.refreshHz == 24);
+    CHECK(approxEq(sanitized.verticalFovDegrees, 20.0f, 1e-4f));
+    CHECK(approxEq(sanitized.nearClip, 0.01f, 1e-5f));
+    CHECK(approxEq(sanitized.farClip, sanitized.nearClip + 100.0f, 1e-4f));
+    CHECK(approxEq(sanitized.aspectOverride, 0.0f, 1e-5f));
+
+    DisplayConfig infAspect{};
+    infAspect.aspectOverride = infF;
+    infAspect.nearClip = -5.0f;
+    infAspect.farClip = 0.5f;
+    sanitized = sanitizeDisplayConfig(infAspect);
+    CHECK(approxEq(sanitized.aspectOverride, 0.0f, 1e-5f));
+    CHECK(approxEq(sanitized.nearClip, 0.01f, 1e-5f));
+    CHECK(approxEq(sanitized.farClip, sanitized.nearClip + 100.0f, 1e-4f));
+
+    DisplayConfig negInfAspect{};
+    negInfAspect.aspectOverride = -infF;
+    CHECK(approxEq(sanitizeDisplayConfig(negInfAspect).aspectOverride, 0.0f, 1e-5f));
+
+    DisplayConfig clampedAspectLow{};
+    clampedAspectLow.aspectOverride = 0.1f;
+    CHECK(approxEq(sanitizeDisplayConfig(clampedAspectLow).aspectOverride, 0.5f, 1e-5f));
+
+    DisplayConfig clampedAspectHigh{};
+    clampedAspectHigh.aspectOverride = 12.0f;
+    CHECK(approxEq(sanitizeDisplayConfig(clampedAspectHigh).aspectOverride, 6.0f, 1e-5f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -17959,6 +18268,9 @@ int main(int argc, char** argv) {
             testWin32WheelDirectionFlipsCaptureChangedAndKillFocusState();
             testCliErrorCasesPreserveIniDisplayAndFpsCapVsValidOverrides();
             testAudioCueSettingsAppliedVsRevertedMainMenuAndPauseBoundedRing();
+            testWin32RawMouseFlagsDisplayDpiLiveHuntAndCloseShutdown();
+            testContractCatalogFiltersAndCardFormattingEdgeCases();
+            testFrameLimiterHybridBoundariesAndDisplayNonFiniteSanitization();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
