@@ -18689,6 +18689,90 @@ void testCareerFlowCaseInsensitiveMutations() {
                 "ci-mut: enterHuntBriefing deduplicated case-only weapon slot");
 }
 
+void testProfileAdapterCaseInsensitiveDedupAndCanonicalization() {
+    using pp::profile::detail::joinCsv;
+    using pp::profile::detail::joinOrderedCsv;
+    using pp::profile::detail::splitCsv;
+    using pp::profile::detail::splitOrderedCsv;
+
+    // CSV helpers deduplicate case-insensitively with first-wins semantics.
+    pp::require(joinOrderedCsv({"  DartGun ", "dartgun", "TrankProj", "TRANKPROJ", "  "}) ==
+                    "DartGun,TrankProj",
+                "pa-ci: joinOrderedCsv dedups case-insensitively preserving order");
+    const auto ordered = splitOrderedCsv("  DartGun , dartgun , TrankProj , TRANKPROJ , ");
+    pp::require(ordered.size() == 2u && ordered[0] == "DartGun" && ordered[1] == "TrankProj",
+                "pa-ci: splitOrderedCsv dedups case-insensitively preserving order");
+
+    const std::set<std::string> mixedSet = {"DartGun", "dartgun", "  TrankProj ", "trankproj", "  "};
+    // std::set<std::string> orders "  TrankProj " before "DartGun" because ASCII ' ' < 'D'.
+    pp::require(joinCsv(mixedSet) == "TrankProj,DartGun",
+                "pa-ci: joinCsv dedups case-insensitively with first-wins");
+    const auto dedupedSet = splitCsv("  DartGun , dartgun , trankproj , TRANKPROJ , ");
+    pp::require(dedupedSet.size() == 2u && dedupedSet.count("DartGun") == 1u &&
+                    dedupedSet.count("trankproj") == 1u,
+                "pa-ci: splitCsv dedups case-insensitively with first-wins");
+
+    // saveProfileState / loadProfileState round-trip deduplicates and canonicalizes
+    // equippedWeaponId, equippedWeaponIds, and equippedEquipmentIds against owned sets.
+    const auto dir = std::filesystem::temp_directory_path() / "pp_menus_saves_pa_ci_dedup";
+    std::filesystem::remove_all(dir);
+    auto root = pp::profile::SandboxRoot::fromPath(dir);
+    pp::profile::SandboxProfileStore store(root);
+
+    pp::ui::HunterProfileState state;
+    state.name = "CaseTester";
+    state.credits = 500;
+    state.totalEarned = 500;
+    state.ownedWeapons = {"DartGun", "dartgun", "TrankProj"};
+    state.ownedEquipment = {"CoverScent", "coverscent", "Sonar"};
+    state.equippedWeaponId = "  DARTGUN ";
+    state.equippedWeaponIds = {"trankproj", "TRANKPROJ", "dartgun", "DARTGUN"};
+    state.equippedEquipmentIds = {"COVERSCENT", "coverscent", "sonar"};
+    state.completedMissions = {"Mission11", "mission11", "mission12"};
+
+    pp::profile::saveProfileState(store, state, true);
+    const auto rawPrefs = store.loadDinoPrefs("CaseTester");
+    pp::require(rawPrefs.has_value(), "pa-ci: raw DinoPrefs exists");
+    pp::require(pp::profile::getLastSetValue(*rawPrefs, "owned_weapons").value_or("") ==
+                    "DartGun,TrankProj",
+                "pa-ci: saved owned_weapons deduped");
+    pp::require(pp::profile::getLastSetValue(*rawPrefs, "equipped_weapons").value_or("") ==
+                    "trankproj,dartgun",
+                "pa-ci: saved equipped_weapons deduped preserving order");
+    pp::require(pp::profile::getLastSetValue(*rawPrefs, "owned_equipment").value_or("") ==
+                    "CoverScent,Sonar",
+                "pa-ci: saved owned_equipment deduped");
+    pp::require(pp::profile::getLastSetValue(*rawPrefs, "equipped_equipment").value_or("") ==
+                    "COVERSCENT,sonar",
+                "pa-ci: saved equipped_equipment deduped");
+    pp::require(pp::profile::getLastSetValue(*rawPrefs, "completed_missions").value_or("") ==
+                    "Mission11,mission12",
+                "pa-ci: saved completed_missions deduped");
+
+    const auto loaded = pp::profile::loadProfileState(store, "CaseTester");
+    pp::require(loaded.has_value(), "pa-ci: loaded profile exists");
+    pp::require(loaded->ownedWeapons.size() == 2u &&
+                    loaded->ownedWeapons.count("DartGun") == 1u &&
+                    loaded->ownedWeapons.count("TrankProj") == 1u,
+                "pa-ci: loaded ownedWeapons deduped");
+    pp::require(loaded->equippedWeaponId == "DartGun",
+                "pa-ci: loaded equippedWeaponId canonicalized to ownedWeapons");
+    pp::require(loaded->equippedWeaponIds.size() == 2u &&
+                    loaded->equippedWeaponIds[0] == "TrankProj" &&
+                    loaded->equippedWeaponIds[1] == "DartGun",
+                "pa-ci: loaded equippedWeaponIds canonicalized and ordered");
+    pp::require(loaded->equippedEquipmentIds.size() == 2u &&
+                    loaded->equippedEquipmentIds.count("CoverScent") == 1u &&
+                    loaded->equippedEquipmentIds.count("Sonar") == 1u,
+                "pa-ci: loaded equippedEquipmentIds canonicalized to ownedEquipment");
+    pp::require(loaded->completedMissions.size() == 2u &&
+                    loaded->completedMissions.count("Mission11") == 1u &&
+                    loaded->completedMissions.count("mission12") == 1u,
+                "pa-ci: loaded completedMissions deduped");
+
+    std::filesystem::remove_all(dir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18866,6 +18950,7 @@ int main(int argc, char** argv) {
         testScreenModelsContractAndStoreDedup();
         testScreenModelsDinopediaDedup();
         testCareerFlowCaseInsensitiveMutations();
+        testProfileAdapterCaseInsensitiveDedupAndCanonicalization();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

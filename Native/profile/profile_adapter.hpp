@@ -20,12 +20,42 @@ namespace pp::profile {
 
 namespace detail {
 
+inline std::string toLowerKeyAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        out.push_back((u >= 'A' && u <= 'Z') ? static_cast<char>(u + ('a' - 'A')) : c);
+    }
+    return out;
+}
+
+inline std::set<std::string>::const_iterator findSetCaseInsensitive(
+    const std::set<std::string>& items,
+    std::string_view target) {
+    const std::string_view trimmed = ui::trimAscii(target);
+    if (trimmed.empty()) {
+        return items.end();
+    }
+    const std::string targetKey = toLowerKeyAscii(trimmed);
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        if (toLowerKeyAscii(ui::trimAscii(*it)) == targetKey) {
+            return it;
+        }
+    }
+    return items.end();
+}
+
 inline std::string joinCsv(const std::set<std::string>& items) {
     std::string out;
+    std::set<std::string> seenLower;
     bool first = true;
     for (const auto& item : items) {
         const std::string_view trimmed = ui::trimAscii(item);
         if (trimmed.empty()) {
+            continue;
+        }
+        if (!seenLower.insert(toLowerKeyAscii(trimmed)).second) {
             continue;
         }
         if (!first) {
@@ -39,10 +69,14 @@ inline std::string joinCsv(const std::set<std::string>& items) {
 
 inline std::string joinOrderedCsv(const std::vector<std::string>& items) {
     std::string out;
+    std::set<std::string> seenLower;
     bool first = true;
     for (const auto& item : items) {
         const std::string_view trimmed = ui::trimAscii(item);
         if (trimmed.empty()) {
+            continue;
+        }
+        if (!seenLower.insert(toLowerKeyAscii(trimmed)).second) {
             continue;
         }
         if (!first) {
@@ -56,16 +90,15 @@ inline std::string joinOrderedCsv(const std::vector<std::string>& items) {
 
 inline std::vector<std::string> splitOrderedCsv(std::string_view csv) {
     std::vector<std::string> out;
-    std::set<std::string> seen;
+    std::set<std::string> seenLower;
     std::size_t start = 0;
     while (start <= csv.size()) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
         const std::string_view tok = ui::trimAscii(csv.substr(start, end - start));
         if (!tok.empty()) {
-            std::string key(tok);
-            if (seen.insert(key).second) {
-                out.push_back(std::move(key));
+            if (seenLower.insert(toLowerKeyAscii(tok)).second) {
+                out.emplace_back(tok);
             }
         }
         if (comma == std::string_view::npos) break;
@@ -76,13 +109,16 @@ inline std::vector<std::string> splitOrderedCsv(std::string_view csv) {
 
 inline std::set<std::string> splitCsv(std::string_view csv) {
     std::set<std::string> out;
+    std::set<std::string> seenLower;
     std::size_t start = 0;
     while (start <= csv.size()) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
         const std::string_view tok = ui::trimAscii(csv.substr(start, end - start));
         if (!tok.empty()) {
-            out.emplace(tok);
+            if (seenLower.insert(toLowerKeyAscii(tok)).second) {
+                out.emplace(tok);
+            }
         }
         if (comma == std::string_view::npos) break;
         start = comma + 1;
@@ -345,25 +381,44 @@ inline ui::HunterProfileState decodeProfileState(std::string_view fallbackName,
     if (auto subEp = getLastSetInt(prefs, "unlocked_sub_ep")) {
         state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
     }
+    state.ownedWeapons = detail::splitCsv(getLastSetValue(prefs, "owned_weapons").value_or(""));
+    state.ownedEquipment = detail::splitCsv(getLastSetValue(prefs, "owned_equipment").value_or(""));
+    const std::set<std::string> rawEquippedEquipment =
+        detail::splitCsv(getLastSetValue(prefs, "equipped_equipment").value_or(""));
+    std::set<std::string> seenEquipmentLower;
+    for (const auto& eq : rawEquippedEquipment) {
+        const auto ownedIt = detail::findSetCaseInsensitive(state.ownedEquipment, eq);
+        const std::string canonical = (ownedIt != state.ownedEquipment.end()) ? *ownedIt : eq;
+        if (seenEquipmentLower.insert(detail::toLowerKeyAscii(canonical)).second) {
+            state.equippedEquipmentIds.insert(canonical);
+        }
+    }
+    state.completedMissions =
+        detail::splitCsv(getLastSetValue(prefs, "completed_missions").value_or(""));
+
     if (auto eqW = getLastSetValue(prefs, "equipped_weapon")) {
         const std::string_view trimmed = ui::trimAscii(*eqW);
         if (!trimmed.empty()) {
-            state.equippedWeaponId.assign(trimmed);
+            const auto ownedIt = detail::findSetCaseInsensitive(state.ownedWeapons, trimmed);
+            state.equippedWeaponId =
+                (ownedIt != state.ownedWeapons.end()) ? *ownedIt : std::string(trimmed);
         }
     }
-    state.equippedWeaponIds =
+    const std::vector<std::string> rawWeaponIds =
         detail::splitOrderedCsv(getLastSetValue(prefs, "equipped_weapons").value_or(""));
+    std::set<std::string> seenWeaponLower;
+    for (const auto& wid : rawWeaponIds) {
+        const auto ownedIt = detail::findSetCaseInsensitive(state.ownedWeapons, wid);
+        const std::string canonical = (ownedIt != state.ownedWeapons.end()) ? *ownedIt : wid;
+        if (seenWeaponLower.insert(detail::toLowerKeyAscii(canonical)).second) {
+            state.equippedWeaponIds.push_back(canonical);
+        }
+    }
     if (state.equippedWeaponIds.empty() && ui::hasNonWhitespace(state.equippedWeaponId)) {
         state.equippedWeaponIds.push_back(state.equippedWeaponId);
     } else if (!state.equippedWeaponIds.empty() && !ui::hasNonWhitespace(state.equippedWeaponId)) {
         state.equippedWeaponId = state.equippedWeaponIds.front();
     }
-    state.ownedWeapons = detail::splitCsv(getLastSetValue(prefs, "owned_weapons").value_or(""));
-    state.ownedEquipment = detail::splitCsv(getLastSetValue(prefs, "owned_equipment").value_or(""));
-    state.equippedEquipmentIds =
-        detail::splitCsv(getLastSetValue(prefs, "equipped_equipment").value_or(""));
-    state.completedMissions =
-        detail::splitCsv(getLastSetValue(prefs, "completed_missions").value_or(""));
 
     const std::int32_t trophyCount = getLastSetInt(prefs, "trophy_count").value_or(0);
     if (trophyCount > 0) {
