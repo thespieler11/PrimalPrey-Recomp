@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `FieldRuntime::buildBloodDropDecalBatch` into `FieldBridge` and `zone_capture`)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\stx`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).
+  - Stock corpus contains `0030-Blood.stx` and `0047-Blood.stx` (exact variant selection pending `0x004500F7` parity).
+- **Changed:**
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `bloodDropDecalDrawCalls` and `bloodDropDecalsSubmitted` to `FieldBridgeStats` and logged `blood_drop_draws`, `blood_drop_decals`, and `blood_drop_srv` in `logStart`.
+    - Added `setBloodDropDecalSrv`, `clearBloodDropDecalSrv`, `hasBloodDropDecalSrv`, `bloodDropDecalSrv_`, and `bloodDropBatchScratch_`.
+    - Added `FieldBridge::submitBloodDropDecals(submitter, target, fog, overrides)` delegating to `runtime_.buildBloodDropDecalBatch` and submitting the batch with the bound SRV and `ReadOnly` depth when `target.depthTarget != nullptr`.
+  - `Native/renderer/zone_capture.cpp`:
+    - Loaded the first valid `"blood.stx"` corpus entry via `uploadParsedStxGpu` and bound it with `fieldBridge->setBloodDropDecalSrv(...)`, logging `blood_drop_srv_loaded=1/0` (placeholder selection pending `0x004500F7`).
+    - Invoked `fieldBridge->submitBloodDropDecals(...)` after `waterOverlayBatches` (before `hasAlphaBlendModels`) in both the interactive `--fly`/`--walk` frame pass and the offscreen capture pass.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3145` (`x64 Release build`): `Exit=0`, `19.82s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3146` (`x64 Release test`): `Exit=0`, `20.84s` (`20.76s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `49/49`: `43/43` WARP D3D11 + `6/6` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3147` (`Win32 Release build`): `Exit=0`, `9.17s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3148` (`Win32 Release test`): `Exit=0`, `0.99s` (`0.91s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture showing live blood-drop decals rendered with stock `"blood.stx"`; `0x004500F7` exact texture variant (`0030-Blood.stx` vs `0047-Blood.stx`), decal pool cap, lift offset, quad radius, and tint/alpha (body not in `_local_disasm/`); footprint decals; exact exe blood-drop timer activator VA and `SPlayer::vtable[34]` angle-wrapping body; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Add blood-drop decal `DrawBatch` builder and WARP D3D11 draw test)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) computes `dropScale = actorScale * bloodSize * rng(0.8, 1.2)` and invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).

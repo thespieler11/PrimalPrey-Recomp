@@ -136,6 +136,8 @@ struct FieldBridgeStats {
     std::uint64_t hudStatusDrawCalls = 0u;
     std::uint64_t railTrailDrawCalls = 0u;
     std::uint64_t railTrailSegmentsSubmitted = 0u;
+    std::uint64_t bloodDropDecalDrawCalls = 0u;
+    std::uint64_t bloodDropDecalsSubmitted = 0u;
     std::uint64_t audioCuesDispatched = 0u;
     std::uint64_t audioLoopsStarted = 0u;
     std::uint64_t audioLoopsStopped = 0u;
@@ -701,6 +703,22 @@ public:
         return reticle_ ? reticle_->loadedRailTrailFrameCount() : 0u;
     }
 
+    bool setBloodDropDecalSrv(d3d11::ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (!srv) {
+            return false;
+        }
+        bloodDropDecalSrv_ = std::move(srv);
+        return true;
+    }
+
+    void clearBloodDropDecalSrv() noexcept {
+        bloodDropDecalSrv_.reset();
+    }
+
+    bool hasBloodDropDecalSrv() const noexcept {
+        return static_cast<bool>(bloodDropDecalSrv_);
+    }
+
     // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
     d3d11::FieldReticleParams currentReticleParams() const noexcept {
         namespace fb = detail::field_bridge;
@@ -1024,6 +1042,39 @@ public:
             if (SUCCEEDED(hr)) {
                 ++stats_.railTrailDrawCalls;
                 stats_.railTrailSegmentsSubmitted += railTrailScratch_.size();
+            }
+            return hr;
+        } catch (...) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    // Submits accumulated FieldRuntime blood-drop decals (SDinosaur::vtable[42] -> 0x004500F7)
+    // as a single alpha-blended, read-only-depth DrawBatch when a decal SRV is bound.
+    template <class SubmitterT>
+    HRESULT submitBloodDropDecals(SubmitterT& submitter,
+                                  const d3d11::OffscreenPassTarget& target,
+                                  const FogParams& fog = {},
+                                  const BloodDropDecalBatchOptions* overrides = nullptr) noexcept {
+        if (!hasFrameCamera_ || !bloodDropDecalSrv_ || runtime_.bloodDropDecals().empty()) {
+            return S_OK;
+        }
+        try {
+            BloodDropDecalBatchOptions opts =
+                overrides ? *overrides : BloodDropDecalBatchOptions{};
+            opts.viewProjection = lastViewProjection_;
+            opts.fog = fog;
+            opts.enableDepthTest = (target.depthTarget != nullptr);
+            opts.texture.bound = true;
+            if (!runtime_.buildBloodDropDecalBatch(opts, bloodDropBatchScratch_)) {
+                return S_OK;
+            }
+            const HRESULT hr =
+                submitter.submitBatch(target, bloodDropBatchScratch_, bloodDropDecalSrv_.get());
+            if (SUCCEEDED(hr)) {
+                ++stats_.bloodDropDecalDrawCalls;
+                stats_.bloodDropDecalsSubmitted +=
+                    static_cast<std::uint64_t>(bloodDropBatchScratch_.indices.size() / 6u);
             }
             return hr;
         } catch (...) {
@@ -1765,6 +1816,13 @@ public:
 #else
            << " rail_trail_srvs=0"
 #endif
+           << " blood_drop_draws=" << stats_.bloodDropDecalDrawCalls
+           << " blood_drop_decals=" << stats_.bloodDropDecalsSubmitted
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+           << " blood_drop_srv=" << (hasBloodDropDecalSrv() ? 1 : 0)
+#else
+           << " blood_drop_srv=0"
+#endif
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
            << " audio_footsteps_enabled=" << (footstepAudioCuesEnabled() ? 1 : 0)
@@ -2005,6 +2063,8 @@ private:
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
     std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
     std::vector<d3d11::FieldRailTrailSegment> railTrailScratch_;
+    d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv_;
+    DrawBatch bloodDropBatchScratch_{};
     d3d11::FieldReticleHitTimer hitTimer_{};
     d3d11::FieldScreenFlashTimer hurtFlashTimer_{};
     d3d11::FieldOutOfBoundsBannerTimer outOfBoundsBannerTimer_{};

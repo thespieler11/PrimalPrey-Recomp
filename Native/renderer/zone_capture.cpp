@@ -12692,6 +12692,29 @@ int main(int argc, char** argv) {
                     std::cout << "rail_trail_srvs_loaded=" << railTrailSrvsLoaded
                               << "/" << pp::kRailTrailFrameCount << "\n";
 
+                    // Bind blood-drop decal STX SRV (placeholder selection: first valid
+                    // "blood.stx" corpus entry until 0x004500F7 is added to _local_disasm/).
+                    bool bloodDropSrvLoaded = false;
+                    for (const StxCorpusEntry& stxEntry : corpus.entries) {
+                        if (toLowerAscii(stxEntry.indexLabel) != "blood.stx") {
+                            continue;
+                        }
+                        try {
+                            pp::Reader stxReader(stxEntry.filePath);
+                            const pp::StexTexture stex(stxReader);
+                            UploadedStxGpu uploaded =
+                                uploadParsedStxGpu(device.get(), stex, false);
+                            if (uploaded.ok && uploaded.srv &&
+                                fieldBridge->setBloodDropDecalSrv(std::move(uploaded.srv))) {
+                                bloodDropSrvLoaded = true;
+                                break;
+                            }
+                        } catch (const std::exception&) {
+                            // Try next matching entry if any.
+                        }
+                    }
+                    std::cout << "blood_drop_srv_loaded=" << (bloodDropSrvLoaded ? 1 : 0) << "\n";
+
                     if (opts.walkSeconds.has_value()) {
                         const pp::FieldTickResult finalTick =
                             fieldBridge->runDeterministicForward(*walkRuntime, *opts.walkSeconds);
@@ -13381,6 +13404,15 @@ int main(int argc, char** argv) {
                         }
                     }
 
+                    if (fieldBridge.has_value()) {
+                        frameHr = fieldBridge->submitBloodDropDecals(
+                            renderer, frameTarget, frameViewFog.fog);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("fieldBridge.submitBloodDropDecals", frameHr);
+                            return;
+                        }
+                    }
+
                     if (hasAlphaBlendModels) {
                         if (hasStaticAlphaBlendModels) {
                             frameHr = pp::d3d11::submitCulledPlacedModelPass(
@@ -13895,6 +13927,21 @@ int main(int argc, char** argv) {
             hr = renderer.submitBatch(passTarget, scene.batches[b], srv);
             if (FAILED(hr)) {
                 reportBatchError("submitBatch", b, hr);
+                return 3;
+            }
+        }
+
+        if (fieldBridge.has_value()) {
+            const pp::FogParams decalFog =
+                !scene.batches.empty() ? scene.batches.front().fog : pp::FogParams{};
+            hr = fieldBridge->submitBloodDropDecals(renderer, passTarget, decalFog);
+            if (FAILED(hr)) {
+                std::cerr << "fieldBridge.submitBloodDropDecals failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
                 return 3;
             }
         }
