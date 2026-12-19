@@ -22517,6 +22517,144 @@ void testWin32HostRepeatedStartupShutdownCycle() {
     CHECK(!host.isInitialized());
 }
 
+void testPromptBarEmptyAndDuplicateSuppressionAndLongHudTag() {
+    using namespace pp::app;
+
+    // Blank hints skipped without dangling separators; duplicate (preferred, label) suppressed.
+    std::vector<ActionPromptHint> hints;
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "", "", "", ""});
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "Select", "Enter", "A", "Enter"});
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "Select", "Enter", "A", "Enter"});
+    hints.push_back(ActionPromptHint{AppAction::Cancel, "Back", "", "", ""});
+    hints.push_back(ActionPromptHint{AppAction::Pause, "", "", "", ""});
+    const std::string bar = formatPromptBarText(hints, " | ");
+    CHECK(bar == "[Enter] Select | Back");
+
+    // Empty vector stays empty.
+    CHECK(formatPromptBarText({}).empty());
+
+    // Long layoutTag does not truncate trailing numeric or display fields in status line.
+    ShellHudViewState view{};
+    view.state = AppState::LiveHunt;
+    const std::string longTag(320, 'T');
+    view.layoutTag = longTag.c_str();
+    view.settingsOpen = true;
+    view.settingsDirty = true;
+    view.loadStatus.progress = 0.75f;
+    view.elapsedHuntSeconds = 42.5;
+    const std::string status = formatShellHudStatusLine(view);
+    CHECK(status.find(longTag) != std::string::npos);
+    CHECK(status.find("settings=open/dirty") != std::string::npos);
+    CHECK(status.find("load=75%") != std::string::npos);
+    CHECK(status.find("hunt=42.5s") != std::string::npos);
+    CHECK(status.find("res=") != std::string::npos);
+}
+
+void testLoadingRepeatedCancelRetryAndFailedRestartGuard() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "load_retry_c1";
+    entry.selection.title = "Load Retry";
+    entry.selection.zoneFile = "flat.z";
+    driver.controller().setCatalog({entry});
+
+    // Enter Loading, advance to SessionEntities, then cancel back to MainMenu.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.setLoadStageProgress(LoadStage::SessionEntities, 0.5f, "spawning"));
+    CHECK(driver.loader().progress() > 0.7f);
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.loader().isActive());
+    CHECK(driver.loader().progress() == 0.0f);
+
+    // Re-enter Loading, advance to CatalogAssets, fail load -> ContractBriefing.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.6f, "reading catalog"));
+    CHECK(driver.failLoad("missing asset"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().isFailed());
+    CHECK(driver.loader().error() == "missing asset");
+    CHECK(driver.loader().progress() == 0.0f);
+
+    // restartHunt() from ContractBriefing after a failed load cleanly resets error/progress
+    // and transitions ContractBriefing -> Loading.
+    CHECK(driver.restartHunt("retry from failed load"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.loader().error().empty());
+    CHECK(driver.loader().progress() == 0.0f);
+
+    // Calling restartHunt() while already in Loading fails cleanly without clobbering progress.
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.5f, "mid-retry"));
+    const float midProgress = driver.loader().progress();
+    CHECK(!driver.restartHunt("already loading"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+    CHECK(approxEq(driver.loader().progress(), midProgress, 1e-6));
+
+    // Completing the retried load transitions cleanly to LiveHunt.
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(driver.loader().isCompleted());
+}
+
+void testWin32PumpZeroDisplayChangeAndBatchedSizeTransitions() {
+    using namespace pp::app;
+
+    // Partial-zero WM_DISPLAYCHANGE payloads normalize both axes to 0.
+    Win32WindowPump pump;
+    const auto dcWOnly = pump.dispatchMessage(
+        win32_window_msg::kDisplayChange, 32, static_cast<std::intptr_t>(1920));
+    CHECK(dcWOnly.handled && dcWOnly.displayChanged);
+    CHECK(dcWOnly.width == 0 && dcWOnly.height == 0);
+
+    const auto dcHOnly = pump.dispatchMessage(
+        win32_window_msg::kDisplayChange, 32, static_cast<std::intptr_t>(1080u << 16));
+    CHECK(dcHOnly.handled && dcHOnly.displayChanged);
+    CHECK(dcHOnly.width == 0 && dcHOnly.height == 0);
+
+    // Partial-zero WM_SIZE sets minimized=true and does not overwrite DisplayConfig.
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width=1280", "--height=720", "--refresh=60", "--headless"};
+    const auto s = host.startup(5, argv);
+    CHECK(s.ok && !s.exitEarly);
+
+    const auto szZeroH = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, static_cast<std::intptr_t>(1280));
+    CHECK(szZeroH.minimized);
+    CHECK(host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    // Batched WM_SIZE preserves initial prevClientWidth/Height; valid WM_DISPLAYCHANGE
+    // followed by zero-dimension WM_DISPLAYCHANGE preserves the valid display-change dimensions.
+    host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>(1920 | (1080 << 16)));
+    host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMaximized,
+        static_cast<std::intptr_t>(2560 | (1440 << 16)));
+    host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange, 32,
+        static_cast<std::intptr_t>(2560 | (1440 << 16)));
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, 0);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto rep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(!host.isMinimized());
+    CHECK(rep.displayResized);
+    CHECK(rep.prevClientWidth == 1280 && rep.prevClientHeight == 720);
+    CHECK(rep.clientWidth == 2560 && rep.clientHeight == 1440);
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22761,6 +22899,9 @@ int main(int argc, char** argv) {
             testTrophyLongSpeciesTagAndContractTriggerTrailingJunk();
             testSettingsMenuClipPlaneInversionAndPresetRebindDiff();
             testWin32HostRepeatedStartupShutdownCycle();
+            testPromptBarEmptyAndDuplicateSuppressionAndLongHudTag();
+            testLoadingRepeatedCancelRetryAndFailedRestartGuard();
+            testWin32PumpZeroDisplayChangeAndBatchedSizeTransitions();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

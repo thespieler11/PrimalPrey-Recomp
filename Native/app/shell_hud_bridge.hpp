@@ -141,18 +141,23 @@ inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
         ? view.elapsedHuntSeconds
         : 0.0;
 
-    char buf[256];
+    std::string out = "state=";
+    out += appStateName(view.state);
+    out += " tag=";
+    if (view.layoutTag != nullptr) {
+        out += view.layoutTag;
+    }
+
+    char buf[128];
     std::snprintf(
         buf,
         sizeof(buf),
-        "state=%s tag=%s settings=%s/%s load=%.0f%% hunt=%.1fs ",
-        appStateName(view.state),
-        view.layoutTag != nullptr ? view.layoutTag : "",
+        " settings=%s/%s load=%.0f%% hunt=%.1fs ",
         view.settingsOpen ? "open" : "closed",
         view.settingsDirty ? "dirty" : "clean",
         loadProgress * 100.0,
         huntSeconds);
-    std::string out(buf);
+    out += buf;
     out += formatDisplaySummaryLine(view.display);
     if (!view.settingsDiffSummary.empty()) {
         out += " pending=[";

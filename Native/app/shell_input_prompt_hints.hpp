@@ -220,14 +220,39 @@ inline std::vector<ActionPromptHint> buildWeaponSlotPromptHints(
 inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hints,
                                        std::string_view separator = "  |  ") {
     std::string out;
+    std::vector<std::size_t> emittedIndices;
+    emittedIndices.reserve(hints.size());
     for (std::size_t i = 0; i < hints.size(); ++i) {
-        if (i > 0) {
+        const ActionPromptHint& hint = hints[i];
+        if (hint.preferredLabel.empty() && hint.label.empty()) {
+            continue;
+        }
+        bool duplicate = false;
+        for (const std::size_t prevIdx : emittedIndices) {
+            if (hints[prevIdx].preferredLabel == hint.preferredLabel &&
+                hints[prevIdx].label == hint.label) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        if (!emittedIndices.empty()) {
             out += separator;
         }
-        out += '[';
-        out += hints[i].preferredLabel;
-        out += "] ";
-        out += hints[i].label;
+        emittedIndices.push_back(i);
+        if (!hint.preferredLabel.empty()) {
+            out += '[';
+            out += hint.preferredLabel;
+            out += ']';
+            if (!hint.label.empty()) {
+                out.push_back(' ');
+                out += hint.label;
+            }
+        } else {
+            out += hint.label;
+        }
     }
     return out;
 }

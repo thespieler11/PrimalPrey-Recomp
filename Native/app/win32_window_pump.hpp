@@ -123,7 +123,7 @@ public:
             res.width = static_cast<std::int32_t>(static_cast<std::uint32_t>(lParam) & 0xFFFFu);
             res.height = static_cast<std::int32_t>((static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
             res.minimized = (wParam == win32_window_msg::kSizeMinimized) ||
-                            (res.width == 0 && res.height == 0);
+                            res.width == 0 || res.height == 0;
             return res;
 
         case win32_window_msg::kDisplayChange:
@@ -131,6 +131,10 @@ public:
             res.displayChanged = true;
             res.width = static_cast<std::int32_t>(static_cast<std::uint32_t>(lParam) & 0xFFFFu);
             res.height = static_cast<std::int32_t>((static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
+            if (res.width == 0 || res.height == 0) {
+                res.width = 0;
+                res.height = 0;
+            }
             return res;
 
         case win32_window_msg::kDpiChanged:
