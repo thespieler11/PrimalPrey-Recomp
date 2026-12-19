@@ -14396,6 +14396,93 @@ void testBlankSpeciesActorNameSortAndWeaponDisplayFallback() {
                 "bsan: non-blank weapon displayName preserved");
 }
 
+void testUnknownBucketQueryConsistencyAndStoreAssets() {
+    using namespace pp::ui;
+
+    TrophyRecord blankAll;
+    blankAll.species = "   ";
+    blankAll.sex = "\t";
+    blankAll.weight = 300;
+    blankAll.missionName = "  ";
+    blankAll.mapName = "";
+
+    TrophyRecord explicitUnknown;
+    explicitUnknown.species = "Unknown";
+    explicitUnknown.sex = "unknown";
+    explicitUnknown.weight = 500;
+    explicitUnknown.missionName = "Unknown";
+    explicitUnknown.mapName = "Unknown";
+
+    TrophyRecord named;
+    named.species = "Utahraptor";
+    named.sex = "male";
+    named.weight = 800;
+    named.missionName = "Hunt1";
+    named.mapName = "ZoneA";
+
+    const TrophyRoomGallery gallery =
+        TrophyRoomGallery::build({blankAll, explicitUnknown, named});
+
+    // Species stats / signs / extremes treat blank/whitespace identically to "unknown".
+    const TrophyWeightStats spStats = gallery.weightStatsForSpecies("UNKNOWN");
+    pp::require(spStats.count == 2u && spStats.totalWeight == 800 &&
+                    spStats.minWeight == 300 && spStats.maxWeight == 500,
+                "ubq: weightStatsForSpecies includes blank and explicit unknown");
+    pp::require(gallery.signsForSpecies("unknown").size() == 2u,
+                "ubq: signsForSpecies includes blank and explicit unknown");
+    const TrophyRoomSign* heaviestUnk = gallery.heaviestForSpecies("Unknown");
+    const TrophyRoomSign* lightestUnk = gallery.lightestForSpecies("unknown");
+    pp::require(heaviestUnk != nullptr && heaviestUnk->trophy.weight == 500,
+                "ubq: heaviestForSpecies finds explicit unknown");
+    pp::require(lightestUnk != nullptr && lightestUnk->trophy.weight == 300,
+                "ubq: lightestForSpecies finds blank species");
+
+    // Zone / Mission / Sex stats and sign queries treat blank/whitespace as "unknown".
+    pp::require(gallery.weightStatsForZone("unknown").count == 2u,
+                "ubq: weightStatsForZone includes blank zone");
+    pp::require(gallery.signsForZone("UNKNOWN").size() == 2u,
+                "ubq: signsForZone includes blank zone");
+    pp::require(gallery.weightStatsForMission("unknown").count == 2u,
+                "ubq: weightStatsForMission includes blank mission");
+    pp::require(gallery.signsForMission("Unknown").size() == 2u,
+                "ubq: signsForMission includes blank mission");
+    pp::require(gallery.weightStatsForSex("unknown").count == 2u,
+                "ubq: weightStatsForSex includes blank sex");
+
+    // filter() matches blank species and blank sex when queried with "unknown".
+    pp::require(gallery.filter("unknown", "UNKNOWN").size() == 2u,
+                "ubq: filter matches blank+explicit unknown species and sex");
+    pp::require(gallery.filter("unknown", "unknown", 400).size() == 1u,
+                "ubq: filter applies minWeight with unknown species/sex");
+    pp::require(!gallery.exportFilteredInfoText(TrophySortOrder::WeightDescending,
+                                                "unknown", "unknown").empty(),
+                "ubq: exportFilteredInfoText outputs unknown matches");
+
+    // buildInfoCard normalizes blank species to "Unknown".
+    const auto card = gallery.buildInfoCard(0u);
+    pp::require(card.has_value() && card->species == "Unknown" &&
+                    card->sexLabel == "unknown",
+                "ubq: buildInfoCard normalizes blank species and sex");
+
+    // StoreAssetReport::find guards blank/whitespace queries; ASCII normalization works.
+    const std::unordered_set<std::string> index = {
+        detail::store_assets::normalizeAssetKey("Weapons/Rifle_01.ssm"),
+        detail::store_assets::basenameLower("weapons/rifle_01.ssm"),
+    };
+    StoreItem item;
+    item.kind = StoreItem::Kind::Weapon;
+    item.id = "Rifle01";
+    item.ssmSource = "  SSM:WEAPONS\\RIFLE_01.SSM  ";
+
+    StoreAssetReport report;
+    report.checks.push_back(validateStoreItemAssets(item, index));
+    pp::require(report.find("") == nullptr && report.find("   ") == nullptr,
+                "ubq: StoreAssetReport::find rejects blank queries");
+    const StoreAssetCheck* found = report.find("rifle01");
+    pp::require(found != nullptr && found->sourceFound && found->ok(),
+                "ubq: StoreAssetReport matches ASCII-normalized ssm path");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14519,6 +14606,7 @@ int main(int argc, char** argv) {
         testTrophyBucketTopNAndRankedExport();
         testTrophyBucketTopExportAndBlankSpeciesKeyNormalization();
         testBlankSpeciesActorNameSortAndWeaponDisplayFallback();
+        testUnknownBucketQueryConsistencyAndStoreAssets();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

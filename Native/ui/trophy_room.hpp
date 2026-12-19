@@ -292,7 +292,7 @@ public:
         TrophyWeightStats stats;
         if (!hasNonWhitespace(species)) return stats;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, species)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -304,7 +304,7 @@ public:
         TrophyWeightStats stats;
         if (!hasNonWhitespace(zone)) return stats;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.trophy.mapName, zone)) {
+            if (matchesKeyOrUnknown(s.trophy.mapName, zone)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -316,7 +316,7 @@ public:
         TrophyWeightStats stats;
         if (!hasNonWhitespace(mission)) return stats;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.missionLabel, mission)) {
+            if (matchesKeyOrUnknown(s.missionLabel, mission)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -328,7 +328,7 @@ public:
         TrophyWeightStats stats;
         if (!hasNonWhitespace(sex)) return stats;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.sexLabel, sex)) {
+            if (matchesKeyOrUnknown(s.sexLabel, sex)) {
                 accumulateWeightStats(stats, s.trophy.weight);
             }
         }
@@ -566,7 +566,7 @@ public:
         std::vector<const TrophyRoomSign*> out;
         if (!hasNonWhitespace(zone)) return out;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.trophy.mapName, zone)) {
+            if (matchesKeyOrUnknown(s.trophy.mapName, zone)) {
                 out.push_back(&s);
             }
         }
@@ -580,7 +580,7 @@ public:
         std::vector<const TrophyRoomSign*> out;
         if (!hasNonWhitespace(mission)) return out;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.missionLabel, mission)) {
+            if (matchesKeyOrUnknown(s.missionLabel, mission)) {
                 out.push_back(&s);
             }
         }
@@ -591,9 +591,8 @@ public:
     std::vector<const TrophyRoomSign*> signsForSpecies(std::string_view species) const {
         std::vector<const TrophyRoomSign*> out;
         if (!hasNonWhitespace(species)) return out;
-        const std::string key = toLowerKey(species);
         for (const auto& s : signs_) {
-            if (toLowerKey(s.trophy.species) == key) {
+            if (matchesKeyOrUnknown(s.trophy.species, species)) {
                 out.push_back(&s);
             }
         }
@@ -624,7 +623,7 @@ public:
         if (!hasNonWhitespace(species)) return nullptr;
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, species)) {
                 if (!best || s.trophy.weight > best->trophy.weight) {
                     best = &s;
                 }
@@ -637,7 +636,7 @@ public:
         if (!hasNonWhitespace(species)) return nullptr;
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
-            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
+            if (matchesKeyOrUnknown(s.trophy.species, species)) {
                 if (!best || s.trophy.weight < best->trophy.weight) {
                     best = &s;
                 }
@@ -678,14 +677,12 @@ public:
     std::vector<const TrophyRoomSign*> filter(std::string_view species = {},
                                               std::string_view sex = {},
                                               std::int32_t minWeight = 0) const {
-        const std::string speciesKey =
-            hasNonWhitespace(species) ? toLowerKey(species) : std::string{};
-        const std::string sexKey =
-            hasNonWhitespace(sex) ? toLowerKey(sex) : std::string{};
+        const bool filterSpecies = hasNonWhitespace(species);
+        const bool filterSex = hasNonWhitespace(sex);
         std::vector<const TrophyRoomSign*> out;
         for (const auto& s : signs_) {
-            if (!speciesKey.empty() && toLowerKey(s.trophy.species) != speciesKey) continue;
-            if (!sexKey.empty() && toLowerKey(s.trophy.sex) != sexKey) continue;
+            if (filterSpecies && !matchesKeyOrUnknown(s.trophy.species, species)) continue;
+            if (filterSex && !matchesKeyOrUnknown(s.sexLabel, sex)) continue;
             if (s.trophy.weight < minWeight) continue;
             out.push_back(&s);
         }
@@ -695,6 +692,11 @@ public:
 private:
     static std::string speciesKeyOrUnknown(std::string_view species) {
         return hasNonWhitespace(species) ? toLowerKey(species) : std::string("unknown");
+    }
+
+    static bool matchesKeyOrUnknown(std::string_view candidate, std::string_view query) noexcept {
+        const std::string_view effective = hasNonWhitespace(candidate) ? candidate : "unknown";
+        return ::pp::detail::hunt::iequalsAscii(effective, query);
     }
 
     static void accumulateWeightStats(TrophyWeightStats& stats, std::int32_t weight) noexcept {
@@ -780,14 +782,14 @@ private:
         card.slotIndex = sign.slotIndex;
         card.actorName = sign.actorName;
         card.signAssetKey = sign.signAssetKey;
-        card.species = sign.trophy.species;
+        const std::string displaySpecies =
+            !hasNonWhitespace(sign.trophy.species) ? std::string("Unknown") : sign.trophy.species;
+        card.species = displaySpecies;
         card.sexLabel = sign.sexLabel;
         card.weightLabel = sign.weightLabel;
         card.missionLabel = sign.missionLabel;
         card.mapName = sign.trophy.mapName;
         card.isPersonalBest = sign.isPersonalBestForSpecies;
-        const std::string displaySpecies =
-            !hasNonWhitespace(sign.trophy.species) ? std::string("Unknown") : sign.trophy.species;
         card.title = displaySpecies +
                      (sign.isPersonalBestForSpecies ? " (Personal Best)" : "");
         card.detailLines.push_back("Actor: " + sign.actorName);

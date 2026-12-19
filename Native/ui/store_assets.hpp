@@ -46,8 +46,10 @@ inline std::string normalizeAssetKey(std::string_view raw) {
     for (unsigned char c : raw) {
         if (c == '\\') {
             out.push_back('/');
+        } else if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
         } else {
-            out.push_back(static_cast<char>(std::tolower(c)));
+            out.push_back(static_cast<char>(c));
         }
     }
     return out;
@@ -135,6 +137,7 @@ struct StoreAssetReport {
     }
 
     const StoreAssetCheck* find(std::string_view itemId) const noexcept {
+        if (!hasNonWhitespace(itemId)) return nullptr;
         for (const auto& c : checks) {
             if (::pp::detail::hunt::iequalsAscii(c.itemId, itemId)) return &c;
         }
