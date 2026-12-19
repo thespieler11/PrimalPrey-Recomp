@@ -215,6 +215,15 @@ public:
         }
 
         const AppState stateAfter = controller_.shell().router().state();
+        if (isSettingsOpen && stateAfter != AppState::MainMenu && stateAfter != AppState::PauseMenu) {
+            controller_.closeSettings();
+            if (settingsModel_.isDirty()) {
+                settingsModel_.revert();
+            } else {
+                settingsModel_.syncFromShell(controller_.shell());
+            }
+            out.settingsSynced = true;
+        }
         if (stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
             const bool isRestartActivation =
                 (out.controller.activatedItemId == "restart" ||

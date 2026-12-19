@@ -472,6 +472,12 @@ public:
         return saved;
     }
 
+    void syncFrameLimiterFromDisplay() noexcept {
+        hostSession_.frameLimiter.configureFromDisplay(
+            driver_.controller().shell().display(),
+            hostSession_.startup.effectiveFpsCap);
+    }
+
     bool applyWorkingSettings() noexcept {
         const bool changed = driver_.applySettings(
             &hostSession_.frameLimiter,

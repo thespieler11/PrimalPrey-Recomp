@@ -23402,6 +23402,195 @@ void testWin32PumpHighDpiWheelAndCaptureChanged() {
     CHECK(!wheelDown.hasMouse(AppMouseBtn::WheelUp));
 }
 
+void testPauseDirtyOverlayResetAndOverlaySummaryDedup() {
+    using namespace pp::app;
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--preset", "high_refresh_competitive"};
+    const auto startup = host.startup(3, argv);
+    CHECK(startup.ok);
+
+    auto& driver = host.driver();
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_dedup_test";
+    entry.selection.title = "T-Rex Basin";
+    entry.selection.zoneFile = "basin.z";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    // Open pause settings and make it dirty.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const auto view = buildShellHudViewState(driver);
+    const std::string hudSummary = formatShellHudOverlaySummary(view);
+    const std::string hostSummary = host.formatOverlaySummary();
+    CHECK(hudSummary.find(" | pending: ") != std::string::npos);
+    CHECK(hostSummary.find("Apply / Revert") != std::string::npos);
+    // Host overlay uses compact pauseSettingsFooterText without duplicating " | pending: ".
+    CHECK(hostSummary.find(" | pending: ") == std::string::npos);
+    CHECK(!view.pause.pendingSettingsDiff.empty());
+
+    // Restart while dirty pause settings overlay is open clears overlay, dirty state, and pause card.
+    CHECK(driver.restartHunt());
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    const auto afterRestart = buildShellHudViewState(driver);
+    CHECK(!afterRestart.hasActivePause);
+    CHECK(afterRestart.settingsDiffSummary.empty());
+    CHECK(afterRestart.pause.pendingSettingsDiff.empty());
+
+    // Return to PauseMenu, re-open dirty settings, and verify resetToMainMenu() clears everything.
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(72.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.resetToMainMenu());
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    const auto afterReset = buildShellHudViewState(driver);
+    CHECK(afterReset.state == AppState::MainMenu);
+    CHECK(!afterReset.hasActivePause);
+    CHECK(afterReset.settingsDiffSummary.empty());
+    CHECK(afterReset.pause.pendingSettingsDiff.empty());
+
+    // Guard in advanceFrame: if settings overlay is left open across a non-menu/pause transition, it closes cleanly.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(84.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto postResume = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(postResume.controller.stateAfter == AppState::LiveHunt);
+    CHECK(postResume.settingsSynced);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+}
+
+void testWin32HostMinimizeRestoreBudgetAndVsyncToggle() {
+    using namespace pp::app;
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--preset", "high_refresh_competitive", "--fps-cap", "144"};
+    const auto startup = host.startup(5, argv);
+    CHECK(startup.ok);
+
+    auto& driver = host.driver();
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "min_restore_test";
+    entry.selection.title = "Swamp Stalk";
+    entry.selection.zoneFile = "swamp.z";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    // Normal LiveHunt frame is paced and recorded.
+    const auto preMin = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(preMin.pace.active);
+    CHECK(!preMin.pace.overBudget);
+    CHECK(host.budgetStats().pacedFrames == 1);
+    CHECK(host.budgetStats().overBudgetFrames == 0);
+
+    // Minimize sets isMinimized() while preserving display dimensions and keeping frame pacing recorded.
+    const int preMinW = driver.controller().shell().display().width;
+    const int preMinH = driver.controller().shell().display().height;
+    const auto minMsg = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(minMsg.sizeChanged);
+    CHECK(host.isMinimized());
+    CHECK(driver.controller().shell().display().width == preMinW);
+    CHECK(driver.controller().shell().display().height == preMinH);
+    const auto whileMin = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(whileMin.pace.active);
+    CHECK(host.budgetStats().pacedFrames == 2);
+
+    // Restore: clears isMinimized() and resumes display dimension updates.
+    const auto restoreLParam = static_cast<std::intptr_t>((1080u << 16) | 1920u);
+    const auto resMsg = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, restoreLParam);
+    CHECK(resMsg.sizeChanged);
+    CHECK(!host.isMinimized());
+    CHECK(driver.controller().shell().display().width == 1920);
+    CHECK(driver.controller().shell().display().height == 1080);
+    const auto postRestore = host.stepFrame(1.0 / 144.0, 0.005, noop);
+    CHECK(postRestore.pace.active);
+    CHECK(host.budgetStats().pacedFrames == 3);
+
+    // Toggle vsync via PauseQuickSettingsDelta + syncFrameLimiterFromDisplay().
+    CHECK(host.frameLimiter().isActive());
+    PauseQuickSettingsDelta delta{};
+    delta.toggleVsync = true;
+    CHECK(applyPauseQuickSettingsDelta(driver.controller().shell(), delta));
+    CHECK(driver.controller().shell().display().vsync);
+    host.syncFrameLimiterFromDisplay();
+    CHECK(!host.frameLimiter().isActive());
+
+    CHECK(applyPauseQuickSettingsDelta(driver.controller().shell(), delta));
+    CHECK(!driver.controller().shell().display().vsync);
+    host.syncFrameLimiterFromDisplay();
+    CHECK(host.frameLimiter().isActive());
+    CHECK(host.frameLimiter().config().targetFps == 144);
+}
+
+void testPresetWithCustomFovAndBindingsRoundTrip() {
+    using namespace pp::app;
+    const std::filesystem::path tmpPath =
+        std::filesystem::temp_directory_path() / "prey_app_shell_preset_fov_bindings_test.ini";
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    // Write initial INI with a non-default Reload binding (F instead of R) and custom FOV.
+    AppSettings initial{};
+    initial.display.verticalFovDegrees = 65.0f;
+    initial.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey = AppKey::F;
+    initial.bindings[static_cast<std::size_t>(AppAction::Reload)].secondaryKey = AppKey::None;
+    CHECK(saveAppSettingsFile(tmpPath, initial));
+
+    const std::string pathStr = tmpPath.string();
+    const char* argv[] = {
+        "app_shell",
+        "--settings", pathStr.c_str(),
+        "--preset", "high_refresh_competitive",
+        "--fov", "82",
+    };
+
+    ShellHostSession host;
+    const auto res = initializeShellHost(host, 7, argv);
+    CHECK(res.ok);
+    CHECK(res.loadedSettings);
+    CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+    // Preset sets 240Hz + vsync off; CLI --fov overrides preset's 90 to 82.
+    CHECK(host.controller.shell().display().refreshHz == 240);
+    CHECK(!host.controller.shell().display().vsync);
+    CHECK(std::fabs(host.controller.shell().display().verticalFovDegrees - 82.0f) < 1e-4f);
+    // Non-default INI binding must survive preset + CLI override.
+    CHECK(host.controller.shell().controls().bindings().get(AppAction::Reload).primaryKey == AppKey::F);
+
+    // Shutdown persists updated settings and re-loading preserves both FOV 82 and custom binding F.
+    CHECK(shutdownShellHost(host, true));
+    AppSettings reloaded{};
+    const auto parseRes = loadAppSettingsFile(tmpPath, reloaded);
+    CHECK(parseRes.ok);
+    CHECK(reloaded.display.refreshHz == 240);
+    CHECK(!reloaded.display.vsync);
+    CHECK(std::fabs(reloaded.display.verticalFovDegrees - 82.0f) < 1e-4f);
+    CHECK(reloaded.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::F);
+
+    std::filesystem::remove(tmpPath, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23664,6 +23853,9 @@ int main(int argc, char** argv) {
             testSessionDriverManualLoadResetAfterFailure();
             testAudioCuePauseSettingsRestartOrdering();
             testWin32PumpHighDpiWheelAndCaptureChanged();
+            testPauseDirtyOverlayResetAndOverlaySummaryDedup();
+            testWin32HostMinimizeRestoreBudgetAndVsyncToggle();
+            testPresetWithCustomFovAndBindingsRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
