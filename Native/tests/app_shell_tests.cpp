@@ -1797,6 +1797,106 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         std::filesystem::remove(tmpIni, ec);
     }
+
+    // Corpus: ShellHostSession + FrameLimiter + AppShellWin32Host 144/240 Hz budget breakdown
+    // stats across Missions.sss ContractBriefing, Loading, LiveHunt, and TrophySummary, with
+    // duplicate CLI flags, --preset, and trailing whitespace + mixed slashes on --sss/--settings.
+    if (!missionsPath.empty() && !catalog.empty()) {
+        const std::string targetId = catalog.front().selection.contractId;
+        const std::filesystem::path tmpBudgetIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_corpus_budget_test.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpBudgetIni, ec);
+
+        std::string sssWithMixedAndSpace = missionsPath.string();
+        for (char& ch : sssWithMixedAndSpace) {
+            if (ch == '\\') {
+                ch = '/';
+            }
+        }
+        sssWithMixedAndSpace += "  ";
+        const std::string settingsWithMixedAndSpace = tmpBudgetIni.generic_string() + " \t";
+
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell_test",
+            "--sss", sssWithMixedAndSpace.c_str(),
+            "--settings", settingsWithMixedAndSpace.c_str(),
+            "--preset", "default",
+            "--preset", "high_refresh_competitive",
+            "--vsync",
+            "--no-vsync",
+            "--refresh", "144",
+            "--fps-cap", "120",
+            "--fps-cap", "240",
+            "--contract", targetId.c_str(),
+        };
+        const auto startup = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(startup.ok && !startup.exitEarly);
+        CHECK(startup.loadedCatalog && startup.selectedInitialContract);
+        CHECK(startup.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(startup.effectiveFpsCap == 240);
+        CHECK(startup.settingsPath == tmpBudgetIni.generic_string());
+        CHECK(host.frameLimiter().isActive());
+        CHECK(host.frameLimiter().config().targetFps == 240);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        // 1. ContractBriefing at 240 Hz (1 over-budget frame).
+        host.stepFrame(1.0 / 240.0, 0.0020, noop);
+        host.stepFrame(1.0 / 240.0, 0.0065, noop);
+
+        // 2. Loading at 240 Hz (1 spike frame, 1 normal frame).
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        host.stepFrame(1.0 / 240.0, 0.0080, noop);
+        host.stepFrame(1.0 / 240.0, 0.0015, noop);
+
+        // 3. Switch limiter to 144 Hz for LiveHunt frames (1 over-budget, 2 ok).
+        DisplayConfig huntDisp = host.driver().controller().shell().display();
+        huntDisp.vsync = false;
+        huntDisp.refreshHz = 144;
+        host.driver().controller().shell().setDisplay(huntDisp);
+        host.frameLimiter().configureFromDisplay(huntDisp, 144);
+        CHECK(host.frameLimiter().config().targetFps == 144);
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+        host.stepFrame(1.0 / 144.0, 0.0030, noop);
+        host.stepFrame(1.0 / 144.0, 0.0095, noop);
+        host.stepFrame(1.0 / 144.0, 0.0025, noop);
+
+        // 4. Transition to TrophySummary at 144 Hz (1 ok frame).
+        pp::HuntSummary hs{};
+        hs.missionId = targetId;
+        hs.status = pp::MissionStatus::Succeeded;
+        CHECK(host.driver().controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        host.stepFrame(1.0 / 144.0, 0.0020, noop);
+
+        const auto& stats = host.budgetStats();
+        CHECK(stats.totalFrames == 8);
+        CHECK(stats.pacedFrames == 8);
+        CHECK(stats.overBudgetFrames == 3);
+        const auto briefBucket = stats.stateStats(AppState::ContractBriefing);
+        const auto loadBucket = stats.stateStats(AppState::Loading);
+        const auto huntBucket = stats.stateStats(AppState::LiveHunt);
+        const auto trophyBucket = stats.stateStats(AppState::TrophySummary);
+        CHECK(briefBucket.pacedFrames == 2 && briefBucket.overBudgetFrames == 1);
+        CHECK(loadBucket.pacedFrames == 2 && loadBucket.overBudgetFrames == 1);
+        CHECK(huntBucket.pacedFrames == 3 && huntBucket.overBudgetFrames == 1);
+        CHECK(trophyBucket.pacedFrames == 1 && trophyBucket.overBudgetFrames == 0);
+
+        const std::string statsLine = formatWin32FrameBudgetStats(stats);
+        const std::string breakdown = formatWin32StateBudgetBreakdown(stats);
+        CHECK(statsLine.find("budget=3/8") != std::string::npos);
+        CHECK(breakdown.find("ContractBriefing=1/2") != std::string::npos);
+        CHECK(breakdown.find("Loading=1/2") != std::string::npos);
+        CHECK(breakdown.find("LiveHunt=1/3") != std::string::npos);
+        CHECK(breakdown.find("TrophySummary=0/1") != std::string::npos);
+
+        CHECK(host.shutdown(false));
+        std::filesystem::remove(tmpBudgetIni, ec);
+    }
 }
 
 } // namespace
@@ -27762,6 +27862,93 @@ void testWin32LifecycleDuringLoadTrophyAndRestartRing() {
     CHECK(cues.history()[1].id == ShellAudioCueId::LoadStageAdvanced);
 }
 
+void testBridgeMinimizeKillFocus240HzAndCliPathTrim() {
+    using namespace pp::app;
+
+    // 1. CLI trims leading/trailing whitespace on --settings and --sss while keeping internal spaces.
+    const char* argvPaths[] = {
+        "host",
+        "--settings", "  C:/Program Files/Primal Prey/app settings.ini \t ",
+        "--sss", "  H:\\PP-scratch/My Corpus/Missions.sss  ",
+        "--contract", "  m_alpha  ",
+    };
+    const auto cli = parseShellCliArgs(static_cast<int>(sizeof(argvPaths) / sizeof(argvPaths[0])), argvPaths);
+    CHECK(cli.ok);
+    CHECK(cli.settingsPath == "C:/Program Files/Primal Prey/app settings.ini");
+    CHECK(cli.sssPath == "H:\\PP-scratch/My Corpus/Missions.sss");
+    CHECK(cli.initialContractId == "m_alpha");
+
+    // 2. FieldSessionBridge at 240 Hz: mid-frame WM_SIZE minimize/restore + WM_KILLFOCUS drops
+    // weapon/look deltas, and mission completion stops subsequent ticks on a multi-step frame.
+    AppShell shell;
+    ContractSelection sel{};
+    sel.contractId = "bridge_min_240";
+    sel.title = "Bridge Min 240";
+    sel.zoneFile = "bm240.zon";
+    CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    ClockConfig clkCfg{};
+    clkCfg.fixedStepSeconds = 1.0 / 240.0;
+    clkCfg.maxFrameDtSeconds = 0.05;
+    clkCfg.maxStepsPerFrame = 8;
+    shell.clock().setConfig(clkCfg);
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        s.valid = true;
+        return s;
+    };
+
+    pp::GroundWalkState walkState{};
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_min_240";
+    sCfg.mission.missionName = "Bridge Min 240";
+    sCfg.mission.mapName = "bm240.zon";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    // Frame with WM_KILLFOCUS during LiveHunt: no steps execute and inputs are released.
+    Win32WindowPump pump;
+    pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+    RawFrameInput unfocused = pump.consumeFrameInput();
+    unfocused.mouseDeltaX = 120.0f;
+    unfocused.setMouse(AppMouseBtn::Left, true);
+    unfocused.setKey(AppKey::R, true);
+    const auto minRes = advanceAppShellWithFieldSession(
+        shell, walkState, session, 2.0 / 240.0, unfocused, flatSampler,
+        pp::GroundWalkConfig{}, false, false, 1.0f);
+    CHECK(minRes.frame.inputReleased);
+    CHECK(!minRes.walkedThisFrame);
+    CHECK(!minRes.steppedSessionThisFrame);
+    CHECK(minRes.frame.stepsExecuted == 0);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+
+    // Restore focus and run a multi-step 240 Hz frame (3 ticks) requesting abort:
+    // mission completes on tick 1 and stops remaining ticks, routing to TrophySummary.
+    pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                         static_cast<std::intptr_t>((1920u) | (1080u << 16)));
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    RawFrameInput restored = pump.consumeFrameInput();
+    restored.mouseDeltaX = 25.0f;
+    const auto doneRes = advanceAppShellWithFieldSession(
+        shell, walkState, session, 3.0 / 240.0, restored, flatSampler,
+        pp::GroundWalkConfig{}, false, true, 0.5f);
+    CHECK(doneRes.walkedThisFrame);
+    CHECK(doneRes.steppedSessionThisFrame);
+    CHECK(doneRes.missionCompletedThisFrame);
+    CHECK(shell.router().state() == AppState::TrophySummary);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -28066,6 +28253,7 @@ int main(int argc, char** argv) {
             testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload();
             testDistinctPauseCancelHoverAndPromptWheelEdgeCases();
             testWin32LifecycleDuringLoadTrophyAndRestartRing();
+            testBridgeMinimizeKillFocus240HzAndCliPathTrim();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

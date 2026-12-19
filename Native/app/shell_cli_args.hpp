@@ -241,12 +241,13 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         } else if (token == "--settings") {
             const auto v = nextValue(token);
             if (!v) return args;
-            if (cli_detail::trimAscii(*v).empty()) {
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
                 args.ok = false;
                 args.error = "Empty value for --settings";
                 return args;
             }
-            args.settingsPath = std::string(*v);
+            args.settingsPath = std::string(trimmed);
         } else if (token == "--contract") {
             const auto v = nextValue(token);
             if (!v) return args;
@@ -260,12 +261,13 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         } else if (token == "--sss") {
             const auto v = nextValue(token);
             if (!v) return args;
-            if (cli_detail::trimAscii(*v).empty()) {
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
                 args.ok = false;
                 args.error = "Empty value for --sss";
                 return args;
             }
-            args.sssPath = std::string(*v);
+            args.sssPath = std::string(trimmed);
         } else {
             args.ok = false;
             args.error = "Unknown argument: " + std::string(token);
