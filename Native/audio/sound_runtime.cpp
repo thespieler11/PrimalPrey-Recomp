@@ -1725,14 +1725,15 @@ std::string SoundRuntime::formatSoundError(int code) const {
 
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = tokenizeAscii(command);
+    const bool hasNewline = command.find_first_of("\r\n") != std::string_view::npos;
     if (tokens.empty()) {
         if (outMessage) {
-            *outMessage = "Empty sound command (try: sound help)";
+            *outMessage = hasNewline ? "Single-line sound command required."
+                                     : "Empty sound command (try: sound help)";
         }
         return false;
     }
-    if (command.find('\r') != std::string_view::npos ||
-        command.find('\n') != std::string_view::npos) {
+    if (hasNewline) {
         if (tokens[0] != "mapsound" && tokens[0] != "mapsoundloop") {
             if (outMessage) {
                 *outMessage = "Single-line sound command required.";

@@ -2958,3 +2958,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2736`: Release x64 succeeded cleanly (`Exit=0`, `7.74s`).
   - Full CTest `2737`: `82/82` passed (`100%`, `20.79 sec`, `Exit=0`).
+
+## Turn 174 — `SoundRuntime` & `AudioHudSession` Whitespace-Only Newline Rejection
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - In `SoundRuntime::executeConsoleCommand`, detected `\r`/`\n` via `find_first_of("\r\n")` before returning the empty-command error so whitespace-only newline inputs (`"   \r\n   "`, `"\n"`, `"\r"`) return `"Single-line sound command required."` while preserving the multi-line `mapsound`/`mapsoundloop` exemption.
+  - `Native/audio/audio_hud_session.cpp`:
+    - Applied the same fix in `AudioHudSession::executeConsoleCommand` so whitespace-only newline inputs return `"Single-line session command required."` instead of `"Empty command (try: session help)"`, while preserving `mapsound`/`mapsoundloop` handling.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 10 regression assertions verifying whitespace-only CRLF/bare LF/bare CR rejection across `SoundRuntime`, `AudioHudSession`, `AudioBusController`, `CallBoxState`, `OpticsState`, and `HudScreenState`.
+- **Verification**:
+  - Build `2738`: Release x64 succeeded cleanly (`Exit=0`, `9.18s`).
+  - Full CTest `2739`: `82/82` passed (`100%`, `21.33 sec`, `Exit=0`).

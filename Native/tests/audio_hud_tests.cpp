@@ -10284,6 +10284,54 @@ object HexDino
                 check(!pp::hud::parseLayoutCommand("layout h binocinfo\r\n", parsed),
                       "parseLayoutCommand rejects trailing CRLF");
             }
+
+            // Whitespace-only CR/LF must report single-line error instead of empty command.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::SoundRuntime rt(nullBackend);
+                std::string msg = "stale";
+                check(!rt.executeConsoleCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects whitespace-only CRLF command");
+                check(!rt.executeConsoleCommand("\n", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects bare LF command");
+                check(!rt.executeConsoleCommand("\r", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects bare CR command");
+
+                pp::audio::AudioHudSession sess(nullBackend);
+                check(!sess.executeConsoleCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line session command required.",
+                      "AudioHudSession rejects whitespace-only CRLF command");
+                check(!sess.executeConsoleCommand("\n", &msg) &&
+                          msg == "Single-line session command required.",
+                      "AudioHudSession rejects bare LF command");
+                check(!sess.executeConsoleCommand("\r", &msg) &&
+                          msg == "Single-line session command required.",
+                      "AudioHudSession rejects bare CR command");
+
+                pp::audio::AudioBusController bus;
+                check(!bus.executeCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line audio bus command required.",
+                      "AudioBusController rejects whitespace-only CRLF command");
+
+                pp::hud::CallBoxState cb;
+                pp::hud::HudScreenState cbScreens;
+                check(!cb.executeCommand("   \r\n   ", &cbScreens, &msg) &&
+                          msg == "Single-line callbox command required.",
+                      "CallBoxState rejects whitespace-only CRLF command");
+
+                pp::hud::OpticsState op;
+                check(!op.executeConsoleCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line optics command required.",
+                      "OpticsState rejects whitespace-only CRLF command");
+
+                pp::hud::HudScreenState sc;
+                check(!sc.executeCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line layout command required.",
+                      "HudScreenState rejects whitespace-only CRLF command");
+            }
         }
     }
 }
