@@ -405,7 +405,8 @@ struct CrosshairVisualState {
         if (!hasRangefinderQuery) {
             return true;
         }
-        return nowMs > (lastRangefinderQueryMs + kStockCrosshairRangefinderCooldownMs);
+        return static_cast<std::uint32_t>(nowMs - lastRangefinderQueryMs) >
+               kStockCrosshairRangefinderCooldownMs;
     }
 
     // Records a rangefinder result if the cooldown has elapsed.
@@ -1103,9 +1104,8 @@ struct CallBoxVisualState {
             const double rem = std::fmod(nextElapsed, period);
             elapsedInStateSec = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
         } else {
-            elapsedInStateSec = std::isfinite(static_cast<float>(nextElapsed))
-                                    ? static_cast<float>(nextElapsed)
-                                    : 0.0f;
+            const float fNext = static_cast<float>(nextElapsed);
+            elapsedInStateSec = std::isfinite(fNext) ? fNext : std::numeric_limits<float>::max();
         }
     }
 

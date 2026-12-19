@@ -11335,6 +11335,36 @@ void testWaterSurfaceStepSanitizationSynthetic() {
           "WaterSurfaceState::step recovers from NaN ripplePhaseRad");
 }
 
+void testRangefinderWrapAndCallBoxOverflowSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. CrosshairVisualState::canQueryRangefinder handles uint32_t ms wrap-around.
+    CrosshairVisualState crosshair{};
+    const std::uint32_t nearMax = std::numeric_limits<std::uint32_t>::max() - 100u;
+    check(crosshair.recordRangefinderSample(nearMax, 42.0f),
+          "rangefinder records sample near UINT32_MAX");
+    // 50 ms later (still < UINT32_MAX) -> throttled (previously wrapped and allowed).
+    check(!crosshair.canQueryRangefinder(nearMax + 50u),
+          "rangefinder throttles 50 ms later near UINT32_MAX without wrap false-positive");
+    // 201 ms later (wrapped past 0 to 100u) -> still throttled (<= 250 ms).
+    check(!crosshair.canQueryRangefinder(100u),
+          "rangefinder throttles 201 ms elapsed across UINT32_MAX wrap");
+    // 251 ms later (wrapped past 0 to 150u) -> allowed (> 250 ms).
+    check(crosshair.canQueryRangefinder(150u) && crosshair.recordRangefinderSample(150u, 88.0f),
+          "rangefinder allows query after 251 ms elapsed across UINT32_MAX wrap");
+    check(approx(crosshair.lastRangefinderDistance, 88.0f),
+          "rangefinder updates distance after wrap-around query");
+
+    // 2. CallBoxVisualState::step saturates elapsedInStateSec on float overflow in Stand state.
+    CallBoxVisualState callBox{};
+    callBox.animState = CallBoxAnimState::Stand;
+    callBox.elapsedInStateSec = std::numeric_limits<float>::max();
+    callBox.step(std::numeric_limits<float>::max());
+    check(std::isfinite(callBox.elapsedInStateSec) &&
+              callBox.elapsedInStateSec == std::numeric_limits<float>::max(),
+          "CallBoxVisualState::step saturates Stand elapsedInStateSec at FLT_MAX on overflow");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11474,6 +11504,7 @@ int main(int argc, char** argv) {
         testDinoBaitDeployAndVocalTimerSanitizationSynthetic();
         testTimeOfDayLightingWeatherSanitizationSynthetic();
         testWaterSurfaceStepSanitizationSynthetic();
+        testRangefinderWrapAndCallBoxOverflowSynthetic();
     }
 
     if (g_failures != 0) {
