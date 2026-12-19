@@ -5910,6 +5910,64 @@ void testClaimPortalAndDinoField1d4Synthetic() {
           "ClaimPortal submitted exactly one draw item while visible");
 }
 
+void testCrosshairRangefinderAndWeaponLifecycleSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. SDECrosshair::vtable[14] (0x004413AD): 250ms throttle, 1024.0f max dist, -1.0f sentinel.
+    CrosshairVisualState crosshair{};
+    check(crosshair.canQueryRangefinder(1000u),
+          "Crosshair rangefinder allows initial query");
+    check(crosshair.recordRangefinderSample(1000u, 128.5f) &&
+              approx(crosshair.lastRangefinderDistance, 128.5f),
+          "Crosshair rangefinder records valid in-range sample");
+    check(!crosshair.canQueryRangefinder(1250u) &&
+              !crosshair.recordRangefinderSample(1250u, 50.0f) &&
+              approx(crosshair.lastRangefinderDistance, 128.5f),
+          "Crosshair rangefinder throttles at exact 250ms boundary (jbe 0xfa)");
+    check(crosshair.canQueryRangefinder(1251u) &&
+              crosshair.recordRangefinderSample(1251u, 1025.0f) &&
+              approx(crosshair.lastRangefinderDistance, kStockCrosshairRangefinderNoHit),
+          "Crosshair rangefinder clamps >1024.0f distance to -1.0f sentinel");
+    check(crosshair.recordRangefinderSample(1600u, -5.0f) &&
+              approx(crosshair.lastRangefinderDistance, kStockCrosshairRangefinderNoHit),
+          "Crosshair rangefinder clamps negative distance to -1.0f sentinel");
+    crosshair.resetRangefinder();
+    check(!crosshair.hasRangefinderQuery && crosshair.canQueryRangefinder(0u) &&
+              approx(crosshair.lastRangefinderDistance, kStockCrosshairRangefinderNoHit),
+          "Crosshair rangefinder reset restores initial state");
+
+    // 2. SDWRail::vtable[17]/[18] (0x00464086 / 0x004640C8): activate/deactivate overlay.
+    RailgunScopeVisualState rail{};
+    rail.scopeLoaded = true;
+    rail.zoomFov = 18;
+    rail.activate();
+    check(rail.overlayVisible, "SDWRail activate sets overlayVisible");
+    check(rail.handleCommand("usescope") == 1 && rail.zoomed,
+          "SDWRail usescope zooms while loaded");
+    rail.deactivate();
+    check(!rail.overlayVisible && !rail.zoomed,
+          "SDWRail deactivate hides overlay and clears zoom");
+
+    // 3. SDWShrink::vtable[16]/[17]/[18] (0x00465E87 / 0x00465EE3 / 0x00465F25).
+    ShrinkArcVisualState shrink{};
+    shrink.activate();
+    check(shrink.overlayVisible, "SDWShrink activate sets overlayVisible");
+    shrink.weaponState = 2;
+    shrink.inputFlags = 1u;
+    shrink.step(0.1f);
+    check(shrink.arcActive, "SDWShrink step activates arc when state==2 and bit0 set");
+    check(!shrink.cancel(false) && !shrink.arcActive && !shrink.overlayVisible,
+          "SDWShrink cancel does not trigger stopAnim when idle");
+    shrink.activate();
+    shrink.step(0.1f);
+    check(shrink.cancel(true) && !shrink.arcActive && !shrink.overlayVisible,
+          "SDWShrink cancel triggers stopAnim when animating and hides overlay");
+    shrink.activate();
+    shrink.deactivate();
+    check(!shrink.overlayVisible && !shrink.arcActive,
+          "SDWShrink deactivate hides overlay and clears arcActive");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -5999,6 +6057,7 @@ int main(int argc, char** argv) {
         testRailgunScopeAndDinoMaxRunSpeedSynthetic();
         testScopedWeaponsShrinkArcAndDinoScaleSynthetic();
         testClaimPortalAndDinoField1d4Synthetic();
+        testCrosshairRangefinderAndWeaponLifecycleSynthetic();
     }
 
     if (g_failures != 0) {

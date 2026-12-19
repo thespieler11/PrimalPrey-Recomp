@@ -377,6 +377,11 @@ inline constexpr std::array<std::string_view, 10> kStockCrosshairBarPartNames{
     "bar_right_100",
 };
 
+// SDECrosshair::vtable[14] (0x004413AD) rangefinder query constants.
+inline constexpr std::uint32_t kStockCrosshairRangefinderCooldownMs = 250u;   // 0xfa at 0x00441449
+inline constexpr float kStockCrosshairRangefinderMaxDist = 1024.0f;         // 0x44800000 at 0x004414EB
+inline constexpr float kStockCrosshairRangefinderNoHit = -1.0f;             // 0xbf800000 at 0x0044143D
+
 struct CrosshairVisualState {
     bool isBinoculars = false;          // [this+0xb4] (setbinoc "yes")
     bool isScope = false;               // [this+0xb0] (setscope "yes")
@@ -385,6 +390,40 @@ struct CrosshairVisualState {
     std::int32_t indicatorActive = 0;   // [this+0xa4] (> 0 forces active slot index)
     std::int32_t scopeFovDeg = 0;       // [this+0xc8] (setscopefov)
     CrosshairReticleKind reticle = CrosshairReticleKind::Dot;
+    std::uint32_t lastRangefinderQueryMs = 0; // [0x0070ECC0]
+    float lastRangefinderDistance = kStockCrosshairRangefinderNoHit;
+    bool hasRangefinderQuery = false;
+
+    // SDECrosshair::vtable[14] (0x004413AD): throttles rangefinder queries
+    // to strictly after lastQueryMs + 0xfa (250 ms).
+    bool canQueryRangefinder(std::uint32_t nowMs) const noexcept {
+        if (!hasRangefinderQuery) {
+            return true;
+        }
+        return nowMs > (lastRangefinderQueryMs + kStockCrosshairRangefinderCooldownMs);
+    }
+
+    // Records a rangefinder result if the cooldown has elapsed.
+    // Returns true if the query ran (distance updated), false if throttled.
+    bool recordRangefinderSample(std::uint32_t nowMs, float distance) noexcept {
+        if (!canQueryRangefinder(nowMs)) {
+            return false;
+        }
+        hasRangefinderQuery = true;
+        lastRangefinderQueryMs = nowMs;
+        if (distance < 0.0f || distance > kStockCrosshairRangefinderMaxDist) {
+            lastRangefinderDistance = kStockCrosshairRangefinderNoHit;
+        } else {
+            lastRangefinderDistance = distance;
+        }
+        return true;
+    }
+
+    void resetRangefinder() noexcept {
+        lastRangefinderQueryMs = 0;
+        lastRangefinderDistance = kStockCrosshairRangefinderNoHit;
+        hasRangefinderQuery = false;
+    }
 
     // SDECrosshair::vtable[2] (0x00441116) "showweapon" (0x005F1D90):
     // returns false when in binoculars ([+0xb4]==1) or scope ([+0xb0]==1) mode.
@@ -485,6 +524,18 @@ struct RailgunScopeVisualState {
     std::int32_t zoomFov = 0;         // [this+0x19c]
     bool zoomed = false;              // [this+0x1a0]
     std::int16_t weaponState = 0;     // [this+0x80]
+    bool overlayVisible = false;      // [this+0x1a4] via vtable[17]/[18]
+
+    // SDWRail::vtable[17] (0x00464086): activates overlay ([+0x1a4]) via 0x4723e7(..., 0, 0, 1).
+    void activate() noexcept {
+        overlayVisible = true;
+    }
+
+    // SDWRail::vtable[18] (0x004640C8): deactivates/hides overlay ([+0x1a4]) via 0x4c3ed4.
+    void deactivate() noexcept {
+        overlayVisible = false;
+        zoomed = false;
+    }
 
     void enforceAutoUnzoom() noexcept {
         if (weaponState == 3 || weaponState == 4) {
@@ -542,7 +593,27 @@ struct ShrinkArcVisualState {
     std::int16_t weaponState = 0;   // [this+0x80]
     std::uint32_t inputFlags = 0;   // [this+0x188]
     bool arcActive = false;         // [arc+0x14]
+    bool overlayVisible = false;    // [this+0x198] via vtable[17]/[18]
     float arcElapsedSec = 0.0f;
+
+    // SDWShrink::vtable[17] (0x00465EE3): enables overlay ([+0x198]) via 0x4723e7(..., 0, 0, 1).
+    void activate() noexcept {
+        overlayVisible = true;
+    }
+
+    // SDWShrink::vtable[18] (0x00465F25): hides overlay ([+0x198]) via 0x4c3ed4.
+    void deactivate() noexcept {
+        overlayVisible = false;
+        arcActive = false;
+    }
+
+    // SDWShrink::vtable[16] (0x00465E87): hides [+0xf8] overlay and stops actor anim (0x518790)
+    // if and only if isAnimating (0x518750) == 1. Returns true when stopAnim was triggered.
+    bool cancel(bool isAnimating) noexcept {
+        arcActive = false;
+        overlayVisible = false;
+        return isAnimating;
+    }
 
     void step(float dtSec) noexcept {
         if (weaponState != 2) {
@@ -559,6 +630,7 @@ struct ShrinkArcVisualState {
         weaponState = 0;
         inputFlags = 0;
         arcActive = false;
+        overlayVisible = false;
         arcElapsedSec = 0.0f;
     }
 };
