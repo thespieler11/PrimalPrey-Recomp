@@ -7791,12 +7791,16 @@ void testSessionDeployableLifecycle() {
     const std::size_t callBoxBeforeDeadStep = session.stats().forwardedCallBoxEvents;
     session.executeConsoleCommand("usecallbox 1");
     session.executeConsoleCommand("callbox use");
-    const auto deadStep = session.step(snap, 1.5);
-    check(session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
+    HudAudioTriggers deadTriggers{};
+    deadTriggers.mineBeep = true;
+    deadTriggers.mineExplosion = true;
+    const auto deadStep = session.step(snap, 1.5, {}, deadTriggers);
+    check(deadStep.soundEvents.empty() &&
+              session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
               session.stats().forwardedCallBoxEvents == callBoxBeforeDeadStep &&
               deadStep.callBoxSoundEvents.empty() &&
               !session.sound().weaponLoop().isActive(),
-          "lifecycle gates mine beeps and non-LoopStop callbox events when playerAnimState is dead");
+          "lifecycle gates triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
 
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&

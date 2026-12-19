@@ -85,14 +85,27 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
 
     out.hudFrame = hud_.update(snapshot, dtSec, hudInputs);
 
+    const bool playerDeadByState = isPlayerDeadState(static_cast<int>(playerAnimState_));
+    const bool playerAlive = snapshot.vitals.health > 0.0f && !playerDeadByState;
+
     // Sync listener, AreaLimitations, HUD edge triggers, scheduler, and emitters.
-    out.soundEvents = sound_.update(snapshot, dtSec, audioTriggers, eyeHeight, liveTarget);
+    // When playerAnimState_ is already dead but the caller passes a stale
+    // snapshot.vitals.health > 0, synthesize health=0 and suppress edge triggers
+    // so SoundRuntime::update() does not emit weapon/footstep cues or briefly
+    // restart callbox/weapon loops before the post-update stop.
+    if (playerDeadByState && snapshot.vitals.health > 0.0f) {
+        pp::hud::HudSnapshot deadSnapshot = snapshot;
+        deadSnapshot.vitals.health = 0.0f;
+        out.soundEvents = sound_.update(deadSnapshot, dtSec, HudAudioTriggers{}, eyeHeight, liveTarget);
+    } else if (snapshot.vitals.health <= 0.0f) {
+        out.soundEvents = sound_.update(snapshot, dtSec, HudAudioTriggers{}, eyeHeight, liveTarget);
+    } else {
+        out.soundEvents = sound_.update(snapshot, dtSec, audioTriggers, eyeHeight, liveTarget);
+    }
     stats_.dispatchedSoundEvents += out.soundEvents.size();
 
     // Forward queued usestasismine equipment cue when alive.
     // (usebait has no dedicated .wav in verify-1215/corpus/audio.)
-    const bool playerAlive =
-        snapshot.vitals.health > 0.0f && !isPlayerDeadState(static_cast<int>(playerAnimState_));
     if (!playerAlive) {
         sound_.stopCallBoxLoop();
         sound_.stopWeaponLoop();
@@ -199,6 +212,7 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
             }
             sound_.stopCallBoxLoop();
             sound_.stopWeaponLoop();
+            sound_.resetHudDispatcher();
             if (sound_.soundEnabled() && !out.death.soundSlots.empty()) {
                 out.soundEvents = dispatchPlayerSoundSlots(
                     sound_.backend(), sound_.bank(), sound_.cues(),

@@ -2125,3 +2125,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 115)
 - Build `2545` (`Run-AudioHud.ps1 -Action build -Num 2545`): built Release x64 targets cleanly (`Exit=0`, `3.85s`).
 - Full CTest `2546` (no filter, 82 tests): `82/82` passed (`100%`, `20.56 sec`, `Exit=0`).
+
+## Implemented (Turn 116)
+- `Native/audio/sound_runtime.hpp`:
+  - Added `SoundRuntime::resetHudDispatcher()` to reset `hudDispatcher_` edge-detection state cleanly when a lethal hit is processed outside `SoundRuntime::update()`.
+- `Native/audio/audio_hud_session.cpp`:
+  - In `AudioHudSession::step()`, when `isPlayerDeadState(playerAnimState_)` is true (even if the caller passes stale `snapshot.vitals.health > 0`), pass a synthesized `health = 0.0f` snapshot and empty `HudAudioTriggers{}` to `sound_.update()` so edge triggers (e.g. `mineBeep`, `mineExplosion`, weapon/footstep cues) are suppressed and loops are not briefly restarted before the post-update stop.
+  - Also suppress `audioTriggers` in `sound_.update()` when `snapshot.vitals.health <= 0.0f`.
+  - In `AudioHudSession::applyPlayerProjectileHit()`, call `sound_.resetHudDispatcher()` when a lethal hit transitions to a dead state so the subsequent `step()` with `health = 0.0f` does not emit a duplicate `player-death` cue.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to pass active `HudAudioTriggers` (`mineBeep`, `mineExplosion`) during the dead-state stale-health `step()` and verify `deadStep.soundEvents.empty()`.
+
+## Verification (Turn 116)
+- Build `2547` (`Run-AudioHud.ps1 -Action build -Num 2547`): built Release x64 targets cleanly (`Exit=0`, `4.79s`).
+- CTest `2548`: failed `audio_hud_synthetic` (`81/82`) — caught duplicate `player-death` edge inside `HudAudioDispatcher::diff()` when `deadSnapshot.vitals.health` dropped `100 -> 0`.
+- Build `2549` (`Run-AudioHud.ps1 -Action build -Num 2549`): rebuilt cleanly after adding `SoundRuntime::resetHudDispatcher()` (`Exit=0`, `7.12s`).
+- Full CTest `2550` (no filter, 82 tests): `82/82` passed (`100%`, `21.03 sec`, `Exit=0`).

@@ -593,6 +593,7 @@ public:
 
     // Equipped-weapon idle hum loop controls (SDWRail / SDWShrink vtable[17]/[18]).
     void stopWeaponLoop() noexcept;
+    void resetHudDispatcher() noexcept { hudDispatcher_.reset(); }
     VoiceHandle activeWeaponLoop() const noexcept { return weaponLoop_.activeVoice(); }
     const std::string& activeWeaponLoopCue() const noexcept { return weaponLoop_.activeCueId(); }
     float weaponLoopGain() const noexcept { return weaponLoop_.effectiveGain(); }
