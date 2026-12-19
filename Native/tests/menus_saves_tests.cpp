@@ -6,10 +6,12 @@
 #include "core/saves.hpp"
 #include "profile/profile_adapter.hpp"
 #include "profile/sandbox_io.hpp"
+#include "renderer/game_loop.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
 #include "ui/live_menu_integration.hpp"
 #include "ui/menu_controller.hpp"
+#include "ui/menus_saves_hook.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
@@ -19670,6 +19672,197 @@ void testLiveMenuReadOnlyProfileImport() {
                 "imported episode marker mismatch");
 }
 
+void testMenusSavesGameLoopHook() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    ScopedTempDir tmp("gameloop_hook");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    CareerCatalog catalog;
+    {
+        ContractEntry c;
+        c.objectName = "E1M1_HookHunt";
+        c.displayName = "Ridge Patrol";
+        c.mapName = "cretaceous13.zon";
+        c.timeOfDay = "07:30";
+        c.description = "Track target and extract.";
+        c.requiredBaseEpisode = 1;
+        c.requiredSubEpisode = 1;
+        c.rewardCredits = 400;
+        c.winTime = 600;
+        catalog.contracts.push_back(c);
+
+        StoreItem w;
+        w.id = "rifle_308";
+        w.displayName = ".308 Rifle";
+        w.kind = StoreItem::Kind::Weapon;
+        w.price = 250;
+        w.baseEpisode = 1;
+        w.subEpisode = 1;
+        catalog.weapons.push_back(w);
+    }
+
+    LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, true);
+    MenusSavesGameLoopHook hook(live);
+
+    // Register via the dedicated IGameLoopHooks slot W1 uses in Native/main.cpp.
+    pp::GameLoopStepper stepper;
+    pp::GameLoopConfig cfg{};
+    cfg.width = 1280u;
+    cfg.height = 720u;
+    cfg.startInPlaying = false;
+    stepper.hooks().menusSaves = &hook;
+
+    int drawListCallbacks = 0;
+    int launchCallbacks = 0;
+    int completeCallbacks = 0;
+    ScreenId lastCallbackScreen = ScreenId::InHunt;
+    hook.setDrawListCallback([&](const UiDrawList& dl, const pp::GameLoopFrameContext&) {
+        ++drawListCallbacks;
+        lastCallbackScreen = dl.screenId;
+    });
+    hook.setHuntLaunchCallback([&](const HuntLaunchDescriptor&, const pp::FieldRuntimeConfig&) {
+        ++launchCallbacks;
+    });
+    hook.setHuntCompleteCallback([&](const LiveMenuStepResult&, const pp::GameLoopFrameContext&) {
+        ++completeCallbacks;
+    });
+
+    // Synthetic flat ZoneWalkSampler + FieldRuntime for live simulation steps.
+    pp::ZoneWalkSampler walkSampler;
+    walkSampler.worldMinX = 0.0f;
+    walkSampler.worldMaxX = 128.0f;
+    walkSampler.worldMinZ = 0.0f;
+    walkSampler.worldMaxZ = 128.0f;
+    walkSampler.hasData = true;
+    pp::FieldRuntime field = pp::FieldRuntime::create(walkSampler, nullptr, nullptr, nullptr);
+    pp::WalkRuntime walk;
+    walk.init(walkSampler.initialFrame(pp::Vec3{64.0f, 0.0f, 64.0f}, 0.0f));
+
+    pp::require(stepper.initialize(cfg, &field, &walk), "stepper init must succeed");
+    pp::require(hook.isInitialized(), "hook must be initialized");
+    pp::require(hook.desiredPhase() == pp::GameLoopPhase::Menu, "boot phase must be Menu");
+
+    auto noopRender = [](const pp::GameLoopFrameContext&) {};
+    auto noopPresent = [](const pp::GameLoopFrameContext&) {};
+
+    // Frame 1: boot into MainMenu — hook must emit MainMenu draw list and suppress gameplay input.
+    bool sawPausedAndCleared = false;
+    struct InputCheckHook final : pp::IGameLoopHooks {
+        bool* flag = nullptr;
+        void onBeforeStep(pp::GameLoopFrameContext& ctx, pp::FieldTickInput& input) override {
+            if (ctx.paused && !input.focused && !input.walk.forward && !input.weapon.firePressed) {
+                *flag = true;
+            }
+        }
+    } checkHook;
+    checkHook.flag = &sawPausedAndCleared;
+    stepper.hooks().extra.push_back(&checkHook);
+
+    pp::FieldTickInput activeInput{};
+    activeInput.focused = true;
+    activeInput.walk.forward = true;
+    activeInput.weapon.firePressed = true;
+    const auto f1 = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    pp::require(f1.phase == pp::GameLoopPhase::Menu, "frame 1 phase must be Menu");
+    pp::require(f1.simStepsThisFrame == 0u, "FieldRuntime must not step in MainMenu");
+    pp::require(sawPausedAndCleared, "gameplay input must be cleared while in menu");
+    pp::require(hook.hasDrawList() && hook.lastDrawList().screenId == ScreenId::MainMenu,
+                "MainMenu draw list must be produced on boot");
+    pp::require(drawListCallbacks == 1 && lastCallbackScreen == ScreenId::MainMenu,
+                "draw list callback must fire for MainMenu");
+
+    // Resize updates hook viewport dimensions and draw list.
+    stepper.notifyResize(800u, 600u);
+    pp::require(hook.viewportWidth() == 800u && hook.viewportHeight() == 600u,
+                "hook must track viewport resize");
+    pp::require(hook.lastDrawList().viewportW == 800.0f && hook.lastDrawList().viewportH == 600.0f,
+                "resized draw list dimensions must match viewport");
+
+    // Create profile, select contract, enter briefing, and launch via hook.
+    pp::require(live.createAndSelectProfile("HookHunter"), "create HookHunter failed");
+    pp::require(live.openContractSelect(), "openContractSelect failed");
+    pp::require(live.selectContract("E1M1_HookHunt"), "selectContract failed");
+    pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
+    pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
+
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(hook.desiredPhase() == pp::GameLoopPhase::Loading,
+                "desired phase must be Loading after beginHuntLoad");
+    pp::require(hook.hasPendingHuntLaunch(), "hook must expose pending hunt launch");
+    pp::require(launchCallbacks == 1, "hunt launch callback must fire once");
+
+    const auto launchReq = hook.consumePendingHuntLaunch();
+    pp::require(launchReq.has_value(), "consumePendingHuntLaunch must return descriptor/config");
+    pp::require(launchReq->first.contractObjectName == "E1M1_HookHunt",
+                "launch descriptor contract mismatch");
+    pp::require(!hook.hasPendingHuntLaunch(), "pending launch must be cleared after consume");
+
+    // Mark hunt started -> Playing phase, FieldRuntime steps, overlay cleared.
+    hook.markHuntStarted();
+    stepper.setPhase(hook.desiredPhase());
+    pp::require(stepper.phase() == pp::GameLoopPhase::Playing, "phase must transition to Playing");
+
+    const auto fPlay = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(fPlay.simStepsThisFrame == 1u, "FieldRuntime must step during LiveHunt");
+    pp::require(!hook.hasDrawList(), "menu draw list must be cleared during LiveHunt");
+
+    // Pause toggle via queued input -> Paused phase, PauseMenu draw list.
+    hook.enqueuePauseToggle();
+    const auto fPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    stepper.setPhase(hook.desiredPhase());
+    pp::require(fPause.phase == pp::GameLoopPhase::Paused && fPause.paused,
+                "pause toggle must enter Paused phase");
+    pp::require(fPause.simStepsThisFrame == 0u, "FieldRuntime must not step while paused");
+    pp::require(hook.hasDrawList() && hook.lastDrawList().pauseMenuOpen,
+                "PauseMenu draw list must be emitted while paused");
+
+    // Resume via queued confirm (index 0 is Resume Hunt), then complete hunt via extract.
+    LiveMenuInputEvent confirmEv{};
+    confirmEv.confirm = true;
+    hook.enqueueInput(confirmEv);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    stepper.setPhase(hook.desiredPhase());
+    pp::require(stepper.phase() == pp::GameLoopPhase::Playing, "confirm on PauseMenu must resume");
+
+    pp::FieldTickInput extractInput{};
+    extractInput.focused = true;
+    extractInput.requestExtract = true;
+    stepper.runFrame(1.0 / 60.0, extractInput, true, noopRender, noopPresent);
+    stepper.setPhase(hook.desiredPhase());
+    pp::require(completeCallbacks == 1, "onAfterStep must auto-complete mission into PostHuntSummary");
+    pp::require(live.currentScreen() == ScreenId::PostHuntSummary,
+                "completed hunt must route to PostHuntSummary");
+    pp::require(stepper.phase() == pp::GameLoopPhase::Summary,
+                "desired phase must be Summary after hunt completion");
+
+    // Verify sandbox persistence happened only inside our temp sandbox store.
+    const auto saved = loadProfileState(store, "HookHunter");
+    pp::require(saved.has_value(), "HookHunter must be persisted in sandbox store");
+
+    // Return to Main Menu via queued cancel/back? Activate main_menu button explicitly via mouse click.
+    const auto mainBtn = hook.lastDrawList().findHitById("main_menu");
+    if (mainBtn != nullptr) {
+        LiveMenuInputEvent clickMain{};
+        clickMain.hasMousePos = true;
+        clickMain.mouseClick = true;
+        clickMain.mouseX = mainBtn->rect.x + mainBtn->rect.w * 0.5f;
+        clickMain.mouseY = mainBtn->rect.y + mainBtn->rect.h * 0.5f;
+        hook.enqueueInput(clickMain);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(live.currentScreen() == ScreenId::MainMenu,
+                    "clicking main_menu on PostHuntSummary must return to MainMenu");
+        pp::require(stepper.phase() == pp::GameLoopPhase::Menu,
+                    "phase must return to Menu after leaving PostHuntSummary");
+    }
+
+    stepper.shutdown();
+    pp::require(!hook.isInitialized(), "hook must clear initialized flag on shutdown");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -19854,6 +20047,7 @@ int main(int argc, char** argv) {
         testMenuControllerBackupDiffAndSummaryConsistency();
         testLiveMenuEndToEndPlayableLoop();
         testLiveMenuReadOnlyProfileImport();
+        testMenusSavesGameLoopHook();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
