@@ -6561,10 +6561,36 @@ OBJECT Quetzalcoatlus:Dinosaur
         nPress.nightVisionTogglePressed = true;
         bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, true, 0.016f);
         FR_REQUIRE(bridge.isNightVisionActive());
+        FR_REQUIRE(bridge.nightVisionItemState().active);
+        FR_REQUIRE(!bridge.runtime().session().crosshairState().binocActive);
+        bridge.syncNightVisionState(nvSubmitter);
+        FR_REQUIRE(nvSubmitter.active);
 
         // Unfocused toggle press must be ignored.
         bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, false, 0.016f);
         FR_REQUIRE(bridge.isNightVisionActive());
+        FR_REQUIRE(bridge.nightVisionItemState().active);
+
+        // Second focused press toggles SDENightVision off without affecting binocActive.
+        bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, true, 0.016f);
+        FR_REQUIRE(!bridge.isNightVisionActive());
+        FR_REQUIRE(!bridge.nightVisionItemState().active);
+        FR_REQUIRE(!bridge.runtime().session().crosshairState().binocActive);
+        bridge.syncNightVisionState(nvSubmitter);
+        FR_REQUIRE(!nvSubmitter.active);
+
+        // Direct toggle/deactivate preserves effectHandle across vtable[18] and is idempotent.
+        const auto actRes = bridge.toggleNightVisionItem(77);
+        FR_REQUIRE(actRes.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(actRes.effectHandle == 77);
+        FR_REQUIRE(bridge.nightVisionItemState().active);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 77);
+        FR_REQUIRE(bridge.isNightVisionActive());
+        FR_REQUIRE(bridge.deactivateNightVisionItem());
+        FR_REQUIRE(!bridge.nightVisionItemState().active);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 77);
+        FR_REQUIRE(!bridge.isNightVisionActive());
+        FR_REQUIRE(!bridge.deactivateNightVisionItem());
     }
 
     // 77. SDinosaur shrink floor (0.1f, 0x0044BFD8), ShrinkPct/StunDelayTime defaults (0x00448CDD/0x00448CEA, vtable[36] 0x00449CC6/0x00449D26),

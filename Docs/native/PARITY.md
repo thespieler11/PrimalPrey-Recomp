@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SDENightVision` toggle/deactivate through `FieldRuntime` and `FieldBridge::stepLive`)
+- **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`), `vtable[13]` (`0x0044291D..0x004429DD`), and `vtable[18]` (`0x004429DE..0x00442A57`): manages standalone item active byte `[this+0x194]` and effect handle `[this+0x198]` (default `-1`), dispatching `SD3D6Parser::vtable[135]` (`+0x21c`) on activation and `vtable[136]` (`+0x220`) on deactivation.
+  - `usenightvision` (`0x005FB11C`) and `usebinoculars` (`0x005FB1D0`) are distinct input actions.
+- **Changed:**
+  - `Native/renderer/field_runtime.hpp`: exposed `nightVisionItemState()`, `toggleNightVisionItem(int32_t)`, and `deactivateNightVisionItem()` forwarding to `FieldSession`.
+  - `Native/renderer/field_bridge.hpp`: exposed `nightVisionItemState()`, `toggleNightVisionItem(int32_t)`, and `deactivateNightVisionItem()`; split `FieldBridge::stepLive` so `actions.binocularsTogglePressed` toggles binoculars (`toggleBinoculars()`) while `actions.nightVisionTogglePressed` toggles the standalone `SDENightVision` item (`toggleNightVisionItem()`) instead of toggling `binocActive`.
+  - `Native/tests/field_runtime_tests.cpp`: extended Block 76 to verify that `nPress` toggles `nightVisionItemState().active` on/off without altering `binocActive`, syncs `syncNightVisionState(nvSubmitter)`, ignores unfocused presses, and preserves `effectHandle` across idempotent `deactivateNightVisionItem()`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3219` (`x64 Release build`): `Exit=0`, `20.29s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3221` (`x64 Release test`, after `3220` was cancelled before `.run`/`.out` while waiting on lock): `Exit=0`, `21.04s` (`20.96s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3222` (`Win32 Release build`): `Exit=0`, `9.78s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3223` (`Win32 Release test`): `Exit=0`, `1s` (`0.93s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Dynamic effect-handle table between `SDENightVision::vtable[13]` and `SD3D6Parser::vtable[135]`/`[136]` (currently `d3d11::Renderer` stores a boolean `nightVisionActive_` flag); inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Wire `SDENightVision` item state into `FieldSession` and update decal spawner VA citations)
 - **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, `_local_disasm/helium_extra3.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`), `vtable[13]` (`0x0044291D..0x004429DD`), and `vtable[18]` (`0x004429DE..0x00442A57`): manages `[this+0x194]` (active byte) and `[this+0x198]` (effect handle, default `-1`).

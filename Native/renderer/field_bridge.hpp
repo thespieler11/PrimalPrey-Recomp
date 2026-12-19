@@ -1495,8 +1495,11 @@ public:
         if (focused && (translated.payloadSwitchDelta % 2) != 0) {
             payloadSwitched = togglePayloadMode();
         }
-        if (focused && (actions.binocularsTogglePressed || actions.nightVisionTogglePressed)) {
+        if (focused && actions.binocularsTogglePressed) {
             toggleBinoculars();
+        }
+        if (focused && actions.nightVisionTogglePressed) {
+            toggleNightVisionItem();
         }
 
         FieldTickResult tick = runtime_.step(walkRuntime, translated.tickInput, dtSeconds);
@@ -1852,6 +1855,18 @@ public:
     }
     bool toggleBinoculars() noexcept {
         return runtime_.toggleBinoculars();
+    }
+    // SDENightVision ctor (0x00442860..0x0044291C, vt=0x005C1C24),
+    // vtable[13] (0x0044291D..0x004429DD), and vtable[18] (0x004429DE..0x00442A57).
+    NightVisionItemState nightVisionItemState() const noexcept {
+        return runtime_.nightVisionItemState();
+    }
+    NightVisionToggleResult toggleNightVisionItem(
+        std::int32_t activatedEffectHandle = kInvalidNightVisionEffectHandle) noexcept {
+        return runtime_.toggleNightVisionItem(activatedEffectHandle);
+    }
+    bool deactivateNightVisionItem() noexcept {
+        return runtime_.deactivateNightVisionItem();
     }
     bool isNightVisionActive() const noexcept {
         return runtime_.session().isNightVisionActive();

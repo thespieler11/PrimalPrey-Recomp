@@ -1352,6 +1352,24 @@ public:
         return next;
     }
 
+    // SDENightVision ctor (0x00442860..0x0044291C, vt=0x005C1C24),
+    // vtable[13] (0x0044291D..0x004429DD), and vtable[18] (0x004429DE..0x00442A57).
+    NightVisionItemState nightVisionItemState() const noexcept {
+        return session_.has_value() ? session_->nightVisionItemState() : NightVisionItemState{};
+    }
+
+    NightVisionToggleResult toggleNightVisionItem(
+        std::int32_t activatedEffectHandle = kInvalidNightVisionEffectHandle) noexcept {
+        if (!session_.has_value()) {
+            return NightVisionToggleResult{};
+        }
+        return session_->toggleNightVisionItemState(activatedEffectHandle);
+    }
+
+    bool deactivateNightVisionItem() noexcept {
+        return session_.has_value() ? session_->deactivateNightVisionItemState() : false;
+    }
+
     // Steps WalkRuntime (with zoom-scaled look) and FieldSession in one synchronized tick.
     FieldTickResult step(WalkRuntime& walkRuntime,
                          const FieldTickInput& input,
