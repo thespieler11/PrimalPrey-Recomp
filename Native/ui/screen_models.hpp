@@ -981,6 +981,8 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 //   0x005EEE04  cl_showwind
 //   0x005EEE38  cl_scopeindex
 //   0x005EEE5C  cl_fov
+//   0x005F0508  interfacemusic (also 0x005F5FB0 / 0x005F60F8 / 0x005F9FA0)
+//   0x005F57C4  quickexitmenu (also 0x005F5F58)
 struct SettingsSnapshot {
     std::string lastHunter;
     std::string lastMission;
@@ -991,6 +993,8 @@ struct SettingsSnapshot {
     std::int32_t scopeIndex = 0;
     std::int32_t fov = 90;
     bool autoReloadEnabled = true;
+    bool interfaceMusicEnabled = true;
+    bool quickExitMenuEnabled = false;
 };
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
@@ -1012,6 +1016,27 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     vm.rows.push_back({"cl_scopeindex", "Scope Index", "Selected scope reticle", {}, std::to_string(s.scopeIndex), true, false, false, {}});
     vm.rows.push_back({"cl_fov", "Field of View", "Camera FOV degrees", {}, std::to_string(s.fov), true, false, false, {}});
     vm.rows.push_back({"game_autoreload", "Auto Reload", "Reload weapon automatically", {}, s.autoReloadEnabled ? "On" : "Off", true, s.autoReloadEnabled, false, {}});
+    {
+        ScreenRow musicRow;
+        musicRow.id = "interfacemusic";
+        musicRow.title = "Interface Music";
+        musicRow.subtitle = "Play menu music";
+        musicRow.value = s.interfaceMusicEnabled ? "On" : "Off";
+        musicRow.selectable = true;
+        musicRow.selected = s.interfaceMusicEnabled;
+        musicRow.tooltip = std::string(s.interfaceMusicEnabled ? kSetMusicOnTip : kSetMusicOffTip);
+        vm.rows.push_back(std::move(musicRow));
+    }
+    {
+        ScreenRow quickExitRow;
+        quickExitRow.id = "quickexitmenu";
+        quickExitRow.title = "Quick Exit Menu";
+        quickExitRow.subtitle = "Skip exit confirmation";
+        quickExitRow.value = s.quickExitMenuEnabled ? "On" : "Off";
+        quickExitRow.selectable = true;
+        quickExitRow.selected = s.quickExitMenuEnabled;
+        vm.rows.push_back(std::move(quickExitRow));
+    }
 
     vm.actions.push_back({"save_settings", "Save Settings", true, std::nullopt, {},
                           std::string(kSettingsApplyTip)});

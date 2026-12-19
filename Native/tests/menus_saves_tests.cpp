@@ -2008,9 +2008,11 @@ void testMenuControllerAndSettings() {
                     !loaded.autoReloadEnabled,
                 "settings cvars round-trip through config.cfg");
     const auto settingsVm = buildSettingsView(loaded);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 7u &&
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 9u &&
                     settingsVm.findRow("cl_fov")->value == "75" &&
-                    settingsVm.findRow("game_autoreload")->value == "Off",
+                    settingsVm.findRow("game_autoreload")->value == "Off" &&
+                    settingsVm.findRow("interfacemusic")->value == "On" &&
+                    settingsVm.findRow("quickexitmenu")->value == "Off",
                 "settings view-model reflects loaded cvars");
 
     // Disabled MainMenu action before profile exists.
@@ -3628,7 +3630,7 @@ void testMenuControllerAllScreensWithoutProfile() {
 
     const SettingsSnapshot defaults;
     const auto settingsVm = buildSettingsView(defaults);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 7u,
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 9u,
                 "Settings view valid without profile");
 }
 
@@ -6820,6 +6822,35 @@ void testControlsViewAndMenuConfigCvars() {
                 "game config: interfacemusic round-trips 0");
     pp::require(loadedOff.quickExitMenuEnabled() == 0,
                 "game config: quickexitmenu round-trips 0");
+
+    // Verify SettingsSnapshot + adapter + buildSettingsView round-trip both cvars.
+    SettingsSnapshot snapOff = toSettingsSnapshot(loadedOff);
+    pp::require(!snapOff.interfaceMusicEnabled && !snapOff.quickExitMenuEnabled,
+                "settings snapshot: reads interfacemusic=0 and quickexitmenu=0");
+    const auto vmOff = buildSettingsView(snapOff);
+    const auto* musicOffRow = vmOff.findRow("interfacemusic");
+    const auto* quickOffRow = vmOff.findRow("quickexitmenu");
+    pp::require(musicOffRow != nullptr && musicOffRow->value == "Off" &&
+                    musicOffRow->tooltip == kSetMusicOffTip,
+                "settings view: interfacemusic Off row and tooltip");
+    pp::require(quickOffRow != nullptr && quickOffRow->value == "Off",
+                "settings view: quickexitmenu Off row");
+
+    SettingsSnapshot snapOn = snapOff;
+    snapOn.interfaceMusicEnabled = true;
+    snapOn.quickExitMenuEnabled = true;
+    GameConfig cfgOn;
+    applySettingsSnapshot(cfgOn, snapOn);
+    pp::require(cfgOn.interfaceMusicEnabled() == 1 && cfgOn.quickExitMenuEnabled() == 1,
+                "settings snapshot: applySettingsSnapshot writes interfacemusic and quickexitmenu");
+    const auto vmOn = buildSettingsView(toSettingsSnapshot(cfgOn));
+    const auto* musicOnRow = vmOn.findRow("interfacemusic");
+    const auto* quickOnRow = vmOn.findRow("quickexitmenu");
+    pp::require(musicOnRow != nullptr && musicOnRow->value == "On" &&
+                    musicOnRow->tooltip == kSetMusicOnTip,
+                "settings view: interfacemusic On row and tooltip");
+    pp::require(quickOnRow != nullptr && quickOnRow->value == "On",
+                "settings view: quickexitmenu On row");
 }
 
 int main(int argc, char** argv) {

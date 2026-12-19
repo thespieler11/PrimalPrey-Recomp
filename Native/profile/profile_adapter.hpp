@@ -464,6 +464,8 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.scopeIndex()) s.scopeIndex = *v;
     if (auto v = cfg.fov()) s.fov = *v;
     if (auto v = cfg.autoReloadEnabled()) s.autoReloadEnabled = (*v != 0);
+    if (auto v = cfg.interfaceMusicEnabled()) s.interfaceMusicEnabled = (*v != 0);
+    if (auto v = cfg.quickExitMenuEnabled()) s.quickExitMenuEnabled = (*v != 0);
     return s;
 }
 
@@ -481,6 +483,8 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setScopeIndex(s.scopeIndex);
     cfg.setFov(s.fov);
     cfg.setAutoReloadEnabled(s.autoReloadEnabled);
+    cfg.setInterfaceMusicEnabled(s.interfaceMusicEnabled);
+    cfg.setQuickExitMenuEnabled(s.quickExitMenuEnabled);
 }
 
 } // namespace pp::profile
