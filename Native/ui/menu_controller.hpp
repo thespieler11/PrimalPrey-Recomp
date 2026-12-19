@@ -379,6 +379,43 @@ public:
         }
     }
 
+    // Returns sorted summaries for all profile backups inside profile_backups/
+    // without throwing on individual corrupt snapshots.
+    std::vector<profile::ProfileSummary> listProfileBackupSummaries() const {
+        try {
+            return profile::listProfileBackupSummaries(store_);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Returns a summary for a single profile backup snapshot without throwing.
+    std::optional<profile::ProfileSummary> loadProfileBackupSummary(
+        std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            auto sum = profile::loadProfileBackupSummary(store_, snapshotName);
+            if (!sum.exists) {
+                return std::nullopt;
+            }
+            return sum;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds a renderer-agnostic summary view model for a single profile backup snapshot.
+    std::optional<ScreenViewModel> buildProfileBackupSummaryViewModel(
+        std::string_view snapshotName) const {
+        const auto sum = loadProfileBackupSummary(snapshotName);
+        if (!sum.has_value()) {
+            return std::nullopt;
+        }
+        return formatProfileSummaryViewModel(*sum, "profile_backup_summary");
+    }
+
     // Builds a renderer-agnostic summary view model for a single hunter profile.
     // Returns std::nullopt if the hunter name is empty/invalid or the profile does not exist.
     std::optional<ScreenViewModel> buildProfileSummaryViewModel(
@@ -395,10 +432,15 @@ public:
         if (!sum.exists) {
             return std::nullopt;
         }
+        return formatProfileSummaryViewModel(sum, "profile_summary");
+    }
 
+    static ScreenViewModel formatProfileSummaryViewModel(
+        const profile::ProfileSummary& sum,
+        std::string_view screenKey) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = "profile_summary";
+        vm.screenKey = std::string(screenKey);
         vm.title = sum.name;
         if (sum.valid) {
             vm.creditsBadge = formatCreditsBadge(sum.credits);
@@ -737,6 +779,70 @@ public:
             failed.error = ex.what();
             return failed;
         }
+    }
+
+    // Builds a renderer-agnostic view model listing all profile backup snapshots
+    // with career summary badges. Individual corrupt snapshots are flagged without throwing.
+    ScreenViewModel buildProfileBackupSummariesViewModel(
+        std::string_view title = "Profile Backup Summaries") const {
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = "profile_backup_summaries";
+        vm.title = std::string(title);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+
+        const auto summaries = listProfileBackupSummaries();
+        std::size_t corruptCount = 0;
+        vm.rows.reserve(summaries.size());
+        for (const auto& sum : summaries) {
+            ScreenRow row;
+            row.id = sum.name;
+            row.title = sum.name;
+            if (!sum.valid) {
+                ++corruptCount;
+                row.subtitle = "Corrupt: " + sum.error;
+                row.badge = "Corrupt";
+            } else {
+                row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
+                               "M" + std::to_string(sum.unlockedEpisode.subEpisode) +
+                               " | " + formatCreditsBadge(sum.credits) +
+                               " | Trophies: " + std::to_string(sum.trophyCount) +
+                               " | Markers: " + std::to_string(sum.episodeMarkerCount);
+                row.badge = "Backup";
+            }
+            row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
+            vm.rows.push_back(std::move(row));
+        }
+
+        vm.summaryLines.push_back("Backups: " + std::to_string(summaries.size()));
+        if (corruptCount > 0) {
+            vm.summaryLines.push_back("Corrupt: " + std::to_string(corruptCount));
+        }
+        return vm;
+    }
+
+    // Non-throwing wrapper around profile::diffProfileBackups().
+    profile::ProfileDiff diffHunterBackups(std::string_view baseSnapshot,
+                                           std::string_view otherSnapshot) const {
+        try {
+            return profile::diffProfileBackups(store_, baseSnapshot, otherSnapshot);
+        } catch (const std::exception& ex) {
+            profile::ProfileDiff failed;
+            failed.baseName = std::string(baseSnapshot);
+            failed.otherName = std::string(otherSnapshot);
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = ex.what();
+            return failed;
+        }
+    }
+
+    ScreenViewModel buildProfileBackupsDiffViewModel(
+        std::string_view baseSnapshot,
+        std::string_view otherSnapshot,
+        std::string_view title = "Profile Backup Pair Differences") const {
+        const profile::ProfileDiff diff = diffHunterBackups(baseSnapshot, otherSnapshot);
+        return formatProfileDiffViewModel(diff, "profile_backups_diff", title);
     }
 
     ScreenViewModel buildProfileBackupDiffViewModel(

@@ -452,31 +452,35 @@ struct ProfileSummary {
     std::string error;
 };
 
-// Inspect a single profile directory without throwing on malformed save files.
-// Always validates hunterName as a sandbox path component.
-inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
-                                         std::string_view hunterName) {
-    SandboxRoot::validateComponent(hunterName);
+namespace detail {
+
+inline ProfileSummary loadProfileSummaryImpl(const SandboxProfileStore& store,
+                                             std::string_view name,
+                                             std::string_view parentDir,
+                                             bool exists,
+                                             std::string_view notFoundMessage,
+                                             bool isBackup) {
     ProfileSummary summary;
-    summary.name = std::string(hunterName);
-    if (!store.profileExists(hunterName)) {
+    summary.name = std::string(name);
+    if (!exists) {
         summary.exists = false;
         summary.valid = false;
-        summary.error = "profile not found";
+        summary.error = std::string(notFoundMessage);
         return summary;
     }
     summary.exists = true;
 
     const auto& root = store.root();
-    const auto prefsPath = root.resolveNested({"profiles", hunterName, kDinoPrefsFileName});
-    const auto trophiesPath = root.resolveNested({"profiles", hunterName, kTrophiesFileName});
+    const auto prefsPath = root.resolveNested({parentDir, name, kDinoPrefsFileName});
+    const auto trophiesPath = root.resolveNested({parentDir, name, kTrophiesFileName});
     std::error_code ec;
     summary.hasDinoPrefs = std::filesystem::is_regular_file(prefsPath, ec) && !ec;
     ec.clear();
     summary.hasTrophies = std::filesystem::is_regular_file(trophiesPath, ec) && !ec;
 
     try {
-        summary.episodeMarkers = store.listProfileEpisodeMarkers(hunterName);
+        summary.episodeMarkers = isBackup ? store.listProfileBackupEpisodeMarkers(name)
+                                          : store.listProfileEpisodeMarkers(name);
         summary.episodeMarkerCount = summary.episodeMarkers.size();
     } catch (const std::exception& ex) {
         summary.valid = false;
@@ -486,7 +490,9 @@ inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
 
     if (summary.hasDinoPrefs) {
         try {
-            if (auto loaded = loadProfileState(store, hunterName)) {
+            auto loaded = isBackup ? loadProfileBackupState(store, name)
+                                   : loadProfileState(store, name);
+            if (loaded) {
                 summary.credits = loaded->credits;
                 summary.totalEarned = loaded->totalEarned;
                 summary.trophyCount = loaded->trophies.size();
@@ -503,7 +509,11 @@ inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
 
     if (summary.hasTrophies) {
         try {
-            (void)store.loadTrophies(hunterName);
+            if (isBackup) {
+                (void)store.loadProfileBackupTrophies(name);
+            } else {
+                (void)store.loadTrophies(name);
+            }
         } catch (const std::exception& ex) {
             summary.valid = false;
             summary.error = ex.what();
@@ -513,7 +523,7 @@ inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
 
     for (const auto& base : summary.episodeMarkers) {
         try {
-            auto text = root.readTextFileIfExists(root.resolveNested({"profiles", hunterName, base}));
+            auto text = root.readTextFileIfExists(root.resolveNested({parentDir, name, base}));
             if (text) {
                 (void)parseEpisodeMarker(base, *text);
             }
@@ -527,6 +537,28 @@ inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
     return summary;
 }
 
+} // namespace detail
+
+// Inspect a single profile directory without throwing on malformed save files.
+// Always validates hunterName as a sandbox path component.
+inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
+                                         std::string_view hunterName) {
+    SandboxRoot::validateComponent(hunterName);
+    return detail::loadProfileSummaryImpl(store, hunterName, "profiles",
+                                          store.profileExists(hunterName),
+                                          "profile not found", false);
+}
+
+// Inspect a single profile backup snapshot without throwing on malformed save files.
+// Always validates snapshotName as a sandbox path component.
+inline ProfileSummary loadProfileBackupSummary(const SandboxProfileStore& store,
+                                               std::string_view snapshotName) {
+    SandboxRoot::validateComponent(snapshotName);
+    return detail::loadProfileSummaryImpl(store, snapshotName, kProfileBackupsDirName,
+                                          store.profileBackupExists(snapshotName),
+                                          "profile backup not found", true);
+}
+
 // Inspect all profile directories inside the sandbox, sorted by hunter name.
 // Corrupt individual profiles are returned with valid=false and error set rather
 // than aborting the listing.
@@ -537,6 +569,28 @@ inline std::vector<ProfileSummary> listProfileSummaries(const SandboxProfileStor
     for (const auto& name : names) {
         try {
             summaries.push_back(loadProfileSummary(store, name));
+        } catch (const std::exception& ex) {
+            ProfileSummary failed;
+            failed.name = name;
+            failed.exists = true;
+            failed.valid = false;
+            failed.error = ex.what();
+            summaries.push_back(std::move(failed));
+        }
+    }
+    return summaries;
+}
+
+// Inspect all profile backup snapshots inside profile_backups/, sorted by name.
+// Corrupt individual snapshots are returned with valid=false and error set rather
+// than aborting the listing.
+inline std::vector<ProfileSummary> listProfileBackupSummaries(const SandboxProfileStore& store) {
+    std::vector<ProfileSummary> summaries;
+    const auto names = store.listProfileBackups();
+    summaries.reserve(names.size());
+    for (const auto& name : names) {
+        try {
+            summaries.push_back(loadProfileBackupSummary(store, name));
         } catch (const std::exception& ex) {
             ProfileSummary failed;
             failed.name = name;
@@ -784,6 +838,51 @@ inline ProfileDiff diffProfileBackup(const SandboxProfileStore& store,
     }
 
     return diffProfileStates(*baseState, *backupState, baseMarkers, backupMarkers);
+}
+
+// Compare two saved profile backup snapshots inside profile_backups/ without
+// throwing on missing or corrupt saves. Both names are validated as sandbox components.
+inline ProfileDiff diffProfileBackups(const SandboxProfileStore& store,
+                                      std::string_view baseSnapshot,
+                                      std::string_view otherSnapshot) {
+    SandboxRoot::validateComponent(baseSnapshot);
+    SandboxRoot::validateComponent(otherSnapshot);
+
+    ProfileDiff diff;
+    diff.baseName = std::string(baseSnapshot);
+    diff.otherName = std::string(otherSnapshot);
+
+    std::optional<ui::HunterProfileState> baseState;
+    std::optional<ui::HunterProfileState> otherState;
+    std::vector<std::string> baseMarkers;
+    std::vector<std::string> otherMarkers;
+
+    try {
+        baseState = loadProfileBackupState(store, baseSnapshot);
+        if (!baseState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "base profile backup not found: " + std::string(baseSnapshot);
+            return diff;
+        }
+        baseMarkers = store.listProfileBackupEpisodeMarkers(baseSnapshot);
+
+        otherState = loadProfileBackupState(store, otherSnapshot);
+        if (!otherState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "other profile backup not found: " + std::string(otherSnapshot);
+            return diff;
+        }
+        otherMarkers = store.listProfileBackupEpisodeMarkers(otherSnapshot);
+    } catch (const std::exception& ex) {
+        diff.valid = false;
+        diff.equal = false;
+        diff.error = ex.what();
+        return diff;
+    }
+
+    return diffProfileStates(*baseState, *otherState, baseMarkers, otherMarkers);
 }
 
 // Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.

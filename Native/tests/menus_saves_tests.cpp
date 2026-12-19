@@ -10576,6 +10576,148 @@ void testProfileBackupCopyRenameAndDiff() {
                 "pbop ctrl: trace records failed rename_hunter_backup");
 }
 
+void testProfileBackupSummariesAndPairDiff() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("profile_backup_summaries_pair_diff");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // 1) Missing backup summary returns exists=false, valid=false.
+    const ProfileSummary missingSum = loadProfileBackupSummary(store, "no_such_snap");
+    pp::require(!missingSum.exists && !missingSum.valid && !missingSum.error.empty(),
+                "pbsum: missing snapshot reports exists=false valid=false");
+
+    // 2) Path traversal rejected.
+    bool threwTraversal = false;
+    try {
+        (void)loadProfileBackupSummary(store, "../escape");
+    } catch (const std::exception&) {
+        threwTraversal = true;
+    }
+    pp::require(threwTraversal, "pbsum: traversal rejected by loadProfileBackupSummary");
+
+    // Seed two valid snapshots with distinct credits, weapons, trophies, and episode markers.
+    HunterProfileState p;
+    p.name = "Rex";
+    p.credits = 1000;
+    p.totalEarned = 1500;
+    p.unlockedEpisode = EpisodeRank{1, 2};
+    p.ownedWeapons.insert("Rifle1");
+    p.equippedWeaponId = "Rifle1";
+    p.equippedWeaponIds = {"Rifle1"};
+    p.completedMissions.insert("Mission11");
+    p.trophies.push_back(TrophyRecord{"Raptor", "male", 350, "cretaceous11.zon", "Mission11"});
+    saveProfileStateAndEpisodeProgress(store, p, /*updateLastHunter=*/true, "ABCDE");
+    pp::require(store.backupProfile("Rex", "snap_a"), "pbsum: backup snap_a");
+
+    p.credits = 2200;
+    p.totalEarned = 2700;
+    p.unlockedEpisode = EpisodeRank{1, 3};
+    p.ownedWeapons.insert("Shotgun2");
+    p.completedMissions.insert("Mission12");
+    p.trophies.push_back(TrophyRecord{"TRex", "female", 5200, "cretaceous12.zon", "Mission12"});
+    saveProfileStateAndEpisodeProgress(store, p, /*updateLastHunter=*/true, "FGHIJ");
+    pp::require(store.backupProfile("Rex", "snap_b"), "pbsum: backup snap_b");
+
+    // Corrupt snapshot (invalid DinoPrefs.txt) should not abort listProfileBackupSummaries.
+    const auto corruptDir = root.resolveNested({kProfileBackupsDirName, "snap_corrupt"});
+    root.ensureDirectoryExists(corruptDir);
+    root.writeTextFileAtomic(corruptDir / kDinoPrefsFileName, "set hunter_name \"broken\r\n");
+
+    const ProfileSummary sumA = loadProfileBackupSummary(store, "snap_a");
+    pp::require(sumA.exists && sumA.valid && sumA.hasDinoPrefs && sumA.hasTrophies &&
+                    sumA.credits == 1000 && sumA.totalEarned == 1500 &&
+                    sumA.trophyCount == 1u && sumA.completedMissionCount == 1u &&
+                    sumA.episodeMarkerCount == 1u &&
+                    sumA.equippedWeaponId == "Rifle1",
+                "pbsum: valid snapshot summary fields match");
+
+    const ProfileSummary sumCorrupt = loadProfileBackupSummary(store, "snap_corrupt");
+    pp::require(sumCorrupt.exists && !sumCorrupt.valid && !sumCorrupt.error.empty(),
+                "pbsum: corrupt DinoPrefs snapshot marked invalid");
+
+    const auto allSums = listProfileBackupSummaries(store);
+    pp::require(allSums.size() == 3u &&
+                    allSums[0].name == "snap_a" && allSums[0].valid &&
+                    allSums[1].name == "snap_b" && allSums[1].valid &&
+                    allSums[2].name == "snap_corrupt" && !allSums[2].valid,
+                "pbsum: listProfileBackupSummaries sorted and resilient");
+
+    // Oversized trophies.txt snapshot check (> kMaxSaveInputBytes throws on read).
+    const auto corruptTrophyDir = root.resolveNested({kProfileBackupsDirName, "snap_bad_trophy"});
+    root.ensureDirectoryExists(corruptTrophyDir);
+    {
+        std::ofstream bigOut(corruptTrophyDir / kTrophiesFileName, std::ios::binary | std::ios::trunc);
+        bigOut << std::string(pp::kMaxSaveInputBytes + 1u, 'T');
+    }
+    const ProfileSummary sumBadTrophy = loadProfileBackupSummary(store, "snap_bad_trophy");
+    pp::require(sumBadTrophy.exists && !sumBadTrophy.valid && sumBadTrophy.hasTrophies,
+                "pbsum: oversized trophies.txt snapshot marked invalid");
+
+    // Corrupt ep*.dat snapshot check.
+    const auto corruptEpDir = root.resolveNested({kProfileBackupsDirName, "snap_bad_ep"});
+    root.ensureDirectoryExists(corruptEpDir);
+    root.writeTextFileAtomic(corruptEpDir / "ep12.dat", "123!\r\n");
+    const ProfileSummary sumBadEp = loadProfileBackupSummary(store, "snap_bad_ep");
+    pp::require(sumBadEp.exists && !sumBadEp.valid && sumBadEp.episodeMarkerCount == 1u,
+                "pbsum: corrupt ep*.dat snapshot marked invalid");
+
+    // 3) Pair diff between two backup snapshots.
+    const ProfileDiff eqDiff = diffProfileBackups(store, "snap_a", "snap_a");
+    pp::require(eqDiff.valid && eqDiff.equal, "pbsum: self backup diff is equal");
+
+    const ProfileDiff abDiff = diffProfileBackups(store, "snap_a", "snap_b");
+    pp::require(abDiff.valid && !abDiff.equal &&
+                    abDiff.creditsChanged && abDiff.baseCredits == 1000 && abDiff.otherCredits == 2200 &&
+                    abDiff.totalEarnedChanged && abDiff.unlockedEpisodeChanged &&
+                    abDiff.addedWeapons.size() == 1u && abDiff.addedWeapons[0] == "Shotgun2" &&
+                    abDiff.addedMissions.size() == 1u && abDiff.addedMissions[0] == "Mission12" &&
+                    abDiff.trophyCountChanged && abDiff.baseTrophyCount == 1u && abDiff.otherTrophyCount == 2u &&
+                    abDiff.addedEpisodeMarkers.size() == 1u && abDiff.addedEpisodeMarkers[0] == "ep13.dat",
+                "pbsum: diffProfileBackups captures all snapshot differences");
+
+    const ProfileDiff missingBaseDiff = diffProfileBackups(store, "missing", "snap_a");
+    pp::require(!missingBaseDiff.valid && !missingBaseDiff.equal && !missingBaseDiff.error.empty(),
+                "pbsum: missing base snapshot diff fails cleanly");
+
+    const ProfileDiff missingOtherDiff = diffProfileBackups(store, "snap_a", "missing");
+    pp::require(!missingOtherDiff.valid && !missingOtherDiff.equal && !missingOtherDiff.error.empty(),
+                "pbsum: missing other snapshot diff fails cleanly");
+
+    // 4) MenuController view-model helpers.
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    const auto vmA = ctrl.buildProfileBackupSummaryViewModel("snap_a");
+    pp::require(vmA.has_value() && vmA->screenKey == "profile_backup_summary" &&
+                    vmA->title == "snap_a" && vmA->creditsBadge == "CREDIT: $1000",
+                "pbsum ctrl: buildProfileBackupSummaryViewModel valid snapshot");
+
+    pp::require(!ctrl.buildProfileBackupSummaryViewModel("   ").has_value() &&
+                    !ctrl.buildProfileBackupSummaryViewModel("no_such_snap").has_value(),
+                "pbsum ctrl: buildProfileBackupSummaryViewModel returns nullopt on blank/missing");
+
+    const ScreenViewModel allVm = ctrl.buildProfileBackupSummariesViewModel();
+    pp::require(allVm.screenKey == "profile_backup_summaries" &&
+                    allVm.rows.size() == 5u &&
+                    allVm.rows[0].badge == "Backup" &&
+                    allVm.rows[4].badge == "Corrupt" &&
+                    allVm.summaryLines.size() == 2u &&
+                    allVm.summaryLines[1] == "Corrupt: 3",
+                "pbsum ctrl: buildProfileBackupSummariesViewModel reports backups and corrupt count");
+
+    const ScreenViewModel diffVm = ctrl.buildProfileBackupsDiffViewModel("snap_a", "snap_b");
+    pp::require(diffVm.screenKey == "profile_backups_diff" && !diffVm.rows.empty(),
+                "pbsum ctrl: buildProfileBackupsDiffViewModel reports changes");
+
+    const ScreenViewModel errDiffVm = ctrl.buildProfileBackupsDiffViewModel("snap_a", "missing");
+    pp::require(errDiffVm.screenKey == "profile_backups_diff" &&
+                    !errDiffVm.rows.empty() && errDiffVm.rows.front().badge == "Error",
+                "pbsum ctrl: missing pair diff view model reports Error row");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10670,6 +10812,7 @@ int main(int argc, char** argv) {
         testProfileDiffAndEpisodeMarkerControllerActions();
         testProfileBackupsAndControllerActions();
         testProfileBackupCopyRenameAndDiff();
+        testProfileBackupSummariesAndPairDiff();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
