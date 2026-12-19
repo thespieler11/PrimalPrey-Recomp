@@ -1647,6 +1647,25 @@ struct SubmissionInvariantReport {
 
     for (std::size_t i = 0; i < n; ++i) {
         const DrawQueueItem& item = submission.sortedItems[i];
+        const bool itemAlphaTest =
+            item.drawState.alpha == AlphaMode::AlphaTest ||
+            item.drawState.alpha == AlphaMode::AlphaTestAndBlend;
+        const bool itemAlphaBlend =
+            item.drawState.alpha == AlphaMode::AlphaBlend ||
+            item.drawState.alpha == AlphaMode::AlphaTestAndBlend;
+        const std::uint64_t sk = item.sortKey.value;
+        const bool sortKeyMismatch =
+            static_cast<std::uint8_t>(item.sortKey.bucket) !=
+                static_cast<std::uint8_t>((sk >> 62) & 0x3ULL) ||
+            ((sk >> 59) & 0x7ULL) != static_cast<std::uint64_t>(item.blendModeCode) ||
+            (((sk >> 58) & 0x1ULL) != 0ULL) != itemAlphaTest ||
+            (((sk >> 57) & 0x1ULL) != 0ULL) != itemAlphaBlend ||
+            ((sk >> 55) & 0x3ULL) != static_cast<std::uint64_t>(item.drawState.depth) ||
+            ((sk >> 53) & 0x3ULL) != static_cast<std::uint64_t>(item.drawState.cull) ||
+            ((sk >> 50) & 0x7ULL) != static_cast<std::uint64_t>(item.zFuncCode) ||
+            (((sk >> 49) & 0x1ULL) != 0ULL) != item.fogEnabled ||
+            (((sk >> 48) & 0x1ULL) != 0ULL) != item.lightEnabled ||
+            static_cast<std::uint16_t>(sk & 0xFFFFULL) != item.materialId;
         if (static_cast<std::size_t>(item.pass) >= kVisualDrawPassCount ||
             !std::isfinite(item.cameraDistance) ||
             !std::isfinite(item.drawState.alphaReference) ||
@@ -1665,11 +1684,10 @@ struct SubmissionInvariantReport {
             static_cast<std::uint8_t>(item.drawState.filter) >
                 static_cast<std::uint8_t>(FilterMode::Linear) ||
             item.blendModeCode > 4u ||
-            ((item.drawState.alpha == AlphaMode::AlphaBlend ||
-              item.drawState.alpha == AlphaMode::AlphaTestAndBlend) !=
-             (item.blendModeCode != 0u)) ||
+            (itemAlphaBlend != (item.blendModeCode != 0u)) ||
             item.alphaFuncCode > 7u ||
-            item.zFuncCode > 7u) {
+            item.zFuncCode > 7u ||
+            sortKeyMismatch) {
             report.record(SubmissionInvariantIssue::NonFiniteDrawItem, i);
         }
         if (i > 0u) {

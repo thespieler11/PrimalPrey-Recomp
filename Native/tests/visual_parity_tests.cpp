@@ -8479,6 +8479,30 @@ void testValidateVisualSubmissionSynthetic() {
             badAlphaBlendZero.sortedItems[0].blendModeCode = 0u;
             check(validateVisualSubmission(badAlphaBlendZero).has(SubmissionInvariantIssue::NonFiniteDrawItem),
                   "detects AlphaBlend draw item with zero blendModeCode");
+
+            VisualDrawSubmission badSortKeyBucket = valid;
+            badSortKeyBucket.sortedItems[0].sortKey.bucket =
+                (badSortKeyBucket.sortedItems[0].sortKey.bucket == MaterialSortBucket::Overlay)
+                    ? MaterialSortBucket::Opaque
+                    : MaterialSortBucket::Overlay;
+            check(validateVisualSubmission(badSortKeyBucket).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey bucket mismatch");
+
+            VisualDrawSubmission badSortKeyFogBit = valid;
+            badSortKeyFogBit.sortedItems[0].sortKey.value ^= (1ULL << 49);
+            check(validateVisualSubmission(badSortKeyFogBit).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey fogEnabled bit mismatch");
+
+            VisualDrawSubmission badSortKeyMaterialId = valid;
+            badSortKeyMaterialId.sortedItems[0].materialId =
+                static_cast<std::uint16_t>(badSortKeyMaterialId.sortedItems[0].materialId + 1u);
+            check(validateVisualSubmission(badSortKeyMaterialId).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey materialId mismatch");
+
+            VisualDrawSubmission badSortKeyLightBit = valid;
+            badSortKeyLightBit.sortedItems[0].sortKey.value ^= (1ULL << 48);
+            check(validateVisualSubmission(badSortKeyLightBit).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey lightEnabled bit mismatch");
         }
 
         // RenderDrawBatcher::submit sanitizes non-finite cameraDistance to 0.0f
@@ -9456,6 +9480,10 @@ void testMaterialTagDrawStatePropagationSynthetic() {
           "computeSubmissionDigest hashes per-pass lightChanges");
     VisualDrawSubmission subB = subA;
     subB.sortedItems[0].blendModeCode = 2u;
+    check(validateVisualSubmission(subB).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+          "validateVisualSubmission rejects blendModeCode desynced from sortKey");
+    subB.sortedItems[0].sortKey.value =
+        (subB.sortedItems[0].sortKey.value & ~(0x7ULL << 59)) | (2ULL << 59);
     const SubmissionInvariantReport badReport = validateVisualSubmission(subB);
     check(badReport.ok(), "valid blendModeCode=2 stays within enum bounds");
     check(computeSubmissionDigest(subB).queueHash != d0.queueHash,
