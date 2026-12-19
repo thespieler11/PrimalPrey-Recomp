@@ -898,7 +898,7 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
 
         if (skipUntexturedTextQuads_ &&
             !isTextured &&
-            q.category == HudOverlayCategory::HudText) {
+            (q.category == HudOverlayCategory::HudText || !q.label.empty())) {
             ++lastSkippedQuadCount_;
             continue;
         }

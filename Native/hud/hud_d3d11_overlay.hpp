@@ -168,8 +168,9 @@ public:
                  float viewportHeight,
                  const HudOverlayDrawList& drawList);
 
-    // When true, HudOverlayCategory::HudText quads without a cached texture SRV
-    // are skipped rather than drawn as solid white rectangles over the 3D scene.
+    // When true, untextured text quads (HudText or any labelled quad such as
+    // hud_ammo_text / hud_callbox_text) without a cached texture SRV are skipped
+    // rather than drawn as solid rectangles over the 3D scene.
     void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
     bool skipUntexturedTextQuads() const noexcept { return skipUntexturedTextQuads_; }
 

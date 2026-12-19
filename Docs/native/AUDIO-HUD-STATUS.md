@@ -3469,3 +3469,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 212)
 - Build `2922` (`Run-AudioHud.ps1 -Action build -Num 2922`): Release x64 succeeded cleanly (`Exit=0`, `12.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2923` (no filter, 88 tests): `88/88` passed (`100%`, `24.80 sec`, `Exit=0`, `audio_hud_synthetic` 3.13s).
+
+## Implemented (Turn 213 - Skip All Untextured Labelled Text Quads)
+- `Native/hud/hud_d3d11_overlay.hpp` / `Native/hud/hud_d3d11_overlay.cpp`:
+  - Updated `HudD3D11Overlay::drawImpl()` so `setSkipUntexturedTextQuads(true)` (when `renderTextGlyphs_` is false) skips any untextured quad with a non-empty `label` (such as `hud_ammo_text` in `AmmoCounter` and `hud_callbox_text` in `CallBox`), not only `HudOverlayCategory::HudText`, preventing solid placeholder rectangles over ammo/callbox regions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to count all untextured `HudText` / labelled quads when verifying `skipUntexturedTextQuads(true)` on the full `drawList`, and added an isolated `skipAllLabels` check covering `hud_time`, `hud_ammo_text`, and `hud_callbox_text`.
+
+## Verification (Turn 213)
+- Build `2930` / `2932` (`Run-AudioHud.ps1 -Action build`): Release x64 succeeded cleanly (`2932` `Exit=0`, `12.30s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2931` (`audio_hud_synthetic` failed 3 glyph assertions due to reusing `textOnly` after appending skip quads; fixed in `audio_hud_tests.cpp`).
+- Full CTest `2933` (no filter, 88 tests): `88/88` passed (`100%`, `20.28 sec`, `Exit=0`).

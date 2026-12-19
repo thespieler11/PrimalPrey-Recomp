@@ -11962,18 +11962,26 @@ void testHudD3D11OverlayWarp() {
               "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
     }
 
-    // Verify optional skipping of untextured HudText quads so live frames do not
-    // render solid white placeholder rectangles over the 3D scene.
+    // Verify optional skipping of untextured text quads (including labelled
+    // AmmoCounter/CallBox text such as hud_ammo_text / hud_callbox_text) so
+    // live frames do not render solid placeholder rectangles over the 3D scene.
     check(!overlay.skipUntexturedTextQuads(),
           "HudD3D11Overlay skipUntexturedTextQuads defaults to false");
     overlay.setSkipUntexturedTextQuads(true);
     check(overlay.skipUntexturedTextQuads(),
           "HudD3D11Overlay setSkipUntexturedTextQuads(true) persists");
+    std::size_t expectedSkipped = 0u;
+    for (const auto& q : drawList.quads) {
+        if (!overlay.hasTexture(q.stem) &&
+            (q.category == pp::hud::HudOverlayCategory::HudText || !q.label.empty())) {
+            ++expectedSkipped;
+        }
+    }
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
-              overlay.lastSkippedQuadCount() == drawList.textQuadCount &&
+              overlay.lastSkippedQuadCount() == expectedSkipped &&
               overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size(),
-          "HudD3D11Overlay skips untextured HudText quads when enabled");
+          "HudD3D11Overlay skips untextured text quads (including labelled ammo/callbox) when enabled");
 
     pp::hud::HudOverlayDrawList textOnly{};
     textOnly.viewportWidth = 128.0f;
@@ -11992,11 +12000,24 @@ void testHudD3D11OverlayWarp() {
     txtQuad.label = "02:05";
     textOnly.textQuadCount = 1u;
     textOnly.quads.push_back(txtQuad);
-    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+    pp::hud::HudOverlayDrawList skipAllLabels = textOnly;
+    pp::hud::HudOverlayQuad ammoTxtQuad = txtQuad;
+    ammoTxtQuad.category = pp::hud::HudOverlayCategory::AmmoCounter;
+    ammoTxtQuad.stem = "hud_ammo_text";
+    ammoTxtQuad.label = "rifle 5/20";
+    skipAllLabels.ammoQuadCount = 1u;
+    skipAllLabels.quads.push_back(ammoTxtQuad);
+    pp::hud::HudOverlayQuad callboxTxtQuad = txtQuad;
+    callboxTxtQuad.category = pp::hud::HudOverlayCategory::CallBox;
+    callboxTxtQuad.stem = "hud_callbox_text";
+    callboxTxtQuad.label = "Call";
+    skipAllLabels.callBoxQuadCount = 1u;
+    skipAllLabels.quads.push_back(callboxTxtQuad);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, skipAllLabels)) &&
               overlay.lastSubmittedQuadCount() == 0u &&
-              overlay.lastSkippedQuadCount() == 1u &&
+              overlay.lastSkippedQuadCount() == 3u &&
               overlay.lastDrawCallCount() == 0u,
-          "HudD3D11Overlay returns S_OK with zero draw calls when all text quads are skipped");
+          "HudD3D11Overlay returns S_OK with zero draw calls when all text/ammo/callbox labels are skipped");
 
     // Verify built-in 5x7 ASCII bitmap font atlas renders labelled text quads
     // as batched textured glyph quads (taking precedence over skipUntexturedTextQuads).
