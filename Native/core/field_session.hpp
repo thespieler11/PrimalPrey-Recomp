@@ -4,6 +4,7 @@
 #include "core/field_objectives.hpp"
 #include "core/field_weapon.hpp"
 #include "core/ground_walk.hpp"
+#include "core/sound_refs.hpp"
 #include "core/wildlife.hpp"
 
 #include <cmath>
@@ -93,7 +94,8 @@ inline constexpr float kPlayerHurtFlashB = 0.0f;
 inline constexpr float kPlayerHurtFlashAlpha = 0.8f;
 // Sound group & pain names from strings_gameplay.txt (lines 1064..1088, 0x005FAD90..0x005FADD0).
 // Note: 0x004B04A1 is SPlayer::~SPlayer (dtor); 0x004B06DB..0x004B0A8E initializes the 10-entry
-// animation table below ([player + 0x280]). Sound slot-to-name mapping for slots 9..13 remains pending.
+// animation table below ([player + 0x280]). All 14 exact slot-to-name bindings (0..13) live in
+// core/sound_refs.hpp (kPlayerSoundNames / resolvePlayerSoundName, 0x005FAC64..0x005FAE1C).
 inline constexpr const char* kPlayerSoundGroup = "PlayerSounds";
 inline constexpr const char* kPlayerPainSoundNames[3] = {
     "player-pain01",
@@ -1446,6 +1448,10 @@ private:
                 deathCue.position = player_.eyePosition;
                 deathCue.soundGroup = kPlayerSoundGroup;
                 deathCue.soundSlot = deathSlots[i];
+                const std::string_view deathName = resolvePlayerSoundName(deathCue.soundSlot);
+                if (!deathName.empty()) {
+                    deathCue.soundName = deathName.data();
+                }
                 result.audioCues.push_back(deathCue);
             }
             tracker_.failMission(
@@ -1468,6 +1474,10 @@ private:
             hurtCue.soundGroup = kPlayerSoundGroup;
             hurtCue.soundSlot = selectPlayerHurtSoundSlot(
                 static_cast<std::uint32_t>(player_.chargeHitsTaken - 1u));
+            const std::string_view hurtName = resolvePlayerSoundName(hurtCue.soundSlot);
+            if (!hurtName.empty()) {
+                hurtCue.soundName = hurtName.data();
+            }
             result.audioCues.push_back(hurtCue);
         }
     }

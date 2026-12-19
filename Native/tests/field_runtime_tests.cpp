@@ -5240,6 +5240,131 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(std::string_view(pp::kDinoBaitModelName) == "Bait");
     }
 
+    // 60. AudioCueRouter PlayerSounds slot-to-name resolution, WAV duration hit from slot,
+    //     distSq==0 distance-cull regression, and FieldSession death/hurt cue soundName population.
+    {
+        pp::FieldAudioCueEvent playerSlotCue{};
+        playerSlotCue.actorId = 1u;
+        playerSlotCue.soundGroup = pp::kPlayerSoundGroup;
+        playerSlotCue.soundSlot = pp::kPlayerDeathSoundSlotSecondary; // 9 -> "player-death"
+        FR_REQUIRE(std::string_view(pp::resolveCueSoundName(playerSlotCue)) == "player-death");
+
+        playerSlotCue.soundSlot = pp::kPlayerDeathSoundSlotPrimary; // 10 -> "bone crunch"
+        FR_REQUIRE(std::string_view(pp::resolveCueSoundName(playerSlotCue)) == "bone crunch");
+
+        playerSlotCue.soundSlot = 11u;
+        FR_REQUIRE(std::string_view(pp::resolveCueSoundName(playerSlotCue)) == "player-pain01");
+
+        playerSlotCue.soundSlot = 14u; // out of range
+        FR_REQUIRE(pp::resolveCueSoundName(playerSlotCue) == nullptr);
+
+        playerSlotCue.soundSlot = 11u;
+        playerSlotCue.soundName = "custom-pain";
+        FR_REQUIRE(std::string_view(pp::resolveCueSoundName(playerSlotCue)) == "custom-pain");
+
+        pp::FieldAudioCueEvent nonPlayerNull{};
+        nonPlayerNull.soundGroup = pp::kWeaponSoundGroup;
+        nonPlayerNull.soundSlot = 0u;
+        FR_REQUIRE(pp::resolveCueSoundName(nonPlayerNull) == nullptr);
+
+        pp::SoundIndex slotIndex({"player-pain01.wav", "player-death.wav", "bone crunch.wav"});
+        pp::AudioCueRouter slotRouter;
+        slotRouter.setDefaultOneShotDurationSeconds(1.0f);
+        FR_REQUIRE(slotRouter.setWavStemDuration("player-pain01", 0.3f));
+        FR_REQUIRE(slotRouter.setWavStemDuration("player-death", 0.7f));
+        slotRouter.setListenerState(pp::AudioListenerState::fromYaw({10.0f, 0.0f, 20.0f}, 0.0f));
+        slotRouter.setDistanceCullEnabled(true);
+
+        pp::FieldAudioCueEvent hurtCue{};
+        hurtCue.actorId = 1u;
+        hurtCue.soundGroup = pp::kPlayerSoundGroup;
+        hurtCue.soundSlot = 11u;
+        const auto hurtRec = slotRouter.submitCue(hurtCue, &slotIndex);
+        FR_REQUIRE(hurtRec.voiceId != 0u);
+        FR_REQUIRE(hurtRec.resolvedWavIndices.size() == 1u);
+        FR_REQUIRE(slotRouter.stats().wavDurationHits == 1u);
+        FR_REQUIRE(!slotRouter.activeVoices().empty());
+        FR_REQUIRE(slotRouter.activeVoices().back().soundName == "player-pain01");
+
+        slotRouter.advance(0.35);
+        FR_REQUIRE(slotRouter.stats().activeVoiceCount == 0u);
+
+        // Regression: spatialized cue at distSq == 0.0f (exact listener position) must NOT be culled.
+        pp::FieldAudioCueEvent atListener{};
+        atListener.actorId = 55u;
+        atListener.position = {10.0f, 0.0f, 20.0f};
+        atListener.soundName = "bone crunch";
+        const auto localRec = slotRouter.submitCue(atListener, &slotIndex);
+        FR_REQUIRE(!localRec.culledByDistance);
+        FR_REQUIRE(localRec.voiceId != 0u);
+        FR_REQUIRE(slotRouter.stats().cuesCulledByDistance == 0u);
+
+        // FieldSession death cue carries populated soundName from resolvePlayerSoundName.
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        pp::FieldSessionConfig cfg{};
+        cfg.player.maxHealth = 50.0f;
+        cfg.player.chargeContactDamage = 60.0f;
+        cfg.player.useSpeciesAttackDamage = false;
+        cfg.player.chargeDamageCooldownSeconds = 0.0f;
+        cfg.mission.missionId = "death_sound_names";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 9002u;
+        spawn.position = pp::Point{0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species.maxHealth = 200.0f;
+        spawn.species.canCharge = true;
+        spawn.species.canFlee = false;
+        spawn.species.aggression = 1.0f;
+        spawn.species.chargeSpeed = 10.0f;
+        spawn.species.chargeContactRadius = 3.0f;
+        spawn.species.chargeCooldownSeconds = 0.0f;
+        spawn.species.chargeTriggerRange = 20.0f;
+        spawn.species.sightRange = 30.0f;
+        spawn.species.killAnimType = 1;
+        spawn.species.halfExtents = pp::Point{1.0f, 1.0f, 1.0f};
+
+        pp::FieldSession session(cfg, {spawn});
+        session.placeAnimals(flatGround);
+        if (auto* a = session.findMutableAnimal(9002u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  cfg.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+        pp::FieldSessionInput input{};
+        input.player.present = true;
+        input.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        input.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+        input.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        pp::FieldSessionStepResult step{};
+        for (int i = 0; i < 40 && !step.playerDownedThisTick; ++i) {
+            step = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(step.playerDownedThisTick);
+        std::vector<std::string_view> deathNames;
+        for (const auto& cue : step.audioCues) {
+            if (cue.actorId == session.player().id &&
+                cue.soundGroup != nullptr &&
+                std::string_view(cue.soundGroup) == pp::kPlayerSoundGroup) {
+                FR_REQUIRE(cue.soundName != nullptr);
+                deathNames.emplace_back(cue.soundName);
+            }
+        }
+        FR_REQUIRE(deathNames.size() == 2u);
+        FR_REQUIRE(deathNames[0] == "bone crunch");
+        FR_REQUIRE(deathNames[1] == "player-death");
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

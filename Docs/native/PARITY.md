@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `PlayerSounds` slot-to-name resolution into `AudioCueRouter` & `FieldSession`; fix `distSq == 0.0f` distance cull)
+- **Added / Fixed:**
+  - `Native/core/audio_router.hpp`:
+    - Added `resolveCueSoundName(const FieldAudioCueEvent&)` returning `cue.soundName` when non-empty, or falling back to `resolvePlayerSoundName(cue.soundSlot)` (`0x005FAC64..0x005FAE1C`, `[SPlayer+0x1ac]` code xrefs `0x004B0B75..0x004B153C`) for `"PlayerSounds"` cues emitted with only a `soundSlot`.
+    - Wired `resolveCueSoundName` into `AudioCueRouter::submitCue` (for `stopMatchingLoops`, `SoundIndex::lookupWavStem`, loop deduplication, `voice.soundName`, and `lookupWavDuration`).
+    - Fixed distance-cull bug in `AudioCueRouter::submitCue`: changed `distSq > 0.0f` to `distSq >= 0.0f` so spatialized cues at the exact listener position (`distSq == 0.0f`) evaluate to `0.0f` instead of falling back to `kSoundDistanceFallback` (`10000.0f`) and getting culled.
+  - `Native/core/field_session.hpp`:
+    - Included `core/sound_refs.hpp`, updated stale comment referencing slots `9..13`, and populated `soundName` via `resolvePlayerSoundName(soundSlot)` when emitting player death (`9` `"player-death"`, `10` `"bone crunch"`) and hurt (`11..13` `"player-pain01..03"`) cues.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 60 verifying `resolveCueSoundName`, `AudioCueRouter` slot-based WAV resolution & duration hit, `distSq == 0.0f` distance-cull regression, and `FieldSession` death cue `soundName` population (`"bone crunch"`, `"player-death"`).
+  - Also inspected `_local_disasm/helium_extra4.txt` confirming `0x0079e0e4`/`0x0079e0e8` usage in `0x0042B35D`/`0x0042B39F` matches `min(1.0f, t)` and `max(scale * len, t * len)` (direct PE IAT reading of `original-1.0.0.1.bin` was blocked by sandbox permissions on `H:\PP-scratch\native`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2939` (`x64 Release build`): `Exit=0`, `19.53s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2940` (`x64 Release test`): `Exit=0`, `20.76s`, archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2941` (`Win32 Release build`): `Exit=0`, `8.91s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2942` (`Win32 Release test`): `Exit=0`, `1.04s`, archive manifest verified, **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Map exact 14-slot `PlayerSounds` table; port `SDWShrink` vt16, `SDEStasisMine` vt13, `SDEDinoBait` vt13 tail, and `SPlayer` vt27/37/38/39 rules)
 - **Added / Fixed:**
   - `Native/core/sound_refs.hpp`:

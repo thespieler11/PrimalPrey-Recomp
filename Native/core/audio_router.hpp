@@ -66,6 +66,22 @@ inline bool isVoiceSpatialized(const char* soundGroup) noexcept {
     return !isPlayerSoundGroup(soundGroup) && !isWeaponSoundGroup(soundGroup);
 }
 
+// Resolves the effective sound name for a cue: uses cue.soundName when non-empty,
+// or falls back to the exact 14-slot PlayerSounds table (0x005FAC64..0x005FAE1C)
+// for "PlayerSounds" cues emitted with only a soundSlot.
+inline const char* resolveCueSoundName(const FieldAudioCueEvent& cue) noexcept {
+    if (cue.soundName != nullptr && cue.soundName[0] != '\0') {
+        return cue.soundName;
+    }
+    if (isPlayerSoundGroup(cue.soundGroup)) {
+        const std::string_view slotName = resolvePlayerSoundName(cue.soundSlot);
+        if (!slotName.empty()) {
+            return slotName.data();
+        }
+    }
+    return nullptr;
+}
+
 inline float waveDurationSeconds(const Wave& wave) noexcept {
     if (wave.sampleRate == 0u || wave.sampleFrames == 0u) return 0.0f;
     const double seconds =
@@ -329,8 +345,10 @@ public:
             ++stats_.dinosaurCallCues;
         }
 
+        const char* effectiveSoundName = resolveCueSoundName(cue);
+
         if (cue.stopLoop) {
-            record.stoppedLoop = stopMatchingLoops(cue.actorId, cue.soundGroup, cue.soundName);
+            record.stoppedLoop = stopMatchingLoops(cue.actorId, cue.soundGroup, effectiveSoundName);
             refreshActiveCounts();
             return record;
         }
@@ -340,7 +358,7 @@ public:
             const float dy = cue.position.y - listener_.position.y;
             const float dz = cue.position.z - listener_.position.z;
             const float distSq = dx * dx + dy * dy + dz * dz;
-            const float dist = (std::isfinite(distSq) && distSq > 0.0f)
+            const float dist = (std::isfinite(distSq) && distSq >= 0.0f)
                                    ? std::sqrt(distSq)
                                    : kSoundDistanceFallback;
             if (shouldCullSoundByDistance(dist)) {
@@ -352,8 +370,8 @@ public:
         }
 
         std::vector<std::size_t> wavIndices;
-        if (soundIndex != nullptr && cue.soundName != nullptr && cue.soundName[0] != '\0') {
-            wavIndices = soundIndex->lookupWavStem(cue.soundName);
+        if (soundIndex != nullptr && effectiveSoundName != nullptr && effectiveSoundName[0] != '\0') {
+            wavIndices = soundIndex->lookupWavStem(effectiveSoundName);
             if (!wavIndices.empty()) {
                 ++stats_.wavResolutions;
             }
@@ -364,7 +382,7 @@ public:
                 if (!v.active || !v.looping) continue;
                 if (v.actorId == cue.actorId &&
                     sameCStrOrNull(v.soundGroup.empty() ? nullptr : v.soundGroup.c_str(), cue.soundGroup) &&
-                    sameCStrOrNull(v.soundName.empty() ? nullptr : v.soundName.c_str(), cue.soundName)) {
+                    sameCStrOrNull(v.soundName.empty() ? nullptr : v.soundName.c_str(), effectiveSoundName)) {
                     v.position = cue.position;
                     v.pitchScale = sanitizePitch(cue.pitchScale);
                     if (!wavIndices.empty()) {
@@ -387,7 +405,7 @@ public:
         voice.animalIndex = cue.animalIndex;
         voice.position = cue.position;
         voice.pitchScale = sanitizePitch(cue.pitchScale);
-        if (cue.soundName != nullptr) voice.soundName = cue.soundName;
+        if (effectiveSoundName != nullptr) voice.soundName = effectiveSoundName;
         if (cue.soundGroup != nullptr) voice.soundGroup = cue.soundGroup;
         voice.soundSlot = cue.soundSlot;
         voice.looping = cue.looping;
@@ -396,7 +414,7 @@ public:
             if (std::isfinite(durationOverrideSeconds) && durationOverrideSeconds > 0.0f) {
                 duration = durationOverrideSeconds;
             } else {
-                const float wavDuration = lookupWavDuration(cue.soundName, wavIndices, soundIndex);
+                const float wavDuration = lookupWavDuration(effectiveSoundName, wavIndices, soundIndex);
                 if (wavDuration > 0.0f) {
                     duration = wavDuration;
                     ++stats_.wavDurationHits;
