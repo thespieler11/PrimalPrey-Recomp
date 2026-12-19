@@ -462,4 +462,59 @@ struct CrosshairVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Railgun scope visual state controller (SDWRail, vt=0x005C2254)
+// Grounded in SDWRail::vtable[2] (0x00463E2B):
+//   - "zoomfov"   (0x005F3E20): returns [this+0x19c]
+//   - "zoomed"    (0x005F3E28): returns [this+0x1a0]
+//   - "loadscope" (0x005F3E34): sets [this+0x198] = 1, returns 1
+//   - "usescope"  (0x005F3E40): scope toggle/query
+//   - weaponState ([this+0x80]) == 3 or 4 auto-clears zoomed ([this+0x1a0] = 0)
+//     at 0x00463F1B..0x00463F49.
+// ---------------------------------------------------------------------------
+struct RailgunScopeVisualState {
+    bool scopeLoaded = false;         // [this+0x198]
+    std::int32_t zoomFov = 0;         // [this+0x19c]
+    bool zoomed = false;              // [this+0x1a0]
+    std::int16_t weaponState = 0;     // [this+0x80]
+
+    void enforceAutoUnzoom() noexcept {
+        if (weaponState == 3 || weaponState == 4) {
+            zoomed = false;
+        }
+    }
+
+    // Dispatches SDWRail::vtable[2] (0x00463E2B) string commands.
+    // Matches stock auto-unzoom check on weaponState 3/4 before "loadscope"/"usescope".
+    std::int32_t handleCommand(std::string_view cmd, std::string_view /*arg*/ = {}) noexcept {
+        const std::string lowCmd = detail::toLowerAscii(cmd);
+        if (lowCmd == "zoomfov") {
+            return zoomFov;
+        }
+        if (lowCmd == "zoomed") {
+            return zoomed ? 1 : 0;
+        }
+        enforceAutoUnzoom();
+        if (lowCmd == "loadscope") {
+            scopeLoaded = true;
+            return 1;
+        }
+        if (lowCmd == "usescope") {
+            if (scopeLoaded && weaponState != 3 && weaponState != 4) {
+                zoomed = !zoomed;
+                return zoomed ? 1 : 0;
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    void syncToCrosshair(CrosshairVisualState& crosshair) const noexcept {
+        crosshair.isScope = zoomed;
+        if (zoomed && zoomFov > 0) {
+            crosshair.scopeFovDeg = zoomFov;
+        }
+    }
+};
+
 } // namespace pp::visuals

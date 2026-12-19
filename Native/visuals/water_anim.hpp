@@ -956,6 +956,33 @@ inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
     return out;
 }
 
+// Mirrors SDinosaur::vtable[38] (0x0044DB44, vt=0x005C1EA4):
+//   if (animData == nullptr) return 0.0f (0x005C0F10);
+//   return runSpeed * (baseSpeedFactor * instanceScale);
+inline float computeDinoMaxRunSpeed(const DinoLocomotionSpeedInput& in) noexcept {
+    if (!in.hasAnimData) {
+        return 0.0f;
+    }
+    const float effectiveScale = in.baseSpeedFactor * in.instanceScale;
+    return in.runSpeed * effectiveScale;
+}
+
+// Mirrors SDinosaur::vtable[37] (0x0044D838) target speed scaled by effectiveScale.
+inline float computeDinoEffectiveSpeed(const DinoLocomotionSpeedInput& in) noexcept {
+    const DinoLocomotionSpeedResult r = computeDinoLocomotionSpeed(in);
+    return r.targetSpeed * r.effectiveScale;
+}
+
+// Verified .rdata modifier constants from SDinosaur::vtable[37] (0x0044D838):
+//   0x005C0EF8 (xref 0x0044DA00) = 0.2f
+//   0x005C1F84 (xref 0x0044DA7D) = 0.25f
+//   0x005C1F80 (xref 0x0044DABE) = 0.4f
+//   0x005C1F7C (xref 0x0044DAC4) = 0.6f
+inline constexpr float kStockDinoSpeedMod020 = 0.2f;   // 0x005C0EF8
+inline constexpr float kStockDinoSpeedMod025 = 0.25f;  // 0x005C1F84
+inline constexpr float kStockDinoSpeedMod040 = 0.4f;   // 0x005C1F80
+inline constexpr float kStockDinoSpeedMod060 = 0.6f;   // 0x005C1F7C
+
 struct DinoAnimMachine {
     DinoAnimState current = DinoAnimState::Idle;
     DinoAnimState previous = DinoAnimState::Idle;

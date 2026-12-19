@@ -5745,6 +5745,61 @@ void testCrosshairStateAndDinoSpeedSynthetic() {
     check(approx(computeDinoLocomotionSpeed(sp).targetSpeed, 0.0f), "explicit exempt flag");
 }
 
+void testRailgunScopeAndDinoMaxRunSpeedSynthetic() {
+    using namespace pp::visuals;
+
+    // SDWRail::vtable[2] (0x00463E2B) scope controller
+    RailgunScopeVisualState rail{};
+    rail.zoomFov = 18;
+    check(rail.handleCommand("zoomfov") == 18, "rail zoomfov query");
+    check(rail.handleCommand("zoomed") == 0, "rail initially unzoomed");
+    check(rail.handleCommand("usescope") == 0, "rail usescope ignored before loadscope");
+    check(rail.handleCommand("loadscope") == 1, "rail loadscope returns 1");
+    check(rail.scopeLoaded, "rail scopeLoaded set");
+    check(rail.handleCommand("usescope") == 1, "rail usescope toggles zoomed on");
+    check(rail.handleCommand("zoomed") == 1, "rail zoomed query after toggle");
+
+    CrosshairVisualState ch{};
+    rail.syncToCrosshair(ch);
+    check(ch.isScope && ch.scopeFovDeg == 18, "rail syncToCrosshair zoomed");
+    check(!ch.shouldShowWeapon(), "crosshair hides weapon when rail zoomed");
+
+    // Auto-unzoom on weaponState == 3 or 4 (0x00463F1B..0x00463F49)
+    rail.weaponState = 3;
+    check(rail.handleCommand("usescope") == 0, "rail state 3 blocks usescope");
+    check(!rail.zoomed, "rail state 3 auto-unzooms");
+    rail.weaponState = 0;
+    check(rail.handleCommand("usescope") == 1, "rail re-zooms in state 0");
+    rail.weaponState = 4;
+    rail.enforceAutoUnzoom();
+    check(!rail.zoomed, "rail state 4 auto-unzooms");
+    rail.syncToCrosshair(ch);
+    check(!ch.isScope && ch.shouldShowWeapon(), "crosshair shows weapon after unzoom");
+
+    // SDinosaur::vtable[38] (0x0044DB44) max run speed
+    DinoLocomotionSpeedInput sp{};
+    sp.hasAnimData = false;
+    sp.runSpeed = 9.0f;
+    sp.baseSpeedFactor = 1.5f;
+    sp.instanceScale = 0.8f;
+    check(approx(computeDinoMaxRunSpeed(sp), 0.0f), "maxRunSpeed zero without animData");
+
+    sp.hasAnimData = true;
+    sp.walkSpeed = 3.5f;
+    sp.rawState = 2;
+    check(approx(computeDinoMaxRunSpeed(sp), 10.8f), "maxRunSpeed = runSpeed * base * instance");
+    check(approx(computeDinoEffectiveSpeed(sp), 4.2f), "effectiveSpeed state 2 = walkSpeed * scale");
+
+    sp.rawState = 4;
+    check(approx(computeDinoEffectiveSpeed(sp), 10.8f), "effectiveSpeed state 4 = runSpeed * scale");
+
+    // Verified .rdata constants from SDinosaur::vtable[37] (0x0044D838)
+    check(approx(kStockDinoSpeedMod020, 0.2f), "kStockDinoSpeedMod020 = 0.2f");
+    check(approx(kStockDinoSpeedMod025, 0.25f), "kStockDinoSpeedMod025 = 0.25f");
+    check(approx(kStockDinoSpeedMod040, 0.4f), "kStockDinoSpeedMod040 = 0.4f");
+    check(approx(kStockDinoSpeedMod060, 0.6f), "kStockDinoSpeedMod060 = 0.6f");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -5831,6 +5886,7 @@ int main(int argc, char** argv) {
         testTextureRoutingSynthetic();
         testZoneVisualsSynthetic();
         testCrosshairStateAndDinoSpeedSynthetic();
+        testRailgunScopeAndDinoMaxRunSpeedSynthetic();
     }
 
     if (g_failures != 0) {
