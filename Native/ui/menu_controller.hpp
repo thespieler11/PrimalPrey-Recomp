@@ -1808,6 +1808,8 @@ public:
         }
         const std::string target = *pendingDeleteHunter_;
         pendingDeleteHunter_.reset();
+        const bool matchesActive = flow_.activeProfile().has_value() &&
+                                   isSameProfileOnDisk(flow_.activeProfile()->name, target);
 
         // Pre-load and pre-validate config.cfg before deleting the profile directory
         // so a corrupt config.cfg (or directory squatting at config.cfg) cannot leave
@@ -1816,7 +1818,7 @@ public:
         std::optional<std::filesystem::path> configPath;
         try {
             profile::GameConfig cfg = store_.loadConfig();
-            if (cfg.lastHunter() == target) {
+            if (isSameProfileOnDisk(cfg.lastHunter(), target)) {
                 cfg.setLastHunter("");
                 updatedConfigText = profile::serializeSaveScript(cfg.script);
                 configPath = store_.root().resolveChild(profile::kConfigFileName);
@@ -1837,7 +1839,7 @@ public:
                                 "profile not found to delete: " + target);
         }
 
-        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == target) {
+        if (matchesActive) {
             flow_.clearProfile();
         }
         if (updatedConfigText.has_value()) {
@@ -1912,12 +1914,16 @@ public:
         }
 
         // Pre-load and pre-validate config.cfg before renaming the profile directory.
+        const bool matchesActive = flow_.activeProfile().has_value() &&
+                                   isSameProfileOnDisk(flow_.activeProfile()->name, trimmedOld);
+        const bool matchesPendingDelete = pendingDeleteHunter_.has_value() &&
+                                          isSameProfileOnDisk(*pendingDeleteHunter_, trimmedOld);
         std::optional<std::string> updatedConfigText;
         std::optional<std::filesystem::path> configPath;
         if (trimmedOld != trimmedNew) {
             try {
                 profile::GameConfig cfg = store_.loadConfig();
-                if (cfg.lastHunter() == trimmedOld) {
+                if (isSameProfileOnDisk(cfg.lastHunter(), trimmedOld)) {
                     cfg.setLastHunter(trimmedNew);
                     updatedConfigText = profile::serializeSaveScript(cfg.script);
                     configPath = store_.root().resolveChild(profile::kConfigFileName);
@@ -1939,10 +1945,10 @@ public:
                                 "profile not found: " + std::string(trimmedOld));
         }
 
-        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == trimmedOld) {
+        if (matchesActive) {
             flow_.activeProfile()->name = std::string(trimmedNew);
         }
-        if (pendingDeleteHunter_.has_value() && *pendingDeleteHunter_ == trimmedOld) {
+        if (matchesPendingDelete) {
             pendingDeleteHunter_ = std::string(trimmedNew);
         }
         if (updatedConfigText.has_value()) {
@@ -2467,7 +2473,7 @@ public:
                                     "profile backup not found: " + std::string(trimmedSnapshot));
             }
             if (flow_.activeProfile().has_value() &&
-                flow_.activeProfile()->name == trimmedTarget) {
+                isSameProfileOnDisk(flow_.activeProfile()->name, trimmedTarget)) {
                 if (auto reloaded = profile::loadProfileState(store_, trimmedTarget)) {
                     *flow_.activeProfile() = std::move(*reloaded);
                 }
@@ -7198,6 +7204,22 @@ private:
             return TransitionResult::success();
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "load_last_hunter", {}, ex.what());
+        }
+    }
+
+    bool isSameProfileOnDisk(std::string_view a, std::string_view b) const noexcept {
+        if (a == b) {
+            return true;
+        }
+        if (a.empty() || b.empty()) {
+            return false;
+        }
+        try {
+            const auto pathA = store_.root().resolveNested({"profiles", a});
+            const auto pathB = store_.root().resolveNested({"profiles", b});
+            return profile::detail::sameExistingPath(pathA, pathB);
+        } catch (...) {
+            return false;
         }
     }
 

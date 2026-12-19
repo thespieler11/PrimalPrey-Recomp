@@ -18894,6 +18894,48 @@ void testSandboxStoreCaseOnlyCopyAndRename() {
                 "case-only: renamed profile backup preserved with artifacts");
 }
 
+void testMenuControllerCaseOnlyProfileEdgeCases() {
+    ScopedTempDir tmp("ctrl-case-only");
+    pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
+    pp::ui::CareerCatalog catalog;
+    pp::ui::MenuController ctrl(store, catalog);
+
+    pp::require(ctrl.createHunter("Alice", true).ok, "ctrl-case-only: createHunter Alice");
+    pp::require(ctrl.flow().activeProfile().has_value(),
+                "ctrl-case-only: active profile loaded after createHunter");
+    const std::int64_t initialCredits = ctrl.flow().activeProfile()->credits;
+    pp::require(ctrl.requestDeleteHunter("Alice").ok, "ctrl-case-only: requestDeleteHunter Alice");
+
+    // Case-only rename using different casing updates active profile, pending delete, and last_hunter.
+    pp::require(ctrl.renameHunter("alice", "ALICE").ok, "ctrl-case-only: renameHunter alice->ALICE");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "ALICE",
+                "ctrl-case-only: active profile name updated after case-only rename");
+    pp::require(ctrl.pendingDeleteHunter().has_value() &&
+                    *ctrl.pendingDeleteHunter() == "ALICE",
+                "ctrl-case-only: pending delete hunter updated after case-only rename");
+    pp::require(store.loadConfig().lastHunter() == "ALICE",
+                "ctrl-case-only: config.cfg last_hunter updated after case-only rename");
+    ctrl.cancelDeleteHunter();
+
+    // Backup before modifying credits, then restore via different casing.
+    pp::require(ctrl.backupHunter("ALICE", "snap1").ok, "ctrl-case-only: backupHunter ALICE");
+    ctrl.flow().activeProfile()->credits = initialCredits + 500;
+    pp::require(ctrl.restoreHunterBackup("snap1", "alice", true).ok,
+                "ctrl-case-only: restoreHunterBackup to alice");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->credits == initialCredits,
+                "ctrl-case-only: active profile reloaded after case-mismatched restore");
+
+    // Request delete via lowercase and confirm: must clear both active profile and last_hunter.
+    pp::require(ctrl.requestDeleteHunter("alice").ok, "ctrl-case-only: requestDeleteHunter alice");
+    pp::require(ctrl.confirmDeleteHunter().ok, "ctrl-case-only: confirmDeleteHunter alice");
+    pp::require(!ctrl.flow().activeProfile().has_value(),
+                "ctrl-case-only: active profile cleared after case-mismatched delete");
+    pp::require(store.loadConfig().lastHunter().empty(),
+                "ctrl-case-only: config.cfg last_hunter cleared after case-mismatched delete");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -19074,6 +19116,7 @@ int main(int argc, char** argv) {
         testProfileAdapterCaseInsensitiveDedupAndCanonicalization();
         testDiffAndSessionBridgeCaseInsensitive();
         testSandboxStoreCaseOnlyCopyAndRename();
+        testMenuControllerCaseOnlyProfileEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
