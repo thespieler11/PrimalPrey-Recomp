@@ -54,7 +54,10 @@ inline HRESULT submitSkyPassWithVisualFrame(
     const pp::d3d11::OffscreenPassTarget& target,
     const D3D11VisualFrameBinding& binding,
     const pp::d3d11::BoundarySkyboxParams* skyboxParams = nullptr,
-    float fallbackHorizonY = 0.5f) noexcept {
+    float fallbackHorizonY = 0.5f,
+    bool useFallbackPitch = false,
+    float fallbackPitchRadians = 0.0f,
+    float fallbackVerticalFovRadians = 0.0f) noexcept {
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     if (skyboxParams != nullptr) {
         bool anyFaceBound = false;
@@ -69,6 +72,16 @@ inline HRESULT submitSkyPassWithVisualFrame(
             params.fallbackZenith = binding.skyZenithColor;
             return submitter.drawBoundarySkybox(clampedTarget, params);
         }
+    }
+    if (useFallbackPitch &&
+        std::isfinite(fallbackPitchRadians) &&
+        std::isfinite(fallbackVerticalFovRadians) &&
+        fallbackVerticalFovRadians > 0.0f) {
+        return submitter.drawBoundarySky(
+            clampedTarget,
+            binding.skyZenithColor,
+            fallbackPitchRadians,
+            fallbackVerticalFovRadians);
     }
     return submitter.drawBoundarySky(clampedTarget, binding.skyZenithColor, fallbackHorizonY);
 }
@@ -806,6 +819,11 @@ struct LiveVisualsFramePassInput {
     const std::vector<TransientVisualFx>* transientFx = nullptr;
     const pp::d3d11::BoundarySkyboxParams* skyboxParams = nullptr;
     float skyFallbackHorizonY = 0.5f;
+    // When true and skyFallbackVerticalFovRadians > 0, the gradient sky fallback
+    // tracks camera pitch and FOV instead of pinning the horizon at skyFallbackHorizonY.
+    bool useSkyFallbackPitch = false;
+    float skyFallbackPitchRadians = 0.0f;
+    float skyFallbackVerticalFovRadians = 0.0f;
 
     pp::Matrix viewProjection = pp::identityMatrix();
     std::array<float, 3> cameraPos{0.0f, 0.0f, 0.0f};
@@ -906,7 +924,9 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
 
     // 1. Sky pass.
     HRESULT hr = submitSkyPassWithVisualFrame(
-        submitter, target, binding, input.skyboxParams, input.skyFallbackHorizonY);
+        submitter, target, binding, input.skyboxParams, input.skyFallbackHorizonY,
+        input.useSkyFallbackPitch, input.skyFallbackPitchRadians,
+        input.skyFallbackVerticalFovRadians);
     if (FAILED(hr)) {
         result.firstError = hr;
         return result;

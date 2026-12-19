@@ -903,6 +903,18 @@ object WeatherElementRain:WeatherElement
             check(snowPassRes.succeeded() && snowPassRes.weatherSubmitted,
                   "submitLiveVisualsFrame submits snow sprites with Standard alpha blend");
 
+            // Pitch-aware gradient sky fallback tracks camera pitch and vertical FOV.
+            LiveVisualsFramePassInput pitchSkyIn{};
+            pitchSkyIn.frame = &snowFrame;
+            pitchSkyIn.materials = &windPipe.session().rig.materials;
+            pitchSkyIn.useSkyFallbackPitch = true;
+            pitchSkyIn.skyFallbackPitchRadians = 0.25f;
+            pitchSkyIn.skyFallbackVerticalFovRadians = 0.96f;
+            const LiveVisualsFramePassResult pitchSkyRes =
+                submitLiveVisualsFrame(submitter, target, pitchSkyIn);
+            check(pitchSkyRes.succeeded() && pitchSkyRes.skySubmitted,
+                  "submitLiveVisualsFrame supports pitch/FOV gradient sky fallback");
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
