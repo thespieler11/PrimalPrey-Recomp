@@ -3259,12 +3259,46 @@ void testSoundRuntimeConsoleAndToggles() {
             check(offRt.executeConsoleCommand("sound listener", &diag) &&
                       diag == kMsgListener3DDisabled,
                   "sound listener reports 3D Sound is disabled when sound3d off");
+            check(offRt.executeConsoleCommand("sound drivers", &diag) &&
+                      diag == kMsgSoundDriverNoDrivers,
+                  "sound drivers reports No drivers when sound disabled");
+            check(!offRt.executeConsoleCommand("sound driver SoftwareAudioMixer", &diag) &&
+                      diag == kMsgSoundDriverNoDrivers,
+                  "sound driver returns false and No drivers when sound disabled");
             offRt.bank().addClip(makeConstClip("test_cleanup_clip", 44100, 128, 1000));
             check(offRt.executeConsoleCommand("sound cleanup", &diag) &&
                       diag.find(kMsgSoundCleanup) == 0 &&
                       diag.find(std::string(kMsgSoundBufferCleanupReleasePrefix) + "test_cleanup_clip.") != std::string::npos &&
                       diag.find(std::string(kMsgSoundBufferCleanupTotalsPrefix) + "1, Memory = 256.") != std::string::npos,
                   "sound cleanup reports SDXSound::Cleanup and SDXSoundBuffer::Cleanup totals");
+        }
+        {
+            SoftwareAudioMixer drvMixer(44100);
+            SoundRuntime drvRt(drvMixer);
+            check(drvRt.executeConsoleCommand("sound drivers", &diag) &&
+                      diag.find(std::string(kMsgSoundDriversEnumeratedPrefix) + "1 found") == 0 &&
+                      diag.find(kMsgSoundDriverFound) != std::string::npos,
+                  "sound drivers enumerates SoftwareAudioMixer when enabled");
+            check(drvRt.executeConsoleCommand("sound driver SoftwareAudioMixer", &diag) &&
+                      diag.find("index=0") != std::string::npos,
+                  "sound driver resolves SoftwareAudioMixer to index 0");
+            check(!drvRt.executeConsoleCommand("sound driver missing.dll", &diag) &&
+                      diag == std::string(kMsgSoundDriverModuleNotFoundPrefix) + "missing.dll not found",
+                  "sound driver reports module not found for unknown module");
+            check(drvRt.executeConsoleCommand("sound caps", &diag) &&
+                      diag.find(kMsgSoundDoesDriverSupport3DHW) == 0 &&
+                      diag.find(kMsgCapMaxHw3DAll) != std::string::npos &&
+                      diag.find(kMsgCapMaxFreeBlockSoundCardMem) != std::string::npos,
+                  "sound caps reports 3D HW and sound card memory capability lines");
+            drvRt.bank().addClip(makeConstClip("dur_clip", 22050, 22050, 500));
+            check(drvRt.executeConsoleCommand("sound duration dur_clip", &diag) &&
+                      diag.find("dur_clip duration=1.000s") == 0 &&
+                      diag.find("frames=22050") != std::string::npos &&
+                      diag.find("rate=22050") != std::string::npos,
+                  "sound duration computes authentic PCM clip duration");
+            check(!drvRt.executeConsoleCommand("sound duration no_such_clip", &diag) &&
+                      diag == kMsgSoundBufferDurationInvalid,
+                  "sound duration reports Invalid Sound Buffer Object for missing clip");
         }
 
         check(runtime.executeConsoleCommand("sound queued", &diag) &&

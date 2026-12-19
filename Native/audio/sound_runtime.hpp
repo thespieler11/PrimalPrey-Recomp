@@ -99,6 +99,38 @@ inline constexpr std::string_view kMsgSoundCreateInitialized =
     "[SDXSound::Create] : Sound Object Initialized.";                             // 0x0060B138
 inline constexpr std::string_view kMsgListener3DCreated =
     "[SDXSound3DListener::Create] : 3D-Listener Created";                         // 0x0060BB04
+inline constexpr std::string_view kMsgSoundBufferDurationInvalid =
+    "[SDXSoundBuffer::GetDuration] : Invalid Sound Buffer Object.";               // 0x0060AF10
+inline constexpr std::string_view kMsgSoundBufferDurationNoFormat =
+    "[SDXSoundBuffer::GetDuration] : Could not get format.";                      // 0x0060AF50
+inline constexpr std::string_view kMsgSoundDriversEnumeratedPrefix =
+    "Sound drivers enumerated, ";                                                 // 0x0060B2F0 ("%d found")
+inline constexpr std::string_view kMsgSoundDriverNoDrivers =
+    "[SDXSound::GetDriverIndexFromModule] : No drivers";                          // 0x0060B314
+inline constexpr std::string_view kMsgSoundDriverModuleNotFoundPrefix =
+    "[SDXSound::GetDriverIndexFromModule] : Module ";                             // 0x0060B348 ("%s not found")
+inline constexpr std::string_view kMsgSoundDoesDriverSupport3DHW =
+    "[SDXSound::DoesDriverSupport3DHW]";                                          // 0x0060B384
+inline constexpr std::string_view kMsgSoundDriverFound =
+    "SOUND DRIVER FOUND:";                                                        // 0x0060B3E4
+inline constexpr std::string_view kMsgCapMaxHw3DAll =
+    "Max HW 3D All Buffers";                                                      // 0x0060B568
+inline constexpr std::string_view kMsgCapMaxHw3DStatic =
+    "Max HW 3D Static Buffers";                                                   // 0x0060B584
+inline constexpr std::string_view kMsgCapMaxHw3DStreaming =
+    "Max HW 3D Streaming Buffers";                                                // 0x0060B5A4
+inline constexpr std::string_view kMsgCapFreeHw3DAll =
+    "Free HW 3D All Buffers";                                                     // 0x0060B5C4
+inline constexpr std::string_view kMsgCapFreeHw3DStatic =
+    "Free HW 3D Static Buffers";                                                  // 0x0060B5E0
+inline constexpr std::string_view kMsgCapFreeHw3DStreaming =
+    "Free HW 3D Streaming Buffers";                                               // 0x0060B600
+inline constexpr std::string_view kMsgCapTotalSoundCardMem =
+    "Total Sound Card Memory";                                                    // 0x0060B624
+inline constexpr std::string_view kMsgCapFreeSoundCardMem =
+    "Free Sound Card Memory";                                                     // 0x0060B640
+inline constexpr std::string_view kMsgCapMaxFreeBlockSoundCardMem =
+    "Max Free Block of Sound Card Memory";                                        // 0x0060B65C
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -313,11 +345,32 @@ public:
     // status matching VAs 0x0060BB04 and 0x005FBF54 plus current listener basis.
     std::string formatListenerStatus() const;
 
+    // Format authentic `SDXSound` driver enumeration report matching VAs
+    // 0x0060B2F0 ("Sound drivers enumerated, %d found") and 0x0060B3E4
+    // ("SOUND DRIVER FOUND:").
+    std::string formatSoundDriversReport() const;
+
+    // Look up a driver index by module name matching VA 0x0060B314 / 0x0060B348.
+    // Returns 0 for the active headless software mixer module, or -1 if not found.
+    int findDriverIndexByModule(std::string_view moduleName,
+                                std::string* outMessage = nullptr) const;
+
+    // Format authentic `SDXSound` 3D HW / card memory capability report matching
+    // VAs 0x0060B384 and 0x0060B568..0x0060B65C.
+    std::string formatSoundCapsReport() const;
+
+    // Format authentic `SDXSoundBuffer::GetDuration` query for a loaded clip stem,
+    // matching VAs 0x0060AF10 and 0x0060AF50 on missing/invalid buffers.
+    std::string formatBufferDuration(std::string_view stem) const;
+
     // Unified console command dispatcher handling:
     //   "sound" / "sound help" / "sound ?"
     //   "sound init [driverName]"
     //   "sound cleanup" / "sound reset"
     //   "sound listener"
+    //   "sound drivers" / "sound driver <module>"
+    //   "sound caps"
+    //   "sound duration <stem>"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"

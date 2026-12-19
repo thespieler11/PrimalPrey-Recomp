@@ -1064,3 +1064,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 54)
 - Build `2363` (`Run-AudioHud.ps1 -Action build -Num 2363`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.30s` (`Exit=0`). (Earlier build `2360` had a helper name typo `makeToneClip` → `makeConstClip`; build `2361` passed in `3.13s`; full CTest `2362` caught `sound listener` running after `runtime.setSound3DEnabled(false)` and was fixed by using a fresh `SoundRuntime`.)
 - Full CTest `2364` (no filter, 82 tests): `82/82` passed (`100%`, `20.30 sec`, `Exit=0`).
+
+## Implemented (Turn 55)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SDXSound` driver enumeration, hardware 3D/card memory capability labels, and `SDXSoundBuffer::GetDuration`:
+  - `kMsgSoundBufferDurationInvalid` (`0x0060AF10`), `kMsgSoundBufferDurationNoFormat` (`0x0060AF50`).
+  - `kMsgSoundDriversEnumeratedPrefix` (`0x0060B2F0`), `kMsgSoundDriverNoDrivers` (`0x0060B314`), `kMsgSoundDriverModuleNotFoundPrefix` (`0x0060B348`), `kMsgSoundDoesDriverSupport3DHW` (`0x0060B384`), `kMsgSoundDriverFound` (`0x0060B3E4`).
+  - `kMsgCapMaxHw3DAll` (`0x0060B568`), `kMsgCapMaxHw3DStatic` (`0x0060B584`), `kMsgCapMaxHw3DStreaming` (`0x0060B5A4`), `kMsgCapFreeHw3DAll` (`0x0060B5C4`), `kMsgCapFreeHw3DStatic` (`0x0060B5E0`), `kMsgCapFreeHw3DStreaming` (`0x0060B600`), `kMsgCapTotalSoundCardMem` (`0x0060B624`), `kMsgCapFreeSoundCardMem` (`0x0060B640`), `kMsgCapMaxFreeBlockSoundCardMem` (`0x0060B65C`).
+- Added `SoundRuntime::formatSoundDriversReport()`, `SoundRuntime::findDriverIndexByModule()`, `SoundRuntime::formatSoundCapsReport()` (`// PLACEHOLDER: pending PrimalPrey.exe parity` for headless software mixer caps), and `SoundRuntime::formatBufferDuration()` (computes authentic duration from `AudioClip::pcm.size() / AudioClip::sampleRate`).
+- Routed `sound drivers`, `sound driver <module>`, `sound caps`, and `sound duration <stem>` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests covering `sound drivers` (enabled and disabled), `sound driver <module>` (enabled match, unknown module, and disabled), `sound caps`, and `sound duration <stem>` (authentic 1.000s duration for 22,050-frame 22,050 Hz clip and missing-buffer diagnostic).
+
+## Verification (Turn 55)
+- Build `2368` (`Run-AudioHud.ps1 -Action build -Num 2368`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.18s` (`Exit=0`). (Build `2365` caught `clip->samples` vs `clip->pcm`, fixed in `2366`; full CTest `2367` caught disabled-sound checks placed after `sound cleanup` which calls `reset()`, fixed in `2368`.)
+- Full CTest `2369` (no filter, 82 tests): `82/82` passed (`100%`, `21.13 sec`, `Exit=0`).

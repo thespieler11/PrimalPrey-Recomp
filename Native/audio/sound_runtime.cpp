@@ -1002,6 +1002,10 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " INIT [driver] - Shows [SDinoSound::Initialize] diagnostics\n"
        << " CLEANUP|RESET - Releases sound buffers and resets runtime state\n"
        << " LISTENER - Shows 3D listener state\n"
+       << " DRIVERS - Lists enumerated sound drivers\n"
+       << " DRIVER <module> - Looks up a sound driver index by module name\n"
+       << " CAPS - Shows hardware 3D buffer and sound card memory capabilities\n"
+       << " DURATION <stem> - Reports duration of a loaded sound buffer\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
        << " STOP [id] - Stops one or all playing sounds";
     return ss.str();
@@ -1057,6 +1061,74 @@ std::string SoundRuntime::formatListenerStatus() const {
        << listener_.right.z << ")"
        << " up=(" << listener_.up.x << "," << listener_.up.y << ","
        << listener_.up.z << ")";
+    return ss.str();
+}
+
+std::string SoundRuntime::formatSoundDriversReport() const {
+    if (!soundEnabled_) {
+        return std::string(kMsgSoundDriverNoDrivers);
+    }
+    // PLACEHOLDER: pending PrimalPrey.exe parity (single headless software driver)
+    std::ostringstream ss;
+    ss << kMsgSoundDriversEnumeratedPrefix << 1 << " found\n"
+       << kMsgSoundDriverFound << " SoftwareAudioMixer (index=0, 3dhw=0)";
+    return ss.str();
+}
+
+int SoundRuntime::findDriverIndexByModule(std::string_view moduleName,
+                                          std::string* outMessage) const {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundDriverNoDrivers);
+        }
+        return -1;
+    }
+    const std::string lower = toLowerAscii(moduleName);
+    if (lower == "softwareaudiomixer" || lower == "software" || lower == "default") {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundDriverFound) +
+                          " SoftwareAudioMixer (index=0)";
+        }
+        return 0;
+    }
+    if (outMessage) {
+        *outMessage = std::string(kMsgSoundDriverModuleNotFoundPrefix) +
+                      std::string(moduleName) + " not found";
+    }
+    return -1;
+}
+
+std::string SoundRuntime::formatSoundCapsReport() const {
+    // PLACEHOLDER: pending PrimalPrey.exe parity (headless software mixer reports 0 HW caps)
+    std::ostringstream ss;
+    ss << kMsgSoundDoesDriverSupport3DHW << " : 0\n"
+       << kMsgCapMaxHw3DAll << " : 0\n"
+       << kMsgCapMaxHw3DStatic << " : 0\n"
+       << kMsgCapMaxHw3DStreaming << " : 0\n"
+       << kMsgCapFreeHw3DAll << " : 0\n"
+       << kMsgCapFreeHw3DStatic << " : 0\n"
+       << kMsgCapFreeHw3DStreaming << " : 0\n"
+       << kMsgCapTotalSoundCardMem << " : 0\n"
+       << kMsgCapFreeSoundCardMem << " : 0\n"
+       << kMsgCapMaxFreeBlockSoundCardMem << " : 0";
+    return ss.str();
+}
+
+std::string SoundRuntime::formatBufferDuration(std::string_view stem) const {
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        return std::string(kMsgSoundBufferDurationInvalid);
+    }
+    if (clip->sampleRate == 0) {
+        return std::string(kMsgSoundBufferDurationNoFormat);
+    }
+    const double sec =
+        static_cast<double>(clip->pcm.size()) / static_cast<double>(clip->sampleRate);
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(3);
+    ss << clip->stem << " duration=" << sec << "s"
+       << " frames=" << clip->pcm.size()
+       << " rate=" << clip->sampleRate;
     return ss.str();
 }
 
@@ -1246,6 +1318,23 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 2 && tokens[1] == "listener") {
             if (outMessage) *outMessage = formatListenerStatus();
             return true;
+        }
+        if (tokens.size() == 2 && tokens[1] == "drivers") {
+            if (outMessage) *outMessage = formatSoundDriversReport();
+            return true;
+        }
+        if (tokens.size() == 3 && tokens[1] == "driver") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return findDriverIndexByModule(rawTokens[2], outMessage) >= 0;
+        }
+        if (tokens.size() == 2 && tokens[1] == "caps") {
+            if (outMessage) *outMessage = formatSoundCapsReport();
+            return true;
+        }
+        if (tokens.size() == 3 && tokens[1] == "duration") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            if (outMessage) *outMessage = formatBufferDuration(rawTokens[2]);
+            return bank_.findClip(rawTokens[2]) != nullptr;
         }
         if (tokens.size() == 2 && tokens[1] == "show") {
             if (outMessage) *outMessage = formatSoundStatus();
