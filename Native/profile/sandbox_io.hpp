@@ -711,6 +711,49 @@ inline std::size_t removeBindsForCommand(SaveScript& script, std::string_view co
     return changed;
 }
 
+// Returns all unique keys bound to <command> (primary or secondary) using
+// last-wins semantics per key.
+inline std::vector<std::string> findBindKeysForCommand(const SaveScript& script,
+                                                       std::string_view command) {
+    std::vector<std::string> keys;
+    if (command.empty()) {
+        return keys;
+    }
+    for (const auto& bind : listBindRecords(script)) {
+        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+            keys.push_back(bind.key);
+        }
+    }
+    return keys;
+}
+
+// Moves the last-wins binding from <oldKey> to <newKey>.
+// Returns false if <oldKey> has no binding. If <oldKey> == <newKey> and exists,
+// returns true without modifying entries. Validates both key names.
+inline bool remapBindKey(SaveScript& script,
+                         std::string_view oldKey,
+                         std::string_view newKey) {
+    require(!oldKey.empty() && !newKey.empty(), "bind key must not be empty");
+    for (unsigned char c : oldKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : newKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    const auto existing = getLastBindRecord(script, oldKey);
+    if (!existing.has_value()) {
+        return false;
+    }
+    if (oldKey == newKey) {
+        return true;
+    }
+    removeBindRecord(script, oldKey);
+    upsertBindRecord(script, newKey, existing->primaryCommand, existing->secondaryCommand, true);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -957,6 +1000,12 @@ struct GameConfig {
     }
     std::size_t unbindCommand(std::string_view command) {
         return removeBindsForCommand(script, command);
+    }
+    std::vector<std::string> keysForCommand(std::string_view command) const {
+        return findBindKeysForCommand(script, command);
+    }
+    bool remapBindKey(std::string_view oldKey, std::string_view newKey) {
+        return pp::profile::remapBindKey(script, oldKey, newKey);
     }
 };
 

@@ -6761,7 +6761,7 @@ void testLoaderBackgroundKeysAndControlBindingCommands() {
                     kControlMissionRecapCmd == "showmission",
                 "control cmds: exact authentic command strings");
 
-    pp::require(kDefaultControlBindings.size() == 9u,
+    pp::require(kDefaultControlBindings.size() == 10u,
                 "control bindings: expected 9 paired entries");
     pp::require(findControlCommand(kControlReloadWeaponLabel) == "reload",
                 "control bindings: Reload Weapon -> reload");
@@ -6787,7 +6787,7 @@ void testControlsViewAndMenuConfigCvars() {
                 "controls view: screenKey should be controls");
     pp::require(vm.title == "Controls",
                 "controls view: title should be Controls");
-    pp::require(!vm.summaryLines.empty() && vm.summaryLines[0] == "Bindings: 9",
+    pp::require(!vm.summaryLines.empty() && vm.summaryLines[0] == "Bindings: 10",
                 "controls view: summaryLines should report 9 bindings");
     pp::require(vm.rows.size() == kDefaultControlBindings.size(),
                 "controls view: row count should match kDefaultControlBindings");
@@ -7366,6 +7366,65 @@ void testSandboxBindHelpersAndControllerBindings() {
         pp::require(cfg.binds().empty(), "GameConfig::clearBinds empties binds");
         pp::require(cfg.lastHunter() == "Rex", "GameConfig::clearBinds preserves cvars");
     }
+
+    // Callbox command in kDefaultControlBindings and findControlLabel helper.
+    pp::require(pp::ui::kDefaultControlBindings.size() == 10u,
+                "kDefaultControlBindings includes callbox entry");
+    pp::require(pp::ui::findControlCommand("Call Box") == pp::ui::kControlCallboxCmd,
+                "findControlCommand resolves Call Box to set weapon callbox");
+    pp::require(pp::ui::findControlLabel(pp::ui::kControlCallboxCmd) == "Call Box",
+                "findControlLabel resolves set weapon callbox");
+    pp::require(pp::ui::findControlLabel(pp::ui::kControlReloadCmd) ==
+                    pp::ui::kControlReloadWeaponLabel,
+                "findControlLabel resolves reload");
+    pp::require(pp::ui::findControlLabel("unknown_cmd").empty(),
+                "findControlLabel returns empty for unknown command");
+
+    // GameConfig::keysForCommand and remapBindKey convenience helpers.
+    {
+        GameConfig cfg;
+        cfg.setBind("r", "reload");
+        cfg.setBind("b", "usebinoculars", "usethermal");
+        cfg.setBind("b", "usebinoculars", "usenightvision");
+        const auto binocKeys = cfg.keysForCommand("usebinoculars");
+        pp::require(binocKeys.size() == 1u && binocKeys[0] == "b",
+                    "keysForCommand uses last-wins semantics");
+        pp::require(cfg.keysForCommand("usethermal").empty(),
+                    "keysForCommand ignores overwritten bind entry");
+        pp::require(cfg.keysForCommand("usenightvision").size() == 1u,
+                    "keysForCommand finds secondary command in last-wins entry");
+        pp::require(cfg.keysForCommand("").empty(), "keysForCommand empty returns empty");
+        pp::require(!cfg.remapBindKey("missing", "f"),
+                    "remapBindKey returns false for unbound source key");
+        pp::require(cfg.remapBindKey("r", "r"),
+                    "remapBindKey same-key is no-op returning true");
+        pp::require(cfg.remapBindKey("r", "f"),
+                    "remapBindKey moves reload bind from r to f");
+        pp::require(!cfg.bindForKey("r").has_value(),
+                    "old key r removed after remapBindKey");
+        pp::require(cfg.bindForKey("f").has_value() &&
+                        cfg.bindForKey("f")->primaryCommand == "reload",
+                    "new key f carries reload command after remapBindKey");
+    }
+
+    // MenuController::remapControlBind and MainMenu remap_bind dispatchAction.
+    pp::require(ctrl.setControlBind("r", "reload").ok, "set r bind for remap ok");
+    pp::require(ctrl.dispatchAction("remap_bind", "r=f").ok,
+                "dispatchAction remap_bind r=f ok");
+    pp::require(!ctrl.bindForKey("r").has_value(), "r unbound after dispatch remap_bind");
+    pp::require(ctrl.bindForKey("f").has_value() &&
+                    ctrl.bindForKey("f")->primaryCommand == "reload",
+                "f bound to reload after dispatch remap_bind");
+    pp::require(ctrl.dispatchAction("remap_bind", "f=r").ok,
+                "remap f back to r ok");
+    pp::require(!ctrl.remapControlBind("missing", "z").ok,
+                "remapControlBind fails for unbound source key");
+    pp::require(!ctrl.remapControlBind(" ", "z").ok,
+                "remapControlBind rejects whitespace old key");
+    pp::require(!ctrl.dispatchAction("remap_bind", "missing_equals").ok,
+                "dispatchAction remap_bind rejects missing '='");
+    pp::require(!ctrl.dispatchAction("remap_bind", "r=").ok,
+                "dispatchAction remap_bind rejects empty new key");
 
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();

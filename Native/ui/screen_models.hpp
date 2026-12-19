@@ -382,10 +382,13 @@ struct ControlBindingEntry {
     std::string_view command;
 };
 
-inline constexpr std::array<ControlBindingEntry, 9> kDefaultControlBindings = {{
+inline constexpr std::array<ControlBindingEntry, 10> kDefaultControlBindings = {{
     {kControlReloadWeaponLabel, kControlReloadCmd},
     {kControlCrouchLabel, kControlCrouchCmd},
     {kControlCollectDinoLabel, kControlCollectDinoCmd},
+    // Label is descriptive; binary string dump lists "set weapon callbox" at
+    // 0x005FA20C / 0x005F74AC without an adjacent display label.
+    {"Call Box", kControlCallboxCmd},
     {kControlStasisMineLabel, kControlStasisMineCmd},
     {kControlBinocularsLabel, kControlBinocularsCmd},
     {kControlThermalOpticsLabel, kControlThermalOpticsCmd},
@@ -398,6 +401,15 @@ inline constexpr std::string_view findControlCommand(std::string_view label) noe
     for (const auto& entry : kDefaultControlBindings) {
         if (entry.label == label) {
             return entry.command;
+        }
+    }
+    return {};
+}
+
+inline constexpr std::string_view findControlLabel(std::string_view command) noexcept {
+    for (const auto& entry : kDefaultControlBindings) {
+        if (entry.command == command) {
+            return entry.label;
         }
     }
     return {};

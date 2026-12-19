@@ -625,6 +625,31 @@ public:
         return TransitionResult::success();
     }
 
+    // Moves the binding for <oldKey> to <newKey> inside sandbox config.cfg.
+    TransitionResult remapControlBind(std::string_view oldKey, std::string_view newKey) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
+            return failAndTrace(cur, cur, "remap_bind", oldKey,
+                                "both old and new bind keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool remapped = false;
+        try {
+            cfg = store_.loadConfig();
+            remapped = cfg.remapBindKey(oldKey, newKey);
+            if (!remapped) {
+                return failAndTrace(cur, cur, "remap_bind", oldKey,
+                                    "bind not found for key: " + std::string(oldKey));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remap_bind", oldKey, ex.what());
+        }
+        lastStatus_ = "Remapped " + std::string(oldKey) + " to " + std::string(newKey);
+        recordTrace(cur, cur, "remap_bind", newKey, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
     TransitionResult toggleSetting(std::string_view cvarKey) {
         const ScreenId cur = flow_.currentScreen();
@@ -863,6 +888,22 @@ public:
             }
             if (actionId == "unbind_command") {
                 return unbindControlCommand(payload);
+            }
+            if (actionId == "remap_bind") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldKey>=<newKey>' payload for remap_bind");
+                }
+                const std::string_view oldKey = payload.substr(0, eq);
+                const std::string_view newKey = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldKey>=<newKey>' payload for remap_bind");
+                }
+                return remapControlBind(oldKey, newKey);
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {
