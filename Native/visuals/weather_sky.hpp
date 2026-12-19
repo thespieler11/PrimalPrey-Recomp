@@ -670,12 +670,18 @@ inline void stepWeatherState(WeatherSimulationState& state,
     }
 
     // Wind-coupled horizontal drift scaled by dragFactor.
-    const auto windXZ = state.wind.velocityXZ();
+    const auto windXZ = state.wind.sanitized().velocityXZ();
     const float dragScale = std::isfinite(activeSpec->dragFactor)
         ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
         : 0.0f;
     const float dX = windXZ[0] * dragScale * dt;
     const float dZ = windXZ[1] * dragScale * dt;
+    if (!std::isfinite(state.particleDriftXZ[0])) {
+        state.particleDriftXZ[0] = 0.0f;
+    }
+    if (!std::isfinite(state.particleDriftXZ[1])) {
+        state.particleDriftXZ[1] = 0.0f;
+    }
     if (std::isfinite(dX) && std::isfinite(state.particleDriftXZ[0] + dX)) {
         state.particleDriftXZ[0] += dX;
     }
@@ -716,9 +722,13 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
                                                 const WeatherElementSpec* activeSpec,
                                                 const WeatherProfile* profile = nullptr) {
     WeatherRenderDesc out{};
+    const auto safeFinite = [](float v) noexcept {
+        return std::isfinite(v) ? v : 0.0f;
+    };
     out.activeParticles = std::max(0, state.activeParticles);
-    out.driftXZ = state.particleDriftXZ;
-    out.windVelocityXZ = state.wind.velocityXZ();
+    out.driftXZ = {safeFinite(state.particleDriftXZ[0]), safeFinite(state.particleDriftXZ[1])};
+    const auto rawWindXZ = state.wind.sanitized().velocityXZ();
+    out.windVelocityXZ = {safeFinite(rawWindXZ[0]), safeFinite(rawWindXZ[1])};
     out.wetSurface = state.wetSurface;
     out.lightningFlash = std::isfinite(state.lightningFlash)
         ? std::clamp(state.lightningFlash, 0.0f, 1.0f)
@@ -769,10 +779,14 @@ inline const ThunderCue* selectEligibleThunderCue(const WeatherProfile& profile,
     if (!activeSpec || !activeSpec->hasThunder) {
         return nullptr;
     }
-    if (state.activeParticles <= 0 || state.thunderCooldownSec > 0.0f) {
+    if (state.activeParticles <= 0 ||
+        !std::isfinite(state.thunderCooldownSec) ||
+        state.thunderCooldownSec > 0.0f) {
         return nullptr;
     }
-    const float p = std::clamp(state.precipitation, 0.0f, 1.0f);
+    const float p = std::isfinite(state.precipitation)
+        ? std::clamp(state.precipitation, 0.0f, 1.0f)
+        : 0.0f;
     std::size_t eligibleCount = 0;
     for (const auto& cue : profile.thunderCues) {
         if (p >= cue.minPrecip && p <= cue.maxPrecip) {
@@ -824,11 +838,17 @@ inline float weatherHashUnitFloat(std::uint32_t seed, std::uint32_t index, std::
 }
 
 inline float wrapSignedBox(float value, float boxSize) noexcept {
-    if (boxSize <= 0.0f) {
+    if (!std::isfinite(value) || !std::isfinite(boxSize) || boxSize <= 0.0f) {
         return 0.0f;
     }
     const float half = boxSize * 0.5f;
+    if (!std::isfinite(half) || !std::isfinite(value + half)) {
+        return 0.0f;
+    }
     float w = std::fmod(value + half, boxSize);
+    if (!std::isfinite(w)) {
+        return 0.0f;
+    }
     if (w < 0.0f) {
         w += boxSize;
     }

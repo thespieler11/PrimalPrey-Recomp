@@ -11077,6 +11077,73 @@ void testDrawBatcherAndFloraAlphaSanitizationSynthetic() {
     }
 }
 
+void testWeatherStateAndThunderSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    WeatherProfile profile{};
+    profile.thunderCues.push_back({0.0f, 1.0f, "Weather:thunder01"});
+
+    WeatherElementSpec rain{};
+    rain.name = "WeatherElementRain";
+    rain.minElements = 10;
+    rain.maxElements = 100;
+    rain.dragFactor = 0.1f;
+    rain.fallRate = 8.0f;
+    rain.hasThunder = true;
+
+    // 1. stepWeatherState resets NaN/Inf particleDriftXZ and sanitizes wind.
+    WeatherSimulationState ws{};
+    ws.precipitation = 0.5f;
+    ws.wind.directionDeg = nan;
+    ws.wind.speedMps = inf;
+    ws.particleDriftXZ = {nan, inf};
+    stepWeatherState(ws, &rain, 0.25f);
+    check(std::isfinite(ws.particleDriftXZ[0]) && std::isfinite(ws.particleDriftXZ[1]),
+          "stepWeatherState resets non-finite particleDriftXZ and sanitizes wind");
+    check(approx(ws.particleDriftXZ[0], 0.0f) && approx(ws.particleDriftXZ[1], 0.0f),
+          "stepWeatherState leaves particleDriftXZ at 0 when wind is non-finite");
+
+    // 2. buildWeatherRenderDesc sanitizes non-finite driftXZ and wind.
+    WeatherSimulationState dirty{};
+    dirty.activeParticles = 25;
+    dirty.particleDriftXZ = {nan, -inf};
+    dirty.wind.directionDeg = inf;
+    dirty.wind.speedMps = nan;
+    const WeatherRenderDesc wr = buildWeatherRenderDesc(dirty, &rain, &profile);
+    check(std::isfinite(wr.driftXZ[0]) && std::isfinite(wr.driftXZ[1]) &&
+              std::isfinite(wr.windVelocityXZ[0]) && std::isfinite(wr.windVelocityXZ[1]),
+          "buildWeatherRenderDesc sanitizes non-finite driftXZ and windVelocityXZ");
+    check(approx(wr.driftXZ[0], 0.0f) && approx(wr.driftXZ[1], 0.0f),
+          "buildWeatherRenderDesc zeroes non-finite driftXZ");
+
+    // 3. selectEligibleThunderCue rejects NaN/Inf cooldown and NaN precipitation.
+    WeatherSimulationState cueState{};
+    cueState.activeParticles = 50;
+    cueState.precipitation = 0.6f;
+    cueState.thunderCooldownSec = nan;
+    check(selectEligibleThunderCue(profile, cueState, &rain, 0) == nullptr,
+          "selectEligibleThunderCue rejects NaN thunderCooldownSec");
+    cueState.thunderCooldownSec = 0.0f;
+    cueState.precipitation = nan;
+    check(selectEligibleThunderCue(profile, cueState, &rain, 0) != nullptr,
+          "selectEligibleThunderCue clamps NaN precipitation to 0 (matching [0,1] cue)");
+    cueState.precipitation = 0.6f;
+    WeatherProfile highCueProfile{};
+    highCueProfile.thunderCues.push_back({0.5f, 1.0f, "Weather:thunder02"});
+    cueState.precipitation = nan;
+    check(selectEligibleThunderCue(highCueProfile, cueState, &rain, 0) == nullptr,
+          "selectEligibleThunderCue does not match [0.5,1] cue on NaN precipitation");
+
+    // 4. detail::wrapSignedBox handles NaN/Inf cleanly.
+    check(approx(detail::wrapSignedBox(nan, 10.0f), 0.0f) &&
+              approx(detail::wrapSignedBox(inf, 10.0f), 0.0f) &&
+              approx(detail::wrapSignedBox(3.0f, nan), 0.0f) &&
+              approx(detail::wrapSignedBox(3.0f, inf), 0.0f),
+          "wrapSignedBox returns 0 for non-finite inputs");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11210,6 +11277,7 @@ int main(int argc, char** argv) {
         testWeatherBatchDistAndRigWindSanitizationSynthetic();
         testEquipAndModelCameraDistanceSanitizationSynthetic();
         testDrawBatcherAndFloraAlphaSanitizationSynthetic();
+        testWeatherStateAndThunderSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
