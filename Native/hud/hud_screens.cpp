@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -111,7 +112,7 @@ bool parseLayoutCommand(std::string_view command, ScreenLayoutCommand& out) {
     std::vector<std::string> tokens;
     std::string cur;
     for (char c : command) {
-        if (c == ' ' || c == '\t') {
+        if (std::isspace(static_cast<unsigned char>(c))) {
             if (!cur.empty()) {
                 tokens.push_back(std::move(cur));
                 cur.clear();

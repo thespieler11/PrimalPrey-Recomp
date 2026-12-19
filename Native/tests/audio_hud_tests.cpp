@@ -10463,6 +10463,43 @@ object HexDino
                       "HudRuntime accepts 'no' bool");
                 check(hr.executeConsoleCommand("cl_hud yes", &msg) && hr.config().clHud,
                       "HudRuntime accepts 'yes' bool");
+
+                // Integer/unsigned parser hardening in SoundRuntime.
+                check(sr.executeConsoleCommand("sound format 44100 2 16", &msg),
+                      "SoundRuntime accepts valid unsigned format tokens");
+                check(!sr.executeConsoleCommand("sound format +44100 2 16", &msg),
+                      "SoundRuntime rejects leading '+' unsigned token");
+                check(!sr.executeConsoleCommand("sound format -44100 2 16", &msg),
+                      "SoundRuntime rejects negative unsigned token");
+                check(!sr.executeConsoleCommand("sound format 0xAC44 2 16", &msg),
+                      "SoundRuntime rejects hex unsigned token");
+                check(!sr.executeConsoleCommand("sound format 44100 65536 16", &msg),
+                      "SoundRuntime rejects uint16 overflow in sound format");
+                check(sr.executeConsoleCommand("sound error -2005401480", &msg),
+                      "SoundRuntime accepts negative 32-bit signed int error code");
+                check(!sr.executeConsoleCommand("sound error 2147483648", &msg),
+                      "SoundRuntime rejects INT_MAX+1 overflow");
+                check(!sr.executeConsoleCommand("sound error 0x10", &msg),
+                      "SoundRuntime rejects hex prefix in signed int parser");
+
+                // parseLayoutCommand and CallBoxState whitespace symmetry (\v / \f).
+                pp::hud::ScreenLayoutCommand layoutCmd{};
+                check(pp::hud::parseLayoutCommand("layout\vs\fhud\tscreens.scr:hudtime", layoutCmd) &&
+                          layoutCmd.op == pp::hud::ScreenCommandOp::Show &&
+                          layoutCmd.layer == "hud" &&
+                          layoutCmd.target == "screens.scr:hudtime",
+                      "parseLayoutCommand accepts vertical-tab and form-feed whitespace");
+                check(!pp::hud::parseLayoutCommand("layout s hud\rscreens.scr:hudtime", layoutCmd),
+                      "parseLayoutCommand rejects CR in command");
+
+                pp::hud::CallBoxState cb;
+                cb.setTargets(pp::hud::makeDefaultCallBoxTargets());
+                check(cb.executeCommand("usecallbox\vyes", nullptr, &msg) && cb.isEquipped(),
+                      "CallBoxState accepts vertical-tab and 'yes' bool");
+                check(cb.executeCommand("usecallbox\fno", nullptr, &msg) && !cb.isEquipped(),
+                      "CallBoxState accepts form-feed and 'no' bool");
+                check(!cb.executeCommand("usecallbox yes extra", nullptr, &msg),
+                      "CallBoxState rejects extra trailing token");
             }
         }
     }

@@ -3014,3 +3014,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Build `2749`: caught `nearEq`/`SoundRuntime` default-ctor typos in the new test (`Exit=1`); `audio_bus.cpp` and `sound_runtime.cpp` compiled cleanly.
   - Build `2750`: Release x64 succeeded cleanly (`Exit=0`, `6.23s`).
   - Full CTest `2751`: `82/82` passed (`100%`, `21.59 sec`, `Exit=0`).
+
+## Turn 178 — `parseLayoutCommand` Whitespace Symmetry & Integer/Callbox Parser Audit
+- **Changed**:
+  - `Native/hud/hud_screens.cpp`:
+    - Added `<cctype>` and updated `parseLayoutCommand()` to split tokens with `std::isspace(static_cast<unsigned char>(c))` instead of only `' '` and `'\t'`, aligning vertical-tab (`\v`) and form-feed (`\f`) handling with `hud_callbox.cpp`, `hud_runtime.cpp`, and `sound_runtime.cpp`.
+  - Audited `Native/audio/sound_runtime.cpp` (`parseIntToken` / `parseUnsignedToken`) and `Native/hud/hud_callbox.cpp` (`CallBoxState::executeCommand`); confirmed sign, overflow, embedded-NUL, and arity handling are already consistent.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 13 regression assertions covering `SoundRuntime` `sound format` / `sound error` unsigned/signed integer sign, hex-prefix, and overflow checks, `parseLayoutCommand` `\v`/`\f` whitespace and `\r` rejection, and `CallBoxState::executeCommand` `\v`/`\f` whitespace with `yes`/`no` and excess-token rejection.
+- **Verification**:
+  - Build `2752`: Release x64 succeeded cleanly (`Exit=0`, `6.98s`).
+  - Full CTest `2753`: `82/82` passed (`100%`, `21.28 sec`, `Exit=0`).
