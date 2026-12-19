@@ -75,6 +75,59 @@ inline constexpr std::uint32_t kDinosaurDamageTypeLethal = 1u;       // 0x0044BB
 inline constexpr std::uint32_t kDinosaurDamageTypeTranq = 2u;        // 0x0044BE7E
 inline constexpr std::uint32_t kDinosaurDamageTypeStasis = 3u;       // 0x0044BD74
 inline constexpr std::uint32_t kDinosaurDamageTypeFoam = 4u;         // 0x0044BDF9
+inline constexpr std::uint32_t kDinosaurDamageTypeShrink = 5u;       // 0x0044BF64
+
+// PrimalPrey.exe SDinosaur constructor defaults & shrink/stun-delay curves:
+//   - 0x00448CDD: mov [eax+0x39c], 0x3f800000 (1.0f) — default TranqPoints
+//   - 0x00448CEA: mov [ecx+0x3a8], 0x3e8      (1000) — default StunDelayTime (ms)
+//   - 0x0044BF6A..0x0044BFDC: DmgType 5 (Shrink) subtracts (damage * tranqPoints) / (10000.0f * damageScale),
+//     clamped to minimum floor 0.1f (0x005C1638 / 0x3dcccccd).
+//   - 0x0044D9B5..0x0044DA20: stun-delay speed multiplier = min(1.0f, remainingMs / stunDelayMs + 0.2f).
+inline constexpr float kDinosaurDefaultTranqPoints = 1.0f;           // 0x00448CDD
+inline constexpr std::uint32_t kDinosaurDefaultStunDelayMs = 1000u;  // 0x00448CEA
+inline constexpr float kDinosaurShrinkScaleDivisor = 10000.0f;       // 0x0044BF93: fld [0x5c1f78]
+inline constexpr float kDinosaurShrinkMinScale = 0.1f;               // 0x0044BFC5: [0x5c1638], 0x0044BFD8: 0x3dcccccd
+inline constexpr float kDinosaurStunDelayScaleFloor = 0.2f;          // 0x0044DA00: fadd [0x5c0ef8]
+
+// Mirrors SDinosaur::vtable[27] DmgType 5 (Shrink) scale step (0x0044BF6A..0x0044BFDC):
+// nextScale = max(0.1f, currentScale - (damage * tranqPoints) / (10000.0f * damageScale)).
+inline float computeDinosaurShrinkScaleStep(float currentScale,
+                                            float damage,
+                                            float tranqPoints = kDinosaurDefaultTranqPoints,
+                                            float damageScale = kDefaultDamageScale) noexcept {
+    const float base = std::isfinite(currentScale) ? currentScale : 1.0f;
+    if (!std::isfinite(damage) || damage <= 0.0f ||
+        !std::isfinite(tranqPoints) || tranqPoints <= 0.0f ||
+        !std::isfinite(damageScale) || damageScale <= 0.0f) {
+        return base < kDinosaurShrinkMinScale ? kDinosaurShrinkMinScale : base;
+    }
+    const double delta = (static_cast<double>(damage) * static_cast<double>(tranqPoints)) /
+                         (static_cast<double>(kDinosaurShrinkScaleDivisor) * static_cast<double>(damageScale));
+    const double next = static_cast<double>(base) - delta;
+    return static_cast<float>(next < static_cast<double>(kDinosaurShrinkMinScale)
+                                  ? static_cast<double>(kDinosaurShrinkMinScale)
+                                  : next);
+}
+
+// Mirrors SDinosaur stun-delay speed multiplier (0x0044D9B5..0x0044DA20):
+// During StunDelayTime countdown, returns min(1.0f, remaining / total + 0.2f);
+// when expired or total <= 0, returns the floor 0.2f.
+inline float computeDinosaurStunDelaySpeedScale(float remainingSeconds,
+                                                float totalDelaySeconds) noexcept {
+    if (!std::isfinite(totalDelaySeconds) || totalDelaySeconds <= 0.0f ||
+        !std::isfinite(remainingSeconds) || remainingSeconds <= 0.0f) {
+        return kDinosaurStunDelayScaleFloor;
+    }
+    const double raw = static_cast<double>(remainingSeconds) / static_cast<double>(totalDelaySeconds) +
+                       static_cast<double>(kDinosaurStunDelayScaleFloor);
+    if (raw >= 1.0) {
+        return 1.0f;
+    }
+    if (raw <= static_cast<double>(kDinosaurStunDelayScaleFloor)) {
+        return kDinosaurStunDelayScaleFloor;
+    }
+    return static_cast<float>(raw);
+}
 
 struct DinosaurHitVfxScale {
     float scaleA = 1.0f; // 0x0044BA65: [ebp-0x124]
@@ -247,7 +300,7 @@ struct ActorVitalState {
     bool allowStasisAndFoam = true;        // False mirrors actor [+0x1dc] <= 0.0f (Stasis/Foam -> Lethal fallback)
     float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float shrinkAmount = 0.0f;             // Accumulated shrink progress in [0, 100]
-    float shrinkScale = 1.0f;              // Effective runtime scale factor in [0.25, 1.0] (PLACEHOLDER floor pending exe)
+    float shrinkScale = 1.0f;              // Effective runtime scale factor in [0.1, 1.0] (0x0044BFC5/0x0044BFD8)
     bool immuneToDamage = false;
     bool immuneToSleep = false;
     ActorVitalStatus status = ActorVitalStatus::Awake;
@@ -1052,7 +1105,8 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     const double rawShrinkScale = std::isfinite(static_cast<double>(state.shrinkScale))
                                       ? static_cast<double>(state.shrinkScale)
                                       : 1.0;
-    state.shrinkScale = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(rawShrinkScale, 0.25, 1.0));
+    state.shrinkScale = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::clampD(rawShrinkScale, static_cast<double>(kDinosaurShrinkMinScale), 1.0));
 
     const double rawHp = detail::shot_trace::sanitizeNonNegativeD(state.health);
     const double hp = detail::shot_trace::clampD(rawHp, 0.0, maxHp);
@@ -1229,8 +1283,9 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
             const double effShrink = shrinkIn * speedMod;
             const double nextAmt = detail::shot_trace::clampD(static_cast<double>(state.shrinkAmount) + effShrink, 0.0, 100.0);
             state.shrinkAmount = detail::shot_trace::safeNarrowF(nextAmt);
-            // PLACEHOLDER: pending PrimalPrey.exe parity — linear scale map from 1.0 down to 0.25 over [0, 100].
-            state.shrinkScale = detail::shot_trace::safeNarrowF(1.0 - 0.75 * (nextAmt * 0.01));
+            // PLACEHOLDER: pending PrimalPrey.exe parity — shell linear map over [0, 100] using real exe floor 0.1f (0x0044BFD8).
+            const double span = 1.0 - static_cast<double>(kDinosaurShrinkMinScale);
+            state.shrinkScale = detail::shot_trace::safeNarrowF(1.0 - span * (nextAmt * 0.01));
             out.shrinkApplied = detail::shot_trace::safeNarrowF(effShrink);
             out.affected = effShrink > 0.0;
         }

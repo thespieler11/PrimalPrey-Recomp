@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port original binary `SDinosaur` shrink floor `0.1f`, `TranqPoints`/`StunDelayTime` defaults, and stun-delay speed curve)
+- **Changed:**
+  - `Native/core/shot_trace.hpp`:
+    - Added verified original binary `SDinosaur` constants: `kDinosaurDamageTypeShrink` (`5u`, `0x0044BF64`), `kDinosaurDefaultTranqPoints` (`1.0f`, `0x00448CDD`), `kDinosaurDefaultStunDelayMs` (`1000u`, `0x00448CEA`), `kDinosaurShrinkScaleDivisor` (`10000.0f`, `0x0044BF93` / `0x005C1F78`), `kDinosaurShrinkMinScale` (`0.1f`, `0x0044BFC5` / `0x005C1638` and `0x0044BFD8` `0x3dcccccd`), and `kDinosaurStunDelayScaleFloor` (`0.2f`, `0x0044DA00` / `0x005C0EF8`).
+    - Added `computeDinosaurShrinkScaleStep(currentScale, damage, tranqPoints, damageScale)` mirroring `SDinosaur::vtable[27]` DmgType 5 (`0x0044BF6A..0x0044BFDC`): `max(0.1f, currentScale - (damage * tranqPoints) / (10000.0f * damageScale))`.
+    - Added `computeDinosaurStunDelaySpeedScale(remainingSeconds, totalDelaySeconds)` mirroring `0x0044D9B5..0x0044DA20`: `min(1.0f, remaining / total + 0.2f)`, floored at `0.2f` when expired or `total <= 0`.
+    - Updated `ActorVitalState::shrinkScale` clamp floor in `normalizeActorVitalState` and linear shell endpoint in `applyShotPayload` from placeholder `0.25f` to `kDinosaurShrinkMinScale` (`0.1f`). (The `[0, 100]` `shrinkAmount` shell mapping remains marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.)
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Updated block 16 shrink expectation from `0.25` to `0.1` (`max.y=5.6`, `width=0.4`, `depth=0.8`).
+    - Added block 77 covering the new constants, `computeDinosaurShrinkScaleStep`, `normalizeActorVitalState` `[0.1, 1.0]` clamping, and `computeDinosaurStunDelaySpeedScale`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3021` (`x64 Release build`): `Exit=0`, `26.25s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3022` (`x64 Release test`): `Exit=0`, `21.04s` (`20.96s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3023` (`Win32 Release build`): `Exit=0`, `10.2s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3024` (`Win32 Release test`): `Exit=0`, `1.19s` (`1.11s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - Prior offscreen capture baseline (`30202`, `Walk3020.ps1` at `d8f13f3`, `--walk-seconds 5 --night-vision --fog-seconds 72000`): `Exit=0`, `2.13s`, `optics_vision_mode=2 night_vision=1 night_vision_draws=1 actors_moved=11/15 audio_cues=17 audio_dino_footstep_cues=2`.
+- **Not verified:** Wiring `computeDinosaurShrinkScaleStep` directly into the `ShotEffectMode::Shrink` projectile payload path (still uses shell `[0, 100]` `shrinkAmount`), wiring `computeDinosaurStunDelaySpeedScale` into active dinosaur animation/movement speed during `sleepPendingSeconds`, exact `SDENightVision` tint/alpha curve, and `SPlayer` `WalkSpeed`/`RunSpeed` / eye-height values.
+
 ## 2026-12-19 (Wire live optics toggles into WalkDevice/FieldBridge/zone_capture & WARP night-vision pixel test)
 - **Changed:**
   - `Native/renderer/walk_device.hpp`:
