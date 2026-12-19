@@ -127,6 +127,12 @@ struct AudioSpatialGain {
 
 // Pure inverse-clamped distance attenuation + stereo pan helper.
 // Non-spatialized voices (player pain/footsteps, weapon fire/loops) return gain=1, pan=0.
+// PrimalPrey.exe SSound::Create3DBuffer (0x004C48DB) creates 3D buffers with DSBCAPS=0x200b2
+// (DSBCAPS_STATIC | DSBCAPS_CTRL3D | DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLVOLUME |
+// DSBCAPS_MUTE3DATMAXDISTANCE), so voices are hard-muted once dist >= maxDistance.
+inline constexpr std::uint32_t kOriginalSound3DBufferCaps = 0x000200b2u;
+inline constexpr std::uint32_t kOriginalSoundMaxDinoFootSounds = 4u; // 0x0044A4B6: cmp [ebp-0x18], 4
+
 inline AudioSpatialGain computeAudioSpatialGain(
     const Point& sourcePosition,
     const AudioListenerState& listener,

@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port DirectSound3D caps & dino FootSound cap; record `SRailTrail` ctor / `rail_trail.SSM` bounds; verify live `--audio-cull --footstep-audio` walk)
+- **Recovered from original binary (`4FE6AEB8...B6278`) & corpus data:**
+  - `SSound::Create3DBuffer` (`0x004C48DB`): creates 3D buffers with `DSBCAPS = 0x000200b2` (`DSBCAPS_STATIC | DSBCAPS_CTRL3D | DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLVOLUME | DSBCAPS_MUTE3DATMAXDISTANCE`, plus `0x4` `DSBCAPS_LOCHARDWARE` when `[this+0xac] != 0`), confirming hard-mute at `maxDistance`.
+  - `SSound` 3D distance helper (`0x004C4AA9`, called by `0x004C5A07`): returns `10000.0f` (`0x005C1F78`) when actor/cast is null and computes Euclidean 3D `sqrt(dx^2 + dy^2 + dz^2)` (`0x004C4BAC..0x004C4BE8`) compared against `400.0f` (`0x005C1634` at `0x004C5A0C`).
+  - `SSound::SetPosition` (`0x004C47C2..0x004C482A`) / `SetOrientation` (`0x004C482D..0x004C48A1`): store emitter vectors at `+0x90..+0xa4` and forward `DS3D_IMMEDIATE=1`.
+  - `SDinosaur` FootSound loader (`0x0044A430..0x0044A5F7`): caps `"FootSound00"`..`"FootSound03"` at 4 entries (`0x0044A4B6`).
+  - `SRailTrail` constructor (`0x004641CA..0x00464511`, `vt=0x005C21C8`): spawns `"RailTrailTempActor"`, loads `ModelFiles/Weapons/rail_trail` (`rail_trail.SSM`, `5094/5094` bytes: `109` verts, `101` tris, `1` frame, group `"rail_trail"`, texture `"file;rail_trail0000.stx"`, raw bounds `X=[-4.3826, 5.3465]`, `Y=[-97.3223, -0.9684]`, `Z=[-4.8238, 3.6242]`), animation `"Normal"`, `0.1s/frame` across 11 frames (`0..10`).
+  - `SPlayer::vtable[22]` (`0x004B45BD`/`0x004B45CD` and `0x004B4813`/`0x004B4823`): compares an int-to-float time/value against `[5.0, 18.0]` (`0x005C1D60`, `0x005C4450`).
+- **Added / Updated:**
+  - `Native/core/audio_router.hpp`: added `kOriginalSound3DBufferCaps = 0x000200b2u` and `kOriginalSoundMaxDinoFootSounds = 4u` with `0x004C48DB` / `0x0044A4B6` citations.
+  - `Native/renderer/field_reticle.hpp`: added `kRailTrailSsmMinX/MaxX/MinY/MaxY/MinZ/MaxZ` constants from `rail_trail.SSM` and `SRailTrail` ctor (`0x004641CA..0x00464511`) citation; kept `outerHalfWidth`/`coreHalfWidth` marked as pending runtime world-scale confirmation.
+  - `Native/tests/field_runtime_tests.cpp`: added block 66 verifying `kOriginalSound3DBufferCaps` (`DSBCAPS_MUTE3DATMAXDISTANCE` bit), `kOriginalSoundMaxDinoFootSounds`, and `computeAudioSpatialGain` mute-at-`maxDistance`.
+- **Verified (`H:\PP-scratch\native\verify-1215\`):**
+  - `2968` (`x64 Release build`): `Exit=0`, `25.14s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2969` (`x64 Release test`): `Exit=0`, `20.75s` (`20.68s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `Walk2967.ps1 -Num 29672` (`x64 Release`, `--walk-seconds 2 --audio-cull --footstep-audio`): `Exit=0`, `2.01s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`, output `walk2967-terrain13-2s.png` (`420497` bytes, SHA-256 `0E996EC6E8320EF2F7B0803C561D75AC62D20364C874E4C3F1CFA7B9D9AE2985`), live `field_summary` confirmed `audio_cues=6 audio_cull_enabled=1 audio_footsteps_enabled=1 audio_footstep_cues=6 audio_culled_by_distance=0 audio_active_voices=3 audio_active_loops=0 audio_wav_duration_hits=6 audio_wav_registered=118 audio_hurt_voice=0 rail_trail_srvs=11`.
+  - `2970` (`Win32 Release build`): `Exit=0`, `8.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2971` (`Win32 Release test`): `Exit=0`, `1.09s` (`1.01s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Still pending (placeholders):** `SRailTrail` runtime world-scale confirmation for `rail_trail.SSM` (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), `Mud`/`Stone`/`Quicksand` terrain-material classification for `PlayerFootstepSurface`, `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), `SSoundEmitter` DirectSound3D `minDistance`/`maxDistance`/`rolloffFactor` values, confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, recovering `SPlayer` movement speeds/eye heights, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Add symmetric footstep audio mutators, `logSummary` audio policy flags, and live/CLI `--audio-cull` / `--footstep-audio` wiring)
 - **Added / Wired:**
   - `Native/core/field_session.hpp`: added `FieldSession::setEmitFootstepAudioCues(bool)`.

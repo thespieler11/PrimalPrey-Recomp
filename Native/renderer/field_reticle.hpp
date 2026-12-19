@@ -1143,9 +1143,19 @@ inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
 }
 
 // World-space railgun beam segment matching SRailTrail::vtable[24] (0x00464520) 11-frame fade.
+// SRailTrail ctor (0x004641CA..0x00464511, vt=0x005C21C8) loads ModelFiles/Weapons/rail_trail
+// (rail_trail.SSM, 5094/5094 bytes: 109 verts, 101 tris, 1 frame, group "rail_trail",
+// texture "file;rail_trail0000.stx", raw bounds X=[-4.3826, 5.3465], Y=[-97.3223, -0.9684],
+// Z=[-4.8238, 3.6242]), sets animation "Normal" with 0.1s/frame across 11 frames (0..10).
 // Binds optional per-frame RailTrail-rail_trail0000..0010 SRVs from frameSrvs when provided,
 // falling back to whiteSrv_ for null slots or when frameSrvs is null.
 inline constexpr std::size_t kRailTrailSrvFrameCount = 11u;
+inline constexpr float kRailTrailSsmMinX = -4.3826f;
+inline constexpr float kRailTrailSsmMaxX = 5.3465f;
+inline constexpr float kRailTrailSsmMinY = -97.3223f;
+inline constexpr float kRailTrailSsmMaxY = -0.9684f;
+inline constexpr float kRailTrailSsmMinZ = -4.8238f;
+inline constexpr float kRailTrailSsmMaxZ = 3.6242f;
 
 struct FieldRailTrailSegment {
     pp::Point origin{};
@@ -1156,8 +1166,8 @@ struct FieldRailTrailSegment {
 struct FieldRailTrailRenderParams {
     pp::Matrix viewProjection = pp::identityMatrix();
     pp::Point cameraEye{};
-    float outerHalfWidth = 0.08f; // PLACEHOLDER: pending PrimalPrey.exe SRailTrail mesh width.
-    float coreHalfWidth = 0.025f; // PLACEHOLDER: pending PrimalPrey.exe SRailTrail mesh width.
+    float outerHalfWidth = 0.08f; // PLACEHOLDER: pending SRailTrail runtime world-scale confirmation for rail_trail.SSM.
+    float coreHalfWidth = 0.025f; // PLACEHOLDER: pending SRailTrail runtime world-scale confirmation for rail_trail.SSM.
     FieldReticleColor outerColor{90u, 200u, 255u, 180u};
     FieldReticleColor coreColor{240u, 252u, 255u, 255u};
     bool useDepthReadOnly = true;

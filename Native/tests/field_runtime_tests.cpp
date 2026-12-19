@@ -5666,6 +5666,25 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!bridge.audioDistanceCullEnabled());
     }
 
+    // 66) DirectSound3D caps / mute-at-maxDistance and dinosaur FootSound cap constants.
+    {
+        FR_REQUIRE(pp::kOriginalSound3DBufferCaps == 0x000200b2u);
+        FR_REQUIRE((pp::kOriginalSound3DBufferCaps & 0x00020000u) != 0u); // DSBCAPS_MUTE3DATMAXDISTANCE
+        FR_REQUIRE(pp::kOriginalSoundMaxDinoFootSounds == 4u);            // 0x0044A4B6
+
+        const pp::AudioListenerState listener = pp::AudioListenerState::fromYaw(pp::Point{0.f, 0.f, 0.f}, 0.f);
+        pp::AudioSpatialParams params{};
+        params.minDistance = 8.f;
+        params.maxDistance = 240.f;
+        params.rolloffFactor = 1.f;
+        const pp::AudioSpatialGain atMax =
+            pp::computeAudioSpatialGain(pp::Point{0.f, 0.f, 240.f}, listener, params, true);
+        const pp::AudioSpatialGain beyondMax =
+            pp::computeAudioSpatialGain(pp::Point{0.f, 0.f, 300.f}, listener, params, true);
+        FR_REQUIRE(atMax.gain == 0.f);
+        FR_REQUIRE(beyondMax.gain == 0.f);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
