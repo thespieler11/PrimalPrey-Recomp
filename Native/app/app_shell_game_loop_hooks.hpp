@@ -24,6 +24,7 @@
 #include "input/xinput_pad.hpp"
 #include "renderer/game_loop.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -242,6 +243,7 @@ public:
         cursorClipped_ = false;
         pendingZoomDelta_ = 0.0f;
         quitRequested_ = false;
+        hasFrameStart_ = false;
         controls_.releaseAll();
         return true;
     }
@@ -263,6 +265,9 @@ public:
     }
 
     void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
+        frameStart_ = std::chrono::steady_clock::now();
+        hasFrameStart_ = true;
+
         RawFrameInput raw = hasRawInputOverride_
             ? rawInputOverride_
             : windowPump_.consumeFrameInput();
@@ -362,7 +367,16 @@ public:
     }
 
     void onPresent(const GameLoopFrameContext& ctx) override {
-        lastPaceDecision_ = frameLimiter_.evaluate(ctx.rawDtSeconds);
+        double elapsedSeconds = ctx.rawDtSeconds;
+        if (hasFrameStart_) {
+            const auto now = std::chrono::steady_clock::now();
+            const double workSeconds = std::chrono::duration<double>(now - frameStart_).count();
+            if (std::isfinite(workSeconds) && workSeconds >= 0.0) {
+                elapsedSeconds = workSeconds;
+            }
+            hasFrameStart_ = false;
+        }
+        lastPaceDecision_ = frameLimiter_.evaluate(elapsedSeconds);
 #ifdef _WIN32
         if (config_.applyFramePacing) {
             AppShellWin32Host::paceFrame(lastPaceDecision_);
@@ -371,6 +385,7 @@ public:
     }
 
     void onShutdown() override {
+        hasFrameStart_ = false;
         controls_.releaseAll();
         windowPump_.clearTransientState();
         updateCursorClip(false, false);
@@ -466,6 +481,8 @@ private:
     DisplayConfig display_{};
     FrameLimiter frameLimiter_{};
     FramePaceDecision lastPaceDecision_{};
+    std::chrono::steady_clock::time_point frameStart_{};
+    bool hasFrameStart_ = false;
     FrameInputSnapshot lastSnapshot_{};
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;

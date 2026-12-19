@@ -32435,6 +32435,10 @@ static void testAppShellGameLoopHooksGameplayAndPauseRelease() {
     CHECK(hook.lastSnapshot().lookYawDeltaRad > 0.0f);
     CHECK(hook.lastSnapshot().lookPitchDeltaRad > 0.0f);
     CHECK(hook.lastPaceDecision().active);
+    CHECK(hook.lastPaceDecision().elapsedSeconds >= 0.0);
+    CHECK(hook.lastPaceDecision().elapsedSeconds < (1.0 / 120.0));
+    CHECK(!hook.lastPaceDecision().overBudget);
+    CHECK(hook.lastPaceDecision().remainingSeconds > 0.0);
 
     // Escape toggles Playing -> Paused and releases input + cursor clip.
     RawFrameInput escIn{};
