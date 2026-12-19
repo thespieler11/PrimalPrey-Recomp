@@ -6577,6 +6577,15 @@ void testDinoSoundAttenuationAndCullParity() {
     auto culledRes = rt.playCueById("dino_atten_clip", farPlay, &msg);
     check(!culledRes.ok() && msg.find("culled") != std::string::npos,
           "playCueById culls positional sound at distance 400.0 when cull3d is on");
+    check(rt.stats().culledSounds == 1, "playCueById increments culledSounds");
+
+    // playDinoCueAt and playProjectileImpactAt also respect cull3d.
+    auto culledDino = rt.playDinoCueAt("trex", DinoCueKind::Vocal, farPlay);
+    check(!culledDino.ok() && rt.stats().culledSounds == 2,
+          "playDinoCueAt culls at distance 400.0 and increments culledSounds");
+    auto culledProj = rt.playProjectileImpactAt("rifle", "dirt", farPlay);
+    check(!culledProj.ok() && rt.stats().culledSounds == 3,
+          "playProjectileImpactAt culls at distance 400.0 and increments culledSounds");
 
     SpatialSoundParams nearPlay = farPlay;
     nearPlay.position = {0.0f, 0.0f, 399.0f};
@@ -6607,6 +6616,27 @@ void testDinoSoundAttenuationAndCullParity() {
     rt.update(snap, 0.016);
     check(rt.stats().activeEmitters == 1,
           "updateEmitters resumes emitter at distance 450 when cull3d is off");
+
+    // Re-enabling cull3d stops the live far emitter and increments culledSounds.
+    check(rt.executeConsoleCommand("sound cull3d on", &msg),
+          "sound cull3d on re-enables cull");
+    rt.update(snap, 0.016);
+    check(rt.stats().activeEmitters == 0 && rt.stats().culledSounds == 4,
+          "updateEmitters stops live emitter beyond 400 and increments culledSounds");
+
+    // formatSoundStatus reports atten, cull3d, cull_ev, muted, mono, bal, lim.
+    check(rt.executeConsoleCommand("sound show", &msg) &&
+              msg.find("atten=inverse") != std::string::npos &&
+              msg.find("cull3d=1") != std::string::npos &&
+              msg.find("cull_ev=4") != std::string::npos &&
+              msg.find("muted=0") != std::string::npos &&
+              msg.find("mono=0") != std::string::npos &&
+              msg.find("bal=0.0") != std::string::npos &&
+              msg.find("lim=hard") != std::string::npos,
+          "sound show reports attenuation, cull3d, culled count, and output controls");
+
+    check(rt.executeConsoleCommand("sound cull3d off", &msg),
+          "sound cull3d off disables cull");
     check(!rt.executeConsoleCommand("sound cull3d maybe", &msg) &&
               msg.find("Usage: sound cull3d") != std::string::npos,
           "sound cull3d rejects invalid boolean token");

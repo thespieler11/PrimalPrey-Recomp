@@ -1623,3 +1623,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 86)
 - Build `2466` (`Run-AudioHud.ps1 -Action build -Num 2466`): built Release x64 targets cleanly (`Exit=0`, `4.2s`).
 - Full CTest `2467` (no filter, 82 tests): `82/82` passed (`100%`, `22.09 sec`, `Exit=0`).
+
+
+## Implemented (Turn 87)
+
+### 1. Uniform 3D Cull & Diagnostics (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `SoundRuntimeStats::culledSounds` and private helper `SoundRuntime::isCulledBy400(scaled, outDistance)`.
+- Extended `cull3DAt400_` gating uniformly across `playCueById()`, `playDinoCueAt()`, `playProjectileImpactAt()`, `update()` HUD event dispatch, and `updateEmitters()` (incrementing `culledSounds` when culling discrete plays or stopping a live emitter beyond `400.0f`).
+- Extended `formatSoundStatus()` (`SOUND SHOW`) to report `atten=`, `cull3d=`, `cull_ev=`, `muted=`, `mono=`, `bal=`, and `lim=`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testDinoSoundAttenuationAndCullParity()` to verify `culledSounds` increments for `playCueById()`, `playDinoCueAt()`, `playProjectileImpactAt()`, and `updateEmitters()` stopping a live far emitter, and to verify the new `SOUND SHOW` diagnostic fields.
+
+## Verification (Turn 87)
+- Build `2470` (`Run-AudioHud.ps1 -Action build -Num 2470`): built Release x64 targets cleanly (`Exit=0`, `6.08s`).
+- Full CTest `2471` (no filter, 82 tests): `82/82` passed (`100%`, `21.22 sec`, `Exit=0`).

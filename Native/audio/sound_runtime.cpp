@@ -223,6 +223,21 @@ SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
     return buses_.applyBusGain(bus, applyAreaSoundLimitation(params, areaLimits_));
 }
 
+bool SoundRuntime::isCulledBy400(const SpatialSoundParams& scaled,
+                                 float* outDistance) const noexcept {
+    if (!cull3DAt400_ || !scaled.positional) {
+        if (outDistance) {
+            *outDistance = 0.0f;
+        }
+        return false;
+    }
+    const SpatialGainResult gains = computeSpatialGains(listener_, scaled);
+    if (outDistance) {
+        *outDistance = gains.distance;
+    }
+    return shouldCull3DSoundAtDistance(gains.distance);
+}
+
 std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snapshot,
                                                 double dtSec,
                                                 const HudAudioTriggers& triggers,
@@ -248,6 +263,11 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
     for (const auto& ev : events) {
         const AudioBus bus = (ev.category == AudioCueCategory::UiClick) ? AudioBus::Ui : AudioBus::Sfx;
         const SpatialSoundParams scaled = scaleParams(ev.params, bus);
+        if (isCulledBy400(scaled)) {
+            ++stats_.culledSounds;
+            results.push_back({});
+            continue;
+        }
         CuePlayResult res;
         if (!ev.cueId.empty()) {
             res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
@@ -345,8 +365,7 @@ void SoundRuntime::updateEmitters(double dtSec,
         const SpatialSoundParams scaled = scaleParams(em.params, AudioBus::Ambient);
         em.lastGains = computeSpatialGains(listener_, scaled);
 
-        const bool culledBy400 = cull3DAt400_ && scaled.positional &&
-                                 shouldCull3DSoundAtDistance(em.lastGains.distance);
+        const bool culledBy400 = isCulledBy400(scaled);
         const bool inRange = !scaled.positional ||
                              (!culledBy400 && scaled.maxDistance > 0.0f &&
                               em.lastGains.distance < scaled.maxDistance);
@@ -356,6 +375,9 @@ void SoundRuntime::updateEmitters(double dtSec,
 
         if (!audible) {
             if (em.activeVoice != kInvalidVoice) {
+                if (culledBy400) {
+                    ++stats_.culledSounds;
+                }
                 backend_.stop(em.activeVoice);
                 em.activeVoice = kInvalidVoice;
             }
@@ -745,6 +767,13 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " 3d=" << (sound3DEnabled_ ? 1 : 0)
        << " 3dres=" << sound3DResolution_
        << " 3dsw=" << (sound3DSoftware_ ? 1 : 0)
+       << " atten=" << attenuationModelName(attenuationModel_)
+       << " cull3d=" << (cull3DAt400_ ? 1 : 0)
+       << " cull_ev=" << stats_.culledSounds
+       << " muted=" << (backend_.isMuted() ? 1 : 0)
+       << " mono=" << (backend_.isOutputMono() ? 1 : 0)
+       << " bal=" << backend_.outputBalance()
+       << " lim=" << outputLimiterModeName(backend_.limiterMode())
        << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0)
        << " ambi_anim=" << (ambientAnimalsEnabled_ ? 1 : 0)
        << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
@@ -905,18 +934,17 @@ CuePlayResult SoundRuntime::playCueById(std::string_view cueOrStem,
     }
 
     const SpatialSoundParams scaled = scaleParams(params, AudioBus::Sfx);
-    if (cull3DAt400_ && scaled.positional) {
-        const SpatialGainResult checkGains = computeSpatialGains(listener_, scaled);
-        if (shouldCull3DSoundAtDistance(checkGains.distance)) {
-            if (outMessage) {
-                std::ostringstream ss;
-                ss << std::fixed << std::setprecision(1)
-                   << "Sound '" << cueOrStem << "' culled at distance "
-                   << checkGains.distance << " (>= " << kSoundCreate3DBufferRange400 << ")";
-                *outMessage = ss.str();
-            }
-            return {};
+    float cullDist = 0.0f;
+    if (isCulledBy400(scaled, &cullDist)) {
+        ++stats_.culledSounds;
+        if (outMessage) {
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(1)
+               << "Sound '" << cueOrStem << "' culled at distance "
+               << cullDist << " (>= " << kSoundCreate3DBufferRange400 << ")";
+            *outMessage = ss.str();
         }
+        return {};
     }
     CuePlayResult res{};
     if (cues_.lookup(cueOrStem) != nullptr) {
@@ -2976,8 +3004,14 @@ CuePlayResult SoundRuntime::playDinoCueAt(std::string_view dinoName,
     if (!soundEnabled_) {
         return {};
     }
+    const SpatialSoundParams scaled = scaleParams(params);
+    if (isCulledBy400(scaled)) {
+        ++stats_.culledSounds;
+        stats_.activeVoices = backend_.activeVoiceCount();
+        return {};
+    }
     CuePlayResult res = playDinoCue(
-        backend_, bank_, cues_, dinoName, kind, listener_, scaleParams(params), fallbackVariantIndex);
+        backend_, bank_, cues_, dinoName, kind, listener_, scaled, fallbackVariantIndex);
     if (res.ok()) {
         ++stats_.playedDinoCues;
     }
@@ -2991,8 +3025,14 @@ CuePlayResult SoundRuntime::playProjectileImpactAt(std::string_view schemeName,
     if (!soundEnabled_) {
         return {};
     }
+    const SpatialSoundParams scaled = scaleParams(params);
+    if (isCulledBy400(scaled)) {
+        ++stats_.culledSounds;
+        stats_.activeVoices = backend_.activeVoiceCount();
+        return {};
+    }
     CuePlayResult res = playProjectileImpact(
-        backend_, bank_, cues_, schemeName, material, listener_, scaleParams(params));
+        backend_, bank_, cues_, schemeName, material, listener_, scaled);
     if (res.ok()) {
         ++stats_.playedProjectileImpacts;
     }

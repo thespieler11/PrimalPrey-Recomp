@@ -240,6 +240,7 @@ struct SoundRuntimeStats {
     std::size_t playedThunder = 0;
     std::size_t playedManualCues = 0;
     std::size_t emitterPlays = 0;
+    std::size_t culledSounds = 0;
     std::size_t activeVoices = 0;
     std::size_t activeEmitters = 0;
     std::size_t pendingScheduled = 0;
@@ -629,6 +630,8 @@ private:
     float sfxGainScale() const noexcept;
     SpatialSoundParams scaleParams(SpatialSoundParams params,
                                    AudioBus bus = AudioBus::Sfx) const noexcept;
+    bool isCulledBy400(const SpatialSoundParams& scaled,
+                       float* outDistance = nullptr) const noexcept;
     void syncActiveEmitterCount() noexcept;
     void updateEmitters(double dtSec,
                         IAudioBackend* liveTarget,
