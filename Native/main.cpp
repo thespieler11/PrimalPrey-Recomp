@@ -1178,7 +1178,82 @@ struct LiveGameApp {
         }
     }
 
+    static pp::hud::HudAmmoIcon ammoIconForWeapon(std::string_view weaponId) {
+        const std::string lower = toLowerAscii(std::string(weaponId));
+        if (lower.find("shotg") != std::string::npos) {
+            return pp::hud::HudAmmoIcon::Shell;
+        }
+        if (lower.find("tranq") != std::string::npos || lower.find("trank") != std::string::npos) {
+            return pp::hud::HudAmmoIcon::Tranq;
+        }
+        if (lower.find("rail") != std::string::npos ||
+            lower.find("shrink") != std::string::npos ||
+            lower.find("sonic") != std::string::npos ||
+            lower.find("stasis") != std::string::npos ||
+            lower.find("electro") != std::string::npos ||
+            lower.find("foam") != std::string::npos) {
+            return pp::hud::HudAmmoIcon::Battery;
+        }
+        return pp::hud::HudAmmoIcon::Bullet;
+    }
+
+    static std::string formatWeaponDisplayName(std::string_view weaponId,
+                                                 const pp::ui::CareerCatalog* catalog) {
+        const std::string lower = toLowerAscii(std::string(weaponId));
+        if (catalog && !lower.empty()) {
+            for (const auto& entry : catalog->weapons) {
+                if (toLowerAscii(entry.id) == lower && !entry.displayName.empty()) {
+                    return entry.displayName;
+                }
+            }
+        }
+        if (lower == "rifleproj" || lower == "highpowerrifle" || lower == "sdwrifle") {
+            return "Rifle";
+        }
+        if (lower == "shotgunproj" || lower == "shotgun" || lower == "sdwshotg") {
+            return "Shotgun";
+        }
+        if (lower == "trankrifleproj" || lower == "trankrifle" || lower == "sdwtranqr") {
+            return "Tranq Rifle";
+        }
+        if (lower == "trankproj" || lower == "trankpistol" || lower == "sdwtranq") {
+            return "Tranq Pistol";
+        }
+        if (lower == "railproj" || lower == "railgun" || lower == "sdwrail") {
+            return "Railgun";
+        }
+        if (lower == "shrinkproj" || lower == "shrinkray" || lower == "sdwshrink") {
+            return "Shrink Ray";
+        }
+        if (lower == "sonicproj" || lower == "sonicgun" || lower == "sdwsonic") {
+            return "Sonic Gun";
+        }
+        if (lower == "stasisproj" || lower == "stasisgun" || lower == "sdwstasis") {
+            return "Stasis Gun";
+        }
+        if (lower == "electroproj" || lower == "electrongun" || lower == "sdwelectro") {
+            return "Shock Rod";
+        }
+        if (lower == "foamproj" || lower == "foamgun" || lower == "sdwfoam") {
+            return "Foam Gun";
+        }
+        return weaponId.empty() ? std::string("Rifle") : std::string(weaponId);
+    }
+
+    void syncAudioHudWeaponDisplay() {
+        const std::string baseName = formatWeaponDisplayName(
+            activeWeaponId,
+            hasRealCatalog ? &realCatalog : nullptr);
+        std::string label = baseName;
+        if (equippedWeaponIds.size() >= 2u) {
+            label = "[" + std::to_string(activeWeaponSlot + 1u) + "/" +
+                    std::to_string(equippedWeaponIds.size()) + "] " + baseName;
+        }
+        audioHudHook.setActiveWeaponDisplay(std::move(label), ammoIconForWeapon(activeWeaponId));
+    }
+
     void applyActiveWeaponToFieldRuntime(std::string_view weaponId) {
+        syncAudioHudWeaponDisplay();
         if (!fieldRuntime.hasSession() || weaponId.empty()) {
             return;
         }
@@ -1373,6 +1448,7 @@ struct LiveGameApp {
         audioHudHook.setUseWasapiIfAvailable(!offscreen);
         audioHudHook.setSkipUntexturedTextQuads(true);
         audioHudHook.setRenderTextGlyphs(true);
+        syncAudioHudWeaponDisplay();
 
         stepper.hooks().appShell = &appShellHook;
         stepper.hooks().menusSaves = &menusSavesHook;
@@ -1981,9 +2057,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) failed");
             require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
                     "weapon slot did not switch to shotgunproj");
+            require(app.audioHudHook.activeWeaponLabel() == "[2/2] Shotgun" &&
+                        app.audioHudHook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Shell,
+                    "HUD weapon readout did not switch to [2/2] Shotgun");
             require(app.cycleWeaponSlot(-1), "cycleWeaponSlot(-1) failed");
             require(app.activeWeaponSlot == 0u && app.activeWeaponId == "rifleproj",
                     "weapon slot did not cycle back to rifleproj");
+            require(app.audioHudHook.activeWeaponLabel() == "[1/2] Rifle" &&
+                        app.audioHudHook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Bullet,
+                    "HUD weapon readout did not cycle back to [1/2] Rifle");
 
             // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);

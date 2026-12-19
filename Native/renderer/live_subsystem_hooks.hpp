@@ -708,6 +708,13 @@ public:
     void clearViewmodelState() noexcept {
         hasViewmodel_ = false;
     }
+    void setActiveWeaponDisplay(std::string label,
+                                pp::hud::HudAmmoIcon icon = pp::hud::HudAmmoIcon::Bullet) {
+        activeWeaponLabel_ = std::move(label);
+        activeAmmoIcon_ = icon;
+    }
+    const std::string& activeWeaponLabel() const noexcept { return activeWeaponLabel_; }
+    pp::hud::HudAmmoIcon activeAmmoIcon() const noexcept { return activeAmmoIcon_; }
 
     bool onInit(const GameLoopFrameContext& ctx) override {
         pp::audio::LiveAudioHudConfig cfg{};
@@ -762,7 +769,8 @@ public:
             : ((std::isfinite(ctx.rawDtSeconds) && ctx.rawDtSeconds > 0.0)
                    ? ctx.rawDtSeconds
                    : (1.0 / 60.0));
-        in.weaponName = "Rifle";
+        in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
+        in.ammoIcon = activeAmmoIcon_;
         if (ctx.lastTick) {
             const std::vector<FieldActorSyncState> emptyActors;
             const auto& actors = ctx.field ? ctx.field->actors() : emptyActors;
@@ -854,6 +862,8 @@ private:
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;
     std::filesystem::path stxDir_;
+    std::string activeWeaponLabel_;
+    pp::hud::HudAmmoIcon activeAmmoIcon_ = pp::hud::HudAmmoIcon::Bullet;
     bool corpusLoaded_ = false;
     std::size_t loadedHudTextures_ = 0u;
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
