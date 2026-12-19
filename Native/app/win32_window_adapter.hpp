@@ -1,0 +1,312 @@
+#pragma once
+
+#include "app/live_app_host.hpp"
+#include "app/win32_display.hpp"
+#include "app/win32_window_pump.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace pp::app {
+
+// Encapsulates the Win32 window lifecycle (RegisterClassExW, CreateWindowExW,
+// display-mode switching via win32_display.hpp, DPI tracking, non-blocking
+// message pumping, and raw-mouse/cursor-clip binding) beside LiveGameHost so
+// Native/main.cpp can stay minimal.
+//
+// Safe to construct and exercise headlessly: attachHost(...) + routeMessage(...)
+// + syncDisplayIfChanged(...) operate purely on LiveGameHost without creating
+// or showing an OS window.
+
+struct Win32WindowAdapterConfig {
+    std::wstring className = L"PreyNativeHostWindowClass";
+    std::wstring title = L"Prey Native";
+    DisplayConfig initialDisplay{};
+    bool showWindow = true;
+    bool enableDpiAwareness = true;
+};
+
+class Win32WindowAdapter {
+public:
+    Win32WindowAdapter() noexcept = default;
+    ~Win32WindowAdapter() noexcept { destroy(); }
+
+    Win32WindowAdapter(const Win32WindowAdapter&) = delete;
+    Win32WindowAdapter& operator=(const Win32WindowAdapter&) = delete;
+
+    // Attaches a LiveGameHost without creating an OS window (headless routing).
+    void attachHost(LiveGameHost& host) noexcept {
+        attachedHost_ = &host;
+        destroyed_ = false;
+        const DisplayConfig clean = sanitizeDisplayConfig(
+            host.host().driver().controller().shell().display());
+        lastDisplayMode_ = clean.mode;
+        lastAppliedWidth_ = clean.width;
+        lastAppliedHeight_ = clean.height;
+        lastAppliedRefreshHz_ = clean.refreshHz;
+    }
+
+    // Routes a portable or Win32 window message directly to the attached host,
+    // tracking DPI and destroy lifecycle without requiring a real HWND.
+    WindowPumpResult routeMessage(std::uint32_t msg,
+                                  std::uintptr_t wParam,
+                                  std::intptr_t lParam) noexcept {
+        WindowPumpResult res{};
+        if (attachedHost_ != nullptr) {
+            res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
+        }
+        if (res.dpiChanged) {
+            const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
+            if (nextDpi > 0) {
+                lastDpi_ = nextDpi;
+            }
+        }
+        if (res.destroyReceived) {
+#ifdef _WIN32
+            if (attachedHost_ != nullptr) {
+                attachedHost_->unbindWin32Window();
+            }
+            hwnd_ = nullptr;
+#endif
+            destroyed_ = true;
+        }
+        return res;
+    }
+
+    // Applies a DisplayConfig to the OS window (when present) and syncs the
+    // host's FrameLimiter to the sanitized refresh/vsync configuration.
+    bool applyDisplayMode(const DisplayConfig& config, bool showWindow = false) noexcept {
+        const DisplayConfig clean = sanitizeDisplayConfig(config);
+        bool ok = true;
+#ifdef _WIN32
+        if (hwnd_ != nullptr) {
+            ok = applyWindowDisplayMode(hwnd_, clean, showWindow);
+            const int dpi = queryWindowDpi(hwnd_);
+            if (dpi > 0) {
+                lastDpi_ = dpi;
+            }
+        }
+#else
+        (void)showWindow;
+#endif
+        if (ok) {
+            lastDisplayMode_ = clean.mode;
+            lastAppliedWidth_ = clean.width;
+            lastAppliedHeight_ = clean.height;
+            lastAppliedRefreshHz_ = clean.refreshHz;
+            hasAppliedDisplay_ = true;
+            ++displayApplyCount_;
+            if (attachedHost_ != nullptr) {
+                attachedHost_->host().driver().controller().shell().setDisplay(clean);
+                attachedHost_->host().syncFrameLimiterFromDisplay();
+            }
+        }
+        return ok;
+    }
+
+    // Re-applies display settings only when mode, resolution, or refresh rate changed.
+    bool syncDisplayIfChanged(const DisplayConfig& config, bool showWindow = false) noexcept {
+        const DisplayConfig clean = sanitizeDisplayConfig(config);
+        if (hasAppliedDisplay_ &&
+            clean.mode == lastDisplayMode_ &&
+            clean.width == lastAppliedWidth_ &&
+            clean.height == lastAppliedHeight_ &&
+            clean.refreshHz == lastAppliedRefreshHz_) {
+            return false;
+        }
+        return applyDisplayMode(clean, showWindow);
+    }
+
+#ifdef _WIN32
+    // Registers the window class, creates a real Win32 HWND, applies the initial
+    // display mode, and binds the HWND to LiveGameHost for raw mouse and cursor clip.
+    bool create(LiveGameHost& host,
+                const Win32WindowAdapterConfig& config = {},
+                std::string* outError = nullptr) noexcept {
+        destroy();
+        if (config.enableDpiAwareness) {
+            LiveGameHost::enableProcessDpiAwareness();
+        }
+        hInstance_ = GetModuleHandleW(nullptr);
+        className_ = config.className.empty() ? L"PreyNativeHostWindowClass" : config.className;
+        title_ = config.title.empty() ? L"Prey Native" : config.title;
+
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+        wc.lpfnWndProc = &Win32WindowAdapter::windowProcThunk;
+        wc.hInstance = hInstance_;
+        wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
+        wc.lpszClassName = className_.c_str();
+
+        if (!RegisterClassExW(&wc)) {
+            const DWORD err = GetLastError();
+            if (err != ERROR_CLASS_ALREADY_EXISTS) {
+                if (outError != nullptr) {
+                    *outError = "RegisterClassExW failed (error " + std::to_string(err) + ")";
+                }
+                return false;
+            }
+        } else {
+            classRegistered_ = true;
+        }
+
+        const DisplayConfig clean = sanitizeDisplayConfig(config.initialDisplay);
+        DWORD style = windowStyleForDisplayMode(clean.mode);
+        if (!config.showWindow) {
+            style &= ~static_cast<DWORD>(WS_VISIBLE);
+        }
+
+        hwnd_ = CreateWindowExW(
+            0,
+            className_.c_str(),
+            title_.c_str(),
+            style,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            clean.width > 0 ? clean.width : 1280,
+            clean.height > 0 ? clean.height : 720,
+            nullptr,
+            nullptr,
+            hInstance_,
+            this);
+        if (hwnd_ == nullptr) {
+            const DWORD err = GetLastError();
+            if (outError != nullptr) {
+                *outError = "CreateWindowExW failed (error " + std::to_string(err) + ")";
+            }
+            if (classRegistered_) {
+                UnregisterClassW(className_.c_str(), hInstance_);
+                classRegistered_ = false;
+            }
+            return false;
+        }
+
+        attachedHost_ = &host;
+        destroyed_ = false;
+        applyDisplayMode(clean, config.showWindow);
+        host.bindWin32Window(hwnd_);
+        const int dpi = queryWindowDpi(hwnd_);
+        if (dpi > 0) {
+            lastDpi_ = dpi;
+        }
+        return true;
+    }
+
+    // Non-blocking message pump routing queued OS messages through windowProcThunk.
+    std::size_t pumpMessages(std::size_t maxMessages = 0) noexcept {
+        std::size_t count = 0;
+        MSG msg{};
+        while ((maxMessages == 0 || count < maxMessages) &&
+               PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE) != FALSE) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            ++count;
+        }
+        return count;
+    }
+
+    HWND hwnd() const noexcept { return hwnd_; }
+#endif
+
+    void destroy() noexcept {
+#ifdef _WIN32
+        if (attachedHost_ != nullptr) {
+            attachedHost_->unbindWin32Window();
+        }
+        if (hwnd_ != nullptr) {
+            SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+            DestroyWindow(hwnd_);
+            hwnd_ = nullptr;
+        }
+        if (classRegistered_ && !className_.empty()) {
+            UnregisterClassW(className_.c_str(), hInstance_);
+            classRegistered_ = false;
+        }
+#endif
+        attachedHost_ = nullptr;
+        hasAppliedDisplay_ = false;
+        destroyed_ = true;
+    }
+
+    bool hasAttachedHost() const noexcept { return attachedHost_ != nullptr; }
+    bool isDestroyed() const noexcept { return destroyed_; }
+    DisplayMode lastDisplayMode() const noexcept { return lastDisplayMode_; }
+    std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
+    std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
+    std::int32_t lastAppliedRefreshHz() const noexcept { return lastAppliedRefreshHz_; }
+    std::int32_t lastDpi() const noexcept { return lastDpi_; }
+    std::size_t displayApplyCount() const noexcept { return displayApplyCount_; }
+
+private:
+#ifdef _WIN32
+    static LRESULT CALLBACK windowProcThunk(HWND hwnd,
+                                            UINT msg,
+                                            WPARAM wParam,
+                                            LPARAM lParam) noexcept {
+        if (msg == WM_NCCREATE) {
+            const auto* cs = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            if (cs != nullptr && cs->lpCreateParams != nullptr) {
+                SetWindowLongPtrW(
+                    hwnd,
+                    GWLP_USERDATA,
+                    reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+
+        auto* self = reinterpret_cast<Win32WindowAdapter*>(
+            GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (self != nullptr) {
+            const WindowPumpResult res = self->routeMessage(
+                static_cast<std::uint32_t>(msg),
+                static_cast<std::uintptr_t>(wParam),
+                static_cast<std::intptr_t>(lParam));
+            if (msg == WM_CLOSE) {
+                return 0;
+            }
+            if (msg == WM_DESTROY) {
+                PostQuitMessage(0);
+                return 0;
+            }
+            if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
+                msg == WM_DISPLAYCHANGE) {
+                return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            if (res.handled) {
+                return 0;
+            }
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    HWND hwnd_ = nullptr;
+    HINSTANCE hInstance_ = nullptr;
+    std::wstring className_;
+    std::wstring title_;
+    bool classRegistered_ = false;
+#endif
+
+    LiveGameHost* attachedHost_ = nullptr;
+    DisplayMode lastDisplayMode_ = DisplayMode::Windowed;
+    std::int32_t lastAppliedWidth_ = 1280;
+    std::int32_t lastAppliedHeight_ = 720;
+    std::int32_t lastAppliedRefreshHz_ = 60;
+    std::int32_t lastDpi_ = kWin32DefaultDpi;
+    std::size_t displayApplyCount_ = 0;
+    bool hasAppliedDisplay_ = false;
+    bool destroyed_ = false;
+};
+
+} // namespace pp::app

@@ -1,4 +1,5 @@
 #include "app/live_app_host.hpp"
+#include "app/win32_window_adapter.hpp"
 #include "app/app_shell.hpp"
 #include "app/app_shell_win32_host.hpp"
 #include "app/app_settings.hpp"
@@ -31971,6 +31972,95 @@ void testLiveAppHostEndToEnd() {
     }
 }
 
+void testWin32WindowAdapterHeadless() {
+    using namespace pp::app;
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.persistSettingsOnShutdown = false;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+    CHECK(err.empty());
+
+    Win32WindowAdapter adapter;
+    CHECK(!adapter.hasAttachedHost());
+    CHECK(!adapter.isDestroyed());
+
+    adapter.attachHost(host);
+    CHECK(adapter.hasAttachedHost());
+    CHECK(!adapter.isDestroyed());
+
+    // Display mode application + deduplication via syncDisplayIfChanged.
+    DisplayConfig borderless144{};
+    borderless144.mode = DisplayMode::BorderlessFullscreen;
+    borderless144.width = 1920;
+    borderless144.height = 1080;
+    borderless144.refreshHz = 144;
+    borderless144.vsync = false;
+
+    CHECK(adapter.syncDisplayIfChanged(borderless144, false));
+    CHECK(adapter.displayApplyCount() == 1);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.lastAppliedWidth() == 1920);
+    CHECK(adapter.lastAppliedHeight() == 1080);
+    CHECK(adapter.lastAppliedRefreshHz() == 144);
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 144);
+
+    // Repeating the same config is a no-op.
+    CHECK(!adapter.syncDisplayIfChanged(borderless144, false));
+    CHECK(adapter.displayApplyCount() == 1);
+
+    // Changing refresh rate to 240 Hz triggers a single re-apply and updates FrameLimiter.
+    DisplayConfig exclusive240 = borderless144;
+    exclusive240.mode = DisplayMode::ExclusiveFullscreen;
+    exclusive240.refreshHz = 240;
+    CHECK(adapter.syncDisplayIfChanged(exclusive240, false));
+    CHECK(adapter.displayApplyCount() == 2);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 240);
+
+    // Route portable window lifecycle messages through the adapter without any OS window.
+    auto packWH = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+    };
+
+    const auto sizeRes = adapter.routeMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(2560, 1440));
+    CHECK(sizeRes.handled && sizeRes.sizeChanged);
+    CHECK(sizeRes.width == 2560 && sizeRes.height == 1440);
+
+    const auto dpiRes = adapter.routeMessage(
+        win32_window_msg::kDpiChanged, packWH(144, 144), 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged);
+    CHECK(adapter.lastDpi() == 144);
+
+    const auto dispRes = adapter.routeMessage(
+        win32_window_msg::kDisplayChange, 32, packWH(1920, 1080));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+
+    const auto blurRes = adapter.routeMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(blurRes.handled);
+    CHECK(!host.isCursorClipped());
+
+    const auto closeRes = adapter.routeMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.handled && closeRes.closeRequested);
+
+    const auto destroyRes = adapter.routeMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.handled && destroyRes.destroyReceived);
+    CHECK(adapter.isDestroyed());
+
+    adapter.destroy();
+    CHECK(!adapter.hasAttachedHost());
+    CHECK(adapter.isDestroyed());
+
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(!host.isInitialized());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32293,6 +32383,7 @@ int main(int argc, char** argv) {
             testInterpolateScalarNonFiniteAndHostIniCaptureDisplay();
             testAppShellDiagnosticsLoadBeginAndHudAudioFallback();
             testLiveAppHostEndToEnd();
+            testWin32WindowAdapterHeadless();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
