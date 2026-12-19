@@ -32206,6 +32206,109 @@ void testLiveSettingsDisplayChangeLoopHeadless() {
     CHECK(!host.isInitialized());
 }
 
+void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
+    using namespace pp::app;
+
+    auto packU16Pair = [](std::uint16_t lo, std::uint16_t hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
+    };
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.enableXInput = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.hasAttachedHost());
+    CHECK(host.host().windowDpi() == kWin32DefaultDpi);
+
+    // Toggle display modes while coalescing multiple WM_DISPLAYCHANGE and WM_DPICHANGED
+    // messages before a single LiveGameHost::stepFrame().
+    DisplayConfig borderless = host.host().driver().controller().shell().display();
+    borderless.mode = DisplayMode::BorderlessFullscreen;
+    borderless.width = 1920;
+    borderless.height = 1080;
+    borderless.refreshHz = 144;
+    borderless.vsync = false;
+    CHECK(adapter.syncDisplayIfChanged(borderless, false));
+
+    // Coalesce WM_DISPLAYCHANGE: valid 3840x2160 -> zero 0x0 (must not wipe) -> 2560x1440.
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              static_cast<std::intptr_t>(packU16Pair(3840, 2160)))
+              .displayChanged);
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              0)
+              .displayChanged);
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              static_cast<std::intptr_t>(packU16Pair(2560, 1440)))
+              .displayChanged);
+
+    // Coalesce WM_DPICHANGED: 96 -> 120 -> 144 -> single-axis (dpiX=0, dpiY=168).
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(120, 120), 0).dpiChanged);
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(144, 144), 0).dpiChanged);
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(0, 168), 0).dpiChanged);
+    CHECK(adapter.lastDpi() == 168);
+    CHECK(host.host().windowDpi() == 168);
+
+    // Toggle to ExclusiveFullscreen @ 240 Hz before stepping.
+    DisplayConfig exclusive = borderless;
+    exclusive.mode = DisplayMode::ExclusiveFullscreen;
+    exclusive.width = 2560;
+    exclusive.height = 1440;
+    exclusive.refreshHz = 240;
+    exclusive.vsync = false;
+    CHECK(adapter.syncDisplayIfChanged(exclusive, false));
+    CHECK(adapter.displayApplyCount() == 2);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(!adapter.lastAppliedVsync());
+
+    RawFrameInput focusedIdle{};
+    focusedIdle.focused = true;
+    const auto rep1 = host.stepFrame(1.0 / 240.0, 0.002, &focusedIdle);
+    CHECK(rep1.hostReport.displayChanged);
+    CHECK(rep1.hostReport.displayChangeWidth == 2560);
+    CHECK(rep1.hostReport.displayChangeHeight == 1440);
+    CHECK(rep1.hostReport.dpiChanged);
+    CHECK(rep1.hostReport.prevDpi == kWin32DefaultDpi);
+    CHECK(rep1.hostReport.dpiX == 168);
+    CHECK(rep1.hostReport.dpiY == 168);
+    const std::string line1 = formatWin32HostFrameReport(rep1.hostReport);
+    CHECK(line1.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(line1.find("dpi=168(from 96,scale=1.75)") != std::string::npos);
+
+    // Next frame clears single-frame coalesced flags while preserving DPI and recording budget.
+    const auto rep2 = host.stepFrame(1.0 / 240.0, 0.002, &focusedIdle);
+    CHECK(!rep2.hostReport.displayChanged);
+    CHECK(!rep2.hostReport.dpiChanged);
+    CHECK(adapter.lastDpi() == 168);
+    CHECK(host.host().windowDpi() == 168);
+    CHECK(host.host().budgetStats().pacedFrames == 2);
+
+    const std::string expectedSummary = host.host().formatShutdownSummary(false, false);
+    adapter.destroy();
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(shut.shutdownSummary == expectedSummary);
+    CHECK(shut.shutdownSummary == host.host().lastShutdownSummary());
+    CHECK(shut.shutdownSummary.find("shutdown settings=skipped") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("budget=0/2(") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("2560x1440") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("240Hz") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("ExclusiveFullscreen") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32531,6 +32634,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterHeadless();
             testRunLiveGameHostWithWindowHeadless();
             testLiveSettingsDisplayChangeLoopHeadless();
+            testWin32WindowAdapterDisplayDpiCoalescingAndShutdown();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

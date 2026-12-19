@@ -717,6 +717,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     // drives AppShellWin32Host identically whether or not a raw Win32 message arrived.
     // Capture the full ShellSessionStepReport so ShellAudioCueTracker receives menu,
     // settings, loading, and restart edges instead of losing them.
+    host_.consumePendingWindowEvents(out.hostReport);
     out.hostReport.session = host_.driver().advanceFrame(
         safeDt,
         combinedInput,
@@ -727,6 +728,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         menuConfirmClick);
 
     out.hostReport.pace = host_.hostSession().frameLimiter.evaluate(safeWork);
+    host_.recordFrameBudget(out.hostReport.pace, out.hostReport.session.controller.stateAfter);
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
