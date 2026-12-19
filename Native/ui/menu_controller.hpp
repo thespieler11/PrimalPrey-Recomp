@@ -507,6 +507,16 @@ public:
         return keys;
     }
 
+    // Returns the number of unique active `bind` entries in sandbox config.cfg.
+    std::size_t controlBindCount() const {
+        return activeControlBinds().size();
+    }
+
+    // Returns true if <key> has an active `bind` entry in sandbox config.cfg.
+    bool hasControlBind(std::string_view key) const {
+        return bindForKey(key).has_value();
+    }
+
     // Returns the active `bind` entry for <key> from sandbox config.cfg (nullopt on missing/corrupt config).
     std::optional<ActiveControlBind> bindForKey(std::string_view key) const {
         if (!hasNonWhitespace(key)) {
@@ -622,6 +632,31 @@ public:
                           : ("Unbound " + std::string(command) + " (" +
                              std::to_string(changed) + " bind(s) updated)");
         recordTrace(cur, cur, "unbind_command", command, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Copies the binding from <srcKey> to <dstKey> inside sandbox config.cfg.
+    TransitionResult copyControlBind(std::string_view srcKey, std::string_view dstKey) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(srcKey) || !hasNonWhitespace(dstKey)) {
+            return failAndTrace(cur, cur, "copy_bind", srcKey,
+                                "both source and destination bind keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool copied = false;
+        try {
+            cfg = store_.loadConfig();
+            copied = cfg.copyBindKey(srcKey, dstKey);
+            if (!copied) {
+                return failAndTrace(cur, cur, "copy_bind", srcKey,
+                                    "bind not found for key: " + std::string(srcKey));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_bind", srcKey, ex.what());
+        }
+        lastStatus_ = "Copied bind " + std::string(srcKey) + " to " + std::string(dstKey);
+        recordTrace(cur, cur, "copy_bind", dstKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -914,6 +949,22 @@ public:
             }
             if (actionId == "unbind_command") {
                 return unbindControlCommand(payload);
+            }
+            if (actionId == "copy_bind") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<srcKey>=<dstKey>' payload for copy_bind");
+                }
+                const std::string_view srcKey = payload.substr(0, eq);
+                const std::string_view dstKey = payload.substr(eq + 1);
+                if (!hasNonWhitespace(srcKey) || !hasNonWhitespace(dstKey)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<srcKey>=<dstKey>' payload for copy_bind");
+                }
+                return copyControlBind(srcKey, dstKey);
             }
             if (actionId == "remap_bind") {
                 const std::size_t eq = payload.find('=');

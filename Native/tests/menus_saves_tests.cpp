@@ -7475,6 +7475,51 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!ctrl.dispatchAction("swap_binds", "r=").ok,
                 "dispatchAction swap_binds rejects empty second key");
 
+    // GameConfig::hasBindKey / copyBindKey and MenuController::controlBindCount / hasControlBind / copyControlBind.
+    {
+        pp::profile::GameConfig copyCfg;
+        pp::require(!copyCfg.hasBindKey("f"), "unbound key reports hasBindKey false");
+        pp::require(!copyCfg.hasBindKey(""), "empty key reports hasBindKey false");
+        pp::require(!copyCfg.copyBindKey("f", "g"), "copyBindKey returns false for unbound source");
+        copyCfg.setBind("f", "usebinoculars", "usethermal");
+        pp::require(copyCfg.hasBindKey("f"), "bound key reports hasBindKey true");
+        pp::require(copyCfg.copyBindKey("f", "f"), "copyBindKey same bound key is no-op");
+        pp::require(copyCfg.copyBindKey("f", "g"), "copyBindKey copies binding to g");
+        pp::require(copyCfg.bindCount() == 2u, "copyBindKey keeps source and adds destination");
+        pp::require(copyCfg.bindForKey("g")->primaryCommand == "usebinoculars" &&
+                        copyCfg.bindForKey("g")->secondaryCommand == "usethermal",
+                    "destination received both primary and secondary commands");
+        bool badCopyKey = false;
+        try {
+            (void)copyCfg.copyBindKey("f", "bad key");
+        } catch (const std::exception&) {
+            badCopyKey = true;
+        }
+        pp::require(badCopyKey, "copyBindKey rejects whitespace in destination key");
+    }
+
+    pp::require(ctrl.hasControlBind("r"), "hasControlBind true for r");
+    pp::require(!ctrl.hasControlBind("v"), "hasControlBind false for v");
+    const std::size_t bindsBeforeCopy = ctrl.controlBindCount();
+    pp::require(ctrl.dispatchAction("copy_bind", "r=v").ok,
+                "dispatchAction copy_bind r=v ok");
+    pp::require(ctrl.controlBindCount() == bindsBeforeCopy + 1u,
+                "controlBindCount incremented after copy_bind");
+    pp::require(ctrl.hasControlBind("v") &&
+                    ctrl.bindForKey("v")->primaryCommand == "reload",
+                "v received copied reload bind");
+    pp::require(ctrl.hasControlBind("r") &&
+                    ctrl.bindForKey("r")->primaryCommand == "reload",
+                "source key r retained reload bind");
+    pp::require(!ctrl.copyControlBind("missing", "x").ok,
+                "copyControlBind fails for unbound source");
+    pp::require(!ctrl.copyControlBind(" ", "x").ok,
+                "copyControlBind rejects whitespace source");
+    pp::require(!ctrl.dispatchAction("copy_bind", "missing_equals").ok,
+                "dispatchAction copy_bind rejects missing '='");
+    pp::require(!ctrl.dispatchAction("copy_bind", "r=").ok,
+                "dispatchAction copy_bind rejects empty destination");
+
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
     pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");

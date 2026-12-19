@@ -759,6 +759,40 @@ inline std::size_t countBindRecords(const SaveScript& script) {
     return listBindRecords(script).size();
 }
 
+// Returns true if <key> has an active bind record.
+inline bool hasBindKey(const SaveScript& script, std::string_view key) {
+    if (key.empty()) {
+        return false;
+    }
+    return getLastBindRecord(script, key).has_value();
+}
+
+// Copies the last-wins binding from <srcKey> to <dstKey>.
+// Returns false if <srcKey> has no binding. If <srcKey> == <dstKey> and bound,
+// returns true without modifying entries. Validates both key names.
+inline bool copyBindKey(SaveScript& script,
+                        std::string_view srcKey,
+                        std::string_view dstKey) {
+    require(!srcKey.empty() && !dstKey.empty(), "bind key must not be empty");
+    for (unsigned char c : srcKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : dstKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    const auto existing = getLastBindRecord(script, srcKey);
+    if (!existing.has_value()) {
+        return false;
+    }
+    if (srcKey == dstKey) {
+        return true;
+    }
+    upsertBindRecord(script, dstKey, existing->primaryCommand, existing->secondaryCommand, true);
+    return true;
+}
+
 // Swaps the last-wins bindings between <keyA> and <keyB>.
 // Returns false if neither key has a binding. If only one key is bound, moves
 // it to the other key. If <keyA> == <keyB> and bound, returns true without
@@ -1046,6 +1080,12 @@ struct GameConfig {
     }
     std::size_t bindCount() const {
         return countBindRecords(script);
+    }
+    bool hasBindKey(std::string_view key) const {
+        return pp::profile::hasBindKey(script, key);
+    }
+    bool copyBindKey(std::string_view srcKey, std::string_view dstKey) {
+        return pp::profile::copyBindKey(script, srcKey, dstKey);
     }
     bool remapBindKey(std::string_view oldKey, std::string_view newKey) {
         return pp::profile::remapBindKey(script, oldKey, newKey);
