@@ -1568,6 +1568,7 @@ enum class SubmissionInvariantIssue : std::uint32_t {
     InvalidCelestialDraw   = 1u << 7,
     InvalidWeatherRender   = 1u << 8,
     StateDiffStatsMismatch = 1u << 9,
+    FrameUniformMismatch   = 1u << 10,
 };
 
 struct SubmissionInvariantReport {
@@ -1683,6 +1684,56 @@ struct SubmissionInvariantReport {
     }
 
     const VisualFrameUniforms& u = submission.uniforms;
+    const VisualFrameUniforms expectedUniforms = extractFrameUniforms(submission.frame);
+    const auto eqF = [](float a, float b) noexcept {
+        return std::isfinite(a) && std::isfinite(b) && std::fabs(a - b) <= 1e-6f;
+    };
+    const auto eqF3 = [&](const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
+        return eqF(a[0], b[0]) && eqF(a[1], b[1]) && eqF(a[2], b[2]);
+    };
+    const bool frameUniformsMatch =
+        u.fog.hasStockFog == expectedUniforms.fog.hasStockFog &&
+        u.fog.enabled == expectedUniforms.fog.enabled &&
+        u.fog.packedRgb == expectedUniforms.fog.packedRgb &&
+        eqF(u.fog.start, expectedUniforms.fog.start) &&
+        eqF(u.fog.end, expectedUniforms.fog.end) &&
+        eqF(u.fog.baseStartScaled, expectedUniforms.fog.baseStartScaled) &&
+        eqF(u.fog.effectiveStartScaled, expectedUniforms.fog.effectiveStartScaled) &&
+        eqF(u.fog.endScaled, expectedUniforms.fog.endScaled) &&
+        eqF3(u.fog.colorRgb, expectedUniforms.fog.colorRgb) &&
+        eqF3(u.fog.waterFogRgb, expectedUniforms.fog.waterFogRgb) &&
+        u.lighting.minuteOfDay == expectedUniforms.lighting.minuteOfDay &&
+        u.lighting.todGate == expectedUniforms.lighting.todGate &&
+        eqF3(u.lighting.sunDirection, expectedUniforms.lighting.sunDirection) &&
+        eqF3(u.lighting.sunColor, expectedUniforms.lighting.sunColor) &&
+        eqF3(u.lighting.ambientColor, expectedUniforms.lighting.ambientColor) &&
+        eqF3(u.lighting.clearColor, expectedUniforms.lighting.clearColor) &&
+        eqF(u.lighting.sunElevationRad, expectedUniforms.lighting.sunElevationRad) &&
+        eqF(u.lighting.sunAzimuthRad, expectedUniforms.lighting.sunAzimuthRad) &&
+        eqF3(u.lighting.moonDirection, expectedUniforms.lighting.moonDirection) &&
+        eqF(u.lighting.moonElevationRad, expectedUniforms.lighting.moonElevationRad) &&
+        eqF(u.lighting.daylightFactor, expectedUniforms.lighting.daylightFactor) &&
+        u.lighting.sunVisible == expectedUniforms.lighting.sunVisible &&
+        u.lighting.moonVisible == expectedUniforms.lighting.moonVisible &&
+        eqF(u.clouds.altitude, expectedUniforms.clouds.altitude) &&
+        eqF(u.clouds.uvOffsetU, expectedUniforms.clouds.uvOffsetU) &&
+        eqF(u.clouds.uvOffsetV, expectedUniforms.clouds.uvOffsetV) &&
+        eqF(u.water.elevationRaw, expectedUniforms.water.elevationRaw) &&
+        eqF(u.water.uvOffsetU, expectedUniforms.water.uvOffsetU) &&
+        eqF(u.water.uvOffsetV, expectedUniforms.water.uvOffsetV) &&
+        eqF(u.water.ripplePhaseRad, expectedUniforms.water.ripplePhaseRad) &&
+        eqF(u.water.rippleAmplitude, expectedUniforms.water.rippleAmplitude) &&
+        eqF(u.water.shorelineFoamWidthRaw, expectedUniforms.water.shorelineFoamWidthRaw) &&
+        eqF(u.water.reflectivity, expectedUniforms.water.reflectivity) &&
+        eqF3(u.water.waterFogRgb, expectedUniforms.water.waterFogRgb) &&
+        u.weather.activeParticles == expectedUniforms.weather.activeParticles &&
+        u.weather.loopVolumeDb100 == expectedUniforms.weather.loopVolumeDb100 &&
+        eqF(u.weather.lightningFlash, expectedUniforms.weather.lightningFlash) &&
+        u.weather.wetSurface == expectedUniforms.weather.wetSurface &&
+        u.weather.lightningActive == expectedUniforms.weather.lightningActive;
+    if (!frameUniformsMatch) {
+        report.record(SubmissionInvariantIssue::FrameUniformMismatch, 0u);
+    }
     const auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
         return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
     };
@@ -1793,6 +1844,7 @@ struct SubmissionInvariantReport {
         const WeatherRenderDesc& w = *submission.weatherRender;
         if (w.activeParticles < 0 ||
             (w.active && w.activeParticles <= 0) ||
+            (!w.textureName.empty() && w.active != (w.activeParticles > 0)) ||
             (w.active && w.isSprite && (w.textureName.empty() || w.textureScale <= 0.0f)) ||
             !std::isfinite(w.boxSizeMeters) || w.boxSizeMeters < 0.0f ||
             !std::isfinite(w.fallRateMps) || w.fallRateMps < 0.0f ||

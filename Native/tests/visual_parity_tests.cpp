@@ -8296,6 +8296,44 @@ void testValidateVisualSubmissionSynthetic() {
         check(validateVisualSubmission(badWetSurfaceSync).has(SubmissionInvariantIssue::InvalidWeatherRender),
               "detects weatherRender/uniforms wetSurface mismatch");
 
+        VisualDrawSubmission badInactiveWithParticles = valid;
+        badInactiveWithParticles.weatherRender->textureName = "Rain01";
+        badInactiveWithParticles.weatherRender->active = false;
+        badInactiveWithParticles.weatherRender->activeParticles = 12;
+        badInactiveWithParticles.uniforms.weather.activeParticles = 12;
+        badInactiveWithParticles.frame.sky.activeParticles = 12;
+        check(validateVisualSubmission(badInactiveWithParticles).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects inactive weatherRender with non-empty textureName and activeParticles > 0");
+
+        // 10. FrameUniformMismatch (uniforms vs extractFrameUniforms(frame))
+        {
+            VisualDrawSubmission badFogU = valid;
+            badFogU.uniforms.fog.end += 5.0f;
+            check(validateVisualSubmission(badFogU).has(SubmissionInvariantIssue::FrameUniformMismatch),
+                  "detects frame/uniforms fog.end mismatch");
+
+            VisualDrawSubmission badLightU = valid;
+            badLightU.uniforms.lighting.minuteOfDay =
+                (valid.uniforms.lighting.minuteOfDay + 1) % pp::kStockMinutesPerDay;
+            check(validateVisualSubmission(badLightU).has(SubmissionInvariantIssue::FrameUniformMismatch),
+                  "detects frame/uniforms lighting.minuteOfDay mismatch");
+
+            VisualDrawSubmission badCloudU = valid;
+            badCloudU.uniforms.clouds.uvOffsetU += 0.25f;
+            check(validateVisualSubmission(badCloudU).has(SubmissionInvariantIssue::FrameUniformMismatch),
+                  "detects frame/uniforms clouds.uvOffsetU mismatch");
+
+            VisualDrawSubmission badWaterU = valid;
+            badWaterU.uniforms.water.elevationRaw += 1.0f;
+            check(validateVisualSubmission(badWaterU).has(SubmissionInvariantIssue::FrameUniformMismatch),
+                  "detects frame/uniforms water.elevationRaw mismatch");
+
+            VisualDrawSubmission badWeatherU = valid;
+            badWeatherU.uniforms.weather.wetSurface = !valid.frame.sky.wetSurface;
+            check(validateVisualSubmission(badWeatherU).has(SubmissionInvariantIssue::FrameUniformMismatch),
+                  "detects frame/uniforms weather.wetSurface mismatch");
+        }
+
         const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
         VisualDrawSubmission weatherDrift = valid;
         weatherDrift.weatherRender->driftXZ[0] += 0.5f;
