@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5313` (`Run-AppShell.ps1 -Action build -Num 5313`): `Exit=0`, `7.86s`.
-- Full CTest `5314` (`Run-AppShell.ps1 -Action test -Num 5314`): `Exit=0`, `81/81` tests passed (`100%`, `20.04s` elapsed / `19.97s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5324` (`Run-AppShell.ps1 -Action build -Num 5324`): `Exit=0`, `7.61s`.
+- Full CTest `5325` (`Run-AppShell.ps1 -Action test -Num 5325`): `Exit=0`, `81/81` tests passed (`100%`, `20.02s` elapsed / `19.96s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHudViewState` + `formatPauseSettingsFooter(...)` test verifying keyboard/mouse vs gamepad device switching while `PauseMenu` settings are dirty and `Pause`/`Cancel` are rebound to distinct keys/buttons, confirming exact footer/prompt parity.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test covering `WM_KILLFOCUS` followed by `WM_CAPTURECHANGED` and `WM_SETFOCUS` during active `LiveHunt` firing/aiming, ensuring zero sticky mouse buttons, zero residual wheel remainder, and router pause/release coherence.
-3. Add a `ShellHostSession` + `FrameLimiter` test covering `--preset=high_refresh_competitive` and `--preset=controller_couch` overridden by `--fps-cap` / `--vsync`, confirming `startupSummary` and `FrameLimiter` pacing target match the effective override.
+1. Add a `ShellController` + `MenuNavigator` test verifying mouse-hover focus override during `MainMenu` and `ContractBriefing` while keyboard/gamepad edges fire on the same frame.
+2. Add a `field_session_bridge` test verifying `toFieldWeaponInput` gates `trigger`, `zoomDelta`, and `focused` on `snap.released` during a multi-step 240 Hz frame transitioning into `PauseMenu`.
+3. Add a `Win32WindowPump` + `AppShellWin32Host` test covering `WM_CLOSE` and `WM_DESTROY` mid-`Loading` while `ShellAudioCueTracker` records exit cues and `shutdown(true)` persists settings cleanly.

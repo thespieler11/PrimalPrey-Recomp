@@ -7533,6 +7533,213 @@ void testSettingsPresetsResetDefaultsAndIniRoundTrip() {
     }
 }
 
+void testPauseSettingsFooterDeviceSwitchDistinctBindings() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "footer_dev_switch";
+    entry.selection.title = "Footer Device Switch";
+    entry.selection.zoneFile = "ZoneFooter.zon";
+    driver.controller().setCatalog({entry});
+
+    // Rebind Pause (M / Start) and Cancel (Escape / East) to distinct slots.
+    auto bindings = driver.controller().shell().controls().bindings().all();
+    bindings[static_cast<std::size_t>(AppAction::Pause)] =
+        ActionBinding{AppAction::Pause, AppKey::M, AppKey::None, AppMouseBtn::None, AppPadBtn::Start};
+    bindings[static_cast<std::size_t>(AppAction::Cancel)] =
+        ActionBinding{AppAction::Cancel, AppKey::Escape, AppKey::None, AppMouseBtn::None, AppPadBtn::East};
+    driver.controller().shell().controls().bindings().setAll(bindings);
+    driver.syncSettingsFromShell();
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    CHECK(driver.shouldSuppressPauseToggle());
+    CHECK(!driver.pauseAndCancelShareBinding());
+
+    // Clean state: exact parity for both device families.
+    const auto cleanKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto cleanPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(cleanKb.pauseSettingsFooterText == "[Esc] Close  |  [M] Pause (Suppressed)");
+    CHECK(cleanPad.pauseSettingsFooterText == "[B] Close  |  [Start] Pause (Suppressed)");
+    CHECK(cleanKb.pauseSettingsFooterText == formatPauseSettingsFooter(cleanKb));
+    CHECK(cleanPad.pauseSettingsFooterText == formatPauseSettingsFooter(cleanPad));
+    CHECK(cleanKb.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+    CHECK(cleanPad.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+    // Dirty state: switch between KeyboardMouse and Gamepad while edits are unsaved.
+    driver.settingsModel().setVerticalFovDegrees(86.0f);
+    CHECK(driver.settingsModel().isDirty());
+    const std::string expectedDiff = driver.settingsModel().diffSummaryLine();
+    CHECK(!expectedDiff.empty());
+
+    const auto dirtyKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto dirtyPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    const std::string expectedKb =
+        "[Esc] Close  |  [M] Pause (Suppressed)  |  Apply / Revert (" + expectedDiff + ")";
+    const std::string expectedPad =
+        "[B] Close  |  [Start] Pause (Suppressed)  |  Apply / Revert (" + expectedDiff + ")";
+    CHECK(dirtyKb.pauseSettingsFooterText == expectedKb);
+    CHECK(dirtyPad.pauseSettingsFooterText == expectedPad);
+    CHECK(dirtyKb.pauseSettingsFooterText == formatPauseSettingsFooter(dirtyKb));
+    CHECK(dirtyPad.pauseSettingsFooterText == formatPauseSettingsFooter(dirtyPad));
+    CHECK(dirtyKb.pause.pendingSettingsDiff == expectedDiff);
+    CHECK(dirtyPad.pause.pendingSettingsDiff == expectedDiff);
+
+    // Custom separator parity.
+    CHECK(formatPauseSettingsFooter(dirtyKb, " / ") ==
+          "[Esc] Close / [M] Pause (Suppressed) / Apply / Revert (" + expectedDiff + ")");
+    CHECK(formatPauseSettingsFooter(dirtyPad, " / ") ==
+          "[B] Close / [Start] Pause (Suppressed) / Apply / Revert (" + expectedDiff + ")");
+
+    // Revert restores clean footer text across both device families.
+    driver.revertSettings();
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse).pauseSettingsFooterText ==
+          "[Esc] Close  |  [M] Pause (Suppressed)");
+    CHECK(buildShellHudViewState(driver, PromptDeviceFamily::Gamepad).pauseSettingsFooterText ==
+          "[B] Close  |  [Start] Pause (Suppressed)");
+}
+
+void testWin32FocusLossCaptureChangedDuringLiveHunt() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--refresh=120", "--no-vsync"};
+    CHECK(host.startup(3, argv).ok);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "focus_capture_hunt";
+    entry.selection.title = "Focus Capture Hunt";
+    entry.selection.zoneFile = "ZoneFocus.zon";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    // Start firing/aiming with a partial high-DPI wheel delta (+60 < 120).
+    const std::uintptr_t wheelPlus60 =
+        static_cast<std::uintptr_t>(static_cast<std::uint16_t>(60)) << 16;
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, wheelPlus60, 0);
+    CHECK(host.windowPump().isFocused());
+
+    // Focus loss followed by WM_CAPTURECHANGED clears all buttons & wheel remainder.
+    const auto focusLossBefore = host.driver().controller().shell().diagnostics().focusLossEvents;
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    CHECK(!host.windowPump().isFocused());
+
+    int fixedSteps = 0;
+    FrameInputSnapshot lastSnap{};
+    auto captureStep = [&](double, const FrameInputSnapshot& snap) {
+        ++fixedSteps;
+        lastSnap = snap;
+    };
+    const auto lossRep = host.stepFrame(1.0 / 120.0, 0.002, captureStep);
+    CHECK(lossRep.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(host.driver().controller().shell().diagnostics().focusLossEvents == focusLossBefore + 1);
+    CHECK(lossRep.session.controller.frame.inputReleased);
+    CHECK(lossRep.session.controller.frame.input.released);
+    CHECK(!lossRep.session.controller.frame.input.primaryFire);
+    CHECK(!lossRep.session.controller.frame.input.secondaryAim);
+    CHECK(lossRep.session.controller.frame.stepsExecuted == 0);
+    CHECK(fixedSteps == 0);
+    CHECK(!lastSnap.primaryFire);
+    CHECK(!lastSnap.secondaryAim);
+
+    // Regain focus: ensure no sticky buttons and no carried-over +60 wheel remainder.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(host.windowPump().isFocused());
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, wheelPlus60, 0);
+    const RawFrameInput firstAfterRefocus = host.windowPump().consumeFrameInput();
+    CHECK(firstAfterRefocus.focused);
+    CHECK(!firstAfterRefocus.hasMouse(AppMouseBtn::Left));
+    CHECK(!firstAfterRefocus.hasMouse(AppMouseBtn::Right));
+    CHECK(!firstAfterRefocus.hasMouse(AppMouseBtn::WheelUp)); // Would be true if old +60 had persisted.
+    CHECK(!firstAfterRefocus.hasMouse(AppMouseBtn::WheelDown));
+
+    // Second +60 now completes a single full notch (WheelUp).
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, wheelPlus60, 0);
+    const RawFrameInput secondAfterRefocus = host.windowPump().consumeFrameInput();
+    CHECK(secondAfterRefocus.hasMouse(AppMouseBtn::WheelUp));
+}
+
+void testShellHostPresetCliOverridesAndFrameLimiter() {
+    using namespace pp::app;
+
+    // 1. high_refresh_competitive overridden by --fps-cap=165.
+    {
+        ShellHostSession session;
+        const char* argv[] = {"app_shell", "--preset=high_refresh_competitive", "--fps-cap=165"};
+        const auto res = initializeShellHost(session, 3, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(res.effectivePresetName == "high_refresh_competitive");
+        CHECK(res.effectiveFpsCap == 165);
+        CHECK(!session.controller.shell().display().vsync);
+        CHECK(session.controller.shell().display().refreshHz == 240);
+        CHECK(session.frameLimiter.isActive());
+        CHECK(approxEq(session.frameLimiter.targetFrameSeconds(), 1.0 / 165.0, 1e-6));
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("vsync=off") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=165") != std::string::npos);
+    }
+
+    // 2. high_refresh_competitive overridden by --vsync.
+    {
+        ShellHostSession session;
+        const char* argv[] = {"app_shell", "--preset=high_refresh_competitive", "--vsync"};
+        const auto res = initializeShellHost(session, 3, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(session.controller.shell().display().vsync);
+        CHECK(!session.frameLimiter.isActive());
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("vsync=on") != std::string::npos);
+    }
+
+    // 3. controller_couch default (60 Hz, vsync=on).
+    {
+        ShellHostSession session;
+        const char* argv[] = {"app_shell", "--preset=controller_couch"};
+        const auto res = initializeShellHost(session, 2, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(session.controller.shell().display().vsync);
+        CHECK(session.controller.shell().display().refreshHz == 60);
+        CHECK(!session.frameLimiter.isActive());
+        CHECK(res.effectiveFpsCap == 0);
+        CHECK(res.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(res.startupSummary.find("vsync=on") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=0") != std::string::npos);
+    }
+
+    // 4. controller_couch overridden by --no-vsync --fps-cap=120.
+    {
+        ShellHostSession session;
+        const char* argv[] = {"app_shell", "--preset=controller_couch", "--no-vsync", "--fps-cap=120"};
+        const auto res = initializeShellHost(session, 4, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(res.effectiveFpsCap == 120);
+        CHECK(!session.controller.shell().display().vsync);
+        CHECK(session.controller.shell().display().refreshHz == 60);
+        CHECK(session.frameLimiter.isActive());
+        CHECK(approxEq(session.frameLimiter.targetFrameSeconds(), 1.0 / 120.0, 1e-6));
+        CHECK(res.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(res.startupSummary.find("vsync=off") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=120") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -7597,6 +7804,9 @@ int main(int argc, char** argv) {
             testAudioCueLifecycleOrderingAndMaxHistoryOne();
             testWin32DirtyPauseOverlayDpiDisplayMinimizeConsistency();
             testSettingsPresetsResetDefaultsAndIniRoundTrip();
+            testPauseSettingsFooterDeviceSwitchDistinctBindings();
+            testWin32FocusLossCaptureChangedDuringLiveHunt();
+            testShellHostPresetCliOverridesAndFrameLimiter();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
