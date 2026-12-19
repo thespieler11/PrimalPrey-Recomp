@@ -1225,3 +1225,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2394`: `81/82` passed; `audio_hud_synthetic` caught `"phase=idle"` vs authentic `callBoxPhaseName(CallBoxPhase::Idle)` returning `"stand"`. Fixed test assertion.
 - Rebuild `2395` (`Run-AudioHud.ps1 -Action build -Num 2395`): Release x64 built cleanly (`Exit=0`, `3.13s`).
 - Full CTest `2396` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).
+
+## Implemented (Turn 64)
+
+### 1. HUD (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `HudRuntime::formatRadar()` (`hud radar`) reporting `cl_hud`, `showRadarDisc`, `range`, `cl_showwind`, `tsu_key`, and STX catalog readiness across `tsu`, `tsu_map`, `tsu_compass`, `tsu_beam`, `tsu_blip_player`, and `hud_compass` (listing any missing stems).
+- Added `HudRuntime::formatStats()` (`hud stats`) reporting `updates`, `sprites`, `texts`, `drainedCallBox`, `drainedEquip`, and `commands`.
+- Routed `hud radar` and `hud stats` in `HudRuntime::executeConsoleCommand()` and added `RADAR` and `STATS` to `HudRuntime::formatHelp()`.
+
+### 2. Audio/HUD Session (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `AudioHudSession::formatStats()` and `AudioHudSession::formatHelp()`.
+- Added case-insensitive, whitespace-trimmed `session [status|stats|help|?|reset]` command routing in `AudioHudSession::executeConsoleCommand()`, and reused `formatStats()` in `formatStatus()`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Expanded `testHudRuntimeDiagnostics()` to verify `hud radar`, `hud stats`, updated `hud help`, `session help`, `session ?`, `session stats`, `session status`, `session reset`, and invalid/extra-argument rejection for `session`.
+
+## Verification (Turn 64)
+- Build `2397` (`Run-AudioHud.ps1 -Action build -Num 2397`): Release x64 built cleanly (`Exit=0`, `4.96s`).
+- Full CTest `2398` (no filter, 82 tests): `82/82` passed (`100%`, `20.70 sec`, `Exit=0`).

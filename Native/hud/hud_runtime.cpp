@@ -215,7 +215,7 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     const std::string first = toLowerAscii(tokens[0]);
 
-    // hud <help|status|anchors|fonts|screens|optics|callbox|crosshair|equipment|sprite <stem>|sprites [prefix]>
+    // hud <help|status|stats|anchors|fonts|screens|optics|callbox|crosshair|radar|equipment|sprite <stem>|sprites [prefix]>
     if (first == "hud") {
         if (tokens.size() == 1 || (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
             ++stats_.consoleCommands;
@@ -226,6 +226,11 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (tokens.size() == 2 && sub == "help") {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = formatHelp();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "stats") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatStats();
             return true;
         }
         if (tokens.size() == 2 && sub == "anchors") {
@@ -256,6 +261,11 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (tokens.size() == 2 && sub == "crosshair") {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = formatCrosshair();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "radar") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatRadar();
             return true;
         }
         if (tokens.size() == 2 && sub == "equipment") {
@@ -442,6 +452,7 @@ std::string HudRuntime::formatStatus() const {
 std::string HudRuntime::formatHelp() const {
     return "HUD commands:\n"
            " STATUS - Shows HUD cvar, optics, callbox, and frame stats\n"
+           " STATS - Shows HUD runtime update, merge, event, and command counters\n"
            " HELP - Lists HUD diagnostic commands\n"
            " ANCHORS - Shows screens.scr anchor regions for active viewport\n"
            " FONTS - Shows f_16/f_11 bitmap font metrics and STX catalog size\n"
@@ -449,9 +460,21 @@ std::string HudRuntime::formatHelp() const {
            " OPTICS - Shows binoculars/scope mode, FOV, and showweapon rule\n"
            " CALLBOX - Shows SDECallBox phase, selected target, and lure list\n"
            " CROSSHAIR - Shows SDECrosshair scale, showweapon, and bar thresholds\n"
+           " RADAR - Shows TSU radar disc config, wind flag, and sprite readiness\n"
            " EQUIPMENT - Shows pending equipment events and HUD cvars\n"
            " SPRITE <stem> - Shows STX catalog metadata for a sprite stem\n"
            " SPRITES [prefix] - Lists STX catalog stems with optional prefix filter";
+}
+
+std::string HudRuntime::formatStats() const {
+    std::ostringstream oss;
+    oss << "updates=" << stats_.updateCalls
+        << " sprites=" << stats_.mergedSpriteCount
+        << " texts=" << stats_.mergedTextCount
+        << " drainedCallBox=" << stats_.drainedCallBoxEvents
+        << " drainedEquip=" << stats_.drainedEquipmentEvents
+        << " commands=" << stats_.consoleCommands;
+    return oss.str();
 }
 
 std::string HudRuntime::formatAnchors() const {
@@ -571,6 +594,40 @@ std::string HudRuntime::formatCrosshair() const {
         << " paletteStride=" << kCrosshairBarPaletteStride
         << " activeReticle=" << reticleSpriteStem(mode, ReticleColor::Neutral)
         << " (0x005C1B30)";
+    return oss.str();
+}
+
+std::string HudRuntime::formatRadar() const {
+    static constexpr const char* kRadarStems[] = {
+        "tsu",
+        "tsu_map",
+        "tsu_compass",
+        "tsu_beam",
+        "tsu_blip_player",
+        "hud_compass",
+    };
+    int present = 0;
+    std::ostringstream missing;
+    for (const char* stem : kRadarStems) {
+        if (catalog_.find(stem) != nullptr) {
+            ++present;
+        } else {
+            if (missing.tellp() > 0) missing << ",";
+            missing << stem;
+        }
+    }
+    const int total = static_cast<int>(sizeof(kRadarStems) / sizeof(kRadarStems[0]));
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "cl_hud=" << (config_.clHud ? 1 : 0)
+        << " showRadarDisc=" << (config_.showRadarDisc ? 1 : 0)
+        << " range=" << config_.radarRange
+        << " cl_showwind=" << (config_.clShowWind ? 1 : 0)
+        << " tsu_key=" << (showTsuKeyLegend_ ? 1 : 0)
+        << " sprites=" << present << "/" << total;
+    if (missing.tellp() > 0) {
+        oss << " missing=" << missing.str();
+    }
     return oss.str();
 }
 

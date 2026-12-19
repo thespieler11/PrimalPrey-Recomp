@@ -1,8 +1,36 @@
 #include "audio/audio_hud_session.hpp"
 
+#include <cctype>
 #include <sstream>
 
 namespace pp::audio {
+
+namespace {
+
+std::string toLowerAscii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+std::vector<std::string_view> splitTokens(std::string_view sv) {
+    std::vector<std::string_view> tokens;
+    std::size_t i = 0;
+    while (i < sv.size()) {
+        while (i < sv.size() && std::isspace(static_cast<unsigned char>(sv[i]))) ++i;
+        const std::size_t start = i;
+        while (i < sv.size() && !std::isspace(static_cast<unsigned char>(sv[i]))) ++i;
+        if (i > start) {
+            tokens.push_back(sv.substr(start, i - start));
+        }
+    }
+    return tokens;
+}
+
+} // namespace
 
 bool AudioHudSession::loadCorpus(const std::filesystem::path& audioDir,
                                  const std::filesystem::path& scriptsDir,
@@ -78,6 +106,34 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
 }
 
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
+    const auto tokens = splitTokens(command);
+    if (!tokens.empty() && toLowerAscii(tokens[0]) == "session") {
+        if (tokens.size() == 1 ||
+            (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatStatus();
+            return true;
+        }
+        if (tokens.size() == 2) {
+            const std::string sub = toLowerAscii(tokens[1]);
+            if (sub == "help" || sub == "?") {
+                ++stats_.consoleCommands;
+                if (outMessage) *outMessage = formatHelp();
+                return true;
+            }
+            if (sub == "stats") {
+                ++stats_.consoleCommands;
+                if (outMessage) *outMessage = formatStats();
+                return true;
+            }
+            if (sub == "reset") {
+                reset();
+                if (outMessage) *outMessage = "AudioHudSession reset.";
+                return true;
+            }
+        }
+        return false;
+    }
     if (sound_.executeConsoleCommand(command, outMessage)) {
         ++stats_.consoleCommands;
         return true;
@@ -89,13 +145,30 @@ bool AudioHudSession::executeConsoleCommand(std::string_view command, std::strin
     return false;
 }
 
-std::string AudioHudSession::formatStatus() const {
+std::string AudioHudSession::formatStats() const {
     std::ostringstream oss;
-    oss << "AudioHudSession: steps=" << stats_.stepCalls
+    oss << "steps=" << stats_.stepCalls
         << " soundEvents=" << stats_.dispatchedSoundEvents
         << " forwardedCallBox=" << stats_.forwardedCallBoxEvents
         << " forwardedEquip=" << stats_.forwardedEquipmentEvents
-        << " commands=" << stats_.consoleCommands << "\n";
+        << " commands=" << stats_.consoleCommands
+        << " hudUpdates=" << hud_.stats().updateCalls
+        << " hudCommands=" << hud_.stats().consoleCommands;
+    return oss.str();
+}
+
+std::string AudioHudSession::formatHelp() const {
+    return "Session commands:\n"
+           " STATUS - Shows combined session, HUD, and sound status\n"
+           " STATS - Shows session and HUD runtime counters\n"
+           " HELP - Lists session diagnostic commands\n"
+           " RESET - Resets HUD, sound runtime, and session counters\n"
+           "Also routes all SOUND ... and HUD ... commands.";
+}
+
+std::string AudioHudSession::formatStatus() const {
+    std::ostringstream oss;
+    oss << "AudioHudSession: " << formatStats() << "\n";
     oss << hud_.formatStatus() << "\n";
     oss << sound_.formatSoundStatus();
     return oss.str();

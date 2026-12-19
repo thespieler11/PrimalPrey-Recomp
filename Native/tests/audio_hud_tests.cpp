@@ -4420,6 +4420,70 @@ void testHudRuntimeDiagnostics() {
               msg.find("hud_icon_0") == std::string::npos,
           "hud sprites filters by prefix");
 
+    // Radar diagnostics
+    msg.clear();
+    check(session.executeConsoleCommand("hud radar", &msg), "hud radar succeeds");
+    check(msg.find("cl_hud=1") != std::string::npos &&
+              msg.find("showRadarDisc=1") != std::string::npos &&
+              msg.find("range=120.0") != std::string::npos &&
+              msg.find("sprites=0/6") != std::string::npos &&
+              msg.find("missing=tsu") != std::string::npos,
+          "hud radar reports config and missing TSU stems");
+
+    // HUD stats diagnostics
+    msg.clear();
+    check(session.executeConsoleCommand("hud stats", &msg), "hud stats succeeds");
+    check(msg.find("updates=") != std::string::npos &&
+              msg.find("drainedCallBox=") != std::string::npos &&
+              msg.find("drainedEquip=") != std::string::npos &&
+              msg.find("commands=") != std::string::npos,
+          "hud stats reports runtime counters");
+
+    // HUD help lists RADAR and STATS
+    msg.clear();
+    check(session.executeConsoleCommand("hud help", &msg), "hud help succeeds");
+    check(msg.find("RADAR") != std::string::npos &&
+              msg.find("STATS") != std::string::npos,
+          "hud help lists RADAR and STATS");
+
+    // Unified session diagnostic commands
+    msg.clear();
+    check(session.executeConsoleCommand("session help", &msg), "session help succeeds");
+    check(msg.find("STATUS") != std::string::npos &&
+              msg.find("STATS") != std::string::npos &&
+              msg.find("RESET") != std::string::npos,
+          "session help lists commands");
+
+    msg.clear();
+    check(session.executeConsoleCommand("session ?", &msg), "session ? alias succeeds");
+    check(msg.find("Session commands:") != std::string::npos,
+          "session ? prints help");
+
+    msg.clear();
+    check(session.executeConsoleCommand("session stats", &msg), "session stats succeeds");
+    check(msg.find("steps=") != std::string::npos &&
+              msg.find("hudUpdates=") != std::string::npos &&
+              msg.find("hudCommands=") != std::string::npos,
+          "session stats reports combined counters");
+
+    msg.clear();
+    check(session.executeConsoleCommand("session status", &msg), "session status succeeds");
+    check(msg.find("AudioHudSession:") != std::string::npos &&
+              msg.find("hud=") != std::string::npos,
+          "session status reports combined state");
+
+    check(!session.executeConsoleCommand("session unknown", &msg),
+          "session rejects unknown subcommand");
+    check(!session.executeConsoleCommand("session stats extra", &msg),
+          "session rejects extra arguments");
+
+    msg.clear();
+    check(session.executeConsoleCommand("session reset", &msg), "session reset succeeds");
+    check(msg.find("reset") != std::string::npos &&
+              session.stats().consoleCommands == 0 &&
+              session.stats().stepCalls == 0,
+          "session reset clears counters");
+
     check(!session.executeConsoleCommand("hud unknown", &msg),
           "hud rejects unknown subcommand");
     check(!session.executeConsoleCommand("hud sprite", &msg),
