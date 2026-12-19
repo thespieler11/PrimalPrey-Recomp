@@ -593,6 +593,9 @@ int dispatchEquipAmmoReadout(bool solidBar,
     if (solidBar) {
         return currentAmmo > 0 ? currentAmmo : 0;
     }
+    if (!std::isfinite(currentEnergy)) {
+        return 0;
+    }
     return static_cast<int>(currentEnergy * kEquipChargeReadoutScale);
 }
 

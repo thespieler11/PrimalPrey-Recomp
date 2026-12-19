@@ -46,7 +46,8 @@ std::int32_t computeDinoSoundMillibels(float distance,
                                        float minDistance,
                                        float maxDistance) noexcept {
     // Disassembly parity: 0x004C009A..0x004C0144
-    if (!std::isfinite(distance) || distance > maxDistance) {
+    if (!std::isfinite(distance) || !std::isfinite(minDistance) || !std::isfinite(maxDistance) ||
+        distance > maxDistance) {
         return kMinMillibels; // -10000 (0xFFFFD8F0 @ 0x004C013C)
     }
     if (distance <= minDistance || maxDistance <= minDistance) {
@@ -172,6 +173,14 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
     const float dy = params.position.y - listener.position.y;
     const float dz = params.position.z - listener.position.z;
     const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!std::isfinite(dist)) {
+        out.distance = 0.0f;
+        out.attenuation = 0.0f;
+        out.pan = 0.0f;
+        out.leftGain = 0.0f;
+        out.rightGain = 0.0f;
+        return out;
+    }
     out.distance = dist;
 
     const float minD = (params.minDistance > kSoundDistanceEpsilon001)

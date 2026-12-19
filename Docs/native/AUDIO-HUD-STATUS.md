@@ -2302,3 +2302,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Fixed the test to use a local `OpticsState nanOptics;` instance.
 - Build `2587` (`Run-AudioHud.ps1 -Action build -Num 2587`): built Release x64 targets cleanly (`Exit=0`, `3.92s`).
 - Full CTest `2588` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).
+
+## Implemented (Turn 129)
+- `Native/audio/audio_mixer.cpp`:
+  - Guarded `computeDinoSoundMillibels()` against non-finite `minDistance` and `maxDistance` (returning `kMinMillibels`) so `(distance - minDistance) / (maxDistance - minDistance)` cannot produce `NaN`/`Inf` before `static_cast<std::int32_t>`.
+  - Guarded `computeSpatialGains()` against non-finite `dist` (returning zeroed `distance`, `attenuation`, `pan`, `leftGain`, and `rightGain`) instead of leaving `attenuation = 1.0f` on non-finite listener/source positions.
+- `Native/hud/hud_optics.cpp`:
+  - Guarded `dispatchEquipAmmoReadout()` with `if (!std::isfinite(currentEnergy)) return 0;` (matching `computeEquipReadoutValue()`) to avoid UB on `static_cast<int>(currentEnergy * kEquipChargeReadoutScale)`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added regression assertions for `computeDinoSoundMillibels` with `NaN`/`Inf` bounds, `computeSpatialGains` with `NaN` listener position, and `dispatchEquipAmmoReadout` with `NaN`/`Inf` energy.
+
+## Verification (Turn 129)
+- Build `2591` (`Run-AudioHud.ps1 -Action build -Num 2591`): failed to compile `audio_hud_tests.cpp` due to missing `pp::audio::` qualification on the new assertions.
+- Build `2592` (`Run-AudioHud.ps1 -Action build -Num 2592`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
+- Full CTest `2593` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).

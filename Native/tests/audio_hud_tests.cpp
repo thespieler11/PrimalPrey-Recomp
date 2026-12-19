@@ -2520,6 +2520,26 @@ void testHudOptics() {
                                  std::numeric_limits<float>::quiet_NaN());
     check(near(nanOptics.targetDistanceMeters(), 0.0f) && near(nanOptics.targetBearingDeg(), 0.0f),
           "OpticsState::setTargetTelemetry sanitizes NaN distance and bearing");
+    check(dispatchEquipAmmoReadout(false, 0, std::numeric_limits<float>::quiet_NaN()) == 0 &&
+              dispatchEquipAmmoReadout(false, 0, std::numeric_limits<float>::infinity()) == 0,
+          "dispatchEquipAmmoReadout returns 0 for non-finite energy");
+    check(pp::audio::computeDinoSoundMillibels(10.0f, std::numeric_limits<float>::quiet_NaN(), 100.0f) ==
+                  pp::audio::kMinMillibels &&
+              pp::audio::computeDinoSoundMillibels(10.0f, 1.0f, std::numeric_limits<float>::infinity()) ==
+                  pp::audio::kMinMillibels,
+          "computeDinoSoundMillibels returns kMinMillibels for non-finite bounds");
+    {
+        pp::audio::ListenerState nanListener;
+        nanListener.position.x = std::numeric_limits<float>::quiet_NaN();
+        pp::audio::SpatialSoundParams nanParams;
+        nanParams.positional = true;
+        nanParams.baseGain = 1.0f;
+        const auto nanGains = pp::audio::computeSpatialGains(nanListener, nanParams);
+        check(near(nanGains.distance, 0.0f) && near(nanGains.attenuation, 0.0f) &&
+                  near(nanGains.pan, 0.0f) && near(nanGains.leftGain, 0.0f) &&
+                  near(nanGains.rightGain, 0.0f),
+              "computeSpatialGains mutes non-finite listener/source distance");
+    }
 
     // Toggle binoculars off via usebinoculars.
     check(optics.executeConsoleCommand("usebinoculars") &&
