@@ -6483,6 +6483,239 @@ void testCliInvalidOverridePreservesIniAndDisplaySummary() {
     fs::remove(tmpIni, ec);
 }
 
+void testWin32InterleavedDisplayDpiMinimizeDiagnostics() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width=1280", "--height=720", "--refresh=144", "--no-vsync"};
+    CHECK(host.startup(5, argv).ok);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(!host.isMinimized());
+
+    // Batch 1: WM_DISPLAYCHANGE -> WM_DPICHANGED -> WM_SIZE(minimized) -> WM_SIZE(restored 1600x900)
+    const std::intptr_t lParam1920x1080 = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+    const std::intptr_t lParam1600x900 = (static_cast<std::intptr_t>(900) << 16) | 1600;
+    const std::uintptr_t wParamDpi144 = (static_cast<std::uintptr_t>(144) << 16) | 144u;
+
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lParam1920x1080);
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, wParamDpi144, 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1600x900);
+    CHECK(!host.isMinimized());
+
+    const auto rep = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
+    CHECK(rep.displayResized);
+    CHECK(rep.displayChanged);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.prevClientWidth == 1280 && rep.prevClientHeight == 720);
+    CHECK(rep.clientWidth == 1600 && rep.clientHeight == 900);
+    CHECK(rep.displayChangeWidth == 1920 && rep.displayChangeHeight == 1080);
+    CHECK(rep.prevDpi == 96 && rep.dpiX == 144 && rep.dpiY == 144);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+    CHECK(host.driver().controller().shell().display().width == 1600);
+    CHECK(host.driver().controller().shell().display().height == 900);
+
+    // Verify exact token order in formatWin32HostFrameReport() and formatFrameDiagnostics().
+    const std::string repText = formatWin32HostFrameReport(rep);
+    const std::size_t posPace = repText.find("pace=ok(");
+    const std::size_t posResize = repText.find("resized=1600x900(from 1280x720)");
+    const std::size_t posDisp = repText.find("displayChanged=1(1920x1080)");
+    const std::size_t posDpi = repText.find("dpi=144(from 96,scale=1.50)");
+    CHECK(posPace != std::string::npos);
+    CHECK(posResize != std::string::npos && posPace < posResize);
+    CHECK(posDisp != std::string::npos && posResize < posDisp);
+    CHECK(posDpi != std::string::npos && posDisp < posDpi);
+
+    const std::string diag = host.formatFrameDiagnostics(rep);
+    const std::size_t dResize = diag.find("resized=1600x900(from 1280x720)");
+    const std::size_t dDisp = diag.find("displayChanged=1(1920x1080)");
+    const std::size_t dDpi = diag.find("dpi=144(from 96,scale=1.50)");
+    const std::size_t dBudget = diag.find("budget=0/1(");
+    const std::size_t dSummary = diag.find("res=1600x900@144Hz");
+    const std::size_t dPipe = diag.find(" | ");
+    CHECK(dResize != std::string::npos);
+    CHECK(dDisp != std::string::npos && dResize < dDisp);
+    CHECK(dDpi != std::string::npos && dDisp < dDpi);
+    CHECK(dBudget != std::string::npos && dDpi < dBudget);
+    CHECK(dSummary != std::string::npos && dBudget < dSummary);
+    CHECK(dPipe != std::string::npos && dSummary < dPipe);
+
+    // Batch 2: restore to 1920x1080 followed immediately by minimize(0x0) in the same batch.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1920x1080);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+    const auto rep2 = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
+    CHECK(rep2.displayResized);
+    CHECK(!rep2.displayChanged);
+    CHECK(!rep2.dpiChanged);
+    CHECK(rep2.prevClientWidth == 1600 && rep2.prevClientHeight == 900);
+    CHECK(rep2.clientWidth == 1920 && rep2.clientHeight == 1080);
+    CHECK(host.isMinimized());
+}
+
+void testAudioCuePauseSettingsAndMaxHistoryBoundaries() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_pause_settings";
+    entry.selection.title = "Pause Settings Cue Test";
+    entry.selection.zoneFile = "ZoneCue.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    // 1. maxHistory == 0 records nothing while collectAndRecord still returns live events.
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(0);
+    tracker.reset(driver);
+    CHECK(driver.openSettings());
+    ShellSessionStepReport openStep{};
+    openStep.controller.stateAfter = AppState::PauseMenu;
+    const auto openCues = tracker.collectAndRecord(driver, openStep);
+    CHECK(openCues.size() == 1);
+    CHECK(openCues[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history().empty());
+
+    // 2. Full PauseMenu sequence with sufficient history:
+    //    SettingsOpened -> SettingsApplied -> SettingsReverted -> SettingsClosed.
+    tracker.setMaxHistory(8);
+    tracker.clearHistory();
+    driver.controller().closeSettings();
+    tracker.reset(driver);
+
+    CHECK(driver.openSettings());
+    const auto sOpen = tracker.collectAndRecord(driver, openStep);
+    CHECK(sOpen.size() == 1 && sOpen[0].id == ShellAudioCueId::SettingsOpened);
+
+    driver.settingsModel().setVerticalFovDegrees(82.0f);
+    CHECK(driver.applySettings());
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsAppliedCue(AppState::PauseMenu, "fov=82")});
+
+    driver.settingsModel().setVerticalFovDegrees(95.0f);
+    driver.revertSettings();
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsRevertedCue(AppState::PauseMenu, "fov=95")});
+
+    driver.controller().closeSettings();
+    ShellSessionStepReport closeStep{};
+    closeStep.controller.stateAfter = AppState::PauseMenu;
+    const auto sClose = tracker.collectAndRecord(driver, closeStep);
+    CHECK(sClose.size() == 1 && sClose[0].id == ShellAudioCueId::SettingsClosed);
+
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::SettingsReverted);
+    CHECK(tracker.history()[3].id == ShellAudioCueId::SettingsClosed);
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) ==
+          "SettingsOpened -> SettingsApplied -> SettingsReverted -> SettingsClosed");
+
+    // 3. Shrinking maxHistory to 1 keeps only the single newest cue.
+    tracker.setMaxHistory(1);
+    CHECK(tracker.maxHistory() == 1);
+    CHECK(tracker.history().size() == 1);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsClosed);
+
+    // Recording another cue at maxHistory == 1 replaces the single slot.
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsAppliedCue(AppState::PauseMenu, "final")});
+    CHECK(tracker.history().size() == 1);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history()[0].detail == "final");
+
+    // Shrinking maxHistory to 0 clears the retained history.
+    tracker.setMaxHistory(0);
+    CHECK(tracker.history().empty());
+}
+
+void testSettingsResetDefaultsAndPresetDiffFromIni() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path tmpIni = fs::temp_directory_path() / "pp_app_shell_preset_reset_diff.ini";
+
+    // Persist a custom INI with non-default displayMode, cl_fov, resolution, and binding.
+    AppSettings persisted{};
+    persisted.display.mode = DisplayMode::ExclusiveFullscreen;
+    persisted.display.width = 2560;
+    persisted.display.height = 1440;
+    persisted.display.refreshHz = 120;
+    persisted.display.vsync = true;
+    persisted.display.verticalFovDegrees = 78.0f;
+    ActionBindingTable customBinds;
+    customBinds.setAll(persisted.bindings);
+    customBinds.bindKey(AppAction::Crouch, AppKey::C, false);
+    persisted.bindings = customBinds.all();
+    CHECK(saveAppSettingsFile(tmpIni, persisted));
+
+    AppSettings loaded{};
+    CHECK(loadAppSettingsFile(tmpIni, loaded).ok);
+    AppShell shell;
+    applySettings(shell, loaded);
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+
+    // 1. Applying HighRefreshCompetitive changes displayMode & cl_fov while preserving resolution & custom binding.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(model.working().display.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(model.working().display.width == 2560 && model.working().display.height == 1440);
+    CHECK(approxEq(model.working().display.verticalFovDegrees, 90.0f));
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Crouch)].primaryKey == AppKey::C);
+
+    const std::string presetDiff = formatSettingsDiff(model);
+    CHECK(presetDiff.find("display.mode: ExclusiveFullscreen -> BorderlessFullscreen") != std::string::npos);
+    CHECK(presetDiff.find("display.cl_fov: 78.0 -> 90.0") != std::string::npos);
+    CHECK(presetDiff.find("display.width:") == std::string::npos);
+    CHECK(presetDiff.find("bind.Crouch:") == std::string::npos);
+
+    // 2. resetWorkingToDefaults() diffs all customized fields back to factory defaults
+    //    without mutating committed() until apply().
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+    const AppSettings defaults{};
+    CHECK(model.committed().display.mode == DisplayMode::ExclusiveFullscreen);
+    CHECK(approxEq(model.committed().display.verticalFovDegrees, 78.0f));
+    CHECK(model.working().display.mode == defaults.display.mode);
+    CHECK(approxEq(model.working().display.verticalFovDegrees, defaults.display.verticalFovDegrees));
+
+    const std::string resetDiff = formatSettingsDiff(model);
+    CHECK(resetDiff.find("display.mode: ExclusiveFullscreen -> ") != std::string::npos);
+    CHECK(resetDiff.find("display.cl_fov: 78.0 -> ") != std::string::npos);
+    CHECK(resetDiff.find("display.width: 2560 -> ") != std::string::npos);
+    CHECK(resetDiff.find("bind.Crouch:") != std::string::npos);
+    const std::string compact = model.diffSummaryLine(2);
+    CHECK(compact.find("(+") != std::string::npos);
+    CHECK(compact.find(" more)") != std::string::npos);
+
+    // 3. revert() restores persisted INI state cleanly.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+    CHECK(model.working().display.mode == DisplayMode::ExclusiveFullscreen);
+    CHECK(approxEq(model.working().display.verticalFovDegrees, 78.0f));
+
+    // 4. applySettingsPreset(Default) behaves identically to resetWorkingToDefaults(),
+    //    and apply(shell) commits it cleanly.
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(shell.display().mode == defaults.display.mode);
+    CHECK(approxEq(shell.display().verticalFovDegrees, defaults.display.verticalFovDegrees));
+
+    std::error_code ec;
+    fs::remove(tmpIni, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -6535,6 +6768,9 @@ int main(int argc, char** argv) {
             testWin32WindowMinimizeAndRestore();
             testAudioCueReplayToQuitToMenuHistory();
             testCliInvalidOverridePreservesIniAndDisplaySummary();
+            testWin32InterleavedDisplayDpiMinimizeDiagnostics();
+            testAudioCuePauseSettingsAndMaxHistoryBoundaries();
+            testSettingsResetDefaultsAndPresetDiffFromIni();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
