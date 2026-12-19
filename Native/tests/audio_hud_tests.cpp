@@ -10332,6 +10332,52 @@ object HexDino
                           msg == "Single-line layout command required.",
                       "HudScreenState rejects whitespace-only CRLF command");
             }
+
+            // CR-only and mixed CR/CRLF/LF line endings in loadMapSoundEmitters and BitmapFontAtlas.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::SoundRuntime rt(nullBackend);
+                std::vector<std::string> logs;
+                std::vector<std::string> errs;
+                const std::string crCfg =
+                    "mapsound cr_one wind 1 2 3\r"
+                    "\r"
+                    "mapsound cr_bad wind bad 2 3\r"
+                    "mapsoundloop cr_two rain 4 5 6 80 5\r\n"
+                    "mapsound cr_three bird 7 8 9\n";
+                const std::size_t reg = rt.loadMapSoundEmitters(crCfg, &logs, &errs);
+                check(reg == 3 && logs.size() == 3,
+                      "loadMapSoundEmitters splits CR-only, CRLF, and LF lines cleanly");
+                check(errs.size() == 1 && errs[0].find("line 3:") != std::string::npos,
+                      "loadMapSoundEmitters tracks exact line numbers across CR-only blank lines");
+
+                pp::hud::BitmapFontMetrics metrics{};
+                metrics.glyphWidth = 8.0f;
+                metrics.glyphHeight = 12.0f;
+                metrics.advanceX = 10.0f;
+                metrics.lineSpacing = 14.0f;
+                pp::hud::BitmapFontAtlas atlas("test_font", metrics);
+                check(near(atlas.measureTextWidth("AB\rCDE", 1.0f), 30.0f),
+                      "BitmapFontAtlas::measureTextWidth breaks lines on bare CR");
+                check(near(atlas.measureTextWidth("AB\r\nCDE", 1.0f), 30.0f),
+                      "BitmapFontAtlas::measureTextWidth breaks lines on CRLF");
+                check(near(atlas.measureTextWidth("AB\nCDE", 1.0f), 30.0f),
+                      "BitmapFontAtlas::measureTextWidth breaks lines on LF");
+
+                const auto crLines = atlas.wrapLines("alpha\rbeta\r\ngamma\ndelta", 100.0f, 1.0f, true);
+                check(crLines.size() == 4 &&
+                          crLines[0] == "alpha" &&
+                          crLines[1] == "beta" &&
+                          crLines[2] == "gamma" &&
+                          crLines[3] == "delta",
+                      "BitmapFontAtlas::wrapLines splits bare CR, CRLF, and LF identically");
+                const auto crEmpty = atlas.wrapLines("a\r\rb", 100.0f, 1.0f, true);
+                check(crEmpty.size() == 3 &&
+                          crEmpty[0] == "a" &&
+                          crEmpty[1].empty() &&
+                          crEmpty[2] == "b",
+                      "BitmapFontAtlas::wrapLines preserves blank bare-CR lines");
+            }
         }
     }
 }

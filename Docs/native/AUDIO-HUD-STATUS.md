@@ -2970,3 +2970,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2738`: Release x64 succeeded cleanly (`Exit=0`, `9.18s`).
   - Full CTest `2739`: `82/82` passed (`100%`, `21.33 sec`, `Exit=0`).
+
+## Turn 175 — CR-Only Line Ending Handling in `loadMapSoundEmitters` & `BitmapFontAtlas`
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - Updated `SoundRuntime::loadMapSoundEmitters` to split on `find_first_of("\r\n", pos)` and advance by 2 for `\r\n` or 1 for bare `\r` / `\n`, so CR-only configs split properly and preserve exact line numbers across blank CR lines.
+  - `Native/hud/hud_font.cpp`:
+    - Updated `BitmapFontAtlas::measureTextWidth` to treat bare `\r`, `\r\n`, and `\n` consistently as line breaks instead of ignoring `\r`.
+    - Updated `BitmapFontAtlas::wrapLines` to split on `find_first_of("\r\n", pos)` and advance by 2 for `\r\n` or 1 for bare `\r` / `\n`, removing the trailing-CR-only strip.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 7 regression assertions covering mixed CR-only/CRLF/LF emitter configs, CR-only blank-line error numbering, and `BitmapFontAtlas::measureTextWidth` / `wrapLines` handling of bare CR, CRLF, and LF.
+- **Verification**:
+  - Build `2741`: Release x64 succeeded cleanly (`Exit=0`, `5.87s`).
+  - Full CTest `2742`: `82/82` passed (`100%`, `21.18 sec`, `Exit=0`).

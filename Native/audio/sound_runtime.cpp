@@ -695,16 +695,20 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
     std::size_t lineNo = 0;
     std::size_t pos = 0;
     while (pos <= configText.size()) {
-        const std::size_t nl = configText.find('\n', pos);
-        const std::size_t end = (nl == std::string_view::npos) ? configText.size() : nl;
+        const std::size_t eol = configText.find_first_of("\r\n", pos);
+        const std::size_t end = (eol == std::string_view::npos) ? configText.size() : eol;
         std::string_view line = configText.substr(pos, end - pos);
         ++lineNo;
-        pos = (nl == std::string_view::npos) ? (configText.size() + 1) : (nl + 1);
-
-        // Strip trailing CR and leading whitespace.
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
+        if (eol == std::string_view::npos) {
+            pos = configText.size() + 1;
+        } else if (configText[eol] == '\r' && (eol + 1) < configText.size() &&
+                   configText[eol + 1] == '\n') {
+            pos = eol + 2;
+        } else {
+            pos = eol + 1;
         }
+
+        // Strip leading whitespace.
         const std::size_t firstNonWs = line.find_first_not_of(" \t");
         if (firstNonWs == std::string_view::npos) continue;
         line = line.substr(firstNonWs);

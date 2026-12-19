@@ -76,13 +76,21 @@ float BitmapFontAtlas::measureTextWidth(std::string_view text, float scale) cons
 
     float maxLine = 0.0f;
     float cur = 0.0f;
-    for (char ch : text) {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if (ch == '\r') {
+            maxLine = std::max(maxLine, cur);
+            cur = 0.0f;
+            if (i + 1 < text.size() && text[i + 1] == '\n') {
+                ++i;
+            }
+            continue;
+        }
         if (ch == '\n') {
             maxLine = std::max(maxLine, cur);
             cur = 0.0f;
             continue;
         }
-        if (ch == '\r') continue;
         cur += resolveGlyph(ch).advanceX * s;
     }
     return std::max(maxLine, cur);
@@ -98,15 +106,9 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
 
     std::size_t pos = 0;
     while (pos <= text.size()) {
-        const std::size_t nl = text.find('\n', pos);
-        const std::string_view para =
-            (nl == std::string_view::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
-
-        // Strip trailing CR from CRLF inputs.
-        std::string_view clean = para;
-        if (!clean.empty() && clean.back() == '\r') {
-            clean.remove_suffix(1);
-        }
+        const std::size_t eol = text.find_first_of("\r\n", pos);
+        const std::string_view clean =
+            (eol == std::string_view::npos) ? text.substr(pos) : text.substr(pos, eol - pos);
 
         if (!doWrap || clean.empty()) {
             result.emplace_back(clean);
@@ -183,8 +185,12 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
             }
         }
 
-        if (nl == std::string_view::npos) break;
-        pos = nl + 1;
+        if (eol == std::string_view::npos) break;
+        if (text[eol] == '\r' && (eol + 1) < text.size() && text[eol + 1] == '\n') {
+            pos = eol + 2;
+        } else {
+            pos = eol + 1;
+        }
     }
 
     return result;
