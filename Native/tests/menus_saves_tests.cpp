@@ -17786,6 +17786,28 @@ void testScreenModelsBlankCommandControlBinds() {
                 "buildControlsView shows clear_binds when a real bind exists");
 }
 
+void testScreenModelsControlBindKeyDeduplication() {
+    using namespace pp::ui;
+
+    const ScreenViewModel vm = buildControlsView({
+        {"R", std::string(kControlReloadCmd), std::string(kControlReloadCmd)},
+        {" R ", std::string(kControlReloadCmd), ""},
+        {"F", "custom_cmd", "custom_cmd"},
+        {"F1", "custom_cmd", ""},
+        {" F ", "custom_cmd", ""},
+    });
+
+    const ScreenRow* reloadRow = vm.findRow(kControlReloadCmd);
+    pp::require(reloadRow != nullptr && reloadRow->selected &&
+                    reloadRow->subtitle == "Bound: R",
+                "buildControlsView deduplicates repeated default command keys after trimming");
+
+    const ScreenRow* customRow = vm.findRow("custom_cmd");
+    pp::require(customRow != nullptr && customRow->selected &&
+                    customRow->subtitle == "Custom bind: F, F1",
+                "buildControlsView deduplicates custom command keys without substring collisions");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17950,6 +17972,7 @@ int main(int argc, char** argv) {
         testScreenModelsBlankCvarDiffs();
         testScreenModelsLayoutModeLabelAndCvarValueTrim();
         testScreenModelsBlankCommandControlBinds();
+        testScreenModelsControlBindKeyDeduplication();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -1266,26 +1266,35 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         vm.summaryLines.push_back("Active key binds: " + std::to_string(activeBindCount));
     }
 
+    auto collectKeysForCommand = [&](std::string_view cmd) {
+        std::string keys;
+        std::vector<std::string_view> seenKeys;
+        for (const auto& b : activeBinds) {
+            const std::string_view key = trimAscii(b.key);
+            if (key.empty()) {
+                continue;
+            }
+            if (trimAscii(b.primaryCommand) == cmd || trimAscii(b.secondaryCommand) == cmd) {
+                if (std::find(seenKeys.begin(), seenKeys.end(), key) != seenKeys.end()) {
+                    continue;
+                }
+                seenKeys.push_back(key);
+                if (!keys.empty()) {
+                    keys += ", ";
+                }
+                keys.append(key);
+            }
+        }
+        return keys;
+    };
+
     for (const auto& binding : kDefaultControlBindings) {
         ScreenRow row;
         row.id = std::string(binding.command);
         row.title = std::string(binding.label);
         row.value = std::string(binding.command);
         if (activeBindCount > 0u) {
-            std::string keys;
-            for (const auto& b : activeBinds) {
-                const std::string_view key = trimAscii(b.key);
-                if (key.empty()) {
-                    continue;
-                }
-                if (trimAscii(b.primaryCommand) == binding.command ||
-                    trimAscii(b.secondaryCommand) == binding.command) {
-                    if (!keys.empty()) {
-                        keys += ", ";
-                    }
-                    keys.append(key);
-                }
-            }
+            const std::string keys = collectKeysForCommand(binding.command);
             row.selected = !keys.empty();
             row.subtitle = keys.empty() ? "Unbound" : ("Bound: " + keys);
         }
@@ -1316,19 +1325,7 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         addIfCustom(b.secondaryCommand);
     }
     for (const auto& cmd : customCommands) {
-        std::string keys;
-        for (const auto& b : activeBinds) {
-            const std::string_view key = trimAscii(b.key);
-            if (key.empty()) {
-                continue;
-            }
-            if (trimAscii(b.primaryCommand) == cmd || trimAscii(b.secondaryCommand) == cmd) {
-                if (!keys.empty()) {
-                    keys += ", ";
-                }
-                keys.append(key);
-            }
-        }
+        const std::string keys = collectKeysForCommand(cmd);
         ScreenRow row;
         row.id = cmd;
         row.title = cmd;
