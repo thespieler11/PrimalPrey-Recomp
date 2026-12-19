@@ -32688,13 +32688,29 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(!hook.consumeFullscreenToggle());
 
     // Second non-repeat Alt+Enter restores Windowed 1280x720.
-    hook.onResize(1920u, 1080u); // simulate borderless monitor resize
+    // Simulate monitor resolution change while in BorderlessFullscreen via WM_DISPLAYCHANGE.
+    const std::intptr_t dispSize = static_cast<std::intptr_t>(
+        (std::uint32_t{1080} << 16) | std::uint32_t{1920});
+    const auto rDisp = hook.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, dispSize);
+    CHECK(rDisp.displayChanged);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.display().width == 1920);
+    CHECK(hook.display().height == 1080);
+
     const auto r3 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
     CHECK(r3.handled);
     CHECK(hook.display().mode == DisplayMode::Windowed);
     CHECK(hook.display().width == 1280);
     CHECK(hook.display().height == 720);
     CHECK(hook.consumeFullscreenToggle());
+
+    // WM_DISPLAYCHANGE while Windowed must not clobber Windowed dimensions.
+    const std::intptr_t dispSize2 = static_cast<std::intptr_t>(
+        (std::uint32_t{1440} << 16) | std::uint32_t{2560});
+    const auto rDispWin = hook.routeWindowMessage(win32_window_msg::kDisplayChange, 32u, dispSize2);
+    CHECK(rDispWin.displayChanged);
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
 
     stepper.shutdown();
 }

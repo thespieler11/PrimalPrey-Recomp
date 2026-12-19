@@ -99,6 +99,14 @@ public:
                          static_cast<std::uint32_t>(res.height));
             }
         }
+        if (res.displayChanged && res.width > 0 && res.height > 0 &&
+            display_.mode != DisplayMode::Windowed) {
+            DisplayConfig next = display_;
+            next.width = res.width;
+            next.height = res.height;
+            display_ = sanitizeDisplayConfig(next);
+            windowPump_.resetCursorAnchor();
+        }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
             dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
         }
