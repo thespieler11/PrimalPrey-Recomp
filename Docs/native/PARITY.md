@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Add dynamic `SD3D6Parser::vtable[135]/[136]` night-vision effect-handle table and `FieldBridge` dispatch)
+- **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision::vtable[13]` (`0x0044291D..0x004429DD`, `vt=0x005C1C24`): calls `SD3D6Parser::vtable[135]` (`+0x21c`, `0x005131F0`) when `[this+0x194] == 0` storing the returned handle into `[this+0x198]`, or calls `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) passing `[this+0x198]` when `[this+0x194] != 0`, then flips `[this+0x194]`.
+  - `SDENightVision::vtable[18]` (`0x004429DE..0x00442A57`): calls `SD3D6Parser::vtable[136]` (`+0x220`) passing `[this+0x198]` only when `[this+0x194] != 0`, clears `[this+0x194] = 0`, and leaves `[this+0x198]` unchanged.
+- **Changed:**
+  - `Native/renderer/d3d11.hpp` and `Native/renderer/d3d11.cpp`: added dynamic handle table (`activateNightVisionEffect()`, `deactivateNightVisionEffect(int32_t)`, `activeNightVisionEffectCount()`) on `D3D11Renderer` and forwarding `Renderer`; `nightVisionActive()` now returns `nightVisionActive_ || !nightVisionEffectHandles_.empty()` and is used by `submitBatch` and `submitWaterBatch`; `D3D11Renderer::reset()` clears the handle table and resets `nextNightVisionEffectHandle_`.
+  - `Native/renderer/field_bridge.hpp`: added `dispatchNightVisionToggle(SubmitterT&)` and `dispatchNightVisionDeactivate(SubmitterT&)` performing the exact `SDENightVision::vtable[13]/[18]` <-> `SD3D6Parser::vtable[135]/[136]` handle handshake.
+  - `Native/tests/field_runtime_tests.cpp`: extended Block 76 to verify `dispatchNightVisionToggle` / `dispatchNightVisionDeactivate` handle allocation, concurrent external handle preservation, handle preservation across `vtable[18]`, and idempotent deactivation.
+  - `Native/tests/boundary_render_tests.cpp`: extended `testNightVisionSceneTintWarp` to verify in WARP D3D11 that dynamic handles trigger the exact `(0, 180, 0)` night-vision RGB tint, concurrent handles keep it active until all handles are released, invalid/duplicate deactivation returns `false`, and releasing the last handle restores `(200, 180, 160)`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3224` (`x64 Release build`): `Exit=0`, `29.95s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3225` (`x64 Release test`): `Exit=0`, `20.73s` (`20.66s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3226` (`Win32 Release build`): `Exit=0`, `9.68s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3227` (`Win32 Release test`): `Exit=0`, `0.96s` (`0.89s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Wire `SDENightVision` toggle/deactivate through `FieldRuntime` and `FieldBridge::stepLive`)
 - **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`), `vtable[13]` (`0x0044291D..0x004429DD`), and `vtable[18]` (`0x004429DE..0x00442A57`): manages standalone item active byte `[this+0x194]` and effect handle `[this+0x198]` (default `-1`), dispatching `SD3D6Parser::vtable[135]` (`+0x21c`) on activation and `vtable[136]` (`+0x220`) on deactivation.

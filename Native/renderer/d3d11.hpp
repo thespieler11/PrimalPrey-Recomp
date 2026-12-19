@@ -252,7 +252,49 @@ public:
     // applies the original binary (0.0f, 1.0f, 0.0f) night-vision scene RGB tint via
     // kBatchFlagNightVision on submitted scene and water batches (mirroring [this+0x472f9]).
     void setNightVisionActive(bool active) noexcept { nightVisionActive_ = active; }
-    bool nightVisionActive() const noexcept { return nightVisionActive_; }
+    bool nightVisionActive() const noexcept {
+        return nightVisionActive_ || !nightVisionEffectHandles_.empty();
+    }
+    // Dynamic handle table for SD3D6Parser::vtable[135] (+0x21c) / vtable[136] (+0x220):
+    // returns a unique non-negative handle when activating, and removes it when deactivating.
+    std::int32_t activateNightVisionEffect() {
+        std::int32_t candidate = nextNightVisionEffectHandle_;
+        for (;;) {
+            if (candidate < 0) {
+                candidate = 0;
+            }
+            bool exists = false;
+            for (const std::int32_t existing : nightVisionEffectHandles_) {
+                if (existing == candidate) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                break;
+            }
+            ++candidate;
+        }
+        nextNightVisionEffectHandle_ = (candidate == 2147483647) ? 0 : (candidate + 1);
+        nightVisionEffectHandles_.push_back(candidate);
+        return candidate;
+    }
+    bool deactivateNightVisionEffect(std::int32_t handle) noexcept {
+        if (handle < 0) {
+            return false;
+        }
+        for (std::size_t i = 0u; i < nightVisionEffectHandles_.size(); ++i) {
+            if (nightVisionEffectHandles_[i] == handle) {
+                nightVisionEffectHandles_.erase(
+                    nightVisionEffectHandles_.begin() + static_cast<std::ptrdiff_t>(i));
+                return true;
+            }
+        }
+        return false;
+    }
+    std::size_t activeNightVisionEffectCount() const noexcept {
+        return nightVisionEffectHandles_.size();
+    }
 
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
     // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
@@ -375,6 +417,8 @@ private:
     std::size_t boundaryEdgeCapacity_ = 0u;
     bool uploadTimingEnabled_ = false;
     bool nightVisionActive_ = false;
+    std::int32_t nextNightVisionEffectHandle_ = 0;
+    std::vector<std::int32_t> nightVisionEffectHandles_;
     std::uint64_t uploadNanoseconds_ = 0u;
     std::uint64_t uploadBytes_ = 0u;
     std::vector<TransparentTriangleSortEntry> transparentTriangleScratch_;
@@ -415,6 +459,13 @@ public:
 
     void setNightVisionActive(bool active) noexcept { renderer_.setNightVisionActive(active); }
     bool nightVisionActive() const noexcept { return renderer_.nightVisionActive(); }
+    std::int32_t activateNightVisionEffect() { return renderer_.activateNightVisionEffect(); }
+    bool deactivateNightVisionEffect(std::int32_t handle) noexcept {
+        return renderer_.deactivateNightVisionEffect(handle);
+    }
+    std::size_t activeNightVisionEffectCount() const noexcept {
+        return renderer_.activeNightVisionEffectCount();
+    }
 
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,

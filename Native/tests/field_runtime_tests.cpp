@@ -6591,6 +6591,74 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 77);
         FR_REQUIRE(!bridge.isNightVisionActive());
         FR_REQUIRE(!bridge.deactivateNightVisionItem());
+
+        // Full SDENightVision::vtable[13]/[18] <-> SD3D6Parser::vtable[135]/[136] handle handshake.
+        struct MockHandleSubmitter {
+            std::int32_t nextHandle = 10;
+            int activateCalls = 0;
+            int deactivateCalls = 0;
+            std::int32_t lastDeactivatedHandle = -1;
+            std::vector<std::int32_t> activeHandles;
+            std::int32_t activateNightVisionEffect() {
+                ++activateCalls;
+                const std::int32_t h = nextHandle++;
+                activeHandles.push_back(h);
+                return h;
+            }
+            bool deactivateNightVisionEffect(std::int32_t handle) noexcept {
+                ++deactivateCalls;
+                lastDeactivatedHandle = handle;
+                for (std::size_t i = 0u; i < activeHandles.size(); ++i) {
+                    if (activeHandles[i] == handle) {
+                        activeHandles.erase(
+                            activeHandles.begin() + static_cast<std::ptrdiff_t>(i));
+                        return true;
+                    }
+                }
+                return false;
+            }
+        } handleSubmitter;
+
+        // Deactivate when already inactive must not call vtable[136].
+        FR_REQUIRE(!bridge.dispatchNightVisionDeactivate(handleSubmitter));
+        FR_REQUIRE(handleSubmitter.deactivateCalls == 0);
+
+        const auto hOn = bridge.dispatchNightVisionToggle(handleSubmitter);
+        FR_REQUIRE(hOn.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(hOn.effectHandle == 10);
+        FR_REQUIRE(handleSubmitter.activateCalls == 1);
+        FR_REQUIRE(handleSubmitter.activeHandles.size() == 1u);
+        FR_REQUIRE(bridge.nightVisionItemState().active);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 10);
+
+        // Concurrent external handle stays active when SDENightVision toggles off.
+        const std::int32_t externalHandle = handleSubmitter.activateNightVisionEffect();
+        FR_REQUIRE(externalHandle == 11);
+        FR_REQUIRE(handleSubmitter.activeHandles.size() == 2u);
+
+        const auto hOff = bridge.dispatchNightVisionToggle(handleSubmitter);
+        FR_REQUIRE(hOff.action == pp::NightVisionToggleAction::DeactivateVtable136);
+        FR_REQUIRE(hOff.effectHandle == 10);
+        FR_REQUIRE(handleSubmitter.deactivateCalls == 1);
+        FR_REQUIRE(handleSubmitter.lastDeactivatedHandle == 10);
+        FR_REQUIRE(handleSubmitter.activeHandles.size() == 1u);
+        FR_REQUIRE(handleSubmitter.activeHandles[0] == 11);
+        FR_REQUIRE(!bridge.nightVisionItemState().active);
+
+        // Re-activate and holster via dispatchNightVisionDeactivate (vtable[18]).
+        const auto hOn2 = bridge.dispatchNightVisionToggle(handleSubmitter);
+        FR_REQUIRE(hOn2.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(hOn2.effectHandle == 12);
+        FR_REQUIRE(bridge.dispatchNightVisionDeactivate(handleSubmitter));
+        FR_REQUIRE(handleSubmitter.deactivateCalls == 2);
+        FR_REQUIRE(handleSubmitter.lastDeactivatedHandle == 12);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 12);
+        FR_REQUIRE(!bridge.nightVisionItemState().active);
+        // Second holster call is a no-op and does not invoke vtable[136] again.
+        FR_REQUIRE(!bridge.dispatchNightVisionDeactivate(handleSubmitter));
+        FR_REQUIRE(handleSubmitter.deactivateCalls == 2);
+        FR_REQUIRE(handleSubmitter.deactivateNightVisionEffect(externalHandle));
+        FR_REQUIRE(handleSubmitter.activeHandles.empty());
     }
 
     // 77. SDinosaur shrink floor (0.1f, 0x0044BFD8), ShrinkPct/StunDelayTime defaults (0x00448CDD/0x00448CEA, vtable[36] 0x00449CC6/0x00449D26),

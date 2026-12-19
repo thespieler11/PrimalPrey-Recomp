@@ -1882,6 +1882,31 @@ public:
     void clearNightVisionState(SubmitterT& submitter) const noexcept {
         submitter.setNightVisionActive(false);
     }
+    // Full SDENightVision::vtable[13] (0x0044291D..0x004429DD) handshake against
+    // SD3D6Parser::vtable[135] (+0x21c) / vtable[136] (+0x220):
+    // allocates a handle when inactive, or releases the stored handle when active.
+    template <class SubmitterT>
+    NightVisionToggleResult dispatchNightVisionToggle(SubmitterT& submitter) {
+        if (!runtime_.nightVisionItemState().active) {
+            const std::int32_t handle = submitter.activateNightVisionEffect();
+            return runtime_.toggleNightVisionItem(handle);
+        }
+        const NightVisionToggleResult result = runtime_.toggleNightVisionItem();
+        submitter.deactivateNightVisionEffect(result.effectHandle);
+        return result;
+    }
+    // Full SDENightVision::vtable[18] (0x004429DE..0x00442A57) handshake:
+    // invokes SD3D6Parser::vtable[136] (+0x220) with the stored handle ONLY when active,
+    // clearing [this+0x194] while leaving [this+0x198] unchanged.
+    template <class SubmitterT>
+    bool dispatchNightVisionDeactivate(SubmitterT& submitter) noexcept {
+        const std::int32_t storedHandle = runtime_.nightVisionItemState().effectHandle;
+        if (runtime_.deactivateNightVisionItem()) {
+            submitter.deactivateNightVisionEffect(storedHandle);
+            return true;
+        }
+        return false;
+    }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
         WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);

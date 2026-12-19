@@ -1064,6 +1064,8 @@ void D3D11Renderer::reset() noexcept {
     skyboxGeometryCache_ = SkyboxGeometryCacheKey{};
     boundaryEdgeCapacity_ = 0u;
     nightVisionActive_ = false;
+    nextNightVisionEffectHandle_ = 0;
+    nightVisionEffectHandles_.clear();
     uploadNanoseconds_ = 0u;
     uploadBytes_ = 0u;
     sortedIndicesScratch_.clear();
@@ -1769,7 +1771,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, blendMode, nightVisionActive_, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, blendMode, nightVisionActive(), constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2046,7 +2048,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, BlendMode::Standard, nightVisionActive_, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, BlendMode::Standard, nightVisionActive(), constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }

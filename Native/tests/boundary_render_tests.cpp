@@ -11948,6 +11948,29 @@ void testNightVisionSceneTintWarp(WarpHarness& harness) {
     const Rgba8 pxRestored = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
     BR_REQUIRE(pxRestored[0] == pxNormal[0] && pxRestored[1] == pxNormal[1] &&
                pxRestored[2] == pxNormal[2]);
+
+    // Dynamic SD3D6Parser::vtable[135]/[136] handle table verification.
+    BR_REQUIRE(harness.renderer().activeNightVisionEffectCount() == 0u);
+    BR_REQUIRE(!harness.renderer().deactivateNightVisionEffect(-1));
+    BR_REQUIRE(!harness.renderer().deactivateNightVisionEffect(0));
+    const std::int32_t h0 = harness.renderer().activateNightVisionEffect();
+    const std::int32_t h1 = harness.renderer().activateNightVisionEffect();
+    BR_REQUIRE(h0 >= 0 && h1 >= 0 && h0 != h1);
+    BR_REQUIRE(harness.renderer().activeNightVisionEffectCount() == 2u);
+    BR_REQUIRE(harness.renderer().nightVisionActive());
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, batch, sampleTex.srv.get())));
+    const Rgba8 pxHandleNv = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(pxHandleNv[0] == 0u);
+    BR_REQUIRE(std::abs(static_cast<int>(pxHandleNv[1]) - 180) <= 2);
+    BR_REQUIRE(pxHandleNv[2] == 0u);
+    BR_REQUIRE(harness.renderer().deactivateNightVisionEffect(h0));
+    BR_REQUIRE(!harness.renderer().deactivateNightVisionEffect(h0));
+    BR_REQUIRE(harness.renderer().activeNightVisionEffectCount() == 1u);
+    BR_REQUIRE(harness.renderer().nightVisionActive());
+    BR_REQUIRE(harness.renderer().deactivateNightVisionEffect(h1));
+    BR_REQUIRE(harness.renderer().activeNightVisionEffectCount() == 0u);
+    BR_REQUIRE(!harness.renderer().nightVisionActive());
 }
 
 void testBloodDropDecalBatchBuilder() {
