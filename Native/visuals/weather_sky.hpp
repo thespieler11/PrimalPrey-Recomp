@@ -616,7 +616,9 @@ inline void stepWeatherState(WeatherSimulationState& state,
 
     // Wind-coupled horizontal drift scaled by dragFactor.
     const auto windXZ = state.wind.velocityXZ();
-    const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
+    const float dragScale = std::isfinite(activeSpec->dragFactor)
+        ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
+        : 0.0f;
     const float dX = windXZ[0] * dragScale * dt;
     const float dZ = windXZ[1] * dragScale * dt;
     if (std::isfinite(dX) && std::isfinite(state.particleDriftXZ[0] + dX)) {
@@ -685,7 +687,9 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
         out.lineTailRgb = activeSpec->lineTailRgb;
         out.lineTailTint = activeSpec->lineTailTint;
         out.intensityRange = activeSpec->intensityRange;
-        const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
+        const float dragScale = std::isfinite(activeSpec->dragFactor)
+            ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
+            : 0.0f;
         if (std::isfinite(activeSpec->fallRate) && activeSpec->fallRate > 0.0f) {
             const float sx = (out.windVelocityXZ[0] * dragScale) / activeSpec->fallRate;
             const float sz = (out.windVelocityXZ[1] * dragScale) / activeSpec->fallRate;

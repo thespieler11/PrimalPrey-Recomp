@@ -9097,6 +9097,50 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badSlopeCrossOverflow)
                       .has(SubmissionInvariantIssue::InvalidWeatherRender),
                   "validator rejects non-proportional large-magnitude streakSlopeXZ without float32 overflow");
+
+            VisualDrawSubmission badSlopeMagnitude = badLineWeather;
+            badSlopeMagnitude.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeMagnitude.weatherRender->fallRateMps = 4.0f;
+            badSlopeMagnitude.weatherRender->windVelocityXZ = {2.0f, 4.0f};
+            badSlopeMagnitude.weatherRender->streakSlopeXZ = {1.0f, 2.0f};
+            check(validateVisualSubmission(badSlopeMagnitude)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects proportional streakSlopeXZ exceeding windVelocityXZ / fallRateMps");
+
+            // Negative or non-finite dragFactor must clamp dragScale into [0, 1].
+            WeatherElementSpec negDragSpec{};
+            negDragSpec.dragFactor = -2.0f;
+            negDragSpec.fallRate = 4.0f;
+            negDragSpec.boxSize = 4.0f;
+            negDragSpec.maxLength = 1.0f;
+            negDragSpec.isSprite = false;
+            WeatherSimulationState negDragState{};
+            negDragState.activeParticles = 10;
+            negDragState.wind.setFromMps(37.0f, 10.0f);
+            const auto negDragWind = negDragState.wind.velocityXZ();
+            const WeatherRenderDesc negDragDesc =
+                buildWeatherRenderDesc(negDragState, &negDragSpec);
+            check(std::fabs(negDragDesc.streakSlopeXZ[0] - (negDragWind[0] / 4.0f)) <= 1e-5f &&
+                      std::fabs(negDragDesc.streakSlopeXZ[1] - (negDragWind[1] / 4.0f)) <= 1e-5f,
+                  "buildWeatherRenderDesc clamps negative dragFactor so dragScale <= 1.0");
+            WeatherElementSpec nanDragSpec = negDragSpec;
+            nanDragSpec.dragFactor = std::numeric_limits<float>::quiet_NaN();
+            const WeatherRenderDesc nanDragDesc =
+                buildWeatherRenderDesc(negDragState, &nanDragSpec);
+            check(nanDragDesc.streakSlopeXZ[0] == 0.0f &&
+                      nanDragDesc.streakSlopeXZ[1] == 0.0f,
+                  "buildWeatherRenderDesc treats NaN dragFactor as zero dragScale");
+
+            VisualDrawSubmission badFloraBob = valid;
+            EvaluatedFloraInstance overBob{};
+            overBob.visible = true;
+            overBob.floatingOnWater = true;
+            overBob.billboardAlpha = 1.0f;
+            overBob.waveBobOffsetRaw = badFloraBob.uniforms.water.rippleAmplitude + 0.05f;
+            badFloraBob.floraInstances.push_back(overBob);
+            check(validateVisualSubmission(badFloraBob)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects floating flora with waveBobOffsetRaw exceeding rippleAmplitude");
         }
 
         {

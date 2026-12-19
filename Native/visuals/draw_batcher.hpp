@@ -1902,6 +1902,8 @@ struct SubmissionInvariantReport {
             !std::isfinite(f.billboardAlpha) || f.billboardAlpha < 0.0f || f.billboardAlpha > 1.0f ||
             (f.visible && f.billboardAlpha <= 0.0f) ||
             (!f.floatingOnWater && f.waveBobOffsetRaw != 0.0f) ||
+            (f.floatingOnWater &&
+             std::fabs(f.waveBobOffsetRaw) > u.water.rippleAmplitude + 1e-5f) ||
             (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater ||
                             f.waveBobOffsetRaw != 0.0f || f.windSwayOffset != 0.0f ||
                             f.shorelineFoam != 0.0f)) ||
@@ -1965,6 +1967,11 @@ struct SubmissionInvariantReport {
         const double slopeWindScale = std::max(
             1.0,
             std::fabs(sx * wz) + std::fabs(sz * wx));
+        const double fallMps = static_cast<double>(w.fallRateMps);
+        const bool slopeExceedsWind =
+            fallMps > 0.0 &&
+            (std::fabs(sx) * fallMps > std::fabs(wx) * (1.0 + 1e-4) + 1e-6 ||
+             std::fabs(sz) * fallMps > std::fabs(wz) * (1.0 + 1e-4) + 1e-6);
         if (w.activeParticles < 0 ||
             (w.active && w.activeParticles <= 0) ||
             (!w.textureName.empty() && w.active != (w.activeParticles > 0)) ||
@@ -1987,6 +1994,7 @@ struct SubmissionInvariantReport {
             (wx * sx < -1e-6) ||
             (wz * sz < -1e-6) ||
             std::fabs(slopeWindCross) > 1e-4 * slopeWindScale ||
+            slopeExceedsWind ||
             !std::isfinite(w.lightningFlash) || w.lightningFlash < 0.0f || w.lightningFlash > 1.0f ||
             w.lightningActive != (w.lightningFlash > 0.0f) ||
             w.activeParticles != u.weather.activeParticles ||
