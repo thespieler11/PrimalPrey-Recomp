@@ -2509,6 +2509,22 @@ void testHudOptics() {
               computeEquipReadoutValue(false, 0, 0.0f) == 0,
           "computeEquipReadoutValue float path truncates rawValue*10.0f via _ftol semantics");
 
+    // Shared vtable[2] "maxammo?" / "solidbar?" parity (0x00461156..0x00461214).
+    check(kEquipContinuousMaxAmmo == 10 &&
+              computeEquipMaxAmmo(true, 24) == 24 &&
+              computeEquipMaxAmmo(false, 24) == 10,
+          "computeEquipMaxAmmo returns maxAmmo for solidbar=1 else 10");
+
+    // Shared vtable[13] use-blocked gating parity (0x00461E4E..0x00461EF3).
+    check(isEquipUseBlocked(true, 0.2f, 0.5f, 5, 1.0f, 0.2f) &&
+              isEquipUseBlocked(true, 0.5f, 0.5f, 0, 1.0f, 0.2f) &&
+              !isEquipUseBlocked(true, 0.5f, 0.5f, 1, 0.0f, 1.0f),
+          "isEquipUseBlocked enforces cooldown and ammo>0 in solidbar mode");
+    check(isEquipUseBlocked(false, 0.1f, 0.5f, 5, 1.0f, 0.2f) &&
+              isEquipUseBlocked(false, 0.5f, 0.5f, 5, 0.19f, 0.2f) &&
+              !isEquipUseBlocked(false, 0.5f, 0.5f, 0, 0.2f, 0.2f),
+          "isEquipUseBlocked enforces cooldown and charge>=cost in continuous mode");
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

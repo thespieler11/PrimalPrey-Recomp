@@ -1704,3 +1704,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 91)
 - Build `2478` (`Run-AudioHud.ps1 -Action build -Num 2478`): built Release x64 targets cleanly (`Exit=0`, `6.52s`).
 - Full CTest `2479` (no filter, 82 tests): `82/82` passed (`100%`, `21.98 sec`, `Exit=0`).
+
+## Implemented (Turn 92)
+
+### 1. Shared Equipment `vtable[2]` & `vtable[13]` Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `[this + 0x174]` as the `solidbar` flag from shared base-class `vtable[2]` (`0x00461156..0x004612CE`, shared across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, and 5 more classes):
+  - `"solidbar?"` (`0x005F3914`) returns `[this + 0x174]`.
+  - `"maxammo?"` (`0x005F3908`) returns `[this + 0x16c]` when `[this + 0x174] == 1`, else `0x0A` (`10`, `kEquipContinuousMaxAmmo`).
+  - `"numclips?"` (`0x005F3920`) returns `[this + 0x180]`; `"cliptype?"` (`0x005F392C`) returns `[this + 0x184]`.
+  - Added `computeEquipMaxAmmo(bool solidBar, int maxAmmo)`.
+  - Updated `computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue)` parameter names to match `solidbar` semantics.
+- Grounded shared base-class `vtable[13]` (`0x00461E14..0x00461EF3`, shared across `SDEBinoc`, `SDWFoam`, `SDWRail`, and 6 more classes):
+  - Added `isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost)` returning `true` when `[this + 0x144] < [this + 0x13c]`, or when `solidbar == 1` and `[this + 0x170] <= 0`, or when `solidbar != 1` and `[this + 0x138] < [this + 0x12c]` (with non-finite guards).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `kEquipContinuousMaxAmmo == 10`, `computeEquipMaxAmmo` for both `solidbar=1` and `solidbar=0`, and `isEquipUseBlocked` cooldown/ammo/charge gating in both modes.
+
+## Verification (Turn 92)
+- Build `2480` (`Run-AudioHud.ps1 -Action build -Num 2480`): built Release x64 targets cleanly (`Exit=0`, `6.21s`).
+- Full CTest `2481` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`).

@@ -95,17 +95,41 @@ const char* opticsModeName(OpticsMode mode) noexcept {
     return "None";
 }
 
-int computeEquipReadoutValue(bool useOverride, int overrideValue, float rawValue) noexcept {
+int computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue) noexcept {
     // Shared vtable[6] (0x0045F194..0x0045F1EF):
-    //   0x0045F1AE: cmp [ecx+0x174], 1  -> override path clamps <=0 to 0
+    //   0x0045F1AE: cmp [ecx+0x174], 1  -> solidbar path clamps ammo <=0 to 0
     //   0x0045F1D5: fld [eax+0x138]; fmul [0x5c0fbc] (10.0f); call _ftol (0x59b058)
-    if (useOverride) {
-        return overrideValue > 0 ? overrideValue : 0;
+    if (solidBar) {
+        return ammoValue > 0 ? ammoValue : 0;
     }
-    if (!std::isfinite(rawValue)) {
+    if (!std::isfinite(chargeValue)) {
         return 0;
     }
-    return static_cast<int>(rawValue * kEquipBaseReadoutScale);
+    return static_cast<int>(chargeValue * kEquipBaseReadoutScale);
+}
+
+int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept {
+    // Shared vtable[2] (0x00461197..0x00461214) "maxammo?" (0x005F3908):
+    //   if ([this + 0x174] == 1) return [this + 0x16c];
+    //   else                     return 0x0A (10);
+    return solidBar ? maxAmmo : kEquipContinuousMaxAmmo;
+}
+
+bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost) noexcept {
+    // Shared vtable[13] (0x00461E4E..0x00461EF3):
+    //   Returns 1 (blocked) when [this + 0x144] < [this + 0x13c] (cooldown active),
+    //   or when solidbar == 1 and [this + 0x170] <= 0,
+    //   or when solidbar != 1 and [this + 0x138] < [this + 0x12c].
+    if (!std::isfinite(timer) || !std::isfinite(cooldown) || timer < cooldown) {
+        return true;
+    }
+    if (solidBar) {
+        return ammoValue <= 0;
+    }
+    if (!std::isfinite(chargeValue) || !std::isfinite(cost) || chargeValue < cost) {
+        return true;
+    }
+    return false;
 }
 
 int WeaponScopeState::loadScope() noexcept {

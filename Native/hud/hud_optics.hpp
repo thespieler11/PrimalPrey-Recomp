@@ -37,10 +37,24 @@ inline constexpr double kBinocContrastScale = 0.7;
 inline constexpr double kBinocDefaultZoom = 2.0;
 inline constexpr float kBinocUnitScale = 1.0f;
 
-// Shared equipment base-class vtable[6] readout (0x0045F194..0x0045F1EF):
-//   if ([this + 0x174] == 1) return [this + 0x170] > 0 ? [this + 0x170] : 0;
-//   else                     return _ftol(float([this + 0x138]) * 10.0f);
-int computeEquipReadoutValue(bool useOverride, int overrideValue, float rawValue) noexcept;
+// Shared equipment base-class constants grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - vtable[2]  (0x00461156): "solidbar?" (0x005F3914) returns [this + 0x174];
+//                            "maxammo?"  (0x005F3908) returns [this + 0x16c] when
+//                            [this + 0x174] == 1, else 0x0A (10);
+//                            "numclips?" (0x005F3920) returns [this + 0x180];
+//                            "cliptype?" (0x005F392C) returns [this + 0x184].
+// - vtable[6]  (0x0045F194..0x0045F1EF):
+//                            if ([this + 0x174] == 1) return max(0, [this + 0x170]);
+//                            else                     return _ftol(float([this + 0x138]) * 10.0f);
+// - vtable[13] (0x00461E14..0x00461EF3):
+//                            returns 1 (blocked/cannot use) if timer [this + 0x144] < cooldown [this + 0x13c],
+//                            or if solidbar == 1 and ammo [this + 0x170] <= 0,
+//                            or if solidbar != 1 and charge [this + 0x138] < cost [this + 0x12c].
+inline constexpr int kEquipContinuousMaxAmmo = 10;
+int computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue) noexcept;
+int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept;
+bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost) noexcept;
 
 // Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
 // - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)
