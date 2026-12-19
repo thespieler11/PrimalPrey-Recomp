@@ -400,8 +400,11 @@ inline constexpr float kTranqRifleInitOffset3C = -4.0f;
 //   2. "zoomed"  -> returns [this+0x1a0] (before auto-unzoom)
 //   3. (SDWRail only, 0x00463EEE..0x00463F1B) "use" -> invokes SDWRail::canFire()
 //      (0x0046410B) and if true invokes SDWRail::fire() (0x00463950, allocates
-//      0x1c4-byte projectile via 0x464190 at player pos + eyeHeight(0), registers
-//      via 0x413875(proj, 1, -1)), then falls through to auto-unzoom
+//      0x1c4-byte SRailTrail via 0x464190 [vt=0x005C21C8, "RailTrailTempActor",
+//      "ModelFiles"/"Weapons"/"rail_trail", anim "Normal" speed 1.0f,
+//      [+0x1ac]=GetTickCount(), [+0x1b0]=-1, preloads 11 "RailTrail-rail_trail0000..0010--24-0"
+//      textures] at player pos + eyeHeight(0), registers via 0x413875(proj, 1, -1)),
+//      then falls through to auto-unzoom
 //   4. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
 //   5. "loadscope" -> sets [this+0x198] = 1, returns 1
 //   6. "usescope"  -> returns 0 immediately if [this+0x198] == 0; else toggles
@@ -409,11 +412,11 @@ inline constexpr float kTranqRifleInitOffset3C = -4.0f;
 //                     base equipment vtable[2] (0x461156)
 //                     (0x00463F9B..0x0046403F, 0x00465168..0x0046520C, 0x00466DAB..0x00466E4F)
 struct RailFireGateState {
-    std::int32_t fireMode = 0;       // [this+0x174] (== 1 bypasses [0x138]/[0x12c] check)
+    std::int32_t fireMode = 0;       // [this+0x174] (== 1 bypasses [0x138]/[0x12c] check; 0=energy, 1=magazine)
     float cooldownElapsed = 0.0f;    // [this+0x144]
     float fireInterval = 0.0f;       // [this+0x13c]
-    float secondaryValue = 0.0f;     // [this+0x138]
-    float secondaryThreshold = 0.0f; // [this+0x12c]
+    float secondaryValue = 0.0f;     // [this+0x138] (initial charge ratio 1.0f on energy weapons)
+    float secondaryThreshold = 0.0f; // [this+0x12c] (min charge threshold per shot on energy weapons)
 };
 
 // PrimalPrey.exe SDWRail::canFire() (0x0046410B..0x00464183):
@@ -427,6 +430,54 @@ inline bool canFireRailgun(const RailFireGateState& gate) noexcept {
         return false;
     }
     return true;
+}
+
+// Per-weapon constructor defaults recovered from original-1.0.0.1.bin SDW* ctors
+// (SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278;
+// _local_disasm/helium_extra17.txt and _local_disasm/helium_extra18.txt).
+// Fields not written in a subclass ctor inherit SDWBase (0x0045E960) or remain 0 here.
+struct OriginalWeaponSpec {
+    const char* className = "";      // RTTI class name
+    const char* internalName = "";   // [this+0x74]
+    const char* projectileName = ""; // [this+0xe8]
+    const char* fireSound = "";      // [this+0xf0]
+    const char* loadSound = "";      // [this+0x10c]
+    std::uint32_t ctorVa = 0u;
+    std::uint32_t vtableVa = 0u;
+    std::int32_t fireMode174 = 0;    // [this+0x174]: 0 = energy-gated, 1 = magazine-gated
+    float energyCap128 = 0.0f;       // [this+0x128]
+    float minEnergy12c = 0.0f;       // [this+0x12c]
+    float energyDrain130 = 0.0f;     // [this+0x130]
+    float initEnergy138 = 0.0f;      // [this+0x138]
+    float fireInterval13c = 0.0f;    // [this+0x13c] (seconds)
+    float reloadDuration140 = 0.0f;  // [this+0x140] (seconds)
+    float cockDelay108 = 0.0f;       // [this+0x108] (seconds)
+    std::int32_t ammo16c = 0;        // [this+0x16c]
+    std::int32_t magSize170 = 0;     // [this+0x170]
+    std::int32_t zoomFov19c = 0;     // [this+0x19c] (returned by "zoomfov" query)
+    std::int32_t valueA0 = 0;        // [this+0xa0] (semantic unit pending consumer RE)
+};
+
+inline constexpr std::array<OriginalWeaponSpec, 10> kOriginalWeaponSpecs = {{
+    {"SDWRail",    "railgun",        "RailProj",       "Railgun",          "ws-railgun-powerup", 0x00463B34u, 0x005C2254u, 0, 12.0f, 1.0f,  0.0f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,  20, 25000},
+    {"SDWRifle",   "Highpowerrifle", "RifleProj",      "high power rifle", "ws-rifle-load",      0x00464A30u, 0x005C22A8u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.6f,  0.25f, 5,  5,   5, 12000},
+    {"SDWShotg",   "Shotgun",        "ShotgunProj",    "Shotgun",          "ws-shotgun-load",    0x004652D0u, 0x005C22FCu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.75f, 0.45f, 0.25f, 7,  7,   0,     0},
+    {"SDWShrink",  "ShrinkRay",      "ShrinkProj",     "ShrinkRay",        "",                   0x00465540u, 0x005C2350u, 0, 15.0f, 0.2f,  0.15f, 1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0, 10000},
+    {"SDWSonic",   "sonicgun",       "SonicProj",      "ws-sonic-fire",    "",                   0x00465FE0u, 0x005C23A4u, 0, 18.0f, 0.15f, 0.0f,  1.0f, 0.75f, 0.0f,  0.0f,  0,  0,   0,  2000},
+    {"SDWStasis",  "stasisgun",      "StasisProj",     "StasisMine",       "ws-stasis-powerup",  0x00466210u, 0x005C23F8u, 0, 20.0f, 1.0f,  0.0f,  1.0f, 0.5f,  0.0f,  0.0f,  0,  0,   0, 18000},
+    {"SDWTranq",   "TrankPistol",    "TrankProj",      "TrankPistol",      "ws-trank-load",      0x00466490u, 0x005C244Cu, 1,  0.0f, 0.0f,  0.0f,  0.0f, 1.5f,  2.5f,  0.0f,  5,  5,   0,     0},
+    {"SDWTranqR",  "TrankRifle",     "TrankRifleProj", "TrankRifle",       "ws-trank-load",      0x004666B0u, 0x005C24A0u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 2.0f,  3.0f,  0.0f,  3,  3,  30,  5000},
+    {"SDWElectro", "ElectronGun",    "ElectroProj",    "ws-electron-rod",  "",                   0x00462B70u, 0x005C2120u, 0, 10.0f, 0.1f,  0.1f,  1.0f, 0.0f,  0.0f,  0.0f,  0,  0,   0,  3500},
+    {"SDWFoam",    "FoamGun",        "FoamProj",       "Foamgun",          "ws-foamgun-load",    0x00463740u, 0x005C2174u, 1,  0.0f, 0.0f,  0.0f,  0.0f, 0.7f,  4.5f,  0.0f, 10, 10,   0, 15000},
+}};
+
+inline const OriginalWeaponSpec* findOriginalWeaponSpec(std::string_view key) noexcept {
+    for (const auto& spec : kOriginalWeaponSpecs) {
+        if (key == spec.className || key == spec.internalName) {
+            return &spec;
+        }
+    }
+    return nullptr;
 }
 
 struct ScopedWeaponState {

@@ -5003,6 +5003,25 @@ OBJECT TestDino:Dinosaur
         railGate.secondaryValue = 10.0f;
         FR_REQUIRE(pp::canFireRailgun(railGate));
 
+        // OriginalWeaponSpec table recovered from SDW* ctors (0x00462B70..0x004666B0).
+        FR_REQUIRE(pp::kOriginalWeaponSpecs.size() == 10u);
+        const pp::OriginalWeaponSpec* railSpec = pp::findOriginalWeaponSpec("SDWRail");
+        FR_REQUIRE(railSpec != nullptr && railSpec->ctorVa == 0x00463B34u &&
+                   railSpec->fireMode174 == 0 && railSpec->energyCap128 == 12.0f &&
+                   railSpec->minEnergy12c == 1.0f && railSpec->zoomFov19c == 20 &&
+                   railSpec->valueA0 == 25000);
+        const pp::OriginalWeaponSpec* rifleSpec = pp::findOriginalWeaponSpec("Highpowerrifle");
+        FR_REQUIRE(rifleSpec != nullptr && rifleSpec->vtableVa == 0x005C22A8u &&
+                   rifleSpec->fireMode174 == 1 && rifleSpec->magSize170 == 5 &&
+                   rifleSpec->fireInterval13c == 0.75f && rifleSpec->reloadDuration140 == 0.6f &&
+                   rifleSpec->cockDelay108 == 0.25f && rifleSpec->zoomFov19c == 5 &&
+                   rifleSpec->valueA0 == 12000);
+        const pp::OriginalWeaponSpec* tranqRSpec = pp::findOriginalWeaponSpec("TrankRifle");
+        FR_REQUIRE(tranqRSpec != nullptr && tranqRSpec->magSize170 == 3 &&
+                   tranqRSpec->fireInterval13c == 2.0f && tranqRSpec->reloadDuration140 == 3.0f &&
+                   tranqRSpec->zoomFov19c == 30 && tranqRSpec->valueA0 == 5000);
+        FR_REQUIRE(pp::findOriginalWeaponSpec("shotgun_nonexistent") == nullptr);
+
         // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
         std::int32_t multiCount = 2;
         std::array<std::uintptr_t, pp::kReclaimerMultiSlotCount> slots = {0x100u, 0x200u, 0x200u};

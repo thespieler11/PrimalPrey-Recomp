@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port 10 `SDW*` weapon constructor defaults and `SRailTrail` ctor `0x00464190` citation)
+- **Original binary evidence (`_local_disasm/helium_extra7.txt`, `helium_extra8.txt`, `helium_extra17.txt`, `helium_extra18.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SRailTrail::SRailTrail()` (`0x00464190..0x00464511`, `vt=0x005C21C8`): sets name `"RailTrailTempActor"`, loads `"ModelFiles"/"Weapons"/"rail_trail"`, plays anim `"Normal"` at speed `1.0f`, stores `GetTickCount()` at `[+0x1ac]` and `-1` at `[+0x1b0]`, and preloads 11 textures (`"RailTrail-rail_trail0000--24-0"`..`"RailTrail-rail_trail0010--24-0"`) into `[+0x1b4]`.
+  - Disassembled all 10 `SDW*` weapon constructors (`SDWRail` `0x00463B34`, `SDWRifle` `0x00464A30`, `SDWShotg` `0x004652D0`, `SDWShrink` `0x00465540`, `SDWSonic` `0x00465FE0`, `SDWStasis` `0x00466210`, `SDWTranq` `0x00466490`, `SDWTranqR` `0x004666B0`, `SDWElectro` `0x00462B70`, `SDWFoam` `0x00463740`), extracting `[+0x74]` internal name, `[+0xe8]` projectile, `[+0xf0]` fire sound, `[+0x10c]` load sound, `[+0x174]` gate mode (`0`=energy, `1`=magazine), `[+0x128..+0x138]` energy cap/min/drain/init, `[+0x13c]` fire interval, `[+0x140]` reload duration, `[+0x108]` cock delay, `[+0x16c/+0x170]` ammo/mag size, `[+0x19c]` zoomFov (`SDWRail=20`, `SDWRifle=5`, `SDWTranqR=30`), and `[+0xa0]`.
+  - Located `winweight` (`0x005FA89C` -> `[mission+0x78]` at `0x004AA140`) and `wintime` (`0x005FA8A8` -> `[mission+0x7c]` at `0x004AA164`) mission loader writes for follow-up scoring RE.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: updated `SDWRail::fire()` (`0x00463950`) comment with `SRailTrail::SRailTrail()` (`0x00464190`), annotated `RailFireGateState` fields with energy/magazine semantics, and added `OriginalWeaponSpec`, `kOriginalWeaponSpecs` (all 10 `SDW*` subclasses), and `findOriginalWeaponSpec()`.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions verifying `kOriginalWeaponSpecs` size and lookups for `SDWRail`, `Highpowerrifle`, `TrankRifle`, and an unknown key.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3240` (`x64 Release build`): `Exit=0`, `27.03s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3241` (`x64 Release test`): `Exit=0`, `21.95s` (`21.44s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3242` (`Win32 Release build`): `Exit=0`, `9.71s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3243` (`Win32 Release test`): `Exit=0`, `1.09s` (`1.02s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Semantic meaning/consumer of `[this+0xa0]` in `SDW*` ctors; `SDWRail` registration callee `0x00413875`; `SDWBase` (`0x0045E960`) inherited defaults not overwritten by subclass ctors; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` (`[mission+0x78/+0x7c]`) runtime evaluator.
+
 ## 2026-12-19 (Port `SDWRail::canFire` `0x0046410B`, document `SDWRail::fire` `0x00463950`, and resolve `0030-Blood.stx` vs `0047-Blood.stx`)
 - **Original binary evidence (`_local_disasm/helium_extra16.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDWRail::canFire()` (`0x0046410B..0x00464183`): when `[this+0x174] == 1`, returns `!([this+0x144] < [this+0x13c])`; otherwise also requires `!([this+0x138] < [this+0x12c])`.
