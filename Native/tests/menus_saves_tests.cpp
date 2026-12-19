@@ -9091,6 +9091,155 @@ void testSetRenameSwapToggleReplaceAndCvarsScope() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testSetDiffMergeKindFilterAndResetSetting() {
+    using pp::profile::GameConfig;
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::ActiveCvarSetting;
+    using pp::ui::buildCvarsDiffView;
+    using pp::ui::buildCvarsView;
+    using pp::ui::CareerCatalog;
+    using pp::ui::CvarDiffEntry;
+    using pp::ui::CvarFilterScope;
+    using pp::ui::CvarKind;
+    using pp::ui::MenuController;
+    using pp::ui::SettingsSnapshot;
+
+    // 1) SaveScript diffSetRecords / mergeSetRecords
+    GameConfig base;
+    base.setFov(75);
+    base.setHudEnabled(true);
+    pp::profile::upsertSetRecord(base.script, "custom_a", "old", true);
+    base.setBind("w", "+forward", "");
+    base.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+
+    GameConfig other;
+    other.setFov(90);                      // changed
+    other.setHudEnabled(true);             // unchanged
+    pp::profile::upsertSetRecord(other.script, "custom_b", "added", true); // added
+    // custom_a removed in other
+
+    const auto diffs = base.diffSettings(other);
+    pp::require(diffs.size() == 3u, "diffSettings returns 3 sorted diffs");
+    pp::require(diffs[0].key == "cl_fov" && diffs[0].baseValue == "75" &&
+                    diffs[0].otherValue == "90",
+                "diffSettings detects changed cl_fov");
+    pp::require(diffs[1].key == "custom_a" && diffs[1].baseValue == "old" &&
+                    !diffs[1].otherValue.has_value(),
+                "diffSettings detects removed custom_a");
+    pp::require(diffs[2].key == "custom_b" && !diffs[2].baseValue.has_value() &&
+                    diffs[2].otherValue == "added",
+                "diffSettings detects added custom_b");
+
+    // mergeSettings with overwriteExisting = false keeps cl_fov = 75
+    GameConfig mergedNoOverwrite = base;
+    pp::require(mergedNoOverwrite.mergeSettings(other, false) == 1u,
+                "mergeSettings(false) only inserts missing key");
+    pp::require(mergedNoOverwrite.fov() == 75 &&
+                    pp::profile::getLastSetValue(mergedNoOverwrite.script, "custom_b") == "added",
+                "mergeSettings(false) preserves existing cl_fov and adds custom_b");
+
+    // mergeSettings with overwriteExisting = true updates cl_fov to 90 and preserves bind/layout
+    GameConfig mergedOverwrite = base;
+    pp::require(mergedOverwrite.mergeSettings(other, true) == 2u,
+                "mergeSettings(true) inserts missing key and updates changed key");
+    pp::require(mergedOverwrite.fov() == 90 &&
+                    pp::profile::getLastSetInt(mergedOverwrite.script, "cl_fov") == 90 &&
+                    mergedOverwrite.bindForKey("w").has_value() &&
+                    mergedOverwrite.hasLayoutTarget("screen:mainmenu"),
+                "mergeSettings(true) preserves setInt, bind, and layout");
+
+    // 2) buildCvarsView with CvarKind filter and buildCvarsDiffView
+    const std::vector<ActiveCvarSetting> active{
+        {"cl_fov", "90"},
+        {"cl_hud", "1"},
+        {"last_hunter", "Rex"},
+        {"my_custom", "abc"},
+    };
+    const auto boolVm = buildCvarsView(active, {}, CvarFilterScope::All, CvarKind::Bool);
+    pp::require(boolVm.rows.size() == 1u && boolVm.rows[0].id == "cl_hud",
+                "buildCvarsView(CvarKind::Bool) filters to Bool cvars only");
+    bool sawKindLine = false;
+    for (const auto& line : boolVm.summaryLines) {
+        if (line == "Kind: Bool") {
+            sawKindLine = true;
+        }
+    }
+    pp::require(sawKindLine, "buildCvarsView emits Kind summary line");
+
+    const auto intVm = buildCvarsView(active, {}, CvarFilterScope::All, CvarKind::Int);
+    pp::require(intVm.rows.size() == 1u && intVm.rows[0].id == "cl_fov",
+                "buildCvarsView(CvarKind::Int) filters to Int cvars only");
+
+    const auto strVm = buildCvarsView(active, {}, CvarFilterScope::All, CvarKind::String);
+    pp::require(strVm.rows.size() == 1u && strVm.rows[0].id == "last_hunter",
+                "buildCvarsView(CvarKind::String) filters to String cvars only");
+
+    const auto diffVm = buildCvarsDiffView(
+        std::vector<CvarDiffEntry>{
+            {"cl_fov", "75", "90"},
+            {"custom_a", "old", std::nullopt},
+            {"custom_b", std::nullopt, "added"},
+        },
+        "Test Diff");
+    pp::require(diffVm.screenKey == "cvars_diff" && diffVm.title == "Test Diff" &&
+                    diffVm.rows.size() == 3u,
+                "buildCvarsDiffView builds 3 rows");
+    pp::require(diffVm.findRow("cl_fov")->badge == "Changed" &&
+                    diffVm.findRow("custom_a")->badge == "Removed" &&
+                    diffVm.findRow("custom_b")->badge == "Added",
+                "buildCvarsDiffView badges match diff types");
+
+    // 3) MenuController diff/reset_setting helpers and dispatchAction
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_diff_reset";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    const SandboxRoot root = SandboxRoot::fromPath(tmpDir);
+    const SandboxProfileStore store(root);
+
+    GameConfig seedCfg;
+    SettingsSnapshot defaults;
+    pp::profile::applySettingsSnapshot(seedCfg, defaults);
+    seedCfg.setFov(105);
+    seedCfg.setHudEnabled(false);
+    seedCfg.setBind("w", "+forward", "");
+    store.saveConfig(seedCfg);
+
+    CareerCatalog emptyCatalog;
+    MenuController ctrl(store, emptyCatalog);
+
+    const auto defaultDiffs = ctrl.diffSettingsWithDefaults();
+    pp::require(defaultDiffs.size() == 2u,
+                "diffSettingsWithDefaults reports 2 changed cvars");
+    const auto defaultsDiffVm = ctrl.buildCvarsDefaultsDiffViewModel();
+    pp::require(defaultsDiffVm.rows.size() == 2u &&
+                    defaultsDiffVm.findRow("cl_fov") != nullptr &&
+                    defaultsDiffVm.findRow("cl_hud") != nullptr,
+                "buildCvarsDefaultsDiffViewModel includes cl_fov and cl_hud");
+
+    const auto intViewVm = ctrl.buildCvarsViewModel({}, CvarFilterScope::All, CvarKind::Int);
+    pp::require(intViewVm.findRow("cl_fov") != nullptr &&
+                    intViewVm.findRow("cl_hud") == nullptr,
+                "MenuController::buildCvarsViewModel forwards kindFilter");
+
+    pp::require(!ctrl.resetSingleSetting("   ").ok,
+                "resetSingleSetting rejects whitespace key");
+    pp::require(!ctrl.resetSingleSetting("nonexistent_cvar").ok,
+                "resetSingleSetting rejects unknown cvar");
+    pp::require(ctrl.resetSingleSetting("cl_fov").ok &&
+                    store.loadConfig().fov() == defaults.fov,
+                "resetSingleSetting restores default cl_fov");
+    pp::require(ctrl.dispatchAction("reset_setting", "cl_hud").ok &&
+                    store.loadConfig().hudEnabled() == (defaults.hudEnabled ? 1 : 0) &&
+                    store.loadConfig().bindForKey("w").has_value(),
+                "dispatchAction(reset_setting) restores cl_hud and preserves bind");
+    pp::require(ctrl.diffSettingsWithDefaults().empty(),
+                "diffSettingsWithDefaults is empty after resetting changed cvars");
+
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9175,6 +9324,7 @@ int main(int argc, char** argv) {
         testSetRecordHelpersAndVerifiedCvarCatalog();
         testSetBulkOpsPrefixQueriesAndCvarsFilter();
         testSetRenameSwapToggleReplaceAndCvarsScope();
+        testSetDiffMergeKindFilterAndResetSetting();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

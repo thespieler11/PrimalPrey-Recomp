@@ -853,6 +853,84 @@ inline std::size_t replaceSetValue(SaveScript& script,
     return replaced;
 }
 
+struct SetDiffEntry {
+    std::string key;
+    std::optional<std::string> baseValue;
+    std::optional<std::string> otherValue;
+};
+
+// Compares active (last-wins) `set` records between <base> and <other>.
+// Returns entries for keys that were added, removed, or changed value, sorted
+// lexicographically by key for deterministic output.
+inline std::vector<SetDiffEntry> diffSetRecords(const SaveScript& base,
+                                                const SaveScript& other) {
+    const auto baseList = listSetRecords(base);
+    const auto otherList = listSetRecords(other);
+
+    std::vector<SetDiffEntry> diffs;
+    for (const auto& b : baseList) {
+        std::optional<std::string> otherVal;
+        for (const auto& o : otherList) {
+            if (o.key == b.key) {
+                otherVal = o.value.text;
+                break;
+            }
+        }
+        if (!otherVal.has_value() || *otherVal != b.value.text) {
+            diffs.push_back({b.key, b.value.text, otherVal});
+        }
+    }
+    for (const auto& o : otherList) {
+        bool foundInBase = false;
+        for (const auto& b : baseList) {
+            if (b.key == o.key) {
+                foundInBase = true;
+                break;
+            }
+        }
+        if (!foundInBase) {
+            diffs.push_back({o.key, std::nullopt, o.value.text});
+        }
+    }
+    std::sort(diffs.begin(), diffs.end(),
+              [](const SetDiffEntry& a, const SetDiffEntry& b) {
+                  return a.key < b.key;
+              });
+    return diffs;
+}
+
+// Merges active (last-wins) `set` records from <source> into <target>,
+// preserving <target>'s `bind`, `layout`, and comment entries as well as
+// each copied record's quoted flag and parsed `setInt`.
+// When <overwriteExisting> is false, keys already present in <target> are kept.
+// Returns the number of keys inserted or updated.
+inline std::size_t mergeSetRecords(SaveScript& target,
+                                   const SaveScript& source,
+                                   bool overwriteExisting = true) {
+    const auto sourceList = listSetRecords(source);
+    std::size_t merged = 0;
+    for (const auto& src : sourceList) {
+        const auto existing = getLastSetValue(target, src.key);
+        if (existing.has_value()) {
+            if (!overwriteExisting || *existing == src.value.text) {
+                continue;
+            }
+        }
+        upsertSetRecord(target, src.key, src.value.text, src.value.quoted);
+        if (src.setInt.has_value()) {
+            for (auto it = target.entries.rbegin(); it != target.entries.rend(); ++it) {
+                if (it->kind == ScriptKind::set && it->args.size() == 2u &&
+                    it->args[0].text == src.key) {
+                    it->setInt = src.setInt;
+                    break;
+                }
+            }
+        }
+        ++merged;
+    }
+    return merged;
+}
+
 struct BindRecord {
     std::string key;
     std::string primaryCommand;
@@ -2077,6 +2155,12 @@ struct GameConfig {
     }
     std::size_t replaceSettingValue(std::string_view oldValue, std::string_view newValue) {
         return replaceSetValue(script, oldValue, newValue);
+    }
+    std::vector<SetDiffEntry> diffSettings(const GameConfig& other) const {
+        return diffSetRecords(script, other.script);
+    }
+    std::size_t mergeSettings(const GameConfig& source, bool overwriteExisting = true) {
+        return mergeSetRecords(script, source.script, overwriteExisting);
     }
     std::vector<BindRecord> binds() const {
         return listBindRecords(script);

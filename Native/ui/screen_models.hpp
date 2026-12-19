@@ -1553,11 +1553,13 @@ inline constexpr std::string_view cvarFilterScopeName(CvarFilterScope scope) noe
 }
 
 // Renderer-agnostic cvar view model built from active config.cfg `set` records,
-// with optional prefix filter (empty/whitespace-only shows all active cvars)
-// and optional scope filter (All / VerifiedOnly / CustomOnly).
+// with optional prefix filter (empty/whitespace-only shows all active cvars),
+// optional scope filter (All / VerifiedOnly / CustomOnly), and optional
+// CvarKind filter (when set, excludes custom cvars whose kind is unknown).
 inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
                                       std::string_view prefixFilter,
-                                      CvarFilterScope filterScope) {
+                                      CvarFilterScope filterScope,
+                                      std::optional<CvarKind> kindFilter) {
     const std::string_view effectivePrefix = hasNonWhitespace(prefixFilter) ? prefixFilter : std::string_view{};
 
     ScreenViewModel vm;
@@ -1583,6 +1585,9 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
         if (filterScope == CvarFilterScope::CustomOnly && known != nullptr) {
             continue;
         }
+        if (kindFilter.has_value() && (known == nullptr || known->kind != *kindFilter)) {
+            continue;
+        }
         ScreenRow row;
         row.id = setting.key;
         row.title = setting.key;
@@ -1606,10 +1611,13 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     if (filterScope != CvarFilterScope::All) {
         vm.summaryLines.push_back("Scope: " + std::string(cvarFilterScopeName(filterScope)));
     }
+    if (kindFilter.has_value()) {
+        vm.summaryLines.push_back("Kind: " + std::string(cvarKindName(*kindFilter)));
+    }
     if (!effectivePrefix.empty()) {
         vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()) +
                                   " (prefix: " + std::string(effectivePrefix) + ")");
-    } else if (filterScope != CvarFilterScope::All) {
+    } else if (filterScope != CvarFilterScope::All || kindFilter.has_value()) {
         vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()));
     }
     if (!vm.rows.empty()) {
@@ -1625,17 +1633,81 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
 }
 
 inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
+                                      std::string_view prefixFilter,
+                                      CvarFilterScope filterScope) {
+    return buildCvarsView(activeSettings, prefixFilter, filterScope, std::nullopt);
+}
+
+inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
                                       std::string_view prefixFilter) {
-    return buildCvarsView(activeSettings, prefixFilter, CvarFilterScope::All);
+    return buildCvarsView(activeSettings, prefixFilter, CvarFilterScope::All, std::nullopt);
 }
 
 inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings) {
-    return buildCvarsView(activeSettings, {}, CvarFilterScope::All);
+    return buildCvarsView(activeSettings, {}, CvarFilterScope::All, std::nullopt);
 }
 
 inline ScreenViewModel buildCvarsView() {
     static const std::vector<ActiveCvarSetting> kEmptySettings;
-    return buildCvarsView(kEmptySettings, {}, CvarFilterScope::All);
+    return buildCvarsView(kEmptySettings, {}, CvarFilterScope::All, std::nullopt);
+}
+
+struct CvarDiffEntry {
+    std::string key;
+    std::optional<std::string> baseValue;
+    std::optional<std::string> otherValue;
+};
+
+inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diffs,
+                                          std::string_view title = "Config Differences") {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "cvars_diff";
+    vm.title = hasNonWhitespace(title) ? std::string(title) : std::string("Config Differences");
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& diff : diffs) {
+        if (!hasNonWhitespace(diff.key)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = diff.key;
+        row.title = diff.key;
+        if (!diff.baseValue.has_value() && diff.otherValue.has_value()) {
+            row.badge = "Added";
+            row.subtitle = "<unset> -> " + *diff.otherValue;
+            row.value = *diff.otherValue;
+            ++addedCount;
+        } else if (diff.baseValue.has_value() && !diff.otherValue.has_value()) {
+            row.badge = "Removed";
+            row.subtitle = *diff.baseValue + " -> <unset>";
+            row.value = *diff.baseValue;
+            ++removedCount;
+        } else {
+            row.badge = "Changed";
+            row.subtitle = diff.baseValue.value_or("") + " -> " + diff.otherValue.value_or("");
+            row.value = diff.otherValue.value_or("");
+            ++changedCount;
+        }
+        if (const VerifiedCvarEntry* known = findVerifiedCvar(diff.key)) {
+            row.tooltip = std::string(known->label);
+            row.selected = true;
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Differences: " + std::to_string(vm.rows.size()));
+    if (!vm.rows.empty()) {
+        vm.summaryLines.push_back("Added: " + std::to_string(addedCount) +
+                                  ", Removed: " + std::to_string(removedCount) +
+                                  ", Changed: " + std::to_string(changedCount));
+    }
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
 }
 
 } // namespace pp::ui

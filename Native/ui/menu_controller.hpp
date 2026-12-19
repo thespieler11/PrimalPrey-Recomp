@@ -730,9 +730,11 @@ public:
     // Builds the renderer-agnostic cvar view model hydrated with active `set`
     // records from sandbox config.cfg (falls back to empty list on
     // missing/corrupt/unreadable config.cfg). Empty/whitespace-only prefixFilter
-    // shows all active cvars; filterScope selects All, VerifiedOnly, or CustomOnly.
+    // shows all active cvars; filterScope selects All, VerifiedOnly, or CustomOnly;
+    // kindFilter optionally restricts to Bool, Int, or String verified cvars.
     ScreenViewModel buildCvarsViewModel(std::string_view prefixFilter = {},
-                                        CvarFilterScope filterScope = CvarFilterScope::All) const {
+                                        CvarFilterScope filterScope = CvarFilterScope::All,
+                                        std::optional<CvarKind> kindFilter = std::nullopt) const {
         std::vector<ActiveCvarSetting> active;
         try {
             const auto recs = store_.loadConfig().settings();
@@ -743,7 +745,50 @@ public:
         } catch (const std::exception&) {
             active.clear();
         }
-        return buildCvarsView(active, prefixFilter, filterScope);
+        return buildCvarsView(active, prefixFilter, filterScope, kindFilter);
+    }
+
+    // Returns sorted `set` differences between sandbox config.cfg and <other>.
+    // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
+    std::vector<CvarDiffEntry> diffSettingsWithConfig(const profile::GameConfig& other) const {
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        std::vector<CvarDiffEntry> out;
+        for (const auto& d : current.diffSettings(other)) {
+            out.push_back({d.key, d.baseValue, d.otherValue});
+        }
+        return out;
+    }
+
+    // Returns sorted `set` differences between default SettingsSnapshot values
+    // and sandbox config.cfg (added/removed/changed keys).
+    std::vector<CvarDiffEntry> diffSettingsWithDefaults() const {
+        profile::GameConfig defaultsCfg;
+        profile::applySettingsSnapshot(defaultsCfg, SettingsSnapshot{});
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        std::vector<CvarDiffEntry> out;
+        for (const auto& d : defaultsCfg.diffSettings(current)) {
+            out.push_back({d.key, d.baseValue, d.otherValue});
+        }
+        return out;
+    }
+
+    ScreenViewModel buildCvarsDiffViewModel(const profile::GameConfig& other,
+                                            std::string_view title = "Config Differences") const {
+        return buildCvarsDiffView(diffSettingsWithConfig(other), title);
+    }
+
+    ScreenViewModel buildCvarsDefaultsDiffViewModel() const {
+        return buildCvarsDiffView(diffSettingsWithDefaults(), "Differences From Defaults");
     }
 
     // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
@@ -931,6 +976,39 @@ public:
                           ? ("No settings found with value: " + std::string(oldValue))
                           : ("Replaced " + std::to_string(replaced) + " setting value(s)");
         recordTrace(cur, cur, "replace_setting_value", newValue, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Resets a single verified config.cfg cvar to its default SettingsSnapshot
+    // value while preserving all unrelated `set`, `bind`, and `layout` records.
+    TransitionResult resetSingleSetting(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "reset_setting", key,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig defaultsCfg;
+        profile::applySettingsSnapshot(defaultsCfg, SettingsSnapshot{});
+        const auto defaultVal = profile::getLastSetValue(defaultsCfg.script, key);
+        if (!defaultVal.has_value()) {
+            return failAndTrace(cur, cur, "reset_setting", key,
+                                "unknown or non-defaulted setting: " + std::string(key));
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            const auto defaultInt = profile::getLastSetInt(defaultsCfg.script, key);
+            if (defaultInt.has_value()) {
+                profile::upsertSetInt(cfg.script, key, *defaultInt, false);
+            } else {
+                profile::upsertSetRecord(cfg.script, key, *defaultVal, true);
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "reset_setting", key, ex.what());
+        }
+        lastStatus_ = "Reset " + std::string(key) + " to default";
+        recordTrace(cur, cur, "reset_setting", key, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -1939,6 +2017,9 @@ public:
                         "expected '<oldValue>=<newValue>' payload for replace_setting_value");
                 }
                 return replaceSettingValue(payload.substr(0, eq), payload.substr(eq + 1));
+            }
+            if (actionId == "reset_setting") {
+                return resetSingleSetting(payload);
             }
             if (actionId == "set_setting_int") {
                 const std::size_t eq = payload.find('=');
