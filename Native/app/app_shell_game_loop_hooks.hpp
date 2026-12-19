@@ -273,7 +273,13 @@ public:
         raw.focused = effectiveFocused;
 
         // If external caller changed phase directly, keep paused_ in sync.
-        if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+        if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
+            if (paused_ || pauseTogglePending_) {
+                paused_ = false;
+                pauseTogglePending_ = false;
+                controls_.releaseAll();
+            }
+        } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
             paused_ = true;
             controls_.releaseAll();
         } else if (ctx.phase == GameLoopPhase::Playing && paused_ && !pauseTogglePending_) {

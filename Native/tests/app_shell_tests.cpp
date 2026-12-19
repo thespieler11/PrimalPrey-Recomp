@@ -32727,6 +32727,25 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().width == 1280);
     CHECK(hook.display().height == 720);
 
+    // Pause via Escape without calling consumePauseToggle(), leave to Menu,
+    // and re-enter Playing: stale paused_ / pauseTogglePending_ must be cleared.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0); // VK_ESCAPE
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    CHECK(hook.paused());
+
+    stepper.setPhase(GameLoopPhase::Menu);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.paused());
+    CHECK(!hook.consumePauseToggle());
+
+    stepper.setPhase(GameLoopPhase::Playing);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+    hook.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+
     stepper.shutdown();
 }
 
