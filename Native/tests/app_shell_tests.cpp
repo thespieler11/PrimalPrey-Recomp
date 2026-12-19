@@ -21641,6 +21641,173 @@ void testShellSessionDriverDirectActivateMenuItemSyncAndUnknownIds() {
     CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 82.0f));
 }
 
+void testContractCatalogOverflowAndTrophyExtremeElapsed() {
+    using namespace pp::app;
+
+    // parseInt32Token rejects empty, overflow, and out-of-int32-range values.
+    CHECK(detail::parseInt32Token("", 42) == 42);
+    CHECK(detail::parseInt32Token("999999999999999999999999", -7) == -7);
+    CHECK(detail::parseInt32Token("2147483648", 13) == 13);
+    CHECK(detail::parseInt32Token("-2147483649", 17) == 17);
+    CHECK(detail::parseInt32Token("1234", -1) == 1234);
+    CHECK(detail::parseInt32Token("-567", 0) == -567);
+
+    // valueToInt32 clamps int64/double and rejects non-finite doubles.
+    const pp::sss::Value bigI64 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) + 500LL;
+    const pp::sss::Value negI64 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) - 500LL;
+    CHECK(detail::valueToInt32(bigI64, 0) == std::numeric_limits<std::int32_t>::max());
+    CHECK(detail::valueToInt32(negI64, 0) == std::numeric_limits<std::int32_t>::min());
+    CHECK(detail::valueToInt32(pp::sss::Value{std::numeric_limits<double>::quiet_NaN()}, 99) == 99);
+    CHECK(detail::valueToInt32(pp::sss::Value{std::numeric_limits<double>::infinity()}, 77) == 77);
+    CHECK(detail::valueToInt32(pp::sss::Value{-1e20}, 0) == std::numeric_limits<std::int32_t>::min());
+    CHECK(detail::valueToInt32(pp::sss::Value{1e20}, 0) == std::numeric_limits<std::int32_t>::max());
+
+    // parseMissionTrigger1 handles malformed/short lines and overflow tokens gracefully.
+    MissionTrigger1 trig{};
+    CHECK(!parseMissionTrigger1("TRex 500 male", trig));
+    CHECK(parseMissionTrigger1("TRex 99999999999999999999 male 1 2 256 300 0 0 4 99 5000", trig));
+    CHECK(trig.species == "TRex");
+    CHECK(trig.pay == 0);
+    CHECK(trig.aliveRequired);
+    CHECK(trig.quantity == 2);
+    CHECK(trig.isPayByPound());
+    CHECK(trig.weightReqPounds == 5000);
+
+    // formatElapsedTime clamps huge finite doubles safely without signed overflow UB.
+    CHECK(formatElapsedTime(-5.0) == "0:00");
+    CHECK(formatElapsedTime(std::numeric_limits<double>::quiet_NaN()) == "0:00");
+    CHECK(formatElapsedTime(std::numeric_limits<double>::infinity()) == "0:00");
+    const std::string hugeTime = formatElapsedTime(1e30);
+    CHECK(hugeTime == "16666666666:39");
+}
+
+void testCliEmptyInlineValuesAndDuplicateFlagPrecedence() {
+    using namespace pp::app;
+
+    // Empty inline values for string flags are rejected cleanly.
+    const char* emptySettings[] = {"app_shell", "--settings="};
+    const auto r1 = parseShellCliArgs(2, emptySettings);
+    CHECK(!r1.ok);
+    CHECK(r1.error.find("--settings") != std::string::npos);
+
+    const char* emptyContract[] = {"app_shell", "--contract="};
+    const auto r2 = parseShellCliArgs(2, emptyContract);
+    CHECK(!r2.ok);
+    CHECK(r2.error.find("--contract") != std::string::npos);
+
+    const char* emptySss[] = {"app_shell", "--sss", ""};
+    const auto r3 = parseShellCliArgs(3, emptySss);
+    CHECK(!r3.ok);
+    CHECK(r3.error.find("--sss") != std::string::npos);
+
+    // Negative/zero resolution and refresh values are rejected.
+    const char* negWidth[] = {"app_shell", "--width=-1280"};
+    CHECK(!parseShellCliArgs(2, negWidth).ok);
+    const char* zeroHeight[] = {"app_shell", "--height=0"};
+    CHECK(!parseShellCliArgs(2, zeroHeight).ok);
+    const char* zeroRefresh[] = {"app_shell", "--refresh=0"};
+    CHECK(!parseShellCliArgs(2, zeroRefresh).ok);
+    const char* overflowRefresh[] = {"app_shell", "--refresh=999999999999999999999999"};
+    CHECK(!parseShellCliArgs(2, overflowRefresh).ok);
+
+    // Duplicate flags apply last-wins precedence.
+    const char* dupFlags[] = {
+        "app_shell",
+        "--width=1280", "--width", "2560",
+        "--refresh=60", "--refresh=144",
+        "--vsync", "--no-vsync",
+        "--fov=70", "--fov=92.5",
+    };
+    const auto rDup = parseShellCliArgs(10, dupFlags);
+    CHECK(rDup.ok);
+    CHECK(rDup.width.value_or(0) == 2560);
+    CHECK(rDup.refreshHz.value_or(0) == 144);
+    CHECK(rDup.vsync.has_value() && !*rDup.vsync);
+    CHECK(rDup.fovDegrees.has_value() && approxEq(*rDup.fovDegrees, 92.5f, 1e-4));
+}
+
+void testDirtyPauseSettingsResetAndRestartHudAudioConsistency() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "dirty_pause_consistency";
+    entry.selection.title = "Dirty Pause Consistency";
+    entry.selection.zoneFile = "Consistency.zon";
+
+    auto enterDirtyPause = [&](ShellSessionDriver& driver, ShellAudioCueTracker& tracker) {
+        driver.reset();
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(96.0f);
+        CHECK(driver.settingsModel().isDirty());
+        tracker.reset(driver);
+    };
+
+    // 1. resetToMainMenu() from dirty PauseMenu settings overlay cleans HUD state and emits
+    //    SettingsClosed + StateEnterMainMenu cues.
+    {
+        ShellSessionDriver driver;
+        ShellAudioCueTracker tracker;
+        enterDirtyPause(driver, tracker);
+
+        const auto dirtyView = buildShellHudViewState(driver);
+        CHECK(dirtyView.settingsOpen && dirtyView.settingsDirty);
+        CHECK(!dirtyView.settingsDiffSummary.empty());
+
+        CHECK(driver.resetToMainMenu());
+        const auto cleanView = buildShellHudViewState(driver);
+        CHECK(cleanView.state == AppState::MainMenu);
+        CHECK(!cleanView.settingsOpen);
+        CHECK(!cleanView.settingsDirty);
+        CHECK(cleanView.settingsDiffSummary.empty());
+        CHECK(!cleanView.pauseToggleSuppressed);
+
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collect(driver, step);
+        bool sawClosed = false;
+        bool sawMainMenu = false;
+        for (const auto& c : cues) {
+            if (c.id == ShellAudioCueId::SettingsClosed) sawClosed = true;
+            if (c.id == ShellAudioCueId::StateEnterMainMenu) sawMainMenu = true;
+        }
+        CHECK(sawClosed && sawMainMenu);
+    }
+
+    // 2. restartHunt() from dirty PauseMenu settings overlay cleans HUD state and emits
+    //    SettingsClosed + StateEnterLoading + HuntRestarted cues.
+    {
+        ShellSessionDriver driver;
+        ShellAudioCueTracker tracker;
+        enterDirtyPause(driver, tracker);
+
+        CHECK(driver.restartHunt("Restarting after audit"));
+        const auto cleanView = buildShellHudViewState(driver);
+        CHECK(cleanView.state == AppState::Loading);
+        CHECK(!cleanView.settingsOpen);
+        CHECK(!cleanView.settingsDirty);
+        CHECK(cleanView.settingsDiffSummary.empty());
+        CHECK(!cleanView.pauseToggleSuppressed);
+
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collect(driver, step);
+        bool sawClosed = false;
+        bool sawLoading = false;
+        bool sawRestarted = false;
+        for (const auto& c : cues) {
+            if (c.id == ShellAudioCueId::SettingsClosed) sawClosed = true;
+            if (c.id == ShellAudioCueId::StateEnterLoading) sawLoading = true;
+            if (c.id == ShellAudioCueId::HuntRestarted) sawRestarted = true;
+        }
+        CHECK(sawClosed && sawLoading && sawRestarted);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -21867,6 +22034,9 @@ int main(int argc, char** argv) {
             testInputControlsAndAppSettingsNonFiniteAndOverflowSanitization();
             testDisplayInterpolationFrameLimiterInfAndRawMouseIntMin();
             testShellSessionDriverDirectActivateMenuItemSyncAndUnknownIds();
+            testContractCatalogOverflowAndTrophyExtremeElapsed();
+            testCliEmptyInlineValuesAndDuplicateFlagPrecedence();
+            testDirtyPauseSettingsResetAndRestartHudAudioConsistency();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -93,19 +96,38 @@ inline std::string valueToString(const pp::sss::Value& v) {
     return {};
 }
 
+inline std::int32_t parseInt32Token(const std::string& token, std::int32_t fallback = 0) noexcept {
+    if (token.empty()) {
+        return fallback;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const long long parsed = std::strtoll(token.c_str(), &end, 10);
+    if (end == token.c_str() || errno == ERANGE) {
+        return fallback;
+    }
+    if (parsed < static_cast<long long>(std::numeric_limits<std::int32_t>::min()) ||
+        parsed > static_cast<long long>(std::numeric_limits<std::int32_t>::max())) {
+        return fallback;
+    }
+    return static_cast<std::int32_t>(parsed);
+}
+
 inline std::int32_t valueToInt32(const pp::sss::Value& v, std::int32_t fallback = 0) noexcept {
+    constexpr std::int64_t kMin = std::numeric_limits<std::int32_t>::min();
+    constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max();
     if (const auto* i = std::get_if<std::int64_t>(&v)) {
-        return static_cast<std::int32_t>(*i);
+        return static_cast<std::int32_t>(std::clamp(*i, kMin, kMax));
     }
     if (const auto* d = std::get_if<double>(&v)) {
-        return static_cast<std::int32_t>(*d);
+        if (!std::isfinite(*d)) {
+            return fallback;
+        }
+        const double clamped = std::clamp(*d, static_cast<double>(kMin), static_cast<double>(kMax));
+        return static_cast<std::int32_t>(clamped);
     }
     if (const auto* s = std::get_if<std::string>(&v)) {
-        char* end = nullptr;
-        const long parsed = std::strtol(s->c_str(), &end, 10);
-        if (end != s->c_str()) {
-            return static_cast<std::int32_t>(parsed);
-        }
+        return parseInt32Token(*s, fallback);
     }
     return fallback;
 }
@@ -127,15 +149,6 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
 inline std::string objectBaseId(std::string_view rawName) {
     const std::size_t colon = rawName.find(':');
     return std::string(colon == std::string_view::npos ? rawName : rawName.substr(0, colon));
-}
-
-inline std::int32_t parseInt32Token(const std::string& token, std::int32_t fallback = 0) noexcept {
-    char* end = nullptr;
-    const long parsed = std::strtol(token.c_str(), &end, 10);
-    if (end != token.c_str()) {
-        return static_cast<std::int32_t>(parsed);
-    }
-    return fallback;
 }
 
 } // namespace detail

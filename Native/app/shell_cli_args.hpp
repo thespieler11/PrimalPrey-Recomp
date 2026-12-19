@@ -4,6 +4,7 @@
 #include "app/shell_settings_presets.hpp"
 
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <optional>
@@ -50,9 +51,10 @@ inline bool parseIntStrict(std::string_view sv, int& out) noexcept {
         return false;
     }
     std::string tmp(sv);
+    errno = 0;
     char* end = nullptr;
     const long val = std::strtol(tmp.c_str(), &end, 10);
-    if (end == tmp.c_str() || *end != '\0') {
+    if (end == tmp.c_str() || *end != '\0' || errno == ERANGE) {
         return false;
     }
     if (val < -1000000 || val > 1000000) {
@@ -205,14 +207,29 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         } else if (token == "--settings") {
             const auto v = nextValue(token);
             if (!v) return args;
+            if (v->empty()) {
+                args.ok = false;
+                args.error = "Empty value for --settings";
+                return args;
+            }
             args.settingsPath = std::string(*v);
         } else if (token == "--contract") {
             const auto v = nextValue(token);
             if (!v) return args;
+            if (v->empty()) {
+                args.ok = false;
+                args.error = "Empty value for --contract";
+                return args;
+            }
             args.initialContractId = std::string(*v);
         } else if (token == "--sss") {
             const auto v = nextValue(token);
             if (!v) return args;
+            if (v->empty()) {
+                args.ok = false;
+                args.error = "Empty value for --sss";
+                return args;
+            }
             args.sssPath = std::string(*v);
         } else {
             args.ok = false;

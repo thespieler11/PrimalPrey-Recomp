@@ -111,7 +111,9 @@ inline std::string formatElapsedTime(double seconds) {
     if (!std::isfinite(seconds) || seconds <= 0.0) {
         return "0:00";
     }
-    const long long total = static_cast<long long>(seconds);
+    constexpr double kMaxElapsedSeconds = 999999999999.0; // exact in IEEE-754 double, safe for long long & buf[32]
+    const double clamped = seconds > kMaxElapsedSeconds ? kMaxElapsedSeconds : seconds;
+    const long long total = static_cast<long long>(clamped);
     const long long mins = total / 60;
     const long long secs = total % 60;
     char buf[32];
