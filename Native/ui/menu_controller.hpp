@@ -657,6 +657,23 @@ public:
         return buildControlsView(activeControlBinds());
     }
 
+    // Builds the renderer-agnostic layouts view model hydrated with active
+    // `layout` directives from sandbox config.cfg (falls back to empty list on
+    // missing/corrupt/unreadable config.cfg).
+    ScreenViewModel buildLayoutsViewModel() const {
+        std::vector<ActiveLayoutDirective> active;
+        try {
+            const auto recs = store_.loadConfig().layouts();
+            active.reserve(recs.size());
+            for (const auto& r : recs) {
+                active.push_back({r.mode, r.target, r.screenRef});
+            }
+        } catch (const std::exception&) {
+            active.clear();
+        }
+        return buildLayoutsView(active);
+    }
+
     // Persists a `bind <key> "<primary>" "<secondary>"` record in sandbox config.cfg.
     TransitionResult setControlBind(std::string_view key,
                                     std::string_view primaryCommand,
@@ -1104,6 +1121,69 @@ public:
         lastStatus_ = "Copied layout from " + std::string(sourceTarget) + " to " +
                       std::string(destTarget);
         recordTrace(cur, cur, "copy_layout", destTarget, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Moves the active `layout` directive from <oldTarget> to <newTarget> in
+    // sandbox config.cfg.
+    TransitionResult remapLayoutTarget(std::string_view oldTarget,
+                                       std::string_view newTarget) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldTarget)) {
+            return failAndTrace(cur, cur, "remap_layout", oldTarget,
+                                "layout old target must not be empty");
+        }
+        if (!hasNonWhitespace(newTarget)) {
+            return failAndTrace(cur, cur, "remap_layout", newTarget,
+                                "layout new target must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.remapLayoutTarget(oldTarget, newTarget)) {
+                return failAndTrace(cur, cur, "remap_layout", oldTarget,
+                                    "layout not found for target: " +
+                                        std::string(oldTarget));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remap_layout", oldTarget, ex.what());
+        }
+        lastStatus_ = "Remapped layout from " + std::string(oldTarget) + " to " +
+                      std::string(newTarget);
+        recordTrace(cur, cur, "remap_layout", newTarget, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Swaps the active `layout` directives between <targetA> and <targetB> in
+    // sandbox config.cfg.
+    TransitionResult swapLayoutTargets(std::string_view targetA,
+                                       std::string_view targetB) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(targetA)) {
+            return failAndTrace(cur, cur, "swap_layouts", targetA,
+                                "layout targetA must not be empty");
+        }
+        if (!hasNonWhitespace(targetB)) {
+            return failAndTrace(cur, cur, "swap_layouts", targetB,
+                                "layout targetB must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.swapLayoutTargets(targetA, targetB)) {
+                return failAndTrace(cur, cur, "swap_layouts", targetA,
+                                    "neither layout target found: " +
+                                        std::string(targetA) + ", " +
+                                        std::string(targetB));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "swap_layouts", targetA, ex.what());
+        }
+        lastStatus_ = "Swapped layouts " + std::string(targetA) + " <-> " +
+                      std::string(targetB);
+        recordTrace(cur, cur, "swap_layouts", targetA, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -1562,6 +1642,38 @@ public:
                         "expected '<sourceTarget>=<destTarget>' payload for copy_layout");
                 }
                 return copyLayoutDirective(src, dst);
+            }
+            if (actionId == "remap_layout") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldTarget>=<newTarget>' payload for remap_layout");
+                }
+                const std::string_view oldTarget = payload.substr(0, eq);
+                const std::string_view newTarget = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldTarget) || !hasNonWhitespace(newTarget)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldTarget>=<newTarget>' payload for remap_layout");
+                }
+                return remapLayoutTarget(oldTarget, newTarget);
+            }
+            if (actionId == "swap_layouts") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<targetA>=<targetB>' payload for swap_layouts");
+                }
+                const std::string_view targetA = payload.substr(0, eq);
+                const std::string_view targetB = payload.substr(eq + 1);
+                if (!hasNonWhitespace(targetA) || !hasNonWhitespace(targetB)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<targetA>=<targetB>' payload for swap_layouts");
+                }
+                return swapLayoutTargets(targetA, targetB);
             }
             if (actionId == "remove_layouts_for_mode") {
                 return removeLayoutsForMode(payload);

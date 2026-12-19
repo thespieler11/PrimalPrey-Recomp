@@ -8213,6 +8213,161 @@ void testLayoutScreenRefCopyAndModeRemoval() {
             "trace recorded set_layout_screen, copy_layout, and remove_layouts_for_mode");
 }
 
+void testLayoutRemapSwapAndViewModel() {
+    using namespace pp;
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. Free-function remapLayoutTarget / swapLayoutTargets with quoting & set/bind preservation.
+    SaveScript script = parseSaveScript(
+        "set cl_fov 75\r\n"
+        "bind SPACE \"+jump\" \"\"\r\n"
+        "layout s screen:mainmenu mainmenu.scr\r\n"
+        "layout h \"quoted:target\" \"screens.scr:quoted\"\r\n"
+        "layout s gameinfo screens.scr:missionstartdialog\r\n");
+
+    require(!remapLayoutTarget(script, "missing:target", "new:target"),
+            "remapLayoutTarget returns false when source missing");
+    require(remapLayoutTarget(script, "screen:mainmenu", "screen:mainmenu"),
+            "remapLayoutTarget returns true on self-remap when present");
+    require(remapLayoutTarget(script, "quoted:target", "quoted:moved"),
+            "remapLayoutTarget succeeds on quoted record");
+    require(!hasLayoutTarget(script, "quoted:target"), "old quoted target removed");
+    const auto moved = getLastLayoutRecord(script, "quoted:moved");
+    require(moved.has_value() && moved->mode == "h" &&
+                moved->screenRef == "screens.scr:quoted",
+            "remapped quoted target preserves mode and screenRef");
+    {
+        const std::string out = serializeSaveScript(script);
+        require(out.find("layout h \"quoted:moved\" \"screens.scr:quoted\"") != std::string::npos,
+                "remapLayoutTarget preserves quoting style");
+    }
+
+    // Validation failures.
+    auto expectThrow = [](auto fn, const char* msg) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        require(threw, msg);
+    };
+    expectThrow([&]() { (void)remapLayoutTarget(script, "", "x"); },
+                "remapLayoutTarget rejects empty oldTarget");
+    expectThrow([&]() { (void)remapLayoutTarget(script, "x", "bad target"); },
+                "remapLayoutTarget rejects whitespace in newTarget");
+    expectThrow([&]() { (void)swapLayoutTargets(script, "bad\"a", "b"); },
+                "swapLayoutTargets rejects quote in targetA");
+    expectThrow([&]() { (void)swapLayoutTargets(script, "a", ""); },
+                "swapLayoutTargets rejects empty targetB");
+
+    require(!swapLayoutTargets(script, "nopeA", "nopeB"),
+            "swapLayoutTargets returns false when neither target exists");
+    require(swapLayoutTargets(script, "screen:mainmenu", "screen:mainmenu"),
+            "swapLayoutTargets returns true on self-swap when present");
+    require(swapLayoutTargets(script, "screen:mainmenu", "gameinfo"),
+            "swapLayoutTargets swaps two existing targets");
+    const auto afterA = getLastLayoutRecord(script, "screen:mainmenu");
+    const auto afterB = getLastLayoutRecord(script, "gameinfo");
+    require(afterA.has_value() && afterA->screenRef == "screens.scr:missionstartdialog",
+            "targetA received targetB screenRef");
+    require(afterB.has_value() && afterB->screenRef == "mainmenu.scr",
+            "targetB received targetA screenRef");
+    // Single-sided swap moves the existing record.
+    require(swapLayoutTargets(script, "gameinfo", "screen:moved_only"),
+            "swapLayoutTargets moves single existing record");
+    require(!hasLayoutTarget(script, "gameinfo"), "old single-sided target removed");
+    require(hasLayoutTarget(script, "screen:moved_only"), "new single-sided target created");
+    require(getLastSetInt(script, "cl_fov") == 75, "set record preserved");
+    require(hasBindKey(script, "SPACE"), "bind record preserved");
+
+    // 2. GameConfig wrappers.
+    GameConfig cfg;
+    cfg.setLayout("s", "screen:a", "a.scr");
+    cfg.setLayout("h", "screen:b", "b.scr");
+    require(cfg.remapLayoutTarget("screen:a", "screen:a2"), "GameConfig::remapLayoutTarget works");
+    require(cfg.swapLayoutTargets("screen:a2", "screen:b"), "GameConfig::swapLayoutTargets works");
+    require(cfg.layoutForTarget("screen:a2").value().screenRef == "b.scr",
+            "GameConfig swap swapped screen:a2");
+    require(cfg.layoutForTarget("screen:b").value().screenRef == "a.scr",
+            "GameConfig swap swapped screen:b");
+
+    // 3. buildLayoutsView() pure builder.
+    const ScreenViewModel emptyVm = buildLayoutsView();
+    require(emptyVm.screenKey == "layouts" && emptyVm.title == "Layouts",
+            "empty buildLayoutsView metadata");
+    require(emptyVm.rows.empty(), "empty buildLayoutsView has no rows");
+    require(emptyVm.findAction("clear_layouts") == nullptr,
+            "empty buildLayoutsView omits clear_layouts");
+    require(emptyVm.findAction("back") != nullptr, "empty buildLayoutsView has back");
+
+    const ScreenViewModel popVm = buildLayoutsView({
+        {"s", "screen:mainmenu", "mainmenu.scr"},
+        {"h", "create_hunter", "screens.scr:confirmdeletehunter"},
+        {"s", "   ", "ignored.scr"},
+    });
+    require(popVm.rows.size() == 2u, "buildLayoutsView skips whitespace-only target");
+    require(popVm.rows[0].subtitle == "Show" && popVm.rows[0].selected,
+            "show mode row subtitle and selected state");
+    require(popVm.rows[1].subtitle == "Hide" && !popVm.rows[1].selected,
+            "hide mode row subtitle and selected state");
+    require(popVm.findAction("clear_layouts") != nullptr,
+            "populated buildLayoutsView includes clear_layouts");
+
+    // 4. MenuController helpers, buildLayoutsViewModel(), dispatchAction(), and ScreenFlowTrace.
+    const auto tmpDir = std::filesystem::temp_directory_path() /
+                        "pp_menus_saves_layout_remap_swap_test";
+    std::filesystem::remove_all(tmpDir);
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    require(ctrl.setLayoutDirective("s", "screen:mainmenu", "mainmenu.scr").ok,
+            "set initial mainmenu layout");
+    require(ctrl.setLayoutDirective("h", "gameinfo", "screens.scr:missiondialog").ok,
+            "set initial gameinfo layout");
+    require(ctrl.dispatchAction("remap_layout", "screen:mainmenu=screen:home").ok,
+            "dispatchAction remap_layout succeeds");
+    require(!ctrl.dispatchAction("remap_layout", "bad_payload").ok,
+            "dispatchAction remap_layout rejects missing '='");
+    require(!ctrl.dispatchAction("remap_layout", " =dest").ok,
+            "dispatchAction remap_layout rejects empty oldTarget");
+    require(ctrl.dispatchAction("swap_layouts", "screen:home=gameinfo").ok,
+            "dispatchAction swap_layouts succeeds");
+    require(!ctrl.dispatchAction("swap_layouts", "missing_eq").ok,
+            "dispatchAction swap_layouts rejects missing '='");
+    require(!ctrl.dispatchAction("swap_layouts", "src= ").ok,
+            "dispatchAction swap_layouts rejects empty targetB");
+
+    const ScreenViewModel ctrlVm = ctrl.buildLayoutsViewModel();
+    require(ctrlVm.rows.size() == 2u, "buildLayoutsViewModel returns 2 rows");
+    require(ctrl.layoutForTarget("screen:home").value().screenRef == "screens.scr:missiondialog",
+            "swapped screen:home persisted");
+    require(ctrl.layoutForTarget("gameinfo").value().screenRef == "mainmenu.scr",
+            "swapped gameinfo persisted");
+
+    // Corrupt config.cfg fallback in buildLayoutsViewModel().
+    store.root().writeTextFileAtomic(store.root().resolveChild(kConfigFileName),
+                                     "set broken \"unterminated\r\n");
+    const ScreenViewModel fallbackVm = ctrl.buildLayoutsViewModel();
+    require(fallbackVm.rows.empty(), "buildLayoutsViewModel falls back to empty on corrupt config");
+
+    bool sawRemap = false;
+    bool sawSwap = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "remap_layout" && entry.ok) {
+            sawRemap = true;
+        } else if (entry.actionId == "swap_layouts" && entry.ok) {
+            sawSwap = true;
+        }
+    }
+    require(sawRemap && sawSwap, "trace recorded remap_layout and swap_layouts");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8291,6 +8446,7 @@ int main(int argc, char** argv) {
         testMenuControllerLayoutDirectives();
         testLayoutQueriesModeAndScreenRefRemoval();
         testLayoutScreenRefCopyAndModeRemoval();
+        testLayoutRemapSwapAndViewModel();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

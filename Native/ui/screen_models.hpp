@@ -1296,4 +1296,55 @@ inline ScreenViewModel buildControlsView() {
     return buildControlsView(kEmptyBinds);
 }
 
+struct ActiveLayoutDirective {
+    std::string mode;      // e.g. "s" (show) or "h" (hide)
+    std::string target;    // e.g. "screen:mainmenu" or "gameinfo"
+    std::string screenRef; // e.g. "mainmenu.scr" or "screens.scr:credits"
+};
+
+// Renderer-agnostic layout directive view model built from active config.cfg
+// `layout <mode> <target> <screenRef>` records.
+// Binary / string citations (_local_disasm/strings_gameplay.txt):
+//   0x005F0269  "layout s screen:mainmenu mainmenu.scr"
+//   0x005F04D4  "layout s screen:credit_screen screens.scr:credits"
+//   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+inline ScreenViewModel buildLayoutsView(
+    const std::vector<ActiveLayoutDirective>& activeLayouts) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "layouts";
+    vm.title = "Layouts";
+    vm.summaryLines.push_back("Active layout directives: " +
+                              std::to_string(activeLayouts.size()));
+
+    for (const auto& layout : activeLayouts) {
+        if (!hasNonWhitespace(layout.target)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = layout.target;
+        row.title = layout.target;
+        row.value = layout.screenRef;
+        row.badge = layout.mode;
+        row.subtitle = (layout.mode == "s")
+                           ? "Show"
+                           : ((layout.mode == "h") ? "Hide" : ("Mode: " + layout.mode));
+        row.selected = (layout.mode == "s");
+        vm.rows.push_back(std::move(row));
+    }
+
+    if (!activeLayouts.empty()) {
+        vm.actions.push_back({"clear_layouts", "Clear All Layouts", true, ScreenId::MainMenu, {},
+                              "Remove all active layout directives from config.cfg"});
+    }
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
+inline ScreenViewModel buildLayoutsView() {
+    static const std::vector<ActiveLayoutDirective> kEmptyLayouts;
+    return buildLayoutsView(kEmptyLayouts);
+}
+
 } // namespace pp::ui

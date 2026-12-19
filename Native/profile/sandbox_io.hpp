@@ -1258,6 +1258,89 @@ inline bool copyLayoutRecord(SaveScript& script,
     return true;
 }
 
+// Moves the last-wins `layout` record from <oldTarget> to <newTarget>,
+// preserving mode, screenRef, and quoting style. Returns false if <oldTarget>
+// has no layout record. If <oldTarget> == <newTarget> and exists, returns true
+// without modifying entries. Validates both target names.
+inline bool remapLayoutTarget(SaveScript& script,
+                              std::string_view oldTarget,
+                              std::string_view newTarget) {
+    require(!oldTarget.empty() && !newTarget.empty(), "layout target must not be empty");
+    for (unsigned char c : oldTarget) {
+        require(c > 0x20u && c != 0x7Fu && c != '"',
+                "layout target contains illegal character");
+    }
+    for (unsigned char c : newTarget) {
+        require(c > 0x20u && c != 0x7Fu && c != '"',
+                "layout target contains illegal character");
+    }
+    const auto existing = getLastLayoutRecord(script, oldTarget);
+    if (!existing.has_value()) {
+        return false;
+    }
+    if (oldTarget == newTarget) {
+        return true;
+    }
+    bool quoted = false;
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == oldTarget) {
+            quoted = it->args[1].quoted || it->args[2].quoted;
+            break;
+        }
+    }
+    removeLayoutRecord(script, oldTarget);
+    upsertLayoutRecord(script, existing->mode, newTarget, existing->screenRef, quoted);
+    return true;
+}
+
+// Swaps the last-wins `layout` records between <targetA> and <targetB>,
+// preserving each record's mode, screenRef, and quoting style. Returns false if
+// neither target has a layout record. If only one exists, moves it to the other
+// target. If <targetA> == <targetB> and exists, returns true without modifying
+// entries. Validates both target names.
+inline bool swapLayoutTargets(SaveScript& script,
+                              std::string_view targetA,
+                              std::string_view targetB) {
+    require(!targetA.empty() && !targetB.empty(), "layout target must not be empty");
+    for (unsigned char c : targetA) {
+        require(c > 0x20u && c != 0x7Fu && c != '"',
+                "layout target contains illegal character");
+    }
+    for (unsigned char c : targetB) {
+        require(c > 0x20u && c != 0x7Fu && c != '"',
+                "layout target contains illegal character");
+    }
+    const auto layoutA = getLastLayoutRecord(script, targetA);
+    const auto layoutB = getLastLayoutRecord(script, targetB);
+    if (!layoutA.has_value() && !layoutB.has_value()) {
+        return false;
+    }
+    if (targetA == targetB) {
+        return true;
+    }
+    auto findQuoted = [&script](std::string_view target) {
+        for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+            if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+                it->args[1].text == target) {
+                return it->args[1].quoted || it->args[2].quoted;
+            }
+        }
+        return false;
+    };
+    const bool quotedA = layoutA.has_value() ? findQuoted(targetA) : false;
+    const bool quotedB = layoutB.has_value() ? findQuoted(targetB) : false;
+    removeLayoutRecord(script, targetA);
+    removeLayoutRecord(script, targetB);
+    if (layoutB.has_value()) {
+        upsertLayoutRecord(script, layoutB->mode, targetA, layoutB->screenRef, quotedB);
+    }
+    if (layoutA.has_value()) {
+        upsertLayoutRecord(script, layoutA->mode, targetB, layoutA->screenRef, quotedA);
+    }
+    return true;
+}
+
 // Removes all `layout` records matching <mode> while preserving other layouts,
 // `set`, `bind`, and comments.
 inline std::size_t removeLayoutsForMode(SaveScript& script,
@@ -1631,6 +1714,12 @@ struct GameConfig {
     }
     bool copyLayout(std::string_view sourceTarget, std::string_view destTarget) {
         return copyLayoutRecord(script, sourceTarget, destTarget);
+    }
+    bool remapLayoutTarget(std::string_view oldTarget, std::string_view newTarget) {
+        return pp::profile::remapLayoutTarget(script, oldTarget, newTarget);
+    }
+    bool swapLayoutTargets(std::string_view targetA, std::string_view targetB) {
+        return pp::profile::swapLayoutTargets(script, targetA, targetB);
     }
     bool removeLayout(std::string_view target) {
         return removeLayoutRecord(script, target);
