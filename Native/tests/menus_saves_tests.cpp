@@ -16196,6 +16196,101 @@ void testMenuControllerSettingsAndBindLookupTrimming() {
                 "ctrl-trim: resetSingleSetting reports trimmed unknown key");
 }
 
+void testMenuControllerSettingAndBindMutatorTrimming() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::MenuController;
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+                          "pp_menus_saves_ctrl_mutator_trim_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot, ec);
+
+    const SandboxRoot sandbox = SandboxRoot::fromPath(tempRoot.string());
+    SandboxProfileStore store(sandbox);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // 1) Setting mutators trim ASCII whitespace instead of throwing on upsert.
+    pp::require(!ctrl.setSetting("  \t ", "val").ok,
+                "ctrl-mut-trim: setSetting rejects blank key");
+    pp::require(ctrl.setSetting("  custom_a  ", "alpha").ok &&
+                    ctrl.lastStatusMessage() == "Set custom_a to alpha" &&
+                    ctrl.hasSettingKey("custom_a"),
+                "ctrl-mut-trim: setSetting trims ASCII whitespace");
+    pp::require(!ctrl.copySetting("  custom_a ", " \t ").ok,
+                "ctrl-mut-trim: copySetting rejects blank destination");
+    pp::require(ctrl.copySetting("  custom_a  ", "\tcustom_b  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied setting custom_a to custom_b" &&
+                    ctrl.hasSettingKey("custom_b"),
+                "ctrl-mut-trim: copySetting trims ASCII whitespace");
+    pp::require(ctrl.renameSetting("  custom_b ", "  custom_c  ").ok &&
+                    ctrl.lastStatusMessage() == "Renamed setting custom_b to custom_c" &&
+                    !ctrl.hasSettingKey("custom_b") &&
+                    ctrl.hasSettingKey("custom_c"),
+                "ctrl-mut-trim: renameSetting trims ASCII whitespace");
+    pp::require(ctrl.swapSettings("  custom_a ", "  custom_c  ").ok &&
+                    ctrl.lastStatusMessage() == "Swapped settings custom_a and custom_c",
+                "ctrl-mut-trim: swapSettings trims ASCII whitespace");
+    pp::require(ctrl.toggleSettingBool("  custom_flag  ").ok &&
+                    ctrl.lastStatusMessage() == "Toggled custom_flag to 1",
+                "ctrl-mut-trim: toggleSettingBool trims ASCII whitespace");
+    pp::require(ctrl.removeSetting("  custom_flag  ").ok &&
+                    ctrl.lastStatusMessage() == "Removed setting custom_flag" &&
+                    !ctrl.hasSettingKey("custom_flag"),
+                "ctrl-mut-trim: removeSetting trims ASCII whitespace");
+
+    // 2) Bind mutators trim keys/commands instead of throwing on upsert.
+    pp::require(!ctrl.setControlBind("  \t ", "+fire").ok,
+                "ctrl-mut-trim: setControlBind rejects blank key");
+    pp::require(ctrl.setControlBind("  mouse1  ", "  +fire  ", "  +altfire  ").ok &&
+                    ctrl.lastStatusMessage() == "Bound mouse1 to +fire" &&
+                    ctrl.hasControlBind("mouse1"),
+                "ctrl-mut-trim: setControlBind trims key and commands");
+    const auto cmds = ctrl.boundControlCommands();
+    pp::require(cmds.size() == 2u && cmds[0] == "+fire" && cmds[1] == "+altfire",
+                "ctrl-mut-trim: boundControlCommands returns trimmed unique commands");
+    pp::require(ctrl.setSecondaryControlBind("  mouse1  ", "  +zoom  ").ok &&
+                    ctrl.lastStatusMessage() == "Set secondary bind for mouse1 to +zoom",
+                "ctrl-mut-trim: setSecondaryControlBind trims key and command");
+    pp::require(ctrl.promoteSecondaryControlBind("  mouse1  ").ok &&
+                    ctrl.lastStatusMessage() == "Promoted secondary bind for mouse1",
+                "ctrl-mut-trim: promoteSecondaryControlBind trims key");
+    pp::require(ctrl.setSecondaryControlBind("mouse1", "+reload").ok &&
+                    ctrl.clearSecondaryControlBind("  mouse1  ").ok &&
+                    ctrl.lastStatusMessage() == "Cleared secondary bind for mouse1",
+                "ctrl-mut-trim: clearSecondaryControlBind trims key");
+    pp::require(ctrl.copyControlBind("  mouse1  ", "  mouse2  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied bind mouse1 to mouse2" &&
+                    ctrl.hasControlBind("mouse2"),
+                "ctrl-mut-trim: copyControlBind trims keys");
+    pp::require(ctrl.remapControlBind("  mouse2  ", "  mouse3  ").ok &&
+                    ctrl.lastStatusMessage() == "Remapped mouse2 to mouse3" &&
+                    ctrl.hasControlBind("mouse3"),
+                "ctrl-mut-trim: remapControlBind trims keys");
+    pp::require(ctrl.swapControlBinds("  mouse1  ", "  mouse3  ").ok &&
+                    ctrl.lastStatusMessage() == "Swapped binds mouse1 and mouse3",
+                "ctrl-mut-trim: swapControlBinds trims keys");
+    pp::require(ctrl.replaceControlCommand("  +zoom  ", "  +scope  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Replaced +zoom with +scope (2 slot(s) updated)",
+                "ctrl-mut-trim: replaceControlCommand trims commands");
+    pp::require(ctrl.unbindControlCommand("  +scope  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Unbound +scope (2 bind(s) updated)" &&
+                    ctrl.controlBindCount() == 0u,
+                "ctrl-mut-trim: unbindControlCommand trims command");
+    pp::require(ctrl.setControlBind("f", "+use").ok &&
+                    ctrl.removeControlBind("  f  ").ok &&
+                    ctrl.lastStatusMessage() == "Unbound key f" &&
+                    !ctrl.hasControlBind("f"),
+                "ctrl-mut-trim: removeControlBind trims key");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16342,6 +16437,7 @@ int main(int argc, char** argv) {
         testScreenViewModelLookupsAndBlankEntryGating();
         testSandboxScriptLookupTrimmingAndBlankGuards();
         testMenuControllerSettingsAndBindLookupTrimming();
+        testMenuControllerSettingAndBindMutatorTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

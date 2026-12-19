@@ -3285,12 +3285,13 @@ public:
     // in sandbox config.cfg (preserving first-seen order).
     std::vector<std::string> boundControlCommands() const {
         std::vector<std::string> commands;
-        auto pushUnique = [&commands](const std::string& cmd) {
-            if (!hasNonWhitespace(cmd)) {
+        auto pushUnique = [&commands](std::string_view cmd) {
+            const std::string_view trimmed = trimAscii(cmd);
+            if (trimmed.empty()) {
                 return;
             }
-            if (std::find(commands.begin(), commands.end(), cmd) == commands.end()) {
-                commands.push_back(cmd);
+            if (std::find(commands.begin(), commands.end(), trimmed) == commands.end()) {
+                commands.emplace_back(trimmed);
             }
         };
         for (const auto& b : activeControlBinds()) {
@@ -3303,7 +3304,8 @@ public:
     // Clears the secondary command slot of the active bind for <key> in sandbox config.cfg.
     TransitionResult clearSecondaryControlBind(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "clear_secondary_bind", key,
                                 "bind key must not be empty");
         }
@@ -3311,16 +3313,16 @@ public:
         bool cleared = false;
         try {
             cfg = store_.loadConfig();
-            cleared = cfg.clearSecondaryBind(key);
+            cleared = cfg.clearSecondaryBind(trimmedKey);
             if (cleared) {
                 store_.saveConfig(cfg);
             }
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "clear_secondary_bind", key, ex.what());
+            return failAndTrace(cur, cur, "clear_secondary_bind", trimmedKey, ex.what());
         }
-        lastStatus_ = cleared ? ("Cleared secondary bind for " + std::string(key))
-                              : ("No secondary bind to clear for " + std::string(key));
-        recordTrace(cur, cur, "clear_secondary_bind", key, true, lastStatus_);
+        lastStatus_ = cleared ? ("Cleared secondary bind for " + std::string(trimmedKey))
+                              : ("No secondary bind to clear for " + std::string(trimmedKey));
+        recordTrace(cur, cur, "clear_secondary_bind", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -3337,37 +3339,40 @@ public:
     TransitionResult setSecondaryControlBind(std::string_view key,
                                              std::string_view secondaryCommand) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        const std::string_view trimmedCmd = trimAscii(secondaryCommand);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "set_secondary_bind", key,
                                 "bind key must not be empty");
         }
-        if (!hasNonWhitespace(secondaryCommand)) {
-            return failAndTrace(cur, cur, "set_secondary_bind", key,
+        if (trimmedCmd.empty()) {
+            return failAndTrace(cur, cur, "set_secondary_bind", trimmedKey,
                                 "secondary bind command must not be empty");
         }
         profile::GameConfig cfg;
         bool updated = false;
         try {
             cfg = store_.loadConfig();
-            updated = cfg.setSecondaryBind(key, secondaryCommand);
+            updated = cfg.setSecondaryBind(trimmedKey, trimmedCmd);
             if (!updated) {
-                return failAndTrace(cur, cur, "set_secondary_bind", key,
-                                    "bind not found for key: " + std::string(key));
+                return failAndTrace(cur, cur, "set_secondary_bind", trimmedKey,
+                                    "bind not found for key: " + std::string(trimmedKey));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_secondary_bind", key, ex.what());
+            return failAndTrace(cur, cur, "set_secondary_bind", trimmedKey, ex.what());
         }
-        lastStatus_ = "Set secondary bind for " + std::string(key) + " to " +
-                      std::string(secondaryCommand);
-        recordTrace(cur, cur, "set_secondary_bind", key, true, lastStatus_);
+        lastStatus_ = "Set secondary bind for " + std::string(trimmedKey) + " to " +
+                      std::string(trimmedCmd);
+        recordTrace(cur, cur, "set_secondary_bind", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Promotes the secondary command of <key> to primary and clears secondary in sandbox config.cfg.
     TransitionResult promoteSecondaryControlBind(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "promote_secondary_bind", key,
                                 "bind key must not be empty");
         }
@@ -3375,19 +3380,19 @@ public:
         bool promoted = false;
         try {
             cfg = store_.loadConfig();
-            promoted = cfg.promoteSecondaryBind(key);
+            promoted = cfg.promoteSecondaryBind(trimmedKey);
             if (promoted) {
                 store_.saveConfig(cfg);
             }
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "promote_secondary_bind", key, ex.what());
+            return failAndTrace(cur, cur, "promote_secondary_bind", trimmedKey, ex.what());
         }
         if (!promoted) {
-            return failAndTrace(cur, cur, "promote_secondary_bind", key,
-                                "no secondary bind to promote for key: " + std::string(key));
+            return failAndTrace(cur, cur, "promote_secondary_bind", trimmedKey,
+                                "no secondary bind to promote for key: " + std::string(trimmedKey));
         }
-        lastStatus_ = "Promoted secondary bind for " + std::string(key);
-        recordTrace(cur, cur, "promote_secondary_bind", key, true, lastStatus_);
+        lastStatus_ = "Promoted secondary bind for " + std::string(trimmedKey);
+        recordTrace(cur, cur, "promote_secondary_bind", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -3471,7 +3476,8 @@ public:
     // preserving `bind`, `layout`, and other `set` records.
     TransitionResult removeSetting(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "remove_setting", key,
                                 "setting key must not be empty");
         }
@@ -3479,17 +3485,17 @@ public:
         bool removed = false;
         try {
             cfg = store_.loadConfig();
-            removed = cfg.removeSetting(key);
+            removed = cfg.removeSetting(trimmedKey);
             if (!removed) {
-                return failAndTrace(cur, cur, "remove_setting", key,
-                                    "setting not found: " + std::string(key));
+                return failAndTrace(cur, cur, "remove_setting", trimmedKey,
+                                    "setting not found: " + std::string(trimmedKey));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remove_setting", key, ex.what());
+            return failAndTrace(cur, cur, "remove_setting", trimmedKey, ex.what());
         }
-        lastStatus_ = "Removed setting " + std::string(key);
-        recordTrace(cur, cur, "remove_setting", key, true, lastStatus_);
+        lastStatus_ = "Removed setting " + std::string(trimmedKey);
+        recordTrace(cur, cur, "remove_setting", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4213,43 +4219,46 @@ public:
     // `bind`, `layout`, and other `set` records.
     TransitionResult setSetting(std::string_view key, std::string_view value) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "set_setting", key,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            profile::upsertSetRecord(cfg.script, key, value, true);
+            profile::upsertSetRecord(cfg.script, trimmedKey, value, true);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_setting", key, ex.what());
+            return failAndTrace(cur, cur, "set_setting", trimmedKey, ex.what());
         }
-        lastStatus_ = "Set " + std::string(key) + " to " + std::string(value);
-        recordTrace(cur, cur, "set_setting", key, true, lastStatus_);
+        lastStatus_ = "Set " + std::string(trimmedKey) + " to " + std::string(value);
+        recordTrace(cur, cur, "set_setting", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Copies the active `set` record from <srcKey> to <dstKey> in sandbox config.cfg.
     TransitionResult copySetting(std::string_view srcKey, std::string_view dstKey) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(srcKey) || !hasNonWhitespace(dstKey)) {
-            return failAndTrace(cur, cur, "copy_setting", srcKey,
+        const std::string_view trimmedSrc = trimAscii(srcKey);
+        const std::string_view trimmedDst = trimAscii(dstKey);
+        if (trimmedSrc.empty() || trimmedDst.empty()) {
+            return failAndTrace(cur, cur, "copy_setting", trimmedSrc,
                                 "both source and destination setting keys must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.copySetting(srcKey, dstKey)) {
-                return failAndTrace(cur, cur, "copy_setting", srcKey,
-                                    "setting not found: " + std::string(srcKey));
+            if (!cfg.copySetting(trimmedSrc, trimmedDst)) {
+                return failAndTrace(cur, cur, "copy_setting", trimmedSrc,
+                                    "setting not found: " + std::string(trimmedSrc));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "copy_setting", srcKey, ex.what());
+            return failAndTrace(cur, cur, "copy_setting", trimmedSrc, ex.what());
         }
-        lastStatus_ = "Copied setting " + std::string(srcKey) + " to " + std::string(dstKey);
-        recordTrace(cur, cur, "copy_setting", dstKey, true, lastStatus_);
+        lastStatus_ = "Copied setting " + std::string(trimmedSrc) + " to " + std::string(trimmedDst);
+        recordTrace(cur, cur, "copy_setting", trimmedDst, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4311,54 +4320,59 @@ public:
     // Moves the active `set` record from <oldKey> to <newKey> in sandbox config.cfg.
     TransitionResult renameSetting(std::string_view oldKey, std::string_view newKey) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
-            return failAndTrace(cur, cur, "rename_setting", oldKey,
+        const std::string_view trimmedOld = trimAscii(oldKey);
+        const std::string_view trimmedNew = trimAscii(newKey);
+        if (trimmedOld.empty() || trimmedNew.empty()) {
+            return failAndTrace(cur, cur, "rename_setting", trimmedOld,
                                 "both old and new setting keys must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.renameSetting(oldKey, newKey)) {
-                return failAndTrace(cur, cur, "rename_setting", oldKey,
-                                    "setting not found: " + std::string(oldKey));
+            if (!cfg.renameSetting(trimmedOld, trimmedNew)) {
+                return failAndTrace(cur, cur, "rename_setting", trimmedOld,
+                                    "setting not found: " + std::string(trimmedOld));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "rename_setting", oldKey, ex.what());
+            return failAndTrace(cur, cur, "rename_setting", trimmedOld, ex.what());
         }
-        lastStatus_ = "Renamed setting " + std::string(oldKey) + " to " + std::string(newKey);
-        recordTrace(cur, cur, "rename_setting", newKey, true, lastStatus_);
+        lastStatus_ = "Renamed setting " + std::string(trimmedOld) + " to " + std::string(trimmedNew);
+        recordTrace(cur, cur, "rename_setting", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Swaps the active `set` records between <keyA> and <keyB> in sandbox config.cfg.
     TransitionResult swapSettings(std::string_view keyA, std::string_view keyB) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
-            return failAndTrace(cur, cur, "swap_settings", keyA,
+        const std::string_view trimmedA = trimAscii(keyA);
+        const std::string_view trimmedB = trimAscii(keyB);
+        if (trimmedA.empty() || trimmedB.empty()) {
+            return failAndTrace(cur, cur, "swap_settings", trimmedA,
                                 "both setting keys must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.swapSettings(keyA, keyB)) {
-                return failAndTrace(cur, cur, "swap_settings", keyA,
-                                    "neither setting found: " + std::string(keyA) + ", " +
-                                        std::string(keyB));
+            if (!cfg.swapSettings(trimmedA, trimmedB)) {
+                return failAndTrace(cur, cur, "swap_settings", trimmedA,
+                                    "neither setting found: " + std::string(trimmedA) + ", " +
+                                        std::string(trimmedB));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "swap_settings", keyA, ex.what());
+            return failAndTrace(cur, cur, "swap_settings", trimmedA, ex.what());
         }
-        lastStatus_ = "Swapped settings " + std::string(keyA) + " and " + std::string(keyB);
-        recordTrace(cur, cur, "swap_settings", keyB, true, lastStatus_);
+        lastStatus_ = "Swapped settings " + std::string(trimmedA) + " and " + std::string(trimmedB);
+        recordTrace(cur, cur, "swap_settings", trimmedB, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Toggles a boolean integer `set` record in sandbox config.cfg (0/absent -> 1, else -> 0).
     TransitionResult toggleSettingBool(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "toggle_setting", key,
                                 "setting key must not be empty");
         }
@@ -4366,13 +4380,13 @@ public:
         bool nextVal = false;
         try {
             cfg = store_.loadConfig();
-            nextVal = cfg.toggleSettingBool(key);
+            nextVal = cfg.toggleSettingBool(trimmedKey);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "toggle_setting", key, ex.what());
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey, ex.what());
         }
-        lastStatus_ = "Toggled " + std::string(key) + " to " + (nextVal ? "1" : "0");
-        recordTrace(cur, cur, "toggle_setting", key, true, lastStatus_);
+        lastStatus_ = "Toggled " + std::string(trimmedKey) + " to " + (nextVal ? "1" : "0");
+        recordTrace(cur, cur, "toggle_setting", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4436,47 +4450,51 @@ public:
                                     std::string_view primaryCommand,
                                     std::string_view secondaryCommand = {}) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        const std::string_view trimmedPrimary = trimAscii(primaryCommand);
+        const std::string_view trimmedSecondary = trimAscii(secondaryCommand);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "set_bind", key, "bind key must not be empty");
         }
-        if (!hasNonWhitespace(primaryCommand)) {
-            return failAndTrace(cur, cur, "set_bind", key,
+        if (trimmedPrimary.empty()) {
+            return failAndTrace(cur, cur, "set_bind", trimmedKey,
                                 "bind primary command must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            cfg.setBind(key, primaryCommand, secondaryCommand);
+            cfg.setBind(trimmedKey, trimmedPrimary, trimmedSecondary);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_bind", key, ex.what());
+            return failAndTrace(cur, cur, "set_bind", trimmedKey, ex.what());
         }
-        lastStatus_ = "Bound " + std::string(key) + " to " + std::string(primaryCommand);
-        recordTrace(cur, cur, "set_bind", key, true, lastStatus_);
+        lastStatus_ = "Bound " + std::string(trimmedKey) + " to " + std::string(trimmedPrimary);
+        recordTrace(cur, cur, "set_bind", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Removes all `bind` records for <key> from sandbox config.cfg.
     TransitionResult removeControlBind(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "remove_bind", key, "bind key must not be empty");
         }
         profile::GameConfig cfg;
         bool removed = false;
         try {
             cfg = store_.loadConfig();
-            removed = cfg.removeBind(key);
+            removed = cfg.removeBind(trimmedKey);
             if (!removed) {
-                return failAndTrace(cur, cur, "remove_bind", key,
-                                    "bind not found for key: " + std::string(key));
+                return failAndTrace(cur, cur, "remove_bind", trimmedKey,
+                                    "bind not found for key: " + std::string(trimmedKey));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remove_bind", key, ex.what());
+            return failAndTrace(cur, cur, "remove_bind", trimmedKey, ex.what());
         }
-        lastStatus_ = "Unbound key " + std::string(key);
-        recordTrace(cur, cur, "remove_bind", key, true, lastStatus_);
+        lastStatus_ = "Unbound key " + std::string(trimmedKey);
+        recordTrace(cur, cur, "remove_bind", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4504,7 +4522,8 @@ public:
     // preserving unrelated binds and cvars.
     TransitionResult unbindControlCommand(std::string_view command) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(command)) {
+        const std::string_view trimmedCmd = trimAscii(command);
+        if (trimmedCmd.empty()) {
             return failAndTrace(cur, cur, "unbind_command", command,
                                 "command must not be empty");
         }
@@ -4512,18 +4531,18 @@ public:
         std::size_t changed = 0;
         try {
             cfg = store_.loadConfig();
-            changed = cfg.unbindCommand(command);
+            changed = cfg.unbindCommand(trimmedCmd);
             if (changed > 0) {
                 store_.saveConfig(cfg);
             }
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "unbind_command", command, ex.what());
+            return failAndTrace(cur, cur, "unbind_command", trimmedCmd, ex.what());
         }
         lastStatus_ = changed == 0
-                          ? ("No key binds found for " + std::string(command))
-                          : ("Unbound " + std::string(command) + " (" +
+                          ? ("No key binds found for " + std::string(trimmedCmd))
+                          : ("Unbound " + std::string(trimmedCmd) + " (" +
                              std::to_string(changed) + " bind(s) updated)");
-        recordTrace(cur, cur, "unbind_command", command, true, lastStatus_);
+        recordTrace(cur, cur, "unbind_command", trimmedCmd, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4532,103 +4551,111 @@ public:
     TransitionResult replaceControlCommand(std::string_view oldCommand,
                                            std::string_view newCommand) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldCommand) || !hasNonWhitespace(newCommand)) {
-            return failAndTrace(cur, cur, "replace_bind_command", oldCommand,
+        const std::string_view trimmedOld = trimAscii(oldCommand);
+        const std::string_view trimmedNew = trimAscii(newCommand);
+        if (trimmedOld.empty() || trimmedNew.empty()) {
+            return failAndTrace(cur, cur, "replace_bind_command", trimmedOld,
                                 "both old and new commands must not be empty");
         }
         profile::GameConfig cfg;
         std::size_t replaced = 0;
         try {
             cfg = store_.loadConfig();
-            replaced = cfg.replaceBindCommand(oldCommand, newCommand);
+            replaced = cfg.replaceBindCommand(trimmedOld, trimmedNew);
             if (replaced > 0) {
                 store_.saveConfig(cfg);
             }
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "replace_bind_command", oldCommand, ex.what());
+            return failAndTrace(cur, cur, "replace_bind_command", trimmedOld, ex.what());
         }
         lastStatus_ = replaced == 0
-                          ? ("No key binds found for " + std::string(oldCommand))
-                          : ("Replaced " + std::string(oldCommand) + " with " +
-                             std::string(newCommand) + " (" + std::to_string(replaced) +
+                          ? ("No key binds found for " + std::string(trimmedOld))
+                          : ("Replaced " + std::string(trimmedOld) + " with " +
+                             std::string(trimmedNew) + " (" + std::to_string(replaced) +
                              " slot(s) updated)");
-        recordTrace(cur, cur, "replace_bind_command", newCommand, true, lastStatus_);
+        recordTrace(cur, cur, "replace_bind_command", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Copies the binding from <srcKey> to <dstKey> inside sandbox config.cfg.
     TransitionResult copyControlBind(std::string_view srcKey, std::string_view dstKey) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(srcKey) || !hasNonWhitespace(dstKey)) {
-            return failAndTrace(cur, cur, "copy_bind", srcKey,
+        const std::string_view trimmedSrc = trimAscii(srcKey);
+        const std::string_view trimmedDst = trimAscii(dstKey);
+        if (trimmedSrc.empty() || trimmedDst.empty()) {
+            return failAndTrace(cur, cur, "copy_bind", trimmedSrc,
                                 "both source and destination bind keys must not be empty");
         }
         profile::GameConfig cfg;
         bool copied = false;
         try {
             cfg = store_.loadConfig();
-            copied = cfg.copyBindKey(srcKey, dstKey);
+            copied = cfg.copyBindKey(trimmedSrc, trimmedDst);
             if (!copied) {
-                return failAndTrace(cur, cur, "copy_bind", srcKey,
-                                    "bind not found for key: " + std::string(srcKey));
+                return failAndTrace(cur, cur, "copy_bind", trimmedSrc,
+                                    "bind not found for key: " + std::string(trimmedSrc));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "copy_bind", srcKey, ex.what());
+            return failAndTrace(cur, cur, "copy_bind", trimmedSrc, ex.what());
         }
-        lastStatus_ = "Copied bind " + std::string(srcKey) + " to " + std::string(dstKey);
-        recordTrace(cur, cur, "copy_bind", dstKey, true, lastStatus_);
+        lastStatus_ = "Copied bind " + std::string(trimmedSrc) + " to " + std::string(trimmedDst);
+        recordTrace(cur, cur, "copy_bind", trimmedDst, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Moves the binding for <oldKey> to <newKey> inside sandbox config.cfg.
     TransitionResult remapControlBind(std::string_view oldKey, std::string_view newKey) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
-            return failAndTrace(cur, cur, "remap_bind", oldKey,
+        const std::string_view trimmedOld = trimAscii(oldKey);
+        const std::string_view trimmedNew = trimAscii(newKey);
+        if (trimmedOld.empty() || trimmedNew.empty()) {
+            return failAndTrace(cur, cur, "remap_bind", trimmedOld,
                                 "both old and new bind keys must not be empty");
         }
         profile::GameConfig cfg;
         bool remapped = false;
         try {
             cfg = store_.loadConfig();
-            remapped = cfg.remapBindKey(oldKey, newKey);
+            remapped = cfg.remapBindKey(trimmedOld, trimmedNew);
             if (!remapped) {
-                return failAndTrace(cur, cur, "remap_bind", oldKey,
-                                    "bind not found for key: " + std::string(oldKey));
+                return failAndTrace(cur, cur, "remap_bind", trimmedOld,
+                                    "bind not found for key: " + std::string(trimmedOld));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remap_bind", oldKey, ex.what());
+            return failAndTrace(cur, cur, "remap_bind", trimmedOld, ex.what());
         }
-        lastStatus_ = "Remapped " + std::string(oldKey) + " to " + std::string(newKey);
-        recordTrace(cur, cur, "remap_bind", newKey, true, lastStatus_);
+        lastStatus_ = "Remapped " + std::string(trimmedOld) + " to " + std::string(trimmedNew);
+        recordTrace(cur, cur, "remap_bind", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Swaps the bindings for <keyA> and <keyB> inside sandbox config.cfg.
     TransitionResult swapControlBinds(std::string_view keyA, std::string_view keyB) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
-            return failAndTrace(cur, cur, "swap_binds", keyA,
+        const std::string_view trimmedA = trimAscii(keyA);
+        const std::string_view trimmedB = trimAscii(keyB);
+        if (trimmedA.empty() || trimmedB.empty()) {
+            return failAndTrace(cur, cur, "swap_binds", trimmedA,
                                 "both bind keys must not be empty");
         }
         profile::GameConfig cfg;
         bool swapped = false;
         try {
             cfg = store_.loadConfig();
-            swapped = cfg.swapBindKeys(keyA, keyB);
+            swapped = cfg.swapBindKeys(trimmedA, trimmedB);
             if (!swapped) {
-                return failAndTrace(cur, cur, "swap_binds", keyA,
-                                    "no binds found for keys: " + std::string(keyA) + ", " +
-                                        std::string(keyB));
+                return failAndTrace(cur, cur, "swap_binds", trimmedA,
+                                    "no binds found for keys: " + std::string(trimmedA) + ", " +
+                                        std::string(trimmedB));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "swap_binds", keyA, ex.what());
+            return failAndTrace(cur, cur, "swap_binds", trimmedA, ex.what());
         }
-        lastStatus_ = "Swapped binds " + std::string(keyA) + " and " + std::string(keyB);
-        recordTrace(cur, cur, "swap_binds", keyB, true, lastStatus_);
+        lastStatus_ = "Swapped binds " + std::string(trimmedA) + " and " + std::string(trimmedB);
+        recordTrace(cur, cur, "swap_binds", trimmedB, true, lastStatus_);
         return TransitionResult::success();
     }
 

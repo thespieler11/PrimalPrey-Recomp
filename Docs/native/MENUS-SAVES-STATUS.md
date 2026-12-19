@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6075`: all targets compiled and linked cleanly (`Exit=0`, `10.99s`).
+- Full CTest run `6076`: **81/81 passed (100%)** (`21.19 sec`; `menus_saves_synthetic` `2.72 sec`).
+- Earlier run: `6074` (build failed: `MenuController` constructor arg order typo in new `testMenuControllerSettingAndBindMutatorTrimming`; fixed before `6075`).
 - Build `6072`: all targets compiled and linked cleanly (`Exit=0`, `10.81s`).
 - Full CTest run `6073`: **81/81 passed (100%)** (`20.71 sec`; `menus_saves_synthetic` `2.79 sec`).
 - Earlier run: `6071` (build failed: `makeTempSandboxDir` identifier not found in new `testMenuControllerSettingsAndBindLookupTrimming`; switched to `ScopedTempDir` before `6072`).
