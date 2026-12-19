@@ -696,6 +696,20 @@ object WeatherElementRain:WeatherElement
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame WARP render produced non-zero pixels");
 
+            // Auto-bind procedural dino animation pose from passIn.dinoAnims when
+            // LiveDinoBatchEntry::animInstance is null.
+            std::unordered_map<ActorId, LiveDinoAnimInstance> autoDinoAnims;
+            autoDinoAnims[42u] = dinoAnim;
+            LiveVisualsFramePassInput autoDinoIn = passIn;
+            std::vector<LiveDinoBatchEntry> autoDinoEntries = dinoEntries;
+            autoDinoEntries[0].animInstance = nullptr;
+            autoDinoIn.dinoBatches = &autoDinoEntries;
+            autoDinoIn.dinoAnims = &autoDinoAnims;
+            const LiveVisualsFramePassResult autoDinoRes =
+                submitLiveVisualsFrame(submitter, target, autoDinoIn);
+            check(autoDinoRes.succeeded() && autoDinoRes.dinoSubmitted == 1u,
+                  "submitLiveVisualsFrame auto-binds dinoAnims pose when entry animInstance is null");
+
             // Untextured Blood FX fallback tint check.
             TransientVisualFx bloodFx{};
             bloodFx.kind = TransientFxKind::ImpactParticle;

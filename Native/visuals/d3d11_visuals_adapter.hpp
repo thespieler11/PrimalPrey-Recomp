@@ -811,6 +811,9 @@ struct LiveVisualsFramePassInput {
 
     const std::vector<LiveSceneBatchEntry>* sceneBatches = nullptr;
     const std::vector<LiveDinoBatchEntry>* dinoBatches = nullptr;
+    // Optional map from LiveVisualsPipeline::dinoAnims() used to auto-bind
+    // procedural animation poses when LiveDinoBatchEntry::animInstance is null.
+    const std::unordered_map<ActorId, LiveDinoAnimInstance>* dinoAnims = nullptr;
 
     pp::TextureRef cloudTexture{};
     ID3D11ShaderResourceView* cloudSrv = nullptr;
@@ -964,9 +967,17 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
             }
+            const LiveDinoAnimInstance* anim = entry.animInstance;
+            if (anim == nullptr && input.dinoAnims != nullptr &&
+                entry.actorId != kInvalidActorId) {
+                const auto it = input.dinoAnims->find(entry.actorId);
+                if (it != input.dinoAnims->end()) {
+                    anim = &it->second;
+                }
+            }
             hr = submitDinoBatchWithVisualFrame(
                 submitter, target, binding, *entry.batch, entry.textureSrv,
-                entry.animInstance, entry.materialStem, materials);
+                anim, entry.materialStem, materials);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;
