@@ -754,6 +754,46 @@ inline bool remapBindKey(SaveScript& script,
     return true;
 }
 
+// Returns the number of unique active bind records using last-wins semantics.
+inline std::size_t countBindRecords(const SaveScript& script) {
+    return listBindRecords(script).size();
+}
+
+// Swaps the last-wins bindings between <keyA> and <keyB>.
+// Returns false if neither key has a binding. If only one key is bound, moves
+// it to the other key. If <keyA> == <keyB> and bound, returns true without
+// modifying entries. Validates both key names.
+inline bool swapBindKeys(SaveScript& script,
+                         std::string_view keyA,
+                         std::string_view keyB) {
+    require(!keyA.empty() && !keyB.empty(), "bind key must not be empty");
+    for (unsigned char c : keyA) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : keyB) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    const auto bindA = getLastBindRecord(script, keyA);
+    const auto bindB = getLastBindRecord(script, keyB);
+    if (!bindA.has_value() && !bindB.has_value()) {
+        return false;
+    }
+    if (keyA == keyB) {
+        return true;
+    }
+    removeBindRecord(script, keyA);
+    removeBindRecord(script, keyB);
+    if (bindB.has_value()) {
+        upsertBindRecord(script, keyA, bindB->primaryCommand, bindB->secondaryCommand, true);
+    }
+    if (bindA.has_value()) {
+        upsertBindRecord(script, keyB, bindA->primaryCommand, bindA->secondaryCommand, true);
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -1004,8 +1044,14 @@ struct GameConfig {
     std::vector<std::string> keysForCommand(std::string_view command) const {
         return findBindKeysForCommand(script, command);
     }
+    std::size_t bindCount() const {
+        return countBindRecords(script);
+    }
     bool remapBindKey(std::string_view oldKey, std::string_view newKey) {
         return pp::profile::remapBindKey(script, oldKey, newKey);
+    }
+    bool swapBindKeys(std::string_view keyA, std::string_view keyB) {
+        return pp::profile::swapBindKeys(script, keyA, keyB);
     }
 };
 

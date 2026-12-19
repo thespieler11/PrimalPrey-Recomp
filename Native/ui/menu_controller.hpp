@@ -650,6 +650,32 @@ public:
         return TransitionResult::success();
     }
 
+    // Swaps the bindings for <keyA> and <keyB> inside sandbox config.cfg.
+    TransitionResult swapControlBinds(std::string_view keyA, std::string_view keyB) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
+            return failAndTrace(cur, cur, "swap_binds", keyA,
+                                "both bind keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool swapped = false;
+        try {
+            cfg = store_.loadConfig();
+            swapped = cfg.swapBindKeys(keyA, keyB);
+            if (!swapped) {
+                return failAndTrace(cur, cur, "swap_binds", keyA,
+                                    "no binds found for keys: " + std::string(keyA) + ", " +
+                                        std::string(keyB));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "swap_binds", keyA, ex.what());
+        }
+        lastStatus_ = "Swapped binds " + std::string(keyA) + " and " + std::string(keyB);
+        recordTrace(cur, cur, "swap_binds", keyB, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
     TransitionResult toggleSetting(std::string_view cvarKey) {
         const ScreenId cur = flow_.currentScreen();
@@ -904,6 +930,22 @@ public:
                         "expected '<oldKey>=<newKey>' payload for remap_bind");
                 }
                 return remapControlBind(oldKey, newKey);
+            }
+            if (actionId == "swap_binds") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<keyA>=<keyB>' payload for swap_binds");
+                }
+                const std::string_view keyA = payload.substr(0, eq);
+                const std::string_view keyB = payload.substr(eq + 1);
+                if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<keyA>=<keyB>' payload for swap_binds");
+                }
+                return swapControlBinds(keyA, keyB);
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {

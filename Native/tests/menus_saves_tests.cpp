@@ -7426,6 +7426,55 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!ctrl.dispatchAction("remap_bind", "r=").ok,
                 "dispatchAction remap_bind rejects empty new key");
 
+    // GameConfig::bindCount / swapBindKeys and MenuController::swapControlBinds.
+    {
+        pp::profile::GameConfig swapCfg;
+        pp::require(swapCfg.bindCount() == 0u, "empty config has 0 binds");
+        swapCfg.setBind("a", "cmd_a", "alt_a");
+        swapCfg.setBind("b", "cmd_b");
+        swapCfg.setBind("a", "cmd_a2", "alt_a2");
+        pp::require(swapCfg.bindCount() == 2u, "bindCount deduplicates last-wins per key");
+        pp::require(swapCfg.swapBindKeys("a", "a"), "swapBindKeys same bound key is no-op");
+        pp::require(!swapCfg.swapBindKeys("x", "y"), "swapBindKeys returns false when neither bound");
+        pp::require(swapCfg.swapBindKeys("a", "b"), "swapBindKeys swaps two bound keys");
+        pp::require(swapCfg.bindForKey("a")->primaryCommand == "cmd_b" &&
+                        swapCfg.bindForKey("a")->secondaryCommand.empty(),
+                    "key a received b's bind");
+        pp::require(swapCfg.bindForKey("b")->primaryCommand == "cmd_a2" &&
+                        swapCfg.bindForKey("b")->secondaryCommand == "alt_a2",
+                    "key b received a's last-wins bind");
+        pp::require(swapCfg.swapBindKeys("b", "z"), "swapBindKeys moves single bound key");
+        pp::require(!swapCfg.bindForKey("b").has_value(), "old key cleared after single swap");
+        pp::require(swapCfg.bindForKey("z")->primaryCommand == "cmd_a2",
+                    "new key received moved bind");
+        bool badSwapKey = false;
+        try {
+            (void)swapCfg.swapBindKeys("bad key", "z");
+        } catch (const std::exception&) {
+            badSwapKey = true;
+        }
+        pp::require(badSwapKey, "swapBindKeys rejects whitespace in key");
+    }
+
+    pp::require(ctrl.setControlBind("q", "set weapon callbox").ok, "bind q to callbox ok");
+    pp::require(ctrl.dispatchAction("swap_binds", "r=q").ok,
+                "dispatchAction swap_binds r=q ok");
+    pp::require(ctrl.bindForKey("r")->primaryCommand == "set weapon callbox",
+                "r now bound to callbox");
+    pp::require(ctrl.bindForKey("q")->primaryCommand == "reload",
+                "q now bound to reload");
+    pp::require(ctrl.swapControlBinds("q", "r").ok, "swapControlBinds swaps back ok");
+    pp::require(ctrl.bindForKey("r")->primaryCommand == "reload",
+                "r restored to reload");
+    pp::require(!ctrl.swapControlBinds("missing1", "missing2").ok,
+                "swapControlBinds fails when neither key is bound");
+    pp::require(!ctrl.swapControlBinds(" ", "r").ok,
+                "swapControlBinds rejects whitespace key");
+    pp::require(!ctrl.dispatchAction("swap_binds", "missing_equals").ok,
+                "dispatchAction swap_binds rejects missing '='");
+    pp::require(!ctrl.dispatchAction("swap_binds", "r=").ok,
+                "dispatchAction swap_binds rejects empty second key");
+
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
     pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");
