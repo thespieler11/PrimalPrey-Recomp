@@ -11553,6 +11553,111 @@ void testActiveHunterManagementActions() {
                 "activemgmt: config last_hunter cleared after delete");
 }
 
+void testEpisodeMarkerSaveAndViewModel() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const auto tmpDir = std::filesystem::temp_directory_path() / "pp_ms_ep_marker_save_vm_test";
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{tmpDir};
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir);
+
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // No active profile guards.
+    pp::require(!ctrl.saveActiveHunterEpisodeMarker(1, 1, "ABCDE").ok,
+                "epvm: saveActiveHunterEpisodeMarker fails with no active profile");
+    pp::require(ctrl.listActiveHunterEpisodeMarkers().empty(),
+                "epvm: listActiveHunterEpisodeMarkers empty with no active profile");
+    pp::require(!ctrl.loadActiveHunterEpisodeMarker(1, 1).has_value(),
+                "epvm: loadActiveHunterEpisodeMarker nullopt with no active profile");
+    pp::require(!ctrl.buildActiveProfileEpisodeMarkersViewModel().has_value(),
+                "epvm: buildActiveProfileEpisodeMarkersViewModel nullopt with no active profile");
+
+    // Validation errors on saveHunterEpisodeMarker.
+    pp::require(!ctrl.saveHunterEpisodeMarker("   ", 1, 1, "ABCDE").ok,
+                "epvm: blank hunter name rejected");
+    pp::require(!ctrl.saveHunterEpisodeMarker("Ghost", 1, 1, "ABCDE").ok,
+                "epvm: missing hunter profile rejected");
+
+    // Create and navigate to ProfileSelect.
+    pp::require(ctrl.createHunter("Tracker", true).ok, "epvm: create Tracker");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "epvm: transition to ProfileSelect");
+
+    // Empty markers view model.
+    const auto emptyVm = ctrl.buildActiveProfileEpisodeMarkersViewModel();
+    pp::require(emptyVm.has_value() && emptyVm->rows.empty() &&
+                    emptyVm->screenKey == "active_profile_episode_markers",
+                "epvm: empty markers view model has no rows");
+    pp::require(emptyVm->summaryLines.size() >= 2u &&
+                    emptyVm->summaryLines[1] == "No episode markers saved.",
+                "epvm: empty markers summary reported");
+
+    // Malformed dispatch payloads.
+    pp::require(!ctrl.dispatchAction("save_episode_marker", "Tracker11=ABCDE").ok,
+                "epvm: save_episode_marker missing colon rejected");
+    pp::require(!ctrl.dispatchAction("save_episode_marker", "Tracker:1a=ABCDE").ok,
+                "epvm: save_episode_marker non-digit rejected");
+    pp::require(!ctrl.dispatchAction("save_episode_marker", "Tracker:11=").ok,
+                "epvm: save_episode_marker empty token rejected");
+    pp::require(!ctrl.dispatchAction("save_active_episode_marker", "1").ok,
+                "epvm: save_active_episode_marker short digits rejected");
+    pp::require(!ctrl.dispatchAction("save_active_episode_marker", "12=").ok,
+                "epvm: save_active_episode_marker empty token rejected");
+    pp::require(!ctrl.saveActiveHunterEpisodeMarker(1, 2, "123").ok,
+                "epvm: invalid token rejected by serializer");
+
+    // Save via dispatchAction with default token and explicit token.
+    pp::require(ctrl.dispatchAction("save_episode_marker", "Tracker:11").ok,
+                "epvm: save_episode_marker default token succeeds");
+    pp::require(ctrl.dispatchAction("save_active_episode_marker", "23=FGHIJ").ok,
+                "epvm: save_active_episode_marker explicit token succeeds");
+
+    const auto listed = ctrl.listActiveHunterEpisodeMarkers();
+    pp::require(listed.size() == 2u && listed[0] == "ep11.dat" && listed[1] == "ep23.dat",
+                "epvm: listActiveHunterEpisodeMarkers returns sorted ep*.dat files");
+
+    const auto ep11 = ctrl.loadActiveHunterEpisodeMarker(1, 1);
+    const auto ep23 = ctrl.loadActiveHunterEpisodeMarker(2, 3);
+    pp::require(ep11.has_value() && ep11->token == "ABCDE",
+                "epvm: ep11 loaded with default token ABCDE");
+    pp::require(ep23.has_value() && ep23->token == "FGHIJ",
+                "epvm: ep23 loaded with token FGHIJ");
+    pp::require(!ctrl.loadActiveHunterEpisodeMarker(3, 1).has_value(),
+                "epvm: missing ep31 returns nullopt");
+
+    // Write a corrupt marker file and verify the view model marks it Corrupt cleanly.
+    const auto corruptPath =
+        store.root().resolveNested({"profiles", "Tracker", "ep31.dat"});
+    store.root().writeTextFileAtomic(corruptPath, "BAD\r\n");
+
+    const auto vm = ctrl.buildActiveProfileEpisodeMarkersViewModel("Saved Episodes");
+    pp::require(vm.has_value() && vm->title == "Saved Episodes" && vm->rows.size() == 3u,
+                "epvm: populated markers view model has 3 rows");
+    pp::require(vm->rows[0].id == "ep11.dat" && vm->rows[0].badge == "OK" &&
+                    vm->rows[0].subtitle == "E1M1 token=ABCDE",
+                "epvm: ep11 row OK");
+    pp::require(vm->rows[1].id == "ep23.dat" && vm->rows[1].badge == "OK" &&
+                    vm->rows[1].subtitle == "E2M3 token=FGHIJ",
+                "epvm: ep23 row OK");
+    pp::require(vm->rows[2].id == "ep31.dat" && vm->rows[2].badge == "Corrupt",
+                "epvm: ep31 row marked Corrupt");
+    pp::require(vm->summaryLines.size() >= 2u && vm->summaryLines[1] == "Corrupt: 1",
+                "epvm: summary reports Corrupt: 1");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11656,6 +11761,7 @@ int main(int argc, char** argv) {
         testActiveUnsavedDiffAndLoadConfig();
         testActiveSaveReloadAndBackupActions();
         testActiveHunterManagementActions();
+        testEpisodeMarkerSaveAndViewModel();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
