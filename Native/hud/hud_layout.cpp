@@ -162,34 +162,35 @@ ReticleLayout computeReticleLayout(float viewportW,
     layout.mode = mode;
     layout.color = color;
 
-    const float safeW = (std::isfinite(viewportW) && viewportW > 0.0f) ? viewportW : 0.0f;
-    const float safeH = (std::isfinite(viewportH) && viewportH > 0.0f) ? viewportH : 0.0f;
-    const float cx = safeW * 0.5f;
-    const float cy = safeH * 0.5f;
-    constexpr float kMaxSafeSpread = 1.0e18f;
-    const float spread =
+    const double safeW = (std::isfinite(viewportW) && viewportW > 0.0f) ? static_cast<double>(viewportW) : 0.0;
+    const double safeH = (std::isfinite(viewportH) && viewportH > 0.0f) ? static_cast<double>(viewportH) : 0.0;
+    const double cx = safeW * 0.5;
+    const double cy = safeH * 0.5;
+    constexpr double kMaxSafeSpread = 1.0e18;
+    const double spread =
         (std::isfinite(spreadPixels) && spreadPixels > 0.0f)
-            ? std::min(spreadPixels, kMaxSafeSpread)
-            : 0.0f;
+            ? std::min(static_cast<double>(spreadPixels), kMaxSafeSpread)
+            : 0.0;
 
     HudColorRgba tint{255, 255, 255, 255};
     if (color == ReticleColor::Green) tint = {96, 255, 96, 255};
     if (color == ReticleColor::Red)   tint = {255, 72, 72, 255};
 
     // Base reticle dimensions are provisional pending SDECrosshair draw parity.
-    float size = 32.0f + spread * 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    double size = 32.0 + spread * 2.0; // PLACEHOLDER: pending PrimalPrey.exe parity
     if (mode == ReticleMode::Scope) {
-        size = std::min(safeW, safeH) * 0.72f;
+        size = std::min(safeW, safeH) * 0.72;
     } else if (mode == ReticleMode::Binoculars) {
-        size = std::min(safeW, safeH) * 0.85f;
+        size = std::min(safeW, safeH) * 0.85;
     } else if (mode == ReticleMode::Indicator) {
-        size = 48.0f + spread * 2.0f;
+        size = 48.0 + spread * 2.0;
     }
+    const float sizeF = clampToFloat(size);
 
     HudSpriteCommand primary;
     primary.id = "reticle_primary";
     primary.textureStem = reticleSpriteStem(mode, color);
-    primary.rect = {cx - size * 0.5f, cy - size * 0.5f, size, size};
+    primary.rect = {clampToFloat(cx - size * 0.5), clampToFloat(cy - size * 0.5), sizeF, sizeF};
     primary.tint = tint;
     primary.blend = (mode == ReticleMode::Default && color == ReticleColor::Green)
                         ? CrosshairBlendMode::Additive
@@ -198,11 +199,12 @@ ReticleLayout computeReticleLayout(float viewportW,
     layout.sprites.push_back(std::move(primary));
 
     if (mode == ReticleMode::Indicator) {
-        const float ringSize = size + 16.0f;
+        const double ringSize = size + 16.0;
+        const float ringSizeF = clampToFloat(ringSize);
         HudSpriteCommand ring;
         ring.id = "reticle_indicator_ring";
         ring.textureStem = "crosshair_indicator_ring";
-        ring.rect = {cx - ringSize * 0.5f, cy - ringSize * 0.5f, ringSize, ringSize};
+        ring.rect = {clampToFloat(cx - ringSize * 0.5), clampToFloat(cy - ringSize * 0.5), ringSizeF, ringSizeF};
         ring.tint = tint;
         ring.blend = CrosshairBlendMode::Additive;
         ring.layer = 4;
@@ -210,13 +212,14 @@ ReticleLayout computeReticleLayout(float viewportW,
     }
 
     // Center dot for aiming precision.
-    const float dotSize = 4.0f;
+    const double dotSize = 4.0;
     HudSpriteCommand dot;
     dot.id = "reticle_dot";
     dot.textureStem = (color == ReticleColor::Red)
                           ? "crosshair_reticle_red"
                           : "crosshair_reticle_green";
-    dot.rect = {cx - dotSize * 0.5f, cy - dotSize * 0.5f, dotSize, dotSize};
+    dot.rect = {clampToFloat(cx - dotSize * 0.5), clampToFloat(cy - dotSize * 0.5),
+                static_cast<float>(dotSize), static_cast<float>(dotSize)};
     dot.tint = tint;
     dot.blend = CrosshairBlendMode::AlphaBlend;
     dot.layer = 6;
@@ -464,13 +467,14 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
 float BitmapFontMetrics::measureTextWidth(std::string_view text,
                                           float scale) const noexcept {
     if (text.empty()) return 0.0f;
-    const float s = (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
-    const float gw = (std::isfinite(glyphWidth) && glyphWidth >= 0.0f) ? glyphWidth : 0.0f;
-    const float ax = (std::isfinite(advanceX) && advanceX >= 0.0f) ? advanceX : 0.0f;
-    const float w = (text.size() == 1)
-                        ? gw * s
-                        : (static_cast<float>(text.size() - 1) * ax + gw) * s;
-    return (std::isfinite(w) && w >= 0.0f) ? w : 0.0f;
+    const double s = (std::isfinite(scale) && scale > 0.0f) ? static_cast<double>(scale) : 1.0;
+    const double gw = (std::isfinite(glyphWidth) && glyphWidth >= 0.0f) ? static_cast<double>(glyphWidth) : 0.0;
+    const double ax = (std::isfinite(advanceX) && advanceX >= 0.0f) ? static_cast<double>(advanceX) : 0.0;
+    const double w = (text.size() == 1)
+                         ? gw * s
+                         : (static_cast<double>(text.size() - 1) * ax + gw) * s;
+    constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+    return (std::isfinite(w) && w >= 0.0 && w <= kMaxF) ? static_cast<float>(w) : 0.0f;
 }
 
 std::vector<HudSpriteCommand> layoutNumericDigits(int value,

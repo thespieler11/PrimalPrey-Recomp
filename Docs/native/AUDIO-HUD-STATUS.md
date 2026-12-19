@@ -3206,3 +3206,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2789`: Release x64 succeeded cleanly (`Exit=0`, `8.76s`).
   - Full CTest `2790`: `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
+
+## Turn 192 — Harden `computeReticleLayout` and `BitmapFontMetrics::measureTextWidth` Against Float Overflow
+- **Changed**:
+  - `Native/hud/hud_layout.cpp`:
+    - Hardened `computeReticleLayout()` to compute `safeW`, `safeH`, `cx`, `cy`, `spread`, `size`, and `ringSize` in `double` and clamp emitted `HudRect` positions/sizes via `clampToFloat()` so extreme `viewportW`/`viewportH` (`FLT_MAX`) or `spreadPixels` cannot produce `±Inf`.
+    - Hardened `BitmapFontMetrics::measureTextWidth()` to compute intermediates in `double` while preserving the existing `0.0f` overflow-guard contract when the result is non-finite or exceeds `FLT_MAX`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `BitmapFontMetrics::measureTextWidth()` under `FLT_MAX` / `scale = 2.0f` / `NaN` inputs and `computeReticleLayout()` under `FLT_MAX` viewport and `spreadPixels` (`Indicator` mode).
+- **Verification**:
+  - Build `2794`: Release x64 succeeded cleanly (`Exit=0`, `9.14s`). (Build `2791` caught a duplicate local variable name `reticleFinite`, renamed to `extReticleFinite`; build `2792` succeeded; CTest `2793` caught the existing `measureTextWidth` `0.0f` overflow-guard test, preserved.)
+  - Full CTest `2795`: `82/82` passed (`100%`, `21.36 sec`, `Exit=0`).

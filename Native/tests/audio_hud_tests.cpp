@@ -10984,6 +10984,30 @@ object HexDino
                               fovExtBlip.compassStripU <= 1.0f &&
                               fovExtBlip.visibleOnCompassStrip,
                           "projectRadarBlip stays finite under FLT_MAX compassFovDeg");
+
+                    // BitmapFontMetrics::measureTextWidth and computeReticleLayout float-overflow hardening
+                    pp::hud::BitmapFontMetrics extFont{};
+                    extFont.glyphWidth = maxF;
+                    extFont.advanceX = maxF;
+                    check(pp::hud::BitmapFontMetrics{}.measureTextWidth("") == 0.0f &&
+                              extFont.measureTextWidth("A", 2.0f) == 0.0f &&
+                              extFont.measureTextWidth("AB", 2.0f) == 0.0f &&
+                              extFont.measureTextWidth("A", std::numeric_limits<float>::quiet_NaN()) == maxF &&
+                              extFont.measureTextWidth("AB", std::numeric_limits<float>::quiet_NaN()) == 0.0f,
+                          "BitmapFontMetrics measureTextWidth guards overflow under FLT_MAX inputs");
+
+                    const auto extReticle = pp::hud::computeReticleLayout(
+                        maxF, maxF, pp::hud::ReticleMode::Indicator, pp::hud::ReticleColor::Green, maxF);
+                    bool extReticleFinite = !extReticle.sprites.empty();
+                    for (const auto& s : extReticle.sprites) {
+                        extReticleFinite = extReticleFinite &&
+                                           std::isfinite(s.rect.x) &&
+                                           std::isfinite(s.rect.y) &&
+                                           std::isfinite(s.rect.w) &&
+                                           std::isfinite(s.rect.h);
+                    }
+                    check(extReticleFinite,
+                          "computeReticleLayout stays finite under FLT_MAX viewport and spread");
                 }
             }
         }
