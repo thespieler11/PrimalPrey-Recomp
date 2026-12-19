@@ -71,13 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4674`: `Exit=0`, `Elapsed=6.76s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4675`: **81/81 passed (100%)** in `21.81s` (`Exit=0 Elapsed=21.87`).
-- Promoted `evaluateDinoAnimEvents`, `computeDinoHitDamage`, and `computeDinoLocomotionSpeed` math to `double` in `water_anim.hpp`:
-  - `evaluateDinoAnimEvents` computes `eventTime` and interval/wrap comparisons in `double` with finite/float-max guards.
-  - `computeDinoHitDamage` computes `damageScale * baseDamage` in `double` with finite/float-max guards.
-  - `computeDinoLocomotionSpeed` computes `effectiveScale = baseSpeedFactor * instanceScale` in `double` matching `computeDinoMaxRunSpeed` and `computeDinoEffectiveSpeed`.
-  - `visual_parity_tests.cpp`: added `testDinoEventsDamageAndLocomotionDoublePromotionSynthetic()`.
+- Build `4702`: `Exit=0`, `Elapsed=7.53s` (`PreyVisualParityTests` rebuilt cleanly; earlier build `4701` failed on const `DinoAnimClipTable::get` assignment in the new test, fixed to `table.specs[...]`).
+- Full CTest `4703`: **81/81 passed (100%)** in `21.01s` (`Exit=0 Elapsed=21.07`).
+- Promoted `DinoAnimMachine::blendWeight`, `DinoAnimMachine::normalizedTime`, and `stepDinoVocalTimer` volume overflow guard to `double` in `water_anim.hpp`:
+  - `DinoAnimMachine::blendWeight` promotes `blendElapsedSec / blendDurationSec` to `double` with negative/non-finite guards and `[0.0, 1.0]` clamp.
+  - `DinoAnimMachine::normalizedTime` promotes `clipTimeSec / spec.durationSec` to `double` with negative/non-finite guards and `[0.0, 1.0]` clamp, matching `WeaponAnimMachine::normalizedTime`.
+  - `stepDinoVocalTimer` guards `rawVol` in `double` against `FLT_MAX` overflow and non-finite results, matching `computeDinoHitDamage`.
+  - `visual_parity_tests.cpp`: added `testDinoBlendNormalizedAndVocalDoublePromotionSynthetic()`.
+- Previous: Build `4674` / full CTest `4675` (**81/81 passed**, `21.81s`) — promoted `evaluateDinoAnimEvents`, `computeDinoHitDamage`, and `computeDinoLocomotionSpeed` math to `double`.
 - Previous: Build `4670` / full CTest `4671` (**81/81 passed**, `20.97s`) — promoted `DinoAnimMachine::step`, weather `dragScale`, and `CoverScentVisualState::effectiveScentPct` math to `double`.
 - Previous: Build `4664` / full CTest `4665` (**81/81 passed**, `20.53s`) — promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`.
 - Previous: Build `4659` / full CTest `4660` (**81/81 passed**, `20.47s`) — promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`.

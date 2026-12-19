@@ -12330,6 +12330,68 @@ void testDinoEventsDamageAndLocomotionDoublePromotionSynthetic() {
           "computeDinoLocomotionSpeed guards effectiveScale overflow to 0.0f");
 }
 
+void testDinoBlendNormalizedAndVocalDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. DinoAnimMachine::blendWeight promotes division to double with finite/clamp guards.
+    DinoAnimMachine anim{};
+    anim.blendDurationSec = 1.0e-38f;
+    anim.blendElapsedSec = 5.0e-39f;
+    check(approx(anim.blendWeight(), 0.5f),
+          "DinoAnimMachine::blendWeight stays accurate for subnormal-range ratio in double");
+    anim.blendElapsedSec = -0.25f;
+    check(anim.blendWeight() == 0.0f,
+          "DinoAnimMachine::blendWeight clamps negative elapsed to 0.0f");
+    anim.blendElapsedSec = std::numeric_limits<float>::infinity();
+    check(anim.blendWeight() == 0.0f,
+          "DinoAnimMachine::blendWeight rejects infinite elapsed");
+    anim.blendDurationSec = std::numeric_limits<float>::max();
+    anim.blendElapsedSec = std::numeric_limits<float>::max();
+    check(anim.blendWeight() == 1.0f,
+          "DinoAnimMachine::blendWeight handles FLT_MAX / FLT_MAX cleanly");
+
+    // 2. DinoAnimMachine::normalizedTime promotes division to double with finite/clamp guards.
+    DinoAnimClipTable table{};
+    table.specs[dinoAnimStateIndex(DinoAnimState::Walk)].durationSec = 1.0e-38f;
+    anim.setClipTable(&table);
+    anim.current = DinoAnimState::Walk;
+    anim.clipTimeSec = 5.0e-39f;
+    check(approx(anim.normalizedTime(), 0.5f),
+          "DinoAnimMachine::normalizedTime stays accurate for subnormal-range ratio in double");
+    anim.clipTimeSec = -1.0f;
+    check(anim.normalizedTime() == 0.0f,
+          "DinoAnimMachine::normalizedTime clamps negative clipTimeSec to 0.0f");
+    anim.clipTimeSec = std::numeric_limits<float>::quiet_NaN();
+    check(anim.normalizedTime() == 0.0f,
+          "DinoAnimMachine::normalizedTime rejects NaN clipTimeSec");
+    table.specs[dinoAnimStateIndex(DinoAnimState::Walk)].durationSec = 2.0f;
+    anim.clipTimeSec = 5.0f;
+    check(anim.normalizedTime() == 1.0f,
+          "DinoAnimMachine::normalizedTime clamps elapsed past duration to 1.0f");
+
+    // 3. stepDinoVocalTimer guards rawVol overflow in double consistently with computeDinoHitDamage.
+    DinoVocalTimerState vocal{};
+    vocal.active = true;
+    vocal.nextIntervalMs = 100;
+    vocal.remainingDurationMs = 5000;
+    vocal.minIntervalMs = 500;
+    vocal.maxIntervalMs = 1000;
+    vocal.volumeScale = 2.0f;
+    const DinoVocalTimerStepResult vOverflow =
+        stepDinoVocalTimer(vocal, 0.2f, std::numeric_limits<float>::max(), 0.5f, 0.0f);
+    check(vOverflow.triggeredSound && vOverflow.resolvedVolume == 0.0f,
+          "stepDinoVocalTimer guards float-overflowing resolvedVolume to 0.0f");
+
+    vocal.active = true;
+    vocal.nextIntervalMs = 100;
+    vocal.remainingDurationMs = 5000;
+    vocal.volumeScale = 0.5f;
+    const DinoVocalTimerStepResult vScaled =
+        stepDinoVocalTimer(vocal, 0.2f, std::numeric_limits<float>::max(), 0.5f, 0.0f);
+    check(vScaled.triggeredSound && std::isfinite(vScaled.resolvedVolume) && vScaled.resolvedVolume > 0.0f,
+          "stepDinoVocalTimer scales FLT_MAX baseVolume down finitely in double");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12488,6 +12550,7 @@ int main(int argc, char** argv) {
         testWeatherParticleBoxAndFxStepDoublePromotionSynthetic();
         testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic();
         testDinoEventsDamageAndLocomotionDoublePromotionSynthetic();
+        testDinoBlendNormalizedAndVocalDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

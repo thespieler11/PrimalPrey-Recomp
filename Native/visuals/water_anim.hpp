@@ -1146,9 +1146,11 @@ inline DinoVocalTimerStepResult stepDinoVocalTimer(
         out.triggeredSound = true;
         const double rawVol =
             static_cast<double>(safeBaseVol) * static_cast<double>(safeVolScale) * volFactor;
-        out.resolvedVolume = std::isfinite(static_cast<float>(rawVol))
-            ? static_cast<float>(rawVol)
-            : 0.0f;
+        out.resolvedVolume =
+            (std::isfinite(rawVol) &&
+             std::abs(rawVol) <= static_cast<double>(std::numeric_limits<float>::max()))
+                ? static_cast<float>(rawVol)
+                : 0.0f;
         const std::int64_t spanMs =
             static_cast<std::int64_t>(state.maxIntervalMs) - static_cast<std::int64_t>(state.minIntervalMs);
         const double offsetMsD = static_cast<double>(safeIntRand) * static_cast<double>(spanMs);
@@ -1617,19 +1619,29 @@ struct DinoAnimMachine {
         if (!std::isfinite(blendDurationSec) || blendDurationSec <= 0.0f) {
             return 1.0f;
         }
-        if (!std::isfinite(blendElapsedSec)) {
+        if (!std::isfinite(blendElapsedSec) || blendElapsedSec <= 0.0f) {
             return 0.0f;
         }
-        return std::clamp(blendElapsedSec / blendDurationSec, 0.0f, 1.0f);
+        const double ratio =
+            static_cast<double>(blendElapsedSec) / static_cast<double>(blendDurationSec);
+        if (!std::isfinite(ratio)) {
+            return 0.0f;
+        }
+        return static_cast<float>(std::clamp(ratio, 0.0, 1.0));
     }
 
     float normalizedTime() const noexcept {
         const auto& spec = currentSpec(current);
         if (!std::isfinite(spec.durationSec) || spec.durationSec <= 0.0f ||
-            !std::isfinite(clipTimeSec)) {
+            !std::isfinite(clipTimeSec) || clipTimeSec <= 0.0f) {
             return 0.0f;
         }
-        return std::clamp(clipTimeSec / spec.durationSec, 0.0f, 1.0f);
+        const double ratio =
+            static_cast<double>(clipTimeSec) / static_cast<double>(spec.durationSec);
+        if (!std::isfinite(ratio)) {
+            return 0.0f;
+        }
+        return static_cast<float>(std::clamp(ratio, 0.0, 1.0));
     }
 
     bool canTransitionTo(DinoAnimState next) const noexcept {
