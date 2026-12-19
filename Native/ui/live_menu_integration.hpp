@@ -184,6 +184,12 @@ public:
     const std::optional<pp::FieldRuntimeConfig>& lastFieldConfig() const noexcept {
         return lastFieldConfig_;
     }
+    const std::optional<TrophyRoomInfoCard>& inspectedTrophy() const noexcept {
+        return inspectedTrophy_;
+    }
+    const std::optional<DinopediaCard>& inspectedSpecies() const noexcept {
+        return inspectedSpecies_;
+    }
 
     void setFlowTrace(ScreenFlowTrace* trace) noexcept { menu_.setFlowTrace(trace); }
 
@@ -294,6 +300,8 @@ private:
     SettingsSnapshot workingSettings_{};
     std::optional<HuntLaunchDescriptor> pendingLaunch_;
     std::optional<pp::FieldRuntimeConfig> lastFieldConfig_;
+    std::optional<TrophyRoomInfoCard> inspectedTrophy_;
+    std::optional<DinopediaCard> inspectedSpecies_;
     std::string lastStatus_;
 };
 

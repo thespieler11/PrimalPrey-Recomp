@@ -120,15 +120,72 @@ void pushBadge(UiDrawList& dl,
     dl.primitives.push_back(std::move(p));
 }
 
+struct ImageFallbackMeta {
+    UiColor border;
+    std::string_view label;
+};
+
+ImageFallbackMeta imageFallbackForAsset(std::string_view assetKey) noexcept {
+    if (assetKey.rfind("mission_previews:", 0) == 0) {
+        return {UiColor{110, 146, 108, 255}, "Mission"};
+    }
+    if (assetKey.rfind("dino_pedia_previews:", 0) == 0) {
+        return {UiColor{174, 128, 74, 255}, "Dino"};
+    }
+    if (assetKey.rfind("ssm:trophy_sign_", 0) == 0) {
+        return {UiColor{218, 182, 92, 255}, "Trophy"};
+    }
+    if (assetKey.rfind("choose_mission:", 0) == 0) {
+        return {UiColor{218, 182, 92, 255}, "Star"};
+    }
+    if (assetKey.rfind("loader:", 0) == 0 || assetKey.rfind("loading_screen:", 0) == 0) {
+        return {UiColor{86, 122, 102, 255}, "Loading"};
+    }
+    return {kPanelBorder, "Image"};
+}
+
+struct RowWindow {
+    std::size_t first = 0;
+    std::size_t count = 0;
+};
+
+RowWindow computeRowWindow(std::size_t total,
+                           int focusedRowIdx,
+                           std::size_t maxVisible,
+                           std::size_t alignStep = 1) noexcept {
+    if (total == 0 || maxVisible == 0) {
+        return {0, 0};
+    }
+    if (total <= maxVisible) {
+        return {0, total};
+    }
+    std::size_t first = 0;
+    if (focusedRowIdx >= 0 && static_cast<std::size_t>(focusedRowIdx) >= maxVisible &&
+        static_cast<std::size_t>(focusedRowIdx) < total) {
+        const std::size_t f = static_cast<std::size_t>(focusedRowIdx);
+        first = (f + 1) - maxVisible;
+        if (alignStep > 1) {
+            first = ((first + alignStep - 1) / alignStep) * alignStep;
+        }
+        if (first + maxVisible > total) {
+            first = total - maxVisible;
+        }
+    }
+    return {first, std::min(maxVisible, total - first)};
+}
+
 void pushImage(UiDrawList& dl,
                UiRect r,
                std::string_view assetKey,
                std::string_view itemId = {}) {
     if (assetKey.empty()) return;
+    const auto fb = imageFallbackForAsset(assetKey);
     UiDrawPrimitive p;
     p.kind = UiPrimitiveKind::ImageQuad;
     p.rect = r;
     p.color = UiColor{255, 255, 255, 255};
+    p.borderColor = fb.border;
+    p.text = std::string(fb.label);
     p.assetKey = std::string(assetKey);
     p.itemId = std::string(itemId);
     dl.primitives.push_back(std::move(p));
@@ -351,6 +408,12 @@ pp::app::ContractSelection LiveMenuIntegration::makeContractSelection(
 }
 
 void LiveMenuIntegration::syncRouterToScreen(ScreenId screen) {
+    if (screen != ScreenId::TrophyRoom) {
+        inspectedTrophy_.reset();
+    }
+    if (screen != ScreenId::Dinopedia) {
+        inspectedSpecies_.reset();
+    }
     auto& r = shell_->router();
     if (r.isExiting()) return;
 
@@ -915,12 +978,121 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         return out;
     }
 
+    // Row-level interactive activation for playable menu screens.
+    const ScreenViewModel vm = menu_.buildCurrentView();
+    if (vm.findRow(itemId) != nullptr) {
+        if (screen == ScreenId::ProfileSelect) {
+            out.handled = selectProfile(itemId);
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (screen == ScreenId::ContractSelect) {
+            out.handled = selectContract(itemId);
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (screen == ScreenId::LoadoutStore) {
+            if (const auto active = menu_.flow().activeProfile(); active.has_value()) {
+                auto handleStoreItem = [&](StoreItem::Kind kind,
+                                           const std::vector<StoreItem>& items,
+                                           const std::set<std::string>& ownedSet,
+                                           bool isWeapon) -> TransitionResult {
+                    for (const auto& item : items) {
+                        if (item.id != itemId) continue;
+                        const bool owned = ownedSet.count(item.id) > 0;
+                        if (!owned) {
+                            return menu_.purchaseItemAndSave(kind, item.id);
+                        }
+                        if (isWeapon) {
+                            const bool equipped = active->isWeaponEquipped(item.id);
+                            return menu_.equipWeaponSlotAndSave(item.id, !equipped);
+                        }
+                        const bool equipped =
+                            std::find(active->equippedEquipmentIds.begin(),
+                                      active->equippedEquipmentIds.end(),
+                                      item.id) != active->equippedEquipmentIds.end();
+                        return menu_.equipEquipmentAndSave(item.id, !equipped);
+                    }
+                    return TransitionResult::fail("store item not found: " +
+                                                 std::string(itemId));
+                };
+                bool matched = false;
+                TransitionResult tr = TransitionResult::fail("item not found");
+                for (const auto& w : catalog_.weapons) {
+                    if (w.id == itemId) {
+                        matched = true;
+                        tr = handleStoreItem(StoreItem::Kind::Weapon, catalog_.weapons,
+                                             active->ownedWeapons, true);
+                        break;
+                    }
+                }
+                if (!matched) {
+                    for (const auto& eq : catalog_.equipment) {
+                        if (eq.id == itemId) {
+                            matched = true;
+                            tr = handleStoreItem(StoreItem::Kind::Equipment, catalog_.equipment,
+                                                 active->ownedEquipment, false);
+                            break;
+                        }
+                    }
+                }
+                if (matched) {
+                    out.handled = tr.ok;
+                    out.stateChanged = tr.ok;
+                    out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
+                    lastStatus_ = out.message;
+                    if (tr.ok) {
+                        syncNavigation();
+                    }
+                    return out;
+                }
+            }
+        }
+        if (screen == ScreenId::TrophyRoom) {
+            const auto tr = menu_.dispatchAction("inspect_trophy", itemId);
+            out.handled = tr.ok;
+            out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
+            lastStatus_ = out.message;
+            if (tr.ok) {
+                inspectedTrophy_ = menu_.inspectTrophyActor(itemId);
+            }
+            return out;
+        }
+        if (screen == ScreenId::Dinopedia) {
+            const auto tr = menu_.dispatchAction("inspect_species", itemId);
+            out.handled = tr.ok;
+            out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
+            lastStatus_ = out.message;
+            if (tr.ok && dinopedia_ != nullptr) {
+                if (const auto* card = dinopedia_->find(itemId)) {
+                    inspectedSpecies_ = *card;
+                } else {
+                    inspectedSpecies_.reset();
+                }
+            }
+            return out;
+        }
+    }
+
     const auto tr = menu_.dispatchAction(itemId);
     out.handled = tr.ok;
     out.stateChanged = tr.ok && (menu_.currentScreen() != screen);
     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
     lastStatus_ = out.message;
     if (tr.ok) {
+        if (screen == ScreenId::TrophyRoom &&
+            (itemId == "clear_filter" || itemId == "sort_slot" ||
+             itemId == "sort_weight" || itemId == "sort_species" ||
+             itemId == "cycle_sort")) {
+            inspectedTrophy_.reset();
+        }
+        if (screen == ScreenId::Dinopedia &&
+            (itemId == "filter_carnivore" || itemId == "filter_herbivore" ||
+             itemId == "clear_diet_filter")) {
+            inspectedSpecies_.reset();
+        }
         syncRouterToScreen(menu_.currentScreen());
         if (menu_.currentScreen() == ScreenId::MainMenu && screen != ScreenId::MainMenu) {
             out.returnedToMenu = true;
@@ -1171,12 +1343,18 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     const float cardH = 112.0f;
     const float gap = 16.0f;
     const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (cardW + gap)));
+    const float availH = std::max(cardH, dl.viewportH - 112.0f - startY);
+    const int maxRows = std::max(1, static_cast<int>((availH + gap) / (cardH + gap)));
+    const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
+    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxCards,
+                                           static_cast<std::size_t>(cols));
 
-    int navIdx = 0;
-    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
-        const int col = static_cast<int>(i) % cols;
-        const int rIdx = static_cast<int>(i) / cols;
+        const int navIdx = static_cast<int>(i);
+        const std::size_t vis = i - win.first;
+        const int col = static_cast<int>(vis) % cols;
+        const int rIdx = static_cast<int>(vis) / cols;
         const UiRect r{startX + static_cast<float>(col) * (cardW + gap),
                        startY + static_cast<float>(rIdx) * (cardH + gap),
                        cardW, cardH};
@@ -1202,9 +1380,9 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
-        ++navIdx;
     }
 
+    int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
     for (const auto& a : vm.actions) {
@@ -1217,6 +1395,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 192.0f;
         ++navIdx;
     }
@@ -1233,12 +1412,20 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     }
     y += 6.0f;
 
-    int navIdx = 0;
+    const float rowH = 48.0f;
+    const float rowGap = 6.0f;
+    const float availH = std::max(rowH, dl.viewportH - 112.0f - y);
+    const std::size_t maxRows =
+        static_cast<std::size_t>(std::max(1, static_cast<int>((availH + rowGap) / (rowH + rowGap))));
+    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
+
     const float rowW = dl.viewportW - 80.0f;
-    for (const auto& row : vm.rows) {
+    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
+        const auto& row = vm.rows[i];
+        const int navIdx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{40.0f, y, rowW, 48.0f};
+        const UiRect r{40.0f, y, rowW, rowH};
         pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
                  resolveItemBorder(focused, hovered, row.locked),
                  focused, hovered, row.selected, row.locked, row.id, navIdx);
@@ -1253,10 +1440,10 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
-        y += 54.0f;
-        ++navIdx;
+        y += rowH + rowGap;
     }
 
+    int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
     for (const auto& a : vm.actions) {
@@ -1269,6 +1456,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 196.0f;
         ++navIdx;
     }
@@ -1293,9 +1481,10 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
 
     float bx = px + 24.0f;
     const float by = py + ph - 64.0f;
+    const int baseIdx = static_cast<int>(vm.rows.size());
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
-        const int idx = static_cast<int>(i);
+        const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
         const UiRect r{bx, by, 180.0f, 42.0f};
@@ -1305,6 +1494,7 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 14.0f, r.y + 11.0f, r.w - 28.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 15.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 196.0f;
     }
 }
@@ -1407,13 +1597,20 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     const float plaqueW = 360.0f;
     const float plaqueH = 112.0f;
     const float gap = 16.0f;
-    const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (plaqueW + gap)));
+    const float gridW = inspectedTrophy_.has_value() ? (dl.viewportW - 380.0f) : (dl.viewportW - 64.0f);
+    const int cols = std::max(1, static_cast<int>(gridW / (plaqueW + gap)));
+    const float availH = std::max(plaqueH, dl.viewportH - 112.0f - startY);
+    const int maxRows = std::max(1, static_cast<int>((availH + gap) / (plaqueH + gap)));
+    const std::size_t maxPlaques = static_cast<std::size_t>(cols * maxRows);
+    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxPlaques,
+                                           static_cast<std::size_t>(cols));
 
-    int navIdx = 0;
-    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
-        const int col = static_cast<int>(i) % cols;
-        const int rIdx = static_cast<int>(i) / cols;
+        const int navIdx = static_cast<int>(i);
+        const std::size_t vis = i - win.first;
+        const int col = static_cast<int>(vis) % cols;
+        const int rIdx = static_cast<int>(vis) / cols;
         const UiRect r{startX + static_cast<float>(col) * (plaqueW + gap),
                        startY + static_cast<float>(rIdx) * (plaqueH + gap),
                        plaqueW, plaqueH};
@@ -1435,22 +1632,37 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
                       row.badge, UiColor{46, 52, 42, 240}, kTextPrimary, row.id);
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
-        ++navIdx;
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
+    if (inspectedTrophy_.has_value()) {
+        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, 280.0f};
+        pushRect(dl, detail, kPanelBg, kAccentGold, false, false, false, false, "trophy_detail");
+        pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
+                 inspectedTrophy_->title, kAccentGold, 16.0f, "trophy_detail_title");
+        float dy = detail.y + 48.0f;
+        for (const auto& line : inspectedTrophy_->detailLines) {
+            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
+                     line, kTextPrimary, 13.0f);
+            dy += 22.0f;
+        }
+    }
+
+    int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 160.0f, 38.0f};
+        const UiRect r{bx, by, 142.0f, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
-        pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
+        pushText(dl, {r.x + 10.0f, r.y + 9.0f, r.w - 20.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
-        bx += 170.0f;
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
+        bx += 150.0f;
         ++navIdx;
     }
 }
@@ -1464,13 +1676,20 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     const float cardW = 360.0f;
     const float cardH = 112.0f;
     const float gap = 16.0f;
-    const int cols = std::max(1, static_cast<int>((dl.viewportW - 64.0f) / (cardW + gap)));
+    const float gridW = inspectedSpecies_.has_value() ? (dl.viewportW - 380.0f) : (dl.viewportW - 64.0f);
+    const int cols = std::max(1, static_cast<int>(gridW / (cardW + gap)));
+    const float availH = std::max(cardH, dl.viewportH - 112.0f - startY);
+    const int maxRows = std::max(1, static_cast<int>((availH + gap) / (cardH + gap)));
+    const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
+    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxCards,
+                                           static_cast<std::size_t>(cols));
 
-    int navIdx = 0;
-    for (std::size_t i = 0; i < vm.rows.size(); ++i) {
+    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
-        const int col = static_cast<int>(i) % cols;
-        const int rIdx = static_cast<int>(i) / cols;
+        const int navIdx = static_cast<int>(i);
+        const std::size_t vis = i - win.first;
+        const int col = static_cast<int>(vis) % cols;
+        const int rIdx = static_cast<int>(vis) / cols;
         const UiRect r{startX + static_cast<float>(col) * (cardW + gap),
                        startY + static_cast<float>(rIdx) * (cardH + gap),
                        cardW, cardH};
@@ -1491,9 +1710,28 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                       row.badge, UiColor{54, 46, 40, 240}, kAccentAmber, row.id);
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
-        ++navIdx;
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
+    if (inspectedSpecies_.has_value()) {
+        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, 290.0f};
+        pushRect(dl, detail, kPanelBg, kAccentAmber, false, false, false, false, "dino_detail");
+        pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
+                 inspectedSpecies_->speciesName, kAccentGold, 16.0f, "dino_detail_title");
+        pushBadge(dl, {detail.x + 16.0f, detail.y + 44.0f, 120.0f, 22.0f},
+                  inspectedSpecies_->isCarnivore ? "Carnivore" : "Herbivore",
+                  UiColor{54, 46, 40, 240}, kAccentAmber, "dino_detail_diet");
+        if (!inspectedSpecies_->description.empty()) {
+            pushText(dl, {detail.x + 16.0f, detail.y + 76.0f, detail.w - 32.0f, 60.0f},
+                     inspectedSpecies_->description, kTextPrimary, 12.0f);
+        }
+        pushText(dl, {detail.x + 16.0f, detail.y + 148.0f, detail.w - 32.0f, 18.0f},
+                 "Legs: " + std::to_string(inspectedSpecies_->numLegs), kTextSecondary, 12.0f);
+        pushText(dl, {detail.x + 16.0f, detail.y + 170.0f, detail.w - 32.0f, 18.0f},
+                 "Run speed: " + std::to_string(inspectedSpecies_->runSpeed), kTextSecondary, 12.0f);
+    }
+
+    int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
     for (const auto& a : vm.actions) {
@@ -1506,6 +1744,7 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 186.0f;
         ++navIdx;
     }
@@ -1559,9 +1798,10 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
         ly += 26.0f;
     }
 
+    const int baseIdx = static_cast<int>(vm.rows.size());
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
-        const int idx = static_cast<int>(i);
+        const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
         const UiRect r{px + 24.0f, py + 300.0f, 160.0f, 40.0f};
@@ -1571,6 +1811,7 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 10.0f, r.w - 24.0f, 20.0f},
                  a.label, kTextPrimary, 14.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
     }
 }
 

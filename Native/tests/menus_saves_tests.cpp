@@ -19090,7 +19090,8 @@ void testLiveMenuEndToEndPlayableLoop() {
         profile.equippedWeaponId = "rifle_308";
         profile.equippedWeaponIds = {"rifle_308"};
         pp::profile::saveProfileState(store, profile, true);
-        pp::require(live.selectProfile("RaptorHunter"), "reselect RaptorHunter failed");
+        pp::require(live.activateItem("RaptorHunter").handled,
+                    "activating profile row via activateItem must select RaptorHunter");
     }
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
@@ -19098,22 +19099,39 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(dl.countKind(UiPrimitiveKind::Badge) > 0, "ProfileSelect should render badges");
     }
 
-    // 3. Mission / Zone Select
+    // 3. Mission / Zone Select (interactive card activation + ImageQuad fallback label)
     pp::require(live.openContractSelect(), "openContractSelect failed");
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::ContractSelect, "expected ContractSelect screen");
         pp::require(dl.findHitById("E1M1_TestHunt") != nullptr,
                     "ContractSelect must emit hit region for mission card");
+        bool sawMissionFallback = false;
+        for (const auto& p : dl.primitives) {
+            if (p.kind == UiPrimitiveKind::ImageQuad && p.text == "Mission") {
+                sawMissionFallback = true;
+            }
+        }
+        pp::require(sawMissionFallback,
+                    "ContractSelect ImageQuad must carry fallback label 'Mission'");
     }
-    pp::require(live.selectContract("E1M1_TestHunt"), "selectContract failed");
+    pp::require(live.activateItem("E1M1_TestHunt").handled,
+                "activating contract card via activateItem must select E1M1_TestHunt");
 
-    // 4. Loadout / Shop -> purchase & equip equipment
+    // 4. Loadout / Shop -> purchase (auto-equips), unequip, then re-equip via row activation
     pp::require(live.openLoadoutStore(), "openLoadoutStore failed");
-    const auto buyRes = live.menu().purchaseItemAndSave(StoreItem::Kind::Equipment, "binocs");
-    pp::require(buyRes.ok, "buying binoculars failed");
-    const auto eqRes = live.menu().equipEquipmentAndSave("binocs", true);
-    pp::require(eqRes.ok, "equipping binoculars failed");
+    pp::require(live.activateItem("binocs").handled,
+                "activating unowned equipment row must purchase and auto-equip binoculars");
+    pp::require(!live.flow().activeProfile()->equippedEquipmentIds.empty(),
+                "binoculars must be auto-equipped after purchase");
+    pp::require(live.activateItem("binocs").handled,
+                "activating equipped equipment row must unequip binoculars");
+    pp::require(live.flow().activeProfile()->equippedEquipmentIds.empty(),
+                "binoculars must be unequipped after second row activation");
+    pp::require(live.activateItem("binocs").handled,
+                "activating owned unequipped equipment row must re-equip binoculars");
+    pp::require(!live.flow().activeProfile()->equippedEquipmentIds.empty(),
+                "binoculars must be equipped after third row activation");
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::LoadoutStore, "expected LoadoutStore screen");
@@ -19211,13 +19229,40 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(dl.screenId == ScreenId::TrophyRoom, "expected TrophyRoom draw list");
         pp::require(dl.countKind(UiPrimitiveKind::StrokedRect) >= 1,
                     "TrophyRoom must emit plaque border primitives");
+        const auto* firstHit = dl.findHitById("Trophy-Allosaurus-0");
+        pp::require(firstHit != nullptr, "TrophyRoom must emit hit region for Trophy-Allosaurus-0");
+        pp::require(live.activateItem(firstHit->itemId).handled,
+                    "activating TrophyRoom plaque must inspect trophy");
+        pp::require(live.inspectedTrophy().has_value(),
+                    "inspectedTrophy must be populated after plaque click");
+        const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
+        bool sawDetailPanel = false;
+        for (const auto& p : detailDl.primitives) {
+            if (p.itemId == "trophy_detail") sawDetailPanel = true;
+        }
+        pp::require(sawDetailPanel, "TrophyRoom must emit trophy_detail inspection panel");
     }
 
     pp::require(live.openDinopedia(), "openDinopedia failed");
+    pp::require(!live.inspectedTrophy().has_value(),
+                "leaving TrophyRoom must clear inspectedTrophy");
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::Dinopedia, "expected Dinopedia draw list");
         pp::require(dl.countKind(UiPrimitiveKind::FilledRect) >= 1, "Dinopedia must emit cards");
+        const auto* dinoHit = dl.findHitById("Allosaurus");
+        pp::require(dinoHit != nullptr, "Dinopedia must emit hit region for Allosaurus");
+        pp::require(live.activateItem(dinoHit->itemId).handled,
+                    "activating Dinopedia card must inspect species");
+        pp::require(live.inspectedSpecies().has_value() &&
+                        live.inspectedSpecies()->speciesName == "Allosaurus",
+                    "inspectedSpecies must be populated after card click");
+        const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
+        bool sawDinoDetail = false;
+        for (const auto& p : detailDl.primitives) {
+            if (p.itemId == "dino_detail") sawDinoDetail = true;
+        }
+        pp::require(sawDinoDetail, "Dinopedia must emit dino_detail inspection panel");
     }
 
     // 8. Sandbox Save round-trip in a fresh LiveMenuIntegration instance
