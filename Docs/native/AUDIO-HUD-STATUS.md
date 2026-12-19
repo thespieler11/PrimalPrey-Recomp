@@ -1118,3 +1118,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 57)
 - Build `2372` (`Run-AudioHud.ps1 -Action build -Num 2372`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.17s` (`Exit=0`).
 - Full CTest `2373` (no filter, 82 tests): `82/82` passed (`100%`, `20.78 sec`, `Exit=0`).
+
+## Implemented (Turn 58)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SSound::Create3DBuffer` and DirectSound error reporting:
+  - `kMsgCreate3DBufferFailed` (`0x005FBFD8`), `kMsgCreate3DBufferCanNotLoad` (`0x005FC024`), `kMsgCreate3DBufferNon3D` (`0x005FC058`).
+  - `kMsgSoundUndefinedError` (`0x0060B814`).
+- Added `SoundRuntime::format3DBufferInfo()` reporting `SDXSound3DBuffer` metadata (`range=400.0`, `max_dist=10000.0`, software fallback line) and authentic failure diagnostics when sound is disabled, 3D sound is disabled, or the clip is missing.
+- Added `SoundRuntime::formatSoundError()` formatting `DS_OK (0)` or `Undefined DirectSound Error (<code>)` (`0x0060B814`).
+- Routed `sound 3dbuffer <stem>` and `sound error [code]` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests covering `sound 3dbuffer <stem>` (loaded clip metadata + SW fallback, missing clip, 3D sound disabled, sound disabled) and `sound error [code]` (default `0` and non-zero `-1`).
+
+## Verification (Turn 58)
+- Build `2374` (`Run-AudioHud.ps1 -Action build -Num 2374`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.27s` (`Exit=0`).
+- Full CTest `2375` (no filter, 82 tests): `82/82` passed (`100%`, `20.36 sec`, `Exit=0`).

@@ -1008,6 +1008,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " DURATION <stem> - Reports duration of a loaded sound buffer\n"
        << " FORMAT [<rate> <ch> <bits>] - Checks primary sound buffer format\n"
        << " BUFFER <stem> - Shows SDXSoundBuffer metadata for a loaded clip\n"
+       << " 3DBUFFER <stem> - Shows SSound::Create3DBuffer diagnostics for a clip\n"
+       << " ERROR [code] - Formats a DirectSound error status code\n"
        << " WAVE <stem> - Shows SWave format and data diagnostics for a loaded clip\n"
        << " EMITTERPATH <id> - Resolves the WAV path for a registered map emitter\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
@@ -1279,6 +1281,48 @@ bool SoundRuntime::resolveEmitterSoundPath(std::string_view id, std::string* out
     return false;
 }
 
+bool SoundRuntime::format3DBufferInfo(std::string_view stem, std::string* outMessage) const {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundBufferLoadNoObject);
+        }
+        return false;
+    }
+    if (!sound3DEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgCreate3DBufferNon3D);
+        }
+        return false;
+    }
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgCreate3DBufferFailed);
+        }
+        return false;
+    }
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << std::fixed << std::setprecision(1);
+        ss << "SDXSound3DBuffer stem=" << clip->stem
+           << " range=" << kSoundCreate3DBufferRange400
+           << " max_dist=" << kSoundMaxDistance10000
+           << " sw=" << (sound3DSoftware_ ? 1 : 0);
+        if (sound3DSoftware_) {
+            ss << "\n" << kMsgCreate3DBufferSwFallback;
+        }
+        *outMessage = ss.str();
+    }
+    return true;
+}
+
+std::string SoundRuntime::formatSoundError(int code) const {
+    if (code == 0) {
+        return "DS_OK (0)";
+    }
+    return std::string(kMsgSoundUndefinedError) + " (" + std::to_string(code) + ")";
+}
+
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = tokenizeAscii(command);
     if (tokens.empty()) {
@@ -1508,6 +1552,27 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 3 && tokens[1] == "buffer") {
             const auto rawTokens = tokenizePreserveCase(command);
             return formatBufferInfo(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 3 && tokens[1] == "3dbuffer") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return format3DBufferInfo(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 2 && tokens[1] == "error") {
+            if (outMessage) *outMessage = formatSoundError(0);
+            return true;
+        }
+        if (tokens.size() == 3 && tokens[1] == "error") {
+            try {
+                std::size_t consumed = 0;
+                const std::string codeStr(tokens[2]);
+                const int code = std::stoi(codeStr, &consumed);
+                if (consumed == codeStr.size()) {
+                    if (outMessage) *outMessage = formatSoundError(code);
+                    return true;
+                }
+            } catch (const std::exception&) {
+            }
+            return false;
         }
         if (tokens.size() == 3 && tokens[1] == "wave") {
             const auto rawTokens = tokenizePreserveCase(command);

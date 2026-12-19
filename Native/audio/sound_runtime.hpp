@@ -56,6 +56,14 @@ inline constexpr std::string_view kMsgListener3DDisabled =
     "[SSound::_Create3DListener] : 3D Sound is disabled."; // 0x005FBF54
 inline constexpr std::string_view kMsgCreate3DBufferSwFallback =
     "[SSound::Create3DBuffer] : Hardware buffer failed - Creating in software..."; // 0x005FBF8C
+inline constexpr std::string_view kMsgCreate3DBufferFailed =
+    "[SSound::Create3DBuffer] : FAILED! Can't load 3D Buffer";                     // 0x005FBFD8
+inline constexpr std::string_view kMsgCreate3DBufferCanNotLoad =
+    "[SSound::Create3DBuffer] : Can't load 3D Buffer";                             // 0x005FC024
+inline constexpr std::string_view kMsgCreate3DBufferNon3D =
+    "[SSound::Create3DBuffer] : non-3DSoundBuffer";                                // 0x005FC058
+inline constexpr std::string_view kMsgSoundUndefinedError =
+    "Undefined DirectSound Error";                                                 // 0x0060B814
 inline constexpr std::string_view kMsgPlayingQueuedHeaderPrefix = "------Playing "; // 0x005FC0BC ("%d Qued sounds ---------")
 inline constexpr std::string_view kMsgPlayingQueuedVolume = " Volume ";            // 0x005FC11C
 inline constexpr std::string_view kMsgPlayingQueuedDistance3D = " (3D) Distance "; // 0x005FC128
@@ -426,6 +434,14 @@ public:
     // `[SDinoSound::_GetActualPath]` (VA 0x005FBD8C).
     bool resolveEmitterSoundPath(std::string_view id, std::string* outMessage = nullptr) const;
 
+    // Format authentic `[SSound::Create3DBuffer]` diagnostics for a clip stem,
+    // matching VAs 0x005FBF8C, 0x005FBFD8, and 0x005FC058.
+    bool format3DBufferInfo(std::string_view stem, std::string* outMessage = nullptr) const;
+
+    // Format a DirectSound error code string matching VA 0x0060B814
+    // ("Undefined DirectSound Error").
+    std::string formatSoundError(int code) const;
+
     // Unified console command dispatcher handling:
     //   "sound" / "sound help" / "sound ?"
     //   "sound init [driverName]"
@@ -436,6 +452,8 @@ public:
     //   "sound duration <stem>"
     //   "sound format [<rate> <channels> <bits>]"
     //   "sound buffer <stem>"
+    //   "sound 3dbuffer <stem>"
+    //   "sound error [code]"
     //   "sound wave <stem>"
     //   "sound emitterpath <id>"
     //   "SHOW" / "SOUND SHOW"

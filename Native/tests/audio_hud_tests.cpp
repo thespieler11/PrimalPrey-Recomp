@@ -3338,6 +3338,26 @@ void testSoundRuntimeConsoleAndToggles() {
                       diag.find(kMsgGetActualPathNoWavPrefix) == 0 &&
                       diag.find("missing_wav") != std::string::npos,
                   "sound emitterpath reports missing WAV for unresolved emitter");
+            check(drvRt.executeConsoleCommand("sound 3dbuffer dur_clip", &diag) &&
+                      diag.find("SDXSound3DBuffer stem=dur_clip") == 0 &&
+                      diag.find("range=400.0") != std::string::npos &&
+                      diag.find("max_dist=10000.0") != std::string::npos &&
+                      diag.find(kMsgCreate3DBufferSwFallback) != std::string::npos,
+                  "sound 3dbuffer reports SDXSound3DBuffer metadata and SW fallback");
+            check(!drvRt.executeConsoleCommand("sound 3dbuffer no_such_clip", &diag) &&
+                      diag == kMsgCreate3DBufferFailed,
+                  "sound 3dbuffer reports FAILED! Can't load 3D Buffer for missing clip");
+            drvRt.setSound3DEnabled(false);
+            check(!drvRt.executeConsoleCommand("sound 3dbuffer dur_clip", &diag) &&
+                      diag == kMsgCreate3DBufferNon3D,
+                  "sound 3dbuffer reports non-3DSoundBuffer when 3D sound disabled");
+            drvRt.setSound3DEnabled(true);
+            check(drvRt.executeConsoleCommand("sound error", &diag) &&
+                      diag == "DS_OK (0)",
+                  "sound error reports DS_OK (0) by default");
+            check(drvRt.executeConsoleCommand("sound error -1", &diag) &&
+                      diag == std::string(kMsgSoundUndefinedError) + " (-1)",
+                  "sound error reports Undefined DirectSound Error for non-zero code");
             check(drvRt.executeConsoleCommand("sound listener create", &diag) &&
                       diag.find(kMsgListener3DCreated) == 0,
                   "sound listener create reports 3D-Listener Created when enabled");
@@ -3349,6 +3369,9 @@ void testSoundRuntimeConsoleAndToggles() {
             check(!drvRt.executeConsoleCommand("sound buffer dur_clip", &diag) &&
                       diag == kMsgSoundBufferLoadNoObject,
                   "sound buffer reports missing sound object when sound disabled");
+            check(!drvRt.executeConsoleCommand("sound 3dbuffer dur_clip", &diag) &&
+                      diag == kMsgSoundBufferLoadNoObject,
+                  "sound 3dbuffer reports missing sound object when sound disabled");
             check(!drvRt.executeConsoleCommand("sound listener create", &diag) &&
                       diag == kMsgListener3DInvalidParams,
                   "sound listener create reports Invalid Parameters when sound disabled");
