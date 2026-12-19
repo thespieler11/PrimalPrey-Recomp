@@ -2731,8 +2731,64 @@ void testHudOptics() {
 
         check(std::string_view(kRailLoopSoundCategory) == "Weapon" &&
                   std::string_view(kRailLoopSoundName) == "ws-railgun-loop" &&
-                  kRailLoopSoundOffset == 0x1A4u,
-              "SDWRail::vtable[1] loop sound registration constants match disassembly");
+                  kRailLoopSoundOffset == 0x1A4u &&
+                  kShrinkLoopSoundOffset == 0x198u &&
+                  kScopedHasScopeOffset == 0x198u &&
+                  kScopedZoomFovOffset == 0x19Cu &&
+                  kScopedZoomedOffset == 0x1A0u,
+              "SDWRail/SDWShrink/scoped weapon offset constants match disassembly");
+
+        // Shared scoped weapon vtable[2] (0x00463E2B / 0x00465025 / 0x00466C68).
+        WeaponScopeState scoped;
+        scoped.hasScope = false;
+        scoped.zoomed = false;
+        scoped.weaponState = 0;
+        auto fovRes = dispatchScopedWeaponCommand(scoped, "zoomfov", 22);
+        check(fovRes.handled && !fovRes.delegatedToBase && fovRes.returnValue == 22,
+              "scoped vtable[2] zoomfov returns [this+0x19C]");
+        auto zoomedOff = dispatchScopedWeaponCommand(scoped, "zoomed", 22);
+        check(zoomedOff.handled && zoomedOff.returnValue == 0,
+              "scoped vtable[2] zoomed returns 0 when not zoomed");
+        auto useBlocked = dispatchScopedWeaponCommand(scoped, "usescope", 22);
+        check(useBlocked.handled && !useBlocked.delegatedToBase && useBlocked.returnValue == 0,
+              "scoped vtable[2] usescope returns 0 when hasScope == 0");
+        auto loadRes = dispatchScopedWeaponCommand(scoped, "loadscope", 22);
+        check(loadRes.handled && loadRes.returnValue == 1 && scoped.hasScope,
+              "scoped vtable[2] loadscope sets hasScope = 1 and returns 1");
+        scoped.zoomed = true;
+        auto zoomedOn = dispatchScopedWeaponCommand(scoped, "zoomed", 22);
+        check(zoomedOn.handled && zoomedOn.returnValue == 1,
+              "scoped vtable[2] zoomed returns 1 when zoomed");
+        scoped.weaponState = 3;
+        auto useAfterCancel = dispatchScopedWeaponCommand(scoped, "usescope", 22);
+        check(useAfterCancel.delegatedToBase && !scoped.zoomed,
+              "scoped vtable[2] state 3 clears zoomed and delegates to base");
+        scoped.zoomed = true;
+        scoped.weaponState = 4;
+        auto railUse = dispatchScopedWeaponCommand(scoped, "use", 22, true, true);
+        check(railUse.triggeredRailUse && railUse.delegatedToBase && !scoped.zoomed,
+              "SDWRail::vtable[2] triggers rail use pre-check and clears zoomed on state 4");
+        auto nonRailUse = dispatchScopedWeaponCommand(scoped, "use", 22, false, true);
+        check(!nonRailUse.triggeredRailUse && nonRailUse.delegatedToBase,
+              "non-rail scoped vtable[2] does not trigger rail use pre-check");
+
+        // Looping weapon sound vtable[17]/[18] plans.
+        auto railStart = planRailLoopStart();
+        check(railStart.callBaseFirst && railStart.playLoop && !railStart.stopSound &&
+                  railStart.soundHandleOffset == 0x1A4u && railStart.returnValue == 0,
+              "SDWRail::vtable[17] starts loop on [this+0x1A4] after base call");
+        auto railStop = planRailLoopStop();
+        check(railStop.callBaseFirst && !railStop.playLoop && railStop.stopSound &&
+                  railStop.soundHandleOffset == 0x1A4u && railStop.returnValue == 0,
+              "SDWRail::vtable[18] stops sound on [this+0x1A4] after base call");
+        auto shrinkStart = planShrinkLoopStart();
+        check(shrinkStart.callBaseFirst && shrinkStart.playLoop && !shrinkStart.stopSound &&
+                  shrinkStart.soundHandleOffset == 0x198u && shrinkStart.returnValue == 0,
+              "SDWShrink::vtable[17] starts loop on [this+0x198] after base call");
+        auto shrinkStop = planShrinkLoopStop();
+        check(shrinkStop.callBaseFirst && !shrinkStop.playLoop && shrinkStop.stopSound &&
+                  shrinkStop.soundHandleOffset == 0x198u && shrinkStop.returnValue == 0,
+              "SDWShrink::vtable[18] stops sound on [this+0x198] after base call");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.

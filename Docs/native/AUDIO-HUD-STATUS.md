@@ -1846,3 +1846,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 99)
 - Build `2494` (`Run-AudioHud.ps1 -Action build -Num 2494`): built Release x64 targets cleanly (`Exit=0`, `5.91s`).
 - Full CTest `2495` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
+
+
+## Implemented (Turn 100)
+
+### 1. Scoped Weapon Command Dispatch & Looping Sound Lifecycle (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared scoped weapon `vtable[2]` across `SDWRail` (`0x00463E2B`, `vt=0x005C2254`), `SDWRifle` (`0x00465025`, `vt=0x005C22A8`), and `SDWTranqR` (`0x00466C68`, `vt=0x005C24A0`):
+  - Added `kScopedHasScopeOffset = 0x198u`, `kScopedZoomFovOffset = 0x19Cu`, `kScopedZoomedOffset = 0x1A0u`.
+  - Added `ScopedWeaponDispatchResult` and `dispatchScopedWeaponCommand(state, command, zoomFovValue, isRailgun, railUseAllowed)` modeling `"zoomfov"`, `"zoomed"`, railgun-only `"use"` pre-check (`0x46410b`/`0x463950`), weapon state `3`/`4` zoom clear, `"loadscope"`, and `"usescope"` gating.
+- Grounded looping weapon sound `vtable[17]`/`vtable[18]` lifecycle:
+  - Added `kShrinkLoopSoundOffset = 0x198u`, `LoopingWeaponSoundAction`, and `planRailLoopStart()` (`0x00464086`), `planRailLoopStop()` (`0x004640C8`), `planShrinkLoopStart()` (`0x00465EE3`), and `planShrinkLoopStop()` (`0x00465F25`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `dispatchScopedWeaponCommand`, offset constants, and `planRailLoopStart`/`Stop` and `planShrinkLoopStart`/`Stop`.
+
+## Verification (Turn 100)
+- Build `2496` (`Run-AudioHud.ps1 -Action build -Num 2496`): built Release x64 targets cleanly (`Exit=0`, `6.03s`).
+- Full CTest `2497` (no filter, 82 tests): `82/82` passed (`100%`, `21.43 sec`, `Exit=0`).

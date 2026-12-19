@@ -361,6 +361,55 @@ struct StasisInitResult {
 
 StasisInitResult initStasisWeapon(bool baseInitOk) noexcept;
 
+// Disassembly-grounded scoped weapon command dispatch:
+// - SDWRail::vtable[2]   (0x00463E2B, vt=0x005C2254):
+//     "zoomfov" (0x005F3E20) -> returns [this+0x19C]
+//     "zoomed"  (0x005F3E28) -> returns [this+0x1A0]
+//     "use"     (0x005F3E30) -> if 0x46410b() != 0 calls 0x463950()
+//     if int16([this+0x80]) == 3 or 4 -> sets [this+0x1A0] = 0
+//     "loadscope" (0x005F3E34) -> sets [this+0x198] = 1, returns 1
+//     "usescope"  (0x005F3E40) -> if [this+0x198] == 0 returns 0
+// - SDWRifle::vtable[2]  (0x00465025, vt=0x005C22A8):
+//     same "zoomfov"/"zoomed"/state-cancel/"loadscope"/"usescope" flow (no "use" hook)
+// - SDWTranqR::vtable[2] (0x00466C68, vt=0x005C24A0):
+//     same flow with "zoomed" checked before "zoomfov" (no "use" hook)
+inline constexpr std::size_t kScopedHasScopeOffset = 0x198u;
+inline constexpr std::size_t kScopedZoomFovOffset = 0x19Cu;
+inline constexpr std::size_t kScopedZoomedOffset = 0x1A0u;
+
+struct ScopedWeaponDispatchResult {
+    bool handled = false;
+    bool delegatedToBase = false;
+    bool triggeredRailUse = false;
+    int returnValue = 0;
+};
+
+ScopedWeaponDispatchResult dispatchScopedWeaponCommand(WeaponScopeState& state,
+                                                       std::string_view command,
+                                                       int zoomFovValue,
+                                                       bool isRailgun = false,
+                                                       bool railUseAllowed = false) noexcept;
+
+// Disassembly-grounded looping weapon sound lifecycle:
+// - SDWRail::vtable[17]   (0x00464086, vt=0x005C2254): base 0x43bfa0, play([this+0x1A4], 0, 0, loop=1)
+// - SDWRail::vtable[18]   (0x004640C8, vt=0x005C2254): base 0x43bfc0, stop([this+0x1A4])
+// - SDWShrink::vtable[17] (0x00465EE3, vt=0x005C2350): base 0x43bfa0, play([this+0x198], 0, 0, loop=1)
+// - SDWShrink::vtable[18] (0x00465F25, vt=0x005C2350): base 0x43bfc0, stop([this+0x198])
+inline constexpr std::size_t kShrinkLoopSoundOffset = 0x198u;
+
+struct LoopingWeaponSoundAction {
+    bool callBaseFirst = false;
+    bool playLoop = false;
+    bool stopSound = false;
+    std::size_t soundHandleOffset = 0;
+    int returnValue = 0;
+};
+
+LoopingWeaponSoundAction planRailLoopStart() noexcept;
+LoopingWeaponSoundAction planRailLoopStop() noexcept;
+LoopingWeaponSoundAction planShrinkLoopStart() noexcept;
+LoopingWeaponSoundAction planShrinkLoopStop() noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

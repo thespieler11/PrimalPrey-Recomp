@@ -358,6 +358,91 @@ StasisInitResult initStasisWeapon(bool baseInitOk) noexcept {
     return result;
 }
 
+ScopedWeaponDispatchResult dispatchScopedWeaponCommand(WeaponScopeState& state,
+                                                       std::string_view command,
+                                                       int zoomFovValue,
+                                                       bool isRailgun,
+                                                       bool railUseAllowed) noexcept {
+    // Mirrors SDWRail::vtable[2] (0x00463E2B), SDWRifle::vtable[2] (0x00465025),
+    // and SDWTranqR::vtable[2] (0x00466C68).
+    ScopedWeaponDispatchResult result;
+    const std::string cmd = toLowerAscii(command);
+
+    if (cmd == "zoomfov") {
+        result.handled = true;
+        result.returnValue = zoomFovValue;
+        return result;
+    }
+    if (cmd == "zoomed") {
+        result.handled = true;
+        result.returnValue = state.zoomed ? 1 : 0;
+        return result;
+    }
+    if (isRailgun && cmd == "use" && railUseAllowed) {
+        result.triggeredRailUse = true;
+    }
+
+    if (state.weaponState == kWeaponScopeCancelStateA ||
+        state.weaponState == kWeaponScopeCancelStateB) {
+        state.zoomed = false;
+    }
+
+    if (cmd == "loadscope") {
+        state.hasScope = true;
+        result.handled = true;
+        result.returnValue = 1;
+        return result;
+    }
+    if (cmd == "usescope" && !state.hasScope) {
+        result.handled = true;
+        result.returnValue = 0;
+        return result;
+    }
+
+    result.delegatedToBase = true;
+    return result;
+}
+
+LoopingWeaponSoundAction planRailLoopStart() noexcept {
+    // Mirrors SDWRail::vtable[17] (0x00464086, vt=0x005C2254).
+    LoopingWeaponSoundAction action;
+    action.callBaseFirst = true;
+    action.playLoop = true;
+    action.soundHandleOffset = kRailLoopSoundOffset;
+    action.returnValue = 0;
+    return action;
+}
+
+LoopingWeaponSoundAction planRailLoopStop() noexcept {
+    // Mirrors SDWRail::vtable[18] (0x004640C8, vt=0x005C2254).
+    LoopingWeaponSoundAction action;
+    action.callBaseFirst = true;
+    action.stopSound = true;
+    action.soundHandleOffset = kRailLoopSoundOffset;
+    action.returnValue = 0;
+    return action;
+}
+
+LoopingWeaponSoundAction planShrinkLoopStart() noexcept {
+    // Mirrors SDWShrink::vtable[17] (0x00465EE3, vt=0x005C2350).
+    LoopingWeaponSoundAction action;
+    action.callBaseFirst = true;
+    action.playLoop = true;
+    action.soundHandleOffset = kShrinkLoopSoundOffset;
+    action.returnValue = 0;
+    return action;
+}
+
+LoopingWeaponSoundAction planShrinkLoopStop() noexcept {
+    // Mirrors SDWShrink::vtable[18] (0x00465F25, vt=0x005C2350).
+    LoopingWeaponSoundAction action;
+    action.callBaseFirst = true;
+    action.stopSound = true;
+    action.soundHandleOffset = kShrinkLoopSoundOffset;
+    action.returnValue = 0;
+    return action;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)
