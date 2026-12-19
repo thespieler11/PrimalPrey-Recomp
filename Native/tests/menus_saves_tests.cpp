@@ -19294,10 +19294,15 @@ void testLiveMenuEndToEndPlayableLoop() {
                     "inspectedTrophy must be populated after plaque click");
         const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
         bool sawDetailPanel = false;
+        bool sawDetailImage = false;
         for (const auto& p : detailDl.primitives) {
             if (p.itemId == "trophy_detail") sawDetailPanel = true;
+            if (p.itemId == "trophy_detail_image" && p.kind == UiPrimitiveKind::ImageQuad) {
+                sawDetailImage = true;
+            }
         }
         pp::require(sawDetailPanel, "TrophyRoom must emit trophy_detail inspection panel");
+        pp::require(sawDetailImage, "TrophyRoom must emit trophy_detail_image thumbnail");
     }
 
     pp::require(live.openDinopedia(), "openDinopedia failed");
@@ -19316,11 +19321,20 @@ void testLiveMenuEndToEndPlayableLoop() {
                     "inspectedSpecies must be populated after card click");
         const UiDrawList detailDl = live.buildDrawList(1280.0f, 720.0f);
         bool sawDinoDetail = false;
+        bool sawDinoDetailImage = false;
         for (const auto& p : detailDl.primitives) {
             if (p.itemId == "dino_detail") sawDinoDetail = true;
+            if (p.itemId == "dino_detail_image" && p.kind == UiPrimitiveKind::ImageQuad) {
+                sawDinoDetailImage = true;
+            }
         }
         pp::require(sawDinoDetail, "Dinopedia must emit dino_detail inspection panel");
+        pp::require(sawDinoDetailImage, "Dinopedia must emit dino_detail_image thumbnail");
     }
+
+    pp::require(live.returnToMainMenu(), "returnToMainMenu from Dinopedia failed");
+    pp::require(!live.inspectedSpecies().has_value(),
+                "returnToMainMenu must clear inspectedSpecies");
 
     // 8. Sandbox Save round-trip in a fresh LiveMenuIntegration instance
     LiveMenuIntegration reloaded(store, catalog, &dinopedia);

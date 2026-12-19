@@ -775,6 +775,8 @@ bool LiveMenuIntegration::openCredits() {
 bool LiveMenuIntegration::returnToMainMenu() {
     pauseMenuOpen_ = false;
     settingsOpen_ = false;
+    inspectedTrophy_.reset();
+    inspectedSpecies_.reset();
     menu_.flow().transitionTo(ScreenId::MainMenu);
     syncRouterToScreen(ScreenId::MainMenu);
     lastStatus_ = "Main Menu";
@@ -1756,12 +1758,23 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     }
 
     if (inspectedTrophy_.has_value()) {
-        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, 280.0f};
+        const float thumbH = inspectedTrophy_->signAssetKey.empty() ? 0.0f : 84.0f;
+        const float detailH = std::max(
+            240.0f,
+            std::min(dl.viewportH - startY - 112.0f,
+                     56.0f + thumbH + static_cast<float>(inspectedTrophy_->detailLines.size()) * 22.0f + 16.0f));
+        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, detailH};
         pushRect(dl, detail, kPanelBg, kAccentGold, false, false, false, false, "trophy_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
                  inspectedTrophy_->title, kAccentGold, 16.0f, "trophy_detail_title");
-        float dy = detail.y + 48.0f;
+        float dy = detail.y + 46.0f;
+        if (!inspectedTrophy_->signAssetKey.empty()) {
+            pushImage(dl, {detail.x + 16.0f, dy, 76.0f, 76.0f},
+                      inspectedTrophy_->signAssetKey, "trophy_detail_image");
+            dy += thumbH;
+        }
         for (const auto& line : inspectedTrophy_->detailLines) {
+            if (dy + 18.0f > detail.y + detail.h - 10.0f) break;
             pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
                      line, kTextPrimary, 13.0f);
             dy += 22.0f;
@@ -1840,20 +1853,31 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     }
 
     if (inspectedSpecies_.has_value()) {
-        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, 290.0f};
+        const std::string previewKey = dinopediaPreviewAssetKey(inspectedSpecies_->speciesName);
+        const float thumbH = previewKey.empty() ? 0.0f : 84.0f;
+        const float detailH = std::max(
+            260.0f,
+            std::min(dl.viewportH - startY - 112.0f, 204.0f + thumbH));
+        const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, detailH};
         pushRect(dl, detail, kPanelBg, kAccentAmber, false, false, false, false, "dino_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
                  inspectedSpecies_->speciesName, kAccentGold, 16.0f, "dino_detail_title");
         pushBadge(dl, {detail.x + 16.0f, detail.y + 44.0f, 120.0f, 22.0f},
                   inspectedSpecies_->isCarnivore ? "Carnivore" : "Herbivore",
                   UiColor{54, 46, 40, 240}, kAccentAmber, "dino_detail_diet");
-        if (!inspectedSpecies_->description.empty()) {
-            pushText(dl, {detail.x + 16.0f, detail.y + 76.0f, detail.w - 32.0f, 60.0f},
-                     inspectedSpecies_->description, kTextPrimary, 12.0f);
+        float dy = detail.y + 74.0f;
+        if (!previewKey.empty()) {
+            pushImage(dl, {detail.x + 16.0f, dy, 76.0f, 76.0f}, previewKey, "dino_detail_image");
+            dy += thumbH;
         }
-        pushText(dl, {detail.x + 16.0f, detail.y + 148.0f, detail.w - 32.0f, 18.0f},
+        if (!inspectedSpecies_->description.empty()) {
+            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 56.0f},
+                     inspectedSpecies_->description, kTextPrimary, 12.0f);
+            dy += 62.0f;
+        }
+        pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
                  "Legs: " + std::to_string(inspectedSpecies_->numLegs), kTextSecondary, 12.0f);
-        pushText(dl, {detail.x + 16.0f, detail.y + 170.0f, detail.w - 32.0f, 18.0f},
+        pushText(dl, {detail.x + 16.0f, dy + 22.0f, detail.w - 32.0f, 18.0f},
                  "Run speed: " + std::to_string(inspectedSpecies_->runSpeed), kTextSecondary, 12.0f);
     }
 
