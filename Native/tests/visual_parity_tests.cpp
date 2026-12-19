@@ -848,6 +848,27 @@ object WeatherElementRain:WeatherElement
                       rainTodBatch.vertices[0].alpha == 120u &&
                       rainTodBatch.vertices[0].color[0] == 102u,
                   "weather particles darken to 0.40 moonlight floor at night preserving alpha");
+
+            // Fogged transient FX (e.g., blood impact) darken at night while keeping alpha intact.
+            TransientVisualFx bloodTodFx{};
+            bloodTodFx.kind = TransientFxKind::ImpactParticle;
+            bloodTodFx.assetStem = "blood";
+            bloodTodFx.position = {0.0f, 1.0f, 2.0f};
+            bloodTodFx.scale = 0.5f;
+            bloodTodFx.initialLifeSec = 0.5f;
+            bloodTodFx.remainingLifeSec = 0.5f;
+            pp::DrawBatch bloodTodBatch{};
+            const bool bloodTodOk = buildTransientFxBatch(
+                bloodTodFx, pp::identityMatrix(), {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                pp::TextureRef{}, bloodTodBatch, /*hasTextureSrv=*/false);
+            const std::uint8_t bloodDayRed = bloodTodOk ? bloodTodBatch.vertices[0].color[0] : 0u;
+            const std::uint8_t bloodDayAlpha = bloodTodOk ? bloodTodBatch.vertices[0].alpha : 0u;
+            applyTodLightingToBatch(bloodTodBatch, 0.0f, 0.0f);
+            check(bloodTodOk &&
+                      bloodTodBatch.vertices[0].color[0] < bloodDayRed &&
+                      bloodTodBatch.vertices[0].alpha == bloodDayAlpha &&
+                      !isUnfoggedTransientFxKind(bloodTodFx.kind),
+                  "fogged transient FX (blood) darkens at night while preserving alpha");
         }
     }
     } catch (const std::exception& e) {

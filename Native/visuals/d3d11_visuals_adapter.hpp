@@ -486,6 +486,9 @@ inline HRESULT submitTransientFxWithVisualFrame(
         return S_OK;
     }
     const bool fogEnabled = !isUnfoggedTransientFxKind(fx.kind);
+    if (fogEnabled) {
+        applyTodLightingToBatch(batch, binding.daylightFactor, binding.lightningFlash);
+    }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, fogEnabled);
     const pp::d3d11::BlendMode blendMode = isAdditiveTransientFxKind(fx.kind)
                                                ? pp::d3d11::BlendMode::Additive
