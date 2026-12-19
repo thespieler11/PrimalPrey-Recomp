@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SPlayer::vtable[22]` night-vision hour window and mode-transition gate)
+- **Changed:**
+  - `Native/core/equipment.hpp`:
+    - Added `<cmath>` include.
+    - Added `kNightVisionBinocsItemName = "NightVisionBinocs"` (exe `.data` `0x005FB12C`, pushed at `0x004B460D` in `SPlayer::vtable[22]` `0x004B3D1A`, `vt=0x005C43A0`).
+    - Added `kNightVisionHourEndExclusive = 5.0f` (`0x005C1D60` `f64=5.0`, compared at `0x004B45BD` / `0x004B4813`), `kNightVisionHourStartExclusive = 18.0f` (`0x005C4450` `f64=18.0`, compared at `0x004B45CD` / `0x004B4823`), `kPlayerOpticsModeOff = 0u`, and `kPlayerOpticsModeNightVision = 2u` (`[player+0x270]` at `0x004B484D` / `0x004B485C`).
+    - Added `isNightVisionHour(float)` (`std::isfinite(hour) && (hour < 5.0f || hour > 18.0f)`) and `shouldActivateNightVisionMode(float, bool, std::uint32_t)` (`isNightVisionHour(hour) && opticsActive && currentVisionMode == 0`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 73 verifying the constants, exclusive boundary checks (`4.99`/`5.0`/`18.0`/`18.01`/NaN), and mode activation gate.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3001` (`x64 Release build`): first invocation stalled >120s with no `3001*` files (cancelled; `unity-lock` reported `NOT_GAMING`); retry succeeded `Exit=0`, `9.92s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3002` (`x64 Release test`): `Exit=0`, `20.48s` (`20.41s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `3003` (`Win32 Release build`): `Exit=0`, `9.07s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3004` (`Win32 Release test`): `Exit=0`, `0.99s` (`0.92s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live `--walk --footstep-audio` CLI capture run (sandbox denied reading `Walk2967.ps1` inside `verify-1215`), hardware night-vision rendering, and full `SPlayer::vtable[22]` inventory/optics integration were not executed this turn.
+
 ## 2026-12-19 (Port `SDinosaur` `"Dinosaur"` sound group name, `SplashSound` cap, and collector)
 - **Changed:**
   - `Native/core/sound_refs.hpp` & `Native/core/sound_refs.cpp`:

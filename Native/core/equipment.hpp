@@ -3,6 +3,7 @@
 #include "core/hunt.hpp"
 #include "core/sss.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -183,6 +184,32 @@ inline EquipmentScript parseEquipmentScript(const sss::Document& doc) {
 
 inline EquipmentScript parseEquipmentScript(std::string_view text) {
     return parseEquipmentScript(sss::parse(text));
+}
+
+// Exe parity: SPlayer::vtable[22] (vt=0x005C43A0, entry 0x004B3D1A).
+// Block A (0x004B4598..0x004B4639) and Block B (0x004B47EE..0x004B488E):
+//   - Calls world->getHour() (0x47094f -> 0x472fdb -> 0x451350), converts int to float.
+//   - Compares against 5.0 (0x005C1D60 f64) at 0x004B45BD/0x004B4813 and
+//     18.0 (0x005C4450 f64) at 0x004B45CD/0x004B4823.
+//   - Night-vision window is active when hour < 5.0 || hour > 18.0.
+//   - Block A searches inventory list [player+0x220] for "NightVisionBinocs" (0x005FB12C).
+//   - Block B checks [player+0x200] == 1 (optics active) and switches [player+0x270]
+//     from 0 (off) to 2 (night vision).
+inline constexpr const char* kNightVisionBinocsItemName = "NightVisionBinocs";
+inline constexpr float kNightVisionHourEndExclusive = 5.0f;
+inline constexpr float kNightVisionHourStartExclusive = 18.0f;
+inline constexpr std::uint32_t kPlayerOpticsModeOff = 0u;
+inline constexpr std::uint32_t kPlayerOpticsModeNightVision = 2u;
+
+inline bool isNightVisionHour(float hour) noexcept {
+    return std::isfinite(hour) &&
+           (hour < kNightVisionHourEndExclusive || hour > kNightVisionHourStartExclusive);
+}
+
+inline bool shouldActivateNightVisionMode(float hour,
+                                          bool opticsActive,
+                                          std::uint32_t currentVisionMode) noexcept {
+    return isNightVisionHour(hour) && opticsActive && currentVisionMode == kPlayerOpticsModeOff;
 }
 
 } // namespace pp

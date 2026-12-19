@@ -6024,6 +6024,32 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(pp::collectDinoSplashSoundReferences(refs, "Quetzalcoatlus").empty());
     }
 
+    // 73. SPlayer::vtable[22] night-vision hour window and mode transition (0x004B4580..0x004B488E).
+    {
+        FR_REQUIRE(std::string_view(pp::kNightVisionBinocsItemName) == "NightVisionBinocs");
+        FR_REQUIRE_NEAR(pp::kNightVisionHourEndExclusive, 5.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::kNightVisionHourStartExclusive, 18.0f, 1e-6f);
+        FR_REQUIRE(pp::kPlayerOpticsModeOff == 0u);
+        FR_REQUIRE(pp::kPlayerOpticsModeNightVision == 2u);
+
+        // Exclusive boundary checks: hour < 5.0 || hour > 18.0.
+        FR_REQUIRE(pp::isNightVisionHour(0.0f));
+        FR_REQUIRE(pp::isNightVisionHour(4.99f));
+        FR_REQUIRE(!pp::isNightVisionHour(5.0f));
+        FR_REQUIRE(!pp::isNightVisionHour(12.0f));
+        FR_REQUIRE(!pp::isNightVisionHour(18.0f));
+        FR_REQUIRE(pp::isNightVisionHour(18.01f));
+        FR_REQUIRE(pp::isNightVisionHour(23.0f));
+        FR_REQUIRE(!pp::isNightVisionHour(std::numeric_limits<float>::quiet_NaN()));
+
+        // Mode activation gate: night hour && optics active && mode currently Off (0).
+        FR_REQUIRE(pp::shouldActivateNightVisionMode(4.0f, true, pp::kPlayerOpticsModeOff));
+        FR_REQUIRE(pp::shouldActivateNightVisionMode(19.0f, true, pp::kPlayerOpticsModeOff));
+        FR_REQUIRE(!pp::shouldActivateNightVisionMode(12.0f, true, pp::kPlayerOpticsModeOff));
+        FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, false, pp::kPlayerOpticsModeOff));
+        FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, true, pp::kPlayerOpticsModeNightVision));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
