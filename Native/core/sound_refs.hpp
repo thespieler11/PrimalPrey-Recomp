@@ -196,4 +196,44 @@ inline constexpr std::string_view resolvePlayerSoundName(std::uint32_t slot) noe
     return slot < kPlayerSoundNames.size() ? kPlayerSoundNames[slot] : std::string_view{};
 }
 
+// Footstep & quicksand slot range within kPlayerSoundNames (0x004B0BB0..0x004B115E).
+inline constexpr std::uint32_t kPlayerFootstepSlotFirst = 0u;
+inline constexpr std::uint32_t kPlayerFootstepSlotLast = 7u;
+inline constexpr std::uint32_t kPlayerQuicksandSoundSlot = 8u;
+
+enum class PlayerFootstepSurface : std::uint8_t {
+    Default = 0u,   // slots 0..1: footstep01/02
+    Water = 1u,     // slots 2..3: footstep-water01/02
+    Mud = 2u,       // slots 4..5: footstep-mud01/02
+    Stone = 3u,     // slots 6..7: footstep-stone01/02
+    Quicksand = 4u, // slot 8:     player-in-quicksand
+};
+
+inline constexpr bool isPlayerFootstepSoundSlot(std::uint32_t slot) noexcept {
+    return slot <= kPlayerQuicksandSoundSlot;
+}
+
+inline constexpr std::uint32_t selectPlayerFootstepSoundSlot(PlayerFootstepSurface surface,
+                                                             bool alternate) noexcept {
+    const std::uint32_t offset = alternate ? 1u : 0u;
+    switch (surface) {
+    case PlayerFootstepSurface::Default:
+        return 0u + offset;
+    case PlayerFootstepSurface::Water:
+        return 2u + offset;
+    case PlayerFootstepSurface::Mud:
+        return 4u + offset;
+    case PlayerFootstepSurface::Stone:
+        return 6u + offset;
+    case PlayerFootstepSurface::Quicksand:
+        return kPlayerQuicksandSoundSlot;
+    }
+    return 0u + offset;
+}
+
+inline constexpr std::string_view resolvePlayerFootstepSoundName(PlayerFootstepSurface surface,
+                                                                 bool alternate) noexcept {
+    return resolvePlayerSoundName(selectPlayerFootstepSoundSlot(surface, alternate));
+}
+
 } // namespace pp

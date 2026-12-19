@@ -378,6 +378,10 @@ struct FieldPlayerConfig {
     float sprintMoveNoise = 1.00f;
     float gunshotImpulseNoise = 2.5f;        // Multiplier on hearing range when weapon fires
     bool gunshotAlertsWildlife = true;
+    bool emitFootstepAudioCues = false;      // Opt-in: emits PlayerSounds slots 0..8 during horizontal travel
+    float footstepStrideMeters = 1.6f;       // PLACEHOLDER: pending PrimalPrey.exe parity
+    float crouchFootstepStrideMultiplier = 0.75f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float sprintFootstepStrideMultiplier = 1.25f; // PLACEHOLDER: pending PrimalPrey.exe parity
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell session policy defaults (dt cap, trace/freeze/exhaustion flags).
@@ -418,6 +422,7 @@ struct FieldPlayerPose {
     float noiseOverride = 0.0f;
     bool lineOfSightBlocked = false;
     bool coverScentActive = false;           // Equip.sss CoverScent active state
+    PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default;
 };
 
 struct FieldSessionInput {
@@ -450,6 +455,8 @@ struct FieldPlayerState {
     float type3EffectTimerRemainingSeconds = 0.0f; // SPlayer::vtable[27] (0x004B6093): 30.0f on damageType == 3
     float noiseLevel = 0.0f;
     float visibility = 1.0f;
+    float footstepDistanceAccum = 0.0f;
+    bool footstepAlternate = false;
     std::uint64_t chargeHitsTaken = 0u;
 };
 
@@ -1046,6 +1053,46 @@ public:
 
         player_.visibility = dfs::computePlayerVisibility(input.player, config_.player);
         player_.noiseLevel = dfs::computePlayerNoise(input.player, resolvedVelocity, config_.player);
+
+        // Emit opt-in PlayerSounds footsteps (slots 0..7) or quicksand (slot 8) on horizontal travel.
+        if (config_.player.emitFootstepAudioCues && hadPrevPose && input.player.present &&
+            !player_.downed && std::isfinite(config_.player.footstepStrideMeters) &&
+            config_.player.footstepStrideMeters > 0.0f) {
+            const double dx = static_cast<double>(nextFootPos.x) - static_cast<double>(prevFootPos.x);
+            const double dz = static_cast<double>(nextFootPos.z) - static_cast<double>(prevFootPos.z);
+            const double horizDist = std::hypot(dx, dz);
+            double strideMult = 1.0;
+            if (player_.stance == GroundStance::Crouching &&
+                std::isfinite(config_.player.crouchFootstepStrideMultiplier) &&
+                config_.player.crouchFootstepStrideMultiplier > 0.0f) {
+                strideMult = static_cast<double>(config_.player.crouchFootstepStrideMultiplier);
+            } else if (player_.stance == GroundStance::Sprinting &&
+                       std::isfinite(config_.player.sprintFootstepStrideMultiplier) &&
+                       config_.player.sprintFootstepStrideMultiplier > 0.0f) {
+                strideMult = static_cast<double>(config_.player.sprintFootstepStrideMultiplier);
+            }
+            const double stride = static_cast<double>(config_.player.footstepStrideMeters) * strideMult;
+            if (std::isfinite(horizDist) && horizDist > 0.0 && std::isfinite(stride) && stride > 0.0) {
+                const double accum = static_cast<double>(player_.footstepDistanceAccum) + horizDist;
+                if (accum >= stride) {
+                    FieldAudioCueEvent footstepCue{};
+                    footstepCue.actorId = player_.id;
+                    footstepCue.position = player_.footPosition;
+                    footstepCue.soundGroup = kPlayerSoundGroup;
+                    footstepCue.soundSlot = selectPlayerFootstepSoundSlot(
+                        input.player.footstepSurface, player_.footstepAlternate);
+                    const std::string_view footstepName = resolvePlayerSoundName(footstepCue.soundSlot);
+                    if (!footstepName.empty()) {
+                        footstepCue.soundName = footstepName.data();
+                    }
+                    result.audioCues.push_back(footstepCue);
+                    player_.footstepAlternate = !player_.footstepAlternate;
+                    player_.footstepDistanceAccum = dfs::safeNarrowF(std::fmod(accum, stride));
+                } else {
+                    player_.footstepDistanceAccum = dfs::safeNarrowF(accum);
+                }
+            }
+        }
 
         // 3. Snapshot pre-shot wildlife state and step weapon against moving actor bounds.
         std::vector<WildlifeBehaviorState> preTickBehaviors;

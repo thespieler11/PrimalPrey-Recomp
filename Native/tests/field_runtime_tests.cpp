@@ -5365,6 +5365,114 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(deathNames[1] == "player-death");
     }
 
+    // 61. PlayerSounds footstep/quicksand slot mapping (slots 0..8), AudioCueRouter counter,
+    //     and opt-in FieldSession footstep cue emission across surfaces and stances.
+    {
+        static_assert(pp::isPlayerFootstepSoundSlot(0u));
+        static_assert(pp::isPlayerFootstepSoundSlot(7u));
+        static_assert(pp::isPlayerFootstepSoundSlot(8u));
+        static_assert(!pp::isPlayerFootstepSoundSlot(9u));
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Default, false) == 0u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Default, true) == 1u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Water, false) == 2u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Water, true) == 3u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Mud, false) == 4u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Mud, true) == 5u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Stone, false) == 6u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Stone, true) == 7u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Quicksand, false) == 8u);
+        static_assert(pp::selectPlayerFootstepSoundSlot(pp::PlayerFootstepSurface::Quicksand, true) == 8u);
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Default, false) == "footstep01");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Default, true) == "footstep02");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Water, false) == "footstep-water01");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Water, true) == "footstep-water02");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Mud, false) == "footstep-mud01");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Mud, true) == "footstep-mud02");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Stone, false) == "footstep-stone01");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Stone, true) == "footstep-stone02");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Quicksand, false) == "player-in-quicksand");
+        FR_REQUIRE(pp::resolvePlayerFootstepSoundName(pp::PlayerFootstepSurface::Quicksand, true) == "player-in-quicksand");
+
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+
+        pp::FieldSessionConfig cfg{};
+        cfg.player.emitFootstepAudioCues = true;
+        cfg.player.footstepStrideMeters = 1.0f;
+        cfg.player.crouchFootstepStrideMultiplier = 0.5f;
+        cfg.player.sprintFootstepStrideMultiplier = 2.0f;
+        cfg.mission.missionId = "footstep_cues";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldSession session(cfg, {});
+        pp::AudioCueRouter router;
+        pp::FieldSessionInput in{};
+        in.player.present = true;
+        in.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+        auto stepTo = [&](float z, pp::PlayerFootstepSurface surf,
+                          pp::GroundStance stance = pp::GroundStance::Standing) {
+            in.player.footPosition = pp::Point{0.0f, 0.0f, z};
+            in.player.eyePosition = pp::Point{0.0f, 1.6f, z};
+            in.player.footstepSurface = surf;
+            in.player.stance = stance;
+            auto res = session.step(in, 0.05f, flatGround);
+            for (const auto& cue : res.audioCues) {
+                (void)router.submitCue(cue);
+            }
+            return res;
+        };
+
+        // First pose establishes prevPose -> no footstep yet.
+        const auto s0 = stepTo(0.0f, pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(s0.audioCues.empty());
+
+        // Move 1.0m on Default -> slot 0 ("footstep01").
+        const auto s1 = stepTo(1.0f, pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(s1.audioCues.size() == 1u);
+        FR_REQUIRE(s1.audioCues[0].soundSlot == 0u);
+        FR_REQUIRE(std::string_view(s1.audioCues[0].soundName) == "footstep01");
+
+        // Move 1.0m on Water (alternate=true) -> slot 3 ("footstep-water02").
+        const auto s2 = stepTo(2.0f, pp::PlayerFootstepSurface::Water);
+        FR_REQUIRE(s2.audioCues.size() == 1u);
+        FR_REQUIRE(s2.audioCues[0].soundSlot == 3u);
+        FR_REQUIRE(std::string_view(s2.audioCues[0].soundName) == "footstep-water02");
+
+        // Move 0.5m crouched on Mud (stride=0.5m, alternate=false) -> slot 4 ("footstep-mud01").
+        const auto s3 = stepTo(2.5f, pp::PlayerFootstepSurface::Mud, pp::GroundStance::Crouching);
+        FR_REQUIRE(s3.audioCues.size() == 1u);
+        FR_REQUIRE(s3.audioCues[0].soundSlot == 4u);
+        FR_REQUIRE(std::string_view(s3.audioCues[0].soundName) == "footstep-mud01");
+
+        // Move 1.0m sprinting (stride=2.0m) -> no cue yet; then another 1.0m -> slot 7 ("footstep-stone02").
+        const auto s4 = stepTo(3.5f, pp::PlayerFootstepSurface::Stone, pp::GroundStance::Sprinting);
+        FR_REQUIRE(s4.audioCues.empty());
+        const auto s5 = stepTo(4.5f, pp::PlayerFootstepSurface::Stone, pp::GroundStance::Sprinting);
+        FR_REQUIRE(s5.audioCues.size() == 1u);
+        FR_REQUIRE(s5.audioCues[0].soundSlot == 7u);
+        FR_REQUIRE(std::string_view(s5.audioCues[0].soundName) == "footstep-stone02");
+
+        // Large jump on Quicksand emits exactly one cue (bounded burst) with slot 8.
+        const auto s6 = stepTo(20.5f, pp::PlayerFootstepSurface::Quicksand);
+        FR_REQUIRE(s6.audioCues.size() == 1u);
+        FR_REQUIRE(s6.audioCues[0].soundSlot == pp::kPlayerQuicksandSoundSlot);
+        FR_REQUIRE(std::string_view(s6.audioCues[0].soundName) == "player-in-quicksand");
+
+        FR_REQUIRE(router.stats().playerFootstepCues == 5u);
+        FR_REQUIRE(router.stats().playerHurtCues == 0u);
+        FR_REQUIRE(router.stats().playerDeathCues == 0u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

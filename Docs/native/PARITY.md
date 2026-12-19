@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `PlayerSounds` footsteps `0..7` and quicksand `8` slot mapping into `sound_refs`, `AudioCueRouter`, and opt-in `FieldSession`)
+- **Added / Wired:**
+  - `Native/core/sound_refs.hpp`:
+    - Added `kPlayerFootstepSlotFirst` (`0`), `kPlayerFootstepSlotLast` (`7`), `kPlayerQuicksandSoundSlot` (`8`), `PlayerFootstepSurface` (`Default`, `Water`, `Mud`, `Stone`, `Quicksand`), `isPlayerFootstepSoundSlot`, `selectPlayerFootstepSoundSlot`, and `resolvePlayerFootstepSoundName`, mapping to the exact slot indices in `kPlayerSoundNames` (`.data` `0x005FAC64..0x005FAD6C`, `[SPlayer+0x1ac]` code xrefs `0x004B0BB0..0x004B115E`).
+  - `Native/core/audio_router.hpp`:
+    - Added `isPlayerFootstepCue(soundGroup, soundSlot)`, `AudioRouterStats::playerFootstepCues`, and incremented it in `AudioCueRouter::submitCue`.
+  - `Native/core/field_session.hpp`:
+    - Added opt-in footstep cue emission (`FieldPlayerConfig::emitFootstepAudioCues`, default `false`; placeholder stride values `footstepStrideMeters = 1.6f`, `crouchFootstepStrideMultiplier = 0.75f`, `sprintFootstepStrideMultiplier = 1.25f`), `FieldPlayerPose::footstepSurface`, and `FieldPlayerState` accumulators (`footstepDistanceAccum`, `footstepAlternate`).
+    - In `FieldSession::step`, horizontal travel emits alternating `PlayerSounds` slots `0..7` (or `8` for quicksand) with `soundName` populated via `resolvePlayerSoundName`, bounded to at most one cue per tick via `std::fmod` on large teleports.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 61 verifying all 5 `PlayerFootstepSurface` mappings (slots `0..8`), alternating pairs, `AudioCueRouter::stats().playerFootstepCues`, crouch/sprint stride multipliers, and bounded teleport emission (with a dummy `Required` objective so `freezeSimulationOnMissionEnd` keeps the session active).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2943` (`x64 Release build`): `Exit=0`, `24.09s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2944` (`x64 Release test`): `Exit=8` (caught empty `objectives` freezing block 61 in `field_runtime_synthetic` line 5436; fixed by adding a `Required` objective).
+  - `2945` (`x64 Release build`): `Exit=0`, `9.79s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2946` (`x64 Release test`): `Exit=0`, `21.63s`, archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2947` (`Win32 Release build`): `Exit=0`, `11.47s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2948` (`Win32 Release test`): `Exit=0`, `3.45s`, archive manifest verified, **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), connecting terrain/water material classification to `FieldPlayerPose::footstepSurface`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `PlayerSounds` slot-to-name resolution into `AudioCueRouter` & `FieldSession`; fix `distSq == 0.0f` distance cull)
 - **Added / Fixed:**
   - `Native/core/audio_router.hpp`:
