@@ -16773,6 +16773,55 @@ void testMenuControllerRemainingInputTrimming() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testSandboxBindHelperTrimming() {
+    using namespace pp::profile;
+
+    pp::SaveScript script;
+    upsertBindRecord(script, "SPACE", "+jump", "+alt", true);
+    upsertBindRecord(script, "W", "+forward", "", true);
+
+    // Blank / whitespace-only guards return false / 0 without mutating.
+    pp::require(!hasBindKey(script, " \t\r\n "), "bind-trim: hasBindKey rejects blank");
+    pp::require(!hasSecondaryBind(script, " \t "), "bind-trim: hasSecondaryBind rejects blank");
+    pp::require(!setSecondaryBind(script, " \t ", "+x"), "bind-trim: setSecondaryBind rejects blank");
+    pp::require(!promoteSecondaryBind(script, " \t "), "bind-trim: promoteSecondaryBind rejects blank");
+    pp::require(!clearSecondaryBind(script, " \t "), "bind-trim: clearSecondaryBind rejects blank");
+    pp::require(replaceBindCommand(script, " \t ", "+x") == 0u,
+                "bind-trim: replaceBindCommand returns 0 for blank oldCommand");
+
+    // Leading/trailing ASCII whitespace is trimmed on lookups and mutators.
+    pp::require(hasBindKey(script, "  SPACE  "), "bind-trim: hasBindKey trims key");
+    pp::require(hasSecondaryBind(script, "\tSPACE\r\n"), "bind-trim: hasSecondaryBind trims key");
+    pp::require(!hasSecondaryBind(script, "  W  "), "bind-trim: hasSecondaryBind false when empty");
+
+    pp::require(setSecondaryBind(script, "  W  ", "+sprint"),
+                "bind-trim: setSecondaryBind trims key");
+    pp::require(getLastBindRecord(script, "W")->secondaryCommand == "+sprint",
+                "bind-trim: setSecondaryBind updated W");
+
+    pp::require(promoteSecondaryBind(script, "  W  "),
+                "bind-trim: promoteSecondaryBind trims key");
+    const auto wAfterPromote = getLastBindRecord(script, "W");
+    pp::require(wAfterPromote.has_value() &&
+                    wAfterPromote->primaryCommand == "+sprint" &&
+                    wAfterPromote->secondaryCommand.empty(),
+                "bind-trim: promoteSecondaryBind promoted secondary");
+
+    pp::require(clearSecondaryBind(script, "  SPACE  "),
+                "bind-trim: clearSecondaryBind trims key");
+    pp::require(getLastBindRecord(script, "SPACE")->secondaryCommand.empty(),
+                "bind-trim: clearSecondaryBind cleared secondary");
+
+    // replaceBindCommand trims both oldCommand and newCommand and rejects whitespace-only newCommand.
+    expectThrow([&] { (void)replaceBindCommand(script, "+jump", " \t "); },
+                "bind-trim: replaceBindCommand rejects whitespace-only newCommand");
+    pp::require(replaceBindCommand(script, "  +jump  ", "  +hop  ") == 1u &&
+                    getLastBindRecord(script, "SPACE")->primaryCommand == "+hop",
+                "bind-trim: replaceBindCommand trims old and new commands");
+    pp::require(replaceBindCommand(script, "  +hop  ", "+hop") == 0u,
+                "bind-trim: replaceBindCommand no-ops when trimmed commands match");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16924,6 +16973,7 @@ int main(int argc, char** argv) {
         testMenuControllerConfigBackupAndPrefixTrimming();
         testMenuControllerProfileBackupAndEpisodeMarkerTrimming();
         testMenuControllerRemainingInputTrimming();
+        testSandboxBindHelperTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

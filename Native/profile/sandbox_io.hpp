@@ -1200,12 +1200,13 @@ inline std::vector<std::string> listBindCommands(const SaveScript& script) {
 // Clears the secondary command slot of the last-wins bind record for <key>.
 // Returns false if <key> has no binding or its secondary command is already empty.
 inline bool clearSecondaryBind(SaveScript& script, std::string_view key) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
-            it->args[0].text == key) {
+            it->args[0].text == trimmed) {
             if (it->args[2].text.empty()) {
                 return false;
             }
@@ -1219,10 +1220,11 @@ inline bool clearSecondaryBind(SaveScript& script, std::string_view key) {
 // Returns true if the active (last-wins) bind record for <key> has a non-empty
 // secondary command.
 inline bool hasSecondaryBind(const SaveScript& script, std::string_view key) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
-    const auto rec = getLastBindRecord(script, key);
+    const auto rec = getLastBindRecord(script, trimmed);
     return rec.has_value() && !rec->secondaryCommand.empty();
 }
 
@@ -1232,14 +1234,15 @@ inline bool hasSecondaryBind(const SaveScript& script, std::string_view key) {
 inline bool setSecondaryBind(SaveScript& script,
                              std::string_view key,
                              std::string_view secondaryCommand) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
     detail::validateNoLineBreakOrNull(secondaryCommand,
                                       "bind secondary command contains illegal character");
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
-            it->args[0].text == key) {
+            it->args[0].text == trimmed) {
             if (it->args[2].quoted) {
                 for (unsigned char c : secondaryCommand) {
                     require(c != '"', "bind secondary command must not contain quotes");
@@ -1256,12 +1259,13 @@ inline bool setSecondaryBind(SaveScript& script,
 // the primary slot and clears the secondary slot. Returns false if <key> is empty,
 // has no binding, or has an empty secondary command.
 inline bool promoteSecondaryBind(SaveScript& script, std::string_view key) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
-            it->args[0].text == key) {
+            it->args[0].text == trimmed) {
             if (it->args[2].text.empty()) {
                 return false;
             }
@@ -1279,13 +1283,15 @@ inline bool promoteSecondaryBind(SaveScript& script, std::string_view key) {
 inline std::size_t replaceBindCommand(SaveScript& script,
                                       std::string_view oldCommand,
                                       std::string_view newCommand) {
-    if (oldCommand.empty()) {
+    const std::string_view trimmedOld = detail::trimAscii(oldCommand);
+    if (trimmedOld.empty()) {
         return 0;
     }
-    require(!newCommand.empty(), "bind replacement command must not be empty");
-    detail::validateNoLineBreakOrNull(newCommand,
+    const std::string_view trimmedNew = detail::trimAscii(newCommand);
+    require(!trimmedNew.empty(), "bind replacement command must not be empty");
+    detail::validateNoLineBreakOrNull(trimmedNew,
                                       "bind replacement command contains illegal character");
-    if (oldCommand == newCommand) {
+    if (trimmedOld == trimmedNew) {
         return 0;
     }
     bool needsQuoteCheck = false;
@@ -1293,14 +1299,14 @@ inline std::size_t replaceBindCommand(SaveScript& script,
         if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
             continue;
         }
-        if ((entry.args[1].text == oldCommand && entry.args[1].quoted) ||
-            (entry.args[2].text == oldCommand && entry.args[2].quoted)) {
+        if ((entry.args[1].text == trimmedOld && entry.args[1].quoted) ||
+            (entry.args[2].text == trimmedOld && entry.args[2].quoted)) {
             needsQuoteCheck = true;
             break;
         }
     }
     if (needsQuoteCheck) {
-        for (unsigned char c : newCommand) {
+        for (unsigned char c : trimmedNew) {
             require(c != '"', "bind replacement command must not contain quotes");
         }
     }
@@ -1309,12 +1315,12 @@ inline std::size_t replaceBindCommand(SaveScript& script,
         if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
             continue;
         }
-        if (entry.args[1].text == oldCommand) {
-            entry.args[1].text = std::string(newCommand);
+        if (entry.args[1].text == trimmedOld) {
+            entry.args[1].text = std::string(trimmedNew);
             ++replaced;
         }
-        if (entry.args[2].text == oldCommand) {
-            entry.args[2].text = std::string(newCommand);
+        if (entry.args[2].text == trimmedOld) {
+            entry.args[2].text = std::string(trimmedNew);
             ++replaced;
         }
     }
@@ -1355,10 +1361,11 @@ inline std::size_t countBindRecords(const SaveScript& script) {
 
 // Returns true if <key> has an active bind record.
 inline bool hasBindKey(const SaveScript& script, std::string_view key) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
-    return getLastBindRecord(script, key).has_value();
+    return getLastBindRecord(script, trimmed).has_value();
 }
 
 // Copies the last-wins binding from <srcKey> to <dstKey>.
