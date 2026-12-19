@@ -110,6 +110,9 @@ struct WalkActionConfig {
     pp::input::Control keyReload = pp::input::Control::R;
     pp::input::Control keyPayloadNext = pp::input::Control::Q;
     pp::input::Control keyPayloadPrev = pp::input::Control::Count;
+    // Original binary command names: "usebinoculars" (0x005FB1D0), "usenightvision" (0x005FB11C).
+    pp::input::Control keyBinocularsToggle = pp::input::Control::B;
+    pp::input::Control keyNightVisionToggle = pp::input::Control::N;
 
     // XInput bindings (active when focused & connected; Control::Count disables).
     // padFire/padAim support LT/RT trigger hysteresis or digital buttons;
@@ -134,6 +137,8 @@ struct WalkActionInput {
     bool payloadSwitchPressed = false;   // True when payloadSwitchDelta != 0
     bool payloadNextPressed = false;     // True when payloadSwitchDelta > 0
     bool payloadPrevPressed = false;     // True when payloadSwitchDelta < 0
+    bool binocularsTogglePressed = false;  // Rising edge for usebinoculars toggle
+    bool nightVisionTogglePressed = false; // Rising edge for usenightvision toggle
     std::int32_t payloadSwitchDelta = 0; // Signed step count (+ next, - prev)
     std::int32_t mouseWheelNotches = 0;  // Vertical mouse wheel notches this frame
 
@@ -204,7 +209,9 @@ inline bool walkActionConfigUsesCtrl(const WalkActionConfig& config) noexcept {
            config.keyAim == Control::Ctrl ||
            config.keyReload == Control::Ctrl ||
            config.keyPayloadNext == Control::Ctrl ||
-           config.keyPayloadPrev == Control::Ctrl;
+           config.keyPayloadPrev == Control::Ctrl ||
+           config.keyBinocularsToggle == Control::Ctrl ||
+           config.keyNightVisionToggle == Control::Ctrl;
 }
 
 namespace walk_device_detail {
@@ -1429,6 +1436,10 @@ private:
         out.payloadNextPressed = (payloadDelta > 0);
         out.payloadPrevPressed = (payloadDelta < 0);
         out.payloadSwitchPressed = (payloadDelta != 0);
+        out.binocularsTogglePressed =
+            readDesktopActionControl(desktopFrame.pressed, cfg.keyBinocularsToggle);
+        out.nightVisionTogglePressed =
+            readDesktopActionControl(desktopFrame.pressed, cfg.keyNightVisionToggle);
 
         actionState_.prevFireHeld = out.fireHeld;
         actionState_.prevAimHeld = out.aimHeld;

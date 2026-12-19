@@ -243,6 +243,8 @@ struct CliOptions {
     bool walkMode = false;
     bool audioDistanceCull = false;
     bool footstepAudio = false;
+    bool binoculars = false;
+    bool nightVision = false;
     std::optional<double> walkSeconds;
     std::optional<double> animationTime;
 };
@@ -656,7 +658,7 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> [<output_png>]"
               << " [--fly | --walk | --walk-seconds <seconds>]"
-              << " [--audio-cull] [--footstep-audio]"
+              << " [--audio-cull] [--footstep-audio] [--binoculars] [--night-vision]"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
               << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
@@ -1081,6 +1083,10 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             opts.audioDistanceCull = true;
         } else if (arg == "--footstep-audio") {
             opts.footstepAudio = true;
+        } else if (arg == "--binoculars") {
+            opts.binoculars = true;
+        } else if (arg == "--night-vision") {
+            opts.nightVision = true;
         } else if (arg == "--walk-seconds") {
             if (i + 1 >= argc || opts.walkSeconds.has_value()) {
                 return false;
@@ -12592,6 +12598,13 @@ int main(int argc, char** argv) {
                     bridgeCfg.enableHudStatus = opts.walkMode;
                     bridgeCfg.enableAudioDistanceCull = opts.walkMode || opts.audioDistanceCull;
                     bridgeCfg.enableFootstepAudioCues = opts.walkMode || opts.footstepAudio;
+                    if (opts.fogSeconds.has_value()) {
+                        bridgeCfg.runtime.timeOfDayHourOverride =
+                            static_cast<int>(*opts.fogSeconds / 3600);
+                    }
+                    if (opts.nightVision) {
+                        bridgeCfg.runtime.session.hasNightVisionBinocs = true;
+                    }
                     if (placedModels->huntProjectiles.has_value()) {
                         pp::applyProjectileScriptToBridgeConfig(
                             bridgeCfg, *placedModels->huntProjectiles);
@@ -12607,6 +12620,12 @@ int main(int argc, char** argv) {
                             ? &(*placedModels->huntDinosaurs)
                             : nullptr,
                         bridgeCfg));
+                    if (opts.nightVision || opts.binoculars) {
+                        if (opts.nightVision) {
+                            fieldBridge->setHasNightVisionBinocs(true);
+                        }
+                        fieldBridge->setBinocularsActive(true);
+                    }
                     const fs::path siblingAudioDir = pp::resolveSiblingAudioDir(opts.catalogPath);
                     std::error_code audioEc;
                     if (!siblingAudioDir.empty() &&

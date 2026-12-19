@@ -6192,6 +6192,29 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!bridge.isNightVisionActive());
         bridge.setBinocularsActive(true);
         FR_REQUIRE(bridge.isNightVisionActive());
+
+        // Block 76: WalkActionInput optics toggles (usebinoculars / usenightvision) via stepLive.
+        pp::WalkActionConfig actCfg{};
+        FR_REQUIRE(actCfg.keyBinocularsToggle == pp::input::Control::B);
+        FR_REQUIRE(actCfg.keyNightVisionToggle == pp::input::Control::N);
+        actCfg.keyBinocularsToggle = pp::input::Control::Ctrl;
+        FR_REQUIRE(pp::walkActionConfigUsesCtrl(actCfg));
+
+        const pp::input::WalkInput zeroWalk{};
+        const pp::input::Pad zeroPad{};
+        pp::WalkActionInput bPress{};
+        bPress.binocularsTogglePressed = true;
+        bridge.stepLive(walkRuntime, zeroWalk, bPress, zeroPad, true, 0.016f);
+        FR_REQUIRE(!bridge.isNightVisionActive());
+
+        pp::WalkActionInput nPress{};
+        nPress.nightVisionTogglePressed = true;
+        bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, true, 0.016f);
+        FR_REQUIRE(bridge.isNightVisionActive());
+
+        // Unfocused toggle press must be ignored.
+        bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, false, 0.016f);
+        FR_REQUIRE(bridge.isNightVisionActive());
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

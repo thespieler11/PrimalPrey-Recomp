@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire live optics toggles into WalkDevice/FieldBridge/zone_capture & WARP night-vision pixel test)
+- **Changed:**
+  - `Native/renderer/walk_device.hpp`:
+    - Added `WalkActionConfig::keyBinocularsToggle` (`Control::B`, original binary command `"usebinoculars"` `.data` `0x005FB1D0`) and `keyNightVisionToggle` (`Control::N`, original binary command `"usenightvision"` `.data` `0x005FB11C`), included both in `walkActionConfigUsesCtrl`, added `WalkActionInput::binocularsTogglePressed` / `nightVisionTogglePressed`, and populated both from `desktopFrame.pressed`. (Default key bindings remain covered by `// PLACEHOLDER: pending PrimalPrey.exe parity` on `WalkActionConfig`.)
+  - `Native/renderer/field_bridge.hpp`:
+    - Wired `if (focused && (actions.binocularsTogglePressed || actions.nightVisionTogglePressed)) toggleBinoculars();` into `FieldBridge::stepLive(...)`.
+  - `Native/renderer/zone_capture.cpp`:
+    - Added CLI flags `--binoculars` and `--night-vision`, propagated `opts.fogSeconds / 3600` to `bridgeCfg.runtime.timeOfDayHourOverride`, set `hasNightVisionBinocs = true` for `--night-vision`, and called `fieldBridge->setBinocularsActive(true)` for `--night-vision` / `--binoculars`.
+  - `Native/tests/boundary_render_tests.cpp`:
+    - Added WARP D3D11 pixel test `testFieldNightVisionOverlayWarp` verifying inactive/disabled overlays leave the center pixel equal to clear RGB while active night-vision tints green (`dG > 20`, `dG > dR && dG > dB`).
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 76 assertions inside the night-vision test block covering `WalkActionConfig` defaults, `walkActionConfigUsesCtrl`, focused `stepLive` toggles for `binocularsTogglePressed` / `nightVisionTogglePressed`, and unfocused press ignoring.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3015` (`x64 Release build`): `Exit=0`, `25.08s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3016` (`x64 Release test`): first invocation stalled >180s with no `3016*` files (cancelled; `NOT_GAMING`); retry `Exit=0`, `21.93s` (`21.35s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU).
+  - `3017` (`Win32 Release build`): first invocation stalled >120s (cancelled); retry `Exit=0`, `9.13s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3018` (`Win32 Release test`): `Exit=0`, `1.12s` (`1.05s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Hardware D3D11 offscreen capture with `--night-vision --fog-seconds`, exact `SDENightVision` tint/alpha curve, and original 1.0.0.1 default keyboard bindings for `usebinoculars` / `usenightvision`.
+
 ## 2026-12-19 (Wire night-vision overlay tint pass and optics toggle mutators into FieldReticle, FieldRuntime & FieldBridge)
 - **Changed:**
   - `Native/renderer/field_reticle.hpp`:

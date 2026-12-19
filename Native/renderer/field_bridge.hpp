@@ -1283,6 +1283,9 @@ public:
         if (focused && (translated.payloadSwitchDelta % 2) != 0) {
             payloadSwitched = togglePayloadMode();
         }
+        if (focused && (actions.binocularsTogglePressed || actions.nightVisionTogglePressed)) {
+            toggleBinoculars();
+        }
 
         FieldTickResult tick = runtime_.step(walkRuntime, translated.tickInput, dtSeconds);
         recordTickEffects(tick, dtSeconds);

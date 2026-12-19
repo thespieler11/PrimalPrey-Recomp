@@ -11864,6 +11864,41 @@ void testFieldRailTrailWarp(WarpHarness& harness) {
     BR_REQUIRE(overlay.railTrailFrameSrvs() == nullptr);
 }
 
+void testFieldNightVisionOverlayWarp(WarpHarness& harness) {
+    pp::d3d11::FieldReticleOverlay overlay{};
+    BR_REQUIRE(SUCCEEDED(overlay.initialize(harness.device())));
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    // 1. Inactive overlay leaves center pixel identical to clear color.
+    harness.clear();
+    const auto offParams = pp::d3d11::makeNightVisionOverlayParams(false, true);
+    BR_REQUIRE(SUCCEEDED(overlay.drawScreenFlash(harness.renderer(), target, offParams)));
+    const Rgba8 pxOff = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(std::abs(static_cast<int>(pxOff[0]) - static_cast<int>(kClearRgb[0])) <= 1);
+    BR_REQUIRE(std::abs(static_cast<int>(pxOff[1]) - static_cast<int>(kClearRgb[1])) <= 1);
+    BR_REQUIRE(std::abs(static_cast<int>(pxOff[2]) - static_cast<int>(kClearRgb[2])) <= 1);
+
+    // 2. Disabled overlay leaves center pixel identical to clear color even if active.
+    harness.clear();
+    const auto disabledParams = pp::d3d11::makeNightVisionOverlayParams(true, false);
+    BR_REQUIRE(SUCCEEDED(overlay.drawScreenFlash(harness.renderer(), target, disabledParams)));
+    const Rgba8 pxDisabled = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(std::abs(static_cast<int>(pxDisabled[0]) - static_cast<int>(kClearRgb[0])) <= 1);
+    BR_REQUIRE(std::abs(static_cast<int>(pxDisabled[1]) - static_cast<int>(kClearRgb[1])) <= 1);
+    BR_REQUIRE(std::abs(static_cast<int>(pxDisabled[2]) - static_cast<int>(kClearRgb[2])) <= 1);
+
+    // 3. Active overlay tints viewport green over clear color.
+    harness.clear();
+    const auto onParams = pp::d3d11::makeNightVisionOverlayParams(true, true);
+    BR_REQUIRE(SUCCEEDED(overlay.drawScreenFlash(harness.renderer(), target, onParams)));
+    const Rgba8 pxOn = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    const int dR = static_cast<int>(pxOn[0]) - static_cast<int>(pxOff[0]);
+    const int dG = static_cast<int>(pxOn[1]) - static_cast<int>(pxOff[1]);
+    const int dB = static_cast<int>(pxOn[2]) - static_cast<int>(pxOff[2]);
+    BR_REQUIRE(dG > 20);
+    BR_REQUIRE(dG > dR && dG > dB);
+}
+
 } // namespace
 
 int main() {
@@ -11938,6 +11973,7 @@ int main() {
         {"testAnimatedTriangleWarpMotionAndRewind", &testAnimatedTriangleWarpMotionAndRewind},
         {"testFieldHudTextAndBannerWarp", &testFieldHudTextAndBannerWarp},
         {"testFieldRailTrailWarp", &testFieldRailTrailWarp},
+        {"testFieldNightVisionOverlayWarp", &testFieldNightVisionOverlayWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
