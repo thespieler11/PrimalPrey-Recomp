@@ -12,6 +12,7 @@
 #include "ui/dinopedia.hpp"
 #include "ui/live_menu_integration.hpp"
 #include "ui/menu_controller.hpp"
+#include "ui/menu_d3d11_rasterizer.hpp"
 #include "ui/menus_saves_hook.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/session_bridge.hpp"
@@ -19860,6 +19861,207 @@ void testMenusSavesGameLoopHook() {
     pp::require(!hook.isInitialized(), "hook must clear initialized flag on shutdown");
 }
 
+void testMenuD3D11RasterizerAndNavigationPixels() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) Portable atlas & batch checks.
+    const auto atlas = buildMenuAtlasRgba8();
+    pp::require(atlas.size() ==
+                    static_cast<std::size_t>(kMenuAtlasWidth) * kMenuAtlasHeight * 4u,
+                "menu atlas must be 128x64 RGBA8");
+    const std::size_t whitePx = (59u * kMenuAtlasWidth + 123u) * 4u;
+    pp::require(atlas[whitePx + 0u] == 255u && atlas[whitePx + 1u] == 255u &&
+                    atlas[whitePx + 2u] == 255u && atlas[whitePx + 3u] == 255u,
+                "menu atlas solid white block must be opaque white");
+
+    ScopedTempDir tmp("menu_d3d11_rasterizer");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"First Hunt\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "  set episode 1\n"
+        "  set pay 500\n"
+        "}\n";
+    const CareerCatalog catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+
+    LiveMenuIntegration live(store, catalog, nullptr, nullptr, nullptr, false);
+    live.syncNavigation();
+
+    constexpr float kW = 640.0f;
+    constexpr float kH = 360.0f;
+    const UiDrawList initialDl = live.buildDrawList(kW, kH);
+    const MenuRasterBatch initialBatch = buildMenuRasterBatch(initialDl, kW, kH);
+    pp::require(initialBatch.quadCount > 0u && initialBatch.textGlyphCount > 0u &&
+                    initialBatch.vertices.size() == initialBatch.quadCount * 6u,
+                "MainMenu batch must contain solid quads and text glyphs");
+
+#if defined(_WIN32) && defined(_WIN64)
+    // 2) Headless D3D11 WARP offscreen verification: render & compare real pixels.
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_0;
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+    HRESULT hr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u,
+        levels, 1u, D3D11_SDK_VERSION,
+        &device, &featureLevel, &context);
+    pp::require(SUCCEEDED(hr) && device != nullptr && context != nullptr,
+                "WARP D3D11 device creation must succeed for headless menu raster test");
+
+    struct ComCleanup {
+        ID3D11Device* d = nullptr;
+        ID3D11DeviceContext* c = nullptr;
+        ID3D11Texture2D* rt = nullptr;
+        ID3D11Texture2D* staging = nullptr;
+        ID3D11RenderTargetView* rtv = nullptr;
+        ~ComCleanup() {
+            if (rtv) rtv->Release();
+            if (staging) staging->Release();
+            if (rt) rt->Release();
+            if (c) c->Release();
+            if (d) d->Release();
+        }
+    } cleanup{device, context};
+
+    D3D11_TEXTURE2D_DESC rtDesc{};
+    rtDesc.Width = static_cast<UINT>(kW);
+    rtDesc.Height = static_cast<UINT>(kH);
+    rtDesc.MipLevels = 1u;
+    rtDesc.ArraySize = 1u;
+    rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rtDesc.SampleDesc.Count = 1u;
+    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    hr = device->CreateTexture2D(&rtDesc, nullptr, &cleanup.rt);
+    pp::require(SUCCEEDED(hr), "offscreen menu RT creation must succeed");
+    hr = device->CreateRenderTargetView(cleanup.rt, nullptr, &cleanup.rtv);
+    pp::require(SUCCEEDED(hr), "offscreen menu RTV creation must succeed");
+
+    D3D11_TEXTURE2D_DESC stDesc = rtDesc;
+    stDesc.Usage = D3D11_USAGE_STAGING;
+    stDesc.BindFlags = 0u;
+    stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = device->CreateTexture2D(&stDesc, nullptr, &cleanup.staging);
+    pp::require(SUCCEEDED(hr), "staging texture creation must succeed");
+
+    MenuD3D11Rasterizer rasterizer;
+    hr = rasterizer.initialize(device);
+    pp::require(SUCCEEDED(hr) && rasterizer.isInitialized(),
+                "MenuD3D11Rasterizer::initialize must succeed");
+
+    auto renderToPixels = [&](const UiDrawList& dl) -> std::vector<std::uint8_t> {
+        const FLOAT clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        context->ClearRenderTargetView(cleanup.rtv, clearColor);
+        const HRESULT rhr = rasterizer.render(context, cleanup.rtv, kW, kH, dl);
+        pp::require(SUCCEEDED(rhr), "MenuD3D11Rasterizer::render must succeed");
+        pp::require(rasterizer.lastDrawCallCount() == 1u &&
+                        rasterizer.lastQuadCount() > 0u &&
+                        rasterizer.lastTextGlyphCount() > 0u,
+                    "MenuD3D11Rasterizer must issue one draw call with quads and glyphs");
+        context->CopyResource(cleanup.staging, cleanup.rt);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        const HRESULT mhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &mapped);
+        pp::require(SUCCEEDED(mhr), "staging Map must succeed");
+        std::vector<std::uint8_t> out(
+            static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+        for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+            std::memcpy(out.data() + y * static_cast<std::size_t>(kW) * 4u,
+                        static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch,
+                        static_cast<std::size_t>(kW) * 4u);
+        }
+        context->Unmap(cleanup.staging, 0u);
+        return out;
+    };
+
+    auto countNonBlackPixels = [](const std::vector<std::uint8_t>& px) -> std::size_t {
+        std::size_t n = 0u;
+        for (std::size_t i = 0u; i + 3u < px.size(); i += 4u) {
+            if (px[i] > 2u || px[i + 1u] > 2u || px[i + 2u] > 2u) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    auto countDiffPixels = [](const std::vector<std::uint8_t>& a,
+                              const std::vector<std::uint8_t>& b) -> std::size_t {
+        std::size_t n = 0u;
+        for (std::size_t i = 0u; i + 3u < a.size() && i + 3u < b.size(); i += 4u) {
+            if (a[i] != b[i] || a[i + 1u] != b[i + 1u] || a[i + 2u] != b[i + 2u]) {
+                ++n;
+            }
+        }
+        return n;
+    };
+
+    // Frame A: initial MainMenu.
+    const auto frameMain = renderToPixels(initialDl);
+    pp::require(countNonBlackPixels(frameMain) > 5000u,
+                "MainMenu must render substantial visible non-black pixels");
+
+    // Frame B: keyboard Down arrow changes focused item & pixels.
+    LiveMenuInputEvent keyDown{};
+    keyDown.moveDown = true;
+    (void)live.handleInput(keyDown, kW, kH);
+    const auto frameAfterDown = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameMain, frameAfterDown) > 50u,
+                "keyboard Down navigation must visibly change rendered pixels");
+
+    // Frame C: mouse hover over a different MainMenu hit region changes pixels.
+    const UiDrawList dlNow = live.buildDrawList(kW, kH);
+    const UiHitRegion* targetHit = nullptr;
+    for (const auto& hit : dlNow.hitRegions) {
+        if (hit.enabled && hit.itemIndex != live.focusedIndex()) {
+            targetHit = &hit;
+            break;
+        }
+    }
+    pp::require(targetHit != nullptr, "MainMenu must expose an enabled alternate hit region");
+    LiveMenuInputEvent mouseMove{};
+    mouseMove.hasMousePos = true;
+    mouseMove.mouseX = targetHit->rect.x + targetHit->rect.w * 0.5f;
+    mouseMove.mouseY = targetHit->rect.y + targetHit->rect.h * 0.5f;
+    (void)live.handleInput(mouseMove, kW, kH);
+    const auto frameAfterHover = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameAfterDown, frameAfterHover) > 50u,
+                "mouse hover navigation must visibly change rendered pixels");
+
+    // Frame D: clicking Dinopedia button opens Dinopedia screen and changes pixels dramatically.
+    const UiDrawList dlForClick = live.buildDrawList(kW, kH);
+    const UiHitRegion* dinoHit = dlForClick.findHitById("dinopedia");
+    pp::require(dinoHit != nullptr && dinoHit->enabled,
+                "MainMenu must expose clickable dinopedia button");
+    LiveMenuInputEvent clickDino{};
+    clickDino.hasMousePos = true;
+    clickDino.mouseClick = true;
+    clickDino.mouseX = dinoHit->rect.x + dinoHit->rect.w * 0.5f;
+    clickDino.mouseY = dinoHit->rect.y + dinoHit->rect.h * 0.5f;
+    (void)live.handleInput(clickDino, kW, kH);
+    pp::require(live.currentScreen() == ScreenId::Dinopedia,
+                "clicking dinopedia must navigate to Dinopedia screen");
+    const auto frameDinopedia = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameAfterHover, frameDinopedia) > 1000u,
+                "navigating to Dinopedia via mouse click must visibly change the screen");
+
+    // Frame E: opening Settings overlay changes pixels dramatically.
+    pp::require(live.openSettings(), "openSettings must succeed");
+    const auto frameSettings = renderToPixels(live.buildDrawList(kW, kH));
+    pp::require(countDiffPixels(frameDinopedia, frameSettings) > 1000u,
+                "opening Settings overlay must visibly change the screen");
+
+    rasterizer.shutdown();
+    pp::require(!rasterizer.isInitialized(), "shutdown must clear initialized state");
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -20045,6 +20247,7 @@ int main(int argc, char** argv) {
         testLiveMenuEndToEndPlayableLoop();
         testLiveMenuReadOnlyProfileImport();
         testMenusSavesGameLoopHook();
+        testMenuD3D11RasterizerAndNavigationPixels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

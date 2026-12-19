@@ -1,0 +1,761 @@
+#include "ui/menu_d3d11_rasterizer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#if defined(_WIN32) && defined(_WIN64)
+#include <d3dcompiler.h>
+#endif
+
+namespace pp::ui {
+
+namespace {
+
+// Self-contained 5x7 monochrome ASCII (32..126) bitmap font packed into a
+// 16x6 grid of 6x8 cells inside a 128x64 RGBA8 atlas.
+// Texel block (120..127, 56..63) is solid white for untextured UI quads.
+static constexpr std::uint8_t kGlyphs5x7[95][7] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' '
+    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // '!'
+    {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, // '"'
+    {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, // '#'
+    {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, // '$'
+    {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, // '%'
+    {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D}, // '&'
+    {0x04,0x04,0x08,0x00,0x00,0x00,0x00}, // '''
+    {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, // '('
+    {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, // ')'
+    {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, // '*'
+    {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, // '+'
+    {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}, // ','
+    {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // '-'
+    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, // '.'
+    {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, // '/'
+    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // '0'
+    {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // '1'
+    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // '2'
+    {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // '3'
+    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // '4'
+    {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // '5'
+    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // '6'
+    {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // '7'
+    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // '8'
+    {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // '9'
+    {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, // ':'
+    {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}, // ';'
+    {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, // '<'
+    {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, // '='
+    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, // '>'
+    {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, // '?'
+    {0x0E,0x11,0x01,0x0D,0x15,0x15,0x0E}, // '@'
+    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'A'
+    {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // 'B'
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // 'C'
+    {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, // 'D'
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // 'E'
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // 'F'
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // 'G'
+    {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'H'
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'I'
+    {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // 'J'
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // 'K'
+    {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // 'L'
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // 'M'
+    {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, // 'N'
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'O'
+    {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // 'P'
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // 'Q'
+    {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // 'R'
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // 'S'
+    {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // 'T'
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'U'
+    {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // 'V'
+    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, // 'W'
+    {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // 'X'
+    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // 'Y'
+    {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // 'Z'
+    {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, // '['
+    {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, // '\\'
+    {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, // ']'
+    {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, // '^'
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, // '_'
+    {0x08,0x04,0x02,0x00,0x00,0x00,0x00}, // '`'
+    {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, // 'a'
+    {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, // 'b'
+    {0x00,0x00,0x0E,0x11,0x10,0x11,0x0E}, // 'c'
+    {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, // 'd'
+    {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, // 'e'
+    {0x06,0x08,0x1E,0x08,0x08,0x08,0x08}, // 'f'
+    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, // 'g'
+    {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, // 'h'
+    {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, // 'i'
+    {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, // 'j'
+    {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, // 'k'
+    {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'l'
+    {0x00,0x00,0x1A,0x15,0x15,0x11,0x11}, // 'm'
+    {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, // 'n'
+    {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, // 'o'
+    {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, // 'p'
+    {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, // 'q'
+    {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, // 'r'
+    {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, // 's'
+    {0x08,0x08,0x1E,0x08,0x08,0x09,0x06}, // 't'
+    {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}, // 'u'
+    {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, // 'v'
+    {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, // 'w'
+    {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, // 'x'
+    {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, // 'y'
+    {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, // 'z'
+    {0x02,0x04,0x04,0x08,0x04,0x04,0x02}, // '{'
+    {0x04,0x04,0x04,0x04,0x04,0x04,0x04}, // '|'
+    {0x08,0x04,0x04,0x02,0x04,0x04,0x08}, // '}'
+    {0x00,0x00,0x08,0x15,0x02,0x00,0x00}, // '~'
+};
+
+constexpr float kSolidU = 123.5f / static_cast<float>(kMenuAtlasWidth);
+constexpr float kSolidV = 59.5f / static_cast<float>(kMenuAtlasHeight);
+
+void pushQuadPx(MenuRasterBatch& batch,
+                float x, float y, float w, float h,
+                float u0, float v0, float u1, float v1,
+                const UiColor& color,
+                bool isGlyph = false) {
+    if (w <= 0.0f || h <= 0.0f || color.a == 0u ||
+        batch.viewportW <= 0.0f || batch.viewportH <= 0.0f) {
+        return;
+    }
+
+    const float invW = 2.0f / batch.viewportW;
+    const float invH = 2.0f / batch.viewportH;
+    const float x0 = x * invW - 1.0f;
+    const float x1 = (x + w) * invW - 1.0f;
+    const float y0 = 1.0f - y * invH;       // top (+Y)
+    const float y1 = 1.0f - (y + h) * invH; // bottom (-Y)
+
+    const float r = static_cast<float>(color.r) * (1.0f / 255.0f);
+    const float g = static_cast<float>(color.g) * (1.0f / 255.0f);
+    const float b = static_cast<float>(color.b) * (1.0f / 255.0f);
+    const float a = static_cast<float>(color.a) * (1.0f / 255.0f);
+
+    const MenuRasterVertex tl{x0, y0, u0, v0, r, g, b, a};
+    const MenuRasterVertex tr{x1, y0, u1, v0, r, g, b, a};
+    const MenuRasterVertex bl{x0, y1, u0, v1, r, g, b, a};
+    const MenuRasterVertex br{x1, y1, u1, v1, r, g, b, a};
+
+    batch.vertices.push_back(tl);
+    batch.vertices.push_back(tr);
+    batch.vertices.push_back(br);
+    batch.vertices.push_back(tl);
+    batch.vertices.push_back(br);
+    batch.vertices.push_back(bl);
+    ++batch.quadCount;
+    if (isGlyph) {
+        ++batch.textGlyphCount;
+    }
+}
+
+void pushSolidRect(MenuRasterBatch& batch, float x, float y, float w, float h, const UiColor& c) {
+    pushQuadPx(batch, x, y, w, h, kSolidU, kSolidV, kSolidU, kSolidV, c, false);
+}
+
+void pushBorderRect(MenuRasterBatch& batch,
+                    const UiRect& r,
+                    const UiColor& c,
+                    float thickness) {
+    if (c.a == 0u || r.w <= 0.0f || r.h <= 0.0f || thickness <= 0.0f) {
+        return;
+    }
+    const float t = std::min({thickness, r.w * 0.5f, r.h * 0.5f});
+    pushSolidRect(batch, r.x, r.y, r.w, t, c);                        // top
+    pushSolidRect(batch, r.x, r.y + r.h - t, r.w, t, c);              // bottom
+    pushSolidRect(batch, r.x, r.y + t, t, r.h - 2.0f * t, c);         // left
+    pushSolidRect(batch, r.x + r.w - t, r.y + t, t, r.h - 2.0f * t, c); // right
+}
+
+void pushTextRun(MenuRasterBatch& batch,
+                 const UiRect& rect,
+                 std::string_view text,
+                 const UiColor& color,
+                 float fontSize,
+                 bool centerHoriz = false,
+                 bool centerVert = false) {
+    if (text.empty() || color.a == 0u || rect.w <= 0.0f || rect.h <= 0.0f) {
+        return;
+    }
+
+    const float clampedFont = std::max(8.0f, std::min(64.0f, fontSize));
+    const float scale = clampedFont / 7.0f;
+    const float glyphW = std::max(1.0f, 5.0f * scale);
+    const float glyphH = std::max(1.0f, 7.0f * scale);
+    const float advanceX = std::max(1.0f, 6.0f * scale);
+    const float lineStepY = glyphH + std::max(2.0f, scale * 2.0f);
+
+    // Count lines for vertical centering.
+    std::vector<std::string_view> lines;
+    std::size_t lineStart = 0u;
+    for (std::size_t i = 0u; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '\n') {
+            std::size_t lineEnd = i;
+            if (lineEnd > lineStart && text[lineEnd - 1u] == '\r') {
+                --lineEnd;
+            }
+            lines.emplace_back(text.data() + lineStart, lineEnd - lineStart);
+            lineStart = i + 1u;
+        }
+    }
+    if (lines.empty()) {
+        return;
+    }
+
+    float startY = rect.y;
+    const float totalH = static_cast<float>(lines.size() - 1u) * lineStepY + glyphH;
+    if (centerVert && rect.h > totalH) {
+        startY = rect.y + (rect.h - totalH) * 0.5f;
+    }
+
+    const float invAtlasW = 1.0f / static_cast<float>(kMenuAtlasWidth);
+    const float invAtlasH = 1.0f / static_cast<float>(kMenuAtlasHeight);
+    const float maxX = rect.x + rect.w;
+    const float maxY = rect.y + rect.h;
+
+    for (std::size_t row = 0u; row < lines.size(); ++row) {
+        const float y = startY + static_cast<float>(row) * lineStepY;
+        if (y >= maxY) {
+            break;
+        }
+        const std::string_view line = lines[row];
+        const float lineW = line.empty() ? 0.0f
+            : (static_cast<float>(line.size() - 1u) * advanceX + glyphW);
+        float x = rect.x;
+        if (centerHoriz && rect.w > lineW) {
+            x = rect.x + (rect.w - lineW) * 0.5f;
+        }
+
+        for (char rawCh : line) {
+            if (x + glyphW > maxX && x > rect.x) {
+                break;
+            }
+            const unsigned char ch = static_cast<unsigned char>(rawCh);
+            if (ch > 32u && ch <= 126u) {
+                const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
+                const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
+                const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
+                const float u0 = gx * invAtlasW;
+                const float v0 = gy * invAtlasH;
+                const float u1 = (gx + 5.0f) * invAtlasW;
+                const float v1 = (gy + 7.0f) * invAtlasH;
+                pushQuadPx(batch, x, y, glyphW, glyphH, u0, v0, u1, v1, color, true);
+            }
+            x += advanceX;
+        }
+    }
+}
+
+#if defined(_WIN32) && defined(_WIN64)
+template <typename T>
+inline void safeRelease(T*& ptr) noexcept {
+    if (ptr) {
+        ptr->Release();
+        ptr = nullptr;
+    }
+}
+
+static constexpr const char* kMenuVsSource = R"(
+struct VSIn {
+    float2 pos : POSITION;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+};
+struct VSOut {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+};
+VSOut main(VSIn i) {
+    VSOut o;
+    o.pos = float4(i.pos, 0.0, 1.0);
+    o.uv = i.uv;
+    o.col = i.col;
+    return o;
+}
+)";
+
+static constexpr const char* kMenuPsSource = R"(
+Texture2D gAtlas : register(t0);
+SamplerState gSamp : register(s0);
+struct PSIn {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+    float4 col : COLOR0;
+};
+float4 main(PSIn i) : SV_TARGET {
+    return gAtlas.Sample(gSamp, i.uv) * i.col;
+}
+)";
+#endif
+
+} // namespace
+
+std::vector<std::uint8_t> buildMenuAtlasRgba8() {
+    std::vector<std::uint8_t> pixels(
+        static_cast<std::size_t>(kMenuAtlasWidth) * kMenuAtlasHeight * 4u, 0u);
+
+    for (std::uint32_t glyphIdx = 0u; glyphIdx < 95u; ++glyphIdx) {
+        const std::uint32_t cellX = (glyphIdx % 16u) * 6u;
+        const std::uint32_t cellY = (glyphIdx / 16u) * 8u;
+        for (std::uint32_t r = 0u; r < 7u; ++r) {
+            const std::uint8_t bits = kGlyphs5x7[glyphIdx][r];
+            for (std::uint32_t c = 0u; c < 5u; ++c) {
+                if ((bits & (1u << (4u - c))) != 0u) {
+                    const std::size_t px =
+                        (static_cast<std::size_t>(cellY + r) * kMenuAtlasWidth + (cellX + c)) * 4u;
+                    pixels[px + 0u] = 255u;
+                    pixels[px + 1u] = 255u;
+                    pixels[px + 2u] = 255u;
+                    pixels[px + 3u] = 255u;
+                }
+            }
+        }
+    }
+
+    // Solid white block at (120..127, 56..63) for untextured rects/borders/bars.
+    for (std::uint32_t y = 56u; y < 64u; ++y) {
+        for (std::uint32_t x = 120u; x < 128u; ++x) {
+            const std::size_t px =
+                (static_cast<std::size_t>(y) * kMenuAtlasWidth + x) * 4u;
+            pixels[px + 0u] = 255u;
+            pixels[px + 1u] = 255u;
+            pixels[px + 2u] = 255u;
+            pixels[px + 3u] = 255u;
+        }
+    }
+    return pixels;
+}
+
+MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
+                                     float viewportW,
+                                     float viewportH) {
+    MenuRasterBatch batch;
+    batch.viewportW = (std::isfinite(viewportW) && viewportW > 0.0f) ? viewportW : 1280.0f;
+    batch.viewportH = (std::isfinite(viewportH) && viewportH > 0.0f) ? viewportH : 720.0f;
+    batch.vertices.reserve(drawList.primitives.size() * 12u);
+
+    for (const UiDrawPrimitive& p : drawList.primitives) {
+        switch (p.kind) {
+            case UiPrimitiveKind::FilledRect: {
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
+                if (p.borderColor.a > 0u) {
+                    const float borderT = (p.focused || p.selected) ? 2.0f : 1.0f;
+                    pushBorderRect(batch, p.rect, p.borderColor, borderT);
+                }
+                break;
+            }
+            case UiPrimitiveKind::StrokedRect: {
+                const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : p.color;
+                const float borderT = p.focused ? 2.0f : 1.0f;
+                pushBorderRect(batch, p.rect, border, borderT);
+                break;
+            }
+            case UiPrimitiveKind::Text: {
+                pushTextRun(batch, p.rect, p.text, p.color, p.fontSize, false, true);
+                break;
+            }
+            case UiPrimitiveKind::SliderBar: {
+                const float prog = std::isfinite(p.progress)
+                    ? std::max(0.0f, std::min(1.0f, p.progress))
+                    : 0.0f;
+                const UiColor trackBg{18, 24, 28, 230};
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, trackBg);
+                const float fillW = p.rect.w * prog;
+                if (fillW > 0.0f) {
+                    pushSolidRect(batch, p.rect.x, p.rect.y, fillW, p.rect.h, p.color);
+                }
+                // Thumb indicator.
+                const float thumbW = std::min(6.0f, std::max(3.0f, p.rect.h * 0.4f));
+                const float thumbX = std::max(
+                    p.rect.x,
+                    std::min(p.rect.x + p.rect.w - thumbW, p.rect.x + fillW - thumbW * 0.5f));
+                pushSolidRect(batch, thumbX, p.rect.y - 2.0f, thumbW, p.rect.h + 4.0f,
+                              p.focused ? UiColor{255, 224, 130, 255} : UiColor{235, 240, 242, 255});
+                pushBorderRect(batch, p.rect, p.borderColor, p.focused ? 2.0f : 1.0f);
+                if (!p.text.empty()) {
+                    pushTextRun(batch, p.rect, p.text, UiColor{240, 244, 246, 255},
+                                std::max(10.0f, p.fontSize - 2.0f), true, true);
+                }
+                break;
+            }
+            case UiPrimitiveKind::Badge: {
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, p.color);
+                const UiColor fg = (p.borderColor.a > 0u) ? p.borderColor : UiColor{240, 244, 246, 255};
+                pushBorderRect(batch, p.rect, fg, 1.0f);
+                if (!p.text.empty()) {
+                    pushTextRun(batch, p.rect, p.text, fg, p.fontSize, true, true);
+                }
+                break;
+            }
+            case UiPrimitiveKind::ImageQuad: {
+                const UiColor cardBg{24, 34, 38, 225};
+                pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
+                const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
+                pushBorderRect(batch, p.rect, border, p.focused ? 2.0f : 1.0f);
+                if (!p.text.empty() && p.rect.w >= 28.0f && p.rect.h >= 16.0f) {
+                    pushTextRun(batch, p.rect, p.text, border, 11.0f, true, true);
+                }
+                break;
+            }
+        }
+    }
+
+    return batch;
+}
+
+#if defined(_WIN32) && defined(_WIN64)
+
+MenuD3D11Rasterizer::~MenuD3D11Rasterizer() noexcept {
+    shutdown();
+}
+
+void MenuD3D11Rasterizer::setError(const char* message) noexcept {
+    try {
+        lastError_ = message ? message : "";
+    } catch (...) {
+    }
+}
+
+void MenuD3D11Rasterizer::shutdown() noexcept {
+    safeRelease(vertexBuffer_);
+    safeRelease(atlasSrv_);
+    safeRelease(atlasTex_);
+    safeRelease(samplerState_);
+    safeRelease(rasterState_);
+    safeRelease(depthState_);
+    safeRelease(blendState_);
+    safeRelease(inputLayout_);
+    safeRelease(ps_);
+    safeRelease(vs_);
+    safeRelease(device_);
+    vertexBufferCapacity_ = 0u;
+    initialized_ = false;
+    lastVertexCount_ = 0u;
+    lastQuadCount_ = 0u;
+    lastTextGlyphCount_ = 0u;
+    lastDrawCallCount_ = 0u;
+}
+
+HRESULT MenuD3D11Rasterizer::initialize(ID3D11Device* device) noexcept {
+    shutdown();
+    if (!device) {
+        setError("MenuD3D11Rasterizer::initialize: null device");
+        return E_INVALIDARG;
+    }
+
+    device_ = device;
+    device_->AddRef();
+
+    ID3DBlob* vsBlob = nullptr;
+    ID3DBlob* psBlob = nullptr;
+    ID3DBlob* errBlob = nullptr;
+    HRESULT hr = D3DCompile(kMenuVsSource, std::strlen(kMenuVsSource), "MenuVS",
+                            nullptr, nullptr, "main", "vs_4_0",
+                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vsBlob, &errBlob);
+    if (FAILED(hr)) {
+        setError(errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "Menu VS compile failed");
+        safeRelease(errBlob);
+        shutdown();
+        return hr;
+    }
+    safeRelease(errBlob);
+
+    hr = D3DCompile(kMenuPsSource, std::strlen(kMenuPsSource), "MenuPS",
+                    nullptr, nullptr, "main", "ps_4_0",
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &psBlob, &errBlob);
+    if (FAILED(hr)) {
+        setError(errBlob ? static_cast<const char*>(errBlob->GetBufferPointer()) : "Menu PS compile failed");
+        safeRelease(errBlob);
+        safeRelease(vsBlob);
+        shutdown();
+        return hr;
+    }
+    safeRelease(errBlob);
+
+    hr = device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs_);
+    if (SUCCEEDED(hr)) {
+        hr = device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps_);
+    }
+    if (SUCCEEDED(hr)) {
+        const D3D11_INPUT_ELEMENT_DESC layout[] = {
+            {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof(MenuRasterVertex, x), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, offsetof(MenuRasterVertex, u), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(MenuRasterVertex, r), D3D11_INPUT_PER_VERTEX_DATA, 0},
+        };
+        hr = device_->CreateInputLayout(layout, 3u, vsBlob->GetBufferPointer(),
+                                        vsBlob->GetBufferSize(), &inputLayout_);
+    }
+    safeRelease(vsBlob);
+    safeRelease(psBlob);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create shaders/input layout");
+        shutdown();
+        return hr;
+    }
+
+    D3D11_BLEND_DESC blendDesc{};
+    blendDesc.RenderTarget[0].BlendEnable = TRUE;
+    blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    blendDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blendDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    hr = device_->CreateBlendState(&blendDesc, &blendState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create blend state");
+        shutdown();
+        return hr;
+    }
+
+    D3D11_DEPTH_STENCIL_DESC depthDesc{};
+    depthDesc.DepthEnable = FALSE;
+    depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    depthDesc.StencilEnable = FALSE;
+    hr = device_->CreateDepthStencilState(&depthDesc, &depthState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create depth state");
+        shutdown();
+        return hr;
+    }
+
+    D3D11_RASTERIZER_DESC rsDesc{};
+    rsDesc.FillMode = D3D11_FILL_SOLID;
+    rsDesc.CullMode = D3D11_CULL_NONE;
+    rsDesc.DepthClipEnable = TRUE;
+    rsDesc.ScissorEnable = FALSE;
+    hr = device_->CreateRasterizerState(&rsDesc, &rasterState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create rasterizer state");
+        shutdown();
+        return hr;
+    }
+
+    D3D11_SAMPLER_DESC sampDesc{};
+    sampDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sampDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampDesc.MaxLOD = D3D11_FLOAT32_MAX;
+    hr = device_->CreateSamplerState(&sampDesc, &samplerState_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create sampler state");
+        shutdown();
+        return hr;
+    }
+
+    const std::vector<std::uint8_t> atlasPixels = buildMenuAtlasRgba8();
+    D3D11_TEXTURE2D_DESC texDesc{};
+    texDesc.Width = kMenuAtlasWidth;
+    texDesc.Height = kMenuAtlasHeight;
+    texDesc.MipLevels = 1u;
+    texDesc.ArraySize = 1u;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1u;
+    texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = atlasPixels.data();
+    initData.SysMemPitch = kMenuAtlasWidth * 4u;
+    hr = device_->CreateTexture2D(&texDesc, &initData, &atlasTex_);
+    if (SUCCEEDED(hr)) {
+        hr = device_->CreateShaderResourceView(atlasTex_, nullptr, &atlasSrv_);
+    }
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create font/solid atlas");
+        shutdown();
+        return hr;
+    }
+
+    hr = ensureVertexBuffer(device_, 4096u);
+    if (FAILED(hr)) {
+        shutdown();
+        return hr;
+    }
+
+    lastError_.clear();
+    initialized_ = true;
+    return S_OK;
+}
+
+HRESULT MenuD3D11Rasterizer::ensureVertexBuffer(ID3D11Device* device,
+                                                std::size_t vertexCount) noexcept {
+    if (vertexBuffer_ != nullptr && vertexCount <= vertexBufferCapacity_) {
+        return S_OK;
+    }
+    const std::size_t newCap = std::max(vertexCount, std::max<std::size_t>(4096u, vertexBufferCapacity_ * 2u));
+    safeRelease(vertexBuffer_);
+    vertexBufferCapacity_ = 0u;
+
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = static_cast<UINT>(newCap * sizeof(MenuRasterVertex));
+    desc.Usage = D3D11_USAGE_DYNAMIC;
+    desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    const HRESULT hr = device->CreateBuffer(&desc, nullptr, &vertexBuffer_);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer: failed to create dynamic vertex buffer");
+        return hr;
+    }
+    vertexBufferCapacity_ = newCap;
+    return S_OK;
+}
+
+HRESULT MenuD3D11Rasterizer::render(ID3D11DeviceContext* context,
+                                    ID3D11RenderTargetView* rtv,
+                                    float viewportWidth,
+                                    float viewportHeight,
+                                    const UiDrawList& drawList) noexcept {
+    if (!initialized_ || !device_ || !context || !rtv) {
+        setError("MenuD3D11Rasterizer::render: not initialized or null argument");
+        return E_INVALIDARG;
+    }
+
+    lastVertexCount_ = 0u;
+    lastQuadCount_ = 0u;
+    lastTextGlyphCount_ = 0u;
+    lastDrawCallCount_ = 0u;
+
+    if (!std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+        viewportWidth <= 0.0f || viewportHeight <= 0.0f) {
+        setError("MenuD3D11Rasterizer::render: invalid viewport dimensions");
+        return E_INVALIDARG;
+    }
+
+    const MenuRasterBatch batch = buildMenuRasterBatch(drawList, viewportWidth, viewportHeight);
+    if (batch.vertices.empty()) {
+        return S_OK;
+    }
+
+    HRESULT hr = ensureVertexBuffer(device_, batch.vertices.size());
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = context->Map(vertexBuffer_, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+    if (FAILED(hr)) {
+        setError("MenuD3D11Rasterizer::render: Map failed");
+        return hr;
+    }
+    std::memcpy(mapped.pData, batch.vertices.data(), batch.vertices.size() * sizeof(MenuRasterVertex));
+    context->Unmap(vertexBuffer_, 0u);
+
+    // Save pipeline state so the 3D scene pass is never disturbed.
+    ID3D11RenderTargetView* prevRtv = nullptr;
+    ID3D11DepthStencilView* prevDsv = nullptr;
+    context->OMGetRenderTargets(1u, &prevRtv, &prevDsv);
+
+    UINT prevNumVp = 1u;
+    D3D11_VIEWPORT prevVp{};
+    context->RSGetViewports(&prevNumVp, &prevVp);
+
+    ID3D11VertexShader* prevVs = nullptr;
+    ID3D11PixelShader* prevPs = nullptr;
+    context->VSGetShader(&prevVs, nullptr, nullptr);
+    context->PSGetShader(&prevPs, nullptr, nullptr);
+
+    ID3D11InputLayout* prevIl = nullptr;
+    context->IAGetInputLayout(&prevIl);
+
+    D3D11_PRIMITIVE_TOPOLOGY prevTopo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    context->IAGetPrimitiveTopology(&prevTopo);
+
+    ID3D11Buffer* prevVb = nullptr;
+    UINT prevStride = 0u;
+    UINT prevOffset = 0u;
+    context->IAGetVertexBuffers(0u, 1u, &prevVb, &prevStride, &prevOffset);
+
+    ID3D11BlendState* prevBs = nullptr;
+    FLOAT prevBlendFactor[4] = {};
+    UINT prevSampleMask = 0xFFFFFFFFu;
+    context->OMGetBlendState(&prevBs, prevBlendFactor, &prevSampleMask);
+
+    ID3D11DepthStencilState* prevDss = nullptr;
+    UINT prevStencilRef = 0u;
+    context->OMGetDepthStencilState(&prevDss, &prevStencilRef);
+
+    ID3D11RasterizerState* prevRs = nullptr;
+    context->RSGetState(&prevRs);
+
+    ID3D11ShaderResourceView* prevSrv = nullptr;
+    context->PSGetShaderResources(0u, 1u, &prevSrv);
+
+    ID3D11SamplerState* prevSamp = nullptr;
+    context->PSGetSamplers(0u, 1u, &prevSamp);
+
+    // Bind overlay state and issue single draw call.
+    D3D11_VIEWPORT vp{};
+    vp.TopLeftX = 0.0f;
+    vp.TopLeftY = 0.0f;
+    vp.Width = viewportWidth;
+    vp.Height = viewportHeight;
+    vp.MinDepth = 0.0f;
+    vp.MaxDepth = 1.0f;
+
+    const UINT stride = static_cast<UINT>(sizeof(MenuRasterVertex));
+    const UINT offset = 0u;
+    const FLOAT blendFactor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    context->OMSetRenderTargets(1u, &rtv, nullptr);
+    context->RSSetViewports(1u, &vp);
+    context->RSSetState(rasterState_);
+    context->OMSetBlendState(blendState_, blendFactor, 0xFFFFFFFFu);
+    context->OMSetDepthStencilState(depthState_, 0u);
+    context->IASetInputLayout(inputLayout_);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->IASetVertexBuffers(0u, 1u, &vertexBuffer_, &stride, &offset);
+    context->VSSetShader(vs_, nullptr, 0u);
+    context->PSSetShader(ps_, nullptr, 0u);
+    context->PSSetShaderResources(0u, 1u, &atlasSrv_);
+    context->PSSetSamplers(0u, 1u, &samplerState_);
+
+    context->Draw(static_cast<UINT>(batch.vertices.size()), 0u);
+
+    // Restore prior pipeline state.
+    context->PSSetSamplers(0u, 1u, &prevSamp);
+    context->PSSetShaderResources(0u, 1u, &prevSrv);
+    context->RSSetState(prevRs);
+    context->OMSetDepthStencilState(prevDss, prevStencilRef);
+    context->OMSetBlendState(prevBs, prevBlendFactor, prevSampleMask);
+    context->IASetVertexBuffers(0u, 1u, &prevVb, &prevStride, &prevOffset);
+    context->IASetPrimitiveTopology(prevTopo);
+    context->IASetInputLayout(prevIl);
+    context->PSSetShader(prevPs, nullptr, 0u);
+    context->VSSetShader(prevVs, nullptr, 0u);
+    if (prevNumVp > 0u) {
+        context->RSSetViewports(1u, &prevVp);
+    }
+    context->OMSetRenderTargets(1u, &prevRtv, prevDsv);
+
+    safeRelease(prevSamp);
+    safeRelease(prevSrv);
+    safeRelease(prevRs);
+    safeRelease(prevDss);
+    safeRelease(prevBs);
+    safeRelease(prevVb);
+    safeRelease(prevIl);
+    safeRelease(prevPs);
+    safeRelease(prevVs);
+    safeRelease(prevDsv);
+    safeRelease(prevRtv);
+
+    lastVertexCount_ = batch.vertices.size();
+    lastQuadCount_ = batch.quadCount;
+    lastTextGlyphCount_ = batch.textGlyphCount;
+    lastDrawCallCount_ = 1u;
+    lastError_.clear();
+    return S_OK;
+}
+
+#endif // _WIN32 && _WIN64
+
+} // namespace pp::ui
