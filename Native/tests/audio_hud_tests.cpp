@@ -3227,22 +3227,44 @@ void testSoundRuntimeConsoleAndToggles() {
               "sound ? returns PrimalPrey.exe help text");
         check(runtime.executeConsoleCommand("sound init", &diag) &&
                   diag.find(kMsgDinoSoundInitDefaultDriver) == 0 &&
+                  diag.find(kMsgSoundCreateInitialized) != std::string::npos &&
                   diag.find("SoftwareAudioMixer initialized") != std::string::npos &&
                   diag.find(kMsgDinoSoundInitSunstorm3D) != std::string::npos &&
                   diag.find(kMsgDinoSoundInitMaxHwBuffers) != std::string::npos &&
-                  diag.find(kMsgDinoSoundInitFree3DHwBuffers) != std::string::npos,
+                  diag.find(kMsgDinoSoundInitFree3DHwBuffers) != std::string::npos &&
+                  diag.find(kMsgDinoSoundInitMax3DHwStaticBuffers) != std::string::npos &&
+                  diag.find(kMsgDinoSoundInitFree3DHwStaticBuffers) != std::string::npos,
               "sound init reports default driver and Sunstorm 3D diagnostics");
         check(runtime.executeConsoleCommand("sound init Primary Sound Driver", &diag) &&
                   diag.find(kMsgDinoSoundInitSelectedDriver) == 0 &&
                   diag.find("Primary Sound Driver initialized") != std::string::npos,
               "sound init <driver> reports selected driver name preserving case");
         {
+            SoftwareAudioMixer onMixer(44100);
+            SoundRuntime onRt(onMixer);
+            check(onRt.executeConsoleCommand("sound listener", &diag) &&
+                      diag.find(kMsgListener3DCreated) == 0 &&
+                      diag.find("pos=(") != std::string::npos &&
+                      diag.find("fwd=(") != std::string::npos,
+                  "sound listener reports 3D-Listener Created and basis vectors");
+        }
+        {
             SoftwareAudioMixer offMixer(44100);
             SoundRuntime offRt(offMixer);
             offRt.setSoundEnabled(false);
+            offRt.setSound3DEnabled(false);
             check(offRt.executeConsoleCommand("sound init", &diag) &&
                       diag == kMsgDinoSoundInitOff,
                   "sound init reports Sound is turned off when disabled");
+            check(offRt.executeConsoleCommand("sound listener", &diag) &&
+                      diag == kMsgListener3DDisabled,
+                  "sound listener reports 3D Sound is disabled when sound3d off");
+            offRt.bank().addClip(makeConstClip("test_cleanup_clip", 44100, 128, 1000));
+            check(offRt.executeConsoleCommand("sound cleanup", &diag) &&
+                      diag.find(kMsgSoundCleanup) == 0 &&
+                      diag.find(std::string(kMsgSoundBufferCleanupReleasePrefix) + "test_cleanup_clip.") != std::string::npos &&
+                      diag.find(std::string(kMsgSoundBufferCleanupTotalsPrefix) + "1, Memory = 256.") != std::string::npos,
+                  "sound cleanup reports SDXSound::Cleanup and SDXSoundBuffer::Cleanup totals");
         }
 
         check(runtime.executeConsoleCommand("sound queued", &diag) &&

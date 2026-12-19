@@ -1000,6 +1000,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " QUEUED - Shows active queued/playing sounds\n"
        << " LIST|BANK - Shows loaded sound bank status\n"
        << " INIT [driver] - Shows [SDinoSound::Initialize] diagnostics\n"
+       << " CLEANUP|RESET - Releases sound buffers and resets runtime state\n"
+       << " LISTENER - Shows 3D listener state\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
        << " STOP [id] - Stops one or all playing sounds";
     return ss.str();
@@ -1013,6 +1015,7 @@ std::string SoundRuntime::formatSoundInitReport(std::string_view driverName) con
         driverName.empty() ? std::string_view("SoftwareAudioMixer") : driverName;
     std::ostringstream ss;
     ss << (driverName.empty() ? kMsgDinoSoundInitDefaultDriver : kMsgDinoSoundInitSelectedDriver)
+       << "\n" << kMsgSoundCreateInitialized
        << "\n" << kMsgDinoSoundInitPrefix << " : " << resolvedDriver << " initialized";
     if (!sound3DEnabled_ || sound3DSoftware_) {
         ss << "\n" << kMsgDinoSoundInitSunstorm3D;
@@ -1021,7 +1024,39 @@ std::string SoundRuntime::formatSoundInitReport(std::string_view driverName) con
     ss << "\n" << kMsgDinoSoundInitMaxHwBuffers << 0
        << "\n" << kMsgDinoSoundInitFreeHwBuffers << 0
        << "\n" << kMsgDinoSoundInitMax3DHwBuffers << 0
-       << "\n" << kMsgDinoSoundInitFree3DHwBuffers << 0;
+       << "\n" << kMsgDinoSoundInitFree3DHwBuffers << 0
+       << "\n" << kMsgDinoSoundInitMax3DHwStaticBuffers << 0
+       << "\n" << kMsgDinoSoundInitFree3DHwStaticBuffers << 0;
+    return ss.str();
+}
+
+std::string SoundRuntime::formatSoundCleanupReport() const {
+    std::ostringstream ss;
+    ss << kMsgSoundCleanup;
+    const auto& clips = bank_.clips();
+    for (const auto& clip : clips) {
+        ss << "\n" << kMsgSoundBufferCleanupReleasePrefix << clip.stem << ".";
+    }
+    ss << "\n" << kMsgSoundBufferCleanupTotalsPrefix << clips.size()
+       << ", Memory = " << bank_.totalPcmBytes() << ".";
+    return ss.str();
+}
+
+std::string SoundRuntime::formatListenerStatus() const {
+    if (!sound3DEnabled_) {
+        return std::string(kMsgListener3DDisabled);
+    }
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << kMsgListener3DCreated
+       << "\n  pos=(" << listener_.position.x << "," << listener_.position.y << ","
+       << listener_.position.z << ")"
+       << " fwd=(" << listener_.forward.x << "," << listener_.forward.y << ","
+       << listener_.forward.z << ")"
+       << " right=(" << listener_.right.x << "," << listener_.right.y << ","
+       << listener_.right.z << ")"
+       << " up=(" << listener_.up.x << "," << listener_.up.y << ","
+       << listener_.up.z << ")";
     return ss.str();
 }
 
@@ -1200,6 +1235,16 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 }
             }
             if (outMessage) *outMessage = formatSoundInitReport(driverName);
+            return true;
+        }
+        if (tokens.size() == 2 && (tokens[1] == "cleanup" || tokens[1] == "reset")) {
+            const std::string report = formatSoundCleanupReport();
+            reset();
+            if (outMessage) *outMessage = report;
+            return true;
+        }
+        if (tokens.size() == 2 && tokens[1] == "listener") {
+            if (outMessage) *outMessage = formatListenerStatus();
             return true;
         }
         if (tokens.size() == 2 && tokens[1] == "show") {

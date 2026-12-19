@@ -85,6 +85,20 @@ inline constexpr std::string_view kMsgDinoSoundInitMax3DHwBuffers =
     "[SDinoSound::Initialize] : Max 3D Hardware Buffers All: ";                   // 0x005FBBD0
 inline constexpr std::string_view kMsgDinoSoundInitFree3DHwBuffers =
     "[SDinoSound::Initialize] : Free 3D Hardware Buffers All: ";                  // 0x005FBC0C
+inline constexpr std::string_view kMsgDinoSoundInitMax3DHwStaticBuffers =
+    "[SDinoSound::Initialize] : Max 3D Hardware Buffers Static: ";                // 0x005FBC4C
+inline constexpr std::string_view kMsgDinoSoundInitFree3DHwStaticBuffers =
+    "[SDinoSound::Initialize] : Free 3D Hardware Buffers Static: ";               // 0x005FBC8C
+inline constexpr std::string_view kMsgSoundBufferCleanupReleasePrefix =
+    "[SDXSoundBuffer::Cleanup] : Releasing Sound Buffer - ";                      // 0x0060AE88 ("%s.")
+inline constexpr std::string_view kMsgSoundBufferCleanupTotalsPrefix =
+    "[SDXSoundBuffer::Cleanup] : Buffers = ";                                     // 0x0060AED8 ("%d, Memory = %d.")
+inline constexpr std::string_view kMsgSoundCleanup =
+    "[SDXSound::Cleanup] : Cleaning up DirectSound.";                             // 0x0060B04C
+inline constexpr std::string_view kMsgSoundCreateInitialized =
+    "[SDXSound::Create] : Sound Object Initialized.";                             // 0x0060B138
+inline constexpr std::string_view kMsgListener3DCreated =
+    "[SDXSound3DListener::Create] : 3D-Listener Created";                         // 0x0060BB04
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -288,12 +302,22 @@ public:
 
     // Format authentic `[SDinoSound::Initialize]` diagnostic report matching
     // VAs 0x005FB950, 0x005FB991, 0x005FB9C4, 0x005FBA0C, 0x005FBAD0,
-    // 0x005FBAFC, and 0x005FBB50..0x005FBC0C.
+    // 0x005FBAFC, and 0x005FBB50..0x005FBC8C.
     std::string formatSoundInitReport(std::string_view driverName = {}) const;
+
+    // Format authentic `[SDXSound::Cleanup]` and `[SDXSoundBuffer::Cleanup]`
+    // diagnostic report matching VAs 0x0060B04C, 0x0060AE88, and 0x0060AED8.
+    std::string formatSoundCleanupReport() const;
+
+    // Format authentic `[SDXSound3DListener::Create]` / `[SSound::_Create3DListener]`
+    // status matching VAs 0x0060BB04 and 0x005FBF54 plus current listener basis.
+    std::string formatListenerStatus() const;
 
     // Unified console command dispatcher handling:
     //   "sound" / "sound help" / "sound ?"
     //   "sound init [driverName]"
+    //   "sound cleanup" / "sound reset"
+    //   "sound listener"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"

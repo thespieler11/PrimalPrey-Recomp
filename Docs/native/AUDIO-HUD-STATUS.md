@@ -1044,3 +1044,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 53)
 - Build `2350` (`Run-AudioHud.ps1 -Action build -Num 2350`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.22s` (`Exit=0`).
 - Full CTest `2351` (no filter, 82 tests): `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).
+
+## Implemented (Turn 54)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SDinoSound::Initialize` static 3D buffer counters, `SDXSound`, `SDXSoundBuffer::Cleanup`, and `SDXSound3DListener::Create`:
+  - `kMsgDinoSoundInitMax3DHwStaticBuffers` (`0x005FBC4C`), `kMsgDinoSoundInitFree3DHwStaticBuffers` (`0x005FBC8C`).
+  - `kMsgSoundBufferCleanupReleasePrefix` (`0x0060AE88`), `kMsgSoundBufferCleanupTotalsPrefix` (`0x0060AED8`).
+  - `kMsgSoundCleanup` (`0x0060B04C`), `kMsgSoundCreateInitialized` (`0x0060B138`), `kMsgListener3DCreated` (`0x0060BB04`).
+- Updated `SoundRuntime::formatSoundInitReport()` to include `[SDXSound::Create] : Sound Object Initialized.` and static 3D hardware buffer count lines (`// PLACEHOLDER: pending PrimalPrey.exe parity` for the headless software mixer).
+- Added `SoundRuntime::formatSoundCleanupReport()` (reports per-clip `[SDXSoundBuffer::Cleanup] : Releasing Sound Buffer - <stem>.` and `[SDXSoundBuffer::Cleanup] : Buffers = N, Memory = B.` using `bank_.totalPcmBytes()`).
+- Added `SoundRuntime::formatListenerStatus()` (reports `[SDXSound3DListener::Create] : 3D-Listener Created` with basis vectors, or `[SSound::_Create3DListener] : 3D Sound is disabled.` when `sound3d` is off).
+- Routed `sound cleanup`, `sound reset`, and `sound listener` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Updated `sound init` assertions for `[SDXSound::Create] : Sound Object Initialized.` and static 3D HW buffer lines.
+- Added assertions covering `sound listener` (both enabled on a fresh `SoundRuntime` and disabled when `sound3d` is off) and `sound cleanup` (verifying buffer count and exact PCM byte total `256` for a 128-frame mono PCM16 clip).
+
+## Verification (Turn 54)
+- Build `2363` (`Run-AudioHud.ps1 -Action build -Num 2363`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.30s` (`Exit=0`). (Earlier build `2360` had a helper name typo `makeToneClip` → `makeConstClip`; build `2361` passed in `3.13s`; full CTest `2362` caught `sound listener` running after `runtime.setSound3DEnabled(false)` and was fixed by using a fresh `SoundRuntime`.)
+- Full CTest `2364` (no filter, 82 tests): `82/82` passed (`100%`, `20.30 sec`, `Exit=0`).
