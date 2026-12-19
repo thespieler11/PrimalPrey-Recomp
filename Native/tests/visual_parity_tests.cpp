@@ -6351,6 +6351,40 @@ void testEquipAndWeaponInitDefaultsSynthetic() {
           "unknown weapon class returns empty init binding");
 }
 
+void testEquipDeployParitySynthetic() {
+    using namespace pp::visuals;
+
+    // SDEDinoBait::vtable[13] (0x00441A17)
+    const EquipDeployResult baitEmpty = evaluateDinoBaitDeploy(0);
+    check(!baitEmpty.deployed && baitEmpty.remainingAfter == 0 && baitEmpty.slotIndex == -1,
+          "SDEDinoBait deploy does nothing when remaining <= 0");
+
+    const EquipDeployResult baitNeg = evaluateDinoBaitDeploy(-1);
+    check(!baitNeg.deployed && baitNeg.remainingAfter == -1,
+          "SDEDinoBait deploy rejects negative remaining count");
+
+    const EquipDeployResult bait3 = evaluateDinoBaitDeploy(3);
+    check(bait3.deployed && bait3.slotIndex == 0 && bait3.forwardDistance == 5.0f &&
+              bait3.dropParam == 2.0f && !bait3.showUsedDialog,
+          "SDEDinoBait deploy at remaining=3 uses slot 0, forward 5.0f, drop 2.0f");
+
+    const EquipDeployResult bait1 = evaluateDinoBaitDeploy(1);
+    check(bait1.deployed && bait1.slotIndex == 2 && bait1.forwardDistance == 5.0f,
+          "SDEDinoBait deploy at remaining=1 uses slot 2");
+
+    // SDEStasisMine::vtable[13] (0x00442CC4)
+    const EquipDeployResult mineEmpty = evaluateStasisMineDeploy(0);
+    check(!mineEmpty.deployed && mineEmpty.remainingAfter == 0 && mineEmpty.showUsedDialog &&
+              mineEmpty.dialogKey == "screens.scr:itemuseddialog" &&
+              mineEmpty.dialogDurationMs == 5000u,
+          "SDEStasisMine deploy at 0 shows itemuseddialog for 5000 ms");
+
+    const EquipDeployResult mine2 = evaluateStasisMineDeploy(2);
+    check(mine2.deployed && mine2.remainingAfter == 1 && mine2.forwardDistance == 5.0f &&
+              !mine2.showUsedDialog,
+          "SDEStasisMine deploy decrements remaining and spawns 5.0f ahead");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6448,6 +6482,7 @@ int main(int argc, char** argv) {
         testEquipBarMeterAndCrosshairVtableSynthetic();
         testEquipHudQueryTimersAndFireGateSynthetic();
         testEquipAndWeaponInitDefaultsSynthetic();
+        testEquipDeployParitySynthetic();
     }
 
     if (g_failures != 0) {

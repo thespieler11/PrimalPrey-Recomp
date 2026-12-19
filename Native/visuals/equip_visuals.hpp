@@ -909,4 +909,63 @@ inline constexpr WeaponInitBinding resolveWeaponInitBinding(std::string_view cla
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Verified deployable equipment vtable[13] rules
+//   - SDEDinoBait::vtable[13] (0x00441A17, vt=0x005C1B94):
+//       if ([this+0x16c] <= 0) return without spawning.
+//       slot index = 3 - [this+0x16c] (stored at [this + slot*4 + 0x194]).
+//       spawn forward distance = 5.0f (0x40a00000 at 0x00441B1B).
+//       drop/placement param = 2.0f (0x40000000 at 0x00441B95).
+//   - SDEStasisMine::vtable[13] (0x00442CC4, vt=0x005C1C78):
+//       if ([this+0x16c] == 0): show "screens.scr:itemuseddialog" (0x005F21C0)
+//         for 5000 ms (0x1388 at 0x00442D0D) and return 0.
+//       else: decrement [this+0x16c], allocate mine actor, copy owner
+//         ([+0x84] -> [mine+0x194]) and [+0x19c] -> [mine+0x1ec], zero
+//         [mine+0x1f0], spawn forward distance = 5.0f (0x40a00000 at 0x00442E3E).
+// ---------------------------------------------------------------------------
+inline constexpr float kStockEquipDeployForwardDistance = 5.0f;           // 0x40a00000 (0x00441B1B / 0x00442E3E)
+inline constexpr std::int32_t kStockDinoBaitMaxSlots = 3;                 // 0x00441AE0
+inline constexpr float kStockDinoBaitDropParam = 2.0f;                    // 0x40000000 (0x00441B95)
+inline constexpr std::string_view kStockStasisMineUsedDialogKey = "screens.scr:itemuseddialog"; // 0x005F21C0
+inline constexpr std::uint32_t kStockStasisMineUsedDialogMs = 5000u;      // 0x1388 (0x00442D0D)
+
+struct EquipDeployResult {
+    bool deployed = false;
+    std::int32_t remainingAfter = 0;
+    std::int32_t slotIndex = -1;
+    float forwardDistance = 0.0f;
+    float dropParam = 0.0f;
+    bool showUsedDialog = false;
+    std::string_view dialogKey{};
+    std::uint32_t dialogDurationMs = 0u;
+};
+
+inline constexpr EquipDeployResult evaluateDinoBaitDeploy(std::int32_t remainingCount) noexcept {
+    EquipDeployResult out{};
+    out.remainingAfter = remainingCount;
+    if (remainingCount <= 0) {
+        return out;
+    }
+    out.deployed = true;
+    out.slotIndex = kStockDinoBaitMaxSlots - remainingCount;
+    out.forwardDistance = kStockEquipDeployForwardDistance;
+    out.dropParam = kStockDinoBaitDropParam;
+    return out;
+}
+
+inline constexpr EquipDeployResult evaluateStasisMineDeploy(std::int32_t remainingCount) noexcept {
+    EquipDeployResult out{};
+    if (remainingCount == 0) {
+        out.remainingAfter = 0;
+        out.showUsedDialog = true;
+        out.dialogKey = kStockStasisMineUsedDialogKey;
+        out.dialogDurationMs = kStockStasisMineUsedDialogMs;
+        return out;
+    }
+    out.deployed = true;
+    out.remainingAfter = remainingCount - 1;
+    out.forwardDistance = kStockEquipDeployForwardDistance;
+    return out;
+}
+
 } // namespace pp::visuals
