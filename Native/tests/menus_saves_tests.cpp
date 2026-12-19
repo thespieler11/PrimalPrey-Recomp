@@ -14822,6 +14822,41 @@ void testLookupTrimmingAndFinishHuntTrophySexNormalization() {
                 "dinopedia: find rejects whitespace-only query");
 }
 
+void testSessionBridgeBlankVectorBackfillAndSingleTokenTrim() {
+    // 1. CareerSessionBridge::buildDescriptor drops blank weapon ids and backfills weaponId.
+    pp::ui::HuntBriefingData briefing;
+    briefing.hunterName = "Alex";
+    briefing.contractObjectName = "Mission11";
+    briefing.mapName = "zone01";
+    briefing.equippedWeaponId = "rifle_1";
+    briefing.equippedWeaponIds = {"   ", "\t", ""};
+    const auto desc1 = pp::ui::CareerSessionBridge::buildDescriptor(briefing);
+    pp::require(desc1.equippedWeaponIds.size() == 1u &&
+                    desc1.equippedWeaponIds.front() == "rifle_1" &&
+                    desc1.weaponId == "rifle_1",
+                "session-bridge: blank-only equippedWeaponIds backfills weaponId");
+
+    // 2. Mixed blank + valid entries keep only valid entries and backfill missing weaponId.
+    briefing.equippedWeaponId = "   ";
+    briefing.equippedWeaponIds = {"", " shotgun_2 ", "  ", "trank_3"};
+    const auto desc2 = pp::ui::CareerSessionBridge::buildDescriptor(briefing);
+    pp::require(desc2.equippedWeaponIds.size() == 2u &&
+                    desc2.equippedWeaponIds[0] == " shotgun_2 " &&
+                    desc2.equippedWeaponIds[1] == "trank_3" &&
+                    desc2.weaponId == " shotgun_2 ",
+                "session-bridge: filters blank entries and backfills weaponId");
+
+    // 3. singleTokenOrDefault trims leading/trailing ASCII whitespace before replacing inner spaces.
+    pp::require(pp::profile::detail::singleTokenOrDefault("  T Rex \t", "Unknown") == "T_Rex",
+                "profile-adapter: singleTokenOrDefault trims outer ASCII whitespace");
+    pp::require(pp::profile::detail::singleTokenOrDefault(" \t\r\n ", "Unknown") == "Unknown",
+                "profile-adapter: singleTokenOrDefault returns fallback for blank input");
+    const auto obs = pp::profile::toObservedTrophy(
+        pp::ui::TrophyRecord{"  T Rex  ", " male\t", 4200, "zone01", "Mission11"}, 1);
+    pp::require(obs.firstWord == "T_Rex" && obs.secondWord == "male",
+                "profile-adapter: toObservedTrophy uses trimmed single tokens");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14952,6 +14987,7 @@ int main(int argc, char** argv) {
         testTrophyViewUnknownFilterAndSessionBridgeBackfill();
         testCareerFlowWeaponSlotNormalizationAndGuards();
         testLookupTrimmingAndFinishHuntTrophySexNormalization();
+        testSessionBridgeBlankVectorBackfillAndSingleTokenTrim();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

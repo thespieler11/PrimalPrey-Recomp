@@ -166,12 +166,13 @@ inline std::int32_t clampToInt32(std::int64_t v) noexcept {
 }
 
 inline std::string singleTokenOrDefault(std::string_view s, std::string_view fallback) {
-    if (!ui::hasNonWhitespace(s)) {
+    const std::string_view trimmed = ui::trimAscii(s);
+    if (trimmed.empty()) {
         return std::string(fallback);
     }
     std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
+    out.reserve(trimmed.size());
+    for (char c : trimmed) {
         if (ui::isSpaceAscii(static_cast<unsigned char>(c)) || c == '\0') {
             out.push_back('_');
         } else {

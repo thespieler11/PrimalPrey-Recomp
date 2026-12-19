@@ -51,16 +51,17 @@ public:
         desc.zoneName = briefing.mapName;
         desc.timeOfDay = briefing.timeOfDay;
         desc.weaponId = briefing.equippedWeaponId;
-        desc.equippedWeaponIds = briefing.equippedWeaponIds;
+        desc.equippedWeaponIds.clear();
+        desc.equippedWeaponIds.reserve(briefing.equippedWeaponIds.size() + 1u);
+        for (const auto& wid : briefing.equippedWeaponIds) {
+            if (hasNonWhitespace(wid)) {
+                desc.equippedWeaponIds.push_back(wid);
+            }
+        }
         if (desc.equippedWeaponIds.empty() && hasNonWhitespace(desc.weaponId)) {
             desc.equippedWeaponIds.push_back(desc.weaponId);
-        } else if (!hasNonWhitespace(desc.weaponId)) {
-            for (const auto& wid : desc.equippedWeaponIds) {
-                if (hasNonWhitespace(wid)) {
-                    desc.weaponId = wid;
-                    break;
-                }
-            }
+        } else if (!hasNonWhitespace(desc.weaponId) && !desc.equippedWeaponIds.empty()) {
+            desc.weaponId = desc.equippedWeaponIds.front();
         }
         desc.equippedEquipmentIds = briefing.equippedEquipmentIds;
         desc.rewardCredits = briefing.rewardCredits;
