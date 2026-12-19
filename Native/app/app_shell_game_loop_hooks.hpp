@@ -442,13 +442,17 @@ private:
         }
         if (wantClip) {
             RECT client{};
-            if (GetClientRect(hwnd_, &client) != FALSE) {
+            if (GetClientRect(hwnd_, &client) != FALSE &&
+                client.right > client.left && client.bottom > client.top) {
                 POINT tl{client.left, client.top};
                 POINT br{client.right, client.bottom};
                 ClientToScreen(hwnd_, &tl);
                 ClientToScreen(hwnd_, &br);
                 RECT clip{tl.x, tl.y, br.x, br.y};
                 ClipCursor(&clip);
+            } else {
+                cursorClipped_ = false;
+                ClipCursor(nullptr);
             }
         } else {
             ClipCursor(nullptr);
