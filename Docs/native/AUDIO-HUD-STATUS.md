@@ -1485,3 +1485,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 78)
 - Build `2442` (`Run-AudioHud.ps1 -Action build -Num 2442`): built Release x64 targets cleanly (`Exit=0`, `3.73s`). (Initial build `2441` caught `approxEqual` vs `near` helper name in the new test, fixed before `2442`.)
 - Full CTest `2443` (no filter, 82 tests): `82/82` passed (`100%`, `21.64 sec`, `Exit=0`).
+
+## Implemented (Turn 79)
+
+### 1. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND INFO <id|all|stem>` to support `all` and case-insensitive `<stem>` targets in addition to numeric voice handles `<id>`, completing full target symmetry across all live voice commands.
+- Extracted an inline `formatSnapshot` lambda inside the `SOUND INFO` handler so single-handle, stem-filtered, and `all` dumps share the exact formatting without duplicating logic.
+- Returns `kMsgStopNoSounds` when `sound info all` is invoked with no active voices, and `kMsgStopNotFoundPrefix + <stem>` when no voices match a stem target.
+- Updated `formatSoundHelp()` to document `INFO <id|all|stem>`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSoundInfoStemAndAll()` covering `sound info all` while idle, case-insensitive `sound info <stem>` matching multiple voices while excluding others, unknown stem rejection, `sound info all` multi-line output, and `sound help` documentation for `INFO <id|all|stem>`.
+
+## Verification (Turn 79)
+- Build `2444` (`Run-AudioHud.ps1 -Action build -Num 2444`): built Release x64 targets cleanly (`Exit=0`, `5.95s`).
+- Full CTest `2445` (no filter, 82 tests): `82/82` passed (`100%`, `20.87 sec`, `Exit=0`).

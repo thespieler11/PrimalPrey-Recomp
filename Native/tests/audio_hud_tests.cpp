@@ -5921,6 +5921,65 @@ static void testStemPositionAndSeek() {
           "sound help documents SEEK <id|stem> <sec>");
 }
 
+static void testSoundInfoStemAndAll() {
+    using namespace pp::audio;
+
+    AudioClip clipA;
+    clipA.stem = "info_alpha";
+    clipA.sampleRate = 1000;
+    clipA.pcm.assign(2000, 4000);
+
+    AudioClip clipB;
+    clipB.stem = "info_beta";
+    clipB.sampleRate = 1000;
+    clipB.pcm.assign(2000, 4000);
+
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+
+    std::string msg;
+    check(!runtime.executeConsoleCommand("sound info all", &msg),
+          "sound info all returns false when no sounds playing");
+    check(msg == kMsgStopNoSounds,
+          "sound info all reports no-sounds message when idle");
+
+    check(runtime.executeConsoleCommand("sound play info_alpha 0 0 5 1 0", &msg),
+          "play info_alpha #1");
+    check(runtime.executeConsoleCommand("sound play info_alpha 0 0 8 1 1", &msg),
+          "play info_alpha #2");
+    check(runtime.executeConsoleCommand("sound play info_beta 0 0 3 1 0", &msg),
+          "play info_beta #1");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info INFO_ALPHA", &msg),
+          "sound info <stem> succeeds case-insensitively");
+    check(msg.find("info_alpha") != std::string::npos &&
+              msg.find("info_beta") == std::string::npos &&
+              msg.find('\n') != std::string::npos,
+          "sound info <stem> lists both matching voices and excludes others");
+
+    msg.clear();
+    check(!runtime.executeConsoleCommand("sound info missing_stem", &msg),
+          "sound info <unknown_stem> returns false");
+    check(msg.find(kMsgStopNotFoundPrefix) != std::string::npos,
+          "sound info <unknown_stem> reports not-found prefix");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info all", &msg),
+          "sound info all succeeds when voices are active");
+    check(msg.find("info_alpha") != std::string::npos &&
+              msg.find("info_beta") != std::string::npos,
+          "sound info all includes all active stems");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg),
+          "sound help succeeds for INFO check");
+    check(msg.find("INFO <id|all|stem>") != std::string::npos,
+          "sound help documents INFO <id|all|stem>");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5960,6 +6019,7 @@ int main(int argc, char** argv) {
         testStemGainRateAndPauseAll();
         testStemLoopPositionalAndRange();
         testStemPositionAndSeek();
+        testSoundInfoStemAndAll();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

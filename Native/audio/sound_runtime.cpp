@@ -1041,7 +1041,7 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " 3D <id|stem> <on|off> - Toggles 3D positional processing on playing sound(s)\n"
        << " RANGE <id|stem> <min> <max> [rolloff] - Sets 3D attenuation range and rolloff\n"
        << " SEEK <id|stem> <sec> - Seeks playing sound(s) to a position in seconds\n"
-       << " INFO <id> - Shows detailed playback state for a playing sound";
+       << " INFO <id|all|stem> - Shows detailed playback state for playing sound(s)";
     return ss.str();
 }
 
@@ -2381,39 +2381,88 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return false;
         }
         if (tokens.size() == 3 && tokens[1] == "info") {
+            auto formatSnapshot = [](const VoiceSnapshot& v) {
+                std::ostringstream ss;
+                ss << std::fixed << std::setprecision(2)
+                   << "Sound #" << v.handle << " " << v.stem
+                   << " vol=" << (v.baseGain * v.gains.attenuation)
+                   << " rate=" << v.playbackRate;
+                if (v.sampleRate > 0 && v.totalFrames > 0) {
+                    const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
+                    const double durSec = static_cast<double>(v.totalFrames) /
+                                          static_cast<double>(v.sampleRate);
+                    ss << " pos=" << posSec << "/" << durSec << "s";
+                }
+                if (v.positional) {
+                    ss << " dist=" << v.gains.distance
+                       << " pan=" << v.gains.pan
+                       << " xyz=(" << v.position.x << "," << v.position.y
+                       << "," << v.position.z << ")"
+                       << " range=(" << v.minDistance << ".." << v.maxDistance
+                       << ",r=" << v.rolloffFactor << ")";
+                }
+                if (v.loop) ss << " [loop]";
+                if (v.paused) ss << " [paused]";
+                if (v.fading) ss << " [fading]";
+                return ss.str();
+            };
+
+            const auto snapshots = backend_.activeVoiceSnapshots();
+            if (tokens[2] == "all") {
+                if (snapshots.empty()) {
+                    if (outMessage) {
+                        *outMessage = std::string(kMsgStopNoSounds);
+                    }
+                    return false;
+                }
+                if (outMessage) {
+                    std::ostringstream ss;
+                    for (std::size_t i = 0; i < snapshots.size(); ++i) {
+                        if (i > 0) ss << "\n";
+                        ss << formatSnapshot(snapshots[i]);
+                    }
+                    *outMessage = ss.str();
+                }
+                return true;
+            }
+
+            bool isNumeric = !tokens[2].empty();
+            for (unsigned char c : tokens[2]) {
+                if (!std::isdigit(c)) {
+                    isNumeric = false;
+                    break;
+                }
+            }
+            if (!isNumeric) {
+                std::ostringstream ss;
+                std::size_t matches = 0;
+                for (const auto& v : snapshots) {
+                    if (toLowerAscii(v.stem) == tokens[2]) {
+                        if (matches > 0) ss << "\n";
+                        ss << formatSnapshot(v);
+                        ++matches;
+                    }
+                }
+                if (matches > 0) {
+                    if (outMessage) *outMessage = ss.str();
+                    return true;
+                }
+                if (outMessage) {
+                    *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+                }
+                return false;
+            }
+
             try {
                 std::size_t consumed = 0;
                 const std::string idStr(tokens[2]);
                 const unsigned long long parsed = std::stoull(idStr, &consumed);
                 if (consumed == idStr.size()) {
                     const auto handle = static_cast<VoiceHandle>(parsed);
-                    const auto snapshots = backend_.activeVoiceSnapshots();
                     for (const auto& v : snapshots) {
                         if (v.handle == handle) {
                             if (outMessage) {
-                                std::ostringstream ss;
-                                ss << std::fixed << std::setprecision(2)
-                                   << "Sound #" << v.handle << " " << v.stem
-                                   << " vol=" << (v.baseGain * v.gains.attenuation)
-                                   << " rate=" << v.playbackRate;
-                                if (v.sampleRate > 0 && v.totalFrames > 0) {
-                                    const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
-                                    const double durSec = static_cast<double>(v.totalFrames) /
-                                                          static_cast<double>(v.sampleRate);
-                                    ss << " pos=" << posSec << "/" << durSec << "s";
-                                }
-                                if (v.positional) {
-                                    ss << " dist=" << v.gains.distance
-                                       << " pan=" << v.gains.pan
-                                       << " xyz=(" << v.position.x << "," << v.position.y
-                                       << "," << v.position.z << ")"
-                                       << " range=(" << v.minDistance << ".." << v.maxDistance
-                                       << ",r=" << v.rolloffFactor << ")";
-                                }
-                                if (v.loop) ss << " [loop]";
-                                if (v.paused) ss << " [paused]";
-                                if (v.fading) ss << " [fading]";
-                                *outMessage = ss.str();
+                                *outMessage = formatSnapshot(v);
                             }
                             return true;
                         }
