@@ -1062,7 +1062,7 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
     vm.title = "Dinopedia";
 
     const auto& cards = catalog.cards();
-    std::vector<std::string_view> seenSpecies;
+    std::vector<std::string> seenSpecies;
     for (const auto& c : cards) {
         if (carnivoreFilter.has_value() && c.isCarnivore != *carnivoreFilter) {
             continue;
@@ -1071,10 +1071,11 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
         if (speciesName.empty()) {
             continue;
         }
-        if (std::find(seenSpecies.begin(), seenSpecies.end(), speciesName) != seenSpecies.end()) {
+        const std::string key = toLowerKey(speciesName);
+        if (std::find(seenSpecies.begin(), seenSpecies.end(), key) != seenSpecies.end()) {
             continue;
         }
-        seenSpecies.push_back(speciesName);
+        seenSpecies.push_back(key);
         ScreenRow row;
         row.id.assign(speciesName);
         row.title.assign(speciesName);

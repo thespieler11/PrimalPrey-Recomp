@@ -18476,41 +18476,67 @@ void testScreenModelsDinopediaDedup() {
 object Raptor:Carnivore
 {
   set desc "First raptor entry"
+  set walkSpeed 12.5
   set weight "100:200:150:250:100:200:150:250"
 }
-object Raptor:Carnivore
+object raptor:Carnivore
 {
   set desc "Duplicate raptor entry"
+  set walkSpeed 99.0
   set weight "999:999:999:999:999:999:999:999"
+}
+object SubRaptor:Raptor
+{
+  set desc "Child raptor"
 }
 object Triceratops:Herbivore
 {
   set desc "First trike entry"
 }
-object Triceratops:Herbivore
+object TRICERATOPS:Herbivore
 {
   set desc "Duplicate trike entry"
 }
 )";
     const DinopediaCatalog catalog = DinopediaCatalog::buildFromSss(sss);
 
+    pp::require(catalog.cards().size() == 3u,
+                "dinopedia catalog dedup: case-insensitive duplicate species collapsed");
+    pp::require(catalog.filterByDiet(true).size() == 2u &&
+                    catalog.filterByDiet(false).size() == 1u,
+                "dinopedia catalog dedup: filterByDiet matches deduplicated cards");
+    const DinopediaCard* raptorCard = catalog.find("RAPTOR");
+    const DinopediaCard* subRaptorCard = catalog.find("SubRaptor");
+    pp::require(raptorCard != nullptr &&
+                    raptorCard->description == "First raptor entry" &&
+                    raptorCard->walkSpeed == 12.5,
+                "dinopedia catalog dedup: first-wins Raptor card preserved");
+    pp::require(subRaptorCard != nullptr &&
+                    subRaptorCard->isCarnivore &&
+                    subRaptorCard->walkSpeed == 12.5,
+                "dinopedia catalog dedup: child inherits from first-wins parent");
+
     const ScreenViewModel allVm = buildDinopediaView(catalog);
-    pp::require(allVm.rows.size() == 2u, "dinopedia dedup: duplicate species collapsed");
+    pp::require(allVm.rows.size() == 3u, "dinopedia dedup: duplicate species collapsed");
     pp::require(allVm.rows[0].id == "Raptor" &&
                     allVm.rows[0].title == "Raptor" &&
                     allVm.rows[0].subtitle == "First raptor entry" &&
                     allVm.rows[0].value == "100-250 lbs",
                 "dinopedia dedup: first-wins Raptor row preserved");
-    pp::require(allVm.rows[1].id == "Triceratops" &&
-                    allVm.rows[1].subtitle == "First trike entry",
+    pp::require(allVm.rows[1].id == "SubRaptor" &&
+                    allVm.rows[1].subtitle == "Child raptor",
+                "dinopedia dedup: SubRaptor row preserved");
+    pp::require(allVm.rows[2].id == "Triceratops" &&
+                    allVm.rows[2].subtitle == "First trike entry",
                 "dinopedia dedup: first-wins Triceratops row preserved");
-    pp::require(!allVm.summaryLines.empty() && allVm.summaryLines[0] == "Entries: 2",
+    pp::require(!allVm.summaryLines.empty() && allVm.summaryLines[0] == "Entries: 3",
                 "dinopedia dedup: summary count matches deduplicated rows");
 
     const ScreenViewModel carnVm = buildDinopediaView(catalog, true);
-    pp::require(carnVm.rows.size() == 1u &&
+    pp::require(carnVm.rows.size() == 2u &&
                     carnVm.rows[0].id == "Raptor" &&
-                    carnVm.rows[0].subtitle == "First raptor entry",
+                    carnVm.rows[0].subtitle == "First raptor entry" &&
+                    carnVm.rows[1].id == "SubRaptor",
                 "dinopedia dedup: carnivore filter deduplicates trimmed species");
 }
 

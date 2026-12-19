@@ -8,6 +8,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -197,7 +198,7 @@ public:
             }
             const std::string nameLow = lower(r.name);
             if (!nameLow.empty()) {
-                byNameLower[nameLow] = rawObjs.size();
+                byNameLower.try_emplace(nameLow, rawObjs.size());
             }
             rawObjs.push_back(std::move(r));
         }
@@ -305,11 +306,16 @@ public:
         };
 
         DinopediaCatalog cat;
+        std::set<std::string> seenSpeciesLower;
         for (std::size_t i = 0; i < rawObjs.size(); ++i) {
             const std::string nameLow = lower(rawObjs[i].name);
-            // Skip empty/whitespace-only names and abstract template base objects.
+            // Skip empty/whitespace-only names, abstract template base objects,
+            // and duplicate species definitions (first-wins, matching find()).
             if (nameLow.empty() || nameLow == "dinosaur" || nameLow == "herbivore" ||
                 nameLow == "carnivore") {
+                continue;
+            }
+            if (!seenSpeciesLower.insert(nameLow).second) {
                 continue;
             }
             const auto resolved = resolveFields(i);
