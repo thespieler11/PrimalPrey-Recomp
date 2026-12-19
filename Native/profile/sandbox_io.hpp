@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -686,6 +687,170 @@ inline std::size_t removeSetKeysWithPrefix(SaveScript& script,
                        }),
         script.entries.end());
     return before - script.entries.size();
+}
+
+// Moves the last-wins `set` record from <oldKey> to <newKey> (preserving value,
+// quoted flag, and optional parsed integer). Returns false if <oldKey> has no
+// active `set` record. If <oldKey> == <newKey> and present, returns true without
+// modifying entries. Validates both keys against whitespace/control chars.
+inline bool renameSetRecord(SaveScript& script,
+                            std::string_view oldKey,
+                            std::string_view newKey) {
+    require(!oldKey.empty() && !newKey.empty(), "set key must not be empty");
+    for (unsigned char c : oldKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : newKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    const auto matches = findSetRecords(script, oldKey);
+    if (matches.empty()) {
+        return false;
+    }
+    if (oldKey == newKey) {
+        return true;
+    }
+    const SetRecord src = matches.back();
+    removeSetRecord(script, oldKey);
+    upsertSetRecord(script, newKey, src.value.text, src.value.quoted);
+    if (src.setInt.has_value()) {
+        for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+            if (it->kind == ScriptKind::set && it->args.size() == 2u &&
+                it->args[0].text == newKey) {
+                it->setInt = src.setInt;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+// Swaps the last-wins `set` records between <keyA> and <keyB> (preserving value,
+// quoted flags, and optional parsed integers). Returns false if neither key has
+// an active `set` record. If only one exists, moves it to the other key.
+inline bool swapSetRecords(SaveScript& script,
+                           std::string_view keyA,
+                           std::string_view keyB) {
+    require(!keyA.empty() && !keyB.empty(), "set key must not be empty");
+    for (unsigned char c : keyA) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : keyB) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    const auto matchesA = findSetRecords(script, keyA);
+    const auto matchesB = findSetRecords(script, keyB);
+    if (matchesA.empty() && matchesB.empty()) {
+        return false;
+    }
+    if (keyA == keyB) {
+        return true;
+    }
+    const std::optional<SetRecord> recA =
+        matchesA.empty() ? std::nullopt : std::optional<SetRecord>(matchesA.back());
+    const std::optional<SetRecord> recB =
+        matchesB.empty() ? std::nullopt : std::optional<SetRecord>(matchesB.back());
+    removeSetRecord(script, keyA);
+    removeSetRecord(script, keyB);
+    auto restore = [&script](std::string_view dstKey, const SetRecord& rec) {
+        upsertSetRecord(script, dstKey, rec.value.text, rec.value.quoted);
+        if (rec.setInt.has_value()) {
+            for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+                if (it->kind == ScriptKind::set && it->args.size() == 2u &&
+                    it->args[0].text == dstKey) {
+                    it->setInt = rec.setInt;
+                    break;
+                }
+            }
+        }
+    };
+    if (recB.has_value()) {
+        restore(keyA, *recB);
+    }
+    if (recA.has_value()) {
+        restore(keyB, *recA);
+    }
+    return true;
+}
+
+// Toggles a boolean integer `set` record for <key>. If absent or 0, sets to 1;
+// otherwise sets to 0. Returns the resulting boolean value.
+inline bool toggleSetBool(SaveScript& script, std::string_view key) {
+    require(!key.empty(), "set key must not be empty");
+    for (unsigned char c : key) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    const auto cur = getLastSetInt(script, key);
+    const bool nextValue = (!cur.has_value() || *cur == 0);
+    upsertSetInt(script, key, nextValue ? 1 : 0, false);
+    return nextValue;
+}
+
+// Replaces all `set` entries whose value text equals <oldValue> with <newValue>.
+// Validates <newValue> before mutating entries so no partial update occurs.
+// Updates setInt when <newValue> parses as a strict int32_t (clears otherwise).
+// Returns the number of entries updated.
+inline std::size_t replaceSetValue(SaveScript& script,
+                                   std::string_view oldValue,
+                                   std::string_view newValue) {
+    if (oldValue == newValue) {
+        return 0;
+    }
+    detail::validateNoLineBreakOrNull(newValue, "set replacement value contains illegal character");
+    bool needsQuoteCheck = false;
+    bool needsUnquotedCheck = false;
+    for (const auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::set || entry.args.size() != 2u ||
+            entry.args[1].text != oldValue) {
+            continue;
+        }
+        if (entry.args[1].quoted) {
+            needsQuoteCheck = true;
+        } else {
+            needsUnquotedCheck = true;
+        }
+    }
+    if (!needsQuoteCheck && !needsUnquotedCheck) {
+        return 0;
+    }
+    if (needsQuoteCheck) {
+        for (unsigned char c : newValue) {
+            require(c != '"', "set replacement value must not contain quotes");
+        }
+    }
+    if (needsUnquotedCheck) {
+        require(!newValue.empty(), "unquoted set replacement value must not be empty");
+        for (unsigned char c : newValue) {
+            require(c > 0x20u && c != 0x7Fu && c != '"',
+                    "unquoted set replacement value contains illegal character");
+        }
+    }
+    std::optional<std::int32_t> parsedInt;
+    if (!newValue.empty()) {
+        std::int32_t parsed = 0;
+        const char* begin = newValue.data();
+        const char* end = begin + newValue.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, parsed);
+        if (ec == std::errc{} && ptr == end) {
+            parsedInt = parsed;
+        }
+    }
+    std::size_t replaced = 0;
+    for (auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::set || entry.args.size() != 2u ||
+            entry.args[1].text != oldValue) {
+            continue;
+        }
+        entry.args[1].text = std::string(newValue);
+        entry.setInt = parsedInt;
+        ++replaced;
+    }
+    return replaced;
 }
 
 struct BindRecord {
@@ -1900,6 +2065,18 @@ struct GameConfig {
     }
     std::size_t removeSettingsWithPrefix(std::string_view prefix) {
         return removeSetKeysWithPrefix(script, prefix);
+    }
+    bool renameSetting(std::string_view oldKey, std::string_view newKey) {
+        return renameSetRecord(script, oldKey, newKey);
+    }
+    bool swapSettings(std::string_view keyA, std::string_view keyB) {
+        return swapSetRecords(script, keyA, keyB);
+    }
+    bool toggleSettingBool(std::string_view key) {
+        return toggleSetBool(script, key);
+    }
+    std::size_t replaceSettingValue(std::string_view oldValue, std::string_view newValue) {
+        return replaceSetValue(script, oldValue, newValue);
     }
     std::vector<BindRecord> binds() const {
         return listBindRecords(script);

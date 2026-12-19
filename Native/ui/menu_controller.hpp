@@ -730,8 +730,9 @@ public:
     // Builds the renderer-agnostic cvar view model hydrated with active `set`
     // records from sandbox config.cfg (falls back to empty list on
     // missing/corrupt/unreadable config.cfg). Empty/whitespace-only prefixFilter
-    // shows all active cvars.
-    ScreenViewModel buildCvarsViewModel(std::string_view prefixFilter = {}) const {
+    // shows all active cvars; filterScope selects All, VerifiedOnly, or CustomOnly.
+    ScreenViewModel buildCvarsViewModel(std::string_view prefixFilter = {},
+                                        CvarFilterScope filterScope = CvarFilterScope::All) const {
         std::vector<ActiveCvarSetting> active;
         try {
             const auto recs = store_.loadConfig().settings();
@@ -742,7 +743,7 @@ public:
         } catch (const std::exception&) {
             active.clear();
         }
-        return buildCvarsView(active, prefixFilter);
+        return buildCvarsView(active, prefixFilter, filterScope);
     }
 
     // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
@@ -841,6 +842,95 @@ public:
         lastStatus_ = "Removed " + std::to_string(removed) +
                       " setting(s) with prefix " + std::string(prefix);
         recordTrace(cur, cur, "remove_settings_prefix", prefix, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Moves the active `set` record from <oldKey> to <newKey> in sandbox config.cfg.
+    TransitionResult renameSetting(std::string_view oldKey, std::string_view newKey) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
+            return failAndTrace(cur, cur, "rename_setting", oldKey,
+                                "both old and new setting keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.renameSetting(oldKey, newKey)) {
+                return failAndTrace(cur, cur, "rename_setting", oldKey,
+                                    "setting not found: " + std::string(oldKey));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "rename_setting", oldKey, ex.what());
+        }
+        lastStatus_ = "Renamed setting " + std::string(oldKey) + " to " + std::string(newKey);
+        recordTrace(cur, cur, "rename_setting", newKey, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Swaps the active `set` records between <keyA> and <keyB> in sandbox config.cfg.
+    TransitionResult swapSettings(std::string_view keyA, std::string_view keyB) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
+            return failAndTrace(cur, cur, "swap_settings", keyA,
+                                "both setting keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.swapSettings(keyA, keyB)) {
+                return failAndTrace(cur, cur, "swap_settings", keyA,
+                                    "neither setting found: " + std::string(keyA) + ", " +
+                                        std::string(keyB));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "swap_settings", keyA, ex.what());
+        }
+        lastStatus_ = "Swapped settings " + std::string(keyA) + " and " + std::string(keyB);
+        recordTrace(cur, cur, "swap_settings", keyB, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Toggles a boolean integer `set` record in sandbox config.cfg (0/absent -> 1, else -> 0).
+    TransitionResult toggleSettingBool(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "toggle_setting", key,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool nextVal = false;
+        try {
+            cfg = store_.loadConfig();
+            nextVal = cfg.toggleSettingBool(key);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "toggle_setting", key, ex.what());
+        }
+        lastStatus_ = "Toggled " + std::string(key) + " to " + (nextVal ? "1" : "0");
+        recordTrace(cur, cur, "toggle_setting", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Replaces all `set` entries whose value text equals <oldValue> with <newValue>.
+    TransitionResult replaceSettingValue(std::string_view oldValue, std::string_view newValue) {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig cfg;
+        std::size_t replaced = 0;
+        try {
+            cfg = store_.loadConfig();
+            replaced = cfg.replaceSettingValue(oldValue, newValue);
+            if (replaced > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "replace_setting_value", oldValue, ex.what());
+        }
+        lastStatus_ = replaced == 0
+                          ? ("No settings found with value: " + std::string(oldValue))
+                          : ("Replaced " + std::to_string(replaced) + " setting value(s)");
+        recordTrace(cur, cur, "replace_setting_value", newValue, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -1809,6 +1899,46 @@ public:
             }
             if (actionId == "remove_settings_prefix") {
                 return removeSettingsWithPrefix(payload);
+            }
+            if (actionId == "rename_setting") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<oldKey>=<newKey>' payload for rename_setting");
+                }
+                const std::string_view oldKey = payload.substr(0, eq);
+                const std::string_view newKey = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldKey) || !hasNonWhitespace(newKey)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<oldKey>=<newKey>' payload for rename_setting");
+                }
+                return renameSetting(oldKey, newKey);
+            }
+            if (actionId == "swap_settings") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<keyA>=<keyB>' payload for swap_settings");
+                }
+                const std::string_view keyA = payload.substr(0, eq);
+                const std::string_view keyB = payload.substr(eq + 1);
+                if (!hasNonWhitespace(keyA) || !hasNonWhitespace(keyB)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<keyA>=<keyB>' payload for swap_settings");
+                }
+                return swapSettings(keyA, keyB);
+            }
+            if (actionId == "toggle_setting") {
+                return toggleSettingBool(payload);
+            }
+            if (actionId == "replace_setting_value") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldValue>=<newValue>' payload for replace_setting_value");
+                }
+                return replaceSettingValue(payload.substr(0, eq), payload.substr(eq + 1));
             }
             if (actionId == "set_setting_int") {
                 const std::size_t eq = payload.find('=');

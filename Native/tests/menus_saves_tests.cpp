@@ -8958,6 +8958,139 @@ void testSetBulkOpsPrefixQueriesAndCvarsFilter() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testSetRenameSwapToggleReplaceAndCvarsScope() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) SaveScript rename / swap / toggle / replace helpers preserving bind/layout.
+    pp::SaveScript script;
+    upsertSetInt(script, "cl_fov", 85, false);
+    upsertSetRecord(script, "custom_tag", "alpha", true);
+    upsertSetRecord(script, "custom_other", "alpha", true);
+    upsertSetInt(script, "cl_hud", 1, false);
+    upsertBindRecord(script, "w", "+forward", "", true);
+    upsertLayoutRecord(script, "s", "screen:mainmenu", "mainmenu.scr", false);
+
+    pp::require(!renameSetRecord(script, "missing_key", "dest_key"),
+                "renameSetRecord returns false when source missing");
+    pp::require(renameSetRecord(script, "cl_fov", "cl_fov"),
+                "renameSetRecord self-rename is no-op returning true");
+    pp::require(renameSetRecord(script, "cl_fov", "custom_fov") &&
+                    !hasSetKey(script, "cl_fov") &&
+                    getLastSetInt(script, "custom_fov") == 85,
+                "renameSetRecord moves last-wins entry and preserves setInt");
+    expectThrow([&] { (void)renameSetRecord(script, "bad key", "ok"); },
+                "renameSetRecord rejects whitespace in key");
+
+    pp::require(!swapSetRecords(script, "nope_a", "nope_b"),
+                "swapSetRecords returns false when neither key exists");
+    pp::require(swapSetRecords(script, "custom_fov", "custom_tag") &&
+                    getLastSetValue(script, "custom_fov") == "alpha" &&
+                    getLastSetInt(script, "custom_tag") == 85,
+                "swapSetRecords swaps values and setInt between existing keys");
+    pp::require(swapSetRecords(script, "custom_tag", "only_dest") &&
+                    !hasSetKey(script, "custom_tag") &&
+                    getLastSetInt(script, "only_dest") == 85,
+                "swapSetRecords moves single existing key to missing peer");
+
+    pp::require(!toggleSetBool(script, "cl_hud") && getLastSetInt(script, "cl_hud") == 0,
+                "toggleSetBool toggles 1 -> 0");
+    pp::require(toggleSetBool(script, "cl_hud") && getLastSetInt(script, "cl_hud") == 1,
+                "toggleSetBool toggles 0 -> 1");
+    pp::require(toggleSetBool(script, "cl_new_flag") && getLastSetInt(script, "cl_new_flag") == 1,
+                "toggleSetBool initializes absent key to 1");
+
+    pp::require(replaceSetValue(script, "alpha", "beta") == 2u &&
+                    getLastSetValue(script, "custom_fov") == "beta" &&
+                    getLastSetValue(script, "custom_other") == "beta",
+                "replaceSetValue replaces all matching value occurrences");
+    pp::require(replaceSetValue(script, "beta", "beta") == 0u,
+                "replaceSetValue returns 0 for identical old/new value");
+    pp::require(replaceSetValue(script, "nonexistent", "gamma") == 0u,
+                "replaceSetValue returns 0 when no entry matches");
+    expectThrow([&] { (void)replaceSetValue(script, "beta", "bad\nval"); },
+                "replaceSetValue rejects newline in replacement");
+    expectThrow([&] { (void)replaceSetValue(script, "beta", "bad\"val"); },
+                "replaceSetValue rejects quote for quoted entry");
+    pp::require(replaceSetValue(script, "beta", "42") == 2u &&
+                    getLastSetInt(script, "custom_fov") == 42,
+                "replaceSetValue updates setInt when newValue parses as integer");
+
+    // 2) GameConfig wrappers + CvarFilterScope view model.
+    GameConfig cfg;
+    cfg.script = script;
+    pp::require(cfg.renameSetting("only_dest", "cl_fov") && cfg.fov() == 85,
+                "GameConfig::renameSetting moves key back to cl_fov");
+    pp::require(cfg.toggleSettingBool("snd_music") && cfg.soundMusicEnabled() == 1,
+                "GameConfig::toggleSettingBool sets absent snd_music to 1");
+    pp::require(cfg.swapSettings("custom_fov", "custom_other"),
+                "GameConfig::swapSettings swaps two custom keys");
+    pp::require(cfg.replaceSettingValue("42", "99") == 2u,
+                "GameConfig::replaceSettingValue updates matching values");
+
+    std::vector<ActiveCvarSetting> active;
+    for (const auto& r : cfg.settings()) {
+        active.push_back({r.key, r.value.text});
+    }
+    const auto vmVerified = buildCvarsView(active, {}, CvarFilterScope::VerifiedOnly);
+    const auto vmCustom = buildCvarsView(active, {}, CvarFilterScope::CustomOnly);
+    const auto vmCustomPrefix = buildCvarsView(active, "custom_", CvarFilterScope::CustomOnly);
+    pp::require(vmVerified.findRow("cl_fov") != nullptr &&
+                    vmVerified.findRow("custom_fov") == nullptr &&
+                    !vmVerified.summaryLines.empty(),
+                "buildCvarsView(VerifiedOnly) filters to verified cvars only");
+    pp::require(vmCustom.findRow("custom_fov") != nullptr &&
+                    vmCustom.findRow("cl_fov") == nullptr,
+                "buildCvarsView(CustomOnly) filters to custom cvars only");
+    pp::require(vmCustomPrefix.rows.size() == 2u,
+                "buildCvarsView(prefix, CustomOnly) intersects prefix and scope");
+    pp::require(cvarFilterScopeName(CvarFilterScope::VerifiedOnly) == "Verified only" &&
+                    cvarFilterScopeName(CvarFilterScope::CustomOnly) == "Custom only",
+                "cvarFilterScopeName returns expected labels");
+
+    // 3) MenuController helpers + dispatchAction shortcuts.
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_ms_set_rename_swap_toggle_replace";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    store.saveConfig(cfg);
+
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    pp::require(ctrl.buildCvarsViewModel({}, CvarFilterScope::VerifiedOnly).findRow("cl_fov") != nullptr &&
+                    ctrl.buildCvarsViewModel({}, CvarFilterScope::CustomOnly).findRow("cl_fov") == nullptr,
+                "MenuController::buildCvarsViewModel forwards CvarFilterScope");
+
+    pp::require(!ctrl.dispatchAction("rename_setting", "badpayload").ok,
+                "dispatchAction(rename_setting) rejects missing '='");
+    pp::require(ctrl.dispatchAction("rename_setting", "custom_fov=custom_renamed").ok &&
+                    store.loadConfig().hasSettingKey("custom_renamed"),
+                "dispatchAction(rename_setting) renames setting");
+    pp::require(!ctrl.dispatchAction("swap_settings", "badpayload").ok,
+                "dispatchAction(swap_settings) rejects missing '='");
+    pp::require(ctrl.dispatchAction("swap_settings", "custom_renamed=cl_fov").ok &&
+                    store.loadConfig().fov() == 99,
+                "dispatchAction(swap_settings) swaps settings");
+    pp::require(!ctrl.dispatchAction("toggle_setting", "   ").ok,
+                "dispatchAction(toggle_setting) rejects blank key");
+    pp::require(ctrl.dispatchAction("toggle_setting", "snd_music").ok &&
+                    store.loadConfig().soundMusicEnabled() == 0,
+                "dispatchAction(toggle_setting) toggles bool cvar");
+    pp::require(!ctrl.dispatchAction("replace_setting_value", "badpayload").ok,
+                "dispatchAction(replace_setting_value) rejects missing '='");
+    pp::require(ctrl.dispatchAction("replace_setting_value", "99=101").ok &&
+                    store.loadConfig().fov() == 101,
+                "dispatchAction(replace_setting_value) updates matching values");
+
+    const GameConfig finalCfg = store.loadConfig();
+    pp::require(finalCfg.bindForKey("w").has_value() &&
+                    finalCfg.hasLayoutTarget("screen:mainmenu"),
+                "set helpers preserve bind and layout records");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9041,6 +9174,7 @@ int main(int argc, char** argv) {
         testAuthenticLayoutsCatalogAndControllerActions();
         testSetRecordHelpersAndVerifiedCvarCatalog();
         testSetBulkOpsPrefixQueriesAndCvarsFilter();
+        testSetRenameSwapToggleReplaceAndCvarsScope();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

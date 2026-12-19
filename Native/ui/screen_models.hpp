@@ -1534,10 +1534,30 @@ struct ActiveCvarSetting {
     std::string value;
 };
 
+enum class CvarFilterScope {
+    All,
+    VerifiedOnly,
+    CustomOnly,
+};
+
+inline constexpr std::string_view cvarFilterScopeName(CvarFilterScope scope) noexcept {
+    switch (scope) {
+        case CvarFilterScope::All:
+            return "All";
+        case CvarFilterScope::VerifiedOnly:
+            return "Verified only";
+        case CvarFilterScope::CustomOnly:
+            return "Custom only";
+    }
+    return "All";
+}
+
 // Renderer-agnostic cvar view model built from active config.cfg `set` records,
-// with optional prefix filter (empty/whitespace-only shows all active cvars).
+// with optional prefix filter (empty/whitespace-only shows all active cvars)
+// and optional scope filter (All / VerifiedOnly / CustomOnly).
 inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
-                                      std::string_view prefixFilter) {
+                                      std::string_view prefixFilter,
+                                      CvarFilterScope filterScope) {
     const std::string_view effectivePrefix = hasNonWhitespace(prefixFilter) ? prefixFilter : std::string_view{};
 
     ScreenViewModel vm;
@@ -1556,11 +1576,18 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
         if (!effectivePrefix.empty() && setting.key.rfind(effectivePrefix, 0) != 0) {
             continue;
         }
+        const VerifiedCvarEntry* known = findVerifiedCvar(setting.key);
+        if (filterScope == CvarFilterScope::VerifiedOnly && known == nullptr) {
+            continue;
+        }
+        if (filterScope == CvarFilterScope::CustomOnly && known != nullptr) {
+            continue;
+        }
         ScreenRow row;
         row.id = setting.key;
         row.title = setting.key;
         row.value = setting.value;
-        if (const VerifiedCvarEntry* known = findVerifiedCvar(setting.key)) {
+        if (known != nullptr) {
             row.badge = std::string(cvarKindName(known->kind));
             row.subtitle = "Verified";
             row.tooltip = std::string(known->label);
@@ -1576,9 +1603,14 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     }
 
     vm.summaryLines.push_back("Active cvars: " + std::to_string(totalNonBlank));
+    if (filterScope != CvarFilterScope::All) {
+        vm.summaryLines.push_back("Scope: " + std::string(cvarFilterScopeName(filterScope)));
+    }
     if (!effectivePrefix.empty()) {
         vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()) +
                                   " (prefix: " + std::string(effectivePrefix) + ")");
+    } else if (filterScope != CvarFilterScope::All) {
+        vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()));
     }
     if (!vm.rows.empty()) {
         vm.summaryLines.push_back("Verified: " + std::to_string(verifiedCount) +
@@ -1592,13 +1624,18 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     return vm;
 }
 
+inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
+                                      std::string_view prefixFilter) {
+    return buildCvarsView(activeSettings, prefixFilter, CvarFilterScope::All);
+}
+
 inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings) {
-    return buildCvarsView(activeSettings, {});
+    return buildCvarsView(activeSettings, {}, CvarFilterScope::All);
 }
 
 inline ScreenViewModel buildCvarsView() {
     static const std::vector<ActiveCvarSetting> kEmptySettings;
-    return buildCvarsView(kEmptySettings, {});
+    return buildCvarsView(kEmptySettings, {}, CvarFilterScope::All);
 }
 
 } // namespace pp::ui
