@@ -747,7 +747,7 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
         bool isAnimal = false;
 
         if (loop) {
-            if (toks.size() >= 7 && !parseFloatToken(toks[6], maxDist)) {
+            if (toks.size() >= 7 && (!parseFloatToken(toks[6], maxDist) || maxDist <= 0.0f)) {
                 if (outErrors) {
                     outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
                                          " (line " + std::to_string(lineNo) +
@@ -755,7 +755,7 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
                 }
                 continue;
             }
-            if (toks.size() >= 8 && !parseFloatToken(toks[7], minDist)) {
+            if (toks.size() >= 8 && (!parseFloatToken(toks[7], minDist) || minDist < 0.0f)) {
                 if (outErrors) {
                     outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
                                          " (line " + std::to_string(lineNo) +
@@ -764,7 +764,7 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
                 continue;
             }
         } else {
-            if (toks.size() >= 7 && !parseDoubleToken(toks[6], intervalSec)) {
+            if (toks.size() >= 7 && (!parseDoubleToken(toks[6], intervalSec) || intervalSec < 0.0)) {
                 if (outErrors) {
                     outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
                                          " (line " + std::to_string(lineNo) +
@@ -772,7 +772,7 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
                 }
                 continue;
             }
-            if (toks.size() >= 8 && !parseFloatToken(toks[7], maxDist)) {
+            if (toks.size() >= 8 && (!parseFloatToken(toks[7], maxDist) || maxDist <= 0.0f)) {
                 if (outErrors) {
                     outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
                                          " (line " + std::to_string(lineNo) +
@@ -781,7 +781,7 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
                 continue;
             }
         }
-        if (toks.size() >= 9 && !parseFloatToken(toks[8], gain)) {
+        if (toks.size() >= 9 && (!parseFloatToken(toks[8], gain) || gain < 0.0f)) {
             if (outErrors) {
                 outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
                                      " (line " + std::to_string(lineNo) +
@@ -808,6 +808,8 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
             if (outLogs) {
                 outLogs->push_back(std::move(msg));
             }
+        } else if (outErrors && !msg.empty()) {
+            outErrors->push_back(std::move(msg));
         }
     }
     return registered;
@@ -1748,6 +1750,12 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         params.baseGain = 1.0f;
         params.loop = false;
         const std::size_t argCount = rawTokens.size() - (startIdx + 1);
+        if (argCount > 5) {
+            if (outMessage) {
+                *outMessage = "Usage: PLAY <cue|stem> [x y z] [gain] [loop]";
+            }
+            return false;
+        }
         if (argCount >= 3) {
             float x = 0.0f, y = 0.0f, z = 0.0f;
             if (!parseFloatToken(rawTokens[startIdx + 1], x) ||
@@ -1778,6 +1786,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             params.baseGain = std::clamp(g, 0.0f, 1.0f);
         } else if (argCount == 2) {
+            if (outMessage) {
+                *outMessage = "Usage: PLAY <cue|stem> [x y z] [gain] [loop]";
+            }
             return false;
         }
         return playCueById(rawTokens[startIdx], params, outMessage).ok();
@@ -2047,6 +2058,22 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 return parseHandleAndStop(tokens[2]);
             }
             const std::size_t stopped = backend_.stopStem(tokens[2]);
+            if (callBoxLoopVoice_ != kInvalidVoice && !backend_.isPlaying(callBoxLoopVoice_)) {
+                callBoxLoopVoice_ = kInvalidVoice;
+                callBoxLoopEffectiveGain_ = 0.0f;
+            }
+            if (weather_.loopVoice() != kInvalidVoice && !backend_.isPlaying(weather_.loopVoice())) {
+                weather_.stopLoop(backend_);
+            }
+            if (weaponLoop_.activeVoice() != kInvalidVoice && !backend_.isPlaying(weaponLoop_.activeVoice())) {
+                weaponLoop_.stop(backend_);
+            }
+            for (auto& em : emitters_) {
+                if (em.activeVoice != kInvalidVoice && !backend_.isPlaying(em.activeVoice)) {
+                    em.activeVoice = kInvalidVoice;
+                }
+            }
+            syncActiveEmitterCount();
             stats_.activeVoices = backend_.activeVoiceCount();
             if (stopped > 0) {
                 if (outMessage) {
@@ -2828,8 +2855,10 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) {
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(3)
-                   << "Output meter peak=(" << m.peakLeft << "," << m.peakRight << ")"
-                   << " rms=(" << m.rmsLeft << "," << m.rmsRight << ")"
+                   << "Output meter peak=(" << finiteOr(m.peakLeft, 0.0f) << ","
+                   << finiteOr(m.peakRight, 0.0f) << ")"
+                   << " rms=(" << finiteOr(m.rmsLeft, 0.0f) << ","
+                   << finiteOr(m.rmsRight, 0.0f) << ")"
                    << " frames=" << m.mixedFrames
                    << " clipped=" << m.clippedSamples;
                 *outMessage = ss.str();
@@ -2880,7 +2909,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) {
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(2)
-                   << "Output balance: " << backend_.outputBalance();
+                   << "Output balance: " << finiteOr(backend_.outputBalance(), 0.0f);
                 *outMessage = ss.str();
             }
             return true;

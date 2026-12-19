@@ -9526,6 +9526,38 @@ object HexDino
             check(rt.attenuationModel() == pp::audio::AttenuationModel::InverseClamped &&
                       !rt.cull3DAt400(),
                   "SoundRuntime::reset restores attenuationModel and cull3DAt400 defaults");
+
+            // loadMapSoundEmitters rejects negative bounds/interval/gain and empty quoted id.
+            const std::string badCfg =
+                "MapSoundLoop \"\" reset_test_clip 0 0 0 50\n"
+                "MapSoundLoop neg_max reset_test_clip 0 0 0 -10\n"
+                "MapSoundLoop neg_min reset_test_clip 0 0 0 50 -2\n"
+                "MapSound neg_int reset_test_clip 0 0 0 -1.0 50\n"
+                "MapSound neg_gain reset_test_clip 0 0 0 1.0 50 -0.5\n";
+            std::vector<std::string> badLogs;
+            std::vector<std::string> badErrs;
+            check(rt.loadMapSoundEmitters(badCfg, &badLogs, &badErrs) == 0 &&
+                      badErrs.size() == 5,
+                  "loadMapSoundEmitters rejects empty id and negative maxDist/minDist/interval/gain");
+
+            // sound play rejects trailing extra tokens beyond [x y z] [gain] [loop].
+            std::string playMsg;
+            check(!rt.executeConsoleCommand("sound play reset_test_clip 0 0 0 0.5 1 extra", &playMsg),
+                  "sound play rejects trailing extra token");
+
+            // sound stop <stem> prunes active emitter tracking immediately.
+            std::string emMsg;
+            check(rt.registerMapSoundEmitter("stem_stop_em", "reset_test_clip",
+                                             {0.0f, 0.0f, 0.0f}, true, 2.0f, 100.0f,
+                                             0.0, 0.5f, false, &emMsg),
+                  "register emitter for sound stop <stem> pruning check");
+            pp::hud::HudSnapshot snap{};
+            rt.update(snap, 0.016);
+            check(rt.stats().activeEmitters == 1,
+                  "emitter active after update before sound stop <stem>");
+            check(rt.executeConsoleCommand("sound stop reset_test_clip", &emMsg) &&
+                      rt.stats().activeEmitters == 0,
+                  "sound stop <stem> clears activeEmitters immediately");
         }
     }
 }

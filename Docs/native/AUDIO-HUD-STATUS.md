@@ -2761,3 +2761,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 159)
 - Build `2696` (`Run-AudioHud.ps1 -Action build -Num 2696`): built Release x64 targets cleanly (`Exit=0`, `6.63s`).
 - Full CTest `2697` (no filter, 82 tests): `82/82` passed (`100%`, `20.79 sec`, `Exit=0`).
+
+## Implemented (Turn 160)
+- `Native/audio/sound_runtime.cpp`:
+  - Hardened `SoundRuntime::loadMapSoundEmitters()` to reject non-positive `maxDist`, negative `minDist`, negative `intervalSec`, and negative `gain` with `kMsgErrorLoadingEmitterPrefix` errors, and forward `registerMapSoundEmitter()` error messages (e.g. quoted empty id/cue) into `outErrors`.
+  - Hardened `SoundRuntime::executeConsoleCommand()` `parseAndPlay()` to reject trailing arguments beyond `[x y z] [gain] [loop]` and return usage messages for invalid arity (`argCount == 2` or `> 5`).
+  - Updated `sound stop <stem>` to prune stale `callBoxLoopVoice_`, `weather_.loopVoice()`, `weaponLoop_.activeVoice()`, and emitter `activeVoice` handles and call `syncActiveEmitterCount()` immediately.
+  - Wrapped `sound meter` peak/RMS values and `sound balance` output with `finiteOr(..., 0.0f)` for consistency with `formatSoundStatus()` and `formatQueuedSounds()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `loadMapSoundEmitters()` empty-id and negative-value rejection, `sound play` trailing-token rejection, and `sound stop <stem>` immediate `activeEmitters` pruning.
+
+## Verification (Turn 160)
+- Build `2698` (`Run-AudioHud.ps1 -Action build -Num 2698`): built Release x64 targets cleanly (`Exit=0`, `6.72s`).
+- Full CTest `2699` (no filter, 82 tests): `82/82` passed (`100%`, `21.11 sec`, `Exit=0`).
