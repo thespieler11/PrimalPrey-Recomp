@@ -11254,6 +11254,110 @@ void testActiveDiffAndBackupLoaders() {
                 "cfgload: corrupt config backup returns nullopt cleanly");
 }
 
+void testActiveUnsavedDiffAndLoadConfig() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    StoreItem rifle;
+    rifle.kind = StoreItem::Kind::Weapon;
+    rifle.id = "Rifle308";
+    rifle.displayName = ".308 Rifle";
+    rifle.price = 100;
+    rifle.baseEpisode = 1;
+    rifle.subEpisode = 1;
+    catalog.weapons.push_back(rifle);
+
+    ScopedTempDir tmp("active_unsaved_and_load_cfg");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+
+    // No active profile: diff reports invalid, bool helper is false, VM is nullopt.
+    const auto noActiveDiff = ctrl.diffActiveHunterWithDisk();
+    pp::require(!noActiveDiff.valid && noActiveDiff.error == "no active hunter profile",
+                "unsaved: no active profile returns invalid diff");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "unsaved: no active profile reports no unsaved changes");
+    pp::require(!ctrl.buildActiveProfileUnsavedDiffViewModel().has_value(),
+                "unsaved: no active profile VM is nullopt");
+
+    // Clean newly-created hunter matches on-disk snapshot.
+    pp::require(ctrl.createHunter("UnsavedHunter").ok, "unsaved: create hunter");
+    const auto cleanDiff = ctrl.diffActiveHunterWithDisk();
+    pp::require(cleanDiff.valid && cleanDiff.equal,
+                "unsaved: freshly saved hunter equals disk");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "unsaved: clean hunter has no unsaved changes");
+    const auto cleanVm = ctrl.buildActiveProfileUnsavedDiffViewModel();
+    pp::require(cleanVm.has_value() && cleanVm->screenKey == "active_profile_unsaved_diff",
+                "unsaved: clean VM created with expected screenKey");
+
+    // In-memory purchase without saving makes active profile diverge from disk.
+    pp::require(ctrl.flow().purchaseItem(catalog, StoreItem::Kind::Weapon, "Rifle308").ok,
+                "unsaved: in-memory purchase");
+    const auto dirtyDiff = ctrl.diffActiveHunterWithDisk();
+    pp::require(dirtyDiff.valid && !dirtyDiff.equal && dirtyDiff.creditsChanged &&
+                    dirtyDiff.addedWeapons.size() == 1u &&
+                    dirtyDiff.addedWeapons[0] == "Rifle308",
+                "unsaved: dirty diff reports credit and weapon delta");
+    pp::require(ctrl.hasActiveProfileUnsavedChanges(),
+                "unsaved: dirty hunter reports unsaved changes");
+    const auto dirtyVm = ctrl.buildActiveProfileUnsavedDiffViewModel();
+    pp::require(dirtyVm.has_value() && !dirtyVm->rows.empty(),
+                "unsaved: dirty VM contains diff rows");
+
+    // Deleted on-disk profile reports invalid diff rather than throwing.
+    pp::require(store.deleteProfile("UnsavedHunter"), "unsaved: delete on-disk profile");
+    const auto missingDiff = ctrl.diffActiveHunterWithDisk();
+    pp::require(!missingDiff.valid &&
+                    missingDiff.error.find("not found on disk") != std::string::npos,
+                "unsaved: missing on-disk profile returns clean error");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "unsaved: missing on-disk profile returns false for hasUnsavedChanges");
+
+    // loadConfig() succeeds on missing and valid config.cfg.
+    const auto emptyCfg = ctrl.loadConfig();
+    pp::require(emptyCfg.has_value(), "loadcfg: missing config.cfg returns empty config");
+
+    GameConfig cfg;
+    cfg.setFov(102);
+    cfg.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+    store.saveConfig(cfg);
+    const auto loadedCfg = ctrl.loadConfig();
+    pp::require(loadedCfg.has_value() && loadedCfg->fov() == 102,
+                "loadcfg: valid config.cfg loaded");
+
+    GameConfig other;
+    other.setFov(90);
+    pp::require(!ctrl.diffSettingsWithConfig(other).empty(),
+                "loadcfg: diffSettingsWithConfig uses loadConfig()");
+    pp::require(!ctrl.diffSettingsWithDefaults().empty(),
+                "loadcfg: diffSettingsWithDefaults uses loadConfig()");
+    pp::require(ctrl.diffBindsWithConfig(other).empty(),
+                "loadcfg: diffBindsWithConfig uses loadConfig()");
+    pp::require(!ctrl.diffLayoutsWithConfig(other).empty(),
+                "loadcfg: diffLayoutsWithConfig uses loadConfig()");
+    pp::require(!ctrl.diffLayoutsWithDefaults().empty(),
+                "loadcfg: diffLayoutsWithDefaults uses loadConfig()");
+    pp::require(!ctrl.buildConfigDefaultsDiffViewModel().rows.empty(),
+                "loadcfg: buildConfigDefaultsDiffViewModel uses loadConfig()");
+
+    // Corrupt oversized config.cfg returns nullopt cleanly and diff helpers fall back.
+    {
+        const auto cfgPath = root.resolveChild(kConfigFileName);
+        std::ofstream out(cfgPath, std::ios::binary | std::ios::trunc);
+        const std::string filler(pp::kMaxSaveInputBytes + 64u, 'x');
+        out.write(filler.data(), static_cast<std::streamsize>(filler.size()));
+    }
+    pp::require(!ctrl.loadConfig().has_value(),
+                "loadcfg: corrupt config.cfg returns nullopt");
+    pp::require(!ctrl.diffSettingsWithConfig(other).empty(),
+                "loadcfg: diffSettingsWithConfig falls back on corrupt config.cfg");
+    pp::require(!ctrl.buildConfigDefaultsDiffViewModel().rows.empty(),
+                "loadcfg: buildConfigDefaultsDiffViewModel falls back on corrupt config.cfg");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11354,6 +11458,7 @@ int main(int argc, char** argv) {
         testConfigSummaryAndToggleSettingBoolAction();
         testProfileSummaryLoadersAndActiveSummary();
         testActiveDiffAndBackupLoaders();
+        testActiveUnsavedDiffAndLoadConfig();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

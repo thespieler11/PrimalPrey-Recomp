@@ -936,6 +936,60 @@ public:
         return formatProfileDiffViewModel(diff, "profile_diff", title);
     }
 
+    // Non-throwing wrapper comparing the persisted on-disk state of the active
+    // hunter profile (base) against its in-memory HunterProfileState (other).
+    // Episode markers are excluded because HunterProfileState does not store them.
+    profile::ProfileDiff diffActiveHunterWithDisk() const {
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            profile::ProfileDiff failed;
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = "no active hunter profile";
+            return failed;
+        }
+        std::optional<HunterProfileState> diskState;
+        try {
+            diskState = profile::loadProfileState(store_, active->name);
+        } catch (const std::exception& ex) {
+            profile::ProfileDiff failed;
+            failed.baseName = active->name;
+            failed.otherName = active->name;
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = ex.what();
+            return failed;
+        }
+        if (!diskState.has_value()) {
+            profile::ProfileDiff failed;
+            failed.baseName = active->name;
+            failed.otherName = active->name;
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = "active profile not found on disk: " + active->name;
+            return failed;
+        }
+        return profile::diffProfileStates(*diskState, *active);
+    }
+
+    // Returns true when an active hunter profile exists, its on-disk snapshot is
+    // readable, and the in-memory state differs from the persisted state.
+    bool hasActiveProfileUnsavedChanges() const {
+        const profile::ProfileDiff diff = diffActiveHunterWithDisk();
+        return diff.valid && !diff.equal;
+    }
+
+    // Builds a diff view model comparing the persisted on-disk active profile
+    // against its in-memory state. Returns std::nullopt when no profile is active.
+    std::optional<ScreenViewModel> buildActiveProfileUnsavedDiffViewModel(
+        std::string_view title = "Unsaved Profile Changes") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const profile::ProfileDiff diff = diffActiveHunterWithDisk();
+        return formatProfileDiffViewModel(diff, "active_profile_unsaved_diff", title);
+    }
+
     // Builds a diff view model comparing the active hunter profile against a saved
     // backup snapshot. Returns std::nullopt when no profile is active.
     std::optional<ScreenViewModel> buildActiveProfileBackupDiffViewModel(
@@ -1576,12 +1630,7 @@ public:
     // Returns sorted `set` differences between sandbox config.cfg and <other>.
     // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
     std::vector<CvarDiffEntry> diffSettingsWithConfig(const profile::GameConfig& other) const {
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         std::vector<CvarDiffEntry> out;
         for (const auto& d : current.diffSettings(other)) {
             out.push_back({d.key, d.baseValue, d.otherValue});
@@ -1594,12 +1643,7 @@ public:
     std::vector<CvarDiffEntry> diffSettingsWithDefaults() const {
         profile::GameConfig defaultsCfg;
         profile::applySettingsSnapshot(defaultsCfg, SettingsSnapshot{});
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         std::vector<CvarDiffEntry> out;
         for (const auto& d : defaultsCfg.diffSettings(current)) {
             out.push_back({d.key, d.baseValue, d.otherValue});
@@ -1620,12 +1664,7 @@ public:
     // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
     std::vector<ControlBindDiffEntry> diffBindsWithConfig(
         const profile::GameConfig& other) const {
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         std::vector<ControlBindDiffEntry> out;
         for (const auto& d : current.diffBinds(other)) {
             ControlBindDiffEntry entry;
@@ -1653,12 +1692,7 @@ public:
     // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
     std::vector<LayoutDiffEntry> diffLayoutsWithConfig(
         const profile::GameConfig& other) const {
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         std::vector<LayoutDiffEntry> out;
         for (const auto& d : current.diffLayouts(other)) {
             LayoutDiffEntry entry;
@@ -1683,12 +1717,7 @@ public:
         for (const auto& entry : kAuthenticLayouts) {
             defaultsCfg.setLayout(entry.mode, entry.target, entry.screenRef);
         }
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         std::vector<LayoutDiffEntry> out;
         for (const auto& d : defaultsCfg.diffLayouts(current)) {
             LayoutDiffEntry entry;
@@ -1809,12 +1838,7 @@ public:
     // Default keybind presets are not yet verified from disassembly, so bind
     // diffs remain empty.
     ScreenViewModel buildConfigDefaultsDiffViewModel() const {
-        profile::GameConfig current;
-        try {
-            current = store_.loadConfig();
-        } catch (const std::exception&) {
-            current = profile::GameConfig{};
-        }
+        const profile::GameConfig current = loadConfig().value_or(profile::GameConfig{});
         return formatConfigDefaultsDiffViewModel(current, "Config Differences From Defaults");
     }
 
@@ -2207,6 +2231,16 @@ public:
         }
         return formatConfigSummaryViewModel(*info, "config_backup_summary", info->name,
                                             "Backup: " + info->name + ".cfg");
+    }
+
+    // Loads live sandbox config.cfg without throwing.
+    // Returns std::nullopt if config.cfg cannot be parsed or read.
+    std::optional<profile::GameConfig> loadConfig() const {
+        try {
+            return store_.loadConfig();
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
     }
 
     // Loads a saved config backup snapshot without throwing.
