@@ -19822,6 +19822,24 @@ void testMenusSavesGameLoopHook() {
     pp::require(fPlay.simStepsThisFrame == 1u, "FieldRuntime must step during LiveHunt");
     pp::require(!hook.hasDrawList(), "menu draw list must be cleared during LiveHunt");
 
+    // Gameplay inputs (confirm, move, mouse click) during active InHunt must be ignored
+    // and never activate the hidden InHunt view's abort ("main_menu") action.
+    {
+        LiveMenuInputEvent gameplayConfirm{};
+        gameplayConfirm.confirm = true;
+        gameplayConfirm.moveDown = true;
+        gameplayConfirm.hasMousePos = true;
+        gameplayConfirm.mouseClick = true;
+        gameplayConfirm.mouseX = 640.0f;
+        gameplayConfirm.mouseY = 360.0f;
+        hook.enqueueInput(gameplayConfirm);
+        const auto fGameplay =
+            stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+        pp::require(live.isInLiveHunt() && fGameplay.phase == pp::GameLoopPhase::Playing &&
+                        fGameplay.simStepsThisFrame == 1u,
+                    "gameplay confirm/move/click during LiveHunt must not navigate or abort hunt");
+    }
+
     // Pause toggle via queued input -> Paused phase, PauseMenu draw list.
     hook.enqueuePauseToggle();
     const auto fPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);

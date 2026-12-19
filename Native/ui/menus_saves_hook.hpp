@@ -295,12 +295,14 @@ public:
                 integration_.completeHuntFromFieldRuntime(*ctx.field);
             activeHuntCompleted_ = true;
             desiredPhase_ = computeDesiredPhase();
+            lastEmittedPhase_ = desiredPhase_;
             if (onHuntComplete_) {
                 onHuntComplete_(res, ctx);
             }
             return;
         }
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
     }
 
     void onRenderOverlay(const pp::GameLoopFrameContext& ctx) override {

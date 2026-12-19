@@ -1236,6 +1236,12 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         }
     }
 
+    // Never let gameplay keys, clicks, or stick input navigate the hidden InHunt screen
+    // or accidentally activate its abort ("main_menu") action during an active hunt.
+    if (isInLiveHunt()) {
+        return out;
+    }
+
     // Settings slider left/right adjustment.
     if (settingsOpen_) {
         const auto* sel = nav_.selectedItem();
