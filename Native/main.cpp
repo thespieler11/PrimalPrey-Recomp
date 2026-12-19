@@ -621,6 +621,8 @@ struct LiveGameApp {
     std::string activeWeaponId;
     std::vector<std::string> equippedWeaponIds;
     std::size_t activeWeaponSlot = 0u;
+    bool binocularsActive = false;
+    bool nightVisionActive = false;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -1484,15 +1486,34 @@ struct LiveGameApp {
                 tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
                 tickInput.weapon.aimHeld = sample.actions.aimHeld;
                 tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
-                tickInput.weapon.zoomDelta = static_cast<float>(sample.actions.mouseWheelNotches);
+                // Mouse wheel switches weapon slots when RMB is not held and multiple
+                // weapons are equipped; only forward wheel notches as zoom otherwise.
+                const bool wheelAdjustsZoom =
+                    sample.actions.aimHeld || equippedWeaponIds.size() < 2u;
+                tickInput.weapon.zoomDelta = wheelAdjustsZoom
+                    ? static_cast<float>(sample.actions.mouseWheelNotches)
+                    : 0.0f;
                 tickInput.weapon.focused = focused;
+                if (sample.actions.binocularsTogglePressed) {
+                    binocularsActive = !binocularsActive;
+                }
+                if (sample.actions.nightVisionTogglePressed) {
+                    nightVisionActive = !nightVisionActive;
+                }
             }
         }
+        if (stepper.phase() != GameLoopPhase::Playing) {
+            binocularsActive = false;
+            nightVisionActive = false;
+        }
+        audioHudHook.setBinocularsActive(binocularsActive);
+        audioHudHook.setNightVisionActive(nightVisionActive);
 
-        const bool has3dWeapon = !weaponViewmodelScene.batches.empty() && swapChain.dsv() != nullptr;
+        const bool has3dWeapon =
+            !binocularsActive && !weaponViewmodelScene.batches.empty() && swapChain.dsv() != nullptr;
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
-        if (has3dWeapon) {
+        if (has3dWeapon || binocularsActive) {
             audioHudHook.clearViewmodelState();
             audioHudHook.setAiming(aimingNow);
         } else if (visualsHook.hasBinding()) {
@@ -1774,6 +1795,9 @@ struct LiveGameApp {
             return;
         }
         activeWeaponId = targetWeaponLower;
+        binocularsActive = false;
+        nightVisionActive = false;
+        audioHudHook.clearOpticsState();
         const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
         const std::wstring missionW(targetMissionAscii.begin(), targetMissionAscii.end());
         const std::uint64_t nextSeed = 1u;
@@ -2085,6 +2109,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
                             pp::hud::HudAmmoIcon::Bullet,
                     "HUD snapshot did not receive [1/2] Rifle");
+
+            // Optics toggles (binoculars + night vision) wired to AudioHudHook.
+            app.binocularsActive = true;
+            app.nightVisionActive = true;
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.audioHudHook.binocularsActive() &&
+                        app.audioHudHook.nightVisionActive() &&
+                        app.audioHudHook.lastResult().nightVisionActive,
+                    "optics toggles did not reach AudioHudHook");
+            app.binocularsActive = false;
+            app.nightVisionActive = false;
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(!app.audioHudHook.binocularsActive() &&
+                        !app.audioHudHook.nightVisionActive(),
+                    "optics toggles did not clear");
 
             // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);

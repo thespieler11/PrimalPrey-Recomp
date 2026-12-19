@@ -708,6 +708,18 @@ public:
     void setAiming(bool aiming) noexcept {
         viewmodelAiming_ = aiming;
     }
+    void setBinocularsActive(bool active) noexcept {
+        binocularsActive_ = active;
+    }
+    void setNightVisionActive(bool active) noexcept {
+        nightVisionActive_ = active;
+    }
+    void clearOpticsState() noexcept {
+        binocularsActive_ = false;
+        nightVisionActive_ = false;
+    }
+    bool binocularsActive() const noexcept { return binocularsActive_; }
+    bool nightVisionActive() const noexcept { return nightVisionActive_; }
     void clearViewmodelState() noexcept {
         hasViewmodel_ = false;
         viewmodelAiming_ = false;
@@ -776,6 +788,8 @@ public:
         in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
         in.ammoIcon = activeAmmoIcon_;
         in.scopeActive = viewmodelAiming_;
+        in.binocularsActive = binocularsActive_;
+        in.nightVisionActive = nightVisionActive_;
         if (ctx.lastTick) {
             const std::vector<FieldActorSyncState> emptyActors;
             const auto& actors = ctx.field ? ctx.field->actors() : emptyActors;
@@ -873,6 +887,8 @@ private:
     std::size_t loadedHudTextures_ = 0u;
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
+    bool binocularsActive_ = false;
+    bool nightVisionActive_ = false;
     bool hasViewmodel_ = false;
     bool initialized_ = false;
     bool hasResult_ = false;
