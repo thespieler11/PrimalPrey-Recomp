@@ -1312,3 +1312,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 68)
 - Build `2408` (`Run-AudioHud.ps1 -Action build -Num 2408`): built Release x64 targets cleanly (`Exit=0`, `10.84s`).
 - Full CTest `2409` (no filter, 82 tests): `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).
+
+## Implemented (Turn 69)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added `sampleRate` to `VoiceSnapshot` so diagnostics can compute playback position and duration directly from voice snapshots.
+- Added virtual `IAudioBackend::setVoicePositionSec`, `voicePositionSec`, and `voiceDurationSec` with default no-op implementations.
+- Implemented seeking and position/duration queries in `SoftwareAudioMixer` (rejects non-finite targets, clamps negative targets to `0.0s`, wraps looping voices modulo clip length, clamps non-looping voices to the last frame) and forwarded all three under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND SEEK <id> <sec>` and `SOUND INFO <id>` console commands in `SoundRuntime::executeConsoleCommand()` and updated `formatSoundHelp()`.
+- Updated `SoundRuntime::formatQueuedSounds()` to emit `pos=<pos>/<dur>s` when `sampleRate` and `totalFrames` are available.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoiceSeekAndInfo()` covering `NullAudioBackend` no-ops, `SoftwareAudioMixer` duration/position advance, forward/backward/negative/past-end clamping, looping wrap-around, `NaN`/`kInvalidVoice` rejection, `VoiceSnapshot::sampleRate`, and `SoundRuntime` `sound seek` / `sound info` / `sound queued` commands and error handling.
+
+## Verification (Turn 69)
+- Build `2410` (`Run-AudioHud.ps1 -Action build -Num 2410`): built Release x64 targets cleanly (`Exit=0`, `11.34s`).
+- Full CTest `2411` (no filter, 82 tests): `82/82` passed (`100%`, `21.60 sec`, `Exit=0`).

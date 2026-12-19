@@ -199,6 +199,7 @@ struct VoiceSnapshot {
     SpatialGainResult gains{};
     double frameCursor = 0.0;
     std::size_t totalFrames = 0;
+    std::uint32_t sampleRate = 0;
 };
 
 // Clean platform abstraction so headless CTest uses SoftwareAudioMixer and a
@@ -233,6 +234,18 @@ public:
     // Adjust a live voice's playback speed/pitch multiplier.
     virtual bool setVoicePlaybackRate(VoiceHandle /*handle*/, float /*rate*/) noexcept {
         return false;
+    }
+
+    // Seek a live voice to a playback position in seconds (clamped for non-looping,
+    // wrapped modulo clip length for looping).
+    virtual bool setVoicePositionSec(VoiceHandle /*handle*/, double /*seconds*/) noexcept {
+        return false;
+    }
+    virtual double voicePositionSec(VoiceHandle /*handle*/) const noexcept {
+        return 0.0;
+    }
+    virtual double voiceDurationSec(VoiceHandle /*handle*/) const noexcept {
+        return 0.0;
     }
 
     // Snapshot currently active voices for diagnostics (e.g. SOQueSound dump).
@@ -285,6 +298,9 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
+    double voicePositionSec(VoiceHandle handle) const noexcept override;
+    double voiceDurationSec(VoiceHandle handle) const noexcept override;
     std::vector<VoiceSnapshot> activeVoiceSnapshots() const override;
 
     // Mixes `frames` stereo frames (2 * frames floats) into `outInterleaved`.

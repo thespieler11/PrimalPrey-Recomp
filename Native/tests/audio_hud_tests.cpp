@@ -4712,6 +4712,109 @@ static void testVoicePauseAndPlaybackRate() {
           "sound rate rejects unknown voice handle");
 }
 
+static void testVoiceSeekAndInfo() {
+    using namespace pp::audio;
+
+    AudioClip clip;
+    clip.stem = "seek-test";
+    clip.basename = "seek-test.wav";
+    clip.sampleRate = 1000;
+    clip.channels = 1;
+    clip.formatTag = pp::kWaveFormatPcm;
+    clip.pcm.assign(2000, 12000); // 2.0 seconds
+    clip.decodedFrames = clip.pcm.size();
+
+    // NullAudioBackend reports safe defaults / no-ops.
+    NullAudioBackend nullBackend;
+    check(!nullBackend.setVoicePositionSec(1, 0.5), "NullAudioBackend::setVoicePositionSec returns false");
+    check(nullBackend.voicePositionSec(1) == 0.0, "NullAudioBackend::voicePositionSec returns 0.0");
+    check(nullBackend.voiceDurationSec(1) == 0.0, "NullAudioBackend::voiceDurationSec returns 0.0");
+
+    // Non-looping SoftwareAudioMixer seek / clamp / position / duration.
+    SoftwareAudioMixer mixer(1000);
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.loop = false;
+    const VoiceHandle h = mixer.play(clip, p);
+    check(h != kInvalidVoice, "seek test voice started");
+    check(near(static_cast<float>(mixer.voiceDurationSec(h)), 2.0f, 1e-4f),
+          "voiceDurationSec reports 2.0s");
+    check(near(static_cast<float>(mixer.voicePositionSec(h)), 0.0f, 1e-4f),
+          "initial voicePositionSec is 0.0s");
+
+    std::vector<float> buf;
+    mixer.mixFloat(250, buf);
+    check(near(static_cast<float>(mixer.voicePositionSec(h)), 0.25f, 1e-3f),
+          "voicePositionSec advances to 0.25s after 250 frames");
+
+    check(mixer.setVoicePositionSec(h, 1.25), "setVoicePositionSec(1.25) succeeds");
+    check(near(static_cast<float>(mixer.voicePositionSec(h)), 1.25f, 1e-3f),
+          "voicePositionSec reflects seek forward to 1.25s");
+
+    check(mixer.setVoicePositionSec(h, -0.5), "setVoicePositionSec(-0.5) succeeds");
+    check(near(static_cast<float>(mixer.voicePositionSec(h)), 0.0f, 1e-4f),
+          "negative seek clamps to 0.0s");
+
+    check(mixer.setVoicePositionSec(h, 9.0), "setVoicePositionSec(9.0) clamps non-looping");
+    check(near(static_cast<float>(mixer.voicePositionSec(h)), 1.999f, 1e-3f),
+          "non-looping seek past end clamps to last frame");
+
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 && snaps[0].sampleRate == 1000,
+          "VoiceSnapshot carries clip sampleRate");
+
+    check(!mixer.setVoicePositionSec(h, std::numeric_limits<double>::quiet_NaN()),
+          "setVoicePositionSec rejects NaN");
+    check(!mixer.setVoicePositionSec(kInvalidVoice, 0.5),
+          "setVoicePositionSec rejects kInvalidVoice");
+
+    // Looping voice wraps modulo duration.
+    mixer.stopAll();
+    p.loop = true;
+    const VoiceHandle hl = mixer.play(clip, p);
+    check(mixer.setVoicePositionSec(hl, 2.5), "looping setVoicePositionSec(2.5) wraps");
+    check(near(static_cast<float>(mixer.voicePositionSec(hl)), 0.5f, 1e-3f),
+          "looping seek wraps 2.5s -> 0.5s");
+
+    // SoundRuntime console commands: sound seek / sound info / sound queued.
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clip);
+    runtime.cues().bind("seek-cue", "seek-test");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play seek-cue", &msg),
+          "sound play seek-cue succeeds");
+    const auto activeSnaps = mixer.activeVoiceSnapshots();
+    check(activeSnaps.size() == 1, "seek runtime play created one voice");
+    const std::string idStr = std::to_string(activeSnaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound seek " + idStr + " 0.75", &msg),
+          "sound seek command succeeds");
+    check(msg.find("pos=0.75/2.00s") != std::string::npos,
+          "sound seek formats pos=0.75/2.00s");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info " + idStr, &msg),
+          "sound info command succeeds");
+    check(msg.find("seek-test") != std::string::npos &&
+              msg.find("pos=0.75/2.00s") != std::string::npos &&
+              msg.find("rate=1.00") != std::string::npos,
+          "sound info displays stem, pos, and rate");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound queued", &msg), "sound queued succeeds");
+    check(msg.find("pos=0.75/2.00s") != std::string::npos,
+          "sound queued displays pos=0.75/2.00s");
+
+    check(!runtime.executeConsoleCommand("sound seek 999999 0.5", &msg),
+          "sound seek rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound seek " + idStr + " notanumber", &msg),
+          "sound seek rejects invalid seconds");
+    check(!runtime.executeConsoleCommand("sound info 999999", &msg),
+          "sound info rejects unknown voice handle");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -4741,6 +4844,7 @@ int main(int argc, char** argv) {
         testWeaponLoopController();
         testSoundRuntimeWeaponLoop();
         testVoicePauseAndPlaybackRate();
+        testVoiceSeekAndInfo();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

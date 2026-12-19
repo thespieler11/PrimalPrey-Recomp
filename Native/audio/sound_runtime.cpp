@@ -963,6 +963,12 @@ std::string SoundRuntime::formatQueuedSounds() const {
             ss << kMsgPlayingQueuedDistance3D << v.gains.distance
                << " pan=" << v.gains.pan;
         }
+        if (v.sampleRate > 0 && v.totalFrames > 0) {
+            const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
+            const double durSec = static_cast<double>(v.totalFrames) /
+                                  static_cast<double>(v.sampleRate);
+            ss << " pos=" << posSec << "/" << durSec << "s";
+        }
         if (v.loop) {
             ss << " [loop]";
         }
@@ -1027,7 +1033,9 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " STOP [id] - Stops one or all playing sounds\n"
        << " PAUSE <id> - Pauses a playing sound\n"
        << " RESUME <id> - Resumes a paused sound\n"
-       << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound";
+       << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound\n"
+       << " SEEK <id> <sec> - Seeks a playing sound to a position in seconds\n"
+       << " INFO <id> - Shows detailed playback state for a playing sound";
     return ss.str();
 }
 
@@ -1868,6 +1876,74 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                             *outMessage = ss.str();
                         }
                         return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 4 && tokens[1] == "seek") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                double seconds = 0.0;
+                if (consumed == idStr.size() && parseDoubleToken(tokens[3], seconds)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoicePositionSec(handle, seconds)) {
+                        if (outMessage) {
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound seek: #" << idStr
+                               << " pos=" << backend_.voicePositionSec(handle)
+                               << "/" << backend_.voiceDurationSec(handle) << "s";
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 3 && tokens[1] == "info") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                if (consumed == idStr.size()) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    const auto snapshots = backend_.activeVoiceSnapshots();
+                    for (const auto& v : snapshots) {
+                        if (v.handle == handle) {
+                            if (outMessage) {
+                                std::ostringstream ss;
+                                ss << std::fixed << std::setprecision(2)
+                                   << "Sound #" << v.handle << " " << v.stem
+                                   << " vol=" << (v.baseGain * v.gains.attenuation)
+                                   << " rate=" << v.playbackRate;
+                                if (v.sampleRate > 0 && v.totalFrames > 0) {
+                                    const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
+                                    const double durSec = static_cast<double>(v.totalFrames) /
+                                                          static_cast<double>(v.sampleRate);
+                                    ss << " pos=" << posSec << "/" << durSec << "s";
+                                }
+                                if (v.positional) {
+                                    ss << " dist=" << v.gains.distance
+                                       << " pan=" << v.gains.pan;
+                                }
+                                if (v.loop) ss << " [loop]";
+                                if (v.paused) ss << " [paused]";
+                                *outMessage = ss.str();
+                            }
+                            return true;
+                        }
                     }
                 }
             } catch (const std::exception&) {

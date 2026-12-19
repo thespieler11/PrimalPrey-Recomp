@@ -492,6 +492,53 @@ bool SoftwareAudioMixer::setVoicePlaybackRate(VoiceHandle handle, float rate) no
     return false;
 }
 
+bool SoftwareAudioMixer::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
+    if (handle == kInvalidVoice || !std::isfinite(seconds)) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle && v.clip && v.clip->sampleRate > 0) {
+            const std::size_t srcLen = v.clip->pcm.size();
+            if (srcLen == 0) {
+                v.frameCursor = 0.0;
+                return true;
+            }
+            const double sr = static_cast<double>(v.clip->sampleRate);
+            const double lenD = static_cast<double>(srcLen);
+            double target = (seconds <= 0.0) ? 0.0 : seconds * sr;
+            if (v.params.loop) {
+                target = std::fmod(target, lenD);
+                if (target < 0.0) target += lenD;
+            } else {
+                const double maxFrame = static_cast<double>(srcLen - 1);
+                if (target > maxFrame) target = maxFrame;
+            }
+            v.frameCursor = target;
+            return true;
+        }
+    }
+    return false;
+}
+
+double SoftwareAudioMixer::voicePositionSec(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle && v.clip && v.clip->sampleRate > 0) {
+            return v.frameCursor / static_cast<double>(v.clip->sampleRate);
+        }
+    }
+    return 0.0;
+}
+
+double SoftwareAudioMixer::voiceDurationSec(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle && v.clip && v.clip->sampleRate > 0) {
+            return static_cast<double>(v.clip->pcm.size()) /
+                   static_cast<double>(v.clip->sampleRate);
+        }
+    }
+    return 0.0;
+}
+
 std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
     std::vector<VoiceSnapshot> out;
     out.reserve(kMaxVoices);
@@ -508,6 +555,7 @@ std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
         snap.gains = v.cachedGains;
         snap.frameCursor = v.frameCursor;
         snap.totalFrames = v.clip->pcm.size();
+        snap.sampleRate = v.clip->sampleRate;
         out.push_back(std::move(snap));
     }
     std::sort(out.begin(), out.end(),

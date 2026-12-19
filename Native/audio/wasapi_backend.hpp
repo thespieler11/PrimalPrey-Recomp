@@ -60,6 +60,9 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
+    double voicePositionSec(VoiceHandle handle) const noexcept override;
+    double voiceDurationSec(VoiceHandle handle) const noexcept override;
     std::vector<VoiceSnapshot> activeVoiceSnapshots() const override;
 
     // Expose underlying deterministic mixer for tests and render pump.
