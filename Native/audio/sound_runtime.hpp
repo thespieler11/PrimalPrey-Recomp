@@ -59,7 +59,7 @@ inline constexpr std::string_view kMsgCreate3DBufferSwFallback =
 inline constexpr std::string_view kMsgCreate3DBufferFailed =
     "[SSound::Create3DBuffer] : FAILED! Can't load 3D Buffer";                     // 0x005FBFD8
 inline constexpr std::string_view kMsgCreate3DBufferCanNotLoad =
-    "[SSound::Create3DBuffer] : Can't load 3D Buffer";                             // 0x005FC024
+    "[SSound::Create3DBuffer] : Can't load 3D Buffer";                             // 0x005FC024, 0x005FC088
 inline constexpr std::string_view kMsgCreate3DBufferNon3D =
     "[SSound::Create3DBuffer] : non-3DSoundBuffer";                                // 0x005FC058
 inline constexpr std::string_view kMsgSoundUndefinedError =
@@ -496,8 +496,17 @@ public:
     bool resolveEmitterSoundPath(std::string_view id, std::string* outMessage = nullptr) const;
 
     // Format authentic `[SSound::Create3DBuffer]` diagnostics for a clip stem,
-    // matching VAs 0x005FBF8C, 0x005FBFD8, and 0x005FC058.
+    // matching VAs 0x005FBF8C, 0x005FBFD8, 0x005FC024, 0x005FC058, and 0x005FC088.
     bool format3DBufferInfo(std::string_view stem, std::string* outMessage = nullptr) const;
+
+    // Headless 3D spatial attenuation/panning probe for a loaded clip stem at
+    // (distance, panX) relative to the origin listener. Reports attenuation,
+    // constant-power stereo gainL/gainR, millibels, and range vs. 400.0 / 10000.0.
+    // Returns false when the clip is missing or distance is negative.
+    bool formatSpatialProbe(std::string_view stem,
+                            float distance,
+                            float panX = 0.0f,
+                            std::string* outMessage = nullptr) const;
 
     // Format a DirectSound error code string matching VA 0x0060B814
     // ("Undefined DirectSound Error").
@@ -514,6 +523,7 @@ public:
     //   "sound format [<rate> <channels> <bits>]"
     //   "sound buffer <stem>"
     //   "sound 3dbuffer <stem>"
+    //   "sound probe <stem> <distance> [panX]"
     //   "sound error [code]"
     //   "sound wave <stem>"
     //   "sound waveload <stem>"

@@ -1009,6 +1009,7 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " FORMAT [<rate> <ch> <bits>] - Checks primary sound buffer format\n"
        << " BUFFER <stem> - Shows SDXSoundBuffer metadata for a loaded clip\n"
        << " 3DBUFFER <stem> - Shows SSound::Create3DBuffer diagnostics for a clip\n"
+       << " PROBE <stem> <dist> [panX] - Reports 3D attenuation/pan gains at a distance\n"
        << " ERROR [code] - Formats a DirectSound error status code\n"
        << " WAVE <stem> - Shows SWave format and data diagnostics for a loaded clip\n"
        << " WAVELOAD <stem> - Shows SWave::Load status for a clip stem\n"
@@ -1412,6 +1413,12 @@ bool SoundRuntime::format3DBufferInfo(std::string_view stem, std::string* outMes
         }
         return false;
     }
+    if (clip->sampleRate == 0 || clip->pcm.empty()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgCreate3DBufferCanNotLoad);
+        }
+        return false;
+    }
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(1);
@@ -1422,6 +1429,57 @@ bool SoundRuntime::format3DBufferInfo(std::string_view stem, std::string* outMes
         if (sound3DSoftware_) {
             ss << "\n" << kMsgCreate3DBufferSwFallback;
         }
+        *outMessage = ss.str();
+    }
+    return true;
+}
+
+bool SoundRuntime::formatSpatialProbe(std::string_view stem,
+                                      float distance,
+                                      float panX,
+                                      std::string* outMessage) const {
+    if (!std::isfinite(distance) || distance < 0.0f) {
+        if (outMessage) {
+            *outMessage = "Invalid probe distance.";
+        }
+        return false;
+    }
+    if (!std::isfinite(panX)) {
+        if (outMessage) {
+            *outMessage = "Invalid probe panX.";
+        }
+        return false;
+    }
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgCreate3DBufferFailed);
+        }
+        return false;
+    }
+    const float clampedPanX = std::clamp(panX, -1.0f, 1.0f);
+    const float forwardZ = std::sqrt(std::max(0.0f, 1.0f - clampedPanX * clampedPanX));
+    const ListenerState probeListener{};
+    SpatialSoundParams params{};
+    params.position = Vec3{clampedPanX * distance, 0.0f, forwardZ * distance};
+    params.minDistance = 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    params.maxDistance = kSoundMaxDistance10000;
+    params.baseGain = 1.0f;
+    params.positional = true;
+    const SpatialGainResult gains = computeSpatialGains(probeListener, params);
+    const int millibels = static_cast<int>(std::lround(linearToMillibels(gains.attenuation)));
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << std::fixed << std::setprecision(3);
+        ss << "SpatialProbe stem=" << clip->stem
+           << " dist=" << distance
+           << " atten=" << gains.attenuation
+           << " mB=" << millibels
+           << " pan=" << gains.pan
+           << " gainL=" << gains.leftGain
+           << " gainR=" << gains.rightGain
+           << " in3DRange=" << (distance <= kSoundCreate3DBufferRange400 ? 1 : 0)
+           << " inMaxDist=" << (distance <= kSoundMaxDistance10000 ? 1 : 0);
         *outMessage = ss.str();
     }
     return true;
@@ -1667,6 +1725,18 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 3 && tokens[1] == "3dbuffer") {
             const auto rawTokens = tokenizePreserveCase(command);
             return format3DBufferInfo(rawTokens[2], outMessage);
+        }
+        if ((tokens.size() == 4 || tokens.size() == 5) && tokens[1] == "probe") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            float dist = 0.0f;
+            float panX = 0.0f;
+            if (!parseFloatToken(rawTokens[3], dist)) {
+                return false;
+            }
+            if (tokens.size() == 5 && !parseFloatToken(rawTokens[4], panX)) {
+                return false;
+            }
+            return formatSpatialProbe(rawTokens[2], dist, panX, outMessage);
         }
         if (tokens.size() == 2 && tokens[1] == "error") {
             if (outMessage) *outMessage = formatSoundError(0);

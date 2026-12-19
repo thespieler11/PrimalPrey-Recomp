@@ -1171,3 +1171,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 60)
 - Build `2382` (`Run-AudioHud.ps1 -Action build -Num 2382`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.32s` (`Exit=0`).
 - Full CTest `2383` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+## Implemented (Turn 61)
+
+### 1. Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added the final duplicate `PrimalPrey.exe` `strings_gameplay.txt` `SSound::Create3DBuffer` VA citation (`0x005FC088`) alongside `0x005FC024` on `kMsgCreate3DBufferCanNotLoad`, completing 100% of bracketed `[SDinoSound*]`, `[SSound*]`, `[SDXSound*]`, and `[SWave*]` strings in `_local_disasm/strings_gameplay.txt`.
+- Updated `SoundRuntime::format3DBufferInfo()` to return `kMsgCreate3DBufferCanNotLoad` when a loaded clip has `sampleRate == 0` or empty PCM data.
+- Added `SoundRuntime::formatSpatialProbe(stem, distance, panX, outMessage)` computing headless 3D attenuation/panning gains, millibels (`linearToMillibels`), and `kSoundCreate3DBufferRange400` / `kSoundMaxDistance10000` range flags via `computeSpatialGains()`.
+- Routed `sound probe <stem> <dist> [panX]` through `SoundRuntime::executeConsoleCommand()`, and added `PROBE <stem> <dist> [panX]` to `SoundRuntime::formatSoundHelp()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests for `sound 3dbuffer` on zero-rate and empty-PCM clips (`kMsgCreate3DBufferCanNotLoad`), `sound probe` (centered inside 3D range, right-panned beyond `400.0`, silent beyond `10000.0`, missing clip, negative distance, non-numeric distance), and `sound help` listing `PROBE <stem> <dist> [panX]`.
+
+## Verification (Turn 61)
+- Build `2385` (`Run-AudioHud.ps1 -Action build -Num 2385`): built `PreyAudioHudTests.exe` and other Release x64 targets cleanly in `2.57s` (`Exit=0`).
+- Full CTest `2386` (no filter, 82 tests): `82/82` passed (`100%`, `20.69 sec`, `Exit=0`).

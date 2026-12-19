@@ -3392,12 +3392,43 @@ void testSoundRuntimeConsoleAndToggles() {
                           diag.find(kMsgWaveGetDataNoWave) == 0 &&
                           diag.find(kMsgWaveGetDataNoFmt) != std::string::npos,
                       "sound wavechunks reports missing WAVE/fmt chunk for empty PCM clip");
+                check(!drvRt.executeConsoleCommand("sound 3dbuffer zero_rate", &diag) &&
+                          diag == kMsgCreate3DBufferCanNotLoad,
+                      "sound 3dbuffer reports Can't load 3D Buffer for zero-rate clip");
+                check(!drvRt.executeConsoleCommand("sound 3dbuffer empty_pcm", &diag) &&
+                          diag == kMsgCreate3DBufferCanNotLoad,
+                      "sound 3dbuffer reports Can't load 3D Buffer for empty PCM clip");
             }
             check(drvRt.executeConsoleCommand("sound help", &diag) &&
                       diag.find("WAVELOAD <stem>") != std::string::npos &&
                       diag.find("WAVECONVERT <stem>") != std::string::npos &&
-                      diag.find("WAVECHUNKS <stem>") != std::string::npos,
-                  "sound help lists WAVELOAD, WAVECONVERT, and WAVECHUNKS commands");
+                      diag.find("WAVECHUNKS <stem>") != std::string::npos &&
+                      diag.find("PROBE <stem> <dist> [panX]") != std::string::npos,
+                  "sound help lists WAVELOAD, WAVECONVERT, WAVECHUNKS, and PROBE commands");
+            check(drvRt.executeConsoleCommand("sound probe dur_clip 100", &diag) &&
+                      diag.find("SpatialProbe stem=dur_clip") == 0 &&
+                      diag.find("dist=100.000") != std::string::npos &&
+                      diag.find("in3DRange=1") != std::string::npos &&
+                      diag.find("inMaxDist=1") != std::string::npos,
+                  "sound probe reports centered 3D gains inside 3D range");
+            check(drvRt.executeConsoleCommand("sound probe dur_clip 500 1.0", &diag) &&
+                      diag.find("pan=1.000") != std::string::npos &&
+                      diag.find("in3DRange=0") != std::string::npos &&
+                      diag.find("inMaxDist=1") != std::string::npos,
+                  "sound probe reports right-panned gains beyond 400.0 range");
+            check(drvRt.executeConsoleCommand("sound probe dur_clip 12000", &diag) &&
+                      diag.find("atten=0.000") != std::string::npos &&
+                      diag.find("mB=-10000") != std::string::npos &&
+                      diag.find("inMaxDist=0") != std::string::npos,
+                  "sound probe reports silence beyond 10000.0 max distance");
+            check(!drvRt.executeConsoleCommand("sound probe no_such_clip 100", &diag) &&
+                      diag == kMsgCreate3DBufferFailed,
+                  "sound probe fails with Create3DBuffer error for missing clip");
+            check(!drvRt.executeConsoleCommand("sound probe dur_clip -5", &diag) &&
+                      diag.find("Invalid probe distance") != std::string::npos,
+                  "sound probe rejects negative distance");
+            check(!drvRt.executeConsoleCommand("sound probe dur_clip notanumber", &diag),
+                  "sound probe rejects non-numeric distance");
             check(!drvRt.executeConsoleCommand("sound emitterpath missing_em", &diag) &&
                       diag == kMsgSoundEmitterInvalidParams,
                   "sound emitterpath reports Invalid Params for unknown emitter");
