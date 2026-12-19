@@ -1485,7 +1485,11 @@ public:
                 FieldBloodDropEvent drop{};
                 drop.actorId = animal.agent.id;
                 drop.animalIndex = i;
-                drop.position = animal.agent.position;
+                drop.position = Point{
+                    animal.agent.position.x + wStep.bloodDropJitterX,
+                    animal.agent.position.y,
+                    animal.agent.position.z + wStep.bloodDropJitterZ,
+                };
                 drop.scale = wStep.bloodDropScale;
                 result.bloodDrops.push_back(drop);
             }

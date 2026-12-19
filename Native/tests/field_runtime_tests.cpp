@@ -6742,7 +6742,50 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!wr.emittedCall);
         FR_REQUIRE(wr.emittedBloodDrop);
         FR_REQUIRE(wr.bloodDropScale >= 40.0f - 1e-4f && wr.bloodDropScale <= 60.0f + 1e-4f);
+        FR_REQUIRE(wr.bloodDropJitterX >= -pp::kBloodDropJitterRange &&
+                   wr.bloodDropJitterX <= pp::kBloodDropJitterRange);
+        FR_REQUIRE(wr.bloodDropJitterZ >= -pp::kBloodDropJitterRange &&
+                   wr.bloodDropJitterZ <= pp::kBloodDropJitterRange);
         FR_REQUIRE(!wr.bloodDropDeactivated);
+
+        // 0x004500F7..0x004501BD zero-scale fallback (u = rand(0.5..1.0); u*u*2.0 + 1.0)
+        // and horizontal jitter helper.
+        FR_REQUIRE_NEAR(pp::computeBloodDropSpawnScale(2.5f, 0.0), 2.5f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropSpawnScale(0.0f, 0.0), 1.5f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropSpawnScale(0.0f, 0.5), 2.125f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropSpawnScale(0.0f, 1.0), 3.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropJitterOffset(0.0, 1.0f), -1.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropJitterOffset(0.5, 1.0f), 0.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropJitterOffset(1.0, 1.0f), 1.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeBloodDropJitterOffset(0.75, 0.0f), 0.0f, 1e-6);
+
+        // Zero requested dropScale triggers 0x00450183..0x004501BD fallback scale in [1.5, 3.0].
+        // (activateBloodDropTimer itself rejects bloodSize <= 0.0f, so arm the timer state directly
+        // to exercise the 0x004500F7(0.0f) spawn path.)
+        pp::WildlifeSpeciesTuning zeroBloodSp = bloodSp;
+        zeroBloodSp.bloodSize = 0.0f;
+        pp::WildlifeAgent zeroBloodAgent{};
+        zeroBloodAgent.id = 8805u;
+        zeroBloodAgent.vitals.maxHealth = 100.0f;
+        zeroBloodAgent.vitals.health = 50.0f;
+        zeroBloodAgent.vitals.status = pp::ActorVitalStatus::Awake;
+        zeroBloodAgent.behavior = pp::WildlifeBehaviorState::Idle;
+        zeroBloodAgent.callTimer.active = false;
+        FR_REQUIRE(!pp::activateBloodDropTimer(zeroBloodAgent.bloodDropTimer, zeroBloodSp, 0.0));
+        zeroBloodAgent.bloodDropTimer.active = true;
+        zeroBloodAgent.bloodDropTimer.bloodSize = 0.0f;
+        zeroBloodAgent.bloodDropTimer.minRateMs = 200;
+        zeroBloodAgent.bloodDropTimer.maxRateMs = 1000;
+        zeroBloodAgent.bloodDropTimer.remainingMs = 1000;
+        zeroBloodAgent.bloodDropTimer.nextDropMs = 0;
+        const auto zeroWr =
+            pp::stepWildlifeAgent(zeroBloodAgent, stim, 0.1f, zeroBloodSp, mt, flatGround);
+        FR_REQUIRE(zeroWr.emittedBloodDrop);
+        FR_REQUIRE(zeroWr.bloodDropScale >= 1.5f - 1e-5f && zeroWr.bloodDropScale <= 3.0f + 1e-5f);
+        FR_REQUIRE(zeroWr.bloodDropJitterX >= -pp::kBloodDropJitterRange &&
+                   zeroWr.bloodDropJitterX <= pp::kBloodDropJitterRange);
+        FR_REQUIRE(zeroWr.bloodDropJitterZ >= -pp::kBloodDropJitterRange &&
+                   zeroWr.bloodDropJitterZ <= pp::kBloodDropJitterRange);
 
         // Non-lethal damage hit arms bloodDropTimer; zero-damage tranq and lethal hits do not.
         pp::WildlifeAgent shotAgent{};
@@ -6815,11 +6858,17 @@ OBJECT Quetzalcoatlus:Dinosaur
         std::size_t totalDrops = fireStep.bloodDrops.size();
         for (int t = 0; t < 10; ++t) {
             const auto tick = bloodSession.step(fireIn, 0.05f, flatGround);
+            const pp::Point curPos = bloodSession.animals()[0].agent.position;
             for (const auto& drop : tick.bloodDrops) {
                 FR_REQUIRE(drop.actorId == 8804u);
                 FR_REQUIRE(drop.animalIndex == 0u);
                 // actorScale (1.0 unshrunk) * bloodSize (0.5) * rng(0.8..1.2) = [0.4, 0.6]
                 FR_REQUIRE(drop.scale >= 0.39f && drop.scale <= 0.61f);
+                // 0x00450133..0x0045016C horizontal jitter stays within [-1, +1] of animal.
+                FR_REQUIRE(std::fabs(drop.position.x - curPos.x) <=
+                           pp::kBloodDropJitterRange + 1e-4f);
+                FR_REQUIRE(std::fabs(drop.position.z - curPos.z) <=
+                           pp::kBloodDropJitterRange + 1e-4f);
             }
             totalDrops += tick.bloodDrops.size();
         }

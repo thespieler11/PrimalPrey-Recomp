@@ -1,5 +1,26 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Implement `0x004500F7` blood-drop zero-scale fallback and horizontal jitter)
+- **Original binary evidence (`_local_disasm/helium_extra3.txt`, `_local_disasm/floats_and_tables.txt`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) calls `0x004500F7` with `scale = (actor->scale * bloodDropScale) * rand_range(0.8, 1.2)`.
+  - `0x00450133..0x0045016C` adds `rand(1.0)` jitter (callee `0x42c8e0`) to each horizontal axis (`SDEDinoBait` at `0x00441B95..0x00441BC9` similarly calls `0x42c8e0(2.0)` to scatter bait around the player).
+  - `0x00450183..0x004501BD`: when `arg0 == 0.0f`, calls `0x418e90(0.5, 1.0)` (`0x3FE0000000000000`, `0x3FF0000000000000`) and computes `u * u * 2.0 + 1.0` (`f64[0x5C0EE0] = 1.0`), range `[1.5, 3.0]`.
+- **Changed:**
+  - `Native/core/wildlife.hpp`: added `kBloodDropFallbackRandMin` (`0.5`), `kBloodDropFallbackRandMax` (`1.0`), `kBloodDropFallbackScaleOffset` (`1.0`), `kBloodDropJitterRange` (`1.0f`), `computeBloodDropSpawnScale(...)`, `computeBloodDropJitterOffset(...)` (sign symmetry marked `PLACEHOLDER` pending `0x42c8e0` disassembly), `WildlifeStepResult::bloodDropJitterX`/`bloodDropJitterZ`, and wired both into `stepWildlifeAgent`.
+  - `Native/core/field_session.hpp`: applied `wStep.bloodDropJitterX` and `wStep.bloodDropJitterZ` to `FieldBloodDropEvent::position` (`x`/`z`).
+  - `Native/renderer/blood_drop_decals.hpp`: updated header comment to reference the implemented helpers.
+  - `Native/tests/field_runtime_tests.cpp`: added unit tests for `computeBloodDropSpawnScale`, `computeBloodDropJitterOffset`, zero-`bloodSize` `[1.5, 3.0]` fallback path in `stepWildlifeAgent` (with `activateBloodDropTimer` still rejecting `bloodSize <= 0`), and `FieldSession::step` jitter bounds relative to the animal's current tick position.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3167` (`x64 Release build`): `Exit=0`, `25.04s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3168` (`x64 Release test`): failed `1/79` (`field_runtime_synthetic` line 6772: `activateBloodDropTimer` intentionally rejects `bloodSize <= 0.0f`).
+  - `3169` (`x64 Release build`): `Exit=0`, `10.48s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3170` (`x64 Release test`): failed `1/79` (`field_runtime_synthetic` line 6870: compared drop Z to initial spawn Z instead of moving animal's current tick Z).
+  - `3171` (`x64 Release build`): `Exit=0`, `10.35s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3172` (`x64 Release test`): `Exit=0`, `24.15s` (`21.69s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3173` (`Win32 Release build`): `Exit=0`, `9.85s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3174` (`Win32 Release test`): `Exit=0`, `1.17s` (`1.09s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture verifying `blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`; `0x42c8e0` sign convention (`[-range, +range]` vs `[0, range]`); `0x004501C0+` tail of blood-drop decal spawner; hunter footprint scale & exe footprint spawner VA; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Wire `footprint_hunter.stx` dry hunter footsteps and document `0x004500F7` blood-drop scale/jitter)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `_local_disasm/helium_extra3.txt`, `H:\PP-scratch\native\verify-1215\stx`):**
   - Stock corpus contains `0035-footprint_hunter.stx` alongside the 8 walking dinosaur `footprint_*.stx` textures.

@@ -621,6 +621,8 @@ struct WildlifeStepResult {
     bool callDeactivated = false;
     bool emittedBloodDrop = false;
     float bloodDropScale = 0.0f;
+    float bloodDropJitterX = 0.0f;
+    float bloodDropJitterZ = 0.0f;
     bool bloodDropDeactivated = false;
     bool emittedFootstep = false;
     bool footstepIsSplash = false;
@@ -1260,6 +1262,44 @@ inline DinosaurBloodDropStepResult stepDinosaurBloodDropTimer(DinosaurBloodDropS
         out.deactivated = true;
     }
     return out;
+}
+
+// Blood-drop decal spawn helper 0x004500F7..0x004501BD (_local_disasm/helium_extra3.txt):
+//   - adds rand(1.0) jitter (callee 0x42c8e0) to X and Y (world horizontal X/Z).
+//   - when arg0 == 0.0f (0x00450183..0x004501BD), computes
+//     u = rand_range(0.5, 1.0) (0x418e90); scale = u * u * 2.0 + 1.0 (range [1.5, 3.0], f64[0x5C0EE0] = 1.0).
+inline constexpr double kBloodDropFallbackRandMin = 0.5;     // 0x0045019A: 0x3FE0000000000000
+inline constexpr double kBloodDropFallbackRandMax = 1.0;     // 0x00450193: 0x3FF0000000000000
+inline constexpr double kBloodDropFallbackScaleOffset = 1.0; // 0x004501B4: f64[0x5C0EE0]
+inline constexpr float kBloodDropJitterRange = 1.0f;         // 0x00450133 / 0x0045015A: double 1.0
+
+// Mirrors 0x00450183..0x004501BD: preserves non-zero positive scale passed by
+// SDinosaur::vtable[42] (0x0044F08A..0x0044F148), or computes u*u*2.0 + 1.0 in [1.5, 3.0]
+// when requestedScale == 0.0f.
+inline float computeBloodDropSpawnScale(float requestedScale, double rand01Fallback) noexcept {
+    if (std::isfinite(requestedScale) && requestedScale != 0.0f) {
+        return requestedScale;
+    }
+    const double p = std::isfinite(rand01Fallback)
+                         ? (rand01Fallback < 0.0 ? 0.0 : (rand01Fallback > 1.0 ? 1.0 : rand01Fallback))
+                         : 0.5;
+    const double u = kBloodDropFallbackRandMin +
+                     (kBloodDropFallbackRandMax - kBloodDropFallbackRandMin) * p;
+    return static_cast<float>(u * u * 2.0 + kBloodDropFallbackScaleOffset);
+}
+
+// PLACEHOLDER: pending PrimalPrey.exe parity (0x42c8e0 sign convention: symmetric [-range, +range] vs [0, range]).
+// Matches 0x00450133..0x0045016C calling 0x42c8e0(1.0) for each horizontal axis;
+// SDEDinoBait (0x00441B95..0x00441BC9) also calls 0x42c8e0(2.0) to scatter bait around the player.
+inline float computeBloodDropJitterOffset(double rand01,
+                                          float range = kBloodDropJitterRange) noexcept {
+    if (!std::isfinite(range) || range <= 0.0f) {
+        return 0.0f;
+    }
+    const double p = std::isfinite(rand01)
+                         ? (rand01 < 0.0 ? 0.0 : (rand01 > 1.0 ? 1.0 : rand01))
+                         : 0.5;
+    return static_cast<float>((2.0 * p - 1.0) * static_cast<double>(range));
 }
 
 inline double wildlifeShrinkSpeedFactor(const ActorVitalState& vitals) noexcept {
@@ -1972,8 +2012,20 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         const DinosaurBloodDropStepResult bloodRes = stepDinosaurBloodDropTimer(
             agent.bloodDropTimer, static_cast<float>(dt), actorScale, scaleRand, healthFrac);
         result.emittedBloodDrop = bloodRes.emittedDrop;
-        result.bloodDropScale = bloodRes.dropScale;
         result.bloodDropDeactivated = bloodRes.deactivated;
+        if (bloodRes.emittedDrop) {
+            // Mirror 0x004500F7..0x004501BD horizontal jitter & zero-scale fallback.
+            const double jitterRandX = dw::nextRngUnitD(agent.rngState);
+            const double jitterRandZ = dw::nextRngUnitD(agent.rngState);
+            result.bloodDropJitterX = computeBloodDropJitterOffset(jitterRandX);
+            result.bloodDropJitterZ = computeBloodDropJitterOffset(jitterRandZ);
+            if (bloodRes.dropScale == 0.0f) {
+                const double fallbackRand = dw::nextRngUnitD(agent.rngState);
+                result.bloodDropScale = computeBloodDropSpawnScale(0.0f, fallbackRand);
+            } else {
+                result.bloodDropScale = bloodRes.dropScale;
+            }
+        }
     }
 
     // 5.55. Opt-in dinosaur footstep/splash cue emitter (FootSound00..03 / SplashSound00..01,
