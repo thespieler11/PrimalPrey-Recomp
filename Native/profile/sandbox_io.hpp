@@ -551,6 +551,109 @@ inline std::optional<std::int32_t> getLastSetInt(const SaveScript& script, std::
     return matches.back().setInt;
 }
 
+struct BindRecord {
+    std::string key;
+    std::string primaryCommand;
+    std::string secondaryCommand;
+};
+
+inline std::vector<BindRecord> findBindRecords(const SaveScript& script, std::string_view key) {
+    std::vector<BindRecord> matches;
+    for (const auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::bind && entry.args.size() == 3u &&
+            entry.args[0].text == key) {
+            matches.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
+        }
+    }
+    return matches;
+}
+
+inline std::optional<BindRecord> getLastBindRecord(const SaveScript& script, std::string_view key) {
+    const auto matches = findBindRecords(script, key);
+    if (matches.empty()) {
+        return std::nullopt;
+    }
+    return matches.back();
+}
+
+// Returns all unique bind records in script order using last-wins semantics per key.
+inline std::vector<BindRecord> listBindRecords(const SaveScript& script) {
+    std::vector<BindRecord> result;
+    for (const auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
+            continue;
+        }
+        bool updated = false;
+        for (auto& existing : result) {
+            if (existing.key == entry.args[0].text) {
+                existing.primaryCommand = entry.args[1].text;
+                existing.secondaryCommand = entry.args[2].text;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            result.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
+        }
+    }
+    return result;
+}
+
+inline void upsertBindRecord(SaveScript& script,
+                             std::string_view key,
+                             std::string_view primaryCommand,
+                             std::string_view secondaryCommand = {},
+                             bool quoted = true) {
+    require(!key.empty(), "bind key must not be empty");
+    for (unsigned char c : key) {
+        require(c > 0x20u && c != 0x7Fu,
+                "bind key must not contain whitespace or control characters");
+    }
+    auto validateCmd = [quoted](std::string_view cmd, const char* label) {
+        detail::validateNoLineBreakOrNull(cmd, label);
+        if (quoted) {
+            for (unsigned char c : cmd) {
+                require(c != '"', "bind command must not contain quotes");
+            }
+        }
+    };
+    validateCmd(primaryCommand, "bind primary command contains illegal character");
+    validateCmd(secondaryCommand, "bind secondary command contains illegal character");
+
+    // Update the last matching `bind` entry to match last-wins semantics.
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
+            it->args[0].text == key) {
+            it->args[1].text = std::string(primaryCommand);
+            it->args[1].quoted = quoted;
+            it->args[2].text = std::string(secondaryCommand);
+            it->args[2].quoted = quoted;
+            return;
+        }
+    }
+    ScriptEntry e;
+    e.kind = ScriptKind::bind;
+    e.line = script.entries.size() + 1u;
+    e.command = "bind";
+    e.args.push_back({std::string(key), false});
+    e.args.push_back({std::string(primaryCommand), quoted});
+    e.args.push_back({std::string(secondaryCommand), quoted});
+    script.entries.push_back(std::move(e));
+}
+
+inline bool removeBindRecord(SaveScript& script, std::string_view key) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [key](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::bind &&
+                                  entry.args.size() == 3u &&
+                                  entry.args[0].text == key;
+                       }),
+        script.entries.end());
+    return script.entries.size() != before;
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -777,6 +880,20 @@ struct GameConfig {
     }
     void setGameProjectilesEnabled(bool enabled) {
         upsertSetInt(script, "game_projectiles", enabled ? 1 : 0, false);
+    }
+    std::vector<BindRecord> binds() const {
+        return listBindRecords(script);
+    }
+    std::optional<BindRecord> bindForKey(std::string_view key) const {
+        return getLastBindRecord(script, key);
+    }
+    void setBind(std::string_view key,
+                 std::string_view primaryCommand,
+                 std::string_view secondaryCommand = {}) {
+        upsertBindRecord(script, key, primaryCommand, secondaryCommand, true);
+    }
+    bool removeBind(std::string_view key) {
+        return removeBindRecord(script, key);
     }
 };
 

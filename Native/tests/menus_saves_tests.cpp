@@ -7154,6 +7154,135 @@ void testMenuControllerSetSettingIntAndSettingsDispatch() {
     pp::require(trace.failureCount() == 13u, "trace recorded all 13 failed settings calls");
 }
 
+void testSandboxBindHelpersAndControllerBindings() {
+    using pp::SaveScript;
+    using pp::profile::GameConfig;
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::MenuController;
+    using pp::ui::ScreenFlowTrace;
+
+    // Script-level bind helpers & validation.
+    SaveScript script;
+    pp::require(pp::profile::listBindRecords(script).empty(), "empty script has no binds");
+    pp::require(!pp::profile::getLastBindRecord(script, "r").has_value(),
+                "missing bind returns nullopt");
+    pp::require(!pp::profile::removeBindRecord(script, "r"),
+                "removing missing bind returns false");
+
+    pp::profile::upsertBindRecord(script, "r", "reload", "");
+    pp::profile::upsertBindRecord(script, "c", "crouch", "");
+    pp::profile::upsertBindRecord(script, "r", "reload", "showmission");
+    pp::require(pp::profile::findBindRecords(script, "r").size() == 1u,
+                "upsert updates existing bind in place");
+    const auto rBind = pp::profile::getLastBindRecord(script, "r");
+    pp::require(rBind.has_value() && rBind->primaryCommand == "reload" &&
+                    rBind->secondaryCommand == "showmission",
+                "updated bind round-trips primary and secondary commands");
+    const auto all = pp::profile::listBindRecords(script);
+    pp::require(all.size() == 2u && all[0].key == "r" && all[1].key == "c",
+                "listBindRecords preserves order");
+
+    // Duplicate bind entries: last-wins for getLastBindRecord & listBindRecords.
+    const std::string dupText =
+        "bind r \"old_cmd\" \"\"\r\nbind r \"reload\" \"usethermal\"\r\n";
+    const SaveScript dupScript = pp::parseSaveScript(dupText);
+    const auto dupLast = pp::profile::getLastBindRecord(dupScript, "r");
+    pp::require(dupLast.has_value() && dupLast->primaryCommand == "reload" &&
+                    dupLast->secondaryCommand == "usethermal",
+                "duplicate bind uses last-wins");
+    pp::require(pp::profile::listBindRecords(dupScript).size() == 1u,
+                "listBindRecords deduplicates keys");
+
+    // Validation errors.
+    expectThrow([&] { pp::profile::upsertBindRecord(script, "", "reload"); },
+                "empty bind key must fail");
+    expectThrow([&] { pp::profile::upsertBindRecord(script, "a b", "reload"); },
+                "whitespace bind key must fail");
+    expectThrow([&] { pp::profile::upsertBindRecord(script, "x", "bad\"cmd"); },
+                "quoted bind command with quote must fail");
+    expectThrow([&] { pp::profile::upsertBindRecord(script, "x", "bad\ncmd"); },
+                "bind command with newline must fail");
+
+    // Serialize + parse round-trip preserves binds.
+    const std::string serialized = pp::profile::serializeSaveScript(script);
+    const SaveScript reparsed = pp::parseSaveScript(serialized);
+    const auto reparsedR = pp::profile::getLastBindRecord(reparsed, "r");
+    pp::require(reparsedR.has_value() && reparsedR->primaryCommand == "reload" &&
+                    reparsedR->secondaryCommand == "showmission",
+                "bind round-trips through serializeSaveScript/parseSaveScript");
+    pp::require(pp::profile::removeBindRecord(script, "c"), "removeBindRecord removes key");
+    pp::require(!pp::profile::getLastBindRecord(script, "c").has_value(),
+                "removed bind is gone");
+
+    // Controller + buildControlsViewModel integration with sandbox config.cfg.
+    ScopedTempDir tmp("bind_helpers");
+    SandboxProfileStore store(SandboxRoot::fromPath(tmp.dir));
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // Preserve unrelated cvars while managing binds.
+    {
+        GameConfig cfg;
+        cfg.setLastHunter("Rex");
+        cfg.setFov(75);
+        store.saveConfig(cfg);
+    }
+
+    // Direct setControlBind + secondary command + dispatchAction shortcuts.
+    pp::require(ctrl.setControlBind("r", "reload").ok, "setControlBind r ok");
+    pp::require(ctrl.dispatchAction("set_bind", "b=usebinoculars|usethermal").ok,
+                "dispatchAction set_bind with secondary ok");
+    pp::require(ctrl.dispatchAction("set_bind", "c=crouch").ok,
+                "dispatchAction set_bind primary-only ok");
+
+    const auto loadedCfg = store.loadConfig();
+    pp::require(loadedCfg.lastHunter() == "Rex" && loadedCfg.fov() == 75,
+                "unrelated config cvars preserved across bind edits");
+    pp::require(loadedCfg.bindForKey("b").has_value() &&
+                    loadedCfg.bindForKey("b")->primaryCommand == "usebinoculars" &&
+                    loadedCfg.bindForKey("b")->secondaryCommand == "usethermal",
+                "config persists secondary bind command");
+
+    const auto controlsVm = ctrl.buildControlsViewModel();
+    pp::require(controlsVm.summaryLines.size() == 2u &&
+                    controlsVm.summaryLines[1] == "Active key binds: 3",
+                "buildControlsViewModel reports active bind count");
+    const auto* reloadRow = controlsVm.findRow("reload");
+    pp::require(reloadRow != nullptr && reloadRow->subtitle == "Bound: r",
+                "reload row shows bound key");
+    const auto* binocRow = controlsVm.findRow("usebinoculars");
+    pp::require(binocRow != nullptr && binocRow->subtitle == "Bound: b",
+                "usebinoculars row shows bound key");
+    const auto* thermalRow = controlsVm.findRow("usethermal");
+    pp::require(thermalRow != nullptr && thermalRow->subtitle == "Bound: b",
+                "usethermal row shows secondary bound key");
+    const auto* baitRow = controlsVm.findRow("set weapon bait");
+    pp::require(baitRow != nullptr && baitRow->subtitle == "Unbound",
+                "unbound control row shows Unbound");
+
+    // Remove bind via dispatchAction and direct call.
+    pp::require(ctrl.dispatchAction("remove_bind", "b").ok, "remove_bind b ok");
+    pp::require(!store.loadConfig().bindForKey("b").has_value(), "b removed from config");
+    pp::require(!ctrl.removeControlBind("b").ok, "removing already-absent bind fails");
+
+    // Error paths.
+    const std::size_t failuresBefore = trace.failureCount();
+    pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");
+    pp::require(!ctrl.setControlBind("   ", "reload").ok, "whitespace key fails");
+    pp::require(!ctrl.setControlBind("x", "").ok, "empty command fails");
+    pp::require(!ctrl.setControlBind("bad key", "reload").ok, "space in key fails");
+    pp::require(!ctrl.dispatchAction("set_bind", "missing_equals").ok, "missing '=' fails");
+    pp::require(!ctrl.dispatchAction("set_bind", "=reload").ok, "empty key in payload fails");
+    pp::require(!ctrl.dispatchAction("set_bind", "k=").ok, "empty cmd in payload fails");
+    pp::require(!ctrl.removeControlBind("").ok, "empty remove key fails");
+    pp::require(trace.failureCount() == failuresBefore + 8u,
+                "all 8 bind error paths recorded in trace");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -7227,6 +7356,7 @@ int main(int argc, char** argv) {
         testControlsViewAndMenuConfigCvars();
         testMenuControllerControlsAndSettingsHelpers();
         testMenuControllerSetSettingIntAndSettingsDispatch();
+        testSandboxBindHelpersAndControllerBindings();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -475,10 +475,70 @@ public:
         return buildSettingsView(loadSettings());
     }
 
-    // Builds the read-only Controls/Keybind view model from authentic control
-    // labels (0x005FA0A8-0x005FA18C) and commands (0x005FA1B0-0x005FA274).
+    // Builds the Controls/Keybind view model from authentic control labels
+    // (0x005FA0A8-0x005FA18C) and commands (0x005FA1B0-0x005FA274), populated
+    // with any active `bind` entries from sandbox config.cfg.
     ScreenViewModel buildControlsViewModel() const {
-        return buildControlsView();
+        std::vector<ActiveControlBind> active;
+        try {
+            const auto binds = store_.loadConfig().binds();
+            active.reserve(binds.size());
+            for (const auto& b : binds) {
+                active.push_back({b.key, b.primaryCommand, b.secondaryCommand});
+            }
+        } catch (const std::exception&) {
+            active.clear();
+        }
+        return buildControlsView(active);
+    }
+
+    // Persists a `bind <key> "<primary>" "<secondary>"` record in sandbox config.cfg.
+    TransitionResult setControlBind(std::string_view key,
+                                    std::string_view primaryCommand,
+                                    std::string_view secondaryCommand = {}) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "set_bind", key, "bind key must not be empty");
+        }
+        if (!hasNonWhitespace(primaryCommand)) {
+            return failAndTrace(cur, cur, "set_bind", key,
+                                "bind primary command must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            cfg.setBind(key, primaryCommand, secondaryCommand);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_bind", key, ex.what());
+        }
+        lastStatus_ = "Bound " + std::string(key) + " to " + std::string(primaryCommand);
+        recordTrace(cur, cur, "set_bind", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all `bind` records for <key> from sandbox config.cfg.
+    TransitionResult removeControlBind(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "remove_bind", key, "bind key must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool removed = false;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.removeBind(key);
+            if (!removed) {
+                return failAndTrace(cur, cur, "remove_bind", key,
+                                    "bind not found for key: " + std::string(key));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remove_bind", key, ex.what());
+        }
+        lastStatus_ = "Unbound key " + std::string(key);
+        recordTrace(cur, cur, "remove_bind", key, true, lastStatus_);
+        return TransitionResult::success();
     }
 
     // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
@@ -689,6 +749,30 @@ public:
                 }
                 return failAndTrace(cur, cur, actionId, payload,
                                     "unknown reset_settings mode: " + std::string(payload));
+            }
+            if (actionId == "set_bind") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
+                }
+                const std::string_view key = payload.substr(0, eq);
+                const std::string_view rest = payload.substr(eq + 1);
+                if (!hasNonWhitespace(key) || !hasNonWhitespace(rest)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
+                }
+                const std::size_t pipe = rest.find('|');
+                const std::string_view primary =
+                    pipe == std::string_view::npos ? rest : rest.substr(0, pipe);
+                const std::string_view secondary =
+                    pipe == std::string_view::npos ? std::string_view{} : rest.substr(pipe + 1);
+                return setControlBind(key, primary, secondary);
+            }
+            if (actionId == "remove_bind") {
+                return removeControlBind(payload);
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {

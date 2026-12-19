@@ -1182,27 +1182,57 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     return vm;
 }
 
+struct ActiveControlBind {
+    std::string key;
+    std::string primaryCommand;
+    std::string secondaryCommand;
+};
+
 // Renderer-agnostic controls/keybind reference view model built from the
 // authentic control labels (0x005FA0A8-0x005FA18C) and console commands
 // (0x005FA1B0-0x005FA274) in _local_disasm/strings_gameplay.txt.
-inline ScreenViewModel buildControlsView() {
+inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& activeBinds) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "controls";
     vm.title = "Controls";
     vm.summaryLines.push_back("Bindings: " + std::to_string(kDefaultControlBindings.size()));
+    if (!activeBinds.empty()) {
+        vm.summaryLines.push_back("Active key binds: " + std::to_string(activeBinds.size()));
+    }
 
     for (const auto& binding : kDefaultControlBindings) {
         ScreenRow row;
         row.id = std::string(binding.command);
         row.title = std::string(binding.label);
         row.value = std::string(binding.command);
+        if (!activeBinds.empty()) {
+            std::string keys;
+            for (const auto& b : activeBinds) {
+                if (!hasNonWhitespace(b.key)) {
+                    continue;
+                }
+                if (b.primaryCommand == binding.command ||
+                    b.secondaryCommand == binding.command) {
+                    if (!keys.empty()) {
+                        keys += ", ";
+                    }
+                    keys += b.key;
+                }
+            }
+            row.subtitle = keys.empty() ? "Unbound" : ("Bound: " + keys);
+        }
         vm.rows.push_back(std::move(row));
     }
 
     vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
                           std::string(kReturnToMainMenuTip)});
     return vm;
+}
+
+inline ScreenViewModel buildControlsView() {
+    static const std::vector<ActiveControlBind> kEmptyBinds;
+    return buildControlsView(kEmptyBinds);
 }
 
 } // namespace pp::ui
