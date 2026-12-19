@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5361` (`Run-AppShell.ps1 -Action build -Num 5361`): `Exit=0`, `9.68s`.
-- Full CTest `5362` (`Run-AppShell.ps1 -Action test -Num 5362`): `Exit=0`, `81/81` tests passed (`100%`, `21.68s` elapsed / `21.62s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5374` (`Run-AppShell.ps1 -Action build -Num 5374`): `Exit=0`, `9.09s`.
+- Full CTest `5375` (`Run-AppShell.ps1 -Action test -Num 5375`): `Exit=0`, `81/81` tests passed (`100%`, `21.24s` elapsed / `21.17s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `Win32WindowPump` test verifying `WM_DPICHANGED` with negative multi-monitor coordinates and `WM_SIZE` `kSizeMaximized` transition preserves DPI scale and updates `DisplayConfig` cleanly.
-2. Add a `FieldSessionBridge` test verifying `toGroundWalkInput` and `toFieldWeaponInput` handle simultaneous crouch+sprint override and `zoomDelta` single-consumption across a 3-step high-refresh frame.
-3. Add a `ContractCatalog` / `BriefingCard` test verifying `decodeOtherDinosMask` and `filterContractsBySpecies` handle multi-bit masks and `MissionTrigger1` formatting deterministically.
+1. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_CLOSE` sequence emits clean diagnostics and persists updated resolution on shutdown.
+2. Add a `MenuNavigator` + `ShellController` test verifying wrap-around selection skips consecutive disabled items at both ends of the menu list and preserves selection across idle frames.
+3. Add a `FrameLimiter` test verifying 60/120/144/240 Hz pacing decisions handle zero/negative elapsed time, `vsync=false` uncapped mode, and exact frame-budget boundary cleanly.

@@ -9390,6 +9390,280 @@ void testWin32DisplayChooseClosestModeDuplicatesExactResAndBpp() {
     CHECK(dedupeDisplayModes(badModes).empty());
 }
 
+void testWin32DpiChangedNegativeMonitorAndSizeMaximized() {
+    using namespace pp::app;
+
+    // 1. Verify computeWindowRect preserves negative multi-monitor coordinates.
+    const RectPx negWorkArea{-1920, -1080, 0, 0};
+    DisplayConfig winCfg{};
+    winCfg.mode = DisplayMode::Windowed;
+    winCfg.width = 1280;
+    winCfg.height = 720;
+    const RectPx centered = computeWindowRect(winCfg, negWorkArea, negWorkArea);
+    CHECK(centered.left == -1600);
+    CHECK(centered.top == -900);
+    CHECK(centered.right == -320);
+    CHECK(centered.bottom == -180);
+
+    // 2. Verify Win32WindowPump + AppShellWin32Host handle WM_DPICHANGED followed by
+    //    WM_SIZE (SIZE_MAXIMIZED) without losing DPI scale and updating DisplayConfig cleanly.
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "120"};
+    CHECK(host.startup(7, argv).ok);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5f));
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Dispatch WM_DPICHANGED (144 DPI = 1.50x) with a negative-origin rect sentinel in lParam.
+    const std::uintptr_t dpiParam = static_cast<std::uintptr_t>(
+        (static_cast<std::uint32_t>(144u) << 16) | static_cast<std::uint32_t>(144u));
+    const auto dpiRes = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, dpiParam, -1920);
+    CHECK(dpiRes.handled);
+    CHECK(dpiRes.dpiChanged);
+    CHECK(dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    const auto dpiFrame = host.stepFrame(1.0 / 120.0, 0.004, noop);
+    CHECK(dpiFrame.dpiChanged);
+    CHECK(dpiFrame.prevDpi == 96);
+    CHECK(dpiFrame.dpiX == 144 && dpiFrame.dpiY == 144);
+    CHECK(formatWin32HostFrameReport(dpiFrame).find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+
+    // Dispatch WM_SIZE with kSizeMaximized at 2560x1440; DPI scale must stay preserved.
+    const std::intptr_t maxSize = static_cast<std::intptr_t>(
+        (static_cast<std::uint32_t>(1440u) << 16) | static_cast<std::uint32_t>(2560u));
+    const auto sizeRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMaximized, maxSize);
+    CHECK(sizeRes.handled);
+    CHECK(sizeRes.sizeChanged);
+    CHECK(!sizeRes.minimized);
+    CHECK(sizeRes.width == 2560 && sizeRes.height == 1440);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 2560);
+    CHECK(host.driver().controller().shell().display().height == 1440);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    const auto maxFrame = host.stepFrame(1.0 / 120.0, 0.004, noop);
+    CHECK(maxFrame.displayResized);
+    CHECK(!maxFrame.dpiChanged);
+    CHECK(maxFrame.prevClientWidth == 1280 && maxFrame.prevClientHeight == 720);
+    CHECK(maxFrame.clientWidth == 2560 && maxFrame.clientHeight == 1440);
+    CHECK(formatWin32HostFrameReport(maxFrame).find("resized=2560x1440(from 1280x720)") != std::string::npos);
+}
+
+void testFieldSessionBridgeCrouchSprintOverrideAndZoomDelta3Step() {
+    using namespace pp::app;
+
+    // 1. ControlsState overrides sprint when crouch is active, and toGroundWalkInput
+    //    forwards crouch/sprint plus scaled yaw/inverted pitch cleanly.
+    {
+        ControlsState controls;
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.setKey(AppKey::LeftCtrl, true);  // crouch
+        raw.setKey(AppKey::LeftShift, true); // sprint
+        raw.setKey(AppKey::W, true);
+        raw.mouseDeltaX = 10.0f;
+        raw.mouseDeltaY = 5.0f;
+        const FrameInputSnapshot snap = controls.update(raw, 1.0 / 60.0, true, 1.0f);
+        CHECK(snap.crouch);
+        CHECK(!snap.sprint);
+
+        const pp::GroundWalkInput walkIn = toGroundWalkInput(snap, 2.0f);
+        CHECK(walkIn.crouch);
+        CHECK(!walkIn.sprint);
+        CHECK(approxEq(walkIn.forward, 1.0f, 1e-5f));
+        CHECK(approxEq(walkIn.mouseX, snap.lookYawDeltaRad / 2.0f, 1e-5f));
+        CHECK(approxEq(walkIn.mouseY, -snap.lookPitchDeltaRad / 2.0f, 1e-5f));
+
+        // Direct toGroundWalkInput forwarding with simultaneous flags.
+        FrameInputSnapshot both{};
+        both.crouch = true;
+        both.sprint = true;
+        const pp::GroundWalkInput bothWalk = toGroundWalkInput(both, 0.0f); // fallback safeSens=1.0f
+        CHECK(bothWalk.crouch && bothWalk.sprint);
+
+        const pp::FieldWeaponInput weap = toFieldWeaponInput(both, true, 1.25f);
+        CHECK(weap.focused);
+        CHECK(approxEq(weap.zoomDelta, 1.25f, 1e-5f));
+    }
+
+    // 2. Compare a 3-step high-refresh frame (dt=3/60 at 60 Hz fixed step) against a 1-step frame
+    //    with the same look delta and zoomDelta: look/zoom edges must be applied exactly once.
+    auto makeFlatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    auto runBridge = [&](double rawDt, float zoomDelta, int& outSteps, float& outYaw, float& outZoom) {
+        AppShell shell;
+        ClockConfig clk{};
+        clk.fixedStepSeconds = 1.0 / 60.0;
+        clk.maxFrameDtSeconds = 0.1;
+        clk.maxStepsPerFrame = 8;
+        shell.clock().setConfig(clk);
+
+        ContractSelection c{};
+        c.contractId = "bridge_3step_zoom";
+        c.title = "Bridge 3-Step Zoom";
+        c.zoneFile = "Zone3Step.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        CHECK(shell.router().consumeInputRelease());
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = "bridge_3step_zoom";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 250;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+
+        pp::GroundWalkState walkState{};
+        pp::GroundWalkConfig walkCfg{};
+        RawFrameInput in{};
+        in.focused = true;
+        in.setMouse(AppMouseBtn::Right, true); // aim held so zoom changes apply
+        in.mouseDeltaX = 12.0f;
+        in.mouseDeltaY = -4.0f;
+        in.setKey(AppKey::LeftCtrl, true);
+        in.setKey(AppKey::LeftShift, true);
+
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walkState, session, rawDt, in, makeFlatGround, walkCfg, false, false, zoomDelta);
+        outSteps = res.frame.stepsExecuted;
+        outYaw = walkState.yaw;
+        outZoom = session.weaponState().aimZoomTarget;
+        CHECK(res.walkedThisFrame);
+        CHECK(res.steppedSessionThisFrame);
+    };
+
+    int steps1 = 0, steps3 = 0;
+    float yaw1 = 0.0f, yaw3 = 0.0f;
+    float zoom1 = 0.0f, zoom3 = 0.0f;
+    runBridge(1.0 / 60.0, 1.0f, steps1, yaw1, zoom1);
+    runBridge(3.0 / 60.0, 1.0f, steps3, yaw3, zoom3);
+
+    CHECK(steps1 == 1);
+    CHECK(steps3 == 3);
+    CHECK(approxEq(yaw3, yaw1, 1e-4f));
+    CHECK(approxEq(zoom3, zoom1, 1e-4f));
+}
+
+void testContractCatalogMultiBitSpeciesMaskAndBriefingTrigger1() {
+    using namespace pp::app;
+
+    // 1. decodeOtherDinosMask handles 0, single bits, multi-bit masks, all known bits,
+    //    and ignores unknown high bits deterministically in documented bit order.
+    CHECK(decodeOtherDinosMask(0).empty());
+    const auto multi = decodeOtherDinosMask(
+        dino_species_mask::kUtahraptor | dino_species_mask::kTriceratops | dino_species_mask::kTRex);
+    CHECK(multi.size() == 3);
+    CHECK(multi[0] == "Utahraptor");
+    CHECK(multi[1] == "Triceratops");
+    CHECK(multi[2] == "TRex");
+
+    const auto withUnknown = decodeOtherDinosMask(
+        0x2000 | dino_species_mask::kGastonia | dino_species_mask::kLambeosaurus);
+    CHECK(withUnknown.size() == 2);
+    CHECK(withUnknown[0] == "Gastonia");
+    CHECK(withUnknown[1] == "Lambeosaurus");
+
+    const auto allKnown = decodeOtherDinosMask(dino_species_mask::kAllKnownBits);
+    CHECK(allKnown.size() == 9);
+    CHECK(allKnown.front() == "Gastonia");
+    CHECK(allKnown.back() == "TRex");
+
+    // 2. parseMissionTrigger1 rejects short strings and parses 12-token entries cleanly.
+    MissionTrigger1 badTrig{};
+    CHECK(!parseMissionTrigger1("TRex 1000 M", badTrig));
+
+    MissionTrigger1 goodTrig{};
+    const std::string trigStr = "TRex 5000 F 1 2 290 900 0 0 4 17 8500";
+    CHECK(parseMissionTrigger1(trigStr, goodTrig));
+    CHECK(goodTrig.valid());
+    CHECK(goodTrig.species == "TRex");
+    CHECK(goodTrig.pay == 5000);
+    CHECK(goodTrig.gender == "F");
+    CHECK(goodTrig.aliveRequired);
+    CHECK(goodTrig.quantity == 2);
+    CHECK(goodTrig.otherDinosMask == (dino_species_mask::kUtahraptor | dino_species_mask::kTriceratops | dino_species_mask::kTRex));
+    CHECK(goodTrig.timeSeconds == 900);
+    CHECK(goodTrig.isPayByPound());
+    CHECK(!goodTrig.isEggMission());
+    CHECK(goodTrig.missionId == 17);
+    CHECK(goodTrig.weightReqPounds == 8500);
+
+    // 3. buildContractCatalog + filterContractsBySpecies + filterTrophyHunts + BriefingCard formatting.
+    const std::string sssText =
+        "object Mission1:Mission\n"
+        "{\n"
+        "    set name \"Apex Stampede\"\n"
+        "    set mapname \"cretaceous13.zon\"\n"
+        "    set timeofday \"06:30\"\n"
+        "    set trigger1 \"TRex 5000 F 1 2 290 900 0 0 4 17 8500\"\n"
+        "    set trophyhunt \"yes\"\n"
+        "}\n"
+        "object Mission2:Mission\n"
+        "{\n"
+        "    set name \"Nest Recovery\"\n"
+        "    set mapname \"ridge.zon\"\n"
+        "    set trigger1 \"Utahraptor 1200 Any 0 1 65 0 0 0 1 22 0\"\n"
+        "    set trophyhunt \"no\"\n"
+        "}\n"
+        "object MissionNoTrig:Mission\n"
+        "{\n"
+        "    set name \"Unparsed Contract\"\n"
+        "    set mapname \"empty.zon\"\n"
+        "}\n";
+
+    const auto doc = pp::sss::parse(sssText);
+    const auto catalog = buildContractCatalog(doc);
+    CHECK(catalog.size() == 3);
+
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+    const auto trexHits = filterContractsBySpecies(catalog, "trex"); // case-insensitive
+    CHECK(trexHits.size() == 1);
+    CHECK(trexHits[0]->selection.contractId == "Mission1");
+
+    const auto trophyHits = filterTrophyHunts(catalog);
+    CHECK(trophyHits.size() == 1);
+    CHECK(trophyHits[0]->selection.contractId == "Mission1");
+
+    const BriefingCard card1 = buildBriefingCard(*trexHits[0]);
+    CHECK(card1.valid());
+    CHECK(card1.isTrophyHunt);
+    CHECK(card1.isPayByPound);
+    CHECK(card1.otherSpecies.size() == 3);
+    CHECK(joinSpeciesList(card1.otherSpecies) == "Utahraptor, Triceratops, TRex");
+    CHECK(formatBriefingTimeLimit(card1.timeLimitSeconds) == "15:00");
+    CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+
+    const std::string cardText = formatBriefingCardText(card1);
+    CHECK(cardText.find("Contract: Apex Stampede (Mission1)") != std::string::npos);
+    CHECK(cardText.find("Target: TRex x2 [F] (Alive)") != std::string::npos);
+    CHECK(cardText.find("Pay: $5000 (by weight)  Limit: 15:00") != std::string::npos);
+    CHECK(cardText.find("Min Weight: 8500 lb") != std::string::npos);
+    CHECK(cardText.find("Other Wildlife: Utahraptor, Triceratops, TRex") != std::string::npos);
+    CHECK(cardText.find("Type: Trophy Hunt") != std::string::npos);
+
+    const BriefingCard card2 = buildBriefingCard(catalog[1]);
+    CHECK(card2.isEggMission);
+    CHECK(joinSpeciesList(card2.otherSpecies) == "Gastonia, Quetzalcoatlus");
+    CHECK(formatBriefingCardText(card2).find("Limit: Unlimited") != std::string::npos);
+    CHECK(formatBriefingCardText(card2).find("Type: Egg Retrieval") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -9478,6 +9752,9 @@ int main(int argc, char** argv) {
             testWin32RawMouseResetsOnKillFocusAndCaptureChanged();
             testAudioCuePauseSettingsApplyVsRevertNoIdleDuplicates();
             testWin32DisplayChooseClosestModeDuplicatesExactResAndBpp();
+            testWin32DpiChangedNegativeMonitorAndSizeMaximized();
+            testFieldSessionBridgeCrouchSprintOverrideAndZoomDelta3Step();
+            testContractCatalogMultiBitSpeciesMaskAndBriefingTrigger1();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
