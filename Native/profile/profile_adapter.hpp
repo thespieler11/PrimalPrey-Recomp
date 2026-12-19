@@ -60,8 +60,12 @@ inline std::vector<std::string> splitOrderedCsv(std::string_view csv) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
         std::string_view tok = csv.substr(start, end - start);
-        while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
-        while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
+        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
+            tok.remove_prefix(1);
+        }
+        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.back()))) {
+            tok.remove_suffix(1);
+        }
         if (!tok.empty()) {
             std::string key(tok);
             if (seen.insert(key).second) {
@@ -81,8 +85,12 @@ inline std::set<std::string> splitCsv(std::string_view csv) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
         std::string_view tok = csv.substr(start, end - start);
-        while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
-        while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
+        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
+            tok.remove_prefix(1);
+        }
+        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.back()))) {
+            tok.remove_suffix(1);
+        }
         if (!tok.empty()) {
             out.emplace(tok);
         }
@@ -164,7 +172,7 @@ inline std::string singleTokenOrDefault(std::string_view s, std::string_view fal
     std::string out;
     out.reserve(s.size());
     for (char c : s) {
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0') {
+        if (ui::isSpaceAscii(static_cast<unsigned char>(c)) || c == '\0') {
             out.push_back('_');
         } else {
             out.push_back(c);

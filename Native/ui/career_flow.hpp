@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <set>
@@ -19,9 +18,13 @@
 
 namespace pp::ui {
 
+inline bool isSpaceAscii(unsigned char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
 inline bool hasNonWhitespace(std::string_view s) noexcept {
     for (const char c : s) {
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f') {
+        if (!isSpaceAscii(static_cast<unsigned char>(c))) {
             return true;
         }
     }
@@ -29,18 +32,36 @@ inline bool hasNonWhitespace(std::string_view s) noexcept {
 }
 
 inline std::optional<std::int32_t> parseInt32(std::string_view s) noexcept {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     if (s.empty()) return std::nullopt;
-    std::string tmp(s);
-    char* end = nullptr;
-    const long long val = std::strtoll(tmp.c_str(), &end, 10);
-    if (end == tmp.c_str() || *end != '\0') return std::nullopt;
-    if (val < std::numeric_limits<std::int32_t>::min() ||
-        val > std::numeric_limits<std::int32_t>::max()) {
-        return std::nullopt;
+    std::size_t i = 0;
+    bool negative = false;
+    if (s[i] == '-') {
+        negative = true;
+        ++i;
+    } else if (s[i] == '+') {
+        ++i;
     }
-    return static_cast<std::int32_t>(val);
+    if (i >= s.size()) return std::nullopt;
+    const std::uint64_t limit = negative
+        ? static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1u
+        : static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
+    std::uint64_t acc = 0;
+    for (; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < '0' || c > '9') return std::nullopt;
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (acc > (limit - digit) / 10u) return std::nullopt;
+        acc = acc * 10u + digit;
+    }
+    if (negative) {
+        if (acc == static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1u) {
+            return std::numeric_limits<std::int32_t>::min();
+        }
+        return -static_cast<std::int32_t>(acc);
+    }
+    return static_cast<std::int32_t>(acc);
 }
 
 // Authentic Primal Prey 1.0.0.1 Menu & Career Flow screens.

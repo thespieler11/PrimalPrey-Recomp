@@ -3,10 +3,8 @@
 #include "core/sss.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>
@@ -27,6 +25,45 @@ namespace detail::dinopedia {
 
 inline bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+inline std::optional<std::int32_t> parseStrictInt32(std::string_view tok) noexcept {
+    if (tok.empty()) {
+        return std::nullopt;
+    }
+    std::size_t i = 0;
+    bool negative = false;
+    if (tok[i] == '-') {
+        negative = true;
+        ++i;
+    } else if (tok[i] == '+') {
+        ++i;
+    }
+    if (i >= tok.size()) {
+        return std::nullopt;
+    }
+    const std::uint64_t limit = negative
+        ? static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1u
+        : static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
+    std::uint64_t acc = 0;
+    for (; i < tok.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(tok[i]);
+        if (c < '0' || c > '9') {
+            return std::nullopt;
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (acc > (limit - digit) / 10u) {
+            return std::nullopt;
+        }
+        acc = acc * 10u + digit;
+    }
+    if (negative) {
+        if (acc == static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1u) {
+            return std::numeric_limits<std::int32_t>::min();
+        }
+        return -static_cast<std::int32_t>(acc);
+    }
+    return static_cast<std::int32_t>(acc);
 }
 
 } // namespace detail::dinopedia
@@ -67,19 +104,11 @@ struct StatRange8 {
             const std::size_t colon = text.find(':', start);
             const std::size_t end = (colon == std::string_view::npos) ? text.size() : colon;
             const std::string_view tok = text.substr(start, end - start);
-            if (tok.empty() || detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
+            const auto v = detail::dinopedia::parseStrictInt32(tok);
+            if (!v.has_value()) {
                 return r;
             }
-            std::string tmp(tok);
-            errno = 0;
-            char* stop = nullptr;
-            const long long v = std::strtoll(tmp.c_str(), &stop, 10);
-            if (errno == ERANGE || stop == tmp.c_str() || *stop != '\0' ||
-                v < std::numeric_limits<std::int32_t>::min() ||
-                v > std::numeric_limits<std::int32_t>::max()) {
-                return r;
-            }
-            vals[count++] = static_cast<std::int32_t>(v);
+            vals[count++] = *v;
             if (colon == std::string_view::npos) break;
             start = colon + 1;
         }
@@ -262,31 +291,15 @@ public:
             } else if (const auto* s = std::get_if<std::string>(&it->second)) {
                 const std::size_t col = s->find(':');
                 if (col != std::string::npos) {
-                    const std::string lhs = s->substr(0, col);
-                    const std::string rhs = s->substr(col + 1);
-                    if (lhs.empty() || rhs.empty() ||
-                        detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(lhs.front())) ||
-                        detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(rhs.front()))) {
+                    const std::string_view lhs(s->data(), col);
+                    const std::string_view rhs(s->data() + col + 1, s->size() - col - 1);
+                    const auto va = detail::dinopedia::parseStrictInt32(lhs);
+                    const auto vb = detail::dinopedia::parseStrictInt32(rhs);
+                    if (!va.has_value() || !vb.has_value()) {
                         return;
                     }
-                    errno = 0;
-                    char* stopA = nullptr;
-                    const long long va = std::strtoll(lhs.c_str(), &stopA, 10);
-                    if (errno == ERANGE || stopA == lhs.c_str() || *stopA != '\0' ||
-                        va < std::numeric_limits<std::int32_t>::min() ||
-                        va > std::numeric_limits<std::int32_t>::max()) {
-                        return;
-                    }
-                    errno = 0;
-                    char* stopB = nullptr;
-                    const long long vb = std::strtoll(rhs.c_str(), &stopB, 10);
-                    if (errno == ERANGE || stopB == rhs.c_str() || *stopB != '\0' ||
-                        vb < std::numeric_limits<std::int32_t>::min() ||
-                        vb > std::numeric_limits<std::int32_t>::max()) {
-                        return;
-                    }
-                    a = static_cast<std::int32_t>(va);
-                    b = static_cast<std::int32_t>(vb);
+                    a = *va;
+                    b = *vb;
                 }
             }
         };

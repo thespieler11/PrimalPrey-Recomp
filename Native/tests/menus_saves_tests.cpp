@@ -14557,6 +14557,70 @@ void testAsciiWhitespaceHelpers() {
                 "ascii-ws: dinopedia find matches ASCII case-insensitively with high-bit byte");
 }
 
+void testStrictAsciiIntAndCsvWhitespace() {
+    // career_flow: parseInt32 handles exact int32 bounds, ASCII whitespace, and rejects overflow/NUL/NBSP.
+    pp::require(pp::ui::parseInt32(" \t\r\n\v\f-2147483648 \v\f\r\n") ==
+                    std::numeric_limits<std::int32_t>::min(),
+                "ascii-int: parseInt32 accepts INT32_MIN with ASCII whitespace");
+    pp::require(pp::ui::parseInt32("+2147483647") ==
+                    std::numeric_limits<std::int32_t>::max(),
+                "ascii-int: parseInt32 accepts +INT32_MAX");
+    pp::require(!pp::ui::parseInt32("2147483648").has_value(),
+                "ascii-int: parseInt32 rejects INT32_MAX+1");
+    pp::require(!pp::ui::parseInt32("-2147483649").has_value(),
+                "ascii-int: parseInt32 rejects INT32_MIN-1");
+    pp::require(!pp::ui::parseInt32(std::string_view("12\0x", 4)).has_value(),
+                "ascii-int: parseInt32 rejects embedded NUL");
+    pp::require(!pp::ui::parseInt32("\xA0" "42").has_value(),
+                "ascii-int: parseInt32 rejects high-bit NBSP prefix");
+    pp::require(!pp::ui::parseInt32("+").has_value() && !pp::ui::parseInt32("-").has_value(),
+                "ascii-int: parseInt32 rejects bare sign");
+    pp::require(!pp::ui::parseInt32("12px").has_value(),
+                "ascii-int: parseInt32 rejects trailing characters");
+
+    // profile_adapter: CSV splitters trim all ASCII whitespace and singleTokenOrDefault replaces \v/\f.
+    const auto ordered = pp::profile::detail::splitOrderedCsv(" \vrifle\f,\r\nshotgun\t,\vrifle\n ");
+    pp::require(ordered.size() == 2u && ordered[0] == "rifle" && ordered[1] == "shotgun",
+                "ascii-int: splitOrderedCsv trims all ASCII whitespace and deduplicates");
+    const auto unordered = pp::profile::detail::splitCsv("\v\fbait\r\n, \t\f ,callbox\v");
+    pp::require(unordered.size() == 2u && unordered.count("bait") == 1u &&
+                    unordered.count("callbox") == 1u,
+                "ascii-int: splitCsv trims all ASCII whitespace and skips blank items");
+    pp::require(pp::profile::detail::singleTokenOrDefault("T\vRex\fAlpha", "Unknown") ==
+                    "T_Rex_Alpha",
+                "ascii-int: singleTokenOrDefault replaces vertical tab and form feed");
+    pp::ui::TrophyRecord tr;
+    tr.species = "T\vRex\fAlpha";
+    tr.sex = "m\vale";
+    tr.weight = 420;
+    const auto obs = pp::profile::toObservedTrophy(tr, 1);
+    const std::string serialized = pp::profile::serializeTrophyObserved(obs);
+    pp::require(serialized.find("T_Rex_Alpha") != std::string::npos &&
+                    serialized.find("m_ale") != std::string::npos,
+                "ascii-int: serialized trophy contains sanitized \\v/\\f tokens");
+
+    // dinopedia: parseStrictInt32 rejects embedded NUL, high-bit prefixes, and overflow.
+    pp::require(!pp::ui::detail::dinopedia::parseStrictInt32(std::string_view("1\0x", 3)).has_value(),
+                "ascii-int: dinopedia parseStrictInt32 rejects embedded NUL");
+    pp::require(pp::ui::detail::dinopedia::parseStrictInt32("-2147483648") ==
+                    std::numeric_limits<std::int32_t>::min(),
+                "ascii-int: dinopedia parseStrictInt32 accepts INT32_MIN");
+    pp::require(!pp::ui::detail::dinopedia::parseStrictInt32("2147483648").has_value(),
+                "ascii-int: dinopedia parseStrictInt32 rejects overflow");
+    pp::require(!pp::ui::StatRange8::parse(std::string_view("1:2:3:4:5:6:7:8\0bad", 19)).valid,
+                "ascii-int: StatRange8 rejects embedded NUL");
+    const char* herdSss =
+        "object BadHerd:Herbivore\n{\n  set herdsize 2:3\xA0\n}\n"
+        "object GoodHerd:Herbivore\n{\n  set herdsize 4:9\n}\n";
+    const auto herdCat = pp::ui::DinopediaCatalog::buildFromSss(herdSss);
+    const auto* bad = herdCat.find("BadHerd");
+    const auto* good = herdCat.find("GoodHerd");
+    pp::require(bad != nullptr && bad->herdSizeMin == 0 && bad->herdSizeMax == 0,
+                "ascii-int: herdsize rejects trailing non-ASCII byte");
+    pp::require(good != nullptr && good->herdSizeMin == 4 && good->herdSizeMax == 9,
+                "ascii-int: herdsize accepts valid decimal pair");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14683,6 +14747,7 @@ int main(int argc, char** argv) {
         testUnknownBucketQueryConsistencyAndStoreAssets();
         testAsciiCaseAndDinopediaParentTrimming();
         testAsciiWhitespaceHelpers();
+        testStrictAsciiIntAndCsvWhitespace();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
