@@ -12179,6 +12179,90 @@ void testWeatherParticleBoxAndFxStepDoublePromotionSynthetic() {
           "TransientFxQueue::step subtracts lifetimes in double and compacts expired FX");
 }
 
+static void testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. DinoAnimMachine::step promotes dt * speedScale, blend elapsed, and clip wrap to double.
+    DinoAnimClipTable table{};
+    table.specs[dinoAnimStateIndex(DinoAnimState::Walk)].durationSec = 2.0f;
+    table.specs[dinoAnimStateIndex(DinoAnimState::Walk)].looping = true;
+    table.specs[dinoAnimStateIndex(DinoAnimState::Attack)].durationSec = 1.0f;
+    table.specs[dinoAnimStateIndex(DinoAnimState::Attack)].looping = false;
+    DinoAnimMachine dino{};
+    dino.setClipTable(&table);
+    dino.transitionTo(DinoAnimState::Walk);
+    dino.blendDurationSec = 1.0f;
+    dino.blendElapsedSec = 0.25f;
+    // Huge dt paired with tiny scale: product is 0.5 in double, not +inf / 0 in float.
+    dino.step(1.0e20f, 5.0e-21f);
+    check(std::isfinite(dino.clipTimeSec) && std::fabs(dino.clipTimeSec - 0.5f) < 1e-5f &&
+              !dino.wrappedLoopThisStep &&
+              std::fabs(dino.blendElapsedSec - 0.75f) < 1e-5f,
+          "DinoAnimMachine::step computes huge-dt * tiny-scale accurately in double");
+
+    // Looping wrap over huge dt * scale remains finite and flags wrap.
+    dino.step(1.0e20f, 2.0e-20f);
+    check(dino.wrappedLoopThisStep && std::isfinite(dino.clipTimeSec) &&
+              std::fabs(dino.clipTimeSec - 0.5f) < 1e-5f &&
+              std::fabs(dino.blendElapsedSec - 1.0f) < 1e-5f,
+          "DinoAnimMachine::step wraps looping clip time and clamps blend in double");
+
+    // One-shot Attack advances cleanly and returns to Idle when completed.
+    dino.transitionTo(DinoAnimState::Attack);
+    dino.step(1.0e20f, 4.0e-21f);
+    check(dino.current == DinoAnimState::Attack && !dino.completedEventThisStep &&
+              std::fabs(dino.clipTimeSec - 0.4f) < 1e-5f,
+          "DinoAnimMachine::step advances one-shot Attack in double without early completion");
+    dino.step(1.0e20f, 7.0e-21f);
+    check(dino.current == DinoAnimState::Idle && dino.completedEventThisStep,
+          "DinoAnimMachine::step completes one-shot Attack and returns to Idle");
+
+    // 2. stepWeatherState and buildWeatherRenderDesc compute dragScale in double.
+    WeatherElementSpec spec{};
+    spec.name = "Rain";
+    spec.minElements = 10;
+    spec.maxElements = 100;
+    spec.fallRate = 10.0f;
+    spec.dragFactor = 0.25f;
+    WeatherSimulationState ws{};
+    ws.precipitation = 1.0f;
+    ws.wind.setFromMph(90.0f, 20.0f);
+    stepWeatherState(ws, &spec, 1.0f);
+    const WeatherRenderDesc wr = buildWeatherRenderDesc(ws, &spec, nullptr);
+    const auto wv = ws.wind.sanitized().velocityXZ();
+    const double expectedDriftX = static_cast<double>(wv[0]) * 0.75;
+    const double expectedDriftZ = static_cast<double>(wv[1]) * 0.75;
+    const double expectedSlopeX = expectedDriftX / 10.0;
+    const double expectedSlopeZ = expectedDriftZ / 10.0;
+    check(std::fabs(ws.particleDriftXZ[0] - expectedDriftX) < 1e-4 &&
+              std::fabs(ws.particleDriftXZ[1] - expectedDriftZ) < 1e-4 &&
+              std::fabs(wr.streakSlopeXZ[0] - expectedSlopeX) < 1e-5 &&
+              std::fabs(wr.streakSlopeXZ[1] - expectedSlopeZ) < 1e-5,
+          "stepWeatherState and buildWeatherRenderDesc compute dragScale in double");
+
+    spec.dragFactor = std::numeric_limits<float>::quiet_NaN();
+    const WeatherRenderDesc wrNan = buildWeatherRenderDesc(ws, &spec, nullptr);
+    check(wrNan.streakSlopeXZ[0] == 0.0f && wrNan.streakSlopeXZ[1] == 0.0f,
+          "buildWeatherRenderDesc zeros streak slope on NaN dragFactor");
+
+    // 3. CoverScentVisualState::effectiveScentPct stays finite and clamped under double promotion.
+    CoverScentVisualState scent{};
+    scent.activate(60.0f);
+    scent.scentReductionFactor = 0.25f;
+    const float maxF = std::numeric_limits<float>::max();
+    const float reducedMax = scent.effectiveScentPct(maxF);
+    check(std::isfinite(reducedMax) && reducedMax < maxF && reducedMax > 0.0f,
+          "CoverScentVisualState::effectiveScentPct scales FLT_MAX finitely in double");
+    scent.scentReductionFactor = -2.0f;
+    check(scent.effectiveScentPct(100.0f) == 0.0f,
+          "CoverScentVisualState::effectiveScentPct clamps negative factor to 0");
+    scent.scentReductionFactor = std::numeric_limits<float>::quiet_NaN();
+    check(scent.effectiveScentPct(100.0f) == 100.0f,
+          "CoverScentVisualState::effectiveScentPct treats NaN factor as 1.0");
+    check(scent.effectiveScentPct(std::numeric_limits<float>::infinity()) == 0.0f,
+          "CoverScentVisualState::effectiveScentPct rejects non-finite base scent");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12335,6 +12419,7 @@ int main(int argc, char** argv) {
         testWaterAndWeaponAnimDoublePromotionSynthetic();
         testCelestialAndTodLightingDoublePromotionSynthetic();
         testWeatherParticleBoxAndFxStepDoublePromotionSynthetic();
+        testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

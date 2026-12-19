@@ -1662,18 +1662,21 @@ struct DinoAnimMachine {
         wrappedLoopThisStep = false;
         const float safeDt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
         const float safeScale = (std::isfinite(speedScale) && speedScale >= 0.0f) ? speedScale : 0.0f;
-        const float dtRaw = safeDt * safeScale;
-        const float dt = std::isfinite(dtRaw)
-            ? dtRaw
-            : ((safeDt > 0.0f && safeScale > 0.0f) ? std::numeric_limits<float>::max() : 0.0f);
+        const double rawDtD = static_cast<double>(safeDt) * static_cast<double>(safeScale);
+        const double dtD = std::isfinite(rawDtD)
+            ? rawDtD
+            : ((safeDt > 0.0f && safeScale > 0.0f)
+                   ? static_cast<double>(std::numeric_limits<float>::max())
+                   : 0.0);
         if (std::isfinite(blendDurationSec) && blendDurationSec > 0.0f) {
             if (!std::isfinite(blendElapsedSec) || blendElapsedSec < 0.0f) {
                 blendElapsedSec = 0.0f;
             }
             if (blendElapsedSec < blendDurationSec) {
-                const float nextBlend = blendElapsedSec + dt;
-                blendElapsedSec = std::isfinite(nextBlend)
-                    ? std::min(blendDurationSec, nextBlend)
+                const double nextBlendD = static_cast<double>(blendElapsedSec) + dtD;
+                blendElapsedSec = (std::isfinite(nextBlendD) &&
+                                   nextBlendD < static_cast<double>(blendDurationSec))
+                    ? static_cast<float>(nextBlendD)
                     : blendDurationSec;
             }
         }
@@ -1685,11 +1688,16 @@ struct DinoAnimMachine {
         if (spec.looping) {
             if (std::isfinite(spec.durationSec) && spec.durationSec > 0.0f) {
                 const double period = static_cast<double>(spec.durationSec);
-                const double nextTime = static_cast<double>(clipTimeSec) + static_cast<double>(dt);
-                wrappedLoopThisStep = (nextTime >= period);
-                const double rem = std::fmod(nextTime, period);
-                const float wrapped = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
-                clipTimeSec = (wrapped >= spec.durationSec) ? 0.0f : wrapped;
+                const double nextTime = static_cast<double>(clipTimeSec) + dtD;
+                if (std::isfinite(nextTime)) {
+                    wrappedLoopThisStep = (nextTime >= period);
+                    const double rem = std::fmod(nextTime, period);
+                    const float wrapped = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+                    clipTimeSec = (wrapped >= spec.durationSec) ? 0.0f : wrapped;
+                } else {
+                    wrappedLoopThisStep = true;
+                    clipTimeSec = 0.0f;
+                }
             } else {
                 clipTimeSec = 0.0f;
             }
@@ -1700,9 +1708,9 @@ struct DinoAnimMachine {
             const float safeDur = (std::isfinite(spec.durationSec) && spec.durationSec > 0.0f)
                 ? spec.durationSec
                 : 0.0f;
-            const float nextTime = clipTimeSec + dt;
-            clipTimeSec = std::isfinite(nextTime) ? nextTime : safeDur;
-            if (clipTimeSec >= safeDur) {
+            const double safeDurD = static_cast<double>(safeDur);
+            const double nextTimeD = static_cast<double>(clipTimeSec) + dtD;
+            if (!std::isfinite(nextTimeD) || nextTimeD >= safeDurD) {
                 clipTimeSec = safeDur;
                 finishedOneShot = true;
                 completedEventThisStep = true;
@@ -1713,6 +1721,8 @@ struct DinoAnimMachine {
                     transitionTo(DinoAnimState::Idle);
                     completedEventThisStep = true;
                 }
+            } else {
+                clipTimeSec = static_cast<float>(nextTimeD);
             }
         }
     }

@@ -71,13 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4664`: `Exit=0`, `Elapsed=7.48s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4665`: **81/81 passed (100%)** in `20.53s` (`Exit=0 Elapsed=20.59`).
-- Promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`:
-  - `wrapSignedBoxDouble` / `wrapSignedBox`: performs signed box wrapping in `double`.
-  - `generateWeatherParticleBox`: computes `fallShift`, `relX/Y/Z`, `headPos`, `lengthMeters`, `dx/dz`, and `tailPos` in `double` with finite float overflow guards.
-  - `TransientFxQueue::step`: subtracts `remainingLifeSec` in `double` before clamping/casting back to `float`.
-  - `visual_parity_tests.cpp`: added `testWeatherParticleBoxAndFxStepDoublePromotionSynthetic()`.
+- Build `4670`: `Exit=0`, `Elapsed=6.93s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4671`: **81/81 passed (100%)** in `20.97s` (`Exit=0 Elapsed=21.03`).
+- Promoted `DinoAnimMachine::step`, weather `dragScale`, and `CoverScentVisualState::effectiveScentPct` math to `double`:
+  - `water_anim.hpp`: `DinoAnimMachine::step` computes `dt * speedScale`, `blendElapsedSec` advance, looping wrap `nextTime`, and one-shot completion `nextTime` in `double` with non-finite/overflow guards.
+  - `weather_sky.hpp`: `stepWeatherState` and `buildWeatherRenderDesc` compute `dragScale = clamp(1.0 - double(dragFactor), 0.0, 1.0)` in `double`.
+  - `equip_visuals.hpp`: `CoverScentVisualState::effectiveScentPct` clamps and multiplies in `double` with finite float overflow guards.
+  - `visual_parity_tests.cpp`: added `testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic()`.
+- Previous: Build `4664` / full CTest `4665` (**81/81 passed**, `20.53s`) — promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`.
 - Previous: Build `4659` / full CTest `4660` (**81/81 passed**, `20.47s`) — promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`.
 - Previous: Build `4655` / full CTest `4656` (**81/81 passed**, `21.67s`) — promoted `draw_batcher.hpp` flora phase & validator math to `double`, and sanitized wind in `zone_visuals.hpp`.
 - Previous: Build `4652` / full CTest `4653` (**81/81 passed**, `21.21s`) — promoted `WindState` and `evaluateCelestialArc` math to `double` in `weather_sky.hpp`.

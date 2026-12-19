@@ -1611,9 +1611,15 @@ struct CoverScentVisualState {
         if (!active) {
             return baseScentPct;
         }
-        const float safeFactor =
-            std::isfinite(scentReductionFactor) ? scentReductionFactor : 1.0f;
-        return baseScentPct * std::clamp(safeFactor, 0.0f, 1.0f);
+        const double safeFactor =
+            std::isfinite(scentReductionFactor)
+                ? std::clamp(static_cast<double>(scentReductionFactor), 0.0, 1.0)
+                : 1.0;
+        const double scaled = static_cast<double>(baseScentPct) * safeFactor;
+        constexpr double kMaxFloatD = static_cast<double>(std::numeric_limits<float>::max());
+        return (std::isfinite(scaled) && scaled <= kMaxFloatD)
+            ? static_cast<float>(scaled)
+            : baseScentPct;
     }
 
     void reset() noexcept {

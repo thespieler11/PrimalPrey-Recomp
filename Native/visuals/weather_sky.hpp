@@ -704,13 +704,11 @@ inline void stepWeatherState(WeatherSimulationState& state,
     // Wind-coupled horizontal drift scaled by dragFactor (promoted to double to
     // avoid intermediate float overflow when large wind speeds are paired with small dt).
     const auto windXZ = state.wind.sanitized().velocityXZ();
-    const float dragScale = std::isfinite(activeSpec->dragFactor)
-        ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
-        : 0.0f;
-    const double dX =
-        static_cast<double>(windXZ[0]) * static_cast<double>(dragScale) * static_cast<double>(dt);
-    const double dZ =
-        static_cast<double>(windXZ[1]) * static_cast<double>(dragScale) * static_cast<double>(dt);
+    const double dragScaleD = std::isfinite(activeSpec->dragFactor)
+        ? std::clamp(1.0 - static_cast<double>(activeSpec->dragFactor), 0.0, 1.0)
+        : 0.0;
+    const double dX = static_cast<double>(windXZ[0]) * dragScaleD * static_cast<double>(dt);
+    const double dZ = static_cast<double>(windXZ[1]) * dragScaleD * static_cast<double>(dt);
     if (!std::isfinite(state.particleDriftXZ[0])) {
         state.particleDriftXZ[0] = 0.0f;
     }
@@ -792,13 +790,12 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
         out.lineTailRgb = activeSpec->lineTailRgb;
         out.lineTailTint = activeSpec->lineTailTint;
         out.intensityRange = std::max(0, activeSpec->intensityRange);
-        const float dragScale = std::isfinite(activeSpec->dragFactor)
-            ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
-            : 0.0f;
+        const double dDrag = std::isfinite(activeSpec->dragFactor)
+            ? std::clamp(1.0 - static_cast<double>(activeSpec->dragFactor), 0.0, 1.0)
+            : 0.0;
         if (out.fallRateMps > 0.0f) {
             constexpr double kMaxFloatD = static_cast<double>(std::numeric_limits<float>::max());
             const double dFall = static_cast<double>(out.fallRateMps);
-            const double dDrag = static_cast<double>(dragScale);
             const double sx = (static_cast<double>(out.windVelocityXZ[0]) * dDrag) / dFall;
             const double sz = (static_cast<double>(out.windVelocityXZ[1]) * dDrag) / dFall;
             out.streakSlopeXZ[0] = (std::isfinite(sx) && std::fabs(sx) <= kMaxFloatD)
