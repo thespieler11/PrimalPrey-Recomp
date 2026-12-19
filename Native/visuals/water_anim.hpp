@@ -68,10 +68,14 @@ struct WaterSurfaceState {
     std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
 
     void step(const WindState& wind, float precipitation, float dtSec) noexcept {
-        const float dt = std::max(0.0f, dtSec);
+        const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
         const auto v = wind.velocityXZ();
-        uvOffsetU = std::fmod(uvOffsetU + (v[0] * windScrollScale + 0.02f) * dt, 1.0f);
-        uvOffsetV = std::fmod(uvOffsetV + (v[1] * windScrollScale + 0.01f) * dt, 1.0f);
+        const float vx = std::isfinite(v[0]) ? v[0] : 0.0f;
+        const float vz = std::isfinite(v[1]) ? v[1] : 0.0f;
+        const float nextU = uvOffsetU + (vx * windScrollScale + 0.02f) * dt;
+        const float nextV = uvOffsetV + (vz * windScrollScale + 0.01f) * dt;
+        uvOffsetU = std::isfinite(nextU) ? std::fmod(nextU, 1.0f) : 0.0f;
+        uvOffsetV = std::isfinite(nextV) ? std::fmod(nextV, 1.0f) : 0.0f;
         if (uvOffsetU < 0.0f) {
             uvOffsetU += 1.0f;
         }
@@ -79,9 +83,16 @@ struct WaterSurfaceState {
             uvOffsetV += 1.0f;
         }
 
-        const float windBoost = 1.0f + wind.speedMps * 0.2f;
-        const float rainBoost = 1.0f + std::clamp(precipitation, 0.0f, 1.0f) * 1.5f;
-        ripplePhaseRad = std::fmod(ripplePhaseRad + dt * 2.2f * windBoost * rainBoost, kTwoPiF);
+        const float safeWindSpeed = (std::isfinite(wind.speedMps) && wind.speedMps >= 0.0f)
+            ? wind.speedMps
+            : 0.0f;
+        const float safePrecip = std::isfinite(precipitation)
+            ? std::clamp(precipitation, 0.0f, 1.0f)
+            : 0.0f;
+        const float windBoost = 1.0f + safeWindSpeed * 0.2f;
+        const float rainBoost = 1.0f + safePrecip * 1.5f;
+        const float nextPhase = ripplePhaseRad + dt * 2.2f * windBoost * rainBoost;
+        ripplePhaseRad = std::isfinite(nextPhase) ? std::fmod(nextPhase, kTwoPiF) : 0.0f;
     }
 
     // Shoreline foam intensity [0..1] based on water depth (waterY - groundY).
@@ -117,10 +128,11 @@ struct WaterSurfaceState {
 
     // Schlick-style Fresnel reflection factor [0..1] from cosine of view angle to surface normal.
     float reflectionFactor(float cosViewAngle) const noexcept {
-        const float c = std::clamp(cosViewAngle, 0.0f, 1.0f);
+        const float c = std::isfinite(cosViewAngle) ? std::clamp(cosViewAngle, 0.0f, 1.0f) : 0.0f;
         const float oneMinus = 1.0f - c;
         const float p5 = oneMinus * oneMinus * oneMinus * oneMinus * oneMinus;
-        return std::clamp(reflectivity + (1.0f - reflectivity) * p5, 0.0f, 1.0f);
+        const float r = std::isfinite(reflectivity) ? std::clamp(reflectivity, 0.0f, 1.0f) : 0.0f;
+        return std::clamp(r + (1.0f - r) * p5, 0.0f, 1.0f);
     }
 };
 
@@ -1477,7 +1489,10 @@ struct DinoAnimMachine {
     void step(float dtSec, float speedScale = 1.0f) noexcept {
         completedEventThisStep = false;
         wrappedLoopThisStep = false;
-        const float dt = std::max(0.0f, dtSec) * std::max(0.0f, speedScale);
+        const float safeDt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+        const float safeScale = (std::isfinite(speedScale) && speedScale >= 0.0f) ? speedScale : 0.0f;
+        const float dtRaw = safeDt * safeScale;
+        const float dt = std::isfinite(dtRaw) ? dtRaw : 0.0f;
         if (blendDurationSec > 0.0f && blendElapsedSec < blendDurationSec) {
             blendElapsedSec = std::min(blendDurationSec, blendElapsedSec + dt);
         }
@@ -1761,7 +1776,7 @@ struct WeaponAnimMachine {
 
     void step(float dtSec) noexcept {
         completedEventThisStep = false;
-        const float dt = std::max(0.0f, dtSec);
+        const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
         const float dur = currentDurationSec(current);
         if (current == WeaponAnimState::Idle) {
             clipTimeSec = (dur > 0.0f) ? std::fmod(clipTimeSec + dt, dur) : 0.0f;

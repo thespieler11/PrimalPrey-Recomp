@@ -8857,6 +8857,89 @@ void testValidateVisualSubmissionSynthetic() {
     }
 }
 
+void testNonFiniteStateSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float kNan = std::numeric_limits<float>::quiet_NaN();
+    const float kInf = std::numeric_limits<float>::infinity();
+
+    // Weather simulation guards non-finite lightning intensity, cooldown, dt, precip, and wind.
+    WeatherElementSpec rainSpec{};
+    rainSpec.minElements = 10;
+    rainSpec.maxElements = 100;
+    rainSpec.minAddRate = 20;
+    rainSpec.isSprite = false;
+    rainSpec.fallRate = 9.0f;
+    rainSpec.dragFactor = 0.25f;
+    rainSpec.isWet = true;
+
+    WeatherSimulationState ws{};
+    ws.precipitation = kNan;
+    ws.lightningFlash = kNan;
+    ws.thunderCooldownSec = kInf;
+    ws.elapsedSec = kInf;
+    ws.wind.speedMps = kNan;
+    stepWeatherState(ws, &rainSpec, kInf);
+    check(std::isfinite(ws.elapsedSec) && ws.elapsedSec == 0.0f &&
+              std::isfinite(ws.precipitation) && ws.precipitation == 0.0f &&
+              std::isfinite(ws.lightningFlash) && ws.lightningFlash == 0.0f &&
+              std::isfinite(ws.thunderCooldownSec) && ws.thunderCooldownSec == 0.0f &&
+              std::isfinite(ws.particleDriftXZ[0]) && std::isfinite(ws.particleDriftXZ[1]) &&
+              ws.activeParticles == 0,
+          "stepWeatherState sanitizes non-finite inputs without poisoning state");
+
+    triggerLightningFlash(ws, kNan, kInf);
+    check(ws.lightningFlash == 0.0f && ws.thunderCooldownSec == 0.0f,
+          "triggerLightningFlash sanitizes NaN intensity and Inf cooldown");
+
+    ws.lightningFlash = kNan;
+    ws.wind.speedMps = kInf;
+    const WeatherRenderDesc wr = buildWeatherRenderDesc(ws, &rainSpec);
+    check(wr.lightningFlash == 0.0f && !wr.lightningActive &&
+              std::isfinite(wr.streakSlopeXZ[0]) && std::isfinite(wr.streakSlopeXZ[1]),
+          "buildWeatherRenderDesc sanitizes NaN lightningFlash and non-finite streak slopes");
+
+    WeatherRenderDesc nanBox = wr;
+    nanBox.active = true;
+    nanBox.activeParticles = 8;
+    nanBox.boxSizeMeters = kNan;
+    check(generateWeatherParticleBox(nanBox).empty(),
+          "generateWeatherParticleBox returns empty on NaN boxSizeMeters");
+
+    // Water surface guards non-finite dt, wind, precipitation, and cosViewAngle.
+    WaterSurfaceState water{};
+    WindState badWind{};
+    badWind.speedMps = kInf;
+    water.step(badWind, kNan, kInf);
+    check(std::isfinite(water.uvOffsetU) && water.uvOffsetU >= 0.0f && water.uvOffsetU < 1.0f &&
+              std::isfinite(water.uvOffsetV) && water.uvOffsetV >= 0.0f && water.uvOffsetV < 1.0f &&
+              std::isfinite(water.ripplePhaseRad),
+          "WaterSurfaceState::step sanitizes non-finite dt, wind, and precipitation");
+
+    const float nanFresnel = water.reflectionFactor(kNan);
+    water.reflectivity = kNan;
+    const float nanRefl = water.reflectionFactor(0.5f);
+    check(std::isfinite(nanFresnel) && nanFresnel >= 0.0f && nanFresnel <= 1.0f &&
+              std::isfinite(nanRefl) && nanRefl >= 0.0f && nanRefl <= 1.0f,
+          "WaterSurfaceState::reflectionFactor sanitizes NaN view cosine and reflectivity");
+
+    // Dino and weapon animation machines ignore non-finite dt / speedScale.
+    DinoAnimMachine dino{};
+    dino.transitionTo(DinoAnimState::Walk);
+    dino.step(kInf, 1.0f);
+    dino.step(0.5f, kNan);
+    dino.step(1.0f, kInf);
+    check(std::isfinite(dino.clipTimeSec) && dino.clipTimeSec == 0.0f &&
+              std::isfinite(dino.normalizedTime()),
+          "DinoAnimMachine::step ignores non-finite dt and speedScale");
+
+    WeaponAnimMachine weapon{};
+    weapon.step(kInf);
+    weapon.step(kNan);
+    check(std::isfinite(weapon.clipTimeSec) && weapon.clipTimeSec == 0.0f &&
+              std::isfinite(weapon.normalizedTime()),
+          "WeaponAnimMachine::step ignores non-finite dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -8976,6 +9059,7 @@ int main(int argc, char** argv) {
         testPopulateFullSceneBatchParitySynthetic();
         testZoneSessionTodWrapAndRefreshSynthetic();
         testValidateVisualSubmissionSynthetic();
+        testNonFiniteStateSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

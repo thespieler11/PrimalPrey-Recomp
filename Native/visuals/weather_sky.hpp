@@ -543,8 +543,8 @@ inline constexpr float kPlaceholderThunderCooldownSec = 8.0f;
 inline void triggerLightningFlash(WeatherSimulationState& state,
                                   float intensity = 1.0f,
                                   float cooldownSec = kPlaceholderThunderCooldownSec) noexcept {
-    state.lightningFlash = std::clamp(intensity, 0.0f, 1.0f);
-    state.thunderCooldownSec = std::max(0.0f, cooldownSec);
+    state.lightningFlash = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 1.0f) : 0.0f;
+    state.thunderCooldownSec = (std::isfinite(cooldownSec) && cooldownSec > 0.0f) ? cooldownSec : 0.0f;
 }
 
 inline std::vector<const ThunderCue*> eligibleThunderCues(const WeatherProfile& profile,
@@ -562,14 +562,20 @@ inline std::vector<const ThunderCue*> eligibleThunderCues(const WeatherProfile& 
 inline void stepWeatherState(WeatherSimulationState& state,
                              const WeatherElementSpec* activeSpec,
                              float dtSec) noexcept {
-    const float dt = std::max(0.0f, dtSec);
-    state.elapsedSec += dt;
-    state.precipitation = std::clamp(state.precipitation, 0.0f, 1.0f);
+    const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+    state.elapsedSec = std::isfinite(state.elapsedSec) ? (state.elapsedSec + dt) : dt;
+    state.precipitation = std::isfinite(state.precipitation)
+        ? std::clamp(state.precipitation, 0.0f, 1.0f)
+        : 0.0f;
 
-    if (state.lightningFlash > 0.0f) {
+    if (!std::isfinite(state.lightningFlash)) {
+        state.lightningFlash = 0.0f;
+    } else if (state.lightningFlash > 0.0f) {
         state.lightningFlash = std::max(0.0f, state.lightningFlash - kPlaceholderLightningDecayPerSec * dt);
     }
-    if (state.thunderCooldownSec > 0.0f) {
+    if (!std::isfinite(state.thunderCooldownSec)) {
+        state.thunderCooldownSec = 0.0f;
+    } else if (state.thunderCooldownSec > 0.0f) {
         state.thunderCooldownSec = std::max(0.0f, state.thunderCooldownSec - dt);
     }
 
@@ -611,8 +617,14 @@ inline void stepWeatherState(WeatherSimulationState& state,
     // Wind-coupled horizontal drift scaled by dragFactor.
     const auto windXZ = state.wind.velocityXZ();
     const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
-    state.particleDriftXZ[0] += windXZ[0] * dragScale * dt;
-    state.particleDriftXZ[1] += windXZ[1] * dragScale * dt;
+    const float dX = windXZ[0] * dragScale * dt;
+    const float dZ = windXZ[1] * dragScale * dt;
+    if (std::isfinite(dX) && std::isfinite(state.particleDriftXZ[0] + dX)) {
+        state.particleDriftXZ[0] += dX;
+    }
+    if (std::isfinite(dZ) && std::isfinite(state.particleDriftXZ[1] + dZ)) {
+        state.particleDriftXZ[1] += dZ;
+    }
 }
 
 // Renderer-ready weather particle & lightning descriptor derived directly from
@@ -651,7 +663,9 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
     out.driftXZ = state.particleDriftXZ;
     out.windVelocityXZ = state.wind.velocityXZ();
     out.wetSurface = state.wetSurface;
-    out.lightningFlash = std::clamp(state.lightningFlash, 0.0f, 1.0f);
+    out.lightningFlash = std::isfinite(state.lightningFlash)
+        ? std::clamp(state.lightningFlash, 0.0f, 1.0f)
+        : 0.0f;
     out.lightningActive = out.lightningFlash > 0.0f;
     if (profile && !profile->lightningModels.empty()) {
         out.lightningModelName = profile->lightningModels.front();
@@ -672,9 +686,11 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
         out.lineTailTint = activeSpec->lineTailTint;
         out.intensityRange = activeSpec->intensityRange;
         const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
-        if (activeSpec->fallRate > 0.0f) {
-            out.streakSlopeXZ[0] = (out.windVelocityXZ[0] * dragScale) / activeSpec->fallRate;
-            out.streakSlopeXZ[1] = (out.windVelocityXZ[1] * dragScale) / activeSpec->fallRate;
+        if (std::isfinite(activeSpec->fallRate) && activeSpec->fallRate > 0.0f) {
+            const float sx = (out.windVelocityXZ[0] * dragScale) / activeSpec->fallRate;
+            const float sz = (out.windVelocityXZ[1] * dragScale) / activeSpec->fallRate;
+            out.streakSlopeXZ[0] = std::isfinite(sx) ? sx : 0.0f;
+            out.streakSlopeXZ[1] = std::isfinite(sz) ? sz : 0.0f;
         }
         out.active = (out.activeParticles > 0);
     }
@@ -770,7 +786,8 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
     const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
     std::uint32_t seed = 0x51A7E123u) {
     std::vector<WeatherParticleInstance> out;
-    if (!desc.active || desc.activeParticles <= 0 || desc.boxSizeMeters <= 0.0f) {
+    if (!desc.active || desc.activeParticles <= 0 ||
+        !std::isfinite(desc.boxSizeMeters) || desc.boxSizeMeters <= 0.0f) {
         return out;
     }
 
