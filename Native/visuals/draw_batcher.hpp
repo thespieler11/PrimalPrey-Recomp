@@ -1973,6 +1973,11 @@ struct SubmissionInvariantReport {
             !std::isfinite(w.driftXZ[0]) || !std::isfinite(w.driftXZ[1]) ||
             !std::isfinite(w.windVelocityXZ[0]) || !std::isfinite(w.windVelocityXZ[1]) ||
             !std::isfinite(w.streakSlopeXZ[0]) || !std::isfinite(w.streakSlopeXZ[1]) ||
+            (w.fallRateMps == 0.0f && (w.streakSlopeXZ[0] != 0.0f || w.streakSlopeXZ[1] != 0.0f)) ||
+            (w.windVelocityXZ[0] == 0.0f && w.streakSlopeXZ[0] != 0.0f) ||
+            (w.windVelocityXZ[1] == 0.0f && w.streakSlopeXZ[1] != 0.0f) ||
+            (w.windVelocityXZ[0] * w.streakSlopeXZ[0] < -1e-6f) ||
+            (w.windVelocityXZ[1] * w.streakSlopeXZ[1] < -1e-6f) ||
             !std::isfinite(w.lightningFlash) || w.lightningFlash < 0.0f || w.lightningFlash > 1.0f ||
             w.lightningActive != (w.lightningFlash > 0.0f) ||
             w.activeParticles != u.weather.activeParticles ||

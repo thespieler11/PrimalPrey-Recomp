@@ -8141,6 +8141,8 @@ void testValidateVisualSubmissionSynthetic() {
     weather.active = true;
     weather.isSprite = false;
     weather.activeParticles = 120;
+    weather.fallRateMps = 9.0f;
+    weather.windVelocityXZ = {1.0f, -0.5f};
     weather.lightningFlash = 1.0f;
     weather.lightningActive = true;
     weather.streakSlopeXZ = {0.1f, -0.05f};
@@ -9041,6 +9043,42 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badBoxWeather)
                       .has(SubmissionInvariantIssue::InvalidWeatherRender),
                   "validator rejects active weatherRender with boxSizeMeters == 0");
+
+            VisualDrawSubmission badSlopeZeroFall = badLineWeather;
+            badSlopeZeroFall.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeZeroFall.weatherRender->fallRateMps = 0.0f;
+            badSlopeZeroFall.weatherRender->windVelocityXZ = {4.0f, 0.0f};
+            badSlopeZeroFall.weatherRender->streakSlopeXZ = {0.2f, 0.0f};
+            check(validateVisualSubmission(badSlopeZeroFall)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects non-zero streakSlopeXZ when fallRateMps == 0");
+
+            VisualDrawSubmission badSlopeZeroWind = badLineWeather;
+            badSlopeZeroWind.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeZeroWind.weatherRender->fallRateMps = 9.0f;
+            badSlopeZeroWind.weatherRender->windVelocityXZ = {0.0f, 2.0f};
+            badSlopeZeroWind.weatherRender->streakSlopeXZ = {0.2f, 0.1f};
+            check(validateVisualSubmission(badSlopeZeroWind)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects non-zero streakSlopeXZ.x when windVelocityXZ.x == 0");
+
+            VisualDrawSubmission badSlopeSignX = badLineWeather;
+            badSlopeSignX.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeSignX.weatherRender->fallRateMps = 9.0f;
+            badSlopeSignX.weatherRender->windVelocityXZ = {4.0f, 0.0f};
+            badSlopeSignX.weatherRender->streakSlopeXZ = {-0.2f, 0.0f};
+            check(validateVisualSubmission(badSlopeSignX)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects streakSlopeXZ.x opposing windVelocityXZ.x");
+
+            VisualDrawSubmission badSlopeSignZ = badLineWeather;
+            badSlopeSignZ.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeSignZ.weatherRender->fallRateMps = 9.0f;
+            badSlopeSignZ.weatherRender->windVelocityXZ = {0.0f, 4.0f};
+            badSlopeSignZ.weatherRender->streakSlopeXZ = {0.0f, -0.2f};
+            check(validateVisualSubmission(badSlopeSignZ)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects streakSlopeXZ.z opposing windVelocityXZ.z");
         }
 
         {
