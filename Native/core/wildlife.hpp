@@ -181,6 +181,48 @@ inline constexpr float computeDinosaurMoveSpeedBase(bool hasSpeciesData,
     return baseSpeed;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[24] (0x0044A9A7..0x0044AB2F, vt=0x005C1EA4) per-frame tick gate
+// and SDinosaur::vtable[34] (0x004492DD) SDinosaurBrain allocation size:
+inline constexpr std::uint32_t kDinosaurBrainStructSize = 0x5d8u;       // 0x004492DD: push 0x5d8
+inline constexpr float kDinosaurUpdateIntervalSeconds = 0.1f;           // 0x0044AA20: 0x3dcccccd (10 Hz)
+
+struct DinosaurTickGateState {
+    float accumulatorSeconds = 0.0f;      // [this+0x1e8]
+    std::uint32_t stateCode = 0u;         // [this+0x234]
+    std::uint32_t statusExpireTickMs = 0u;// [this+0x37c]
+    bool aiActive = true;                 // [this+0x1b0]
+    bool activeFlag = true;               // 0x0044AA30: call 0x410aa0
+};
+
+struct DinosaurTickGateResult {
+    bool shouldTick = false;
+    bool expireStatus = false;   // 0x0044AA68..0x0044AA9A: call 0x44c680
+    bool tickBrain = false;      // 0x0044AAA5..0x0044AAC1: call 0x452819(dt)
+    bool callSubUpdates = false; // 0x0044AAC6..0x0044AB2F: vtable[46],[45],[44],[43]
+};
+
+inline DinosaurTickGateResult stepDinosaurTickGate(DinosaurTickGateState& state,
+                                                   float dtSeconds,
+                                                   std::uint32_t nowTickMs) noexcept {
+    DinosaurTickGateResult out{};
+    if (!std::isfinite(dtSeconds)) return out;
+    state.accumulatorSeconds -= dtSeconds;
+    if (state.accumulatorSeconds > 0.0f) return out;
+
+    state.accumulatorSeconds = kDinosaurUpdateIntervalSeconds;
+    if (!state.activeFlag) return out;
+    if (state.stateCode == kDinosaurMoveStateBlocked11 ||
+        state.stateCode == kDinosaurMoveStateBlocked12) {
+        return out;
+    }
+
+    out.shouldTick = true;
+    out.expireStatus = (state.statusExpireTickMs > 0u && state.statusExpireTickMs < nowTickMs);
+    out.tickBrain = state.aiActive;
+    out.callSubUpdates = true;
+    return out;
+}
+
 // PrimalPrey.exe SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4) terrain pitch slew:
 //   - When active and not incapacitated: target = (baseOffset - terrainSlope) * 2.0f;
 //     otherwise target = 0.0f.

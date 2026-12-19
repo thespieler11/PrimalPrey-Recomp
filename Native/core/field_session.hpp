@@ -201,6 +201,45 @@ inline bool playerStateIsHurt(std::uint32_t state) noexcept {
            state == kPlayerStateHurtHeavy;
 }
 
+// PrimalPrey.exe SPlayer::vtable[8] (0x004B0A8F..0x004B0B2A, vt=0x005C43A0) message dispatch gate:
+//   - Checks isDead() (vtable[35]) first; dead players reject all messages.
+//   - msgType == 1 dispatches to 0x4b3d51; msgType == 3 dispatches to 0x4b5123.
+//   - Unhandled or other message types forward to base 0x40ebd0.
+inline constexpr std::uint32_t kPlayerMsgType1 = 1u; // 0x004B0AC2
+inline constexpr std::uint32_t kPlayerMsgType3 = 3u; // 0x004B0AE5
+
+enum class PlayerMsgDispatch : std::uint8_t {
+    RejectedDead = 0,
+    HandledType1 = 1,
+    HandledType3 = 2,
+    ForwardToBase = 3,
+};
+
+inline PlayerMsgDispatch classifyPlayerMessageDispatch(std::uint32_t playerState,
+                                                       std::uint32_t msgType,
+                                                       bool type1Handled,
+                                                       bool type3Handled) noexcept {
+    if (playerStateIsDead(playerState)) return PlayerMsgDispatch::RejectedDead;
+    if (msgType == kPlayerMsgType1 && type1Handled) return PlayerMsgDispatch::HandledType1;
+    if (msgType == kPlayerMsgType3 && type3Handled) return PlayerMsgDispatch::HandledType3;
+    return PlayerMsgDispatch::ForwardToBase;
+}
+
+// PrimalPrey.exe SPlayer::vtable[12] (0x004B5345..0x004B5469, vt=0x005C43A0):
+//   - 0x004B53F5/0x004B5417/0x004B5439: fmul qword ptr [0x5c4458] (f64 = 57.29577951308232).
+inline constexpr double kPlayerRadToDeg = 57.29577951308232;
+
+inline Point accumulatePlayerAnglesDeg(const Point& baseDeg,
+                                       float radX,
+                                       float radY,
+                                       float radZ) noexcept {
+    return Point{
+        static_cast<float>(static_cast<double>(baseDeg.x) + static_cast<double>(radX) * kPlayerRadToDeg),
+        static_cast<float>(static_cast<double>(baseDeg.y) + static_cast<double>(radY) * kPlayerRadToDeg),
+        static_cast<float>(static_cast<double>(baseDeg.z) + static_cast<double>(radZ) * kPlayerRadToDeg),
+    };
+}
+
 // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask and
 // "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 

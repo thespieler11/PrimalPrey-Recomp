@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Port `SDinosaur::vtable[24]`/`[34]` tick gate & brain size and `SPlayer::vtable[8]`/`[12]` dispatch & angle conversion)
+- **Added:**
+  - `Native/core/wildlife.hpp`:
+    - `kDinosaurBrainStructSize = 0x5d8u` (`SDinosaur::vtable[34]`, `0x004492DD`, `vt=0x005C1EA4`).
+    - `kDinosaurUpdateIntervalSeconds = 0.1f` (`0x3dcccccd`, `SDinosaur::vtable[24]`, `0x0044AA20`, `vt=0x005C1EA4`).
+    - `DinosaurTickGateState`, `DinosaurTickGateResult`, and `stepDinosaurTickGate` matching `SDinosaur::vtable[24]` (`0x0044A9A7..0x0044AB2F`): fixed-interval accumulator `[this+0x1e8]`, active flag gate (`0x410aa0`), blocked states `11`/`12` (`[this+0x234]`), status expiration check (`[this+0x37c] < GetTickCount()`), brain tick gate (`[this+0x1b0]`), and sub-update dispatch (`vtable[46]..[43]`).
+  - `Native/core/field_session.hpp`:
+    - `kPlayerMsgType1 = 1u` (`0x004B0AC2`), `kPlayerMsgType3 = 3u` (`0x004B0AE5`), `PlayerMsgDispatch`, and `classifyPlayerMessageDispatch` matching `SPlayer::vtable[8]` (`0x004B0A8F..0x004B0B2A`, `vt=0x005C43A0`).
+    - `kPlayerRadToDeg = 57.29577951308232` (`0x005C4458`) and `accumulatePlayerAnglesDeg` matching `SPlayer::vtable[12]` (`0x004B5345..0x004B5469`, `vt=0x005C43A0`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 53 covering `stepDinosaurTickGate`, `kDinosaurBrainStructSize`, `classifyPlayerMessageDispatch`, and `accumulatePlayerAnglesDeg`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2910` (`x64 Release build`, `Exit=1`, `17.61s`): caught test typo `kPlayerStateIdle` -> `kPlayerStateUnhurt`.
+  - `2911` (`x64 Release build`, `Exit=0`, `8.98s`, `NOT_GAMING`, `idle=1313.93`, `ACQUIRED` -> `RELEASED`).
+  - `2912` (`x64 Release test`, `Exit=0`, `20.9s`, archive manifest verified, `NOT_GAMING`, `idle=1314.2`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2913` (`Win32 Release build`, `Exit=0`, `8.8s`, `NOT_GAMING`, `idle=1314.67`, `ACQUIRED` -> `RELEASED`).
+  - `2914` (`Win32 Release test`, `Exit=0`, `1.08s`, archive manifest verified, `NOT_GAMING`, `idle=1316.94`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets` (also closes the Win32 gap left by `2906` on `42def14`).
+- **Still pending (placeholders):** `SDEDinoBait::vtable[13]` tail past `0x00441BA1` (decrement placement & spawn physics), full `"usescope"` tail past `0x463F9B`/`0x465168`/`0x466DAB`, `SDinosaur::vtable[34]` species ID tail past `"Troodon"` (`0x004493EA`), recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire deployable equipment & crosshair bar frames into `FieldSession`; port `TrophyRoomMapBehavior` vtable[0..8])
 - **Added / Wired:**
   - `Native/core/field_weapon.hpp`:

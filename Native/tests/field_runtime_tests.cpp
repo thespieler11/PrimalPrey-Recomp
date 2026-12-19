@@ -4872,6 +4872,65 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(out4 == 3 && out70 == 0 && out74 == 0);
     }
 
+    // 53. SDinosaur::vtable[24]/[34] tick gate & brain size, SPlayer::vtable[8]/[12] dispatch & angles.
+    {
+        FR_REQUIRE(pp::kDinosaurBrainStructSize == 0x5d8u);
+        FR_REQUIRE_NEAR(pp::kDinosaurUpdateIntervalSeconds, 0.1f, 1e-6f);
+
+        pp::DinosaurTickGateState dinoGate{};
+        dinoGate.accumulatorSeconds = 0.08f;
+        dinoGate.statusExpireTickMs = 1000u;
+        dinoGate.aiActive = true;
+        dinoGate.activeFlag = true;
+
+        const auto skipTick = pp::stepDinosaurTickGate(dinoGate, 0.05f, 1200u);
+        FR_REQUIRE(!skipTick.shouldTick && !skipTick.expireStatus && !skipTick.tickBrain && !skipTick.callSubUpdates);
+        FR_REQUIRE_NEAR(dinoGate.accumulatorSeconds, 0.03f, 1e-6f);
+
+        const auto fireTick = pp::stepDinosaurTickGate(dinoGate, 0.05f, 1200u);
+        FR_REQUIRE(fireTick.shouldTick && fireTick.expireStatus && fireTick.tickBrain && fireTick.callSubUpdates);
+        FR_REQUIRE_NEAR(dinoGate.accumulatorSeconds, 0.1f, 1e-6f);
+
+        // Status not expired yet and AI inactive.
+        dinoGate.accumulatorSeconds = 0.0f;
+        dinoGate.aiActive = false;
+        const auto noExpireTick = pp::stepDinosaurTickGate(dinoGate, 0.0f, 900u);
+        FR_REQUIRE(noExpireTick.shouldTick && !noExpireTick.expireStatus && !noExpireTick.tickBrain && noExpireTick.callSubUpdates);
+
+        // Blocked states 11 (0xb) and 12 (0xc) skip tick.
+        dinoGate.accumulatorSeconds = 0.0f;
+        dinoGate.stateCode = pp::kDinosaurMoveStateBlocked11;
+        FR_REQUIRE(!pp::stepDinosaurTickGate(dinoGate, 0.0f, 2000u).shouldTick);
+        dinoGate.accumulatorSeconds = 0.0f;
+        dinoGate.stateCode = pp::kDinosaurMoveStateBlocked12;
+        FR_REQUIRE(!pp::stepDinosaurTickGate(dinoGate, 0.0f, 2000u).shouldTick);
+
+        // Inactive flag skips tick.
+        dinoGate.accumulatorSeconds = 0.0f;
+        dinoGate.stateCode = 0u;
+        dinoGate.activeFlag = false;
+        FR_REQUIRE(!pp::stepDinosaurTickGate(dinoGate, 0.0f, 2000u).shouldTick);
+
+        // SPlayer::vtable[8] message dispatch gate.
+        FR_REQUIRE(pp::classifyPlayerMessageDispatch(pp::kPlayerStateDeathDefault, 1u, true, true) ==
+                   pp::PlayerMsgDispatch::RejectedDead);
+        FR_REQUIRE(pp::classifyPlayerMessageDispatch(pp::kPlayerStateUnhurt, 1u, true, false) ==
+                   pp::PlayerMsgDispatch::HandledType1);
+        FR_REQUIRE(pp::classifyPlayerMessageDispatch(pp::kPlayerStateUnhurt, 1u, false, false) ==
+                   pp::PlayerMsgDispatch::ForwardToBase);
+        FR_REQUIRE(pp::classifyPlayerMessageDispatch(pp::kPlayerStateUnhurt, 3u, false, true) ==
+                   pp::PlayerMsgDispatch::HandledType3);
+        FR_REQUIRE(pp::classifyPlayerMessageDispatch(pp::kPlayerStateUnhurt, 2u, true, true) ==
+                   pp::PlayerMsgDispatch::ForwardToBase);
+
+        // SPlayer::vtable[12] rad->deg angle accumulation.
+        const pp::Point angles = pp::accumulatePlayerAnglesDeg(
+            pp::Point{10.0f, -5.0f, 0.0f}, 0.0f, 1.57079637f, -3.14159274f);
+        FR_REQUIRE_NEAR(angles.x, 10.0f, 1e-4f);
+        FR_REQUIRE_NEAR(angles.y, 85.0f, 1e-3f);
+        FR_REQUIRE_NEAR(angles.z, -180.0f, 1e-3f);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
