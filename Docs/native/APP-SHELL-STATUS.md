@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5389` (`Run-AppShell.ps1 -Action build -Num 5389`): `Exit=0`, `9.17s` (after fixing `advanceFrame` lambda arg in `5385`/`5386` and matching `formatSettingsDiffCompact` format + residual deadzone behavior in `5387`/`5388`).
-- Full CTest `5390` (`Run-AppShell.ps1 -Action test -Num 5390`): `Exit=0`, `81/81` tests passed (`100%`, `21.03s` elapsed / `20.96s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5391` (`Run-AppShell.ps1 -Action build -Num 5391`): `Exit=0`, `9.27s`.
+- Full CTest `5392` (`Run-AppShell.ps1 -Action test -Num 5392`): `Exit=0`, `81/81` tests passed (`100%`, `20.64s` elapsed / `20.58s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` + `AppSettings` round-trip test verifying CLI `--fov` / `--refresh` / `--vsync` overrides persist accurately across `shutdownShellHost` -> `initializeShellHost` reload.
-2. Add a `LoadingCoordinator` + `ShellAudioCueTracker` test verifying `LoadStageAdvanced` and `LoadFailed` cues with `formatShellAudioCueHistory` detail strings across multi-stage failure recovery.
-3. Add a `MenuNavigator` + `ShellController` test verifying `MainMenu` settings overlay open/close via `Escape` preserves active contract selection and resets `MenuNavEdgeTracker` on focus loss.
+1. Add a `ShellSessionDriver` + `SettingsMenuModel` test verifying `MainMenu` settings overlay dirty edits are preserved or cleanly reverted on `MenuNav` cancel / `resetToMainMenu()` and resynced into `AppShell`.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` followed by `WM_DPICHANGED` updates `formatFrameDiagnostics` resize/display/DPI fields without losing active `PauseMenu` state or held focus.
+3. Add a `field_session_bridge.hpp` test verifying `advanceAppShellWithFieldSession` clamps extreme high-refresh `dt` spikes cleanly and preserves zoom sensitivity scaling across pause/resume transitions.

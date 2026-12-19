@@ -10552,6 +10552,237 @@ void testSettingsPresetSwitchWhileDirtyAndResetFromCompetitive() {
     CHECK(approxEq(model.working().display.verticalFovDegrees, 90.0f));
 }
 
+void testShellHostCliDisplayOverridesPersistAcrossReload() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_cli_persist_reload.ini";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+    const std::string iniStr = iniPath.string();
+
+    // First session: override --fov, --refresh, --no-vsync and persist on shutdown.
+    {
+        ShellHostSession host{};
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--fov", "85.5",
+            "--refresh", "144",
+            "--no-vsync",
+        };
+        const auto start = initializeShellHost(host, 8, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(!start.loadedSettings);
+        CHECK(host.controller.shell().display().refreshHz == 144);
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 85.5f, 1e-4));
+        CHECK(shutdownShellHost(host, true));
+        CHECK(fs::exists(iniPath));
+    }
+
+    // Second session: reload with no display overrides; all three persisted values match.
+    {
+        ShellHostSession reloaded{};
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+        };
+        const auto start = initializeShellHost(reloaded, 3, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(start.loadedSettings);
+        CHECK(reloaded.controller.shell().display().refreshHz == 144);
+        CHECK(!reloaded.controller.shell().display().vsync);
+        CHECK(approxEq(reloaded.controller.shell().display().verticalFovDegrees, 85.5f, 1e-4));
+        CHECK(start.startupSummary.find("144Hz") != std::string::npos);
+        CHECK(shutdownShellHost(reloaded, false));
+    }
+
+    // Third session: override --vsync true and --refresh 240, persist again, then reload.
+    {
+        ShellHostSession host{};
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--refresh", "240",
+            "--vsync",
+            "--fov", "92",
+        };
+        const auto start = initializeShellHost(host, 8, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(start.loadedSettings);
+        CHECK(host.controller.shell().display().refreshHz == 240);
+        CHECK(host.controller.shell().display().vsync);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 92.0f, 1e-4));
+        CHECK(shutdownShellHost(host, true));
+    }
+
+    {
+        ShellHostSession finalHost{};
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+        };
+        const auto start = initializeShellHost(finalHost, 3, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(start.loadedSettings);
+        CHECK(finalHost.controller.shell().display().refreshHz == 240);
+        CHECK(finalHost.controller.shell().display().vsync);
+        CHECK(approxEq(finalHost.controller.shell().display().verticalFovDegrees, 92.0f, 1e-4));
+        CHECK(shutdownShellHost(finalHost, false));
+    }
+
+    fs::remove(iniPath, ec);
+}
+
+void testLoadingCoordinatorMultiStageFailureRecoveryAudioCues() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "load_stage_recovery_01";
+    entry.selection.title = "Stage Recovery Hunt";
+    entry.selection.zoneFile = "recovery.z";
+
+    ShellSessionDriver driver;
+    driver.setAutoBeginLoadOnEnter(false);
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(16);
+    tracker.reset(driver);
+
+    // Enter Loading and begin ZoneGeometry explicitly.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().begin(driver.controller(), "Loading geometry"));
+    auto s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto cues = tracker.collectAndRecord(driver, s);
+    CHECK(formatShellAudioCueHistory(cues).find("StateEnterLoading(Loading)") != std::string::npos);
+    CHECK(formatShellAudioCueHistory(cues).find("LoadStageAdvanced(ZoneGeometry)") != std::string::npos);
+
+    // Advance to CatalogAssets.
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().stage() == LoadStage::CatalogAssets);
+    s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collectAndRecord(driver, s);
+    CHECK(cues.size() == 1);
+    CHECK(cues[0].id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(cues[0].detail == "CatalogAssets");
+
+    // Advance to SessionEntities, then fail with a specific detail string.
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().stage() == LoadStage::SessionEntities);
+    s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collectAndRecord(driver, s);
+    CHECK(cues.size() == 1);
+    CHECK(cues[0].id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(cues[0].detail == "SessionEntities");
+
+    CHECK(driver.failLoad("missing entity prefab"));
+    s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collectAndRecord(driver, s);
+    const std::string failHist = formatShellAudioCueHistory(cues);
+    CHECK(failHist.find("StateEnterBriefing(ContractBriefing)") != std::string::npos);
+    CHECK(failHist.find("LoadFailed(missing entity prefab)") != std::string::npos);
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+    // Retry from ContractBriefing through all stages to LiveHunt.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().begin(driver.controller()));
+    s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, s);
+
+    // CatalogAssets -> SessionEntities -> Finalize -> Completed.
+    for (LoadStage expected : {LoadStage::CatalogAssets, LoadStage::SessionEntities, LoadStage::Finalize}) {
+        CHECK(driver.loader().advanceStage(driver.controller()));
+        CHECK(driver.loader().stage() == expected);
+        s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        cues = tracker.collectAndRecord(driver, s);
+        CHECK(cues.size() == 1);
+        CHECK(cues[0].id == ShellAudioCueId::LoadStageAdvanced);
+        CHECK(cues[0].detail == loadStageName(expected));
+    }
+
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().stage() == LoadStage::Completed);
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    s = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collectAndRecord(driver, s);
+    const std::string completeHist = formatShellAudioCueHistory(cues);
+    CHECK(completeHist.find("StateEnterLiveHunt(LiveHunt)") != std::string::npos);
+    CHECK(completeHist.find("LoadCompleted(Load complete)") != std::string::npos);
+
+    const std::string fullHist = formatShellAudioCueHistory(tracker.history());
+    CHECK(fullHist.find("LoadFailed(missing entity prefab)") != std::string::npos);
+    CHECK(fullHist.find("LoadStageAdvanced(Finalize)") != std::string::npos);
+    CHECK(fullHist.find("LoadCompleted(Load complete)") != std::string::npos);
+}
+
+void testMainMenuSettingsOverlayEscapePreservesContractAndBlurResetsNav() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    ContractCatalogEntry c0{};
+    c0.selection.contractId = "mm_c0";
+    c0.selection.title = "First Hunt";
+    c0.selection.zoneFile = "z0.z";
+    ContractCatalogEntry c1{};
+    c1.selection.contractId = "mm_c1";
+    c1.selection.title = "Second Hunt";
+    c1.selection.zoneFile = "z1.z";
+
+    ShellController ctrl;
+    ctrl.setCatalog({c0, c1});
+    CHECK(ctrl.browsedContractIndex() == 0);
+    CHECK(ctrl.browseContractNext());
+    CHECK(ctrl.browsedContractIndex() == 1);
+    CHECK(ctrl.browsedContract() != nullptr);
+    CHECK(ctrl.browsedContract()->selection.contractId == "mm_c1");
+
+    // Open MainMenu settings overlay via activateMenuItemId("settings").
+    CHECK(ctrl.activateMenuItemId("settings"));
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+    CHECK(ctrl.browsedContractIndex() == 1);
+
+    // Hold Confirm/Down during focus loss: edge tracker must reset so refocus doesn't misfire.
+    RawFrameInput blurDown{};
+    blurDown.focused = false;
+    blurDown.setKey(AppKey::Down, true);
+    blurDown.setKey(AppKey::Enter, true);
+    const auto rBlur = ctrl.advanceFrame(1.0 / 60.0, blurDown, noop);
+    CHECK(rBlur.stateAfter == AppState::MainMenu);
+    CHECK(rBlur.activatedItemId.empty());
+    CHECK(!rBlur.cancelled);
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(ctrl.browsedContractIndex() == 1);
+
+    // Neutral focused frame resets baseline; no spurious confirm/cancel.
+    const auto rNeutral = ctrl.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(rNeutral.stateAfter == AppState::MainMenu);
+    CHECK(rNeutral.activatedItemId.empty());
+    CHECK(!rNeutral.cancelled);
+    CHECK(ctrl.isSettingsOpen());
+
+    // Press Escape to close the settings overlay; active browsed contract stays at index 1 ("mm_c1").
+    RawFrameInput escIn{};
+    escIn.focused = true;
+    escIn.setKey(AppKey::Escape, true);
+    const auto rEsc = ctrl.advanceFrame(1.0 / 60.0, escIn, noop);
+    CHECK(rEsc.stateAfter == AppState::MainMenu);
+    CHECK(rEsc.cancelled);
+    CHECK(!ctrl.isSettingsOpen());
+    CHECK(ctrl.browsedContractIndex() == 1);
+    CHECK(ctrl.browsedContract() != nullptr);
+    CHECK(ctrl.browsedContract()->selection.contractId == "mm_c1");
+
+    // Confirming "select_contract" still enters ContractBriefing for the preserved contract "mm_c1".
+    CHECK(ctrl.activateMenuItemId("select_contract"));
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+    CHECK(ctrl.shell().router().selectedContract().contractId == "mm_c1");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -10655,6 +10886,9 @@ int main(int argc, char** argv) {
             testAudioCueRepeatedRestartHuntOrderingAndRingIntegrity();
             testWin32WheelRemainderResetsOnKillFocusAndCaptureChanged();
             testSettingsPresetSwitchWhileDirtyAndResetFromCompetitive();
+            testShellHostCliDisplayOverridesPersistAcrossReload();
+            testLoadingCoordinatorMultiStageFailureRecoveryAudioCues();
+            testMainMenuSettingsOverlayEscapePreservesContractAndBlurResetsNav();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
