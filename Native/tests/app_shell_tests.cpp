@@ -26996,6 +26996,168 @@ void testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases() {
     }
 }
 
+void testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni() {
+    using namespace pp::app;
+
+    auto makeEntry = [](const char* id, const char* title, const char* zone) {
+        ContractCatalogEntry c{};
+        c.selection.contractId = id;
+        c.selection.title = title;
+        c.selection.zoneFile = zone;
+        return c;
+    };
+
+    // 1. Dynamic setCatalog() while in MainMenu settings overlay preserves focus
+    //    on 'settings' / 'exit', disables 'select_contract' when empty, ignores
+    //    clicks on disabled items, and preserves ContractBriefing card on update.
+    {
+        ShellController ctrl;
+        ctrl.setCatalog({makeEntry("cat_a", "Alpha Hunt", "alpha.zon")});
+        CHECK(ctrl.menu().selectIndex(1)); // 'settings'
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.menu().selectedIndex() == 1);
+
+        // Replacing with non-empty catalog keeps selection on 'settings' (index 1).
+        ctrl.setCatalog({
+            makeEntry("cat_b", "Beta Hunt", "beta.zon"),
+            makeEntry("cat_c", "Gamma Hunt", "gamma.zon"),
+        });
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.menu().selectedIndex() == 1);
+        CHECK(ctrl.menu().items()[0].enabled);
+
+        // Clearing catalog disables 'select_contract' while staying in settings overlay.
+        ctrl.setCatalog({});
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(!ctrl.menu().items()[0].enabled);
+        CHECK(ctrl.menu().selectedIndex() == 1);
+
+        // Clicking disabled 'select_contract' (index 0) does nothing.
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        RawFrameInput focused{};
+        focused.focused = true;
+        const auto clickRes = ctrl.advanceFrame(1.0 / 60.0, focused, noop, 1.0f, 1.0f, 0, true);
+        CHECK(!clickRes.stateChanged);
+        CHECK(clickRes.activatedItemId.empty());
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.menu().selectedIndex() == 1);
+
+        // Cancel closes the MainMenu settings overlay cleanly.
+        RawFrameInput escDown{};
+        escDown.focused = true;
+        escDown.setKey(AppKey::Escape, true);
+        const auto cancelRes = ctrl.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(cancelRes.cancelled);
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+
+        // Re-populate catalog, enter ContractBriefing, then update catalog dynamically.
+        ctrl.setCatalog({makeEntry("cat_live", "Live Briefing", "live.zon")});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+        CHECK(ctrl.menu().selectIndex(1)); // 'back'
+
+        ctrl.setCatalog({makeEntry("cat_other", "Other Hunt", "other.zon")});
+        CHECK(ctrl.shell().router().selectedContract().contractId == "cat_live");
+        CHECK(ctrl.briefingCard().title == "Live Briefing");
+        CHECK(ctrl.menu().selectedIndex() == 1);
+    }
+
+    // 2. ShellSessionDriver error/retry transitions across restartHunt() when
+    //    autoBeginLoadOnEnter() == false.
+    {
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(false);
+        driver.controller().setCatalog({makeEntry("manual_01", "Manual Load", "manual.zon")});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+        // First load attempt fails after beginLoad().
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(driver.loader().stage() == LoadStage::Idle);
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.beginLoad("Initial load"));
+        CHECK(driver.loader().isActive());
+        CHECK(driver.failLoad("missing zone"));
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(driver.loader().isFailed());
+        CHECK(driver.loader().error() == "missing zone");
+        CHECK(driver.controller().shell().router().lastError() == "missing zone");
+
+        // Retry via start_hunt resets loader to Idle without auto-beginning.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(driver.loader().stage() == LoadStage::Idle);
+        CHECK(!driver.loader().isFailed());
+        CHECK(driver.loader().error().empty());
+        CHECK(driver.controller().shell().router().lastError().empty());
+
+        // Complete load, pause, and restartHunt() -> resets loader to Idle cleanly.
+        CHECK(driver.beginLoad("Retry load"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.restartHunt("Manual restart"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(driver.loader().stage() == LoadStage::Idle);
+        CHECK(!driver.loader().isActive());
+        CHECK(!driver.loader().isFailed());
+
+        // Fail before beginLoad() on manual load, then verify retry clears error again.
+        CHECK(driver.failLoad("pre-begin failure"));
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(driver.loader().isFailed());
+        CHECK(driver.loader().error() == "pre-begin failure");
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(driver.loader().stage() == LoadStage::Idle);
+        CHECK(!driver.loader().isFailed());
+        CHECK(driver.loader().error().empty());
+    }
+
+    // 3. AppShellWin32Host::startup with a UTF-8 BOM-prefixed INI file at a path containing spaces.
+    {
+        std::error_code ec;
+        const auto dir = std::filesystem::temp_directory_path() / "pp app shell bom dir";
+        std::filesystem::create_directories(dir, ec);
+        const auto iniPath = dir / "my settings file.ini";
+        {
+            std::ofstream out(iniPath, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            const char bom[] = {'\xEF', '\xBB', '\xBF'};
+            out.write(bom, 3);
+            out << "[display]\n"
+                   "width=1600\n"
+                   "height=900\n"
+                   "refreshHz=120\n"
+                   "mode=borderlessfullscreen\n"
+                   "vsync=0\n"
+                   "cl_fov=77.5\n";
+        }
+        const std::string iniArg = iniPath.string();
+        const char* argv[] = {"app_shell_test", "--settings", iniArg.c_str()};
+
+        AppShellWin32Host host;
+        const auto start = host.startup(3, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(start.loadedSettings);
+        CHECK(start.settingsMalformedLines == 0);
+        CHECK(start.settingsIgnoredKeys == 0);
+        CHECK(start.settingsWarning.empty());
+        const DisplayConfig& d = host.driver().controller().shell().display();
+        CHECK(d.width == 1600);
+        CHECK(d.height == 900);
+        CHECK(d.refreshHz == 120);
+        CHECK(d.mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!d.vsync);
+        CHECK(approxEq(d.verticalFovDegrees, 77.5f, 1e-4));
+
+        host.shutdown(false);
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -27296,6 +27458,7 @@ int main(int argc, char** argv) {
             testSettingsPresetsCliAndFieldBridgeAudit();
             testCatalogBriefingAndWin32DpiCursorAudit();
             testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases();
+            testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

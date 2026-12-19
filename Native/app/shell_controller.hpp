@@ -59,7 +59,11 @@ public:
         catalog_ = std::move(catalog);
         browsedContractIndex_ = catalog_.empty() ? -1 : 0;
         if (shell_.router().state() == AppState::MainMenu) {
-            syncMenuForState(AppState::MainMenu);
+            if (settingsOpen_ && !menu_.items().empty() && menu_.items()[0].id == "select_contract") {
+                menu_.setItemEnabled(0, !catalog_.empty());
+            } else {
+                syncMenuForState(AppState::MainMenu);
+            }
         }
     }
 
