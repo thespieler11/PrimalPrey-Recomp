@@ -103,8 +103,11 @@ inline BriefingCard buildBriefingCard(const ContractCatalogEntry& entry) {
         card.otherSpecies = decodeOtherDinosMask(t.otherDinosMask);
     }
 
-    card.summaryLines.push_back("Contract: " + card.title + " (" + card.contractId + ")");
-    card.summaryLines.push_back("Zone: " + card.zoneFile + "  Time: " + card.timeOfDay);
+    const std::string displayTitle = card.title.empty() ? std::string("Unnamed") : card.title;
+    const std::string displayId = card.contractId.empty() ? std::string("Unknown") : card.contractId;
+    const std::string displayZone = card.zoneFile.empty() ? std::string("Unknown") : card.zoneFile;
+    card.summaryLines.push_back("Contract: " + displayTitle + " (" + displayId + ")");
+    card.summaryLines.push_back("Zone: " + displayZone + "  Time: " + card.timeOfDay);
     if (card.hasTriggerData) {
         std::string targetLine =
             "Target: " + (card.targetSpecies.empty() ? std::string("Unknown") : card.targetSpecies);

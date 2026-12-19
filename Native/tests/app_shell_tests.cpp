@@ -588,6 +588,7 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(view.hasActiveBriefing);
         CHECK(view.briefing.contractId == catalog[i].selection.contractId);
         CHECK(!view.briefing.title.empty());
+        CHECK(!formatBriefingCardText(view.briefing).empty());
 
         CHECK(driver.controller().activateMenuItemId("start_hunt"));
         CHECK(driver.beginLoad());
@@ -619,6 +620,7 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(std::strcmp(view.layoutTag, "gameinfo:trophydialog") == 0);
         CHECK(view.hasActiveTrophy);
         CHECK(!view.trophy.missionId.empty());
+        CHECK(!formatTrophyCardText(view.trophy).empty());
         CHECK(!formatShellHudStatusLine(view).empty());
         (void)noop;
     }
@@ -25181,6 +25183,145 @@ void testRouterFrameLimiterPresetCliHostHudCueAudit() {
     }
 }
 
+void testBridgeSettingsDisplayPromptsAndCardsAudit() {
+    using namespace pp::app;
+
+    // 1. field_session_bridge.hpp: sensitivity/zoom/released/focused guards.
+    {
+        FrameInputSnapshot snap{};
+        snap.moveForward = 1.0f;
+        snap.lookYawDeltaRad = 0.25f;
+        snap.lookPitchDeltaRad = 0.125f;
+        snap.primaryFire = true;
+        snap.secondaryAim = true;
+        snap.reloadPressed = true;
+        snap.released = false;
+
+        const auto wNaN = toGroundWalkInput(snap, std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(wNaN.mouseX, 0.25, 1e-5));
+        CHECK(approxEq(wNaN.mouseY, -0.125, 1e-5));
+        const auto wZero = toGroundWalkInput(snap, 0.0f);
+        CHECK(approxEq(wZero.mouseX, 0.25, 1e-5));
+        const auto wNeg = toGroundWalkInput(snap, -2.0f);
+        CHECK(approxEq(wNeg.mouseX, 0.25, 1e-5));
+
+        const auto weapActive = toFieldWeaponInput(snap, true, 0.5f);
+        CHECK(weapActive.fireHeld && weapActive.aimHeld && weapActive.reloadHeld);
+        CHECK(approxEq(weapActive.zoomDelta, 0.5, 1e-5));
+        CHECK(weapActive.focused);
+
+        const auto weapNaN = toFieldWeaponInput(snap, true, std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(weapNaN.zoomDelta, 0.0, 1e-6));
+
+        snap.released = true;
+        const auto weapRel = toFieldWeaponInput(snap, true, 0.5f);
+        CHECK(!weapRel.fireHeld && !weapRel.aimHeld && !weapRel.reloadHeld);
+        CHECK(approxEq(weapRel.zoomDelta, 0.0, 1e-6));
+        CHECK(!weapRel.focused);
+
+        snap.released = false;
+        const auto weapUnfoc = toFieldWeaponInput(snap, false, 0.5f);
+        CHECK(!weapUnfoc.fireHeld && !weapUnfoc.focused);
+    }
+
+    // 2. app_settings.hpp: ERANGE, non-finite preservation, extra comma parts, missing/dir load.
+    {
+        AppSettings s{};
+        s.display.verticalFovDegrees = 73.0f;
+        s.display.width = 1920;
+        const std::string ini =
+            "[display]\n"
+            "cl_fov=1e50\n"
+            "width=999999999999999999999999\n"
+            "refreshHz=120\n"
+            "[bindings]\n"
+            "MoveForward=W,None,None,None,Extra\n";
+        const auto res = parseAppSettings(ini, s);
+        CHECK(res.ok);
+        CHECK(res.appliedKeys == 1);
+        CHECK(res.ignoredKeys == 3);
+        CHECK(approxEq(s.display.verticalFovDegrees, 73.0f, 1e-4));
+        CHECK(s.display.width == 1920);
+        CHECK(s.display.refreshHz == 120);
+
+        AppSettings dummy{};
+        const auto missing = loadAppSettingsFile("H:/PP-lanes/native-app-shell/nonexistent_dir_xyz/no.ini", dummy);
+        CHECK(!missing.ok && !missing.error.empty());
+        const auto dirLoad = loadAppSettingsFile(std::filesystem::temp_directory_path(), dummy);
+        CHECK(!dirLoad.ok && dirLoad.error == "Settings path is a directory");
+    }
+
+    // 3. win32_display.hpp: DPI clamping, scalePxForDpi overflow, <16bpp rejection, exact-res priority.
+    {
+        CHECK(approxEq(dpiScaleFactor(0), 1.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(-96), 1.0, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(10), 0.5, 1e-6));
+        CHECK(approxEq(dpiScaleFactor(960), 4.0, 1e-6));
+        CHECK(scalePxForDpi(std::numeric_limits<int>::max(), 192) == std::numeric_limits<int>::max());
+        CHECK(scalePxForDpi(std::numeric_limits<int>::min(), 192) == std::numeric_limits<int>::min());
+
+        std::vector<DisplayModeDesc> modes = {
+            {1920, 1080, 144, 8},   // <16 bpp rejected
+            {1920, 1080, 60, 32},   // exact res
+            {1920, 1080, 144, 16},  // exact res, higher Hz
+            {1920, 1080, 144, 32},  // exact res, higher Hz, higher bpp
+            {1280, 720, 240, 32},   // wrong res, closer Hz
+        };
+        const auto deduped = dedupeDisplayModes(modes);
+        CHECK(deduped.size() == 3);
+        DisplayModeDesc best{};
+        CHECK(chooseClosestDisplayMode(modes, 1920, 1080, 240, best));
+        CHECK(best.width == 1920 && best.height == 1080 && best.refreshHz == 144 && best.bitsPerPixel == 32);
+
+        DisplayConfig winCfg{};
+        winCfg.mode = DisplayMode::Windowed;
+        winCfg.width = 800;
+        winCfg.height = 600;
+        const RectPx fallback = computeWindowRect(winCfg, RectPx{0, 0, 0, 0}, RectPx{0, 0, 0, 0});
+        CHECK(fallback.valid() && fallback.width() == 800 && fallback.height() == 600);
+    }
+
+    // 4. shell_input_prompt_hints.hpp, briefing_card.hpp, trophy_card.hpp:
+    //    device-switch consistency and empty-field fallbacks.
+    {
+        ActionBindingTable bindings;
+        bindings.bindKey(AppAction::Reload, AppKey::None, false);
+        bindings.bindPad(AppAction::Reload, AppPadBtn::West);
+
+        const auto kmHint = buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::KeyboardMouse);
+        const auto padHint = buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Gamepad);
+        const auto autoHint = buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Auto);
+        CHECK(kmHint.preferredLabel == "Unbound");
+        CHECK(padHint.preferredLabel == "X");
+        CHECK(autoHint.preferredLabel == "X");
+
+        // Briefing card empty-field fallbacks + INT32_MIN time limit safety.
+        ContractCatalogEntry emptyEntry{};
+        const auto card = buildBriefingCard(emptyEntry);
+        CHECK(!card.valid());
+        const std::string cardText = formatBriefingCardText(card);
+        CHECK(cardText.find("Contract: Unnamed (Unknown)") != std::string::npos);
+        CHECK(cardText.find("Zone: Unknown") != std::string::npos);
+        CHECK(formatBriefingTimeLimit(std::numeric_limits<std::int32_t>::min()) == "Unlimited");
+
+        // Trophy card empty mission name & empty species tag fallbacks + NaN time limit omission.
+        pp::HuntSummary hs{};
+        hs.hasTimeLimit = true;
+        hs.timeLimitSeconds = std::numeric_limits<double>::quiet_NaN();
+        decltype(hs.speciesTallies)::value_type tally{};
+        tally.speciesTag = "";
+        tally.totalTaken = 1;
+        tally.heaviestWeight = std::numeric_limits<float>::infinity();
+        hs.speciesTallies.push_back(tally);
+        const auto tCard = buildTrophyCard(hs);
+        const std::string tText = formatTrophyCardText(tCard);
+        CHECK(tText.find("Mission: (Unnamed)") != std::string::npos);
+        CHECK(tText.find("Species: Unknown") != std::string::npos);
+        CHECK(tText.find("max=0.0 lb") != std::string::npos);
+        CHECK(tText.find(" / ") == std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25472,6 +25613,7 @@ int main(int argc, char** argv) {
             testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings();
             testInputMenuNavWin32AndPauseSettingsAudit();
             testRouterFrameLimiterPresetCliHostHudCueAudit();
+            testBridgeSettingsDisplayPromptsAndCardsAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
