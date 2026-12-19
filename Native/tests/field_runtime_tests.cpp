@@ -5069,6 +5069,70 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::kGameConfigKeys.back() == "game_mouse_sensitivity");
     }
 
+    // 57. AudioCueRouter opt-in distance cull (0x004C59C0 / 0x004C5A0C),
+    //     PlayerSounds .data table (0x005FAC64..0x005FAE1C), and complete
+    //     SDinosaur::vtable[34] species ID dispatch (0x0044932F..0x004494AC).
+    {
+        pp::AudioCueRouter cullRouter;
+        cullRouter.setListenerState(pp::AudioListenerState::fromYaw({0.0f, 0.0f, 0.0f}, 0.0f));
+        FR_REQUIRE(!cullRouter.distanceCullEnabled());
+
+        pp::FieldAudioCueEvent farDino{};
+        farDino.actorId = 42u;
+        farDino.position = {450.0f, 0.0f, 0.0f};
+        farDino.soundName = "trex-roar";
+
+        // Disabled by default: voice starts normally.
+        const auto unculledRec = cullRouter.submitCue(farDino);
+        FR_REQUIRE(!unculledRec.culledByDistance);
+        FR_REQUIRE(unculledRec.voiceId != 0u);
+        FR_REQUIRE(cullRouter.stats().cuesCulledByDistance == 0u);
+
+        // Enabled: spatialized cue beyond 400.0f is culled, at 400.0f passes.
+        cullRouter.setDistanceCullEnabled(true);
+        FR_REQUIRE(cullRouter.distanceCullEnabled());
+        const auto culledRec = cullRouter.submitCue(farDino);
+        FR_REQUIRE(culledRec.culledByDistance);
+        FR_REQUIRE(culledRec.voiceId == 0u);
+        FR_REQUIRE(cullRouter.stats().cuesCulledByDistance == 1u);
+
+        pp::FieldAudioCueEvent edgeDino = farDino;
+        edgeDino.position = {400.0f, 0.0f, 0.0f};
+        const auto edgeRec = cullRouter.submitCue(edgeDino);
+        FR_REQUIRE(!edgeRec.culledByDistance);
+        FR_REQUIRE(edgeRec.voiceId != 0u);
+
+        // Non-spatialized player/weapon cues are never culled by distance.
+        pp::FieldAudioCueEvent farPlayer = farDino;
+        farPlayer.soundGroup = pp::kPlayerSoundGroup;
+        farPlayer.soundSlot = 11u;
+        const auto playerRec = cullRouter.submitCue(farPlayer);
+        FR_REQUIRE(!playerRec.culledByDistance);
+        FR_REQUIRE(playerRec.voiceId != 0u);
+
+        pp::FieldAudioCueEvent farWeapon = farDino;
+        farWeapon.soundGroup = pp::kWeaponSoundGroup;
+        farWeapon.soundName = pp::kRailgunLoopSoundName;
+        const auto weaponRec = cullRouter.submitCue(farWeapon);
+        FR_REQUIRE(!weaponRec.culledByDistance);
+        FR_REQUIRE(weaponRec.voiceId != 0u);
+
+        FR_REQUIRE(pp::kPlayerSoundNames.size() == 12u);
+        FR_REQUIRE(pp::kPlayerSoundNames.front() == "footstep01");
+        FR_REQUIRE(pp::kPlayerSoundNames.back() == "bone crunch");
+
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Gastonia_f") == pp::kDinosaurExeIdGastonia);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Utahraptor") == pp::kDinosaurExeIdUtahraptor);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Styracosaurus") == pp::kDinosaurExeIdStyracosaurus);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Iguanodon") == pp::kDinosaurExeIdIguanodon);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Troodon") == pp::kDinosaurExeIdTroodon);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Triceratops") == pp::kDinosaurExeIdTriceratops);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Quetzalcoatlus") == pp::kDinosaurExeIdQuetzalcoatlus);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Lambeosaurus") == pp::kDinosaurExeIdLambeosaurus);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("TRex_alpha") == pp::kDinosaurExeIdTRex);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("UnknownCreature") == pp::kDinosaurExeIdFallback);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

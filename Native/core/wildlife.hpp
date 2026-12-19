@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace pp {
@@ -1046,10 +1047,30 @@ inline constexpr double kDinosaurCallPitchScaleMax = 1.2;
 inline constexpr std::uint32_t kDinosaurStateWalk = 2u;
 inline constexpr std::uint32_t kDinosaurStateRun = 4u;
 inline constexpr std::uint32_t kDinosaurStateFlee = 6u;
-inline constexpr std::uint32_t kDinosaurExeIdGastonia = 2u;
-inline constexpr std::uint32_t kDinosaurExeIdUtahraptor = 3u;
-inline constexpr std::uint32_t kDinosaurExeIdStyracosaurus = 4u;
-inline constexpr std::uint32_t kDinosaurExeIdIguanodon = 5u;
+inline constexpr std::uint32_t kDinosaurExeIdFallback = 0u;
+inline constexpr std::uint32_t kDinosaurExeIdGastonia = 2u;       // 0x005F2800
+inline constexpr std::uint32_t kDinosaurExeIdUtahraptor = 3u;     // 0x005F280C
+inline constexpr std::uint32_t kDinosaurExeIdStyracosaurus = 4u;  // 0x005F2818
+inline constexpr std::uint32_t kDinosaurExeIdIguanodon = 5u;      // 0x005F2828
+inline constexpr std::uint32_t kDinosaurExeIdTroodon = 6u;        // 0x005F2834
+inline constexpr std::uint32_t kDinosaurExeIdTriceratops = 7u;    // 0x005F283C
+inline constexpr std::uint32_t kDinosaurExeIdQuetzalcoatlus = 8u; // 0x005F2848
+inline constexpr std::uint32_t kDinosaurExeIdLambeosaurus = 9u;   // 0x005F2858
+inline constexpr std::uint32_t kDinosaurExeIdTRex = 10u;          // 0x005F2868
+
+// Matches SDinosaur::vtable[34] (0x0044932F..0x004494AC, vt=0x005C1EA4) substring dispatch.
+inline constexpr std::uint32_t resolveDinosaurExeSpeciesId(std::string_view name) noexcept {
+    if (name.find("Gastonia") != std::string_view::npos) return kDinosaurExeIdGastonia;
+    if (name.find("Utahraptor") != std::string_view::npos) return kDinosaurExeIdUtahraptor;
+    if (name.find("Styracosaurus") != std::string_view::npos) return kDinosaurExeIdStyracosaurus;
+    if (name.find("Iguanodon") != std::string_view::npos) return kDinosaurExeIdIguanodon;
+    if (name.find("Troodon") != std::string_view::npos) return kDinosaurExeIdTroodon;
+    if (name.find("Triceratops") != std::string_view::npos) return kDinosaurExeIdTriceratops;
+    if (name.find("Quetzalcoatlus") != std::string_view::npos) return kDinosaurExeIdQuetzalcoatlus;
+    if (name.find("Lambeosaurus") != std::string_view::npos) return kDinosaurExeIdLambeosaurus;
+    if (name.find("TRex") != std::string_view::npos) return kDinosaurExeIdTRex;
+    return kDinosaurExeIdFallback;
+}
 
 // Matches SDinosaur::vtable[38] (0x0044DB44): returns runSpeed * scaleFactor (0 when invalid).
 inline float resolveDinosaurMaxSpeed(const WildlifeSpeciesTuning& species,

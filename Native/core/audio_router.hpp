@@ -188,6 +188,7 @@ struct AudioRouterStats {
     std::uint64_t voicesRetired = 0u;
     std::uint64_t wavResolutions = 0u;
     std::uint64_t wavDurationHits = 0u;
+    std::uint64_t cuesCulledByDistance = 0u;
     std::size_t activeVoiceCount = 0u;
     std::size_t activeLoopCount = 0u;
     bool playerHurtVoiceActive = false;
@@ -196,6 +197,7 @@ struct AudioRouterStats {
 struct AudioCueDispatchRecord {
     std::uint64_t voiceId = 0u;
     bool stoppedLoop = false;
+    bool culledByDistance = false;
     std::vector<std::size_t> resolvedWavIndices;
 };
 
@@ -241,6 +243,15 @@ public:
 
     const AudioListenerState& listenerState() const noexcept {
         return listener_;
+    }
+
+    // Opt-in PrimalPrey.exe 0x004C59C0 / 0x004C5A0C distance cull (> 400.0f) for spatialized cues.
+    void setDistanceCullEnabled(bool enabled) noexcept {
+        distanceCullEnabled_ = enabled;
+    }
+
+    bool distanceCullEnabled() const noexcept {
+        return distanceCullEnabled_;
     }
 
     void setDefaultOneShotDurationSeconds(float seconds) noexcept {
@@ -322,6 +333,22 @@ public:
             record.stoppedLoop = stopMatchingLoops(cue.actorId, cue.soundGroup, cue.soundName);
             refreshActiveCounts();
             return record;
+        }
+
+        if (distanceCullEnabled_ && isVoiceSpatialized(cue.soundGroup)) {
+            const float dx = cue.position.x - listener_.position.x;
+            const float dy = cue.position.y - listener_.position.y;
+            const float dz = cue.position.z - listener_.position.z;
+            const float distSq = dx * dx + dy * dy + dz * dz;
+            const float dist = (std::isfinite(distSq) && distSq > 0.0f)
+                                   ? std::sqrt(distSq)
+                                   : kSoundDistanceFallback;
+            if (shouldCullSoundByDistance(dist)) {
+                record.culledByDistance = true;
+                ++stats_.cuesCulledByDistance;
+                refreshActiveCounts();
+                return record;
+            }
         }
 
         std::vector<std::size_t> wavIndices;
@@ -522,6 +549,7 @@ private:
     AudioListenerState listener_{};
     std::uint64_t nextVoiceId_ = 1u;
     float defaultOneShotDurationSeconds_ = kAudioDefaultOneShotDurationPlaceholder;
+    bool distanceCullEnabled_ = false;
     AudioRouterStats stats_{};
 };
 

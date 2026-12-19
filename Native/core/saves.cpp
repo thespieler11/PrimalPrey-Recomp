@@ -157,6 +157,24 @@ std::vector<SetRecord> findSetRecords(const SaveScript& script, std::string_view
     return matches;
 }
 
+bool isKnownGameConfigKey(std::string_view key) noexcept {
+    for (const std::string_view known : kGameConfigKeys) {
+        if (known == key) return true;
+    }
+    return false;
+}
+
+std::vector<SetRecord> findUnknownGameConfigKeys(const SaveScript& script) {
+    std::vector<SetRecord> unknown;
+    for (const auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::set && entry.args.size() == 2 &&
+            !isKnownGameConfigKey(entry.args[0].text)) {
+            unknown.push_back({entry.line, entry.args[0].text, entry.args[1], entry.setInt});
+        }
+    }
+    return unknown;
+}
+
 EpisodeMarker parseEpisodeMarker(std::string_view basename, std::string_view text) {
     require(basename.size() == 8 && basename[0] == 'e' && basename[1] == 'p' &&
                 basename[2] >= '1' && basename[2] <= '4' &&

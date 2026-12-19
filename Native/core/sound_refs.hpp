@@ -172,4 +172,21 @@ inline constexpr bool shouldCullSoundByDistance(float distance) noexcept {
     return distance > kSoundCullDistance;
 }
 
+// PrimalPrey.exe "PlayerSounds" string table from .data (0x005FAC64..0x005FAE1C).
+// Slot-index-to-name binding order is not yet confirmed from code xrefs.
+inline constexpr std::array<std::string_view, 12> kPlayerSoundNames = {
+    "footstep01",       // 0x005FAC64
+    "footstep02",       // 0x005FAC80
+    "footstep-water01", // 0x005FAC9C
+    "footstep-water02", // 0x005FACC0
+    "footstep-mud01",   // 0x005FACE4
+    "footstep-mud02",   // 0x005FAD04
+    "footstep-stone01", // 0x005FAD24
+    "footstep-stone02", // 0x005FAD48
+    "player-pain01",    // 0x005FAD90
+    "player-pain02",    // 0x005FADB0
+    "player-pain03",    // 0x005FADD0
+    "bone crunch",      // 0x005FAE10
+};
+
 } // namespace pp

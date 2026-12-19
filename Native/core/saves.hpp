@@ -70,6 +70,10 @@ SaveScript parseSaveScript(std::string_view text);
 // order with 1-based line provenance, including nonnumeric values.
 // No duplicate precedence assumptions are applied.
 std::vector<SetRecord> findSetRecords(const SaveScript& script, std::string_view key);
+// Returns true if key matches one of the 11 SGameConfig keys (0x005F4E34..0x005F4E5F).
+bool isKnownGameConfigKey(std::string_view key) noexcept;
+// Returns `set` records in source order whose key is not in kGameConfigKeys.
+std::vector<SetRecord> findUnknownGameConfigKeys(const SaveScript& script);
 EpisodeMarker parseEpisodeMarker(std::string_view basename, std::string_view text);
 TrophyDocument parseTrophies(std::string_view text);
 

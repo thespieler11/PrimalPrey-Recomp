@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire opt-in sound distance cull; add `PlayerSounds` `.data` table, `SGameConfig` key helpers, and full `SDinosaur::vtable[34]` species ID dispatch)
+- **Added / Wired:**
+  - `Native/core/audio_router.hpp`:
+    - Wired `shouldCullSoundByDistance` (`400.0f`, `0x004C59C0` / `0x004C5A0C` / `0x005C1634`) into `AudioCueRouter::submitCue` behind opt-in `setDistanceCullEnabled(bool)` (default `false`); non-spatialized player/weapon cues are never culled. Added `AudioRouterStats::cuesCulledByDistance` and `AudioCueDispatchRecord::culledByDistance`.
+  - `Native/core/sound_refs.hpp`:
+    - Added `kPlayerSoundNames` (`.data` `0x005FAC64..0x005FAE1C`): 12 `"PlayerSounds"` strings (`footstep01/02`, `footstep-water01/02`, `footstep-mud01/02`, `footstep-stone01/02`, `player-pain01/02/03`, `"bone crunch"`).
+  - `Native/core/saves.hpp` / `Native/core/saves.cpp`:
+    - Added `isKnownGameConfigKey(std::string_view)` and `findUnknownGameConfigKeys(const SaveScript&)` backed by `kGameConfigKeys` (`0x005F4E34..0x005F4E5F`).
+  - `Native/core/wildlife.hpp`:
+    - Completed exe species ID constants (`kDinosaurExeIdFallback=0`, `kDinosaurExeIdGastonia=2` .. `kDinosaurExeIdTRex=10`, `0x0044932F..0x004494AC`, `0x005F2800..0x005F2868`), added `resolveDinosaurExeSpeciesId(std::string_view)`, and added missing `#include <string_view>`.
+  - `Native/tests/field_runtime_tests.cpp` (block 57) and `Native/tests/save_tests.cpp` (`testGameConfigKeys`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2928` (`x64 Release build`, `Exit=1`, `24.76s`): caught missing `#include <string_view>` in `wildlife.hpp`.
+  - `2929` (`x64 Release build`, `Exit=0`, `19.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`).
+  - `2930` (`x64 Release test`, `Exit=0`, `24.67s`, archive manifest verified), **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2931` (`Win32 Release build`, `Exit=0`, `11.95s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`).
+  - `2932` (`Win32 Release test`, `Exit=0`, `3.24s`, archive manifest verified), **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** `PlayerSounds` slot-index-to-name xref binding order, `SDEDinoBait::vtable[13]` count decrement & spawn physics tail past `0x00441C7A`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Fix `"usescope"` toggle/fallthrough; port `SDEDinoBait::vtable[13]` scatter, `SDinosaur::vtable[34]/[44]/[47]`, `SClaimPortal::vtable[24]`, sound cull thresholds, and `SGameConfig` key table)
 - **Added / Fixed:**
   - `Native/core/field_weapon.hpp`:

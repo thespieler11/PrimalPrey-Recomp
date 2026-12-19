@@ -215,6 +215,27 @@ void testSetLookup() {
     }
 }
 
+void testGameConfigKeys() {
+    for (const std::string_view key : pp::kGameConfigKeys) {
+        pp::require(pp::isKnownGameConfigKey(key), "known SGameConfig key");
+    }
+    pp::require(!pp::isKnownGameConfigKey("SYS_DATA"), "SGameConfig key match is case-sensitive");
+    pp::require(!pp::isKnownGameConfigKey("custom_extra_key"), "unknown key rejected");
+
+    const auto doc = pp::parseSaveScript(
+        "set sys_data \"data\"\n"
+        "set custom_foo \"1\"\n"
+        "set game_res_width 1024\n"
+        "set custom_bar 2\n"
+        "bind custom_bind \"fire\" \"\"\n");
+    const auto unknown = pp::findUnknownGameConfigKeys(doc);
+    pp::require(unknown.size() == 2u, "two unknown config keys");
+    pp::require(unknown[0].line == 2u && unknown[0].key == "custom_foo", "first unknown key");
+    pp::require(unknown[1].line == 4u && unknown[1].key == "custom_bar" &&
+                    unknown[1].setInt == 2,
+                "second unknown key");
+}
+
 } // namespace
 
 int main() {
@@ -222,5 +243,6 @@ int main() {
     testEpisodeMarkers();
     testTrophies();
     testSetLookup();
+    testGameConfigKeys();
     return 0;
 }
