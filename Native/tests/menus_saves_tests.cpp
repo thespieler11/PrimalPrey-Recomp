@@ -3022,7 +3022,7 @@ void testCareerFlowAndStoreAssetsEdgeCases() {
     negItem.subEpisode = 1;
     cat.equipment.push_back(negItem);
 
-    ContractEntry contract;
+    pp::ui::ContractEntry contract;
     contract.objectName = "Mission11";
     contract.displayName = "Edge Mission";
     contract.mapName = "cretaceous11.zon";
@@ -5152,7 +5152,7 @@ void testSessionBridgeAndHostFallbackEdgeCases() {
 
     // 1) CareerSessionBridge::buildDescriptor falls back from whitespace-only briefing fields.
     {
-        ContractEntry contract;
+        pp::ui::ContractEntry contract;
         contract.objectName = "Mission21";
         contract.displayName = "   ";
         contract.mapName = "jurassic21.zon";
@@ -6077,7 +6077,7 @@ void testMultiWeaponLoadoutSlots() {
     using namespace pp::ui;
 
     CareerCatalog catalog;
-    ContractEntry contract;
+    pp::ui::ContractEntry contract;
     contract.objectName = "Mission11";
     contract.displayName = "Starter Hunt";
     contract.mapName = "cretaceous13.zon";
@@ -14989,7 +14989,7 @@ void testSessionBridgeCareerFlowStoreAndDinopediaTrimming() {
     briefing.equippedWeaponId = "  ";
     briefing.equippedWeaponIds = {"  ", " \tRifle ", "Pistol "};
     briefing.equippedEquipmentIds = {"   ", " CoverScent\t", "\n"};
-    ContractEntry contract;
+    pp::ui::ContractEntry contract;
     contract.objectName = " Mission11 ";
     contract.displayName = " First Hunt ";
     contract.mapName = " zone01 ";
@@ -15839,7 +15839,7 @@ void testCareerFlowAsciiTrimming() {
     using pp::ui::TrophyRecord;
 
     CareerCatalog catalog;
-    ContractEntry contract;
+    pp::ui::ContractEntry contract;
     contract.objectName = "  Mission11  ";
     contract.displayName = "   \t  ";
     contract.description = "  Hunt a raptor  ";
@@ -17025,7 +17025,7 @@ void testLoadoutIdDeduplication() {
                 "dedup: selectProfile should trim and deduplicate equippedWeaponIds");
 
     CareerCatalog catalog;
-    ContractEntry contract;
+    pp::ui::ContractEntry contract;
     contract.objectName = "Mission11";
     contract.displayName = "Test Hunt";
     contract.mapName = "Zone1";
@@ -17138,6 +17138,14 @@ void testLoadoutSlotNormalizationAndDispatch() {
     equip.subEpisode = 1;
     catalog.equipment.push_back(equip);
 
+    pp::ui::ContractEntry contract;
+    contract.objectName = "E1M1_Hunt";
+    contract.displayName = "Episode 1 Mission 1";
+    contract.mapName = "Zone1";
+    contract.requiredBaseEpisode = 1;
+    contract.requiredSubEpisode = 1;
+    catalog.contracts.push_back(contract);
+
     ScreenFlowTrace trace;
     MenuController ctrl(store, catalog);
     ctrl.setFlowTrace(&trace);
@@ -17154,17 +17162,26 @@ void testLoadoutSlotNormalizationAndDispatch() {
                 "slot-norm: purchaseItemAndSave uses canonical trimmed trace payload");
 
     trace.clear();
-    pp::require(ctrl.equipWeaponAndSave(" TrankProj ").ok, "slot-norm: equipWeaponAndSave failed");
+    pp::require(ctrl.equipWeaponAndSave(" trankproj ").ok,
+                "slot-norm: lowercase padded equipWeaponAndSave failed");
     pp::require(ctrl.lastStatusMessage() == "Equipped weapon TrankProj" &&
                     !trace.entries().empty() && trace.entries().back().payload == "TrankProj",
-                "slot-norm: equipWeaponAndSave trims status and trace payload");
+                "slot-norm: equipWeaponAndSave canonicalizes status and trace payload");
 
     trace.clear();
-    pp::require(ctrl.equipWeaponSlotAndSave(" TrankProj ", false).ok,
-                "slot-norm: equipWeaponSlotAndSave unequip failed");
+    pp::require(ctrl.equipWeaponSlotAndSave(" trankproj ", false).ok,
+                "slot-norm: lowercase padded equipWeaponSlotAndSave unequip failed");
     pp::require(ctrl.lastStatusMessage() == "Unequipped weapon TrankProj" &&
                     !trace.entries().empty() && trace.entries().back().payload == "TrankProj",
-                "slot-norm: equipWeaponSlotAndSave trims status and trace payload");
+                "slot-norm: equipWeaponSlotAndSave canonicalizes unequip status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.equipWeaponSlotAndSave(" trankproj ", true).ok,
+                "slot-norm: lowercase padded equipWeaponSlotAndSave equip failed");
+    pp::require(ctrl.flow().activeProfile()->isWeaponEquipped("TrankProj") &&
+                    ctrl.lastStatusMessage() == "Equipped weapon TrankProj" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "TrankProj",
+                "slot-norm: equipWeaponSlotAndSave canonicalizes equip status and trace payload");
 
     trace.clear();
     pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, " coverscent ", true).ok,
@@ -17176,11 +17193,35 @@ void testLoadoutSlotNormalizationAndDispatch() {
                 "slot-norm: equipment purchaseItemAndSave uses canonical trimmed status/trace");
 
     trace.clear();
-    pp::require(ctrl.equipEquipmentAndSave(" CoverScent ", false).ok,
-                "slot-norm: equipEquipmentAndSave unequip failed");
+    pp::require(ctrl.equipEquipmentAndSave(" coverscent ", false).ok,
+                "slot-norm: lowercase padded equipEquipmentAndSave unequip failed");
     pp::require(ctrl.lastStatusMessage() == "Unequipped CoverScent" &&
                     !trace.entries().empty() && trace.entries().back().payload == "CoverScent",
-                "slot-norm: equipEquipmentAndSave trims status and trace payload");
+                "slot-norm: equipEquipmentAndSave canonicalizes unequip status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.equipEquipmentAndSave(" coverscent ", true).ok,
+                "slot-norm: lowercase padded equipEquipmentAndSave equip failed");
+    pp::require(ctrl.flow().activeProfile()->equippedEquipmentIds.count("CoverScent") == 1u &&
+                    ctrl.lastStatusMessage() == "Equipped CoverScent" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "CoverScent",
+                "slot-norm: equipEquipmentAndSave canonicalizes equip status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.selectContract(" e1m1_hunt ").ok,
+                "slot-norm: lowercase padded selectContract failed");
+    pp::require(ctrl.lastStatusMessage() == "Selected contract E1M1_Hunt" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "E1M1_Hunt",
+                "slot-norm: selectContract canonicalizes status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.saveLastMission(" e1m1_hunt ").ok,
+                "slot-norm: saveLastMission failed");
+    pp::require(ctrl.selectLastMission().ok,
+                "slot-norm: selectLastMission failed");
+    pp::require(ctrl.lastStatusMessage() == "Selected last mission E1M1_Hunt" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "E1M1_Hunt",
+                "slot-norm: selectLastMission canonicalizes status and trace payload");
 }
 
 int main(int argc, char** argv) {
