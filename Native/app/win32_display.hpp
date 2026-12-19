@@ -45,7 +45,7 @@ struct RectPx {
 
     int width() const noexcept { return right - left; }
     int height() const noexcept { return bottom - top; }
-    bool valid() const noexcept { return width() > 0 && height() > 0; }
+    bool valid() const noexcept { return right > left && bottom > top; }
 };
 
 constexpr int kWin32DefaultDpi = 96;

@@ -14115,7 +14115,8 @@ void testRawMouseFlagsAndWindowSizeCaptureInterleaving() {
 
         RawMouseRegistrationOptions capOnly{};
         capOnly.captureMouse = true;
-        CHECK(computeRawMouseFlags(true, capOnly) == win32_raw_input::kFlagCaptureMouse);
+        CHECK(computeRawMouseFlags(true, capOnly) ==
+              (win32_raw_input::kFlagCaptureMouse | win32_raw_input::kFlagNoLegacy));
     }
 
     // 2. Interleave WM_SIZE minimize / maximize / restore with WM_CAPTURECHANGED on Win32WindowPump.
@@ -23591,6 +23592,112 @@ void testPresetWithCustomFovAndBindingsRoundTrip() {
     std::filesystem::remove(tmpPath, ec);
 }
 
+void testRawMouseCaptureImpliesNoLegacyAndRemoveIgnoresOptions() {
+    using namespace pp::app;
+
+    RawMouseRegistrationOptions captureOnly{};
+    captureOnly.captureMouse = true;
+    captureOnly.disableLegacyMouseMessages = false;
+    const std::uint32_t flags = computeRawMouseFlags(true, captureOnly);
+    CHECK((flags & win32_raw_input::kFlagCaptureMouse) != 0u);
+    CHECK((flags & win32_raw_input::kFlagNoLegacy) != 0u);
+    CHECK((flags & win32_raw_input::kFlagInputSink) == 0u);
+
+    RawMouseRegistrationOptions all{};
+    all.captureMouse = true;
+    all.disableLegacyMouseMessages = true;
+    all.inputSink = true;
+    CHECK(computeRawMouseFlags(false, all) == win32_raw_input::kFlagRemove);
+}
+
+void testWin32DisplayExtremeNegativeRectValidityAndPlacement() {
+    using namespace pp::app;
+
+    const RectPx extremeValid{std::numeric_limits<int>::min(), -1080, std::numeric_limits<int>::max(), 0};
+    CHECK(extremeValid.valid());
+    const RectPx inverted{-100, 0, -100, 100};
+    CHECK(!inverted.valid());
+    const RectPx invertedY{0, 100, 100, 100};
+    CHECK(!invertedY.valid());
+
+    // Monitor located above-left of primary monitor (negative X and negative Y origins).
+    const RectPx negBounds{-1920, -1080, 0, 0};
+    const RectPx negWork{-1920, -1080, 0, -40};
+    DisplayConfig cfg{};
+    cfg.mode = DisplayMode::Windowed;
+    cfg.width = 1280;
+    cfg.height = 720;
+    const RectPx winRect = computeWindowRect(cfg, negWork, negBounds);
+    CHECK(winRect.valid());
+    CHECK(winRect.left == -1600);
+    CHECK(winRect.right == -320);
+    CHECK(winRect.top == -920);
+    CHECK(winRect.bottom == -200);
+}
+
+void testFailLoadRestartCompleteAudioCueSequence() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "fail_restart_complete";
+    entry.selection.title = "Fail Restart Complete";
+    entry.selection.zoneFile = "swamp.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(16);
+    tracker.reset(driver);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    auto hasCue = [](const std::vector<ShellAudioCueEvent>& evs, ShellAudioCueId id) {
+        for (const auto& e : evs) {
+            if (e.id == id) return true;
+        }
+        return false;
+    };
+
+    // Start load -> auto-begins ZoneGeometry.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    auto s1 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c1 = tracker.collectAndRecord(driver, s1);
+    CHECK(hasCue(c1, ShellAudioCueId::StateEnterLoading));
+    CHECK(hasCue(c1, ShellAudioCueId::LoadStageAdvanced));
+
+    // Fail load -> returns to ContractBriefing with LoadFailed("Missing zone").
+    CHECK(driver.failLoad("Missing zone"));
+    auto s2 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c2 = tracker.collectAndRecord(driver, s2);
+    CHECK(hasCue(c2, ShellAudioCueId::StateEnterBriefing));
+    CHECK(hasCue(c2, ShellAudioCueId::LoadFailed));
+
+    // Restart from failed ContractBriefing -> emits StateEnterLoading + HuntRestarted + LoadStageAdvanced.
+    CHECK(driver.restartHunt("Retry after missing zone"));
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    auto s3 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c3 = tracker.collectAndRecord(driver, s3);
+    CHECK(hasCue(c3, ShellAudioCueId::StateEnterLoading));
+    CHECK(hasCue(c3, ShellAudioCueId::HuntRestarted));
+    CHECK(hasCue(c3, ShellAudioCueId::LoadStageAdvanced));
+
+    // Fail again with the exact same error string: must still emit LoadFailed.
+    CHECK(driver.failLoad("Missing zone"));
+    auto s4 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c4 = tracker.collectAndRecord(driver, s4);
+    CHECK(hasCue(c4, ShellAudioCueId::LoadFailed));
+
+    // Restart and complete load -> emits StateEnterLiveHunt + LoadCompleted.
+    CHECK(driver.restartHunt("Final retry"));
+    auto s5 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    (void)tracker.collectAndRecord(driver, s5);
+    CHECK(driver.completeLoad());
+    auto s6 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c6 = tracker.collectAndRecord(driver, s6);
+    CHECK(hasCue(c6, ShellAudioCueId::StateEnterLiveHunt));
+    CHECK(hasCue(c6, ShellAudioCueId::LoadCompleted));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23856,6 +23963,9 @@ int main(int argc, char** argv) {
             testPauseDirtyOverlayResetAndOverlaySummaryDedup();
             testWin32HostMinimizeRestoreBudgetAndVsyncToggle();
             testPresetWithCustomFovAndBindingsRoundTrip();
+            testRawMouseCaptureImpliesNoLegacyAndRemoveIgnoresOptions();
+            testWin32DisplayExtremeNegativeRectValidityAndPlacement();
+            testFailLoadRestartCompleteAudioCueSequence();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

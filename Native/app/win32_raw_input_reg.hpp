@@ -52,7 +52,8 @@ inline std::uint32_t computeRawMouseFlags(
         flags |= win32_raw_input::kFlagNoLegacy;
     }
     if (options.captureMouse) {
-        flags |= win32_raw_input::kFlagCaptureMouse;
+        // Win32 requires RIDEV_NOLEGACY when RIDEV_CAPTUREMOUSE is set for a mouse device.
+        flags |= win32_raw_input::kFlagCaptureMouse | win32_raw_input::kFlagNoLegacy;
     }
     if (options.inputSink) {
         flags |= win32_raw_input::kFlagInputSink;
