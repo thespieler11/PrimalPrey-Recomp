@@ -26,6 +26,23 @@ double finiteOrDouble(double v, double fallback) noexcept {
     return std::isfinite(v) ? v : fallback;
 }
 
+void sanitizeEmitterDistances(float& minDistance, float& maxDistance) noexcept {
+    minDistance = (std::isfinite(minDistance) && minDistance > 0.0f) ? minDistance : 2.0f;
+    if (!(std::isfinite(maxDistance) && maxDistance > minDistance)) {
+        const float fallbackMax = std::max(120.0f, minDistance);
+        maxDistance = (fallbackMax > minDistance)
+                          ? fallbackMax
+                          : std::nextafter(minDistance, std::numeric_limits<float>::infinity());
+    }
+}
+
+float safeBusScale(float areaScale, float busGain) noexcept {
+    const float safeArea = std::isfinite(areaScale) ? std::clamp(areaScale, 0.0f, 1.0f) : 0.0f;
+    const float safeBus = (std::isfinite(busGain) && busGain > 0.0f) ? busGain : 0.0f;
+    const float product = safeArea * safeBus;
+    return std::isfinite(product) ? std::clamp(product, 0.0f, 1.0f) : 0.0f;
+}
+
 std::string toLowerAscii(std::string_view sv) {
     std::string out;
     out.reserve(sv.size());
@@ -292,7 +309,7 @@ float SoundRuntime::ambientGainScale() const noexcept {
                ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
                : 0.0f)
         : 1.0f;
-    return areaScale * buses_.effectiveGain(AudioBus::Ambient);
+    return safeBusScale(areaScale, buses_.effectiveGain(AudioBus::Ambient));
 }
 
 float SoundRuntime::sfxGainScale() const noexcept {
@@ -301,7 +318,7 @@ float SoundRuntime::sfxGainScale() const noexcept {
                ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
                : 0.0f)
         : 1.0f;
-    return areaScale * buses_.effectiveGain(AudioBus::Sfx);
+    return safeBusScale(areaScale, buses_.effectiveGain(AudioBus::Sfx));
 }
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
@@ -543,15 +560,7 @@ bool SoundRuntime::addEmitter(AmbientEmitter emitter) {
         !std::isfinite(emitter.params.position.z)) {
         emitter.params.position = Vec3{0.0f, 0.0f, 0.0f};
     }
-    emitter.params.minDistance =
-        (std::isfinite(emitter.params.minDistance) && emitter.params.minDistance > 0.0f)
-            ? emitter.params.minDistance
-            : 2.0f;
-    emitter.params.maxDistance =
-        (std::isfinite(emitter.params.maxDistance) &&
-         emitter.params.maxDistance > emitter.params.minDistance)
-            ? emitter.params.maxDistance
-            : std::max(120.0f, emitter.params.minDistance);
+    sanitizeEmitterDistances(emitter.params.minDistance, emitter.params.maxDistance);
     emitter.params.rolloffFactor =
         (std::isfinite(emitter.params.rolloffFactor) && emitter.params.rolloffFactor > 0.0f)
             ? emitter.params.rolloffFactor
@@ -658,12 +667,9 @@ bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
     em.cueOrStem = std::string(cueOrStem);
     em.params.position = position;
     em.params.positional = true;
-    em.params.minDistance =
-        (std::isfinite(minDistance) && minDistance > 0.0f) ? minDistance : 2.0f;
-    em.params.maxDistance =
-        (std::isfinite(maxDistance) && maxDistance > em.params.minDistance)
-            ? maxDistance
-            : std::max(120.0f, em.params.minDistance);
+    em.params.minDistance = minDistance;
+    em.params.maxDistance = maxDistance;
+    sanitizeEmitterDistances(em.params.minDistance, em.params.maxDistance);
     em.params.baseGain = std::isfinite(baseGain) ? std::clamp(baseGain, 0.0f, 1.0f) : 0.0f;
     em.params.loop = loop;
     em.intervalSec =
@@ -3170,6 +3176,7 @@ void SoundRuntime::reset() noexcept {
     stopCallBoxLoop();
     weaponLoop_.stop(backend_);
     clearEmitters();
+    backend_.stopAll();
     cues_.resetCursors();
     areaLimits_ = {};
     listener_ = {};
@@ -3178,6 +3185,8 @@ void SoundRuntime::reset() noexcept {
     sound3DEnabled_ = true;
     sound3DResolution_ = 1;
     sound3DSoftware_ = true;
+    attenuationModel_ = AttenuationModel::InverseClamped;
+    cull3DAt400_ = false;
     ambientSoundsEnabled_ = true;
     ambientAnimalsEnabled_ = true;
     stats_ = {};

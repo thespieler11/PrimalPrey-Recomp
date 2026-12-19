@@ -9476,6 +9476,57 @@ object HexDino
             check(session.executeConsoleCommand("session stats", &msg),
                   "AudioHudSession accepts valid session stats command");
         }
+
+        // SoundRuntime emitter distance sanitization and reset() cleanup.
+        {
+            pp::audio::SoftwareAudioMixer mixer(44100);
+            pp::audio::SoundRuntime rt(mixer);
+            pp::audio::AudioClip clip;
+            clip.stem = "reset_test_clip";
+            clip.sampleRate = 44100;
+            clip.pcm.assign(44100, 0.25f);
+            rt.bank().addClip(std::move(clip));
+
+            pp::audio::AmbientEmitter em{};
+            em.id = "huge_min";
+            em.cueOrStem = "reset_test_clip";
+            em.params.minDistance = 1e38f;
+            em.params.maxDistance = std::numeric_limits<float>::quiet_NaN();
+            check(rt.addEmitter(em), "SoundRuntime::addEmitter accepts huge minDistance");
+            const auto* stored = rt.findEmitter("huge_min");
+            check(stored != nullptr &&
+                      std::isfinite(stored->params.maxDistance) &&
+                      stored->params.maxDistance > stored->params.minDistance,
+                  "SoundRuntime::addEmitter ensures maxDistance > minDistance for huge minDistance");
+
+            std::string regMsg;
+            check(rt.registerMapSoundEmitter(
+                      "huge_map", "reset_test_clip", {0.0f, 0.0f, 0.0f}, true,
+                      200.0f, 150.0f, 0.0, 0.5f, false, &regMsg),
+                  "SoundRuntime::registerMapSoundEmitter accepts minDistance >= 120 with smaller maxDistance");
+            const auto* storedMap = rt.findEmitter("huge_map");
+            check(storedMap != nullptr &&
+                      std::isfinite(storedMap->params.maxDistance) &&
+                      storedMap->params.maxDistance > storedMap->params.minDistance,
+                  "SoundRuntime::registerMapSoundEmitter ensures maxDistance > minDistance");
+
+            rt.setAttenuationModel(pp::audio::AttenuationModel::DinoLinearMillibel);
+            rt.setCull3DAt400(true);
+            pp::audio::SpatialSoundParams sp{};
+            sp.positional = false;
+            sp.loop = true;
+            sp.baseGain = 0.5f;
+            const auto played = rt.playCueById("reset_test_clip", sp);
+            check(played.ok() && mixer.activeVoiceCount() > 0,
+                  "SoundRuntime::playCueById starts standalone voice before reset");
+
+            rt.reset();
+            check(mixer.activeVoiceCount() == 0,
+                  "SoundRuntime::reset stops standalone voices on backend");
+            check(rt.attenuationModel() == pp::audio::AttenuationModel::InverseClamped &&
+                      !rt.cull3DAt400(),
+                  "SoundRuntime::reset restores attenuationModel and cull3DAt400 defaults");
+        }
     }
 }
 

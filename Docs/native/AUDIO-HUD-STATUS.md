@@ -2747,3 +2747,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 158)
 - Build `2694` (`Run-AudioHud.ps1 -Action build -Num 2694`): built Release x64 targets cleanly (`Exit=0`, `6.29s`).
 - Full CTest `2695` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
+
+## Implemented (Turn 159)
+- `Native/audio/sound_runtime.cpp`:
+  - Factored `sanitizeEmitterDistances()` with `std::nextafter(minDistance, +inf)` fallback and applied it in both `SoundRuntime::addEmitter()` and `SoundRuntime::registerMapSoundEmitter()`, keeping `maxDistance > minDistance` even when `minDistance >= 120.0f` or `1e38f`.
+  - Added `safeBusScale()` and applied it in `SoundRuntime::ambientGainScale()` and `SoundRuntime::sfxGainScale()` to sanitize non-finite/negative bus gains and clamp the returned scale to `[0.0f, 1.0f]`.
+  - Updated `SoundRuntime::reset()` to call `backend_.stopAll()` (stopping standalone voices not owned by emitters/loops) and restore `attenuationModel_` (`InverseClamped`) and `cull3DAt400_` (`false`) to defaults.
+- `Native/hud/hud_layout.cpp`:
+  - Audited numeric formatting and clamping helpers (`hud_time`, `layoutNumericDigits`, `windDirectionCardinal`, `measureTextWidth`, `hud_ammo_text`, `areaLimitations`); confirmed finite checks and bounds clamping are already consistent.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `SoundRuntime::addEmitter()` and `registerMapSoundEmitter()` huge/invalid distance sanitization and `SoundRuntime::reset()` standalone-voice cleanup and default restoration.
+
+## Verification (Turn 159)
+- Build `2696` (`Run-AudioHud.ps1 -Action build -Num 2696`): built Release x64 targets cleanly (`Exit=0`, `6.63s`).
+- Full CTest `2697` (no filter, 82 tests): `82/82` passed (`100%`, `20.79 sec`, `Exit=0`).
