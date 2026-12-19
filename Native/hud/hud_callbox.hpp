@@ -123,9 +123,11 @@ public:
     CallBoxLayout buildLayout(const HudConfig& config,
                               const HudScreenAnchors& anchors) const;
 
-    // Console command helper ("callbox <next|prev|use|stop|on|off>" or
-    // "usecallbox [0|1|on|off]", VA 0x005EF5C8).
-    bool executeCommand(std::string_view command, HudScreenState* screens = nullptr);
+    // Console command helper ("callbox <next|prev|use|stop|on|off|equip|unequip|select <dino>>"
+    // or "usecallbox [0|1|on|off]", VA 0x005EF5C8).
+    bool executeCommand(std::string_view command,
+                        HudScreenState* screens = nullptr,
+                        std::string* outMessage = nullptr);
 
     void reset() noexcept;
 

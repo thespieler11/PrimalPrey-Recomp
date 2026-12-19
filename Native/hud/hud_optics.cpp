@@ -852,91 +852,173 @@ void OpticsState::setTargetTelemetry(bool hasTarget,
     targetBearingDeg_ = hasTarget ? normalizeAngleDeg(bearingDeg) : 0.0f;
 }
 
-bool OpticsState::executeConsoleCommand(std::string_view command) {
+bool OpticsState::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
-    if (tokens.empty()) return false;
+    if (tokens.empty()) {
+        if (outMessage) *outMessage = "Usage: <optics command> [args]";
+        return false;
+    }
     const std::string cmd = toLowerAscii(tokens[0]);
 
     if (cmd == "setbinoc") {
-        if (tokens.size() < 2) return false;
+        if (tokens.size() < 2 || tokens.size() > 3) {
+            if (outMessage) *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
+            return false;
+        }
         bool on = false;
-        if (!parseBoolInt(tokens[1], on)) return false;
+        if (!parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
+            return false;
+        }
         bool nv = false;
-        if (tokens.size() >= 3) {
+        if (tokens.size() == 3) {
             if (!parseBoolInt(tokens[2], nv)) {
-                nv = (toLowerAscii(tokens[2]) == "nightvision");
+                if (toLowerAscii(tokens[2]) == "nightvision") {
+                    nv = true;
+                } else {
+                    if (outMessage) *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
+                    return false;
+                }
             }
         }
         setBinoc(on, nv);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "setscope") {
-        if (tokens.size() < 2) return false;
+        if (tokens.size() < 2 || tokens.size() > 3) {
+            if (outMessage) *outMessage = "Usage: setscope <0|1|on|off> [index]";
+            return false;
+        }
         bool on = false;
-        if (!parseBoolInt(tokens[1], on)) return false;
+        if (!parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: setscope <0|1|on|off> [index]";
+            return false;
+        }
         int idx = scopeIndex_;
-        if (tokens.size() >= 3 && !parseInt(tokens[2], idx)) return false;
+        if (tokens.size() == 3 && !parseInt(tokens[2], idx)) {
+            if (outMessage) *outMessage = "Usage: setscope <0|1|on|off> [index]";
+            return false;
+        }
         setScope(on, idx);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "setscopefov") {
-        if (tokens.size() < 2) return false;
+        if (tokens.size() != 2) {
+            if (outMessage) *outMessage = "Usage: setscopefov <fovInt>";
+            return false;
+        }
         // SDECrosshair::vtable[2] (0x00441204..0x0044123F, str=0x005F1D9C):
         // calls atoi() via [0x5c07a8] and stores the int32 result at [this + 0xc8].
         const int fovInt = std::atoi(tokens[1].c_str());
         setScopeFovInt(fovInt);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "usebinoculars") {
+        if (tokens.size() > 2) {
+            if (outMessage) *outMessage = "Usage: usebinoculars [0|1|on|off]";
+            return false;
+        }
         bool on = !isBinocActive();
-        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        if (tokens.size() == 2 && !parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: usebinoculars [0|1|on|off]";
+            return false;
+        }
         setBinoc(on, false);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "usenightvision") {
+        if (tokens.size() > 2) {
+            if (outMessage) *outMessage = "Usage: usenightvision [0|1|on|off]";
+            return false;
+        }
         bool on = !isNightVisionActive();
-        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        if (tokens.size() == 2 && !parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: usenightvision [0|1|on|off]";
+            return false;
+        }
         setBinoc(on, on);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "usethermal") {
+        if (tokens.size() > 2) {
+            if (outMessage) *outMessage = "Usage: usethermal [0|1|on|off]";
+            return false;
+        }
         bool on = !isThermalActive();
-        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        if (tokens.size() == 2 && !parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: usethermal [0|1|on|off]";
+            return false;
+        }
         setThermal(on);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "loadscope") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: loadscope";
+            return false;
+        }
         loadScope();
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "usescope") {
+        if (tokens.size() > 2) {
+            if (outMessage) *outMessage = "Usage: usescope [0|1|on|off] (requires loaded scope)";
+            return false;
+        }
         bool on = !isScopeActive();
-        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
-        if (on && !hasScopeLoaded_) return false;
+        if (tokens.size() == 2 && !parseBoolInt(tokens[1], on)) {
+            if (outMessage) *outMessage = "Usage: usescope [0|1|on|off] (requires loaded scope)";
+            return false;
+        }
+        if (on && !hasScopeLoaded_) {
+            if (outMessage) *outMessage = "usescope requires loaded scope";
+            return false;
+        }
         setScope(on, scopeIndex_);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "unusescope") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: unusescope";
+            return false;
+        }
         setScope(false, scopeIndex_);
+        if (outMessage) *outMessage = std::string("optics=") + opticsModeName(mode_);
         return true;
     }
 
     if (cmd == "cl_scopeindex") {
-        if (tokens.size() < 2) return false;
+        if (tokens.size() != 2) {
+            if (outMessage) *outMessage = "Usage: cl_scopeindex <int>";
+            return false;
+        }
         int idx = 0;
-        if (!parseInt(tokens[1], idx)) return false;
+        if (!parseInt(tokens[1], idx)) {
+            if (outMessage) *outMessage = "Usage: cl_scopeindex <int>";
+            return false;
+        }
         setScopeIndex(idx);
+        if (outMessage) *outMessage = "cl_scopeindex=" + std::to_string(scopeIndex_);
         return true;
     }
 
+    if (outMessage) *outMessage = "Unknown optics command: " + cmd;
     return false;
 }
 

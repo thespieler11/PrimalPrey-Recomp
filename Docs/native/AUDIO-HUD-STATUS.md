@@ -2844,3 +2844,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2711` failed 1/82 (`usescope 1` assertion because `OpticsState::hasScopeLoaded_` defaults to `true`); fixed test to call `hud.optics().unloadScope()` first.
 - Build `2712` (`Run-AudioHud.ps1 -Action build -Num 2712`): built Release x64 targets cleanly (`Exit=0`, `5.07s`).
 - Full CTest `2713` (no filter, 82 tests): `82/82` passed (`100%`, `20.81 sec`, `Exit=0`).
+
+
+## Implemented (Turn 166)
+- `Native/hud/hud_callbox.hpp`, `Native/hud/hud_callbox.cpp`:
+  - Added optional `std::string* outMessage = nullptr` parameter to `CallBoxState::executeCommand`.
+  - Emits clear `Usage: ...`, `Unknown callbox command/action/target`, `Callbox has no targets`, and `Callbox is not calling` messages instead of silent `false` returns.
+- `Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`:
+  - Added optional `std::string* outMessage = nullptr` parameter to `OpticsState::executeConsoleCommand`.
+  - Added strict excess-arity checks across all 10 optics commands (`setbinoc`, `setscope`, `setscopefov`, `usebinoculars`, `usenightvision`, `usethermal`, `loadscope`, `usescope`, `unusescope`, `cl_scopeindex`) while preserving `std::atoi()` parsing on `setscopefov` for `SDECrosshair::vtable[2]` parity.
+  - Rejected unrecognized third-arg mode tokens on `setbinoc` (only bool or `nightvision` allowed) and added `usescope requires loaded scope` / `Unknown optics command: <cmd>` error messages.
+- `Native/hud/hud_screens.hpp`, `Native/hud/hud_screens.cpp`:
+  - Added optional `std::string* outMessage = nullptr` parameter to `HudScreenState::executeCommand` reporting `Usage: layout s|h|sm <layer> [target]` and `Unknown layout slot: <layer> <target>`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with 32 regression assertions covering direct `CallBoxState::executeCommand`, `OpticsState::executeConsoleCommand`, and `HudScreenState::executeCommand` `outMessage` and excess-arity symmetry.
+
+## Verification (Turn 166)
+- Build `2714` failed due to unqualified `CallBoxState`/`HudScreenState`/`OpticsState` inside `testNonFiniteAndParseHardening()`; qualified with `pp::hud::`.
+- Build `2715` (`Run-AudioHud.ps1 -Action build -Num 2715`): built Release x64 targets cleanly (`Exit=0`, `5.42s`).
+- Full CTest `2716` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).

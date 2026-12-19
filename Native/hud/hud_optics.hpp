@@ -743,7 +743,7 @@ public:
     //   "usenightvision [0|1]", "usethermal [0|1]",
     //   "usescope [0|1]", "unusescope", "loadscope", "cl_scopeindex <index>".
     // Returns true if recognized and applied.
-    bool executeConsoleCommand(std::string_view command);
+    bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
     OpticsMode mode() const noexcept { return mode_; }
     bool isBinocActive() const noexcept {

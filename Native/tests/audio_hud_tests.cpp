@@ -9822,6 +9822,120 @@ object HexDino
             check(!hud.executeConsoleCommand("unknownhudcmd 1", &hudMsg) &&
                       hudMsg == "Unknown HUD command: unknownhudcmd",
                   "HudRuntime unknown command reports error message");
+
+            // Direct CallBoxState::executeCommand outMessage & arity symmetry.
+            {
+                pp::hud::CallBoxState cb;
+                pp::hud::HudScreenState cbScreens;
+                std::string msg;
+                check(!cb.executeCommand("", &cbScreens, &msg) && msg.rfind("Usage:", 0) == 0,
+                      "CallBoxState empty command returns Usage");
+                check(!cb.executeCommand("other on", &cbScreens, &msg) &&
+                          msg == "Unknown callbox command: other",
+                      "CallBoxState unknown command reports error");
+                check(!cb.executeCommand("callbox", &cbScreens, &msg) &&
+                          msg.rfind("Usage: callbox", 0) == 0,
+                      "CallBoxState missing action returns Usage");
+                check(!cb.executeCommand("callbox bogus", &cbScreens, &msg) &&
+                          msg == "Unknown callbox action: bogus",
+                      "CallBoxState unknown action reports error");
+                check(!cb.executeCommand("callbox select", &cbScreens, &msg) &&
+                          msg == "Usage: callbox select <dino>",
+                      "CallBoxState select missing arg returns Usage");
+                check(!cb.executeCommand("callbox select TRex extra", &cbScreens, &msg) &&
+                          msg == "Usage: callbox select <dino>",
+                      "CallBoxState select extra arg returns Usage");
+                check(!cb.executeCommand("callbox select MissingDino", &cbScreens, &msg) &&
+                          msg == "Unknown callbox target: MissingDino",
+                      "CallBoxState select unknown target reports error");
+                check(!cb.executeCommand("callbox on extra", &cbScreens, &msg) &&
+                          msg == "Usage: callbox on",
+                      "CallBoxState on extra arg returns Usage");
+                check(!cb.executeCommand("callbox next", &cbScreens, &msg) &&
+                          msg == "Callbox has no targets",
+                      "CallBoxState next with empty targets reports error");
+                check(!cb.executeCommand("callbox prev", &cbScreens, &msg) &&
+                          msg == "Callbox has no targets",
+                      "CallBoxState prev with empty targets reports error");
+                check(!cb.executeCommand("callbox use", &cbScreens, &msg) &&
+                          msg == "Callbox has no targets",
+                      "CallBoxState use with empty targets reports error");
+                check(!cb.executeCommand("callbox stop", &cbScreens, &msg) &&
+                          msg == "Callbox is not calling",
+                      "CallBoxState stop when not calling reports error");
+                check(!cb.executeCommand("usecallbox 1 extra", &cbScreens, &msg) &&
+                          msg == "Usage: usecallbox [0|1|on|off]",
+                      "CallBoxState usecallbox extra arg returns Usage");
+                check(!cb.executeCommand("usecallbox maybe", &cbScreens, &msg) &&
+                          msg == "Usage: usecallbox [0|1|on|off]",
+                      "CallBoxState usecallbox invalid bool returns Usage");
+            }
+
+            // Direct OpticsState::executeConsoleCommand outMessage & excess-arity symmetry.
+            {
+                pp::hud::OpticsState op;
+                std::string msg;
+                check(!op.executeConsoleCommand("", &msg) && msg.rfind("Usage:", 0) == 0,
+                      "OpticsState empty command returns Usage");
+                check(!op.executeConsoleCommand("bogus", &msg) &&
+                          msg == "Unknown optics command: bogus",
+                      "OpticsState unknown command reports error");
+                check(!op.executeConsoleCommand("setbinoc 1 bogus", &msg) &&
+                          msg == "Usage: setbinoc <0|1|on|off> [nightvision|0|1]",
+                      "OpticsState setbinoc rejects bogus mode token");
+                check(!op.executeConsoleCommand("setbinoc 1 nightvision extra", &msg) &&
+                          msg == "Usage: setbinoc <0|1|on|off> [nightvision|0|1]",
+                      "OpticsState setbinoc rejects extra arg");
+                check(!op.executeConsoleCommand("setscope 1 0 extra", &msg) &&
+                          msg == "Usage: setscope <0|1|on|off> [index]",
+                      "OpticsState setscope rejects extra arg");
+                check(!op.executeConsoleCommand("setscopefov 25 extra", &msg) &&
+                          msg == "Usage: setscopefov <fovInt>",
+                      "OpticsState setscopefov rejects extra arg");
+                check(!op.executeConsoleCommand("usebinoculars 1 extra", &msg) &&
+                          msg == "Usage: usebinoculars [0|1|on|off]",
+                      "OpticsState usebinoculars rejects extra arg");
+                check(!op.executeConsoleCommand("usenightvision 1 extra", &msg) &&
+                          msg == "Usage: usenightvision [0|1|on|off]",
+                      "OpticsState usenightvision rejects extra arg");
+                check(!op.executeConsoleCommand("usethermal 1 extra", &msg) &&
+                          msg == "Usage: usethermal [0|1|on|off]",
+                      "OpticsState usethermal rejects extra arg");
+                check(!op.executeConsoleCommand("loadscope extra", &msg) &&
+                          msg == "Usage: loadscope",
+                      "OpticsState loadscope rejects extra arg");
+                check(!op.executeConsoleCommand("usescope 1 extra", &msg) &&
+                          msg.rfind("Usage: usescope", 0) == 0,
+                      "OpticsState usescope rejects extra arg");
+                op.unloadScope();
+                check(!op.executeConsoleCommand("usescope 1", &msg) &&
+                          msg == "usescope requires loaded scope",
+                      "OpticsState usescope reports unloaded scope error");
+                check(!op.executeConsoleCommand("unusescope extra", &msg) &&
+                          msg == "Usage: unusescope",
+                      "OpticsState unusescope rejects extra arg");
+                check(!op.executeConsoleCommand("cl_scopeindex 2 extra", &msg) &&
+                          msg == "Usage: cl_scopeindex <int>",
+                      "OpticsState cl_scopeindex rejects extra arg");
+            }
+
+            // Direct HudScreenState::executeCommand outMessage symmetry.
+            {
+                pp::hud::HudScreenState sc;
+                std::string msg;
+                check(!sc.executeCommand("layout bad", &msg) &&
+                          msg == "Usage: layout s|h|sm <layer> [target]",
+                      "HudScreenState invalid syntax returns Usage");
+                check(!sc.executeCommand("layout s hudweapon", &msg) &&
+                          msg == "Usage: layout s|h|sm <layer> [target]",
+                      "HudScreenState layout s missing target returns Usage");
+                check(!sc.executeCommand("layout s hudweapon screens.scr:missing", &msg) &&
+                          msg == "Unknown layout slot: hudweapon screens.scr:missing",
+                      "HudScreenState unknown slot on show reports error");
+                check(!sc.executeCommand("layout h hudweapon screens.scr:missing", &msg) &&
+                          msg == "Unknown layout slot: hudweapon screens.scr:missing",
+                      "HudScreenState unknown slot on hide reports error");
+            }
         }
     }
 }

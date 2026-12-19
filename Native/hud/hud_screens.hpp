@@ -123,7 +123,7 @@ public:
     void hideLayer(std::string_view layer);
     void setBinocVisible(bool visible, float viewportW);
 
-    bool executeCommand(std::string_view command);
+    bool executeCommand(std::string_view command, std::string* outMessage = nullptr);
 
     bool isVisible(ScreenLayoutSlot slot) const noexcept;
     std::optional<ScreenLayoutSlot> activeInLayer(std::string_view layer) const noexcept;

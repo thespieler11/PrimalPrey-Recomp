@@ -186,30 +186,40 @@ void HudScreenState::setBinocVisible(bool visible, float viewportW) {
     }
 }
 
-bool HudScreenState::executeCommand(std::string_view command) {
+bool HudScreenState::executeCommand(std::string_view command, std::string* outMessage) {
     ScreenLayoutCommand parsed{};
     if (!parseLayoutCommand(command, parsed)) {
+        if (outMessage) *outMessage = "Usage: layout s|h|sm <layer> [target]";
         return false;
     }
 
     if (parsed.op == ScreenCommandOp::Hide) {
         if (parsed.target.empty()) {
             hideLayer(parsed.layer);
+            if (outMessage) *outMessage = std::string(command);
             return true;
         }
         auto slot = findScreenSlot(parsed.layer, parsed.target);
         if (!slot) {
+            if (outMessage) {
+                *outMessage = "Unknown layout slot: " + parsed.layer + " " + parsed.target;
+            }
             return false;
         }
         hide(*slot);
+        if (outMessage) *outMessage = std::string(command);
         return true;
     }
 
     auto slot = findScreenSlot(parsed.layer, parsed.target);
     if (!slot) {
+        if (outMessage) {
+            *outMessage = "Unknown layout slot: " + parsed.layer + " " + parsed.target;
+        }
         return false;
     }
     show(*slot, parsed.op == ScreenCommandOp::ShowModal);
+    if (outMessage) *outMessage = std::string(command);
     return true;
 }
 

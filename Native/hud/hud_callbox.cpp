@@ -392,14 +392,18 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     return layout;
 }
 
-bool CallBoxState::executeCommand(std::string_view command, HudScreenState* screens) {
+bool CallBoxState::executeCommand(std::string_view command,
+                                  HudScreenState* screens,
+                                  std::string* outMessage) {
     const auto tokens = splitTokens(command);
     if (tokens.empty()) {
+        if (outMessage) *outMessage = "Usage: callbox <on|off|next|prev|use|stop|select <dino>>";
         return false;
     }
     const std::string cmd = toLowerAscii(tokens[0]);
     if (cmd == "usecallbox") {
         if (tokens.size() > 2) {
+            if (outMessage) *outMessage = "Usage: usecallbox [0|1|on|off]";
             return false;
         }
         bool on = !isEquipped();
@@ -410,6 +414,7 @@ bool CallBoxState::executeCommand(std::string_view command, HudScreenState* scre
             } else if (arg == "0" || arg == "off" || arg == "false" || arg == "no") {
                 on = false;
             } else {
+                if (outMessage) *outMessage = "Usage: usecallbox [0|1|on|off]";
                 return false;
             }
         }
@@ -418,47 +423,88 @@ bool CallBoxState::executeCommand(std::string_view command, HudScreenState* scre
         } else {
             unequip(screens);
         }
+        if (outMessage) {
+            *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        }
         return true;
     }
-    if (tokens.size() < 2) {
+    if (cmd != "callbox") {
+        if (outMessage) *outMessage = "Unknown callbox command: " + cmd;
         return false;
     }
-    if (cmd != "callbox") {
+    if (tokens.size() < 2) {
+        if (outMessage) {
+            *outMessage = "Usage: callbox <on|off|equip|unequip|next|prev|use|call|stop|select <dino>>";
+        }
         return false;
     }
     const std::string action = toLowerAscii(tokens[1]);
     if (action == "select") {
         if (tokens.size() != 3) {
+            if (outMessage) *outMessage = "Usage: callbox select <dino>";
             return false;
         }
-        return selectByName(tokens[2]);
+        if (!selectByName(tokens[2])) {
+            if (outMessage) {
+                *outMessage = "Unknown callbox target: " + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (outMessage) {
+            *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        }
+        return true;
     }
     if (tokens.size() != 2) {
+        if (outMessage) *outMessage = "Usage: callbox " + action;
         return false;
     }
     if (action == "on" || action == "equip") {
         equip(screens);
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
         return true;
     }
     if (action == "off" || action == "unequip") {
         unequip(screens);
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
         return true;
     }
     if (action == "next") {
-        return cycleNext();
+        if (!cycleNext()) {
+            if (outMessage) *outMessage = "Callbox has no targets";
+            return false;
+        }
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        return true;
     }
     if (action == "prev") {
-        return cyclePrev();
+        if (!cyclePrev()) {
+            if (outMessage) *outMessage = "Callbox has no targets";
+            return false;
+        }
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        return true;
     }
     if (action == "use" || action == "call") {
         if (!isEquipped()) {
             equip(screens);
         }
-        return triggerCall();
+        if (!triggerCall()) {
+            if (outMessage) *outMessage = "Callbox has no targets";
+            return false;
+        }
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        return true;
     }
     if (action == "stop") {
-        return stopCall();
+        if (!stopCall()) {
+            if (outMessage) *outMessage = "Callbox is not calling";
+            return false;
+        }
+        if (outMessage) *outMessage = std::string("callbox=") + callBoxPhaseName(phase_);
+        return true;
     }
+    if (outMessage) *outMessage = "Unknown callbox action: " + action;
     return false;
 }
 
