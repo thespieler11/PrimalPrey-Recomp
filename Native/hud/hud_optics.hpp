@@ -140,6 +140,45 @@ int computeCrosshairVtable5() noexcept;
 int computeDeployableVtable5() noexcept;
 bool isEquipSharedVtable11() noexcept;
 
+// Shared equipment base-class init and stub constants grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDEDinoBait/SDEStasisMine/SDWFoam::vtable[1] (0x0045F1F0..0x0045F3B1):
+//     0x0045F250: "ModelFiles" (0x005F3838), lookup via [this+0xa4]/[this+0xa8].
+//     0x0045F29E: model scale 16.0f (0x41800000).
+//     0x0045F2B7: initial animation "Normal" (0x005F3844).
+//     0x0045F2F8: [this + 0x5c] = -1 (0xFFFFFFFF).
+//     0x0045F305..0x0045F36D: zeroes 9 dwords at [this + 0x28 .. +0x48].
+//     0x0045F37A: [this + 0x50] = 1.0f (0x3F800000).
+//     0x0045F399..0x0045F3A5: [this + 0x60] = 0 (u16), [this + 0x62] = 0 (u16).
+//     0x0045F3B1: [this + 0x14] = 0 (unlike SDECrosshair::vtable[1] which sets 1).
+// - Shared vtable[8]  (0x0043BF00..0x0043BF17): returns 1.0f (0x005C0EE8).
+// - Shared vtable[12] (0x0043BF40..0x0043BF53): returns 0.
+// - Shared vtable[14] (0x00462A62..0x00462A78): returns 1.
+// - Shared vtable[15..18] (0x0043BF60 / 0x0043BF80 / 0x0043BFA0 / 0x0043BFC0): return 0.
+inline constexpr std::size_t kEquipInitZeroDwordCount = 9;
+inline constexpr float kEquipSharedVtable8Scale = 1.0f;
+
+struct EquipBaseInitState {
+    const char* modelSource = kCrosshairModelSource;   // "ModelFiles" (0x005F3838)
+    const char* initialAnim = kCrosshairInitialAnim;   // "Normal" (0x005F3844)
+    float modelScale = kCrosshairInitModelScale;       // 0x0045F29E (16.0f)
+    float defaultAlpha = kCrosshairInitDefaultAlpha;   // [this + 0x50], 0x0045F37A (1.0f)
+    int handle = kCrosshairInitInvalidHandle;          // [this + 0x5c], 0x0045F2F8 (-1)
+    std::array<std::uint32_t, kEquipInitZeroDwordCount> transformZeroes{}; // [this + 0x28..0x48]
+    std::uint16_t stateWord60 = 0;                     // [this + 0x60], 0x0045F399
+    std::uint16_t stateWord62 = 0;                     // [this + 0x62], 0x0045F3A5
+    std::uint32_t flags = 0;                           // [this + 0x14], 0x0045F3B1
+};
+
+EquipBaseInitState initEquipBaseState() noexcept;
+float computeEquipSharedVtable8() noexcept;
+int computeEquipSharedVtable12() noexcept;
+int computeEquipSharedVtable14() noexcept;
+int computeEquipSharedVtable15() noexcept;
+int computeEquipSharedVtable16() noexcept;
+int computeEquipSharedVtable17() noexcept;
+int computeEquipSharedVtable18() noexcept;
+
 struct CrosshairRangefinderThrottle {
     bool initialized = false;
     std::uint32_t lastSampleMs = 0; // mirrors global [0x0070ECC0]

@@ -1790,3 +1790,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 96)
 - Build `2488` (`Run-AudioHud.ps1 -Action build -Num 2488`): built Release x64 targets cleanly (`Exit=0`, `6.16s`).
 - Full CTest `2489` (no filter, 82 tests): `82/82` passed (`100%`, `20.34 sec`, `Exit=0`).
+
+## Implemented (Turn 97)
+
+### 1. Shared Equipment Init & Vtable[8]/[12]/[14]/[15..18] Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared `SDEDinoBait` / `SDEStasisMine` / `SDWFoam` `vtable[1]` (`0x0045F1F0..0x0045F3B1`):
+  - Added `kEquipInitZeroDwordCount = 9` (`[this + 0x28..0x48]`), `EquipBaseInitState`, and `initEquipBaseState()` matching `"ModelFiles"` (`0x005F3838`), `"Normal"` (`0x005F3844`), scale `16.0f` (`0x41800000` at `0x0045F29E`), default alpha `1.0f` (`0x3F800000` at `0x0045F37A`, `[this + 0x50]`), invalid handle `-1` (`0xFFFFFFFF` at `0x0045F2F8`, `[this + 0x5c]`), zeroed `uint16_t` pair (`[this + 0x60]`, `[this + 0x62]`), and inactive flags `0` (`[this + 0x14]`, contrasting with `SDECrosshair::vtable[1]` setting `1`).
+- Grounded shared equipment vtable stubs:
+  - `computeEquipSharedVtable8()` (`0x0043BF00..0x0043BF17`, returns `1.0f` from `0x005C0EE8`, `kEquipSharedVtable8Scale = 1.0f`).
+  - `computeEquipSharedVtable12()` (`0x0043BF40..0x0043BF53`, returns `0`).
+  - `computeEquipSharedVtable14()` (`0x00462A62..0x00462A78`, returns `1`).
+  - `computeEquipSharedVtable15()`..`18()` (`0x0043BF60`, `0x0043BF80`, `0x0043BFA0`, `0x0043BFC0`, all return `0`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `initEquipBaseState()` defaults (including 9 zeroed transform dwords and `flags == 0`) and exact return values for `computeEquipSharedVtable8()`, `12()`, `14()`, and `15()`..`18()`.
+
+## Verification (Turn 97)
+- Build `2490` (`Run-AudioHud.ps1 -Action build -Num 2490`): built Release x64 targets cleanly (`Exit=0`, `5.98s`).
+- Full CTest `2491` (no filter, 82 tests): `82/82` passed (`100%`, `21.61 sec`, `Exit=0`).

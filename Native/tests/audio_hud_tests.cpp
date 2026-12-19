@@ -2633,6 +2633,29 @@ void testHudOptics() {
                   computeDeployableVtable5() == 1 &&
                   !isEquipSharedVtable11(),
               "crosshair/deployable vtable[5] (0 vs 1) and shared vtable[11] (false)");
+
+        // SDEDinoBait/SDEStasisMine/SDWFoam::vtable[1] (0x0045F1F0..0x0045F3B1)
+        // and shared equipment vtable[8]/[12]/[14]/[15..18].
+        auto eq = initEquipBaseState();
+        bool zeroesOk = true;
+        for (std::uint32_t v : eq.transformZeroes) {
+            if (v != 0u) zeroesOk = false;
+        }
+        check(std::string_view(eq.modelSource) == "ModelFiles" &&
+                  std::string_view(eq.initialAnim) == "Normal" &&
+                  eq.modelScale == 16.0f && eq.defaultAlpha == 1.0f &&
+                  eq.handle == -1 && zeroesOk &&
+                  eq.stateWord60 == 0 && eq.stateWord62 == 0 &&
+                  eq.flags == 0u && !isCrosshairFlagActive(eq.flags),
+              "initEquipBaseState matches shared vtable[1] defaults with flags=0");
+        check(computeEquipSharedVtable8() == 1.0f &&
+                  computeEquipSharedVtable12() == 0 &&
+                  computeEquipSharedVtable14() == 1 &&
+                  computeEquipSharedVtable15() == 0 &&
+                  computeEquipSharedVtable16() == 0 &&
+                  computeEquipSharedVtable17() == 0 &&
+                  computeEquipSharedVtable18() == 0,
+              "shared equipment vtable[8]/[12]/[14]/[15..18] return exact parity values");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.

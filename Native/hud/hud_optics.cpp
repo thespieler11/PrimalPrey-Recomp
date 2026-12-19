@@ -227,6 +227,56 @@ bool isEquipSharedVtable11() noexcept {
     return false;
 }
 
+EquipBaseInitState initEquipBaseState() noexcept {
+    // Mirrors SDEDinoBait/SDEStasisMine/SDWFoam::vtable[1] (0x0045F1F0..0x0045F3B1).
+    EquipBaseInitState state;
+    state.modelSource = kCrosshairModelSource;
+    state.initialAnim = kCrosshairInitialAnim;
+    state.modelScale = kCrosshairInitModelScale;
+    state.defaultAlpha = kCrosshairInitDefaultAlpha;
+    state.handle = kCrosshairInitInvalidHandle;
+    state.transformZeroes.fill(0u);
+    state.stateWord60 = 0;
+    state.stateWord62 = 0;
+    state.flags = 0u;
+    return state;
+}
+
+float computeEquipSharedVtable8() noexcept {
+    // Mirrors shared vtable[8] (0x0043BF00..0x0043BF17, fld [0x5c0ee8] = 1.0f).
+    return kEquipSharedVtable8Scale;
+}
+
+int computeEquipSharedVtable12() noexcept {
+    // Mirrors shared vtable[12] (0x0043BF40..0x0043BF53).
+    return 0;
+}
+
+int computeEquipSharedVtable14() noexcept {
+    // Mirrors shared vtable[14] (0x00462A62..0x00462A78).
+    return 1;
+}
+
+int computeEquipSharedVtable15() noexcept {
+    // Mirrors shared vtable[15] (0x0043BF60..0x0043BF73).
+    return 0;
+}
+
+int computeEquipSharedVtable16() noexcept {
+    // Mirrors shared vtable[16] (0x0043BF80..0x0043BF93).
+    return 0;
+}
+
+int computeEquipSharedVtable17() noexcept {
+    // Mirrors shared vtable[17] (0x0043BFA0..0x0043BFB3).
+    return 0;
+}
+
+int computeEquipSharedVtable18() noexcept {
+    // Mirrors shared vtable[18] (0x0043BFC0..0x0043BFD3).
+    return 0;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)
