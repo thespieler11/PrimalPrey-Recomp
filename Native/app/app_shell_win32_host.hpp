@@ -417,6 +417,16 @@ public:
 
     ShellHostStartupResult startup(int argc, const char* const* argv) {
         const ShellHostStartupResult res = initializeShellHost(hostSession_, argc, argv);
+        pendingResize_ = false;
+        pendingDisplayChange_ = false;
+        pendingDpiChange_ = false;
+        pendingPrevWidth_ = 0;
+        pendingPrevHeight_ = 0;
+        pendingDisplayChangeWidth_ = 0;
+        pendingDisplayChangeHeight_ = 0;
+        pendingPrevDpi_ = 0;
+        pendingDpiX_ = 0;
+        pendingDpiY_ = 0;
         if (!res.ok || res.exitEarly) {
             initialized_ = false;
             return res;
@@ -436,19 +446,9 @@ public:
             hostSession_.startup.effectiveFpsCap);
         closeRequested_ = false;
         minimized_ = false;
-        pendingResize_ = false;
-        pendingDisplayChange_ = false;
-        pendingDpiChange_ = false;
-        pendingPrevWidth_ = 0;
-        pendingPrevHeight_ = 0;
         lastClientWidth_ = 0;
         lastClientHeight_ = 0;
-        pendingDisplayChangeWidth_ = 0;
-        pendingDisplayChangeHeight_ = 0;
         windowDpi_ = kWin32DefaultDpi;
-        pendingPrevDpi_ = 0;
-        pendingDpiX_ = 0;
-        pendingDpiY_ = 0;
         budgetStats_.reset();
         lastShutdownSummary_.clear();
         initialized_ = true;

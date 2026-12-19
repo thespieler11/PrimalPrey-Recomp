@@ -24424,6 +24424,266 @@ void testHudPauseSettingsFooterDirtyAndCueRingEviction() {
     CHECK(tracker.history().empty());
 }
 
+void testHostEntryAndWin32HostRepeatedStartupBudgetEdgeCases() {
+    using namespace pp::app;
+    AppShellWin32Host host;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Run 1: valid startup with preset and FPS cap.
+    const char* argv1[] = {
+        "app_shell", "--width", "1920", "--height", "1080",
+        "--refresh", "144", "--no-vsync", "--fps-cap", "144", "--headless"
+    };
+    const auto s1 = host.startup(static_cast<int>(sizeof(argv1) / sizeof(argv1[0])), argv1);
+    CHECK(s1.ok && !s1.exitEarly && host.isInitialized());
+    CHECK(!host.shouldQuit());
+
+    // Queue pending resize/display/DPI events before a failed restart.
+    host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>((720 << 16) | 1280));
+    host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange, 32,
+        static_cast<std::intptr_t>((1080 << 16) | 1920));
+    host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged,
+        static_cast<std::uintptr_t>((144u << 16) | 144u), 0);
+    const auto r1 = host.stepFrame(1.0 / 144.0, 0.002, noop);
+    CHECK(r1.displayResized && r1.displayChanged && r1.dpiChanged);
+    CHECK(host.budgetStats().pacedFrames == 1);
+    CHECK(host.shutdown(false));
+    CHECK(!host.isInitialized());
+    CHECK(host.shouldQuit());
+
+    // Queue stale display event, then fail startup with invalid CLI arg.
+    host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+        static_cast<std::intptr_t>((600 << 16) | 800));
+    const char* argvBad[] = {"app_shell", "--fov", "999"};
+    const auto sBad = host.startup(static_cast<int>(sizeof(argvBad) / sizeof(argvBad[0])), argvBad);
+    CHECK(!sBad.ok && sBad.exitEarly && !host.isInitialized());
+
+    // Run 2: valid restart clears previous shutdown state, pending flags, and budget stats.
+    const char* argv2[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "60"};
+    const auto s2 = host.startup(static_cast<int>(sizeof(argv2) / sizeof(argv2[0])), argv2);
+    CHECK(s2.ok && !s2.exitEarly && host.isInitialized());
+    CHECK(!host.shouldQuit());
+    CHECK(host.lastShutdownSummary().empty());
+    CHECK(host.budgetStats().totalFrames == 0);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    const auto r2 = host.stepFrame(1.0 / 60.0, 0.005, noop);
+    CHECK(!r2.displayResized && !r2.displayChanged && !r2.dpiChanged);
+
+    // BudgetStats rolling-window edge cases: non-finite values, wrap-around, extreme percentiles.
+    Win32FrameBudgetStats stats;
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.5), 0.0));
+    FramePaceDecision nanDec{};
+    nanDec.active = true;
+    nanDec.overBudget = true;
+    nanDec.elapsedSeconds = std::numeric_limits<double>::quiet_NaN();
+    nanDec.targetFrameSeconds = std::numeric_limits<double>::infinity();
+    stats.record(nanDec, AppState::LiveHunt);
+    CHECK(stats.totalFrames == 1 && stats.pacedFrames == 1 && stats.overBudgetFrames == 1);
+    CHECK(std::isfinite(stats.maxElapsedSeconds) && approxEq(stats.maxElapsedSeconds, 0.0));
+    CHECK(std::isfinite(stats.maxOverBudgetSeconds) && approxEq(stats.maxOverBudgetSeconds, 0.0));
+
+    // Fill >64 frames with small values so the initial 0.050s spike rolls out of the window.
+    stats.reset();
+    FramePaceDecision spike{};
+    spike.active = true;
+    spike.elapsedSeconds = 0.050;
+    spike.targetFrameSeconds = 0.0166;
+    spike.overBudget = true;
+    stats.record(spike, AppState::Loading);
+
+    FramePaceDecision steady{};
+    steady.active = true;
+    steady.elapsedSeconds = 0.004;
+    steady.targetFrameSeconds = 0.0166;
+    steady.overBudget = false;
+    for (std::size_t i = 0; i < Win32FrameBudgetStats::kRecentWindowSize; ++i) {
+        stats.record(steady, AppState::LiveHunt);
+    }
+    CHECK(approxEq(stats.maxElapsedSeconds, 0.050, 1e-6));
+    CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.004, 1e-6));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(std::numeric_limits<double>::quiet_NaN()), 0.0));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(-std::numeric_limits<double>::infinity()), 0.004, 1e-6));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(std::numeric_limits<double>::infinity()), 0.004, 1e-6));
+    CHECK(stats.stateStats(AppState::Loading).overBudgetFrames == 1);
+    CHECK(stats.stateStats(AppState::LiveHunt).overBudgetFrames == 0);
+}
+
+void testFieldSessionBridgeMultiStepDynamicRefreshAndPauseResume() {
+    using namespace pp::app;
+
+    AppShell shell;
+    ContractSelection c{};
+    c.contractId = "bridge_audit";
+    c.title = "Bridge Audit";
+    c.zoneFile = "cretaceous13.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_audit";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    pp::GroundWalkState walkState{};
+    pp::GroundWalkConfig walkCfg{};
+    walkCfg.mouseSensitivity = 0.01f;
+
+    auto flatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    // First frame after completeLoad() consumes the router input-release flag.
+    RawFrameInput warmupIn{};
+    const auto warmup = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, warmupIn, flatGround, walkCfg);
+    CHECK(warmup.frame.inputReleased);
+    CHECK(approxEq(walkState.yaw, 0.0, 1e-6));
+
+    // Single multi-step frame (1/20 s = 3 fixed steps at 60 Hz): look delta must apply once.
+    RawFrameInput lookIn{};
+    lookIn.mouseDeltaX = 120.0f;
+    const auto multi1 = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 20.0, lookIn, flatGround, walkCfg, false, false, 1.0f);
+    CHECK(multi1.frame.stepsExecuted == 3);
+    const float yawAfterMulti1 = walkState.yaw;
+    CHECK(std::fabs(yawAfterMulti1) > 1e-4f);
+
+    // Pause frame drops deltas and advances zero steps.
+    RawFrameInput pauseIn{};
+    pauseIn.setKey(AppKey::Escape, true);
+    pauseIn.mouseDeltaX = 500.0f;
+    const auto pauseRep = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, pauseIn, flatGround, walkCfg, false, false, 2.0f);
+    CHECK(pauseRep.frame.state == AppState::PauseMenu);
+    CHECK(pauseRep.frame.stepsExecuted == 0);
+    CHECK(approxEq(walkState.yaw, yawAfterMulti1, 1e-6));
+
+    // Resume frame at 240 Hz step dt: accumulator stays clean and focused movement resumes.
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 240;
+    shell.setDisplay(disp);
+    RawFrameInput resumeIn{};
+    resumeIn.setKey(AppKey::Escape, true);
+    const auto resumeRep = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 240.0, resumeIn, flatGround, walkCfg);
+    CHECK(resumeRep.frame.state == AppState::LiveHunt);
+    CHECK(resumeRep.frame.stepsExecuted == 0);
+    CHECK(resumeRep.frame.interpolationAlpha >= 0.0 && resumeRep.frame.interpolationAlpha < 1.0);
+
+    // Focus loss during LiveHunt drops look delta and prevents simulation advance.
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    unfocused.mouseDeltaX = 400.0f;
+    const auto blurRep = advanceAppShellWithFieldSession(
+        shell, walkState, session, 0.05, unfocused, flatGround, walkCfg);
+    CHECK(blurRep.frame.stepsExecuted == 0);
+    CHECK(blurRep.frame.inputReleased);
+    CHECK(approxEq(walkState.yaw, yawAfterMulti1, 1e-6));
+
+    // Direct toFieldWeaponInput non-finite zoomDelta and released gating check.
+    FrameInputSnapshot snap{};
+    snap.primaryFire = true;
+    snap.reloadPressed = true;
+    const auto badZoom = toFieldWeaponInput(snap, true, std::numeric_limits<float>::quiet_NaN());
+    CHECK(badZoom.fireHeld && badZoom.reloadHeld && approxEq(badZoom.zoomDelta, 0.0));
+    snap.released = true;
+    const auto releasedWpn = toFieldWeaponInput(snap, true, 1.5f);
+    CHECK(!releasedWpn.fireHeld && !releasedWpn.reloadHeld && !releasedWpn.focused);
+    CHECK(approxEq(releasedWpn.zoomDelta, 0.0));
+}
+
+void testAppSettingsAndCliExtremeRoundTripStability() {
+    using namespace pp::app;
+
+    // 1. Extreme display/sensitivity/binding values survive serialize -> parse idempotently.
+    AppSettings extreme{};
+    extreme.display.width = 99999;
+    extreme.display.height = -50;
+    extreme.display.refreshHz = 1000;
+    extreme.display.mode = DisplayMode::ExclusiveFullscreen;
+    extreme.display.vsync = false;
+    extreme.display.verticalFovDegrees = 999.0f;
+    extreme.display.nearClip = 50.0f;
+    extreme.display.farClip = 10.0f;
+    extreme.display.aspectOverride = 99.0f;
+    extreme.sensitivity.mouseYawDegPerCount = 100.0f;
+    extreme.sensitivity.mousePitchDegPerCount = -1.0f;
+    extreme.sensitivity.moveDeadzone = 2.0f;
+    extreme.sensitivity.lookDeadzone = -0.5f;
+    extreme.sensitivity.scopeZoomSensMultiplier = 50.0f;
+    extreme.sensitivity.autoReload = false;
+    extreme.bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey = AppKey::Escape;
+    extreme.bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey = AppKey::Escape;
+
+    const std::string ini1 = serializeAppSettings(extreme);
+    AppSettings parsed1{};
+    const auto res1 = parseAppSettings(ini1, parsed1);
+    CHECK(res1.ok && res1.malformedLines == 0 && res1.ignoredKeys == 0);
+    CHECK(parsed1.display.width == 16384);
+    CHECK(parsed1.display.height == 200);
+    CHECK(parsed1.display.refreshHz == 500);
+    CHECK(approxEq(parsed1.display.verticalFovDegrees, 120.0));
+    CHECK(parsed1.display.farClip > parsed1.display.nearClip);
+    CHECK(approxEq(parsed1.display.aspectOverride, 6.0));
+    CHECK(parsed1.bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(parsed1.bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+
+    const std::string ini2 = serializeAppSettings(parsed1);
+    CHECK(ini1 == ini2);
+
+    // 2. Float underflow / overflow / NaN strings are rejected as ignored keys without corrupting defaults.
+    AppSettings base{};
+    base.display.verticalFovDegrees = 75.0f;
+    base.sensitivity.mouseYawDegPerCount = 0.12f;
+    const std::string badFloatIni =
+        "[display]\n"
+        "cl_fov=1e-100\n"
+        "nearClip=1e100\n"
+        "aspectOverride=NaN\n"
+        "[sensitivity]\n"
+        "mouseYawDegPerCount=inf\n";
+    const auto badRes = parseAppSettings(badFloatIni, base);
+    CHECK(badRes.ok);
+    CHECK(badRes.ignoredKeys == 4);
+    CHECK(approxEq(base.display.verticalFovDegrees, 75.0));
+    CHECK(approxEq(base.sensitivity.mouseYawDegPerCount, 0.12));
+
+    // 3. CLI extreme valid boundaries vs invalid overrides.
+    const char* validArgv[] = {
+        "app_shell", "--width=320", "--height=200", "--refresh=24",
+        "--fps-cap=0", "--fov=20", "--mode=exclusive"
+    };
+    const auto okCli = parseShellCliArgs(static_cast<int>(sizeof(validArgv) / sizeof(validArgv[0])), validArgv);
+    CHECK(okCli.ok);
+    DisplayConfig disp{};
+    int fpsCap = 120;
+    applyCliOverrides(okCli, disp, fpsCap);
+    CHECK(disp.width == 320 && disp.height == 200 && disp.refreshHz == 24);
+    CHECK(approxEq(disp.verticalFovDegrees, 20.0));
+    CHECK(disp.mode == DisplayMode::ExclusiveFullscreen);
+    CHECK(fpsCap == 0);
+
+    const char* badArgv[] = {"app_shell", "--width=1920", "--fps-cap=1001"};
+    const auto badCli = parseShellCliArgs(static_cast<int>(sizeof(badArgv) / sizeof(badArgv[0])), badArgv);
+    CHECK(!badCli.ok);
+    applyCliOverrides(badCli, disp, fpsCap);
+    CHECK(disp.width == 320 && fpsCap == 0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24708,6 +24968,9 @@ int main(int argc, char** argv) {
             testDisplayTimingFovSanitizationAndClockMaxDtInvariant();
             testWin32PumpInterleavedDisplaySizeDpiAndSysKeyKillFocus();
             testHudPauseSettingsFooterDirtyAndCueRingEviction();
+            testHostEntryAndWin32HostRepeatedStartupBudgetEdgeCases();
+            testFieldSessionBridgeMultiStepDynamicRefreshAndPauseResume();
+            testAppSettingsAndCliExtremeRoundTripStability();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

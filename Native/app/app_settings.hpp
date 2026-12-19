@@ -98,9 +98,10 @@ inline bool parseInt(std::string_view value, int& out) noexcept {
 inline bool parseFloat(std::string_view value, float& out) noexcept {
     const std::string t = trim(value);
     if (t.empty()) return false;
+    errno = 0;
     char* end = nullptr;
     const float v = std::strtof(t.c_str(), &end);
-    if (end == t.c_str() || *end != '\0' || !std::isfinite(v)) return false;
+    if (end == t.c_str() || *end != '\0' || errno == ERANGE || !std::isfinite(v)) return false;
     out = v;
     return true;
 }
