@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Port shared equipment/weapon `vtable[6]` display count & `vtable[4]` 5-channel timer step)
+- **Added:**
+  - `Native/core/field_weapon.hpp`: ported verified shared equipment/weapon helpers from `_local_disasm/disasm_gameplay.txt` (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):
+    - `vtable[6]` (`0x0045F194`; `SDEBinoc`, `SDWFoam`, `SDWRail`, +6 more): `kEquipmentModeDiscrete = 1` (`0x0045F1AE`), `kEquipmentChargeDisplayScale = 10.0f` (`.rdata 0x005C0FBC` @ `0x0045F1DB`), and `getEquipmentDisplayCount(mode, ammoCount, chargeValue)` (clamps discrete mode `[+0x170]` to `>= 0`; truncates `[+0x138] * 10.0f` otherwise).
+    - `vtable[4]` (`0x0045FF5E..0x00460115`; `SDEDinoBait`, `SDEStasisMine`, `SDWFoam`, +6 more): `kEquipmentTimerChannelCount = 5u`, `stepEquipmentTimerChannel`, and `stepEquipmentTimers` (for `[+0x144..0x154]` vs durations `[+0x158..0x168]`: advances by `dt` while `elapsed <= duration`, otherwise latches to `FLT_MAX` `0x7f7fffff`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 47 covering `getEquipmentDisplayCount` (discrete clamping, float truncation, NaN safety) and `stepEquipmentTimers` (boundary `elapsed == duration`, expiry latch to `FLT_MAX`, returned active bitmask).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2881` (`x64 Release build`, `Exit=0`, `24.44s`, `NOT_GAMING`, `idle=1275.56`, `ACQUIRED` -> `RELEASED`).
+  - `2882` (`x64 Release test`, `Exit=0`, `20.2s`, archive manifest verified, `NOT_GAMING`, `idle=1277.13`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2883` (`Win32 Release build`, `Exit=0`, `8.81s`, `NOT_GAMING`, `idle=1277.65`, `ACQUIRED` -> `RELEASED`).
+  - `2884` (`Win32 Release test`, `Exit=0`, `1.68s`, archive manifest verified, `NOT_GAMING`, `idle=1278.97`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Load and bind `rail_trail0000..0010.stx` per-frame SRVs in `FieldReticleOverlay` / `FieldBridge` / `zone_capture`)
 - **Added / wired:**
   - `Native/core/field_weapon.hpp`: added `kRailTrailStxBasenames[11]` (`"rail_trail0000.stx"` .. `"rail_trail0010.stx"`) and pure helper `railTrailFrameStxBasename(int frame)` corresponding to the exe's indexed `SRailTrail` texture table (`0x005F3FAC..0x005F3E6C`, confirmed against `0261-rail_trail0000.stx` .. `0271-rail_trail0010.stx` in the scratch STX corpus).

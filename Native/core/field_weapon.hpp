@@ -173,6 +173,52 @@ inline constexpr const char* railTrailFrameStxBasename(int frame) noexcept {
     return kRailTrailStxBasenames[frame];
 }
 
+// PrimalPrey.exe shared equipment/weapon vtable[6] (0x0045F194; SDEBinoc, SDWFoam, SDWRail, +6 more):
+//   - If [this+0x174] == 1 (discrete count mode): returns max(0, [this+0x170]).
+//   - Otherwise (charge/float mode): returns trunc([this+0x138] * 10.0f) (.rdata 0x005C0FBC @ 0x0045F1DB).
+inline constexpr std::int32_t kEquipmentModeDiscrete = 1;
+inline constexpr float kEquipmentChargeDisplayScale = 10.0f;
+
+inline std::int32_t getEquipmentDisplayCount(std::int32_t mode,
+                                             std::int32_t ammoCount,
+                                             float chargeValue) noexcept {
+    if (mode == kEquipmentModeDiscrete) {
+        return (ammoCount > 0) ? ammoCount : 0;
+    }
+    if (!std::isfinite(chargeValue)) {
+        return 0;
+    }
+    return static_cast<std::int32_t>(chargeValue * kEquipmentChargeDisplayScale);
+}
+
+// PrimalPrey.exe shared equipment/weapon vtable[4] (0x0045FF5E..0x00460115;
+// SDEDinoBait, SDEStasisMine, SDWFoam, +6 more):
+//   - 5 timer channels at [this+0x144..0x154] compared against durations at [this+0x158..0x168].
+//   - If elapsed <= duration (fcomp / test ah,0x41 / je): elapsed += dt.
+//   - Else: elapsed = FLT_MAX (0x7f7fffff) to latch expired.
+inline constexpr std::size_t kEquipmentTimerChannelCount = 5u;
+
+inline bool stepEquipmentTimerChannel(float& elapsed, float duration, float dt) noexcept {
+    if (elapsed <= duration) {
+        elapsed += dt;
+        return true;
+    }
+    elapsed = std::numeric_limits<float>::max();
+    return false;
+}
+
+inline std::uint32_t stepEquipmentTimers(float (&elapsed)[kEquipmentTimerChannelCount],
+                                         const float (&durations)[kEquipmentTimerChannelCount],
+                                         float dt) noexcept {
+    std::uint32_t activeMask = 0u;
+    for (std::size_t i = 0u; i < kEquipmentTimerChannelCount; ++i) {
+        if (stepEquipmentTimerChannel(elapsed[i], durations[i], dt)) {
+            activeMask |= (1u << i);
+        }
+    }
+    return activeMask;
+}
+
 struct FieldRailTrailStepResult {
     bool frameChanged = false;
     bool expired = false;

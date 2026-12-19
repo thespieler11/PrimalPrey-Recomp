@@ -4512,6 +4512,32 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!fallbackActor.foamed);
     }
 
+    // 47. Shared equipment/weapon vtable[6] (0x0045F194) & vtable[4] (0x0045FF5E..0x00460115)
+    {
+        // Discrete count mode ([+0x174] == 1): clamps negative to 0.
+        FR_REQUIRE(pp::getEquipmentDisplayCount(pp::kEquipmentModeDiscrete, 7, 9.9f) == 7);
+        FR_REQUIRE(pp::getEquipmentDisplayCount(pp::kEquipmentModeDiscrete, 0, 9.9f) == 0);
+        FR_REQUIRE(pp::getEquipmentDisplayCount(pp::kEquipmentModeDiscrete, -3, 9.9f) == 0);
+
+        // Charge/float mode ([+0x174] != 1): trunc(charge * 10.0f) (.rdata 0x005C0FBC).
+        FR_REQUIRE_NEAR(pp::kEquipmentChargeDisplayScale, 10.0, 1e-6);
+        FR_REQUIRE(pp::getEquipmentDisplayCount(0, 99, 1.29f) == 12);
+        FR_REQUIRE(pp::getEquipmentDisplayCount(2, 99, 0.0f) == 0);
+        FR_REQUIRE(pp::getEquipmentDisplayCount(0, 99, std::numeric_limits<float>::quiet_NaN()) == 0);
+
+        // 5-channel equipment timers ([+0x144..0x154] vs durations [+0x158..0x168]).
+        float elapsed[pp::kEquipmentTimerChannelCount] = {0.0f, 1.0f, 1.5f, 2.0f, 5.0f};
+        const float durations[pp::kEquipmentTimerChannelCount] = {1.0f, 1.0f, 1.0f, 2.5f, 4.0f};
+        const std::uint32_t mask = pp::stepEquipmentTimers(elapsed, durations, 0.5f);
+        // Active channels: 0 (0.0 <= 1.0), 1 (1.0 <= 1.0), 3 (2.0 <= 2.5) -> bitmask 0b01011 = 11.
+        FR_REQUIRE(mask == ((1u << 0) | (1u << 1) | (1u << 3)));
+        FR_REQUIRE_NEAR(elapsed[0], 0.5, 1e-6);
+        FR_REQUIRE_NEAR(elapsed[1], 1.5, 1e-6);
+        FR_REQUIRE(elapsed[2] == std::numeric_limits<float>::max());
+        FR_REQUIRE_NEAR(elapsed[3], 2.5, 1e-6);
+        FR_REQUIRE(elapsed[4] == std::numeric_limits<float>::max());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
