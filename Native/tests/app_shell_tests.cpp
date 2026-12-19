@@ -10333,6 +10333,225 @@ void testShellHudAndPauseSnapshotSettingsDiffClearsOnApplyAndRevert() {
     CHECK(driver.controller().shell().display().refreshHz == 120);
 }
 
+void testAudioCueRepeatedRestartHuntOrderingAndRingIntegrity() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(6);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "restart_ring_01";
+    entry.selection.title = "Restart Ring Hunt";
+    entry.selection.zoneFile = "ring.zon";
+    driver.controller().setCatalog({entry});
+
+    tracker.reset(driver);
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    RawFrameInput idle{};
+    idle.focused = true;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Sync tracker to LiveHunt before running repeated PauseMenu -> restartHunt() cycles.
+    auto step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    tracker.collectAndRecord(driver, step);
+    tracker.clearHistory();
+    CHECK(tracker.history().empty());
+
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        // Enter PauseMenu.
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+        const auto pauseCues = tracker.collectAndRecord(driver, step);
+        CHECK(!pauseCues.empty());
+        CHECK(pauseCues.front().id == ShellAudioCueId::StateEnterPauseMenu);
+
+        // Restart hunt from PauseMenu -> Loading.
+        CHECK(driver.restartHunt("Restart cycle"));
+        step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+        const auto restartCues = tracker.collectAndRecord(driver, step);
+        CHECK(restartCues.size() >= 2);
+        if (restartCues.size() >= 2) {
+            CHECK(restartCues[0].id == ShellAudioCueId::StateEnterLoading);
+            CHECK(restartCues[1].id == ShellAudioCueId::HuntRestarted);
+            CHECK(restartCues[1].detail == "restart_ring_01");
+        }
+
+        // Steady Loading frame must NOT re-emit StateEnterLoading or HuntRestarted.
+        step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+        const auto steadyLoadCues = tracker.collectAndRecord(driver, step);
+        for (const auto& ev : steadyLoadCues) {
+            CHECK(ev.id != ShellAudioCueId::StateEnterLoading);
+            CHECK(ev.id != ShellAudioCueId::HuntRestarted);
+        }
+
+        // Complete load back into LiveHunt.
+        CHECK(driver.completeLoad());
+        step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+        const auto liveCues = tracker.collectAndRecord(driver, step);
+        bool sawLive = false;
+        for (const auto& ev : liveCues) {
+            if (ev.id == ShellAudioCueId::StateEnterLiveHunt) {
+                sawLive = true;
+            }
+            CHECK(ev.id != ShellAudioCueId::HuntRestarted);
+        }
+        CHECK(sawLive);
+
+        // History ring must never exceed maxHistory.
+        CHECK(tracker.history().size() <= tracker.maxHistory());
+    }
+
+    // Ring contains only the most recent 6 cues from the final cycle.
+    CHECK(tracker.history().size() == 6);
+    const std::string histText = formatShellAudioCueHistory(tracker.history());
+    CHECK(histText.find("HuntRestarted(restart_ring_01)") != std::string::npos);
+    CHECK(histText.find("StateEnterLoading(Loading) -> HuntRestarted(restart_ring_01)") != std::string::npos);
+    CHECK(histText.find("StateEnterLiveHunt") != std::string::npos);
+}
+
+void testWin32WheelRemainderResetsOnKillFocusAndCaptureChanged() {
+    using namespace pp::app;
+
+    auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16;
+    };
+
+    // 1. Win32WindowPump: WM_KILLFOCUS and WM_CAPTURECHANGED clear fractional wheel remainder.
+    {
+        Win32WindowPump pump;
+        CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+
+        // Accumulate +60 (half of WHEEL_DELTA=120).
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+        auto snap = pump.consumeFrameInput();
+        CHECK(!snap.hasMouse(AppMouseBtn::WheelUp));
+        CHECK(!snap.hasMouse(AppMouseBtn::WheelDown));
+
+        // WM_KILLFOCUS clears remainder and drops focus.
+        CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0u, 0).handled);
+        CHECK(!pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+
+        // Refocus and add another +60: must NOT combine with stale remainder to pulse WheelUp.
+        CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0).handled);
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+        snap = pump.consumeFrameInput();
+        CHECK(!snap.hasMouse(AppMouseBtn::WheelUp));
+
+        // Flip direction to -60, hold 'W', then send WM_CAPTURECHANGED.
+        CHECK(pump.dispatchMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0).handled);
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-60), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == -60);
+        CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0u, 0).handled);
+        CHECK(pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+
+        // Another -60 must NOT pulse WheelDown, while held 'W' stays down.
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-60), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == -60);
+        snap = pump.consumeFrameInput();
+        CHECK(snap.focused);
+        CHECK(snap.hasKey(AppKey::W));
+        CHECK(!snap.hasMouse(AppMouseBtn::WheelDown));
+
+        // Full +120 notch pulses WheelUp cleanly.
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(120), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+        snap = pump.consumeFrameInput();
+        CHECK(snap.hasMouse(AppMouseBtn::WheelUp));
+    }
+
+    // 2. AppShellWin32Host forwarding preserves the same reset invariants.
+    {
+        AppShellWin32Host host;
+        CHECK(host.dispatchWindowMessage(win32_msg::kSetFocus, 0u, 0).handled);
+        CHECK(host.dispatchWindowMessage(win32_msg::kMouseWheel, packWheel(80), 0).handled);
+        CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 80);
+
+        CHECK(host.dispatchWindowMessage(win32_msg::kCaptureChanged, 0u, 0).handled);
+        CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 0);
+        CHECK(host.windowPump().isFocused());
+
+        CHECK(host.dispatchWindowMessage(win32_msg::kMouseWheel, packWheel(-80), 0).handled);
+        CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == -80);
+
+        CHECK(host.dispatchWindowMessage(win32_msg::kKillFocus, 0u, 0).handled);
+        CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 0);
+        CHECK(!host.windowPump().isFocused());
+    }
+}
+
+void testSettingsPresetSwitchWhileDirtyAndResetFromCompetitive() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+
+    // Commit HighRefreshCompetitive as the baseline.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+    CHECK(shell.display().refreshHz == 240);
+    CHECK(!shell.display().vsync);
+    CHECK(approxEq(shell.display().verticalFovDegrees, 90.0f));
+
+    // Switch to ControllerCouch while clean -> dirty with multi-field compact diff.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    const std::string couchSummary = formatSettingsDiffCompact(model, 0);
+    CHECK(!couchSummary.empty());
+    CHECK(couchSummary.find("changes") != std::string::npos);
+    const std::string couchDiff = model.diffSummaryLine(10);
+    CHECK(couchDiff.find("display.refresh_hz:240->60") != std::string::npos);
+    CHECK(couchDiff.find("display.vsync:false->true") != std::string::npos);
+    CHECK(couchDiff.find("display.cl_fov:90.0->68.0") != std::string::npos);
+    CHECK(couchDiff.find("input.toggle_crouch:false->true") != std::string::npos);
+
+    // Switch back to HighRefreshCompetitive while dirty: display/toggle keys match
+    // committed competitive values again, while deadzones inherited from working()
+    // remain dirty (HighRefreshCompetitive preserves custom deadzones).
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    const std::string residualDiff = model.diffSummaryLine(10);
+    CHECK(residualDiff.find("display.refresh_hz") == std::string::npos);
+    CHECK(residualDiff.find("display.vsync") == std::string::npos);
+    CHECK(residualDiff.find("display.cl_fov") == std::string::npos);
+    CHECK(residualDiff.find("input.toggle_crouch") == std::string::npos);
+    CHECK(residualDiff.find("input.move_deadzone") != std::string::npos);
+    CHECK(residualDiff.find("input.look_deadzone") != std::string::npos);
+
+    // Switch to ControllerCouch again, then resetWorkingToDefaults() -> dirty relative to committed competitive.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+    const std::string defaultCount = formatSettingsDiffCompact(model, 0);
+    CHECK(!defaultCount.empty());
+    CHECK(defaultCount != "0 changes");
+    const std::string defaultDiff = model.diffSummaryLine(10);
+    CHECK(defaultDiff.find("display.refresh_hz:240->") != std::string::npos);
+    CHECK(defaultDiff.find("display.vsync:false->true") != std::string::npos);
+    CHECK(defaultDiff.find("display.cl_fov:90.0->") != std::string::npos);
+
+    // revert() restores committed HighRefreshCompetitive values cleanly.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+    CHECK(model.working().display.refreshHz == 240);
+    CHECK(!model.working().display.vsync);
+    CHECK(approxEq(model.working().display.verticalFovDegrees, 90.0f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -10433,6 +10652,9 @@ int main(int argc, char** argv) {
             testWin32PumpSysKeyAltModifiedKeysClearOnKillFocus();
             testGameStateRouterFullCycleHistoryAndInputRelease();
             testShellHudAndPauseSnapshotSettingsDiffClearsOnApplyAndRevert();
+            testAudioCueRepeatedRestartHuntOrderingAndRingIntegrity();
+            testWin32WheelRemainderResetsOnKillFocusAndCaptureChanged();
+            testSettingsPresetSwitchWhileDirtyAndResetFromCompetitive();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

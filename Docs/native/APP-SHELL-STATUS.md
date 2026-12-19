@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5383` (`Run-AppShell.ps1 -Action build -Num 5383`): `Exit=0`, `9.61s` (after fixing `setVerticalFov` -> `setVerticalFovDegrees` caught in `5382`).
-- Full CTest `5384` (`Run-AppShell.ps1 -Action test -Num 5384`): `Exit=0`, `81/81` tests passed (`100%`, `22.24s` elapsed / `22.17s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5389` (`Run-AppShell.ps1 -Action build -Num 5389`): `Exit=0`, `9.17s` (after fixing `advanceFrame` lambda arg in `5385`/`5386` and matching `formatSettingsDiffCompact` format + residual deadzone behavior in `5387`/`5388`).
+- Full CTest `5390` (`Run-AppShell.ps1 -Action test -Num 5390`): `Exit=0`, `81/81` tests passed (`100%`, `21.03s` elapsed / `20.96s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellAudioCueTracker` + `PauseMenu` test verifying `HuntRestarted` cue ordering and history ring integrity across repeated `restartHunt()` cycles.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_MOUSEWHEEL` fractional accumulator remainder resets cleanly on `WM_KILLFOCUS` and `WM_CAPTURECHANGED`.
-3. Add a `SettingsMenuModel` + `ShellSettingsPreset` test verifying switching presets while dirty updates `formatSettingsDiffCompact(...)` accurately and `resetWorkingToDefaults()` marks dirty relative to committed competitive settings.
+1. Add a `ShellHostSession` + `AppSettings` round-trip test verifying CLI `--fov` / `--refresh` / `--vsync` overrides persist accurately across `shutdownShellHost` -> `initializeShellHost` reload.
+2. Add a `LoadingCoordinator` + `ShellAudioCueTracker` test verifying `LoadStageAdvanced` and `LoadFailed` cues with `formatShellAudioCueHistory` detail strings across multi-stage failure recovery.
+3. Add a `MenuNavigator` + `ShellController` test verifying `MainMenu` settings overlay open/close via `Escape` preserves active contract selection and resets `MenuNavEdgeTracker` on focus loss.
