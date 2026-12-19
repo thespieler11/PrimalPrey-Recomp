@@ -4290,7 +4290,11 @@ void testHudRuntimeDiagnostics() {
               msg.find("FONTS") != std::string::npos &&
               msg.find("SCREENS") != std::string::npos &&
               msg.find("OPTICS") != std::string::npos &&
-              msg.find("SPRITE <stem>") != std::string::npos,
+              msg.find("CALLBOX") != std::string::npos &&
+              msg.find("CROSSHAIR") != std::string::npos &&
+              msg.find("EQUIPMENT") != std::string::npos &&
+              msg.find("SPRITE <stem>") != std::string::npos &&
+              msg.find("SPRITES [prefix]") != std::string::npos,
           "hud help lists all diagnostic subcommands");
 
     msg.clear();
@@ -4360,10 +4364,68 @@ void testHudRuntimeDiagnostics() {
     check(msg.find("sprite not found: missing_stem") != std::string::npos,
           "hud sprite reports missing stem");
 
+    // Callbox diagnostics
+    hud.callBox().equip(&hud.screens());
+    msg.clear();
+    check(session.executeConsoleCommand("hud callbox", &msg), "hud callbox succeeds");
+    check(msg.find("phase=stand") != std::string::npos &&
+              msg.find("equipped=1") != std::string::npos &&
+              msg.find("0x005F1730") != std::string::npos &&
+              msg.find("selected=") != std::string::npos,
+          "hud callbox reports phase, VA, and selected target");
+
+    // Crosshair diagnostics (optics still binoc active -> showWeapon=0)
+    msg.clear();
+    check(session.executeConsoleCommand("hud crosshair", &msg), "hud crosshair succeeds");
+    check(msg.find("modelScale=16.0") != std::string::npos &&
+              msg.find("showWeapon=0") != std::string::npos &&
+              msg.find("raycastMs=250") != std::string::npos &&
+              msg.find("raycastRange=1024.0") != std::string::npos &&
+              msg.find("segments=10") != std::string::npos &&
+              msg.find("0x005C1B30") != std::string::npos,
+          "hud crosshair reports SDECrosshair constants and showWeapon");
+
+    // Equipment diagnostics
+    check(session.executeConsoleCommand("usestasismine", &msg), "usestasismine queues event");
+    check(session.executeConsoleCommand("usebait", &msg), "usebait queues event");
+    msg.clear();
+    check(session.executeConsoleCommand("hud equipment", &msg), "hud equipment succeeds");
+    check(msg.find("pending=2") != std::string::npos &&
+              msg.find("queue=stasismine,bait") != std::string::npos,
+          "hud equipment reports pending equipment queue");
+
+    // Sprites list diagnostics with and without prefix filter
+    HudSpriteMeta meta2{};
+    meta2.stem = "tsu_blip_dino";
+    meta2.filename = "0100-tsu_blip_dino.stx";
+    meta2.width = 32;
+    meta2.height = 32;
+    meta2.regionCount = 1;
+    meta2.hasAlphaMask = true;
+    hud.catalog().addEntry(meta2);
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud sprites", &msg), "hud sprites succeeds");
+    check(msg.find("matched=2") != std::string::npos &&
+              msg.find("hud_icon_0") != std::string::npos &&
+              msg.find("tsu_blip_dino") != std::string::npos,
+          "hud sprites lists all catalog entries");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud sprites tsu_", &msg),
+          "hud sprites prefix filter succeeds");
+    check(msg.find("matched=1") != std::string::npos &&
+              msg.find("total=2") != std::string::npos &&
+              msg.find("tsu_blip_dino") != std::string::npos &&
+              msg.find("hud_icon_0") == std::string::npos,
+          "hud sprites filters by prefix");
+
     check(!session.executeConsoleCommand("hud unknown", &msg),
           "hud rejects unknown subcommand");
     check(!session.executeConsoleCommand("hud sprite", &msg),
           "hud sprite rejects missing stem argument");
+    check(!session.executeConsoleCommand("hud sprites a b", &msg),
+          "hud sprites rejects extra arguments");
 }
 
 int main(int argc, char** argv) {

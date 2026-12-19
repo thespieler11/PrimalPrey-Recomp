@@ -215,7 +215,7 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     const std::string first = toLowerAscii(tokens[0]);
 
-    // hud <help|status|anchors|fonts|screens|optics|sprite <stem>>
+    // hud <help|status|anchors|fonts|screens|optics|callbox|crosshair|equipment|sprite <stem>|sprites [prefix]>
     if (first == "hud") {
         if (tokens.size() == 1 || (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
             ++stats_.consoleCommands;
@@ -246,6 +246,27 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (tokens.size() == 2 && sub == "optics") {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = formatOptics();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "callbox") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatCallBox();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "crosshair") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatCrosshair();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "equipment") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatEquipment();
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && sub == "sprites") {
+            const std::string_view prefix = (tokens.size() == 3) ? tokens[2] : std::string_view{};
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatSprites(prefix);
             return true;
         }
         if (tokens.size() == 3 && sub == "sprite") {
@@ -426,7 +447,11 @@ std::string HudRuntime::formatHelp() const {
            " FONTS - Shows f_16/f_11 bitmap font metrics and STX catalog size\n"
            " SCREENS - Shows active screens.scr layers and modal state\n"
            " OPTICS - Shows binoculars/scope mode, FOV, and showweapon rule\n"
-           " SPRITE <stem> - Shows STX catalog metadata for a sprite stem";
+           " CALLBOX - Shows SDECallBox phase, selected target, and lure list\n"
+           " CROSSHAIR - Shows SDECrosshair scale, showweapon, and bar thresholds\n"
+           " EQUIPMENT - Shows pending equipment events and HUD cvars\n"
+           " SPRITE <stem> - Shows STX catalog metadata for a sprite stem\n"
+           " SPRITES [prefix] - Lists STX catalog stems with optional prefix filter";
 }
 
 std::string HudRuntime::formatAnchors() const {
@@ -513,6 +538,61 @@ std::string HudRuntime::formatOptics() const {
     return oss.str();
 }
 
+std::string HudRuntime::formatCallBox() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "phase=" << callBoxPhaseName(callBox_.phase())
+        << " equipped=" << (callBox_.isEquipped() ? 1 : 0)
+        << " calling=" << (callBox_.isCalling() ? 1 : 0)
+        << " index=" << callBox_.selectedIndex()
+        << " targets=" << callBox_.targets().size()
+        << " elapsed=" << callBox_.elapsedCallSec()
+        << "/" << callBox_.callDurationSec()
+        << " pendingAudio=" << callBox_.pendingAudioEventCount()
+        << " (0x005F1730)";
+    if (const CallBoxTarget* sel = callBox_.selectedTarget()) {
+        oss << "\n selected=" << sel->dinoName
+            << " roar=" << sel->roarStem
+            << " range=" << sel->lureRangeMeters
+            << " special=" << (sel->isSpecialGroup ? 1 : 0);
+    }
+    return oss.str();
+}
+
+std::string HudRuntime::formatCrosshair() const {
+    const ReticleMode mode = optics_.activeReticleMode();
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "modelScale=" << kSdeCrosshairModelScale
+        << " showWeapon=" << (optics_.showsWeapon() ? 1 : 0)
+        << " raycastMs=" << kCrosshairTargetRaycastIntervalMs
+        << " raycastRange=" << kCrosshairTargetRaycastRange
+        << " segments=" << kCrosshairBarSegmentCount
+        << " paletteStride=" << kCrosshairBarPaletteStride
+        << " activeReticle=" << reticleSpriteStem(mode, ReticleColor::Neutral)
+        << " (0x005C1B30)";
+    return oss.str();
+}
+
+std::string HudRuntime::formatEquipment() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "cl_huddepth=" << clHudDepth_
+        << " cl_lgunimage=" << (config_.clLgunImage ? 1 : 0)
+        << " cl_fov=" << optics_.baseFovDeg()
+        << " tsu_key=" << (showTsuKeyLegend_ ? 1 : 0)
+        << " pending=" << pendingEquipmentEvents_.size()
+        << " drained=" << stats_.drainedEquipmentEvents;
+    if (!pendingEquipmentEvents_.empty()) {
+        oss << " queue=";
+        for (std::size_t i = 0; i < pendingEquipmentEvents_.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << equipmentUseKindName(pendingEquipmentEvents_[i]);
+        }
+    }
+    return oss.str();
+}
+
 bool HudRuntime::formatSpriteInfo(std::string_view stem, std::string& outMessage) const {
     const std::string normalized = HudSpriteCatalog::normalizeStxStem(stem);
     const HudSpriteMeta* meta = catalog_.find(normalized);
@@ -528,6 +608,30 @@ bool HudRuntime::formatSpriteInfo(std::string_view stem, std::string& outMessage
         << " alpha=" << (meta->hasAlphaMask ? 1 : 0);
     outMessage = oss.str();
     return true;
+}
+
+std::string HudRuntime::formatSprites(std::string_view prefix) const {
+    const std::string lowerPrefix = toLowerAscii(prefix);
+    std::vector<const HudSpriteMeta*> matches;
+    for (const auto& [stem, meta] : catalog_.entries()) {
+        if (lowerPrefix.empty() ||
+            toLowerAscii(stem).rfind(lowerPrefix, 0) == 0) {
+            matches.push_back(&meta);
+        }
+    }
+    std::ostringstream oss;
+    oss << "matched=" << matches.size()
+        << " total=" << catalog_.size();
+    if (!lowerPrefix.empty()) {
+        oss << " prefix=" << lowerPrefix;
+    }
+    for (const HudSpriteMeta* m : matches) {
+        oss << "\n " << m->stem
+            << " " << m->width << "x" << m->height
+            << " r=" << m->regionCount
+            << " a=" << (m->hasAlphaMask ? 1 : 0);
+    }
+    return oss.str();
 }
 
 void HudRuntime::reset() noexcept {

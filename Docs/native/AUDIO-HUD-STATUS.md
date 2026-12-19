@@ -1205,3 +1205,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 62)
 - Build `2391` (`Run-AudioHud.ps1 -Action build -Num 2391`): built Release x64 targets including `PreyAudioHudTests.exe` cleanly in `3.15s` (`Exit=0`).
 - Full CTest `2392` (no filter, 82 tests): `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).
+
+## Implemented (Turn 63)
+
+### 1. HUD (`Native/hud/hud_layout.hpp`, `Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `HudSpriteCatalog::entries()` const accessor returning the sorted `std::map<std::string, HudSpriteMeta>`.
+- Extended `HudRuntime` diagnostic formatters and console routing with:
+  - `formatCallBox()` (`hud callbox`): reports `SDECallBox` (`0x005F1730`) phase (`inactive`/`stand`/`call`), equipped/calling flags, selected index/target count, elapsed/duration, pending audio events, and selected target (`dinoName`, `roarStem`, `lureRangeMeters`, `isSpecialGroup`).
+  - `formatCrosshair()` (`hud crosshair`): reports `SDECrosshair` (`0x005C1B30`) `kSdeCrosshairModelScale` (`16.0`), `showWeapon`, raycast throttle/range (`250` ms / `1024.0`), 10-segment bar count, palette stride (`+3`), and active reticle stem.
+  - `formatEquipment()` (`hud equipment`): reports `cl_huddepth`, `cl_lgunimage`, `cl_fov`, `tsu_key`, pending/drained equipment event counts, and queued `EquipmentUseKind` names.
+  - `formatSprites(prefix)` (`hud sprites [prefix]`): deterministically lists STX catalog stems with optional case-insensitive prefix filter, dimensions, region count, and alpha flag.
+- Updated `formatHelp()` to list `CALLBOX`, `CROSSHAIR`, `EQUIPMENT`, and `SPRITES [prefix]`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Expanded `testHudRuntimeDiagnostics()` to verify `hud callbox` (`phase=stand`, `0x005F1730`), `hud crosshair` (`modelScale=16.0`, `showWeapon=0`, `raycastMs=250`, `raycastRange=1024.0`, `segments=10`, `0x005C1B30`), `hud equipment` (`pending=2`, `queue=stasismine,bait`), `hud sprites` (all entries + prefix filter `tsu_`), updated `hud help`, and extra-argument rejection on `hud sprites a b`.
+
+## Verification (Turn 63)
+- Build `2393` (`Run-AudioHud.ps1 -Action build -Num 2393`): Release x64 built cleanly (`Exit=0`, `11.63s`).
+- Full CTest `2394`: `81/82` passed; `audio_hud_synthetic` caught `"phase=idle"` vs authentic `callBoxPhaseName(CallBoxPhase::Idle)` returning `"stand"`. Fixed test assertion.
+- Rebuild `2395` (`Run-AudioHud.ps1 -Action build -Num 2395`): Release x64 built cleanly (`Exit=0`, `3.13s`).
+- Full CTest `2396` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).

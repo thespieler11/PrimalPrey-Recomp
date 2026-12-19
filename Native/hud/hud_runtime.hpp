@@ -89,7 +89,7 @@ public:
                           const HudRuntimeInputs& inputs = {});
 
     // Unified HUD console command dispatcher handling:
-    //   "hud <help|status|anchors|fonts|screens|optics|sprite <stem>>"
+    //   "hud <help|status|anchors|fonts|screens|optics|callbox|crosshair|equipment|sprite <stem>|sprites [prefix]>"
     //   "layout s|h|sm <layer> [target]"     -> HudScreenState
     //   "[set] cl_hud <0|1|on|off>"
     //   "[set] cl_ammostring <0|1|on|off>"
@@ -115,7 +115,11 @@ public:
     std::string formatFonts() const;
     std::string formatScreens() const;
     std::string formatOptics() const;
+    std::string formatCallBox() const;
+    std::string formatCrosshair() const;
+    std::string formatEquipment() const;
     bool formatSpriteInfo(std::string_view stem, std::string& outMessage) const;
+    std::string formatSprites(std::string_view prefix = {}) const;
 
     void reset() noexcept;
 

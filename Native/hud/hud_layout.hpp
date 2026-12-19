@@ -412,6 +412,7 @@ public:
     void addEntry(HudSpriteMeta meta);
     const HudSpriteMeta* find(std::string_view stem) const;
     std::size_t size() const noexcept { return byStem_.size(); }
+    const std::map<std::string, HudSpriteMeta>& entries() const noexcept { return byStem_; }
 
     // Derive BitmapFontMetrics from loaded hud_icon_0..hud_icon_9 textures.
     // Returns false and leaves `out` unchanged if none of the digit textures exist.
