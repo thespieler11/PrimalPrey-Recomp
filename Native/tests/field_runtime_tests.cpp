@@ -6251,6 +6251,55 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(pp::computeDinosaurStunDelaySpeedScale(0.0f, 1.0f), 0.2, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurStunDelaySpeedScale(-0.5f, 1.0f), 0.2, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurStunDelaySpeedScale(0.5f, 0.0f), 0.2, 1e-5);
+
+        // wildlifeStunDelaySpeedFactor helper: 1.0 when inactive, scaled curve when Awake & pending.
+        pp::ActorVitalState stunVs{};
+        stunVs.status = pp::ActorVitalStatus::Awake;
+        stunVs.sleepDelaySeconds = 2.0f;
+        stunVs.sleepPendingSeconds = 0.0f;
+        FR_REQUIRE_NEAR(pp::wildlifeStunDelaySpeedFactor(stunVs), 1.0, 1e-6);
+        stunVs.sleepPendingSeconds = 0.6f;
+        FR_REQUIRE_NEAR(pp::wildlifeStunDelaySpeedFactor(stunVs), 0.5, 1e-5);
+        stunVs.status = pp::ActorVitalStatus::Asleep;
+        FR_REQUIRE_NEAR(pp::wildlifeStunDelaySpeedFactor(stunVs), 1.0, 1e-6);
+
+        // stepWildlifeAgent applies stun-delay speed multiplier during sleepPendingSeconds.
+        pp::WildlifeSpeciesTuning sp{};
+        sp.wanderSpeed = 4.0f;
+        sp.wanderTurnRate = 10.0f;
+        sp.waypointArrivalRadius = 0.2f;
+        sp.maxSlopeRadians = 1.0f;
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeAgent normalA{};
+        normalA.id = 7701u;
+        normalA.position = {0.0f, 0.0f, 0.0f};
+        normalA.behavior = pp::WildlifeBehaviorState::Wander;
+        normalA.waypoint = {0.0f, 0.0f, 20.0f};
+        normalA.stateDurationSeconds = 5.0f;
+        normalA.vitals.sleepThreshold = 100.0f;
+        normalA.vitals.sleepDelaySeconds = 2.0f;
+
+        pp::WildlifeAgent delayedA = normalA;
+        delayedA.id = 7702u;
+        delayedA.vitals.sleepMeter = 100.0f;
+        delayedA.vitals.sleepPendingSeconds = 0.7f; // after dt=0.1s -> 0.6s remaining -> 0.6/2.0+0.2 = 0.5
+
+        pp::WildlifeMissionTuning mt{};
+        pp::WildlifePlayerStimulus stim{};
+        const auto rNorm = pp::stepWildlifeAgent(normalA, stim, 0.1f, sp, mt, flatGround);
+        const auto rDelayed = pp::stepWildlifeAgent(delayedA, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(rNorm.moved && rDelayed.moved);
+        FR_REQUIRE_NEAR(rNorm.stunDelaySpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rDelayed.stunDelaySpeedScale, 0.5, 1e-5);
+        FR_REQUIRE_NEAR(rDelayed.horizontalDistance, rNorm.horizontalDistance * 0.5f, 1e-4);
+        FR_REQUIRE_NEAR(delayedA.vitals.sleepPendingSeconds, 0.6, 1e-5);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

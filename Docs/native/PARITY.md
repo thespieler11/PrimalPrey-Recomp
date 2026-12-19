@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SDinosaur` stun-delay speed multiplier into `wildlife.hpp` movement during `sleepPendingSeconds`)
+- **Changed:**
+  - `Native/core/wildlife.hpp`:
+    - Added `wildlifeStunDelaySpeedFactor(const ActorVitalState&)` returning `1.0` when not `Awake` or no `sleepPendingSeconds` countdown is active, otherwise calling `computeDinosaurStunDelaySpeedScale(vitals.sleepPendingSeconds, vitals.sleepDelaySeconds)` (`0x0044D9B5..0x0044DA20`, floor `0.2f` at `0x005C0EF8`).
+    - Added `WildlifeStepResult::stunDelaySpeedScale` (`1.0f` default) and multiplied `speedScale` in `stepWildlifeAgent` by `stunDelayScale` after `stepActorVitalState` updates `sleepPendingSeconds`.
+  - `Native/renderer/field_runtime.hpp`:
+    - Updated stale `shrinkScale` range comment from `[0.25, 1.0]` to `[0.1, 1.0] (0x0044BFC5/0x0044BFD8)`.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Extended block 77 with `wildlifeStunDelaySpeedFactor` checks (inactive, active `0.5f`, asleep `1.0f`) and a `stepWildlifeAgent` movement comparison verifying `sleepPendingSeconds` `0.7s -> 0.6s` over `dt=0.1s` with `sleepDelaySeconds=2.0s` yields `stunDelaySpeedScale=0.5f` and half the horizontal travel distance.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3025` (`x64 Release build`): failed compile (`turnRateRadians` typo in new test; fixed to `wanderTurnRate`).
+  - `3026` (`x64 Release build`): `Exit=0`, `9.98s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3027` (`x64 Release test`): failed `field_runtime_synthetic` (`78/79`) because test passed `dt=0.2f` which `maxDtSeconds=0.1f` clamped (`0.8 - 0.1 = 0.7 -> 0.55`); updated test to `sleepPendingSeconds=0.7f, dt=0.1f`.
+  - `3028`/`3029` (`x64 Release build`): cancelled while queued behind sibling lane `unity-lock` (`NOT_GAMING`; no `3028*`/`3029*` files written).
+  - `3030` (`x64 Release build`): `Exit=0`, `9.87s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3031` (`x64 Release test`): `Exit=0`, `20.54s` (`20.46s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3032` (`Win32 Release build`): `Exit=0`, `9.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3033` (`Win32 Release test`): `Exit=0`, `1.09s` (`1.01s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Wiring `stunDelaySpeedScale` into visual actor animation playback speed (`ActorPlaybackScene`), wiring `computeDinosaurShrinkScaleStep` into `ShotEffectMode::Shrink` payload path (still uses `[0, 100]` shell mapping), exact `SDENightVision` tint/alpha curve, and `SPlayer` `WalkSpeed`/`RunSpeed` / eye-height values.
+
 ## 2026-12-19 (Port original binary `SDinosaur` shrink floor `0.1f`, `TranqPoints`/`StunDelayTime` defaults, and stun-delay speed curve)
 - **Changed:**
   - `Native/core/shot_trace.hpp`:

@@ -588,6 +588,7 @@ struct WildlifeStepResult {
     GroundRejectReason rejectReason = GroundRejectReason::None;
     float clampedDtSeconds = 0.0f;
     float horizontalDistance = 0.0f;
+    float stunDelaySpeedScale = 1.0f;
     float sightSignal = 0.0f;
     float noiseSignal = 0.0f;
     float scentSignal = 0.0f;
@@ -1145,6 +1146,18 @@ inline double wildlifeShrinkSpeedFactor(const ActorVitalState& vitals) noexcept 
                : 1.0;
 }
 
+// Mirrors SDinosaur stun-delay speed multiplier (0x0044D9B5..0x0044DA20):
+// returns 1.0 when no StunDelayTime countdown is active; otherwise returns
+// computeDinosaurStunDelaySpeedScale(sleepPendingSeconds, sleepDelaySeconds) in [0.2, 1.0].
+inline double wildlifeStunDelaySpeedFactor(const ActorVitalState& vitals) noexcept {
+    if (vitals.status != ActorVitalStatus::Awake ||
+        !(std::isfinite(vitals.sleepPendingSeconds) && vitals.sleepPendingSeconds > 0.0f)) {
+        return 1.0;
+    }
+    return static_cast<double>(
+        computeDinosaurStunDelaySpeedScale(vitals.sleepPendingSeconds, vitals.sleepDelaySeconds));
+}
+
 inline float resolveDinosaurExeSpeed(const WildlifeSpeciesTuning& species,
                                      std::uint32_t exeState,
                                      float scaleFactor = 1.0f,
@@ -1569,8 +1582,12 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     // 4. Behavior state machine.
     agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
     const Point startPos = agent.position;
+    const float stunDelayScale = static_cast<float>(wildlifeStunDelaySpeedFactor(agent.vitals));
+    result.stunDelaySpeedScale = stunDelayScale;
     const double speedScale =
-        dw::sanitizeNonNegativeD(mission.speedScale) * wildlifeShrinkSpeedFactor(agent.vitals);
+        dw::sanitizeNonNegativeD(mission.speedScale) *
+        wildlifeShrinkSpeedFactor(agent.vitals) *
+        static_cast<double>(stunDelayScale);
     const dw::ReactionPolicy policy = dw::resolveReactionPolicy(species, mission);
     const double arrivalRadius = dw::sanitizeNonNegativeD(species.waypointArrivalRadius);
 

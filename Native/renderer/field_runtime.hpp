@@ -210,7 +210,7 @@ struct FieldActorSyncState {
     float initialPitchRadians = 0.0f;
     float initialRollRadians = 0.0f;
     float scale = 1.0f;
-    float shrinkScale = 1.0f; // ActorVitalState::shrinkScale [0.25, 1.0]
+    float shrinkScale = 1.0f; // ActorVitalState::shrinkScale [0.1, 1.0] (0x0044BFC5/0x0044BFD8)
     GroundRejectReason initialPlacementReason = GroundRejectReason::None;
 
     Point position{0.0f, 0.0f, 0.0f};
