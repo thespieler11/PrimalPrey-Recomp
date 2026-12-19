@@ -346,7 +346,8 @@ struct RenderDrawBatcher {
         item.materialStem = VisualMaterialCache::normalizeStem(materialStem);
         item.meshId = meshId;
         item.materialId = materialId;
-        item.cameraDistance = std::isfinite(cameraDistance) ? cameraDistance : 0.0f;
+        item.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         item.sortKey = cache.computeSortKey(item.materialStem, materialId);
         item.drawState = cache.drawStateOrDefault(item.materialStem);
         item.fogEnabled = cache.isFogEnabled(item.materialStem);
@@ -1737,6 +1738,7 @@ struct SubmissionInvariantReport {
             static_cast<std::uint16_t>(sk & 0xFFFFULL) != item.materialId;
         if (static_cast<std::size_t>(item.pass) >= kVisualDrawPassCount ||
             !std::isfinite(item.cameraDistance) ||
+            item.cameraDistance < 0.0f ||
             !alphaRefFinite ||
             item.drawState.addressU != item.drawState.addressV ||
             static_cast<std::uint8_t>(item.drawState.alpha) >

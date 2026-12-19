@@ -11004,6 +11004,79 @@ void testEquipAndModelCameraDistanceSanitizationSynthetic() {
           "submitModelByStem falls back negative/NaN cameraDistance to 0.0f");
 }
 
+void testDrawBatcherAndFloraAlphaSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+    const float ninf = -std::numeric_limits<float>::infinity();
+    VisualMaterialCache cache{};
+    cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    cache.loadFromSss("branches",
+                      "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"128\"\n}\n");
+
+    // 1. RenderDrawBatcher::submit clamps negative and non-finite cameraDistance to 0.0f.
+    {
+        RenderDrawBatcher batcher{};
+        batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 1u, 0u, -7.5f);
+        batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 2u, 0u, qnan);
+        batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 3u, 0u, pinf);
+        batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 4u, 0u, ninf);
+        batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 5u, 0u, 9.25f);
+        check(batcher.items.size() == 5u &&
+                  approx(batcher.items[0].cameraDistance, 0.0f) &&
+                  approx(batcher.items[1].cameraDistance, 0.0f) &&
+                  approx(batcher.items[2].cameraDistance, 0.0f) &&
+                  approx(batcher.items[3].cameraDistance, 0.0f) &&
+                  approx(batcher.items[4].cameraDistance, 9.25f),
+              "RenderDrawBatcher::submit clamps negative and non-finite cameraDistance to 0.0f");
+
+        VisualFrameState frame{};
+        const VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
+        check(validateVisualSubmission(sub).ok(),
+              "sanitized draw batch passes validateVisualSubmission");
+
+        // 2. validateVisualSubmission rejects negative cameraDistance directly injected.
+        VisualDrawSubmission badDist = sub;
+        badDist.sortedItems[0].cameraDistance = -1.0f;
+        check(validateVisualSubmission(badDist).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+              "validateVisualSubmission rejects negative item.cameraDistance");
+    }
+
+    // 3. Helper forwarders inherit negative/non-finite cameraDistance sanitization.
+    {
+        RenderDrawBatcher batcher{};
+        (void)submitFloraByAssetRule(batcher, cache, "conifer.SSM", 10u, 0u, -4.0f);
+        (void)submitWeaponModelByStem(batcher, cache, "v_rifle.SSM", 11u, 0u, qnan);
+        check(batcher.items.size() == 2u &&
+                  approx(batcher.items[0].cameraDistance, 0.0f) &&
+                  approx(batcher.items[1].cameraDistance, 0.0f),
+              "submitFloraByAssetRule and submitWeaponModelByStem sanitize cameraDistance");
+    }
+
+    // 4. evaluateVegetationBillboardAlpha returns 0.0f for NaN/Inf/negative distances.
+    check(approx(evaluateVegetationBillboardAlpha(qnan), 0.0f) &&
+              approx(evaluateVegetationBillboardAlpha(pinf), 0.0f) &&
+              approx(evaluateVegetationBillboardAlpha(ninf), 0.0f) &&
+              approx(evaluateVegetationBillboardAlpha(-0.5f), 0.0f),
+          "evaluateVegetationBillboardAlpha returns 0.0f for non-finite and negative distances");
+    check(approx(evaluateVegetationBillboardAlpha(0.0f), 1.0f) &&
+              approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw * 0.5f), 1.0f) &&
+              approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw), 0.0f),
+          "evaluateVegetationBillboardAlpha preserves normal LOD fade values");
+
+    // 5. computeDinoEffectiveSpeed returns 0.0f on float multiplication overflow.
+    {
+        DinoLocomotionSpeedInput in{};
+        in.hasAnimData = true;
+        in.rawState = 4; // run
+        in.runSpeed = 1e25f;
+        in.baseSpeedFactor = 1e20f;
+        in.instanceScale = 1.0f;
+        check(computeDinoEffectiveSpeed(in) == 0.0f,
+              "computeDinoEffectiveSpeed returns 0.0f on overflow");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11136,6 +11209,7 @@ int main(int argc, char** argv) {
         testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic();
         testWeatherBatchDistAndRigWindSanitizationSynthetic();
         testEquipAndModelCameraDistanceSanitizationSynthetic();
+        testDrawBatcherAndFloraAlphaSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

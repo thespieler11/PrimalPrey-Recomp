@@ -271,7 +271,7 @@ inline bool isWithinVegetationLodDistance(float distanceRaw) noexcept {
 // Computes a smooth billboard fade factor [0..1] across the trailing 15% of
 // kVegetationLodDistanceRaw (returns 0 beyond the cutoff).
 inline float evaluateVegetationBillboardAlpha(float distanceRaw) noexcept {
-    if (distanceRaw < 0.0f || distanceRaw > kVegetationLodDistanceRaw) {
+    if (!std::isfinite(distanceRaw) || distanceRaw < 0.0f || distanceRaw > kVegetationLodDistanceRaw) {
         return 0.0f;
     }
     constexpr float kFadeStart = kVegetationLodDistanceRaw * 0.85f;
@@ -1487,7 +1487,8 @@ inline float computeDinoMaxRunSpeed(const DinoLocomotionSpeedInput& in) noexcept
 // Mirrors SDinosaur::vtable[37] (0x0044D838) target speed scaled by effectiveScale.
 inline float computeDinoEffectiveSpeed(const DinoLocomotionSpeedInput& in) noexcept {
     const DinoLocomotionSpeedResult r = computeDinoLocomotionSpeed(in);
-    return r.targetSpeed * r.effectiveScale;
+    const float eff = r.targetSpeed * r.effectiveScale;
+    return std::isfinite(eff) ? eff : 0.0f;
 }
 
 // Verified .rdata modifier constants from SDinosaur::vtable[37] (0x0044D838):
