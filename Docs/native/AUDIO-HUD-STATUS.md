@@ -3217,3 +3217,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2794`: Release x64 succeeded cleanly (`Exit=0`, `9.14s`). (Build `2791` caught a duplicate local variable name `reticleFinite`, renamed to `extReticleFinite`; build `2792` succeeded; CTest `2793` caught the existing `measureTextWidth` `0.0f` overflow-guard test, preserved.)
   - Full CTest `2795`: `82/82` passed (`100%`, `21.36 sec`, `Exit=0`).
+
+## Turn 193 — Enlarge `hud_wind` and `hud_binoc_range` Format Buffers Against Truncation
+- **Changed**:
+  - `Native/hud/hud_layout.cpp`:
+    - Enlarged `hud_wind` `std::snprintf` buffer from `char buf[64]` to `char buf[128]` so extreme finite `windSpeedMps` (e.g. `FLT_MAX`, ~104 formatted chars) never truncates mid-string.
+    - Enlarged `hud_binoc_range` `std::snprintf` buffer from `char rbuf[96]` to `char rbuf[128]` for safe headroom under extreme finite `distanceMeters` and `zoomFactor`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `hud_wind` and `hud_binoc_range` do not truncate or produce `inf` when given `FLT_MAX` wind speed, distance, and zoom inputs.
+- **Verification**:
+  - Build `2796`: Release x64 succeeded cleanly (`Exit=0`, `9.85s`).
+  - Full CTest `2797`: `82/82` passed (`100%`, `21.15 sec`, `Exit=0`).

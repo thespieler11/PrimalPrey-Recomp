@@ -743,7 +743,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             (std::isfinite(snapshot.vitals.windSpeedMps) && snapshot.vitals.windSpeedMps > 0.0f)
                 ? snapshot.vitals.windSpeedMps
                 : 0.0f;
-        char buf[64];
+        char buf[128];
         std::snprintf(buf, sizeof(buf), "WIND %.0f DEG %.1f MPH (%.1f MPS)",
                       static_cast<double>(normalizeAngleDeg(snapshot.vitals.windDirDeg)),
                       static_cast<double>(mpsToMph(windSpeedMps)),
@@ -908,7 +908,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
                                 snapshot.binocTarget.zoomFactor > 1.0f)
                                    ? snapshot.binocTarget.zoomFactor
                                    : 1.0f;
-        char rbuf[96];
+        char rbuf[128];
         std::snprintf(rbuf, sizeof(rbuf), "%.0fm  %.0f DEG  %.1fx",
                       static_cast<double>(safeDist),
                       static_cast<double>(normalizeAngleDeg(snapshot.binocTarget.bearingDeg)),

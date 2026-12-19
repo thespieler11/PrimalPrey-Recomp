@@ -11008,6 +11008,45 @@ object HexDino
                     }
                     check(extReticleFinite,
                           "computeReticleLayout stays finite under FLT_MAX viewport and spread");
+
+                    pp::hud::HudConfig windCfg{};
+                    windCfg.viewportWidth = 800.0f;
+                    windCfg.viewportHeight = 600.0f;
+                    windCfg.clHud = true;
+                    windCfg.clShowWind = true;
+                    pp::hud::HudSnapshot windSnap{};
+                    windSnap.vitals.windDirDeg = 45.0f;
+                    windSnap.vitals.windSpeedMps = maxF;
+                    windSnap.binocTarget.active = true;
+                    windSnap.binocTarget.targetName = "TRex";
+                    windSnap.binocTarget.distanceMeters = maxF;
+                    windSnap.binocTarget.bearingDeg = 90.0f;
+                    windSnap.binocTarget.zoomFactor = maxF;
+                    const auto extHud = pp::hud::computeHudLayout(windCfg, windSnap);
+                    bool foundWind = false;
+                    bool windUntruncated = false;
+                    bool foundBinocRange = false;
+                    bool binocRangeUntruncated = false;
+                    for (const auto& t : extHud.texts) {
+                        if (t.id == "hud_wind") {
+                            foundWind = true;
+                            windUntruncated =
+                                t.text.find(" MPH (") != std::string::npos &&
+                                t.text.find("inf") == std::string::npos &&
+                                t.text.size() >= 5 &&
+                                t.text.compare(t.text.size() - 5, 5, " MPS)") == 0;
+                        } else if (t.id == "hud_binoc_range") {
+                            foundBinocRange = true;
+                            binocRangeUntruncated =
+                                t.text.find(" DEG  ") != std::string::npos &&
+                                t.text.find("inf") == std::string::npos &&
+                                !t.text.empty() && t.text.back() == 'x';
+                        }
+                    }
+                    check(foundWind && windUntruncated,
+                          "hud_wind does not truncate or produce inf under FLT_MAX windSpeedMps");
+                    check(foundBinocRange && binocRangeUntruncated,
+                          "hud_binoc_range does not truncate or produce inf under FLT_MAX telemetry");
                 }
             }
         }
