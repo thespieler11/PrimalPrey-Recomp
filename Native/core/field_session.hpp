@@ -528,6 +528,7 @@ public:
         weaponConfig_ = config_.weapon;
         weaponState_ = makeFieldWeaponState(weaponConfig_);
         crosshairState_ = FieldCrosshairState{};
+        deployableEquipment_ = DeployableEquipmentState{};
         weaponLoopSoundActive_ = false;
         weaponLoopSoundName_ = nullptr;
         railTrails_.clear();
@@ -589,6 +590,39 @@ public:
     void setCrosshairAttachments(bool binocActive, bool scopeActive) noexcept {
         crosshairState_.binocActive = binocActive;
         crosshairState_.scopeActive = scopeActive;
+    }
+
+    void setCrosshairBarInputs(std::int32_t styleFlagB8,
+                               std::int32_t valueA4,
+                               std::int32_t valueBC) noexcept {
+        crosshairState_.barStyleFlagB8 = styleFlagB8;
+        crosshairState_.barValueA4 = valueA4;
+        crosshairState_.barValueBC = valueBC;
+    }
+
+    CrosshairBarFrames crosshairBarFrames() const noexcept {
+        return crosshairState_.barFrames();
+    }
+
+    const DeployableEquipmentState& deployableEquipment() const noexcept {
+        return deployableEquipment_;
+    }
+
+    DinoBaitDeployResult deployDinoBait(std::uintptr_t spawnedInstance,
+                                        bool decrementRemaining = true) noexcept {
+        return deployableEquipment_.deployDinoBait(spawnedInstance, decrementRemaining);
+    }
+
+    bool reclaimDinoBait(std::uintptr_t reclaimedInstance) noexcept {
+        return deployableEquipment_.reclaimDinoBait(reclaimedInstance);
+    }
+
+    StasisMineDeployResult deployStasisMine(std::uintptr_t spawnedInstance) noexcept {
+        return deployableEquipment_.deployStasisMine(spawnedInstance);
+    }
+
+    bool reclaimStasisMine() noexcept {
+        return deployableEquipment_.reclaimStasisMine();
     }
 
     void setWeaponExeState(std::int16_t exeWeaponState, std::uint32_t exeWeaponFlags) noexcept {
@@ -1390,6 +1424,7 @@ private:
     FieldWeaponConfig weaponConfig_{};
     FieldWeaponState weaponState_{};
     FieldCrosshairState crosshairState_{};
+    DeployableEquipmentState deployableEquipment_{};
     bool weaponLoopSoundActive_ = false;
     const char* weaponLoopSoundName_ = nullptr;
     std::vector<FieldRailTrailInstance> railTrails_;

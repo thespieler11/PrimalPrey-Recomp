@@ -1,5 +1,27 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire deployable equipment & crosshair bar frames into `FieldSession`; port `TrophyRoomMapBehavior` vtable[0..8])
+- **Added / Wired:**
+  - `Native/core/field_weapon.hpp`:
+    - Added `DeployableEquipmentState` wrapping `SDEDinoBait` (`vt=0x005C1B94`), `SDEStasisMine` (`vt=0x005C1C78`), and `Reclaimer::vtable[2]/[4]` (`vt=0x005C447C`) fields and helpers (`deployDinoBait`, `reclaimDinoBait`, `deployStasisMine`, `reclaimStasisMine`).
+    - Added `barStyleFlagB8` (`[this+0xb8]`), `barValueA4` (`[this+0xa4]`), `barValueBC` (`[this+0xbc]`), and `barFrames()` to `FieldCrosshairState` (`SDECrosshair::vtable[4]`, `0x0044010A..0x0044021F`).
+  - `Native/core/field_session.hpp`: added `deployableEquipment_` (reset in `FieldSession::reset()`), `deployableEquipment()`, `deployDinoBait()`, `reclaimDinoBait()`, `deployStasisMine()`, `reclaimStasisMine()`, `setCrosshairBarInputs()`, and `crosshairBarFrames()`.
+  - `Native/core/field_objectives.hpp`: ported `MapBehaviors::TrophyRoomMapBehavior` (`vt=0x005C2994`) verified constants and helpers:
+    - `vtable[0]` (`0x0047998B..0x004799D0`): `kTrophyRoomMinHour = 4`, `kTrophyRoomMaxHour = 20`, `kTrophyRoomDefaultHour = 6`, `normalizeTrophyRoomHour`.
+    - `vtable[1]` (`0x004799D3..0x00479A2E`): `kTrophyRoomLoaderScreen = "loader:load_trophy"`.
+    - `vtable[2]` (`0x00479A8F..0x00479AE3`): `kTrophyRoomSessionEndCommand = "session end 1"`.
+    - `vtable[3]` (`0x00479A31..0x00479A8C`): `kTrophyRoomPrizeDialogCommand = "gameinfo screens.scr:prizedialog"`.
+    - `vtable[5]` (`0x0047CA80..0x0047CA93`): `trophyRoomAllowsDefaultFlag()` (`false`).
+    - `vtable[6]` (`0x00479AFA..0x00479B34`): `applyTrophyRoomInitParams`.
+    - `vtable[7]` (`0x00479B37..0x00479C44`): `kTrophyRoomLastHunterKey = "last_hunter"`.
+    - `vtable[8]` (`0x00479C47..0x00479D10`): `kTrophyRoomSpawnRadius = 10.0f` (`0x41200000`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 52 covering `FieldSession` deployable equipment deploy/reclaim/empty-dialog/reset, crosshair bar frame selection, and `TrophyRoomMapBehavior` helpers.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2904` (`x64 Release build`, `Exit=0`, `25.38s`, `NOT_GAMING`, `idle=1307.34`, `ACQUIRED` -> `RELEASED`).
+  - `2905` (`x64 Release test`, `Exit=0`, `20.68s`, archive manifest verified, `NOT_GAMING`, `idle=1307.91`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `Win32 Release build` (`2906`): **Not verified** — `Run.ps1` produced no output after 120s (unity-lock contention); canceled cleanly.
+- **Still pending (placeholders):** `SDEDinoBait::vtable[13]` tail past `0x00441BA1` (decrement placement & spawn physics), full `"usescope"` tail past `0x463F9B`/`0x465168`/`0x466DAB`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port `SDEDinoBait`/`SDEStasisMine` deploy, `SDWShrink` vtable[15]/[16], and `SDECrosshair` vtable[4] bar frame selector)
 - **Added:**
   - `Native/core/field_weapon.hpp`:

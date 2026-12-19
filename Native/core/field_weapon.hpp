@@ -494,6 +494,32 @@ inline constexpr CrosshairBarFrames selectCrosshairBarFrames(std::int32_t styleF
     return CrosshairBarFrames{frameA, frameB, frameC, selected};
 }
 
+// Lightweight deployable equipment inventory backing SDEDinoBait (vt=0x005C1B94),
+// SDEStasisMine (vt=0x005C1C78), and Reclaimer vtable[2]/[4] (vt=0x005C447C).
+struct DeployableEquipmentState {
+    std::int32_t dinoBaitCount = static_cast<std::int32_t>(kDinoBaitMaxCount); // [bait+0x16c]
+    std::array<std::uintptr_t, kReclaimerMultiSlotCount> dinoBaitSlots{};      // [bait+0x194..0x19c]
+    std::int32_t stasisMineCount = 1;                                          // [mine+0x16c]
+    std::uintptr_t stasisMineSlot = 0u;                                        // [mine+0x194]
+
+    DinoBaitDeployResult deployDinoBait(std::uintptr_t spawnedInstance,
+                                        bool decrementRemaining = true) noexcept {
+        return deployDinoBaitSlot(dinoBaitCount, dinoBaitSlots, spawnedInstance, decrementRemaining);
+    }
+
+    bool reclaimDinoBait(std::uintptr_t reclaimedInstance) noexcept {
+        return reclaimMultiSlotEquipment(dinoBaitCount, dinoBaitSlots, reclaimedInstance);
+    }
+
+    StasisMineDeployResult deployStasisMine(std::uintptr_t spawnedInstance) noexcept {
+        return deployStasisMineSlot(stasisMineCount, stasisMineSlot, spawnedInstance);
+    }
+
+    bool reclaimStasisMine() noexcept {
+        return reclaimSingleSlotEquipment(stasisMineCount, stasisMineSlot);
+    }
+};
+
 struct FieldRailTrailStepResult {
     bool frameChanged = false;
     bool expired = false;
@@ -594,6 +620,9 @@ struct FieldCrosshairState {
     bool binocActive = false;
     bool scopeActive = false;
     std::uint32_t flags = 1u;
+    std::int32_t barStyleFlagB8 = 0; // SDECrosshair::vtable[4] [this+0xb8]
+    std::int32_t barValueA4 = 0;     // SDECrosshair::vtable[4] [this+0xa4]
+    std::int32_t barValueBC = 0;     // SDECrosshair::vtable[4] [this+0xbc]
 
     bool showWeaponViewmodel() const noexcept {
         return shouldShowWeaponViewmodel(binocActive, scopeActive);
@@ -601,6 +630,10 @@ struct FieldCrosshairState {
 
     bool visible() const noexcept {
         return isCrosshairVisible(flags);
+    }
+
+    CrosshairBarFrames barFrames() const noexcept {
+        return selectCrosshairBarFrames(barStyleFlagB8, barValueA4, barValueBC);
     }
 };
 

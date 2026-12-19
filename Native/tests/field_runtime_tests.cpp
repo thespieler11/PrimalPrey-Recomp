@@ -4803,6 +4803,75 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(barAltA.selectedFrame == 3);
     }
 
+    // 52) FieldSession deployable equipment inventory, crosshair bar frame inputs,
+    //     and MapBehaviors::TrophyRoomMapBehavior (vt=0x005C2994) rules.
+    {
+        pp::FieldSession session(pp::FieldSessionConfig{});
+        FR_REQUIRE(session.deployableEquipment().dinoBaitCount == 3);
+        FR_REQUIRE(session.deployableEquipment().stasisMineCount == 1);
+
+        const auto bait0 = session.deployDinoBait(0x1001u);
+        FR_REQUIRE(bait0.deployed && bait0.slotIndex == 0);
+        FR_REQUIRE(session.deployableEquipment().dinoBaitCount == 2);
+        FR_REQUIRE(session.deployableEquipment().dinoBaitSlots[0] == 0x1001u);
+
+        const auto bait1 = session.deployDinoBait(0x1002u);
+        FR_REQUIRE(bait1.deployed && bait1.slotIndex == 1);
+        FR_REQUIRE(session.deployableEquipment().dinoBaitCount == 1);
+        FR_REQUIRE(session.reclaimDinoBait(0x1001u));
+        FR_REQUIRE(session.deployableEquipment().dinoBaitCount == 2);
+        FR_REQUIRE(session.deployableEquipment().dinoBaitSlots[0] == 0u);
+        FR_REQUIRE(session.deployableEquipment().dinoBaitSlots[1] == 0x1002u);
+
+        const auto mine0 = session.deployStasisMine(0x2001u);
+        FR_REQUIRE(mine0.deployed && !mine0.showItemUsedDialog);
+        FR_REQUIRE(session.deployableEquipment().stasisMineCount == 0);
+        FR_REQUIRE(session.deployableEquipment().stasisMineSlot == 0x2001u);
+
+        const auto mineEmpty = session.deployStasisMine(0x2002u);
+        FR_REQUIRE(!mineEmpty.deployed && mineEmpty.showItemUsedDialog);
+        FR_REQUIRE(std::string(mineEmpty.messageKey) == "screens.scr:itemuseddialog");
+        FR_REQUIRE(mineEmpty.messageDurationMs == 5000u);
+
+        FR_REQUIRE(session.reclaimStasisMine());
+        FR_REQUIRE(session.deployableEquipment().stasisMineCount == 1);
+        FR_REQUIRE(session.deployableEquipment().stasisMineSlot == 0u);
+
+        session.setCrosshairBarInputs(1, 0, 0);
+        const auto sessionBar = session.crosshairBarFrames();
+        FR_REQUIRE(sessionBar.frameA == 3 && sessionBar.frameB == 4 &&
+                   sessionBar.frameC == 5 && sessionBar.selectedFrame == 5);
+
+        session.reset();
+        FR_REQUIRE(session.deployableEquipment().dinoBaitCount == 3);
+        FR_REQUIRE(session.deployableEquipment().stasisMineCount == 1);
+        FR_REQUIRE(session.deployableEquipment().stasisMineSlot == 0u);
+        FR_REQUIRE(session.crosshairBarFrames().selectedFrame == 2);
+
+        // TrophyRoomMapBehavior (0x0047998B..0x0047CA80)
+        FR_REQUIRE(pp::normalizeTrophyRoomHour(3) == 6);
+        FR_REQUIRE(pp::normalizeTrophyRoomHour(4) == 4);
+        FR_REQUIRE(pp::normalizeTrophyRoomHour(12) == 12);
+        FR_REQUIRE(pp::normalizeTrophyRoomHour(20) == 20);
+        FR_REQUIRE(pp::normalizeTrophyRoomHour(21) == 6);
+        FR_REQUIRE(std::string(pp::kTrophyRoomLoaderScreen) == "loader:load_trophy");
+        FR_REQUIRE(std::string(pp::kTrophyRoomSessionEndCommand) == "session end 1");
+        FR_REQUIRE(std::string(pp::kTrophyRoomPrizeDialogCommand) == "gameinfo screens.scr:prizedialog");
+        FR_REQUIRE(std::string(pp::kTrophyRoomLastHunterKey) == "last_hunter");
+        FR_REQUIRE(pp::kTrophyRoomSpawnRadius == 10.0f);
+        FR_REQUIRE(!pp::trophyRoomAllowsDefaultFlag());
+
+        std::int32_t out4 = 99;
+        std::int32_t out70 = 7;
+        std::int32_t out74 = 8;
+        pp::applyTrophyRoomInitParams(0, out4, out70, out74);
+        FR_REQUIRE(out4 == 99 && out70 == 0 && out74 == 0);
+        out70 = 5;
+        out74 = 6;
+        pp::applyTrophyRoomInitParams(3, out4, out70, out74);
+        FR_REQUIRE(out4 == 3 && out70 == 0 && out74 == 0);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

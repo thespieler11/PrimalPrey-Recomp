@@ -1272,4 +1272,46 @@ private:
     std::vector<RecordedTargetTake> recordedTakes_;
 };
 
+// ---------------------------------------------------------------------------
+// PrimalPrey.exe MapBehaviors::TrophyRoomMapBehavior (vt=0x005C2994)
+//   - vtable[0] (0x0047998B..0x004799D0): time-of-day hour bounds [4, 20], fallback 6.
+//   - vtable[1] (0x004799D3..0x00479A2E): loader screen "loader:load_trophy".
+//   - vtable[2] (0x00479A8F..0x00479AE3): exit command "session end 1".
+//   - vtable[3] (0x00479A31..0x00479A8C): prize dialog "gameinfo screens.scr:prizedialog".
+//   - vtable[5] (0x0047CA80..0x0047CA93): returns false (0).
+//   - vtable[6] (0x00479AFA..0x00479B34): copies [this+4] -> [out+4] if >= 1; clears [out+0x70], [out+0x74].
+//   - vtable[7] (0x00479B37..0x00479C44): reads config key "last_hunter".
+//   - vtable[8] (0x00479C47..0x00479D10): spawns trophy with float arg 10.0f (0x41200000).
+// ---------------------------------------------------------------------------
+inline constexpr std::int32_t kTrophyRoomMinHour = 4;
+inline constexpr std::int32_t kTrophyRoomMaxHour = 20;     // 0x14 @ 0x004799AE
+inline constexpr std::int32_t kTrophyRoomDefaultHour = 6;  // @ 0x004799B9
+inline constexpr const char* kTrophyRoomLoaderScreen = "loader:load_trophy";
+inline constexpr const char* kTrophyRoomSessionEndCommand = "session end 1";
+inline constexpr const char* kTrophyRoomPrizeDialogCommand = "gameinfo screens.scr:prizedialog";
+inline constexpr const char* kTrophyRoomLastHunterKey = "last_hunter";
+inline constexpr float kTrophyRoomSpawnRadius = 10.0f;     // 0x41200000 @ 0x00479C94
+
+inline constexpr std::int32_t normalizeTrophyRoomHour(std::int32_t hour) noexcept {
+    if (hour < kTrophyRoomMinHour || hour > kTrophyRoomMaxHour) {
+        return kTrophyRoomDefaultHour;
+    }
+    return hour;
+}
+
+inline constexpr bool trophyRoomAllowsDefaultFlag() noexcept {
+    return false;
+}
+
+inline void applyTrophyRoomInitParams(std::int32_t behaviorField4,
+                                      std::int32_t& outField4,
+                                      std::int32_t& outField70,
+                                      std::int32_t& outField74) noexcept {
+    if (behaviorField4 >= 1) {
+        outField4 = behaviorField4;
+    }
+    outField70 = 0;
+    outField74 = 0;
+}
+
 } // namespace pp
