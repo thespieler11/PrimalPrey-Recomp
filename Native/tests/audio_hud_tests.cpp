@@ -10264,6 +10264,25 @@ object HexDino
                 check(!sc.executeCommand("layout h binocinfo\rlayout h hud", &msg) &&
                           msg == "Single-line layout command required.",
                       "HudScreenState rejects CR multi-line command");
+
+                // Trailing/leading CR/LF must not be stripped away before single-line validation.
+                check(!hr.executeConsoleCommand("hud help\n", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects trailing LF command");
+                check(!hr.executeConsoleCommand("\rhud status", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects leading CR command");
+                check(!hr.executeConsoleCommand("   \r\n   ", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects whitespace-only CRLF command");
+
+                pp::hud::ScreenLayoutCommand parsed{};
+                check(!pp::hud::parseLayoutCommand("layout s gameinfo\nscreens.scr:windialog", parsed),
+                      "parseLayoutCommand rejects embedded LF");
+                check(!pp::hud::parseLayoutCommand("layout h binocinfo\n", parsed),
+                      "parseLayoutCommand rejects trailing LF");
+                check(!pp::hud::parseLayoutCommand("layout h binocinfo\r\n", parsed),
+                      "parseLayoutCommand rejects trailing CRLF");
             }
         }
     }

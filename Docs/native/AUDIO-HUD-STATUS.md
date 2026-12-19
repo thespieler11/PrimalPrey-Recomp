@@ -2946,3 +2946,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2734`: Release x64 succeeded cleanly (`Exit=0`, `8.86s`).
   - Full CTest `2735`: `82/82` passed (`100%`, `21.38 sec`, `Exit=0`).
+
+## Turn 173 — `HudRuntime` & `parseLayoutCommand` Raw Newline Rejection
+- **Changed**:
+  - `Native/hud/hud_runtime.cpp`:
+    - Moved the `find_first_of("\r\n")` check ahead of `trimAscii(command)` in `HudRuntime::executeConsoleCommand` so leading/trailing `\r`/`\n` (e.g. `"hud help\n"`, `"\rhud status"`, `"   \r\n   "`) are rejected with `"Single-line HUD command required."` instead of being trimmed away.
+  - `Native/hud/hud_screens.cpp`:
+    - Rejected `\r`/`\n` at the top of `parseLayoutCommand` and removed `\r`/`\n` from its token delimiters so direct callers get the same single-line guarantee as `HudScreenState::executeCommand`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 6 regression assertions covering trailing/leading/whitespace-only `\r`/`\n` in `HudRuntime::executeConsoleCommand` and embedded/trailing `\r`/`\n` in `parseLayoutCommand`.
+- **Verification**:
+  - Build `2736`: Release x64 succeeded cleanly (`Exit=0`, `7.74s`).
+  - Full CTest `2737`: `82/82` passed (`100%`, `20.79 sec`, `Exit=0`).

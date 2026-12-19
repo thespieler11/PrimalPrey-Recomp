@@ -105,10 +105,13 @@ std::string formatLayoutCommand(ScreenCommandOp op, ScreenLayoutSlot slot) {
 }
 
 bool parseLayoutCommand(std::string_view command, ScreenLayoutCommand& out) {
+    if (command.find_first_of("\r\n") != std::string_view::npos) {
+        return false;
+    }
     std::vector<std::string> tokens;
     std::string cur;
     for (char c : command) {
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        if (c == ' ' || c == '\t') {
             if (!cur.empty()) {
                 tokens.push_back(std::move(cur));
                 cur.clear();
