@@ -11987,6 +11987,63 @@ void testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic() {
           "advanceSessionTimeOfDay sanitizes non-finite and negative wind fields");
 }
 
+void testWaterAndWeaponAnimDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. WaterSurfaceState::shorelineFoamFactor and reflectionFactor stay accurate & bounded.
+    WaterSurfaceState water{};
+    water.elevationRaw = 10.0f;
+    water.shorelineFoamWidthRaw = 2.0f;
+    water.ripplePhaseRad = static_cast<float>(1.5707963267948966); // pi/2 -> wave == 1.0
+    water.reflectivity = 0.4f;
+    check(std::fabs(water.shorelineFoamFactor(9.0f) - 0.5f) < 1e-5f,
+          "shorelineFoamFactor matches double math at pi/2 ripple phase");
+    check(std::fabs(water.reflectionFactor(0.0f) - 1.0f) < 1e-6f &&
+              std::fabs(water.reflectionFactor(1.0f) - 0.4f) < 1e-6f &&
+              std::fabs(water.reflectionFactor(0.5f) - (0.4f + 0.6f * 0.03125f)) < 1e-5f,
+          "reflectionFactor matches double Schlick Fresnel values");
+
+    // 2. buildWaterReflectionParams blends water fog & sky clear color in double.
+    SkyTodFrame sky{};
+    sky.lighting.clearColor = {1.0f, 0.5f, 0.0f};
+    water.waterFogRgb = {0.0f, 0.5f, 1.0f};
+    const WaterReflectionParams refl = buildWaterReflectionParams(water, sky, 12.0f, 1.0f);
+    check(std::fabs(refl.fresnelFactor - 0.4f) < 1e-6f &&
+              std::fabs(refl.reflectionTintRgb[0] - 0.4f) < 1e-5f &&
+              std::fabs(refl.reflectionTintRgb[1] - 0.5f) < 1e-5f &&
+              std::fabs(refl.reflectionTintRgb[2] - 0.6f) < 1e-5f,
+          "buildWaterReflectionParams blends reflection tint in double");
+
+    // 3. computeFloatingWaterY saturates cleanly near float max instead of overflowing to +Inf.
+    const float nearMax = std::numeric_limits<float>::max();
+    const float satY = computeFloatingWaterY(nearMax, nearMax);
+    check(std::isfinite(satY) && satY == nearMax,
+          "computeFloatingWaterY saturates near FLT_MAX without overflowing to Inf");
+
+    // 4. evaluateVegetationBillboardAlpha uses double fade start and clamps at boundaries.
+    const float kLod = pp::kVegetationLodDistanceRaw;
+    const float kFadeStart = static_cast<float>(static_cast<double>(kLod) * 0.85);
+    check(evaluateVegetationBillboardAlpha(kFadeStart) == 1.0f ||
+              std::fabs(evaluateVegetationBillboardAlpha(kFadeStart) - 1.0f) < 1e-6f,
+          "evaluateVegetationBillboardAlpha stays ~1.0 at 85% LOD fade start");
+    const float midFade = static_cast<float>(static_cast<double>(kLod) * 0.925);
+    check(std::fabs(evaluateVegetationBillboardAlpha(midFade) - 0.5f) < 1e-5f,
+          "evaluateVegetationBillboardAlpha is 0.5 at midpoint of LOD fade band");
+    check(evaluateVegetationBillboardAlpha(kLod) == 0.0f,
+          "evaluateVegetationBillboardAlpha reaches 0.0 at LOD cutoff");
+
+    // 5. WeaponAnimMachine::step uses double accumulation for tiny dt and clamps cleanly.
+    WeaponAnimClipTable tbl{};
+    tbl.durationsSec[weaponAnimStateIndex(WeaponAnimState::Fire)] = 1.0f;
+    WeaponAnimMachine weap{};
+    weap.setClipTable(&tbl);
+    check(weap.triggerFire(), "WeaponAnimMachine enters Fire");
+    weap.clipTimeSec = std::nextafter(1.0f, 0.0f);
+    weap.step(1.0e-7f);
+    check(weap.current == WeaponAnimState::Idle && weap.completedEventThisStep,
+          "WeaponAnimMachine::step completes Fire cleanly with tiny dt in double");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12140,6 +12197,7 @@ int main(int argc, char** argv) {
         testEquipTimerDoublePromotionSynthetic();
         testWindAndCelestialDoublePromotionSynthetic();
         testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic();
+        testWaterAndWeaponAnimDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

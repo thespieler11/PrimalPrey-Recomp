@@ -132,10 +132,10 @@ struct WaterSurfaceState {
             return 0.0f;
         }
         const double ratio = depthD / static_cast<double>(shorelineFoamWidthRaw);
-        const float t = 1.0f - static_cast<float>(std::clamp(ratio, 0.0, 1.0));
-        const float safePhase = std::isfinite(ripplePhaseRad) ? ripplePhaseRad : 0.0f;
-        const float wave = 0.75f + 0.25f * std::sin(safePhase);
-        return std::clamp(t * wave, 0.0f, 1.0f);
+        const double t = 1.0 - std::clamp(ratio, 0.0, 1.0);
+        const double safePhase = std::isfinite(ripplePhaseRad) ? static_cast<double>(ripplePhaseRad) : 0.0;
+        const double wave = 0.75 + 0.25 * std::sin(safePhase);
+        return static_cast<float>(std::clamp(t * wave, 0.0, 1.0));
     }
 
     // Applies parsed skybox .stx FOG-WaterRGB (0x005FEDD8) when present.
@@ -157,11 +157,15 @@ struct WaterSurfaceState {
 
     // Schlick-style Fresnel reflection factor [0..1] from cosine of view angle to surface normal.
     float reflectionFactor(float cosViewAngle) const noexcept {
-        const float c = std::isfinite(cosViewAngle) ? std::clamp(cosViewAngle, 0.0f, 1.0f) : 0.0f;
-        const float oneMinus = 1.0f - c;
-        const float p5 = oneMinus * oneMinus * oneMinus * oneMinus * oneMinus;
-        const float r = std::isfinite(reflectivity) ? std::clamp(reflectivity, 0.0f, 1.0f) : 0.0f;
-        return std::clamp(r + (1.0f - r) * p5, 0.0f, 1.0f);
+        const double c = std::isfinite(cosViewAngle)
+            ? std::clamp(static_cast<double>(cosViewAngle), 0.0, 1.0)
+            : 0.0;
+        const double oneMinus = 1.0 - c;
+        const double p5 = oneMinus * oneMinus * oneMinus * oneMinus * oneMinus;
+        const double r = std::isfinite(reflectivity)
+            ? std::clamp(static_cast<double>(reflectivity), 0.0, 1.0)
+            : 0.0;
+        return static_cast<float>(std::clamp(r + (1.0 - r) * p5, 0.0, 1.0));
     }
 };
 
@@ -217,14 +221,14 @@ inline WaterReflectionParams buildWaterReflectionParams(
 
     // Blend sky clear color toward water fog RGB by Fresnel factor.
     // PLACEHOLDER: pending original binary parity (exact reflection tint weighting).
-    const float blend = std::clamp(out.fresnelFactor, 0.0f, 1.0f);
+    const double blend = std::clamp(static_cast<double>(out.fresnelFactor), 0.0, 1.0);
     for (std::size_t i = 0; i < 3; ++i) {
-        const float skyC = std::isfinite(sky.lighting.clearColor[i])
-            ? std::clamp(sky.lighting.clearColor[i], 0.0f, 1.0f)
-            : 0.0f;
-        out.reflectionTintRgb[i] = std::clamp(
-            out.waterFogRgb[i] * (1.0f - blend) + skyC * blend,
-            0.0f, 1.0f);
+        const double skyC = std::isfinite(sky.lighting.clearColor[i])
+            ? std::clamp(static_cast<double>(sky.lighting.clearColor[i]), 0.0, 1.0)
+            : 0.0;
+        const double fogC = static_cast<double>(out.waterFogRgb[i]);
+        out.reflectionTintRgb[i] = static_cast<float>(
+            std::clamp(fogC * (1.0 - blend) + skyC * blend, 0.0, 1.0));
     }
     return out;
 }
@@ -238,10 +242,14 @@ inline float computeFloatingWaterY(float waterElevationRaw, float candidateWater
         return waterElevationRaw + kVegetationFloatingWaterClearanceRaw;
     }
     const double delta = std::abs(static_cast<double>(candidateWaterRaw) - static_cast<double>(waterElevationRaw));
-    const float base = (delta <= kVegetationFloatingWaterMaxProbeStepRaw)
-        ? std::max(waterElevationRaw, candidateWaterRaw)
-        : waterElevationRaw;
-    return base + kVegetationFloatingWaterClearanceRaw;
+    const double baseD = (delta <= static_cast<double>(kVegetationFloatingWaterMaxProbeStepRaw))
+        ? static_cast<double>(std::max(waterElevationRaw, candidateWaterRaw))
+        : static_cast<double>(waterElevationRaw);
+    const double outD = baseD + static_cast<double>(kVegetationFloatingWaterClearanceRaw);
+    if (!std::isfinite(outD)) {
+        return std::numeric_limits<float>::max();
+    }
+    return static_cast<float>(std::min(outD, static_cast<double>(std::numeric_limits<float>::max())));
 }
 
 // Floating water-plant / shoreline clearance evaluation grounded in Stock 1.0.0.1
@@ -305,12 +313,14 @@ inline float evaluateVegetationBillboardAlpha(float distanceRaw) noexcept {
     if (!std::isfinite(distanceRaw) || distanceRaw < 0.0f || distanceRaw > kVegetationLodDistanceRaw) {
         return 0.0f;
     }
-    constexpr float kFadeStart = kVegetationLodDistanceRaw * 0.85f;
-    if (distanceRaw <= kFadeStart) {
+    constexpr double kLodD = static_cast<double>(kVegetationLodDistanceRaw);
+    constexpr double kFadeStartD = kLodD * 0.85;
+    const double distD = static_cast<double>(distanceRaw);
+    if (distD <= kFadeStartD) {
         return 1.0f;
     }
-    const float span = kVegetationLodDistanceRaw - kFadeStart;
-    return std::clamp(1.0f - (distanceRaw - kFadeStart) / span, 0.0f, 1.0f);
+    constexpr double kSpanD = kLodD - kFadeStartD;
+    return static_cast<float>(std::clamp(1.0 - (distD - kFadeStartD) / kSpanD, 0.0, 1.0));
 }
 
 // Advances sky/TOD/cloud/weather rig and water surface in one synchronized step.
@@ -1892,7 +1902,8 @@ struct WeaponAnimMachine {
         if (!std::isfinite(dur) || dur <= 0.0f || !std::isfinite(clipTimeSec)) {
             return 0.0f;
         }
-        return std::clamp(clipTimeSec / dur, 0.0f, 1.0f);
+        return static_cast<float>(std::clamp(
+            static_cast<double>(clipTimeSec) / static_cast<double>(dur), 0.0, 1.0));
     }
 
     bool isBusy() const noexcept {
@@ -1980,10 +1991,14 @@ struct WeaponAnimMachine {
             return;
         }
 
-        const float nextTime = clipTimeSec + dt;
-        clipTimeSec = std::isfinite(nextTime) ? nextTime : dur;
-        if (clipTimeSec < dur) {
+        const double nextTimeD = static_cast<double>(clipTimeSec) + static_cast<double>(dt);
+        if (!std::isfinite(nextTimeD)) {
+            clipTimeSec = dur;
+        } else if (nextTimeD < static_cast<double>(dur)) {
+            clipTimeSec = static_cast<float>(nextTimeD);
             return;
+        } else {
+            clipTimeSec = static_cast<float>(std::min(nextTimeD, static_cast<double>(dur)));
         }
 
         completedEventThisStep = true;

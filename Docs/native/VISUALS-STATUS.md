@@ -71,13 +71,16 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4655`: `Exit=0`, `Elapsed=7.04s` (`PreyVisualParityTests` rebuilt cleanly; prior attempt `4654` failed on `kVegetationSurfaceCodeWater` typo in the new test, fixed to `pp::kVegetationSurfaceMaskWater`).
-- Full CTest `4656`: **81/81 passed (100%)** in `21.67s` (`Exit=0 Elapsed=21.74`).
-- Promoted `draw_batcher.hpp` flora phase & validator math to `double`, and sanitized wind in `zone_visuals.hpp`:
-  - `evaluateAndSubmitFloraInstance`: keeps `instancePhase`, `sinPhase = std::sin(instancePhase)`, `windSwayOffset`, and `waveBobOffsetRaw` math in `double` before casting to `float` with finite guards.
-  - `validateVisualSubmission`: promotes `unpackedAlphaRef`, `eqF`, `isUnitDir3`, `isAntipodal3`, `expectedCosEl`, `expectedDaylight`, and sun/moon trig/direction checks to `double` to avoid `float` overflow on extreme values.
-  - `detail::refreshSessionSkyForMinute`: passes `sanitizeWindState(wind)` into `session.rig.step`, preventing raw non-finite or unwrapped wind from leaking through `advanceSessionTimeOfDay`.
-  - `visual_parity_tests.cpp`: added `testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic()`.
+- Build `4659`: `Exit=0`, `Elapsed=7.45s` (`PreyVisualParityTests` rebuilt cleanly; prior build `4657` passed too, and CTest `4658` caught the `0.999999f + 1e-6f < 1.0` IEEE-754 float literal in the new test, switched to `std::nextafter(1.0f, 0.0f) + 1e-7f`).
+- Full CTest `4660`: **81/81 passed (100%)** in `20.47s` (`Exit=0 Elapsed=20.53`).
+- Promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`:
+  - `WaterSurfaceState::shorelineFoamFactor` and `WaterSurfaceState::reflectionFactor`: promoted `std::sin`, wave product, and Schlick Fresnel blend to `double` before clamping/casting to `float`.
+  - `buildWaterReflectionParams`: promoted Fresnel tint blend between `waterFogRgb` and `sky.lighting.clearColor` to `double`.
+  - `computeFloatingWaterY`: compares probe step in `double` and saturates near `FLT_MAX` instead of overflowing to `+Inf`.
+  - `evaluateVegetationBillboardAlpha`: computes LOD fade start/span and interpolation in `double`.
+  - `WeaponAnimMachine::normalizedTime` and `WeaponAnimMachine::step`: compute ratio and `clipTimeSec + dt` in `double` before comparing against `dur` and clamping to `float`.
+  - `visual_parity_tests.cpp`: added `testWaterAndWeaponAnimDoublePromotionSynthetic()`.
+- Previous: Build `4655` / full CTest `4656` (**81/81 passed**, `21.67s`) — promoted `draw_batcher.hpp` flora phase & validator math to `double`, and sanitized wind in `zone_visuals.hpp`.
 - Previous: Build `4652` / full CTest `4653` (**81/81 passed**, `21.21s`) — promoted `WindState` and `evaluateCelestialArc` math to `double` in `weather_sky.hpp`.
 - Previous: Build `4647` / full CTest `4648` (**81/81 passed**, `20.41s`) — promoted `ShrinkArc`, cooldown, and `CoverScent` timers to `double` in `equip_visuals.hpp`.
 - Previous: Build `4645` / full CTest `4646` (**81/81 passed**, `20.69s`) — fixed `EquipVisualRig::handleCommand` overlay clearing on `"set weapon bait"` and `"set weapon StasisMine"`.
