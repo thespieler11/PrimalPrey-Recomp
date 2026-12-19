@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire opt-in sound distance cull config & stats into `FieldBridge`)
+- **Added / Wired:**
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `FieldBridgeConfig::enableAudioDistanceCull` (default `false`), opt-in toggle for the original binary `0x004C59C0 / 0x004C5A0C` `> 400.0f` spatialized sound cull rule (`kSoundCullDistance`).
+    - Added `FieldBridgeStats::audioCuesCulledByDistance` populated from `audioRouter_.stats().cuesCulledByDistance`.
+    - Propagated `config.enableAudioDistanceCull` to `out.audioRouter_.setDistanceCullEnabled(...)` in `FieldBridge::create(...)`.
+    - Added `FieldBridge::setAudioDistanceCullEnabled(bool)` and `FieldBridge::audioDistanceCullEnabled() const noexcept` accessors.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 63 verifying `FieldBridgeConfig::enableAudioDistanceCull` default (`false`), `FieldBridge::create` propagation to `audioRouter().distanceCullEnabled()`, `setAudioDistanceCullEnabled` toggling, and initial `stats().audioCuesCulledByDistance == 0u`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2954` (`x64 Release build`): `Exit=0`, `19.13s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2955` (`x64 Release test`): `Exit=0`, `21.89s`, archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2956` (`Win32 Release build`): `Exit=0`, `8.98s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2957` (`Win32 Release test`): `Exit=0`, `1.11s`, archive manifest verified, **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** `Mud`/`Stone`/`Quicksand` terrain-material classification for `PlayerFootstepSurface`, `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire walk-frame water/dry footstep surface classification into `FieldRuntime` & `FieldBridgeStats`)
 - **Added / Wired:**
   - `Native/core/sound_refs.hpp`:

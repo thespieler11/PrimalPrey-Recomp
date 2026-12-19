@@ -104,6 +104,7 @@ struct FieldBridgeConfig {
     float projectileDamageRoll01 = 0.5f;
     bool enableReticle = true;
     bool enableHudStatus = false; // Enabled in interactive --walk mode; off in offscreen reticle readbacks.
+    bool enableAudioDistanceCull = false; // Opt-in exe 0x004C59C0 / 0x004C5A0C > 400.0f spatialized sound cull.
     float hudTextPixelSize = 2.0f;
     bool tightenReticleOnAim = true;
     float aimReticleGapScale = 0.55f;
@@ -138,6 +139,7 @@ struct FieldBridgeStats {
     std::uint64_t audioPlayerHurtCues = 0u;
     std::uint64_t audioPlayerDeathCues = 0u;
     std::uint64_t audioPlayerFootstepCues = 0u;
+    std::uint64_t audioCuesCulledByDistance = 0u;
     std::uint64_t audioDinosaurCallCues = 0u;
     std::uint64_t audioWeaponLoopCues = 0u;
     std::uint64_t audioWavDurationHits = 0u;
@@ -533,6 +535,7 @@ public:
 
         FieldBridge out{};
         out.config_ = config;
+        out.audioRouter_.setDistanceCullEnabled(config.enableAudioDistanceCull);
         out.runtime_ = std::move(runtime);
         out.payloadMode_ =
             (out.runtime_.session().weaponConfig().payload.mode == ShotEffectMode::Sleep)
@@ -1500,6 +1503,13 @@ public:
     void setAudioPlaybackBackend(IAudioPlaybackBackend* backend) noexcept {
         audioRouter_.setPlaybackBackend(backend);
     }
+    void setAudioDistanceCullEnabled(bool enabled) noexcept {
+        config_.enableAudioDistanceCull = enabled;
+        audioRouter_.setDistanceCullEnabled(enabled);
+    }
+    bool audioDistanceCullEnabled() const noexcept {
+        return audioRouter_.distanceCullEnabled();
+    }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
         WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);
@@ -1696,6 +1706,7 @@ private:
         stats_.audioPlayerHurtCues = aStats.playerHurtCues;
         stats_.audioPlayerDeathCues = aStats.playerDeathCues;
         stats_.audioPlayerFootstepCues = aStats.playerFootstepCues;
+        stats_.audioCuesCulledByDistance = aStats.cuesCulledByDistance;
         stats_.audioDinosaurCallCues = aStats.dinosaurCallCues;
         stats_.audioWeaponLoopCues = aStats.weaponLoopCues;
         stats_.audioWavDurationHits = aStats.wavDurationHits;

@@ -5545,6 +5545,41 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(router.stats().playerFootstepCues == 2u);
     }
 
+    // 63) FieldBridge opt-in audio distance cull config & stats (exe 0x004C59C0 / 0x004C5A0C > 400.0f).
+    {
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walk = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+
+        pp::FieldBridgeConfig defaultCfg{};
+        defaultCfg.enableReticle = false;
+        FR_REQUIRE(!defaultCfg.enableAudioDistanceCull);
+        pp::FieldBridge defaultBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, defaultCfg);
+        FR_REQUIRE(!defaultBridge.audioDistanceCullEnabled());
+        FR_REQUIRE(!defaultBridge.audioRouter().distanceCullEnabled());
+        FR_REQUIRE(defaultBridge.stats().audioCuesCulledByDistance == 0u);
+
+        defaultBridge.setAudioDistanceCullEnabled(true);
+        FR_REQUIRE(defaultBridge.config().enableAudioDistanceCull);
+        FR_REQUIRE(defaultBridge.audioDistanceCullEnabled());
+        FR_REQUIRE(defaultBridge.audioRouter().distanceCullEnabled());
+
+        pp::FieldBridgeConfig cullCfg{};
+        cullCfg.enableReticle = false;
+        cullCfg.enableAudioDistanceCull = true;
+        pp::FieldBridge cullBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, cullCfg);
+        FR_REQUIRE(cullBridge.audioDistanceCullEnabled());
+        FR_REQUIRE(cullBridge.audioRouter().distanceCullEnabled());
+
+        // Toggle back off cleanly.
+        cullBridge.setAudioDistanceCullEnabled(false);
+        FR_REQUIRE(!cullBridge.config().enableAudioDistanceCull);
+        FR_REQUIRE(!cullBridge.audioDistanceCullEnabled());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
