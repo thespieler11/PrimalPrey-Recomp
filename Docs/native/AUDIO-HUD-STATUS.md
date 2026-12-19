@@ -1944,3 +1944,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 104)
 - Build `2505` (`Run-AudioHud.ps1 -Action build -Num 2505`): built Release x64 targets cleanly (`Exit=0`, `5.99s`).
 - Full CTest `2506` (no filter, 82 tests): `82/82` passed (`100%`, `20.50 sec`, `Exit=0`).
+
+
+## Implemented (Turn 105)
+
+### 1. Deployable Equipment `vtable[13]` Spawn/Deploy Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDEDinoBait::vtable[13]` (`0x00441A17..0x00441BA1`, `vt=0x005C1B94`):
+  - Added `kDinoBaitObjectBytes = 0x1F8u`, `kDinoBaitSlotsOffset = 0x194u`, `kDeployForwardDistance = 5.0f` (`0x40A00000` at `0x00441B1B`), `kDinoBaitThrowParam = 2.0f` (`0x40000000` at `0x00441B95`), `kDinoBaitEntityName = "SDEDinoBait"` (`0x005F1E4C`), `DinoBaitDeployPlan`, and `planDinoBaitDeploy(remainingCount)`.
+- Grounded `SDEStasisMine::vtable[13]` (`0x00442CC4..0x00442E69`, `vt=0x005C1C78`):
+  - Added `kStasisMineObjectBytes = 0x200u`, `kStasisMineHandleOffset = 0x194u`, `kStasisMineConfigSrcOffset = 0x19Cu`, `kStasisMineOwnerDstOffset = 0x194u`, `kStasisMineConfigDstOffset = 0x1ECu`, `kStasisMineStateDstOffset = 0x1F0u`, `StasisMineDeployPlan`, and `planStasisMineDeploy(remainingCount)`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `planDinoBaitDeploy` (empty block, slot 0 `+0x194`, slot 2 `+0x19C`, `0x1F8` alloc, `5.0f` forward offset, `2.0f` throw param, `"SDEDinoBait"`) and `planStasisMineDeploy` (count 0 `"screens.scr:itemuseddialog"` for `5000 ms`, count decrement, `0x200` alloc, owner/config copy, state clear).
+
+## Verification (Turn 105)
+- Build `2507` (`Run-AudioHud.ps1 -Action build -Num 2507`): built Release x64 targets cleanly (`Exit=0`, `6.19s`).
+- Full CTest `2508` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).

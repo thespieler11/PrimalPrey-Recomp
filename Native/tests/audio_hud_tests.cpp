@@ -2947,6 +2947,34 @@ void testHudOptics() {
         check(shrinkIdle.stopSoundLoop && !shrinkIdle.animIsActive &&
                   !shrinkIdle.stopAnimIfActive && shrinkIdle.baseReturnValue == 0,
               "SDWShrink::vtable[16] skips anim stop when state != 1, returns 0");
+
+        const auto baitEmpty = planDinoBaitDeploy(0);
+        check(!baitEmpty.allowed && baitEmpty.allocatedBytes == 0,
+              "SDEDinoBait::vtable[13] blocks deploy when count <= 0");
+        const auto baitFirst = planDinoBaitDeploy(3);
+        check(baitFirst.allowed && baitFirst.allocatedBytes == 0x1F8u &&
+                  baitFirst.slotIndex == 0 && baitFirst.slotOffset == 0x194u &&
+                  baitFirst.forwardDistance == 5.0f && baitFirst.throwParam == 2.0f &&
+                  baitFirst.entityName &&
+                  std::string_view(baitFirst.entityName) == "SDEDinoBait",
+              "SDEDinoBait::vtable[13] allocates 0x1F8 into slot 0 (+0x194) at 5.0m");
+        const auto baitLast = planDinoBaitDeploy(1);
+        check(baitLast.allowed && baitLast.slotIndex == 2 &&
+                  baitLast.slotOffset == 0x19Cu,
+              "SDEDinoBait::vtable[13] stores final bait at slot 2 (+0x19C)");
+
+        const auto mineEmpty = planStasisMineDeploy(0);
+        check(!mineEmpty.allowed && mineEmpty.showItemUsedDialog &&
+                  mineEmpty.dialogKey &&
+                  std::string_view(mineEmpty.dialogKey) == "screens.scr:itemuseddialog" &&
+                  mineEmpty.dialogDurationMs == 5000u,
+              "SDEStasisMine::vtable[13] shows itemuseddialog for 5000ms at count 0");
+        const auto mineReady = planStasisMineDeploy(2);
+        check(mineReady.allowed && mineReady.nextCount == 1 &&
+                  mineReady.allocatedBytes == 0x200u &&
+                  mineReady.forwardDistance == 5.0f &&
+                  mineReady.copyOwnerAndConfig && mineReady.clearMineState,
+              "SDEStasisMine::vtable[13] decrements count, allocates 0x200, copies owner/config");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.

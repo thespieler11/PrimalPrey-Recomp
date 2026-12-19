@@ -611,6 +611,60 @@ struct ShrinkVtable16Plan {
 
 ShrinkVtable16Plan planShrinkVtable16(int animState) noexcept;
 
+// Disassembly-grounded SDEDinoBait::vtable[13] (0x00441A17..0x00441BA1, vt=0x005C1B94)
+// and SDEStasisMine::vtable[13] (0x00442CC4..0x00442E69, vt=0x005C1C78) deploy plans:
+// - SDEDinoBait::vtable[13]:
+//     * Early-outs if [this + 0x16C] <= 0.
+//     * Allocates 0x1F8 (504) bytes, names object "SDEDinoBait" (0x005F1E4C).
+//     * Stores pointer at [this + (3 - count) * 4 + 0x194].
+//     * Projects forward spawn offset by 5.0f (0x40A00000 at 0x00441B1B).
+//     * Invokes secondary helper 0x42C8E0(0, 2.0f) (0x40000000 at 0x00441B95).
+// - SDEStasisMine::vtable[13]:
+//     * If [this + 0x16C] == 0: shows "screens.scr:itemuseddialog" (0x005F21C0)
+//       for 5000 ms (0x1388) and returns 0.
+//     * Decrements [this + 0x16C], allocates 0x200 (512) bytes into [this + 0x194].
+//     * Copies owner [this + 0x84] -> [mine + 0x194], copies [this + 0x19C] -> [mine + 0x1EC],
+//       clears [mine + 0x1F0] = 0.
+//     * Projects forward spawn offset by 5.0f (0x40A00000 at 0x00442E3E).
+inline constexpr std::size_t kDinoBaitObjectBytes = 0x1F8u;
+inline constexpr std::size_t kDinoBaitSlotsOffset = 0x194u;
+inline constexpr float kDeployForwardDistance = 5.0f; // 0x40A00000
+inline constexpr float kDinoBaitThrowParam = 2.0f;    // 0x40000000
+inline constexpr const char* kDinoBaitEntityName = "SDEDinoBait";
+
+inline constexpr std::size_t kStasisMineObjectBytes = 0x200u;
+inline constexpr std::size_t kStasisMineHandleOffset = 0x194u;
+inline constexpr std::size_t kStasisMineConfigSrcOffset = 0x19Cu;
+inline constexpr std::size_t kStasisMineOwnerDstOffset = 0x194u;
+inline constexpr std::size_t kStasisMineConfigDstOffset = 0x1ECu;
+inline constexpr std::size_t kStasisMineStateDstOffset = 0x1F0u;
+
+struct DinoBaitDeployPlan {
+    bool allowed = false;
+    std::size_t allocatedBytes = 0;
+    int slotIndex = -1;
+    std::size_t slotOffset = 0;
+    float forwardDistance = 0.0f;
+    float throwParam = 0.0f;
+    const char* entityName = nullptr;
+};
+
+DinoBaitDeployPlan planDinoBaitDeploy(int remainingCount) noexcept;
+
+struct StasisMineDeployPlan {
+    bool allowed = false;
+    bool showItemUsedDialog = false;
+    const char* dialogKey = nullptr;
+    std::uint32_t dialogDurationMs = 0;
+    int nextCount = 0;
+    std::size_t allocatedBytes = 0;
+    float forwardDistance = 0.0f;
+    bool copyOwnerAndConfig = false;
+    bool clearMineState = false;
+};
+
+StasisMineDeployPlan planStasisMineDeploy(int remainingCount) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

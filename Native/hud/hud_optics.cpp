@@ -623,6 +623,43 @@ ShrinkVtable16Plan planShrinkVtable16(int animState) noexcept {
     return plan;
 }
 
+DinoBaitDeployPlan planDinoBaitDeploy(int remainingCount) noexcept {
+    // Mirrors SDEDinoBait::vtable[13] (0x00441A17..0x00441BA1, vt=0x005C1B94).
+    DinoBaitDeployPlan plan;
+    if (remainingCount <= 0) {
+        return plan;
+    }
+    plan.allowed = true;
+    plan.allocatedBytes = kDinoBaitObjectBytes;
+    plan.slotIndex = kDinoBaitMaxCount - remainingCount;
+    plan.slotOffset = kDinoBaitSlotsOffset +
+                      static_cast<std::size_t>(std::max(0, plan.slotIndex)) * 4u;
+    plan.forwardDistance = kDeployForwardDistance;
+    plan.throwParam = kDinoBaitThrowParam;
+    plan.entityName = kDinoBaitEntityName;
+    return plan;
+}
+
+StasisMineDeployPlan planStasisMineDeploy(int remainingCount) noexcept {
+    // Mirrors SDEStasisMine::vtable[13] (0x00442CC4..0x00442E69, vt=0x005C1C78).
+    StasisMineDeployPlan plan;
+    if (remainingCount <= 0) {
+        plan.allowed = false;
+        plan.showItemUsedDialog = (remainingCount == 0);
+        plan.dialogKey = (remainingCount == 0) ? kDeployableItemUsedDialog : nullptr;
+        plan.dialogDurationMs = (remainingCount == 0) ? kDeployableItemUsedDialogMs : 0u;
+        plan.nextCount = remainingCount;
+        return plan;
+    }
+    plan.allowed = true;
+    plan.nextCount = remainingCount - 1;
+    plan.allocatedBytes = kStasisMineObjectBytes;
+    plan.forwardDistance = kDeployForwardDistance;
+    plan.copyOwnerAndConfig = true;
+    plan.clearMineState = true;
+    return plan;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)
