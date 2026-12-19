@@ -556,4 +556,186 @@ inline WorldPropCategory classifyWorldPropStem(std::string_view stemOrPath) noex
     return WorldPropCategory::Unknown;
 }
 
+// ---------------------------------------------------------------------------
+// 6. Weapon & viewmodel texture registry (0272..0284)
+// ---------------------------------------------------------------------------
+
+inline constexpr std::array<std::string_view, 9> kStockWeaponTextureStems = {
+    "railgun",             // 0272-railgun.stx
+    "rifle",               // 0273-rifle.stx
+    "shock_rod",           // 0275-shock_rod.stx
+    "shotgun",             // 0276-shotgun.stx
+    "shrink_ray",          // 0278-shrink_ray.stx
+    "sonic_gun",           // 0279-sonic_gun.stx
+    "stasis_gun",          // 0281-stasis_gun.stx
+    "tranquilizer_pistol", // 0283-tranquilizer_pistol.stx
+    "tranquilizer_rifle",  // 0284-tranquilizer_rifle.stx
+};
+
+// Resolves a corpus weapon STX stem (0272..0284) from a weapon model, viewmodel
+// (e.g. "v_rifle.SSM"), numbered STX name (e.g. "0273-rifle.stx"), or common alias.
+// Returns empty for unknown names (e.g. "v_weapon", "foamgun").
+inline std::string_view resolveWeaponTextureStem(std::string_view stemOrAlias) noexcept {
+    std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrAlias));
+    if (low.size() > 2u && low[0] == 'v' && low[1] == '_') {
+        low.erase(0, 2);
+    }
+    for (std::string_view stem : kStockWeaponTextureStems) {
+        if (low == stem) {
+            return stem;
+        }
+    }
+    if (low == "rail" || low == "sdwrail" || low == "railproj") {
+        return "railgun";
+    }
+    if (low == "sdwrifle" || low == "rifleproj") {
+        return "rifle";
+    }
+    if (low == "shock" || low == "electro" || low == "electroproj") {
+        return "shock_rod";
+    }
+    if (low == "sdwshotgun" || low == "shotgunproj") {
+        return "shotgun";
+    }
+    if (low == "shrink" || low == "sdwshrink" || low == "shrinkproj") {
+        return "shrink_ray";
+    }
+    if (low == "sonic" || low == "sonicproj") {
+        return "sonic_gun";
+    }
+    if (low == "stasis" || low == "sdwstasis" || low == "stasisproj") {
+        return "stasis_gun";
+    }
+    if (low == "tranq" || low == "tranq_pistol" || low == "sdwtranq" || low == "trankproj") {
+        return "tranquilizer_pistol";
+    }
+    if (low == "tranq_rifle" || low == "sdwtranqr" || low == "trankrifleproj") {
+        return "tranquilizer_rifle";
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// 7. Crosshair & reticle overlay material registry (0214..0227)
+// ---------------------------------------------------------------------------
+
+struct CrosshairTextureRule {
+    std::string_view stem;
+    std::string_view materialTagStem;
+};
+
+inline constexpr std::array<CrosshairTextureRule, 14> kStockCrosshairTextureRules = {{
+    {"crosshair_bar_outline",    "crosshair"},          // 0214
+    {"crosshair_dark_green",     "crosshair"},          // 0215
+    {"crosshair_dark_red",       "crosshair"},          // 0216
+    {"crosshair_green_add",      "crosshair_add"},      // 0217
+    {"crosshair_indicator",      "crosshair"},          // 0218
+    {"crosshair_indicator_ring", "crosshair"},          // 0219
+    {"crosshair_red",            "crosshair"},          // 0220 / 0227
+    {"crosshair_reticle_cross",  "crosshair"},          // 0221
+    {"crosshair_reticle_green",  "crosshair"},          // 0222
+    {"crosshair_reticle_red",    "crosshair"},          // 0223
+    {"crosshair_black",          "crosshair"},          // 0224
+    {"crosshair_black_sub",      "crosshair_multiply"}, // 0225
+    {"crosshair_green",          "crosshair"},          // 0226
+    {"crosshair_red",            "crosshair"},          // 0227 (duplicate stem in corpus)
+}};
+
+inline const CrosshairTextureRule* resolveCrosshairTextureRule(std::string_view stemOrPath) noexcept {
+    const std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    for (const auto& rule : kStockCrosshairTextureRules) {
+        if (rule.stem == low) {
+            return &rule;
+        }
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// 8. Trophy signs, species eggs & trophy mount skins (0288..0294, 0299..0307)
+// ---------------------------------------------------------------------------
+
+// Resolves a trophy gallery sign STX stem ("sign_gas".."sign_uta", 0299..0307)
+// from a species name, alias, 3/4-char code, "sign_*", or "trophy_sign_*".
+inline std::string_view resolveTrophySignTextureStem(std::string_view speciesOrStem) noexcept {
+    std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(speciesOrStem));
+    if (low.rfind("trophy_sign_", 0) == 0) {
+        low.erase(0, 12);
+    } else if (low.rfind("sign_", 0) == 0) {
+        low.erase(0, 5);
+    }
+    const DinoSkinPrefixEntry* entry = resolveDinoSkinPrefix(low);
+    if (!entry) {
+        return {};
+    }
+    const std::string_view p = entry->prefix;
+    if (p == "gas")  return "sign_gas";
+    if (p == "igu")  return "sign_igu";
+    if (p == "lam")  return "sign_lam";
+    if (p == "que")  return "sign_que";
+    if (p == "sty")  return "sign_sty";
+    if (p == "trex") return "sign_trex";
+    if (p == "tri")  return "sign_tri";
+    if (p == "tro")  return "sign_tro";
+    if (p == "uta")  return "sign_uta";
+    return {};
+}
+
+// Resolves a species egg STX stem (0288..0294) from a species name or alias.
+// Species without dedicated egg textures in the corpus fall back to "eggs".
+inline std::string_view resolveSpeciesEggsTextureStem(std::string_view speciesOrAlias) noexcept {
+    const DinoSkinPrefixEntry* entry = resolveDinoSkinPrefix(speciesOrAlias);
+    if (!entry) {
+        return {};
+    }
+    const std::string_view p = entry->prefix;
+    if (p == "gas") return "Gastonia_eggs";
+    if (p == "igu") return "Iguanodon_eggs";
+    if (p == "lam") return "Lambeosaurus_eggs";
+    if (p == "sty") return "Styracosaurus_eggs";
+    if (p == "tri") return "Triceratops_eggs";
+    return "eggs";
+}
+
+struct TrophyMountInfo {
+    std::string_view species;
+    DinoSkinVariant variant = DinoSkinVariant::Male;
+};
+
+// Parses corpus trophy mount model stems such as "t_rex_m_troph.SSM" or
+// "gastonia_f_troph.SSM" into species + Male/Female skin variant.
+inline std::optional<TrophyMountInfo> parseTrophyMountStem(std::string_view stemOrPath) noexcept {
+    std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    constexpr std::string_view kMaleSuffix = "_m_troph";
+    constexpr std::string_view kFemaleSuffix = "_f_troph";
+    DinoSkinVariant variant = DinoSkinVariant::Male;
+    if (low.size() > kMaleSuffix.size() &&
+        low.compare(low.size() - kMaleSuffix.size(), kMaleSuffix.size(), kMaleSuffix) == 0) {
+        low.erase(low.size() - kMaleSuffix.size());
+        variant = DinoSkinVariant::Male;
+    } else if (low.size() > kFemaleSuffix.size() &&
+               low.compare(low.size() - kFemaleSuffix.size(), kFemaleSuffix.size(), kFemaleSuffix) == 0) {
+        low.erase(low.size() - kFemaleSuffix.size());
+        variant = DinoSkinVariant::Female;
+    } else {
+        return std::nullopt;
+    }
+    const DinoSkinPrefixEntry* entry = resolveDinoSkinPrefix(low);
+    if (!entry) {
+        return std::nullopt;
+    }
+    return TrophyMountInfo{entry->species, variant};
+}
+
+// Resolves a trophy mount model stem ("*_m_troph" / "*_f_troph") directly to its
+// corpus dinosaur skin STX stem (Primary, Secondary, or Alpha sheet).
+inline std::string_view resolveTrophyMountSkinStem(std::string_view stemOrPath,
+                                                   DinoSkinPart part = DinoSkinPart::Primary) noexcept {
+    const auto info = parseTrophyMountStem(stemOrPath);
+    if (!info) {
+        return {};
+    }
+    return resolveDinoSkinTextureStem(info->species, info->variant, part);
+}
+
 } // namespace pp::visuals

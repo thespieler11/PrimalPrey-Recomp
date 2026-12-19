@@ -5107,6 +5107,190 @@ object RifleProj:Projectile
           "computeSubmissionDigest reflects active TransientFxQueue items");
 }
 
+void testWeaponCrosshairAndTrophyRegistriesSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. Weapon texture stem resolution (0272..0284)
+    check(resolveWeaponTextureStem("v_rifle.SSM") == "rifle", "v_rifle resolves to rifle");
+    check(resolveWeaponTextureStem("0272-railgun.stx") == "railgun", "0272-railgun resolves");
+    check(resolveWeaponTextureStem("SDWTranq") == "tranquilizer_pistol", "SDWTranq resolves");
+    check(resolveWeaponTextureStem("TrankRifleProj") == "tranquilizer_rifle", "TrankRifleProj resolves");
+    check(resolveWeaponTextureStem("electro") == "shock_rod", "electro resolves to shock_rod");
+    check(resolveWeaponTextureStem("ShrinkProj") == "shrink_ray", "ShrinkProj resolves");
+    check(resolveWeaponTextureStem("SonicProj") == "sonic_gun", "SonicProj resolves");
+    check(resolveWeaponTextureStem("StasisProj") == "stasis_gun", "StasisProj resolves");
+    check(resolveWeaponTextureStem("0276-shotgun.stx") == "shotgun", "0276-shotgun resolves");
+    check(resolveWeaponTextureStem("v_weapon") .empty(), "generic v_weapon returns empty");
+    check(resolveWeaponTextureStem("foamgun").empty(), "foamgun returns empty");
+
+    // 2. Crosshair overlay material tags (0214..0227)
+    const auto* addRule = resolveCrosshairTextureRule("0217-crosshair_green_add.stx");
+    check(addRule && addRule->materialTagStem == "crosshair_add",
+          "crosshair_green_add maps to crosshair_add");
+    const auto* mulRule = resolveCrosshairTextureRule("0225-crosshair_black_sub.stx");
+    check(mulRule && mulRule->materialTagStem == "crosshair_multiply",
+          "crosshair_black_sub maps to crosshair_multiply");
+    const auto* stdRule = resolveCrosshairTextureRule("0221-crosshair_reticle_cross.stx");
+    check(stdRule && stdRule->materialTagStem == "crosshair",
+          "crosshair_reticle_cross maps to crosshair");
+    check(resolveCrosshairTextureRule("not_a_crosshair") == nullptr,
+          "unknown crosshair returns nullptr");
+
+    // 3. Trophy signs (0299..0307), species eggs (0288..0294), trophy mounts (*_m_troph/*_f_troph)
+    check(resolveTrophySignTextureStem("trophy_sign_trex.SSM") == "sign_trex",
+          "trophy_sign_trex.SSM resolves to sign_trex");
+    check(resolveTrophySignTextureStem("0299-sign_gas.stx") == "sign_gas",
+          "0299-sign_gas.stx resolves to sign_gas");
+    check(resolveTrophySignTextureStem("iguanadon") == "sign_igu",
+          "iguanadon alias resolves to sign_igu");
+    check(resolveTrophySignTextureStem("raptor") == "sign_uta",
+          "raptor alias resolves to sign_uta");
+    check(resolveTrophySignTextureStem("unknown_dino").empty(),
+          "unknown trophy sign returns empty");
+
+    check(resolveSpeciesEggsTextureStem("gastonia") == "Gastonia_eggs",
+          "gastonia resolves to Gastonia_eggs");
+    check(resolveSpeciesEggsTextureStem("styrachosaurus") == "Styracosaurus_eggs",
+          "styrachosaurus alias resolves to Styracosaurus_eggs");
+    check(resolveSpeciesEggsTextureStem("t_rex") == "eggs",
+          "t_rex falls back to generic eggs");
+    check(resolveSpeciesEggsTextureStem("not_a_dino").empty(),
+          "unknown eggs species returns empty");
+
+    const auto trexMale = parseTrophyMountStem("t_rex_m_troph.SSM");
+    check(trexMale.has_value() && trexMale->species == "t_rex" &&
+              trexMale->variant == DinoSkinVariant::Male,
+          "t_rex_m_troph.SSM parses to male t_rex");
+    check(resolveTrophyMountSkinStem("t_rex_m_troph.SSM", DinoSkinPart::Primary) == "trex_m_body",
+          "t_rex_m_troph primary is trex_m_body");
+    check(resolveTrophyMountSkinStem("t_rex_m_troph.SSM", DinoSkinPart::Alpha) == "trex_m_head_a",
+          "t_rex_m_troph alpha is trex_m_head_a");
+    check(resolveTrophyMountSkinStem("gastonia_f_troph.SSM", DinoSkinPart::Secondary) == "gas_f_shell",
+          "gastonia_f_troph secondary is gas_f_shell");
+    check(!parseTrophyMountStem("t_rex.SSM").has_value(),
+          "non-trophy model fails parseTrophyMountStem");
+
+    // 4. Draw-batcher routing helpers
+    VisualMaterialCache cache;
+    cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSFog \"Yes\"\n}\n");
+    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+    cache.loadFromSss("crosshair", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
+    cache.loadFromSss("crosshair_add", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n    set TXT-RSFog \"No\"\n}\n");
+    cache.loadFromSss("crosshair_multiply", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"Zero\"\n    set TXT-RSDstBlend \"SrcColor\"\n    set TXT-RSFog \"No\"\n}\n");
+
+    RenderDrawBatcher batcher;
+    check(submitWeaponModelByStem(batcher, cache, "v_railgun.SSM", 1u, 10u, 1.5f) == "railgun",
+          "submitWeaponModelByStem submits railgun");
+    check(batcher.items.back().pass == VisualDrawPass::WorldOpaque,
+          "submitWeaponModelByStem routes weapon into WorldOpaque");
+    const std::size_t beforeBadWeapon = batcher.items.size();
+    check(submitWeaponModelByStem(batcher, cache, "unknown_gun", 2u, 11u, 1.5f).empty() &&
+              batcher.items.size() == beforeBadWeapon,
+          "unknown weapon does not submit");
+
+    const auto* chSubmitted = submitCrosshairTextureByStem(batcher, cache, "0217-crosshair_green_add.stx", 3u, 12u);
+    check(chSubmitted != nullptr && batcher.items.back().pass == VisualDrawPass::Overlay,
+          "submitCrosshairTextureByStem routes crosshair into Overlay");
+
+    std::uint32_t nextId = 10u;
+    const std::size_t trexSheets = submitTrophyMountByStem(batcher, cache, "t_rex_m_troph.SSM", nextId, 20u, 5.0f);
+    check(trexSheets == 3u, "t_rex_m_troph submits primary, secondary, and alpha sheets");
+    const std::size_t troSheets = submitTrophyMountByStem(batcher, cache, "troodon_f_troph.SSM", nextId, 21u, 6.0f);
+    check(troSheets == 1u, "troodon_f_troph submits single primary sheet");
+    const std::size_t badSheets = submitTrophyMountByStem(batcher, cache, "not_a_mount.SSM", nextId, 22u, 7.0f);
+    check(badSheets == 0u, "invalid trophy mount submits 0 sheets");
+}
+
+void testCorpusWeaponCrosshairAndTrophyRegistries(const std::filesystem::path& textureRoot,
+                                                  const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+
+    auto collectLowerStems = [](const std::filesystem::path& dir, std::string_view extLower) {
+        std::vector<std::string> stems;
+        for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            std::string ext = entry.path().extension().string();
+            for (char& c : ext) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (ext != extLower) {
+                continue;
+            }
+            std::string s = entry.path().stem().string();
+            if (s.size() > 5u && std::isdigit(static_cast<unsigned char>(s[0])) &&
+                std::isdigit(static_cast<unsigned char>(s[1])) &&
+                std::isdigit(static_cast<unsigned char>(s[2])) &&
+                std::isdigit(static_cast<unsigned char>(s[3])) &&
+                s[4] == '-') {
+                s.erase(0, 5);
+            }
+            for (char& c : s) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            stems.push_back(std::move(s));
+        }
+        std::sort(stems.begin(), stems.end());
+        stems.erase(std::unique(stems.begin(), stems.end()), stems.end());
+        return stems;
+    };
+
+    const auto stxStems = collectLowerStems(textureRoot, ".stx");
+    auto hasStx = [&](std::string_view stem) {
+        std::string low(stem);
+        for (char& c : low) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return std::binary_search(stxStems.begin(), stxStems.end(), low);
+    };
+
+    for (std::string_view stem : kStockWeaponTextureStems) {
+        check(hasStx(stem), "corpus contains mapped weapon STX");
+    }
+    for (const auto& rule : kStockCrosshairTextureRules) {
+        check(hasStx(rule.stem), "corpus contains mapped crosshair STX");
+    }
+    for (const auto& dino : kStockDinoSkinPrefixes) {
+        const std::string_view sign = resolveTrophySignTextureStem(dino.species);
+        check(!sign.empty() && hasStx(sign), "corpus contains trophy sign STX for species");
+        const std::string_view eggs = resolveSpeciesEggsTextureStem(dino.species);
+        check(!eggs.empty() && hasStx(eggs), "corpus contains eggs STX for species");
+    }
+
+    // Verify all *_m_troph.SSM and *_f_troph.SSM models parse and resolve to existing corpus STX sheets.
+    std::size_t trophyMountCount = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext != ".ssm") {
+            continue;
+        }
+        const std::string fname = entry.path().filename().string();
+        const auto info = parseTrophyMountStem(fname);
+        if (!info) {
+            continue;
+        }
+        ++trophyMountCount;
+        const std::string_view primary = resolveTrophyMountSkinStem(fname, DinoSkinPart::Primary);
+        check(!primary.empty() && hasStx(primary), "corpus trophy mount primary STX exists");
+        const std::string_view secondary = resolveTrophyMountSkinStem(fname, DinoSkinPart::Secondary);
+        if (!secondary.empty()) {
+            check(hasStx(secondary), "corpus trophy mount secondary STX exists");
+        }
+        const std::string_view alpha = resolveTrophyMountSkinStem(fname, DinoSkinPart::Alpha);
+        if (!alpha.empty()) {
+            check(hasStx(alpha), "corpus trophy mount alpha STX exists");
+        }
+    }
+    check(trophyMountCount == 18u, "corpus contains all 18 male/female trophy mount SSM models");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5155,6 +5339,7 @@ int main(int argc, char** argv) {
             testCorpusEquipVisuals(sssRoot, textureRoot, modelRoot);
             testCorpusSpecialWeaponFx(textureRoot, modelRoot);
             testCorpusSurfaceFlora(textureRoot, modelRoot);
+            testCorpusWeaponCrosshairAndTrophyRegistries(textureRoot, modelRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
@@ -5186,6 +5371,7 @@ int main(int argc, char** argv) {
         testSurfaceFloraSynthetic();
         testDrawBatcherSurfaceFloraHooksSynthetic();
         testSurfaceFloraEndToEndPipelineSynthetic();
+        testWeaponCrosshairAndTrophyRegistriesSynthetic();
     }
 
     if (g_failures != 0) {

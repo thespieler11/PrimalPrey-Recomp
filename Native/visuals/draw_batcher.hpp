@@ -659,6 +659,79 @@ inline std::size_t spawnTerrainImpactFx(
     return fxQueue.spawnImpact(desc, worldPosition, yawRad, cameraDistance);
 }
 
+// Routes a weapon world/viewmodel stem (e.g. "v_rifle.SSM", "0273-rifle.stx", "tranq")
+// through resolveWeaponTextureStem and submits it using opaque "bark" material tags.
+// Returns the resolved weapon texture stem, or empty if unknown (nothing submitted).
+inline std::string_view submitWeaponModelByStem(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrAlias,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 1.0f) {
+    const std::string_view texStem = resolveWeaponTextureStem(stemOrAlias);
+    if (texStem.empty()) {
+        return {};
+    }
+    batcher.submitAuto(cache, "bark", meshId, materialId, cameraDistance);
+    return texStem;
+}
+
+// Routes a crosshair/reticle overlay STX stem (0214..0227) through
+// resolveCrosshairTextureRule into VisualDrawPass::Overlay using its exact
+// stock material script ("crosshair", "crosshair_add", or "crosshair_multiply").
+inline const CrosshairTextureRule* submitCrosshairTextureByStem(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrPath,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0) {
+    const CrosshairTextureRule* rule = resolveCrosshairTextureRule(stemOrPath);
+    if (!rule) {
+        return nullptr;
+    }
+    batcher.submit(VisualDrawPass::Overlay, cache, rule->materialTagStem,
+                   meshId, materialId, 0.0f);
+    return rule;
+}
+
+// Routes a corpus trophy mount model stem ("*_m_troph.SSM" / "*_f_troph.SSM")
+// through parseTrophyMountStem / resolveDinoSkinTextureStem, submitting distinct
+// Primary ("bark"), Secondary ("bark"), and Alpha ("alpha") sheets when present.
+// Returns the number of draw items submitted (0 if stem is not a valid trophy mount).
+inline std::size_t submitTrophyMountByStem(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrPath,
+    std::uint32_t& nextMeshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 0.0f) {
+    const auto info = parseTrophyMountStem(stemOrPath);
+    if (!info) {
+        return 0u;
+    }
+    std::size_t submitted = 0u;
+    const std::string_view primary =
+        resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Primary);
+    if (!primary.empty()) {
+        batcher.submitAuto(cache, "bark", nextMeshId++, materialId, cameraDistance);
+        ++submitted;
+    }
+    const std::string_view secondary =
+        resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Secondary);
+    if (!secondary.empty() && secondary != primary) {
+        batcher.submitAuto(cache, "bark", nextMeshId++, materialId, cameraDistance);
+        ++submitted;
+    }
+    const std::string_view alpha =
+        resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Alpha);
+    if (!alpha.empty()) {
+        batcher.submitAuto(cache, "alpha", nextMeshId++, materialId, cameraDistance);
+        ++submitted;
+    }
+    return submitted;
+}
+
 struct VisualDrawSubmission {
     VisualFrameState frame{};
     VisualFrameUniforms uniforms{};
