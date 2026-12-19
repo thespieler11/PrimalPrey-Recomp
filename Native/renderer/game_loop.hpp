@@ -166,6 +166,8 @@ struct GameLoopFrameContext {
     bool realBoundaryLoop = false;
     std::size_t terrainBatchCount = 0u;
     std::size_t loadedRealTextures = 0u;
+    std::size_t loadedSkyboxFaces = 0u;
+    std::string skyboxStem;
     std::string activeZoneName;
 };
 

@@ -23,6 +23,7 @@
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
 #include "renderer/mesh_boundary.hpp"
+#include "renderer/sky_faces.hpp"
 #include "renderer/still_boundary.hpp"
 #include "renderer/texture_upload.hpp"
 #include "renderer/walk_device.hpp"
@@ -346,6 +347,26 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
+std::string resolveSkyboxStem(const ZoneMap& map) {
+    std::string firstValid;
+    for (const auto& tag : map.header.tags) {
+        if (tag.first.rfind("MapBackground", 0u) != 0u) {
+            continue;
+        }
+        const auto stripped = stripStockSkyBackgroundExtension(tag.second);
+        if (!stripped.has_value() || stripped->empty()) {
+            continue;
+        }
+        if (firstValid.empty()) {
+            firstValid = *stripped;
+        }
+        if (toLowerAscii(*stripped).rfind("day", 0u) == 0u) {
+            return *stripped;
+        }
+    }
+    return firstValid.empty() ? std::string("day") : firstValid;
+}
+
 std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath) {
     std::unordered_map<std::string, fs::path> index;
     if (homePath.empty() || !fs::is_directory(homePath)) {
@@ -462,6 +483,9 @@ struct LiveGameApp {
     d3d11::ComRef<ID3D11ShaderResourceView> fallbackTerrainSrv;
     std::vector<d3d11::ComRef<ID3D11ShaderResourceView>> terrainTextureSrvs;
     std::size_t loadedRealTextures = 0u;
+    std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kSkyFaceCount> skyboxFaceSrvs{};
+    std::size_t loadedSkyboxFaces = 0u;
+    std::string skyboxStem;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -547,6 +571,11 @@ struct LiveGameApp {
     void bindTerrainTextures() {
         terrainTextureSrvs.assign(zoneMap ? zoneMap->textures.size() : 0u, {});
         loadedRealTextures = 0u;
+        for (auto& faceSrv : skyboxFaceSrvs) {
+            faceSrv.reset();
+        }
+        loadedSkyboxFaces = 0u;
+        skyboxStem = zoneMap ? resolveSkyboxStem(*zoneMap) : std::string("day");
         if (!zoneMap || homePath.empty() || !device) {
             return;
         }
@@ -554,11 +583,12 @@ struct LiveGameApp {
         if (stxIndex.empty()) {
             return;
         }
-        for (std::size_t i = 0u; i < zoneMap->textures.size(); ++i) {
-            const std::string key = toLowerAscii(zoneMap->textures[i]);
+        auto loadSrvByKey = [&](const std::string& rawName,
+                                d3d11::ComRef<ID3D11ShaderResourceView>& outSrv) -> bool {
+            const std::string key = toLowerAscii(rawName);
             auto it = stxIndex.find(key);
             if (it == stxIndex.end()) {
-                continue;
+                return false;
             }
             try {
                 Reader r(it->second);
@@ -569,15 +599,32 @@ struct LiveGameApp {
                     val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::BaseOnly, plan);
                 }
                 if (val.error != TextureUploadError::None) {
-                    continue;
+                    return false;
                 }
                 d3d11::ComRef<ID3D11ShaderResourceView> srv;
                 if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), plan, srv)) && srv) {
-                    terrainTextureSrvs[i] = std::move(srv);
-                    ++loadedRealTextures;
+                    outSrv = std::move(srv);
+                    return true;
                 }
             } catch (...) {
-                // Fall back to fallbackTerrainSrv cleanly.
+                // Caller falls back cleanly.
+            }
+            return false;
+        };
+
+        for (std::size_t i = 0u; i < zoneMap->textures.size(); ++i) {
+            if (loadSrvByKey(zoneMap->textures[i], terrainTextureSrvs[i])) {
+                ++loadedRealTextures;
+            }
+        }
+
+        // Load 5-face stock skybox textures (front, left, back, right, top).
+        if (!skyboxStem.empty()) {
+            for (std::size_t i = 0u; i < kSkyFaceCount; ++i) {
+                const std::string faceFile = makeStockSkyFaceFilename(skyboxStem, kStockSkyLoadOrder[i]);
+                if (loadSrvByKey(faceFile, skyboxFaceSrvs[i])) {
+                    ++loadedSkyboxFaces;
+                }
             }
         }
     }
@@ -634,6 +681,8 @@ struct LiveGameApp {
         initCtx.realBoundaryLoop = realBoundaryLoop;
         initCtx.terrainBatchCount = terrainScene.batches.size();
         initCtx.loadedRealTextures = loadedRealTextures;
+        initCtx.loadedSkyboxFaces = loadedSkyboxFaces;
+        initCtx.skyboxStem = skyboxStem;
         initCtx.activeZoneName = activeZoneName;
 
         return stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
@@ -681,15 +730,44 @@ struct LiveGameApp {
                     camXZ,
                     d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp);
 
-                // Mandatory sky & fog wall backdrop.
+                // Mandatory 5-face textured skybox + fog wall backdrop (falls back to gradient sky).
                 const double baseFovDeg = 55.0;
                 const double fovRad =
                     fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
-                (void)submitter.drawBoundarySky(
-                    passTarget,
-                    config.skyZenithColor,
-                    wf.flyPose.pitch,
-                    static_cast<float>(fovRad));
+                bool drewSkybox = false;
+                if (loadedSkyboxFaces > 0u) {
+                    const SkyVec3 lookDir{
+                        wf.cameraPose.lookDirection.x,
+                        wf.cameraPose.lookDirection.y,
+                        wf.cameraPose.lookDirection.z,
+                    };
+                    const auto skyBasis = makeSkyCameraBasis(
+                        lookDir,
+                        SkyVec3{wf.cameraPose.up.x, wf.cameraPose.up.y, wf.cameraPose.up.z});
+                    if (skyBasis.has_value()) {
+                        d3d11::BoundarySkyboxParams skyParams{};
+                        for (std::size_t i = 0u; i < kSkyFaceCount; ++i) {
+                            skyParams.faceSrvs[i] = skyboxFaceSrvs[i].get();
+                        }
+                        skyParams.cameraBasis = *skyBasis;
+                        skyParams.verticalFovRadians = static_cast<float>(fovRad);
+                        skyParams.aspectRatio =
+                            (swapChain.height() > 0u)
+                                ? static_cast<float>(swapChain.width()) /
+                                      static_cast<float>(swapChain.height())
+                                : 1.0f;
+                        skyParams.fallbackZenith = config.skyZenithColor;
+                        skyParams.uvBounds = kSkyUvUnit;
+                        drewSkybox = SUCCEEDED(submitter.drawBoundarySkybox(passTarget, skyParams));
+                    }
+                }
+                if (!drewSkybox) {
+                    (void)submitter.drawBoundarySky(
+                        passTarget,
+                        config.skyZenithColor,
+                        wf.flyPose.pitch,
+                        static_cast<float>(fovRad));
+                }
 
                 // Live multi-layer terrain submission using current FieldRuntime camera matrices.
                 const WalkFrameView view = fieldRuntime.buildFrameView(
@@ -716,6 +794,10 @@ struct LiveGameApp {
 
     void shutdown() {
         stepper.shutdown();
+        for (auto& faceSrv : skyboxFaceSrvs) {
+            faceSrv.reset();
+        }
+        loadedSkyboxFaces = 0u;
         terrainTextureSrvs.clear();
         fallbackTerrainSrv.reset();
         submitter.reset();

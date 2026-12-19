@@ -435,10 +435,14 @@ void testSwapChainOffscreenAndFramePipeline() {
         bool sawInit = false;
         std::string zoneName;
         std::size_t batchCount = 0u;
+        std::size_t skyboxFaces = 0u;
+        std::string skyStem;
         bool onInit(const pp::GameLoopFrameContext& ctx) override {
             sawInit = true;
             zoneName = ctx.activeZoneName;
             batchCount = ctx.terrainBatchCount;
+            skyboxFaces = ctx.loadedSkyboxFaces;
+            skyStem = ctx.skyboxStem;
             return true;
         }
     } diagHook;
@@ -449,10 +453,14 @@ void testSwapChainOffscreenAndFramePipeline() {
     initCtx.terrainBatchCount = scene.batches.size();
     initCtx.realBoundaryLoop = false;
     initCtx.loadedRealTextures = 0u;
+    initCtx.loadedSkyboxFaces = pp::kSkyFaceCount;
+    initCtx.skyboxStem = "day";
     GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog, initCtx));
     GL_REQUIRE(diagHook.sawInit);
     GL_REQUIRE(diagHook.zoneName == "synthetic_terrain");
     GL_REQUIRE(diagHook.batchCount == scene.batches.size());
+    GL_REQUIRE(diagHook.skyboxFaces == pp::kSkyFaceCount);
+    GL_REQUIRE(diagHook.skyStem == "day");
 
     const std::array<float, 4> clearColor{0.50f, 0.67f, 0.84f, 1.0f};
     const std::array<float, 3> zenith{0.22f, 0.42f, 0.72f};
@@ -471,10 +479,28 @@ void testSwapChainOffscreenAndFramePipeline() {
                     &fog,
                     pp::BoundaryPoint2D{wf.cameraPose.eye.x, wf.cameraPose.eye.z},
                     BoundaryFogRangePolicy::EnforceMandatoryClamp);
-                const HRESULT skyHr = submitter.drawBoundarySky(
-                    pt, zenith, wf.flyPose.pitch, 0.959931f);
+                const pp::SkyVec3 lookDir{
+                    wf.cameraPose.lookDirection.x,
+                    wf.cameraPose.lookDirection.y,
+                    wf.cameraPose.lookDirection.z,
+                };
+                const auto skyBasis = pp::makeSkyCameraBasis(
+                    lookDir,
+                    pp::SkyVec3{wf.cameraPose.up.x, wf.cameraPose.up.y, wf.cameraPose.up.z});
+                GL_REQUIRE(skyBasis.has_value());
+                pp::d3d11::BoundarySkyboxParams skyParams{};
+                for (std::size_t fi = 0u; fi < pp::kSkyFaceCount; ++fi) {
+                    skyParams.faceSrvs[fi] = srv.get();
+                }
+                skyParams.cameraBasis = *skyBasis;
+                skyParams.verticalFovRadians = 0.959931f;
+                skyParams.aspectRatio =
+                    static_cast<float>(target.width()) / static_cast<float>(target.height());
+                skyParams.fallbackZenith = zenith;
+                skyParams.uvBounds = pp::kSkyUvUnit;
+                const HRESULT skyHr = submitter.drawBoundarySkybox(pt, skyParams);
                 if (FAILED(skyHr)) {
-                    std::cerr << "drawBoundarySky hr=0x" << std::hex << skyHr
+                    std::cerr << "drawBoundarySkybox hr=0x" << std::hex << skyHr
                               << " err=" << submitter.lastError() << "\n";
                 }
                 GL_REQUIRE(SUCCEEDED(skyHr));
