@@ -15467,6 +15467,17 @@ void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
                        "mm-trim: dispatch set_layout trimmed malformed trace");
     expectTrimmedTrace(ctrl.dispatchAction("copy_config_backup", " \t onlyone \t "), "onlyone",
                        "mm-trim: dispatch copy_config_backup trimmed malformed trace");
+    // dispatchAction finish(...) path also traces canonical trimmedPayload.
+    expectTrimmedTrace(ctrl.dispatchAction("no_such_action", " \t raw \t "), "raw",
+                       "mm-trim: dispatch unknown action trimmed trace");
+    expectTrimmedTrace(ctrl.dispatchAction("no_such_action", " \t "), "",
+                       "mm-trim: dispatch unknown action whitespace trace");
+    const auto navRes = ctrl.dispatchAction("credits", " \t pad \t ");
+    pp::require(navRes.ok && resetTrace.entries().back().payload == "pad",
+                "mm-trim: dispatch navigation trimmed trace");
+    const auto backRes = ctrl.dispatchAction("back", " \t ");
+    pp::require(backRes.ok && resetTrace.entries().back().payload.empty(),
+                "mm-trim: dispatch back whitespace trace");
     ctrl.setFlowTrace(nullptr);
 }
 

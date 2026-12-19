@@ -5518,7 +5518,7 @@ public:
             if (!res.ok) {
                 lastStatus_ = res.error;
             }
-            recordTrace(cur, flow_.currentScreen(), actionId, payload, res.ok,
+            recordTrace(cur, flow_.currentScreen(), actionId, trimmedPayload, res.ok,
                         res.ok ? lastStatus_ : res.error);
             return res;
         };
