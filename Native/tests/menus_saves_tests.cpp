@@ -6497,6 +6497,107 @@ void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
                 "load_last_hunter: success traced exactly once");
 }
 
+void testAssetKeysSettingsTipsAndInspectTrophyShortcut() {
+    using namespace pp::ui;
+
+    // 1. loadingTipKey formatting and bounds (0x005F7018 "TipS%03d").
+    pp::require(loadingTipKey(-1).empty(), "loadingTipKey: -1 empty");
+    pp::require(loadingTipKey(0) == "TipS000", "loadingTipKey: 0");
+    pp::require(loadingTipKey(7) == "TipS007", "loadingTipKey: 7");
+    pp::require(loadingTipKey(123) == "TipS123", "loadingTipKey: 123");
+    pp::require(loadingTipKey(1000).empty(), "loadingTipKey: 1000 empty");
+
+    // 2. Authentic settings toggle tooltip constants (0x005F94BC..0x005F9AD4).
+    pp::require(kSet3DSoundOnTip == "Set 3D sound buffers on.", "tip: 3d sound on");
+    pp::require(kSet3DSoundOffTip == "Set 3D sound buffers off.", "tip: 3d sound off");
+    pp::require(kSetSoundOnTip == "Set sound on.", "tip: sound on");
+    pp::require(kSetSoundOffTip == "Set sound off.", "tip: sound off");
+    pp::require(kSetMusicOnTip == "Set music on.", "tip: music on");
+    pp::require(kSetMusicOffTip == "Set music off.", "tip: music off");
+    pp::require(kSetAmbientAnimalsOnTip == "Set ambient animals on.", "tip: ambient on");
+    pp::require(kSetAmbientAnimalsOffTip == "Set ambient animals off.", "tip: ambient off");
+
+    // 3. MainMenu backgroundAssetKey uses mainMenuUpsellAssetKey(unlockedEpisode.baseEpisode).
+    CareerFlow flow;
+    pp::require(buildMainMenuView(flow).backgroundAssetKey.empty(),
+                "mainmenu: no profile has empty upsell backgroundAssetKey");
+    HunterProfileState profile;
+    profile.name = "UpsellHunter";
+    profile.unlockedEpisode.baseEpisode = 3;
+    profile.unlockedEpisode.subEpisode = 1;
+    TrophyRecord rec;
+    rec.species = "Utahraptor";
+    rec.sex = "male";
+    rec.weight = 1200;
+    rec.missionName = "Mission11";
+    profile.trophies.push_back(rec);
+    pp::require(flow.selectProfile(profile).ok, "upsell: selectProfile");
+    pp::require(buildMainMenuView(flow).backgroundAssetKey == "main_menu:pp_upsell_for_e3",
+                "mainmenu: active ep3 profile gets pp_upsell_for_e3");
+
+    // 4. ContractSelect row.starAssetKey reflects selection/completion state.
+    CareerCatalog catalog;
+    ContractEntry m1;
+    m1.objectName = "Mission11";
+    m1.displayName = "M1";
+    m1.requiredBaseEpisode = 1;
+    m1.requiredSubEpisode = 1;
+    ContractEntry m2;
+    m2.objectName = "Mission12";
+    m2.displayName = "M2";
+    m2.requiredBaseEpisode = 1;
+    m2.requiredSubEpisode = 2;
+    catalog.contracts = {m1, m2};
+    flow.activeProfile()->completedMissions.insert("Mission11");
+    pp::require(flow.selectContract(catalog, "Mission12", false).ok, "star: select Mission12");
+    const auto contractVm = buildContractSelectView(flow, catalog, false);
+    pp::require(contractVm.findRow("Mission11") != nullptr &&
+                    contractVm.findRow("Mission11")->starAssetKey ==
+                        "choose_mission:small_star_hi",
+                "star: completed unselected row uses small_star_hi");
+    pp::require(contractVm.findRow("Mission12") != nullptr &&
+                    contractVm.findRow("Mission12")->starAssetKey ==
+                        "choose_mission:big_star_hi",
+                "star: selected row uses big_star_hi");
+    flow.activeProfile()->completedMissions.clear();
+    pp::require(flow.selectContract(catalog, "Mission12", false).ok, "star: re-select Mission12");
+    const auto contractVm2 = buildContractSelectView(flow, catalog, false);
+    pp::require(contractVm2.findRow("Mission11") != nullptr &&
+                    contractVm2.findRow("Mission11")->starAssetKey ==
+                        "choose_mission:small_star_lo",
+                "star: incomplete unselected row uses small_star_lo");
+
+    // 5. MenuController::dispatchAction("inspect_trophy") on TrophyRoom.
+    ScopedTempDir tmp("inspect_trophy_shortcut");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog, nullptr, false);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.flow().selectProfile(profile).ok, "inspect_trophy: selectProfile");
+    pp::require(ctrl.flow().transitionTo(ScreenId::TrophyRoom).ok,
+                "inspect_trophy: enter TrophyRoom");
+    const auto emptyRes = ctrl.dispatchAction("inspect_trophy", "   ");
+    pp::require(!emptyRes.ok && emptyRes.error == "trophy actor name must not be empty",
+                "inspect_trophy: whitespace rejected");
+    const auto missRes = ctrl.dispatchAction("inspect_trophy", "Trophy-999");
+    pp::require(!missRes.ok && missRes.error == "trophy actor not found: Trophy-999",
+                "inspect_trophy: missing actor fails cleanly");
+
+    const auto gallery = TrophyRoomGallery::build(ctrl.flow().activeProfile()->trophies);
+    pp::require(!gallery.signs().empty(), "inspect_trophy: gallery has sign");
+    const std::string actorName = gallery.signs().front().actorName;
+    const auto traceBeforeOk = trace.size();
+    const auto okRes = ctrl.dispatchAction("inspect_trophy", actorName);
+    pp::require(okRes.ok && ctrl.lastStatusMessage().find("Utahraptor") != std::string::npos,
+                "inspect_trophy: valid actor succeeds with title in status");
+    pp::require(trace.size() == traceBeforeOk + 1u &&
+                    trace.entries().back().actionId == "inspect_trophy" &&
+                    trace.entries().back().payload == actorName &&
+                    trace.entries().back().ok,
+                "inspect_trophy: valid actor traced exactly once");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6564,6 +6665,7 @@ int main(int argc, char** argv) {
         testSelectLastMissionAndStoreUiHelpers();
         testAuthenticUiTooltipsAndLabels();
         testRowTooltipsStoreStatsAndLoadLastHunterShortcut();
+        testAssetKeysSettingsTipsAndInspectTrophyShortcut();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

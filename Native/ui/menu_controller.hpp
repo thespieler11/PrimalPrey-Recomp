@@ -589,6 +589,19 @@ public:
                 lastStatus_ = "Cleared trophy species filter";
                 return finish(TransitionResult::success());
             }
+            if (actionId == "inspect_trophy") {
+                if (!hasNonWhitespace(payload)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "trophy actor name must not be empty");
+                }
+                const auto card = inspectTrophyActor(payload);
+                if (!card.has_value()) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "trophy actor not found: " + std::string(payload));
+                }
+                lastStatus_ = "Inspected trophy: " + card->title;
+                return finish(TransitionResult::success());
+            }
         }
         if (cur == ScreenId::Dinopedia) {
             if (actionId == "filter_carnivore") {

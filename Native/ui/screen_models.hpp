@@ -6,6 +6,7 @@
 #include "ui/trophy_room.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -54,6 +55,7 @@ struct ScreenRow {
     std::string lockReason;
     std::string previewAssetKey;
     std::string tooltip;
+    std::string starAssetKey;
 };
 
 struct ScreenViewModel {
@@ -110,6 +112,17 @@ inline std::string missionPreviewAssetKey(const ContractEntry& contract) {
 //   0x005F8614  "loading_screen:trophy_bg"
 inline std::string loadingBackgroundAssetKey(bool isTrophyHunt) {
     return isTrophyHunt ? std::string("loading_screen:trophy_bg") : std::string{};
+}
+
+// Authentic loading screen tip key format from _local_disasm/strings_gameplay.txt:
+//   0x005F7018  "TipS%03d"
+inline std::string loadingTipKey(int tipIndex) {
+    if (tipIndex < 0 || tipIndex > 999) {
+        return {};
+    }
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "TipS%03d", tipIndex);
+    return std::string(buf);
 }
 
 // Authentic main menu upsell texture key from _local_disasm/strings_gameplay.txt:
@@ -220,6 +233,27 @@ inline constexpr std::string_view kSettingsApplyTip =
 inline constexpr std::string_view kSettingsCancelTip =
     "Cancel changes and exit to the main menu.";
 
+// Authentic settings toggle tooltips from _local_disasm/strings_gameplay.txt:
+//   0x005F94BC  "Set 3D sound buffers on."
+//   0x005F9528  "Set 3D sound buffers off."
+//   0x005F9594  "Set sound on."
+//   0x005F95F4  "Set sound off."
+//   0x005F9654  "Set music on."
+//   0x005F96B4  "Set music off."
+//   0x005F9A6C  "Set ambient animals on."
+//   0x005F9AD4  "Set ambient animals off."
+inline constexpr std::string_view kSet3DSoundOnTip = "Set 3D sound buffers on.";
+inline constexpr std::string_view kSet3DSoundOffTip =
+    "Set 3D sound buffers off.";
+inline constexpr std::string_view kSetSoundOnTip = "Set sound on.";
+inline constexpr std::string_view kSetSoundOffTip = "Set sound off.";
+inline constexpr std::string_view kSetMusicOnTip = "Set music on.";
+inline constexpr std::string_view kSetMusicOffTip = "Set music off.";
+inline constexpr std::string_view kSetAmbientAnimalsOnTip =
+    "Set ambient animals on.";
+inline constexpr std::string_view kSetAmbientAnimalsOffTip =
+    "Set ambient animals off.";
+
 inline std::string_view contractRowTooltip(const ContractEntry& contract) noexcept {
     if (contract.isRandom) {
         return kRandomMissionTip;
@@ -268,6 +302,7 @@ inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     if (hasProfile) {
         const auto& p = *flow.activeProfile();
         vm.creditsBadge = formatCreditsBadge(p.credits);
+        vm.backgroundAssetKey = mainMenuUpsellAssetKey(p.unlockedEpisode.baseEpisode);
         vm.summaryLines.push_back("Hunter: " + p.name);
         vm.summaryLines.push_back("Credits: " + std::to_string(p.credits));
         vm.summaryLines.push_back("Total money earned to date: $" + std::to_string(p.totalEarned));
@@ -376,6 +411,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         } else {
             row.badge = formatEpisodeBadge(c.requiredBaseEpisode, c.requiredSubEpisode);
         }
+        row.starAssetKey = std::string(missionStarAssetKey(row.selected, completed || row.selected));
 
         if (!unlocked) {
             row.locked = true;
