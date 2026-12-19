@@ -18936,6 +18936,81 @@ void testMenuControllerCaseOnlyProfileEdgeCases() {
                 "ctrl-case-only: config.cfg last_hunter cleared after case-mismatched delete");
 }
 
+void testMenuControllerBackupDiffAndSummaryConsistency() {
+    ScopedTempDir tmp("ctrl-backup-audit");
+    pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
+    pp::ui::CareerCatalog catalog;
+    pp::ui::ScreenFlowTrace trace;
+    pp::ui::MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // clearHunterBackups when empty matches clearConfigBackups wording and trace payload.
+    const auto cleared = ctrl.clearHunterBackups();
+    pp::require(cleared.ok && ctrl.lastStatusMessage() == "No profile backups to clear",
+                "ctrl-backup-audit: clearHunterBackups empty status");
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "clear_hunter_backups" &&
+                    trace.entries().back().payload == "0",
+                "ctrl-backup-audit: clearHunterBackups empty trace payload");
+
+    // copyHunterBackup / renameHunterBackup report distinct per-field errors and payloads.
+    const auto copyEmptySrc = ctrl.copyHunterBackup("   ", "dst");
+    pp::require(!copyEmptySrc.ok &&
+                    copyEmptySrc.error == "source snapshot name must not be empty",
+                "ctrl-backup-audit: copyHunterBackup blank source error");
+    const auto copyEmptyDst = ctrl.copyHunterBackup("src", "   ");
+    pp::require(!copyEmptyDst.ok &&
+                    copyEmptyDst.error == "destination snapshot name must not be empty",
+                "ctrl-backup-audit: copyHunterBackup blank dest error");
+    const auto renameEmptyOld = ctrl.renameHunterBackup("   ", "new");
+    pp::require(!renameEmptyOld.ok &&
+                    renameEmptyOld.error == "old snapshot name must not be empty",
+                "ctrl-backup-audit: renameHunterBackup blank old error");
+    const auto renameEmptyNew = ctrl.renameHunterBackup("old", "   ");
+    pp::require(!renameEmptyNew.ok &&
+                    renameEmptyNew.error == "new snapshot name must not be empty",
+                "ctrl-backup-audit: renameHunterBackup blank new error");
+
+    // Create profile and backups to test snapshot-name preservation and trimmed diffs.
+    pp::require(ctrl.createHunter("Alice", true).ok, "ctrl-backup-audit: createHunter Alice");
+    pp::require(ctrl.backupHunter("Alice", "snap_a").ok, "ctrl-backup-audit: backup snap_a");
+    pp::require(ctrl.backupHunter("Alice", "snap_b").ok, "ctrl-backup-audit: backup snap_b");
+
+    const auto pbDiff = pp::profile::diffProfileBackup(store, "Alice", "snap_a");
+    pp::require(pbDiff.valid && pbDiff.baseName == "Alice" && pbDiff.otherName == "snap_a",
+                "ctrl-backup-audit: diffProfileBackup preserves snapshot name");
+    const auto pairDiff = pp::profile::diffProfileBackups(store, "snap_a", "snap_b");
+    pp::require(pairDiff.valid && pairDiff.baseName == "snap_a" && pairDiff.otherName == "snap_b",
+                "ctrl-backup-audit: diffProfileBackups preserves snapshot names");
+
+    // MenuController diff wrappers trim whitespace around names.
+    const auto trimmedDiff = ctrl.diffHunterBackup("  Alice  ", "  snap_a  ");
+    pp::require(trimmedDiff.valid && trimmedDiff.equal &&
+                    trimmedDiff.baseName == "Alice" && trimmedDiff.otherName == "snap_a",
+                "ctrl-backup-audit: diffHunterBackup trims names");
+    const auto trimmedPair = ctrl.diffHunterBackups("  snap_a  ", "  snap_b  ");
+    pp::require(trimmedPair.valid && trimmedPair.equal &&
+                    trimmedPair.baseName == "snap_a" && trimmedPair.otherName == "snap_b",
+                "ctrl-backup-audit: diffHunterBackups trims names");
+    const auto missingDiff = ctrl.diffHunters("  missing_a  ", "  missing_b  ");
+    pp::require(!missingDiff.valid && missingDiff.baseName == "missing_a" &&
+                    missingDiff.otherName == "missing_b",
+                "ctrl-backup-audit: diffHunters trims names on failure");
+
+    // buildProfileSummariesViewModel matches Active and Last badges via isSameProfileOnDisk.
+    ctrl.flow().activeProfile()->name = "alice";
+    auto cfg = store.loadConfig();
+    cfg.setLastHunter("alice");
+    store.saveConfig(cfg);
+    const auto sumVm = ctrl.buildProfileSummariesViewModel();
+    pp::require(sumVm.rows.size() == 1u && sumVm.rows[0].badge == "Active",
+                "ctrl-backup-audit: buildProfileSummariesViewModel Active badge matches case-insensitively");
+    ctrl.flow().activeProfile().reset();
+    const auto lastVm = ctrl.buildProfileSummariesViewModel();
+    pp::require(lastVm.rows.size() == 1u && lastVm.rows[0].badge == "Last",
+                "ctrl-backup-audit: buildProfileSummariesViewModel Last badge matches case-insensitively");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -19117,6 +19192,7 @@ int main(int argc, char** argv) {
         testDiffAndSessionBridgeCaseInsensitive();
         testSandboxStoreCaseOnlyCopyAndRename();
         testMenuControllerCaseOnlyProfileEdgeCases();
+        testMenuControllerBackupDiffAndSummaryConsistency();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

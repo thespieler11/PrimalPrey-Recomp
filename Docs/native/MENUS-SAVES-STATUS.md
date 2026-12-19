@@ -78,6 +78,10 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6224`: all targets compiled and linked cleanly with zero warnings (`Exit=0`, `12.67s`).
+- Full CTest run `6225`: **81/81 passed (100%)** (`21.19 sec`; `menus_saves_synthetic` `3.21 sec`).
+- Earlier run: `6223` (build failed: `MenuController` constructor call in new `testMenuControllerBackupDiffAndSummaryConsistency` passed 5 args; updated to `setFlowTrace(&trace)` before `6224`).
+- Audit note: `profile_adapter.hpp` (`diffProfileBackup`, `diffProfileBackups`) now preserves snapshot names in `baseName`/`otherName`; `menu_controller.hpp` (`buildProfileSummariesViewModel`, `copyHunterBackup`, `renameHunterBackup`, `clearHunterBackups`, `diffHunters`, `diffHunterBackup`, `diffHunterBackups`, `diffActiveHunter`, `diffActiveHunterBackup`) now uses `isSameProfileOnDisk` for `Active`/`Last` badges, per-field blank-name errors/payloads, `"No profile backups to clear"` status with `"0"` payload, and trimmed diff inputs.
 - Build `6221`: all targets compiled and linked cleanly with zero warnings (`Exit=0`, `12.1s`).
 - Full CTest run `6222`: **81/81 passed (100%)** (`20.95 sec`; `menus_saves_synthetic` `3.09 sec`).
 - Earlier run: `6220` (build OK, `12.1s`, caught C4305 warning in new `testMenuControllerCaseOnlyProfileEdgeCases`: `createHunter("Alice", 500)` passed `int` for `bool selectAndSave`; fixed before `6221`).

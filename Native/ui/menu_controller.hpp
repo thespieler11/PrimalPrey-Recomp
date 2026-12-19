@@ -2217,9 +2217,9 @@ public:
         for (const auto& sum : summaries) {
             const std::string_view sumName = trimAscii(sum.name);
             std::string_view badge;
-            if (!activeName.empty() && sumName == activeName) {
+            if (!activeName.empty() && isSameProfileOnDisk(sumName, activeName)) {
                 badge = "Active";
-            } else if (!lastHunter.empty() && sumName == lastHunter) {
+            } else if (!lastHunter.empty() && isSameProfileOnDisk(sumName, lastHunter)) {
                 badge = "Last";
             }
             vm.rows.push_back(formatProfileSummaryRow(sum, badge, corruptCount));
@@ -2514,9 +2514,13 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedSrc = trimAscii(sourceName);
         const std::string_view trimmedDest = trimAscii(destName);
-        if (trimmedSrc.empty() || trimmedDest.empty()) {
+        if (trimmedSrc.empty()) {
+            return failAndTrace(cur, cur, "copy_hunter_backup", trimmedSrc,
+                                "source snapshot name must not be empty");
+        }
+        if (trimmedDest.empty()) {
             return failAndTrace(cur, cur, "copy_hunter_backup", trimmedDest,
-                                "source and destination snapshot names must not be empty");
+                                "destination snapshot name must not be empty");
         }
         const std::string tracePayload =
             std::string(trimmedSrc) + "=" + std::string(trimmedDest);
@@ -2541,9 +2545,13 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedOld = trimAscii(oldName);
         const std::string_view trimmedNew = trimAscii(newName);
-        if (trimmedOld.empty() || trimmedNew.empty()) {
+        if (trimmedOld.empty()) {
+            return failAndTrace(cur, cur, "rename_hunter_backup", trimmedOld,
+                                "old snapshot name must not be empty");
+        }
+        if (trimmedNew.empty()) {
             return failAndTrace(cur, cur, "rename_hunter_backup", trimmedNew,
-                                "old and new snapshot names must not be empty");
+                                "new snapshot name must not be empty");
         }
         const std::string tracePayload =
             std::string(trimmedOld) + "=" + std::string(trimmedNew);
@@ -2571,8 +2579,10 @@ public:
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "clear_hunter_backups", {}, ex.what());
         }
-        lastStatus_ = "Cleared " + std::to_string(removed) + " profile backup(s)";
-        recordTrace(cur, cur, "clear_hunter_backups", {}, true, lastStatus_);
+        lastStatus_ = removed == 0u ? "No profile backups to clear"
+                                    : ("Cleared " + std::to_string(removed) +
+                                       " profile backup(s)");
+        recordTrace(cur, cur, "clear_hunter_backups", std::to_string(removed), true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -2609,12 +2619,14 @@ public:
     // Non-throwing wrapper around profile::diffProfiles().
     profile::ProfileDiff diffHunters(std::string_view baseHunter,
                                      std::string_view otherHunter) const {
+        const std::string_view trimmedBase = trimAscii(baseHunter);
+        const std::string_view trimmedOther = trimAscii(otherHunter);
         try {
-            return profile::diffProfiles(store_, baseHunter, otherHunter);
+            return profile::diffProfiles(store_, trimmedBase, trimmedOther);
         } catch (const std::exception& ex) {
             profile::ProfileDiff failed;
-            failed.baseName = std::string(baseHunter);
-            failed.otherName = std::string(otherHunter);
+            failed.baseName = std::string(trimmedBase);
+            failed.otherName = std::string(trimmedOther);
             failed.valid = false;
             failed.equal = false;
             failed.error = ex.what();
@@ -2625,12 +2637,14 @@ public:
     // Non-throwing wrapper around profile::diffProfileBackup().
     profile::ProfileDiff diffHunterBackup(std::string_view hunterName,
                                           std::string_view snapshotName) const {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
         try {
-            return profile::diffProfileBackup(store_, hunterName, snapshotName);
+            return profile::diffProfileBackup(store_, trimmedHunter, trimmedSnapshot);
         } catch (const std::exception& ex) {
             profile::ProfileDiff failed;
-            failed.baseName = std::string(hunterName);
-            failed.otherName = std::string(snapshotName);
+            failed.baseName = std::string(trimmedHunter);
+            failed.otherName = std::string(trimmedSnapshot);
             failed.valid = false;
             failed.equal = false;
             failed.error = ex.what();
@@ -2667,12 +2681,14 @@ public:
     // Non-throwing wrapper around profile::diffProfileBackups().
     profile::ProfileDiff diffHunterBackups(std::string_view baseSnapshot,
                                            std::string_view otherSnapshot) const {
+        const std::string_view trimmedBase = trimAscii(baseSnapshot);
+        const std::string_view trimmedOther = trimAscii(otherSnapshot);
         try {
-            return profile::diffProfileBackups(store_, baseSnapshot, otherSnapshot);
+            return profile::diffProfileBackups(store_, trimmedBase, trimmedOther);
         } catch (const std::exception& ex) {
             profile::ProfileDiff failed;
-            failed.baseName = std::string(baseSnapshot);
-            failed.otherName = std::string(otherSnapshot);
+            failed.baseName = std::string(trimmedBase);
+            failed.otherName = std::string(trimmedOther);
             failed.valid = false;
             failed.equal = false;
             failed.error = ex.what();
@@ -2683,31 +2699,33 @@ public:
     // Non-throwing wrapper comparing the active hunter profile's persisted state
     // against another hunter profile.
     profile::ProfileDiff diffActiveHunter(std::string_view otherHunter) const {
+        const std::string_view trimmedOther = trimAscii(otherHunter);
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
             profile::ProfileDiff failed;
-            failed.otherName = std::string(otherHunter);
+            failed.otherName = std::string(trimmedOther);
             failed.valid = false;
             failed.equal = false;
             failed.error = "no active hunter profile";
             return failed;
         }
-        return diffHunters(active->name, otherHunter);
+        return diffHunters(active->name, trimmedOther);
     }
 
     // Non-throwing wrapper comparing the active hunter profile's persisted state
     // against a profile backup snapshot.
     profile::ProfileDiff diffActiveHunterBackup(std::string_view snapshotName) const {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
             profile::ProfileDiff failed;
-            failed.otherName = std::string(snapshotName);
+            failed.otherName = std::string(trimmedSnapshot);
             failed.valid = false;
             failed.equal = false;
             failed.error = "no active hunter profile";
             return failed;
         }
-        return diffHunterBackup(active->name, snapshotName);
+        return diffHunterBackup(active->name, trimmedSnapshot);
     }
 
     // Builds a diff view model comparing the active hunter profile against another

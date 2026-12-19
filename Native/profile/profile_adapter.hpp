@@ -959,7 +959,10 @@ inline ProfileDiff diffProfileBackup(const SandboxProfileStore& store,
         return diff;
     }
 
-    return diffProfileStates(*baseState, *backupState, baseMarkers, backupMarkers);
+    ProfileDiff result = diffProfileStates(*baseState, *backupState, baseMarkers, backupMarkers);
+    result.baseName = std::string(hunterName);
+    result.otherName = std::string(snapshotName);
+    return result;
 }
 
 // Compare two saved profile backup snapshots inside profile_backups/ without
@@ -1004,7 +1007,10 @@ inline ProfileDiff diffProfileBackups(const SandboxProfileStore& store,
         return diff;
     }
 
-    return diffProfileStates(*baseState, *otherState, baseMarkers, otherMarkers);
+    ProfileDiff result = diffProfileStates(*baseState, *otherState, baseMarkers, otherMarkers);
+    result.baseName = std::string(baseSnapshot);
+    result.otherName = std::string(otherSnapshot);
+    return result;
 }
 
 // Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.
