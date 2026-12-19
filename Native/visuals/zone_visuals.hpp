@@ -508,6 +508,76 @@ inline const DinoAnimProfile* bindSessionDinoProfile(
     return computeSubmissionDigest(submission);
 }
 
+// Re-selects the permitted weather element (rain/snow) for this zone from
+// session.weatherProfile and updates session.report.activeWeatherElementName.
+// Null-safe when session.weatherProfile is detached.
+inline const WeatherElementSpec* selectSessionWeatherElement(
+    ZoneVisualSession& session,
+    bool preferSnow = false) noexcept {
+    if (!session.weatherProfile) {
+        session.rig.sky.activeWeatherSpec = nullptr;
+        session.report.activeWeatherElementName.clear();
+        return nullptr;
+    }
+    const WeatherElementSpec* selected =
+        session.rig.selectWeatherFromZone(*session.weatherProfile, session.report.weatherFlags, preferSnow);
+    session.report.activeWeatherElementName = selected ? selected->name : std::string{};
+    return selected;
+}
+
+// Sets session.currentMinuteOfDay wrapped cleanly into [0..kStockMinutesPerDay-1].
+inline void setSessionTimeOfDay(ZoneVisualSession& session,
+                                std::int32_t minuteOfDay) noexcept {
+    session.currentMinuteOfDay =
+        ((minuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
+}
+
+// Spawns a transient ground shadow decal (0000 Generic_Shadow.stx) on session.transientFx.
+inline void emitSessionGroundShadow(ZoneVisualSession& session,
+                                    const std::array<float, 3>& position,
+                                    float scale = 1.0f,
+                                    float lifeSpanSec = 0.05f,
+                                    float cameraDistance = 0.0f) {
+    session.transientFx.spawnGroundShadow(position, scale, lifeSpanSec, cameraDistance);
+}
+
+// Spawns a transient lens flare overlay (Generic_Flare.stx) on session.transientFx.
+inline void emitSessionLensFlare(ZoneVisualSession& session,
+                                 const std::array<float, 3>& position,
+                                 float scale = 1.0f,
+                                 float lifeSpanSec = 0.05f,
+                                 float cameraDistance = 0.0f) {
+    session.transientFx.spawnLensFlare(position, scale, lifeSpanSec, cameraDistance);
+}
+
+// Resolves a dinosaur skin texture stem preferring Dinosaurs.sss skin overrides
+// from session.dinoProfiles when present and non-empty, falling back to the stock
+// corpus STX resolver (resolveDinoSkinTextureStem, 0101..0169).
+[[nodiscard]] inline std::string resolveSessionDinoSkinStem(
+    const ZoneVisualSession& session,
+    std::string_view speciesName,
+    DinoSkinVariant variant = DinoSkinVariant::Male,
+    DinoSkinPart part = DinoSkinPart::Primary) {
+    if (session.dinoProfiles) {
+        if (const DinoAnimProfile* profile = findDinoAnimProfile(*session.dinoProfiles, speciesName)) {
+            const std::size_t idx = static_cast<std::size_t>(part);
+            if (idx < 3u) {
+                const std::string* overrideStem = nullptr;
+                switch (variant) {
+                case DinoSkinVariant::Female: overrideStem = &profile->skins.femaleSkins[idx]; break;
+                case DinoSkinVariant::Corpse: overrideStem = &profile->skins.corpseSkins[idx]; break;
+                case DinoSkinVariant::Holo:   overrideStem = &profile->skins.holoSkins[idx]; break;
+                case DinoSkinVariant::Male:   overrideStem = &profile->skins.skinGroups[idx]; break;
+                }
+                if (overrideStem && !overrideStem->empty()) {
+                    return *overrideStem;
+                }
+            }
+        }
+    }
+    return std::string(resolveDinoSkinTextureStem(speciesName, variant, part));
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {

@@ -7191,6 +7191,99 @@ static void testZoneSessionDinoProfileAndParticlesSynthetic() {
           "computeSessionSubmissionDigest is deterministic and reacts to weather state");
 }
 
+static void testZoneSessionEnvironmentAndSkinHelpersSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    for (const char* stem : {"no_fog", "alpha", "bark", "branches", "todite"}) {
+        pack.materials.setFromTags(stem, VisualMaterialTags{});
+    }
+    pack.weatherProfile = parseWeatherSss(
+        "object WeatherElement\n"
+        "{\n"
+        "  set HasThunder 1\n"
+        "  set MaxElements 64\n"
+        "  set Texture \"Rain\"\n"
+        "}\n"
+        "object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "  set MapTagName \"MapAllowRain\"\n"
+        "  set HasThunder 1\n"
+        "}\n"
+        "object WeatherElementSnow:WeatherElement\n"
+        "{\n"
+        "  set MapTagName \"MapAllowSnow\"\n"
+        "  set HasThunder 0\n"
+        "}\n");
+    pack.dinoProfiles = parseDinosaursAnimProfilesSss(
+        "object Dinosaur\n"
+        "{\n"
+        "  set Animstand \"stand\"\n"
+        "}\n"
+        "object TRex:Dinosaur\n"
+        "{\n"
+        "  set Animstand \"stand\"\n"
+        "  set SkinGroup00 \"trex_m_override\"\n"
+        "  set FemaleSkin00 \"trex_f_override\"\n"
+        "  set CorpseSkin00 \"trex_c_override\"\n"
+        "  set HoloSkin00 \"trex_h_override\"\n"
+        "}\n");
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+    flags.allowSnow = true;
+
+    ZoneVisualSession session =
+        initializeZoneVisualSession(pack, {}, flags, "env_test", "", 720, false);
+
+    // 1. selectSessionWeatherElement switches rain <-> snow and stays null-safe
+    const WeatherElementSpec* rain = selectSessionWeatherElement(session, false);
+    check(rain != nullptr && rain->name == "WeatherElementRain" &&
+              session.report.activeWeatherElementName == "WeatherElementRain",
+          "selectSessionWeatherElement selects rain and updates report");
+    const WeatherElementSpec* snow = selectSessionWeatherElement(session, true);
+    check(snow != nullptr && snow->name == "WeatherElementSnow" &&
+              session.report.activeWeatherElementName == "WeatherElementSnow",
+          "selectSessionWeatherElement switches to snow and updates report");
+    session.weatherProfile = nullptr;
+    check(selectSessionWeatherElement(session, false) == nullptr &&
+              session.report.activeWeatherElementName.empty(),
+          "selectSessionWeatherElement is null-safe when weatherProfile detached");
+    session.weatherProfile = &pack.weatherProfile;
+
+    // 2. setSessionTimeOfDay wraps negative and overflowing minutes cleanly
+    setSessionTimeOfDay(session, -60);
+    check(session.currentMinuteOfDay == 1380,
+          "setSessionTimeOfDay wraps negative minute to 1380");
+    setSessionTimeOfDay(session, 1500);
+    check(session.currentMinuteOfDay == 60,
+          "setSessionTimeOfDay wraps overflowing minute to 60");
+
+    // 3. emitSessionGroundShadow and emitSessionLensFlare route cleanly
+    resetZoneVisualRuntime(session);
+    emitSessionGroundShadow(session, {1.0f, 0.0f, 2.0f}, 1.5f, 0.5f, 12.0f);
+    emitSessionLensFlare(session, {3.0f, 5.0f, 4.0f}, 0.8f, 0.5f, 20.0f);
+    check(session.transientFx.size() == 2u,
+          "emitSessionGroundShadow and emitSessionLensFlare enqueue 2 transient FX");
+    const WindState calm{};
+    const auto fxSub = stepZoneVisualFrame(session, 0.01f, calm);
+    check(fxSub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)] >= 1u &&
+              fxSub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Overlay)] >= 1u,
+          "GroundShadow routes to WorldAlphaBlend and LensFlare routes to Overlay");
+
+    // 4. resolveSessionDinoSkinStem honors Dinosaurs.sss overrides and falls back to stock STX
+    check(resolveSessionDinoSkinStem(session, "TRex", DinoSkinVariant::Male) == "trex_m_override" &&
+              resolveSessionDinoSkinStem(session, "trex", DinoSkinVariant::Female) == "trex_f_override" &&
+              resolveSessionDinoSkinStem(session, "TRex", DinoSkinVariant::Corpse) == "trex_c_override" &&
+              resolveSessionDinoSkinStem(session, "TRex", DinoSkinVariant::Holo) == "trex_h_override",
+          "resolveSessionDinoSkinStem uses Dinosaurs.sss skin overrides case-insensitively");
+    check(resolveSessionDinoSkinStem(session, "utahraptor", DinoSkinVariant::Male) ==
+              resolveDinoSkinTextureStem("utahraptor", DinoSkinVariant::Male),
+          "resolveSessionDinoSkinStem falls back to stock STX resolver for non-profiled species");
+    session.dinoProfiles = nullptr;
+    check(resolveSessionDinoSkinStem(session, "TRex", DinoSkinVariant::Male) ==
+              resolveDinoSkinTextureStem("TRex", DinoSkinVariant::Male),
+          "resolveSessionDinoSkinStem is null-safe when dinoProfiles detached");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7299,6 +7392,7 @@ int main(int argc, char** argv) {
         testZoneSessionWeaponImpactAndLightningSynthetic();
         testZoneSessionThunderAndReflectionSynthetic();
         testZoneSessionDinoProfileAndParticlesSynthetic();
+        testZoneSessionEnvironmentAndSkinHelpersSynthetic();
     }
 
     if (g_failures != 0) {
