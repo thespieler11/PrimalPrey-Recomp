@@ -235,7 +235,21 @@ void testCliParser() {
 }
 
 void testHookOrderAndLiveStepper() {
-    const pp::ZoneMap map = makeSyntheticTerrainMap();
+    pp::ZoneMap map = makeSyntheticTerrainMap();
+    map.textures = {"synthetic_terrain.stx"};
+    map.layerAttributes.clear();
+    const std::array<std::uint8_t, 3> white{255u, 255u, 255u};
+    for (pp::ZoneMap::Triangle& tri : map.triangles) {
+        tri.layers = {0u};
+        tri.colors = {white, white, white};
+        tri.firstLayer = map.layerAttributes.size();
+        pp::ZoneMap::LayerAttributes attrs{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const auto& p = map.vertices[tri.vertices[c]].position;
+            attrs.corners[c] = {p.x * 0.05f, p.z * 0.05f, 255u};
+        }
+        map.layerAttributes.push_back(attrs);
+    }
     const pp::BoundaryFogPolicy fog = makeSyntheticBoundaryFog();
 
     pp::WalkRuntimeConfig walkCfg{};
@@ -354,7 +368,21 @@ void testSwapChainOffscreenAndFramePipeline() {
     ProductionD3D11Submitter submitter;
     GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
 
-    const pp::ZoneMap map = makeSyntheticTerrainMap();
+    pp::ZoneMap map = makeSyntheticTerrainMap();
+    map.textures = {"synthetic_terrain.stx"};
+    map.layerAttributes.clear();
+    const std::array<std::uint8_t, 3> white{255u, 255u, 255u};
+    for (pp::ZoneMap::Triangle& tri : map.triangles) {
+        tri.layers = {0u};
+        tri.colors = {white, white, white};
+        tri.firstLayer = map.layerAttributes.size();
+        pp::ZoneMap::LayerAttributes attrs{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const auto& p = map.vertices[tri.vertices[c]].position;
+            attrs.corners[c] = {p.x * 0.05f, p.z * 0.05f, 255u};
+        }
+        map.layerAttributes.push_back(attrs);
+    }
     const pp::BoundaryFogPolicy fog = makeSyntheticBoundaryFog();
 
     pp::WalkRuntimeConfig walkCfg{};
@@ -381,34 +409,50 @@ void testSwapChainOffscreenAndFramePipeline() {
     GL_REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, &initData, tex.put())));
     GL_REQUIRE(SUCCEEDED(device->CreateShaderResourceView(tex.get(), nullptr, srv.put())));
 
-    pp::DrawBatch terrain{};
-    terrain.source = pp::BatchSourceKind::ZoneTerrain;
-    terrain.texture.bound = true;
-    terrain.texture.name = "synthetic_terrain";
-    terrain.world = pp::identityMatrix();
-    terrain.state.depth = pp::DepthMode::ReadWrite;
-    terrain.state.alpha = pp::AlphaMode::Opaque;
-    terrain.state.cull = pp::CullMode::None;
-    for (const pp::ZoneMap::Vertex& mv : map.vertices) {
-        pp::SceneVertex v{};
-        v.position = mv.position;
-        v.u = mv.position.x * 0.05f;
-        v.v = mv.position.z * 0.05f;
-        v.color = {255u, 255u, 255u};
-        v.alpha = 255u;
-        terrain.vertices.push_back(v);
-    }
-    for (const pp::ZoneMap::Triangle& tri : map.triangles) {
-        terrain.indices.push_back(tri.vertices[0]);
-        terrain.indices.push_back(tri.vertices[1]);
-        terrain.indices.push_back(tri.vertices[2]);
-    }
+    pp::DrawState baseState{};
+    baseState.depth = pp::DepthMode::ReadWrite;
+    baseState.alpha = pp::AlphaMode::Opaque;
+    baseState.cull = pp::CullMode::None;
+    baseState.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+    pp::ZoneSceneOptions sceneOpts{};
+    sceneOpts.defaultState = baseState;
+    sceneOpts.missingMaterial = pp::MissingMaterialPolicy::AllowUnbound;
+    sceneOpts.grouping = pp::BatchGrouping::ByLayerAndMaterial;
+    sceneOpts.textureBindings.push_back(pp::MaterialBinding{
+        pp::TextureRef{0u, true, map.textures[0]},
+        baseState,
+    });
+    pp::SceneBatchList scene = pp::buildZoneScene(map, sceneOpts);
+    GL_REQUIRE(!scene.batches.empty());
 
     pp::GameLoopStepper stepper;
     pp::GameLoopConfig cfg{};
     cfg.width = 320u;
     cfg.height = 240u;
-    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog));
+
+    struct DiagCaptureHook final : pp::IGameLoopHooks {
+        bool sawInit = false;
+        std::string zoneName;
+        std::size_t batchCount = 0u;
+        bool onInit(const pp::GameLoopFrameContext& ctx) override {
+            sawInit = true;
+            zoneName = ctx.activeZoneName;
+            batchCount = ctx.terrainBatchCount;
+            return true;
+        }
+    } diagHook;
+    stepper.hooks().visuals = &diagHook;
+
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.activeZoneName = "synthetic_terrain";
+    initCtx.terrainBatchCount = scene.batches.size();
+    initCtx.realBoundaryLoop = false;
+    initCtx.loadedRealTextures = 0u;
+    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog, initCtx));
+    GL_REQUIRE(diagHook.sawInit);
+    GL_REQUIRE(diagHook.zoneName == "synthetic_terrain");
+    GL_REQUIRE(diagHook.batchCount == scene.batches.size());
 
     const std::array<float, 4> clearColor{0.50f, 0.67f, 0.84f, 1.0f};
     const std::array<float, 3> zenith{0.22f, 0.42f, 0.72f};
@@ -436,13 +480,15 @@ void testSwapChainOffscreenAndFramePipeline() {
                 GL_REQUIRE(SUCCEEDED(skyHr));
                 const pp::WalkFrameView view = fieldRuntime.buildFrameView(
                     wf, fog, target.width(), target.height(), 55.0, 1.0);
-                terrain.viewProjection = view.matrices.viewProjection;
-                const HRESULT batchHr = submitter.submitBatch(pt, terrain, srv.get());
-                if (FAILED(batchHr)) {
-                    std::cerr << "submitBatch hr=0x" << std::hex << batchHr
-                              << " err=" << submitter.lastError() << "\n";
+                for (pp::DrawBatch& batch : scene.batches) {
+                    batch.viewProjection = view.matrices.viewProjection;
+                    const HRESULT batchHr = submitter.submitBatch(pt, batch, srv.get());
+                    if (FAILED(batchHr)) {
+                        std::cerr << "submitBatch hr=0x" << std::hex << batchHr
+                                  << " err=" << submitter.lastError() << "\n";
+                    }
+                    GL_REQUIRE(SUCCEEDED(batchHr));
                 }
-                GL_REQUIRE(SUCCEEDED(batchHr));
             },
             [&](const pp::GameLoopFrameContext&) {
                 GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));

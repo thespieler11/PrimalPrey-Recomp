@@ -16,11 +16,18 @@
 #if defined(_WIN64)
 #include "core/boundary_fog.hpp"
 #include "core/scene.hpp"
+#include "core/stex.hpp"
+#include "core/stock_fog.hpp"
+#include "core/texture_upload.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
+#include "renderer/mesh_boundary.hpp"
+#include "renderer/still_boundary.hpp"
+#include "renderer/texture_upload.hpp"
 #include "renderer/walk_device.hpp"
 #include "renderer/walk_runtime.hpp"
+#include <unordered_map>
 #endif
 
 #include <algorithm>
@@ -240,6 +247,8 @@ ZoneMap buildFallbackZoneMap() {
     map.header.scale = 8.0f;
     map.vertices.clear();
     map.triangles.clear();
+    map.layerAttributes.clear();
+    map.textures = {"fallback_terrain.stx"};
     map.cells.assign(16u * 16u, {});
     for (int z = 0; z < 16; ++z) {
         for (int x = 0; x < 16; ++x) {
@@ -251,6 +260,14 @@ ZoneMap buildFallbackZoneMap() {
             map.vertices.push_back(v);
         }
     }
+    auto makeLayerAttrs = [&](unsigned i0, unsigned i1, unsigned i2) {
+        ZoneMap::LayerAttributes attrs{};
+        attrs.corners[0] = {map.vertices[i0].position.x * 0.0625f, map.vertices[i0].position.z * 0.0625f, 255u};
+        attrs.corners[1] = {map.vertices[i1].position.x * 0.0625f, map.vertices[i1].position.z * 0.0625f, 255u};
+        attrs.corners[2] = {map.vertices[i2].position.x * 0.0625f, map.vertices[i2].position.z * 0.0625f, 255u};
+        return attrs;
+    };
+    const std::array<std::uint8_t, 3> white{255u, 255u, 255u};
     for (unsigned z = 0u; z < 15u; ++z) {
         for (unsigned x = 0u; x < 15u; ++x) {
             const unsigned i0 = z * 16u + x;
@@ -261,11 +278,19 @@ ZoneMap buildFallbackZoneMap() {
             ZoneMap::Triangle tri0{};
             tri0.code = 0x07u;
             tri0.vertices = {i0, i2, i1};
+            tri0.layers = {0u};
+            tri0.colors = {white, white, white};
+            tri0.firstLayer = map.layerAttributes.size();
+            map.layerAttributes.push_back(makeLayerAttrs(i0, i2, i1));
             map.triangles.push_back(tri0);
             const unsigned t1 = static_cast<unsigned>(map.triangles.size());
             ZoneMap::Triangle tri1{};
             tri1.code = 0x07u;
             tri1.vertices = {i1, i2, i3};
+            tri1.layers = {0u};
+            tri1.colors = {white, white, white};
+            tri1.firstLayer = map.layerAttributes.size();
+            map.layerAttributes.push_back(makeLayerAttrs(i1, i2, i3));
             map.triangles.push_back(tri1);
             map.cells[z * 16u + x] = {t0, t1};
         }
@@ -295,16 +320,54 @@ std::vector<BoundaryPoint2D> buildMapBoundaryPolygon(const ZoneMap& map) {
 
 BoundaryViewFogConfig makeDefaultBoundaryFogConfig() {
     BoundaryViewFogConfig cfg{};
+    // Verified fallback RGB 0x006497DA (100, 151, 218) at original binary 0x004F98C3.
+    cfg.color = {
+        static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
+    };
     cfg.original.fogStart = 45.0f;
     cfg.original.fogEnd = 125.0f;
     cfg.original.farClip = 140.0f;
     cfg.custom.fogStart = 120.0f;
     cfg.custom.fogEnd = 360.0f;
     cfg.custom.farClip = 400.0f;
-    cfg.color = {0.52f, 0.68f, 0.84f};
     cfg.blendWidth = 40.0f;
     cfg.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
     return cfg;
+}
+
+std::string toLowerAscii(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath) {
+    std::unordered_map<std::string, fs::path> index;
+    if (homePath.empty() || !fs::is_directory(homePath)) {
+        return index;
+    }
+    std::error_code ec;
+    for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
+        if (ec) {
+            break;
+        }
+        if (!entry.is_regular_file(ec)) {
+            continue;
+        }
+        const auto ext = toLowerAscii(entry.path().extension().string());
+        if (ext == ".stx") {
+            const std::string key = toLowerAscii(entry.path().filename().string());
+            if (index.find(key) == index.end()) {
+                index.emplace(key, entry.path());
+            }
+        }
+    }
+    return index;
 }
 
 d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* device) noexcept {
@@ -339,35 +402,54 @@ d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* d
     return srv;
 }
 
-DrawBatch buildTerrainDrawBatch(const ZoneMap& map) {
-    DrawBatch batch{};
-    batch.source = BatchSourceKind::ZoneTerrain;
-    batch.texture.bound = true;
-    batch.texture.name = "fallback_terrain";
-    batch.world = identityMatrix();
-    batch.state.depth = DepthMode::ReadWrite;
-    batch.state.alpha = AlphaMode::Opaque;
-    batch.state.cull = CullMode::None;
-    batch.state.addressU = AddressMode::Wrap;
-    batch.state.addressV = AddressMode::Wrap;
-    batch.state.filter = FilterMode::Linear;
-    batch.vertices.reserve(map.vertices.size());
-    for (const ZoneMap::Vertex& mv : map.vertices) {
-        SceneVertex v{};
-        v.position = mv.position;
-        v.u = mv.position.x * 0.0625f;
-        v.v = mv.position.z * 0.0625f;
-        v.color = {255u, 255u, 255u};
-        v.alpha = 255u;
-        batch.vertices.push_back(v);
-    }
-    batch.indices.reserve(map.triangles.size() * 3u);
+SceneBatchList buildLiveTerrainScene(const ZoneMap& map,
+                                     const std::optional<std::vector<std::uint32_t>>& visibleFaces) {
+    DrawState baseState{};
+    baseState.addressU = AddressMode::Wrap;
+    baseState.addressV = AddressMode::Wrap;
+    baseState.filter = FilterMode::Linear;
+    baseState.alpha = AlphaMode::Opaque;
+    baseState.alphaReference = 0.5f;
+    baseState.depth = DepthMode::ReadWrite;
+    baseState.cull = CullMode::None;
+    baseState.frontCounterClockwise = false;
+    baseState.colorOrder = ColorChannelOrder::Rgb;
+    baseState.vertexColor = VertexColorMode::ModulateRgb;
+
+    DrawState overlayState = baseState;
+    overlayState.alpha = AlphaMode::AlphaBlend;
+    overlayState.depth = DepthMode::ReadOnly;
+    overlayState.vertexColor = VertexColorMode::ModulateRgba;
+
+    std::size_t maxLayers = 1u;
     for (const ZoneMap::Triangle& tri : map.triangles) {
-        batch.indices.push_back(tri.vertices[0]);
-        batch.indices.push_back(tri.vertices[1]);
-        batch.indices.push_back(tri.vertices[2]);
+        if (tri.layers.size() > maxLayers) {
+            maxLayers = tri.layers.size();
+        }
     }
-    return batch;
+
+    ZoneSceneOptions sceneOpts{};
+    sceneOpts.world = identityMatrix();
+    sceneOpts.viewProjection = identityMatrix();
+    sceneOpts.defaultState = baseState;
+    sceneOpts.visibleFaces = visibleFaces;
+    sceneOpts.missingMaterial = MissingMaterialPolicy::AllowUnbound;
+    sceneOpts.grouping = BatchGrouping::ByLayerAndMaterial;
+
+    sceneOpts.textureBindings.resize(map.textures.size());
+    for (std::size_t i = 0u; i < map.textures.size(); ++i) {
+        sceneOpts.textureBindings[i] = MaterialBinding{
+            TextureRef{static_cast<std::uint32_t>(i), true, map.textures[i]},
+            baseState,
+        };
+    }
+
+    sceneOpts.layerStateOverrides.resize(maxLayers);
+    sceneOpts.layerStateOverrides[0] = baseState;
+    for (std::size_t layer = 1u; layer < maxLayers; ++layer) {
+        sceneOpts.layerStateOverrides[layer] = overlayState;
+    }
+    return buildZoneScene(map, sceneOpts);
 }
 
 struct LiveGameApp {
@@ -378,10 +460,16 @@ struct LiveGameApp {
     d3d11::SwapChainTarget swapChain;
     d3d11::ProductionD3D11Submitter submitter;
     d3d11::ComRef<ID3D11ShaderResourceView> fallbackTerrainSrv;
+    std::vector<d3d11::ComRef<ID3D11ShaderResourceView>> terrainTextureSrvs;
+    std::size_t loadedRealTextures = 0u;
 
+    fs::path homePath;
+    std::string activeZoneName;
     std::unique_ptr<ZoneMap> zoneMap;
     std::optional<BoundaryFogPolicy> boundaryFog;
-    DrawBatch terrainBatch{};
+    std::optional<std::vector<std::uint32_t>> visibleTerrainFaces;
+    bool realBoundaryLoop = false;
+    SceneBatchList terrainScene{};
     WalkRuntime walkRuntime{};
     FieldRuntime fieldRuntime{};
     WalkDevice walkDevice{};
@@ -392,7 +480,9 @@ struct LiveGameApp {
     Clock::time_point lastTime = Clock::now();
     HWND hwnd = nullptr;
 
-    bool initWorld(const fs::path& homePath, const std::wstring& zoneName) {
+    bool initWorld(const fs::path& inHomePath, const std::wstring& zoneName) {
+        homePath = inHomePath;
+        activeZoneName = std::string(zoneName.begin(), zoneName.end());
         bool loadedZone = false;
         if (!homePath.empty()) {
             const fs::path zonePath = homePath / "zones" / zoneName;
@@ -409,9 +499,38 @@ struct LiveGameApp {
         }
         if (!loadedZone) {
             zoneMap = std::make_unique<ZoneMap>(buildFallbackZoneMap());
+            activeZoneName = "synthetic_fallback";
         }
 
-        const auto poly = buildMapBoundaryPolygon(*zoneMap);
+        // Extract authentic closed invisible-wall boundary loop when available;
+        // exclude wall/transparent faces so players never see purple barriers.
+        std::vector<BoundaryPoint2D> poly;
+        realBoundaryLoop = false;
+        visibleTerrainFaces.reset();
+        auto extractOutcome = pp::detail::mesh_boundary::tryExtractMeshBoundaryDetailed(*zoneMap);
+        if (extractOutcome.status == pp::detail::mesh_boundary::MeshBoundaryExtractStatus::Extracted &&
+            extractOutcome.detailed.boundary.polygon.size() >= 3u) {
+            auto& detailed = extractOutcome.detailed;
+            std::vector<bool> confirmedWallMask(zoneMap->triangles.size(), true);
+            for (std::uint32_t faceIdx : detailed.boundary.visibleFaces) {
+                if (faceIdx < confirmedWallMask.size()) {
+                    confirmedWallMask[faceIdx] = false;
+                }
+            }
+            for (const auto& wf : detailed.wallFaces) {
+                if (wf.faceIndex < confirmedWallMask.size()) {
+                    confirmedWallMask[wf.faceIndex] = true;
+                }
+            }
+            auto filtered = pp::detail::still_boundary::filterStillVisibleFaces(
+                *zoneMap, detailed.boundary.polygon, &confirmedWallMask);
+            poly = std::move(detailed.boundary.polygon);
+            visibleTerrainFaces = std::move(filtered.visibleFaces);
+            realBoundaryLoop = true;
+        } else {
+            poly = buildMapBoundaryPolygon(*zoneMap);
+        }
+
         boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), 20.0f);
 
         WalkRuntimeConfig walkCfg{};
@@ -421,8 +540,56 @@ struct LiveGameApp {
         FieldRuntimeConfig fieldCfg{};
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
-        terrainBatch = buildTerrainDrawBatch(*zoneMap);
+        terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
         return true;
+    }
+
+    void bindTerrainTextures() {
+        terrainTextureSrvs.assign(zoneMap ? zoneMap->textures.size() : 0u, {});
+        loadedRealTextures = 0u;
+        if (!zoneMap || homePath.empty() || !device) {
+            return;
+        }
+        const auto stxIndex = indexStxFiles(homePath);
+        if (stxIndex.empty()) {
+            return;
+        }
+        for (std::size_t i = 0u; i < zoneMap->textures.size(); ++i) {
+            const std::string key = toLowerAscii(zoneMap->textures[i]);
+            auto it = stxIndex.find(key);
+            if (it == stxIndex.end()) {
+                continue;
+            }
+            try {
+                Reader r(it->second);
+                const StexTexture stex(r);
+                TextureUploadPlan plan{};
+                auto val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::DeclaredLevels, plan);
+                if (val.error != TextureUploadError::None) {
+                    val = tryBuildTextureUploadPlan(stex, TextureMipPolicy::BaseOnly, plan);
+                }
+                if (val.error != TextureUploadError::None) {
+                    continue;
+                }
+                d3d11::ComRef<ID3D11ShaderResourceView> srv;
+                if (SUCCEEDED(d3d11::createTexture2DSrv(device.get(), plan, srv)) && srv) {
+                    terrainTextureSrvs[i] = std::move(srv);
+                    ++loadedRealTextures;
+                }
+            } catch (...) {
+                // Fall back to fallbackTerrainSrv cleanly.
+            }
+        }
+    }
+
+    ID3D11ShaderResourceView* resolveBatchSrv(const DrawBatch& batch) const noexcept {
+        if (batch.sourceMaterialId.has_value()) {
+            const std::size_t id = static_cast<std::size_t>(*batch.sourceMaterialId);
+            if (id < terrainTextureSrvs.size() && terrainTextureSrvs[id]) {
+                return terrainTextureSrvs[id].get();
+            }
+        }
+        return fallbackTerrainSrv.get();
     }
 
     bool initGraphics(HWND targetHwnd, UINT width, UINT height, bool offscreen, bool allowWarp) {
@@ -444,10 +611,17 @@ struct LiveGameApp {
         if (!fallbackTerrainSrv) {
             return false;
         }
+        bindTerrainTextures();
 
         config.width = width;
         config.height = height;
         config.allowWarpFallback = allowWarp;
+        config.clearColor = {
+            static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f,
+            static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
+            static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
+            1.0f,
+        };
         headless = offscreen;
         hwnd = targetHwnd;
 
@@ -457,6 +631,10 @@ struct LiveGameApp {
         initCtx.backBufferRtv = swapChain.rtv();
         initCtx.depthDsv = swapChain.dsv();
         initCtx.rendererSubmitter = &submitter;
+        initCtx.realBoundaryLoop = realBoundaryLoop;
+        initCtx.terrainBatchCount = terrainScene.batches.size();
+        initCtx.loadedRealTextures = loadedRealTextures;
+        initCtx.activeZoneName = activeZoneName;
 
         return stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
     }
@@ -513,7 +691,7 @@ struct LiveGameApp {
                     wf.flyPose.pitch,
                     static_cast<float>(fovRad));
 
-                // Live terrain submission using current FieldRuntime camera matrices.
+                // Live multi-layer terrain submission using current FieldRuntime camera matrices.
                 const WalkFrameView view = fieldRuntime.buildFrameView(
                     wf,
                     *boundaryFog,
@@ -521,8 +699,10 @@ struct LiveGameApp {
                     swapChain.height(),
                     baseFovDeg,
                     1.0);
-                terrainBatch.viewProjection = view.matrices.viewProjection;
-                (void)submitter.submitBatch(passTarget, terrainBatch, fallbackTerrainSrv.get());
+                for (DrawBatch& batch : terrainScene.batches) {
+                    batch.viewProjection = view.matrices.viewProjection;
+                    (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
+                }
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
@@ -536,6 +716,7 @@ struct LiveGameApp {
 
     void shutdown() {
         stepper.shutdown();
+        terrainTextureSrvs.clear();
         fallbackTerrainSrv.reset();
         submitter.reset();
         swapChain.reset();

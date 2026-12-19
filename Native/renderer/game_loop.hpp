@@ -161,6 +161,12 @@ struct GameLoopFrameContext {
     void* backBufferRtv = nullptr;
     void* depthDsv = nullptr;
     void* rendererSubmitter = nullptr;
+
+    // World/scene diagnostics exposed read-only for W2-W5 hooks.
+    bool realBoundaryLoop = false;
+    std::size_t terrainBatchCount = 0u;
+    std::size_t loadedRealTextures = 0u;
+    std::string activeZoneName;
 };
 
 // Stable virtual hook interface for W2/W3/W4/W5 subsystems.
