@@ -1176,6 +1176,86 @@ void testOriginalMissionScoringHelpers() {
     const auto sentinel = pp::evaluateMissionStars(12000, 10000, -1, 300);
     FO_REQUIRE(sentinel.weightStar);
     FO_REQUIRE(!sentinel.timeStar);
+
+    // HuntSummary integration: payDisplay, rescueCostCredits, starsEligible, fractional star rounding
+    {
+        pp::FieldMissionConfig cfg{};
+        cfg.missionId = "recap_star";
+        cfg.episodeNumber = 2;
+        cfg.missionIndex = pp::kMaxStarMissionIndex;
+        cfg.specialKind = static_cast<std::int32_t>(pp::MissionSpecialKind::PayByPound);
+        cfg.missionPay = 1200;
+        cfg.winWeightLbs = 10000;
+        cfg.winTimeSeconds = 200;
+
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "req1";
+        obj.filter.speciesTag = "TRex";
+        obj.targetCount = 1u;
+        cfg.objectives.push_back(obj);
+
+        pp::FieldMissionTracker tracker(cfg);
+        FO_REQUIRE(!tracker.advanceTime(200.1));
+        const auto sActive = tracker.summary();
+        FO_REQUIRE(sActive.payDisplay == "1200 / ton");
+        FO_REQUIRE(sActive.rescueCostCredits == 600);
+        FO_REQUIRE(sActive.starsEligible);
+        FO_REQUIRE(!sActive.metWinWeight);
+        FO_REQUIRE(!sActive.metWinTime);
+
+        const auto r = tracker.recordTargetEvent(
+            makeEvent(1u, "TRex", pp::TargetSex::Female, 9999.9f, pp::TargetOutcome::Defeated));
+        FO_REQUIRE(r.missionStatus == pp::MissionStatus::Succeeded);
+        const auto sDone = tracker.summary();
+        verifySummaryInvariants(sDone);
+        FO_REQUIRE(!sDone.metWinWeight); // floor(9999.9) == 9999 < 10000
+        FO_REQUIRE(!sDone.metWinTime);   // ceil(200.1) == 201 > 200
+    }
+
+    // missionIndex > kMaxStarMissionIndex -> starsEligible == false; missionPay == 0 -> episode*1000
+    {
+        pp::FieldMissionConfig cfg{};
+        cfg.missionId = "recap_bonus";
+        cfg.episodeNumber = 3;
+        cfg.missionIndex = pp::kMaxStarMissionIndex + 1;
+        cfg.missionPay = 0;
+        cfg.perTakePayFlag = true;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "req1";
+        obj.filter.speciesTag = "TRex";
+        obj.targetCount = 1u;
+        cfg.objectives.push_back(obj);
+
+        pp::FieldMissionTracker tracker(cfg);
+        const auto s = tracker.summary();
+        FO_REQUIRE(!s.starsEligible);
+        FO_REQUIRE(s.rescueCostCredits == 3000);
+        FO_REQUIRE(s.payDisplay == "0 each");
+    }
+
+    // adaptHuntMissionSpec single-trigger propagation into HuntSummary
+    {
+        pp::MissionSpec spec{};
+        spec.objectName = "Mission15";
+        spec.mapName = "cretaceous13.zon";
+        pp::MissionTrigger trig{};
+        trig.key = "trigger1";
+        trig.targetSpeciesRaw = "Raptor";
+        trig.pay = 500;
+        trig.special = static_cast<std::int32_t>(pp::MissionSpecialKind::EggMission);
+        trig.quantity = 0;
+        spec.triggers.push_back(trig);
+
+        const auto adapted = pp::adaptHuntMissionSpec(spec);
+        FO_REQUIRE(adapted.ok);
+        FO_REQUIRE(adapted.config.specialKind == 1);
+        FO_REQUIRE(adapted.config.missionPay == 500);
+        FO_REQUIRE(adapted.config.perTakePayFlag);
+        pp::FieldMissionTracker tracker(adapted.config);
+        const auto s = tracker.summary();
+        FO_REQUIRE(s.payDisplay == "500 each");
+        FO_REQUIRE(s.rescueCostCredits == 250);
+    }
 }
 
 } // namespace

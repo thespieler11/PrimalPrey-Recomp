@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Integrate mission pay formatter, rescue cost, star eligibility, and `evaluateMissionStars` into `HuntSummary`)
+- **Original binary evidence (`_local_disasm/helium_extra19.txt`..`helium_extra24.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `formatPayString()` (`0x004AC681..0x004AC752`) and caller `"PAYS: $%s"` (`0x0049AE5F`), `computeRescueCreditCost()` (`0x00420A9D..0x00420AEB` / `0x00433FA5..0x00433FF3`), `kMaxStarMissionIndex` (`6` at `0x00421848` / `0x0048D2BD`), and `evaluateMissionStars()` (`0x0048F34D..0x0048F43A`).
+- **Changed:**
+  - `Native/core/field_objectives.hpp`: moved `kMaxStarMissionIndex`, `formatMissionPayString()`, `computeRescueCreditCost()`, `MissionStarResult`, and `evaluateMissionStars()` above `FieldMissionTracker`; added `episodeNumber`, `missionIndex`, `specialKind`, `missionPay`, and `perTakePayFlag` to `FieldMissionConfig` and `HuntSummary` plus derived `payDisplay`, `rescueCostCredits`, and `starsEligible` on `HuntSummary`; routed `HuntSummary::metWinWeight` and `HuntSummary::metWinTime` through `evaluateMissionStars()` using `floor(totalWeightTaken)`, `ceil(elapsedSeconds)`, and the `-1` sentinel when not succeeded; propagated `specialKind`, `missionPay`, and `perTakePayFlag` in `adaptHuntMissionSpec()` for single-trigger missions.
+  - `Native/tests/field_objectives_tests.cpp`: extended `testOriginalMissionScoringHelpers()` to verify `HuntSummary` pay/rescue/star-eligibility fields, fractional star rounding (`9999.9` lbs / `200.1` s), `missionIndex > kMaxStarMissionIndex`, `missionPay == 0` rescue fallback, and single-trigger `adaptHuntMissionSpec()` propagation.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3251` (`x64 Release build`): `Exit=0`, `26.32s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3252` (`x64 Release test`): `Exit=0`, `22.01s` (`21.80s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3253` (`Win32 Release build`): `Exit=0`, `10.11s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3254` (`Win32 Release test`): `Exit=0`, `1.10s` (`1.03s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Exact runtime rounding/formula for `special == 4` ton payout (`0x0041C7A3` disassembly outside sandbox); direct reader/consumer of `[this+0xa0]` in `SDW*` ctors; base-FOV conversion for `zoomFov19c`; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SClientPhysics` gravity/slope/water limits.
+
 ## 2026-12-19 (Wire `kOriginalWeaponSpecs` into `FieldBridge::setProjectile` / `applyOriginalWeaponSpec` and verify `SDWBase` ctor `0x0045E960`)
 - **Original binary evidence (`_local_disasm/helium_extra17.txt`, `helium_extra18.txt`, `helium_extra24.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDWBase::SDWBase()` (`0x0045E960`, `vt=0x005C20B4`) initializes animation/name strings (`"WeaponV"`, `"weapon"`, `"ready"`, `"raise"`, `"lower"`, `"use"`) and writes `[this+0xa0] = 0` at `0x0045EE95` (also `0` at `0x0043EFCB` in base class `0x0043EF50`).
