@@ -11623,6 +11623,301 @@ void testSettingsRebindConflictClearingHudAndRevertLifecycle() {
     CHECK(liveAfter.weaponSlotBarText.find("2") != std::string::npos);
 }
 
+void testShellHostInvalidContractAndSssPopulateStartupSummary() {
+    using namespace pp::app;
+
+    // 1. --contract without --sss fails early with diagnostics populated.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "high_refresh_competitive",
+            "--width", "1920",
+            "--height", "1080",
+            "--contract", "hunt_01",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 10, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("--contract") != std::string::npos);
+        CHECK(res.message.find("--sss") != std::string::npos);
+        CHECK(!res.startupSummary.empty());
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("res=1920x1080") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=none") != std::string::npos);
+        CHECK(host.startup.startupSummary == res.startupSummary);
+    }
+
+    // 2. Non-existent --sss path fails early with diagnostics populated.
+    {
+        const std::filesystem::path missingPath =
+            std::filesystem::temp_directory_path() / "pp_app_shell_missing_missions_xyz.sss";
+        std::error_code ec;
+        std::filesystem::remove(missingPath, ec);
+        const std::string missingStr = missingPath.string();
+        const char* argv[] = {
+            "app_shell",
+            "--sss", missingStr.c_str(),
+            "--refresh", "144",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 6, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.loadedCatalog);
+        CHECK(res.message.find("Failed to load Missions.sss") != std::string::npos);
+        CHECK(!res.startupSummary.empty());
+        CHECK(res.startupSummary.find("catalog=none") != std::string::npos);
+        CHECK(res.startupSummary.find("144Hz") != std::string::npos);
+    }
+
+    // 3. Valid --sss with unknown --contract fails early after loading catalog.
+    {
+        const std::filesystem::path tmpSss =
+            std::filesystem::temp_directory_path() / "pp_app_shell_invalid_contract.sss";
+        {
+            std::ofstream out(tmpSss, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out << "object Mission\n"
+                   "{\n"
+                   "    set name \"Base Template\"\n"
+                   "}\n"
+                   "object HuntOne:Mission\n"
+                   "{\n"
+                   "    set name \"Hunt One\"\n"
+                   "    set mapname \"flat.z\"\n"
+                   "    set trigger1 \"Utahraptor 1500 M 0 2 0 600 0 0 0 1 0\"\n"
+                   "}\n";
+        }
+        const std::string sssStr = tmpSss.string();
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssStr.c_str(),
+            "--contract", "does_not_exist",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 6, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("does_not_exist") != std::string::npos);
+        CHECK(!res.startupSummary.empty());
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+
+        std::error_code ec;
+        std::filesystem::remove(tmpSss, ec);
+    }
+}
+
+void testWin32DpiChangedExtremeClampingAcrossMinimizeRestore() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    DisplayConfig cfg = host.driver().controller().shell().display();
+    cfg.width = 1920;
+    cfg.height = 1080;
+    cfg.refreshHz = 144;
+    host.driver().controller().shell().setDisplay(cfg);
+    host.driver().syncSettingsFromShell();
+    host.frameLimiter().configureFromDisplay(cfg, 0);
+
+    // 1. Extreme low DPI (24) clamps windowDpiScale() to 0.5f.
+    const std::uintptr_t lowDpiWParam = (24u << 16) | 24u;
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, lowDpiWParam, 0);
+    CHECK(host.windowDpi() == 24);
+    CHECK(approxEq(host.windowDpiScale(), 0.5f, 1e-5));
+    const auto repLow = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(repLow.dpiChanged);
+    CHECK(repLow.prevDpi == 96);
+    CHECK(repLow.dpiX == 24);
+    CHECK(formatWin32HostFrameReport(repLow).find("dpi=24(from 96,scale=0.50)") != std::string::npos);
+
+    // 2. Minimize preserves display dimensions and flags minimized=true.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    // 3. Extreme high DPI (960) while minimized clamps windowDpiScale() to 4.0f.
+    const std::uintptr_t highDpiWParam = (960u << 16) | 960u;
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, highDpiWParam, 0);
+    CHECK(host.isMinimized());
+    CHECK(host.windowDpi() == 960);
+    CHECK(approxEq(host.windowDpiScale(), 4.0f, 1e-5));
+
+    // 4. Restore updates client size, clears minimized, and reports both resize and clamped DPI.
+    const std::intptr_t restoreSize = (static_cast<std::intptr_t>(720) << 16) | 1280;
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, restoreSize);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+    CHECK(approxEq(host.windowDpiScale(), 4.0f, 1e-5));
+
+    const auto repRestore = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(repRestore.displayResized);
+    CHECK(repRestore.prevClientWidth == 1920 && repRestore.prevClientHeight == 1080);
+    CHECK(repRestore.clientWidth == 1280 && repRestore.clientHeight == 720);
+    CHECK(repRestore.dpiChanged);
+    CHECK(repRestore.prevDpi == 24);
+    CHECK(repRestore.dpiX == 960);
+    const std::string line = formatWin32HostFrameReport(repRestore);
+    CHECK(line.find("resized=1280x720(from 1920x1080)") != std::string::npos);
+    CHECK(line.find("dpi=960(from 24,scale=4.00)") != std::string::npos);
+
+    // 5. Return to nominal 96 DPI after minimize/restore.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(host.isMinimized());
+    const std::uintptr_t normDpiWParam = (96u << 16) | 96u;
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, normDpiWParam, 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, restoreSize);
+    CHECK(!host.isMinimized());
+    CHECK(host.windowDpi() == 96);
+    CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5));
+}
+
+void testFieldSessionBridgeWeaponGatingPauseFocusLoss240Hz() {
+    using namespace pp::app;
+
+    // 1. Direct toFieldWeaponInput gating checks.
+    {
+        FrameInputSnapshot activeSnap{};
+        activeSnap.released = false;
+        activeSnap.primaryFire = true;
+        activeSnap.secondaryAim = true;
+        activeSnap.reloadPressed = true;
+
+        const pp::FieldWeaponInput forwarded = toFieldWeaponInput(activeSnap, true, 1.5f);
+        CHECK(forwarded.focused);
+        CHECK(forwarded.fireHeld);
+        CHECK(forwarded.aimHeld);
+        CHECK(forwarded.reloadHeld);
+        CHECK(approxEq(forwarded.zoomDelta, 1.5f, 1e-5));
+
+        const pp::FieldWeaponInput unfocused = toFieldWeaponInput(activeSnap, false, 1.5f);
+        CHECK(!unfocused.focused);
+        CHECK(!unfocused.fireHeld);
+        CHECK(!unfocused.aimHeld);
+        CHECK(!unfocused.reloadHeld);
+        CHECK(approxEq(unfocused.zoomDelta, 0.0f, 1e-6));
+
+        FrameInputSnapshot releasedSnap = activeSnap;
+        releasedSnap.released = true;
+        const pp::FieldWeaponInput released = toFieldWeaponInput(releasedSnap, true, 1.5f);
+        CHECK(!released.focused);
+        CHECK(!released.fireHeld);
+        CHECK(!released.aimHeld);
+        CHECK(!released.reloadHeld);
+        CHECK(approxEq(released.zoomDelta, 0.0f, 1e-6));
+    }
+
+    // 2. End-to-end 240 Hz PauseMenu focus loss and LiveHunt resume gating.
+    auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample g{};
+        g.valid = true;
+        g.groundY = 0.0f;
+        g.hasNormal = true;
+        g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return g;
+    };
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_weapon_240";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 240;
+    shell.setDisplay(disp);
+    CHECK(shell.router().selectContract(
+              ContractSelection{"bridge_weapon_240", "Bridge Weapon 240", "flat.z"}) ==
+          TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    pp::GroundWalkState walk{};
+    const double dt240 = 1.0 / 240.0;
+
+    // Warm up accumulator into LiveHunt with focused zoomDelta.
+    RawFrameInput fireIn{};
+    fireIn.focused = true;
+    fireIn.setMouse(AppMouseBtn::Left, true);
+    fireIn.setMouse(AppMouseBtn::Right, true);
+    bool steppedLive = false;
+    for (int i = 0; i < 6 && !steppedLive; ++i) {
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walk, session, dt240, fireIn, flatGround,
+            pp::GroundWalkConfig{}, false, false, (i == 0) ? 1.0f : 0.0f);
+        steppedLive = res.steppedSessionThisFrame;
+    }
+    CHECK(steppedLive);
+    const float zoomBeforePause = session.weaponState().effectiveZoom;
+
+    // Pause via Escape while holding triggers and sending zoomDelta.
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    pauseIn.setMouse(AppMouseBtn::Left, true);
+    pauseIn.setMouse(AppMouseBtn::Right, true);
+    pauseIn.setKey(AppKey::R, true);
+    const auto pauseRes = advanceAppShellWithFieldSession(
+        shell, walk, session, dt240, pauseIn, flatGround,
+        pp::GroundWalkConfig{}, false, false, 2.0f);
+    CHECK(pauseRes.frame.state == AppState::PauseMenu);
+    CHECK(pauseRes.frame.inputReleased);
+    CHECK(!pauseRes.steppedSessionThisFrame);
+    CHECK(approxEq(session.weaponState().effectiveZoom, zoomBeforePause, 1e-5));
+
+    // Lose focus while paused with held inputs.
+    RawFrameInput blurIn{};
+    blurIn.focused = false;
+    blurIn.setMouse(AppMouseBtn::Left, true);
+    blurIn.setKey(AppKey::R, true);
+    const auto blurRes = advanceAppShellWithFieldSession(
+        shell, walk, session, dt240, blurIn, flatGround,
+        pp::GroundWalkConfig{}, false, false, 2.0f);
+    CHECK(blurRes.frame.state == AppState::PauseMenu);
+    CHECK(!blurRes.steppedSessionThisFrame);
+    CHECK(approxEq(session.weaponState().effectiveZoom, zoomBeforePause, 1e-5));
+
+    // Regain focus with Escape released, then press Escape to resume to LiveHunt.
+    advanceAppShellWithFieldSession(
+        shell, walk, session, dt240, RawFrameInput{}, flatGround,
+        pp::GroundWalkConfig{}, false, false, 0.0f);
+    RawFrameInput resumeIn{};
+    resumeIn.focused = true;
+    resumeIn.setKey(AppKey::Escape, true);
+    const auto resumeRes = advanceAppShellWithFieldSession(
+        shell, walk, session, dt240, resumeIn, flatGround,
+        pp::GroundWalkConfig{}, false, false, 2.0f);
+    CHECK(resumeRes.frame.state == AppState::LiveHunt);
+    CHECK(!resumeRes.steppedSessionThisFrame);
+    CHECK(approxEq(session.weaponState().effectiveZoom, zoomBeforePause, 1e-5));
+
+    // Resume live stepping at 240 Hz with focused input forwards zoom/triggers again.
+    bool resumedStepped = false;
+    for (int i = 0; i < 6 && !resumedStepped; ++i) {
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walk, session, dt240, fireIn, flatGround,
+            pp::GroundWalkConfig{}, false, false, (i == 0) ? 1.0f : 0.0f);
+        resumedStepped = res.steppedSessionThisFrame;
+    }
+    CHECK(resumedStepped);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -11738,6 +12033,9 @@ int main(int argc, char** argv) {
             testShellHostShutdownPersistRefusesWhenDisabledOrEmptyPath();
             testAudioCueFullLifecycleOrderingWithIdleHolds();
             testSettingsRebindConflictClearingHudAndRevertLifecycle();
+            testShellHostInvalidContractAndSssPopulateStartupSummary();
+            testWin32DpiChangedExtremeClampingAcrossMinimizeRestore();
+            testFieldSessionBridgeWeaponGatingPauseFocusLoss240Hz();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

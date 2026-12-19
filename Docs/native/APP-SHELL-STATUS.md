@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5408` (`Run-AppShell.ps1 -Action build -Num 5408`): `Exit=0`, `9.71s`.
-- Full CTest `5409` (`Run-AppShell.ps1 -Action test -Num 5409`): `Exit=0`, `81/81` tests passed (`100%`, `22.10s` elapsed / `22.03s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5413` (`Run-AppShell.ps1 -Action build -Num 5413`): `Exit=0`, `9.37s`.
+- Full CTest `5414` (`Run-AppShell.ps1 -Action test -Num 5414`): `Exit=0`, `81/81` tests passed (`100%`, `20.35s` elapsed / `20.28s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` test verifying invalid `--contract` (missing `--sss` or unknown id) and invalid `--sss` path return `ok=false`, `exitEarly=true`, and still populate valid `startupSummary` diagnostics.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DPICHANGED` with extreme low/high DPI clamps `windowDpiScale()` cleanly within `[0.5, 4.0]` across `WM_SIZE` minimize/restore cycles.
-3. Add a `FieldSessionBridge` test verifying `toFieldWeaponInput` forwards `focused`, `zoomDelta`, and trigger gating accurately across `PauseMenu` focus loss and `LiveHunt` resume at `240 Hz`.
+1. Add a `SettingsMenuModel` + `AppSettings` test verifying extreme non-finite/out-of-range sensitivity and deadzone edits sanitize cleanly before `apply()` and INI serialization.
+2. Add a `ShellSessionDriver` + `Win32WindowPump` test verifying `WM_CAPTURECHANGED` during `PauseMenu` settings drag preserves focus, keyboard bindings, and dirty settings state.
+3. Add a `FrameLimiter` + `Win32FrameBudgetStats` test verifying 64-frame rolling window wrap-around computes accurate `worstRecentElapsedSeconds()` and `p95` across mixed `60/240 Hz` transitions.
