@@ -944,6 +944,20 @@ struct LiveGameApp {
                                     : (as.isFlyer ? std::string("fly") : std::string("stand"));
                                 pendingActors.push_back(PendingActor{pIdx, hi, std::move(as)});
                             }
+                            // Rebuild FieldRuntime with the real spawned hunt dinosaurs and
+                            // mission contract so AI, hitboxes, weapon shots, audio cues, and
+                            // mission completion/post-hunt routing are live.
+                            try {
+                                FieldRuntimeConfig liveFieldCfg{};
+                                fieldRuntime = FieldRuntime::create(
+                                    walkRuntime,
+                                    &huntSpawnResult,
+                                    chosenMission,
+                                    &dinos,
+                                    liveFieldCfg);
+                            } catch (...) {
+                                // Keep the free-roam FieldRuntime initialized above.
+                            }
                         }
                     } catch (...) {
                         huntSpawnResult = HuntSpawnResult{};
@@ -1623,6 +1637,26 @@ struct LiveGameApp {
 
                 // Animated hunt dinosaur actors (opaque + alpha-test, then alpha-blend).
                 if (!actorPlayback.empty()) {
+                    if (fieldRuntime.hasSession() && !fieldRuntime.actors().empty()) {
+                        const auto& liveActors = fieldRuntime.actors();
+                        const auto& pbActors = actorPlayback.actors();
+                        for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
+                            const Matrix* initWorld = actorPlayback.actorInitialWorld(ai);
+                            if (!initWorld) {
+                                continue;
+                            }
+                            const std::size_t spawnIdx = pbActors[ai].spec.huntSpawnIndex;
+                            for (const FieldActorSyncState& fa : liveActors) {
+                                if (fa.huntSpawnIndex == spawnIdx) {
+                                    const Matrix liveWorld =
+                                        computeFieldActorWorldMatrix(*initWorld, fa, 1.0f);
+                                    actorPlayback.applyActorBatchTransform(
+                                        ai, liveWorld, fa.position);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     if (ctx.simDtSeconds > 0.0) {
                         actorPlayback.advance(ctx.simDtSeconds);
                     }

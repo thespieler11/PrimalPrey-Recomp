@@ -311,6 +311,8 @@ inline ActorClipSelection selectLiveActorClip(const Model& model,
 
 struct AnimatedActorBatch {
     PlacedModelBatch pmb{};
+    Matrix initialWorld{};
+    Point initialWorldOrigin{};
     FogParams initialFog{};
     bool acceptsFrameFog = false;
     bool visibleAtSampleFrame = true;
@@ -401,6 +403,8 @@ public:
             }
 
             AnimatedActorBatch ab{};
+            ab.initialWorld = pmb.batch.world;
+            ab.initialWorldOrigin = pmb.worldOrigin;
             ab.initialFog = pmb.batch.fog;
             ab.acceptsFrameFog = pmb.materialFogEnabled || pmb.batch.fog.enabled;
             const std::size_t vCount = pmb.batch.vertices.size();
@@ -725,6 +729,31 @@ public:
             return 1.0;
         }
         return actors_[actorIndex].playbackSpeedScale;
+    }
+
+    // Updates every batch of an animated actor to match a live gameplay world transform.
+    // Clears cached static spawn bounds so moving/turning actors are never culled against
+    // their original spawn AABB.
+    void applyActorBatchTransform(std::size_t actorIndex,
+                                  const Matrix& world,
+                                  Point worldOrigin) noexcept {
+        if (actorIndex >= actors_.size()) {
+            return;
+        }
+        AnimatedActorState& actor = actors_[actorIndex];
+        for (AnimatedActorBatch& ab : actor.batches) {
+            ab.pmb.batch.world = world;
+            ab.pmb.worldOrigin = worldOrigin;
+            ab.hasWorldBounds = false;
+        }
+    }
+
+    // Returns the initial world matrix recorded at build() time for actorIndex's first batch.
+    const Matrix* actorInitialWorld(std::size_t actorIndex) const noexcept {
+        if (actorIndex >= actors_.size() || actors_[actorIndex].batches.empty()) {
+            return nullptr;
+        }
+        return &actors_[actorIndex].batches.front().initialWorld;
     }
 
     const std::vector<AnimatedActorState>& actors() const noexcept { return actors_; }
