@@ -1185,13 +1185,20 @@ inline VisualSequenceDigest stepZoneVisualSequence(
     const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
     float opticsIntensity01 = 1.0f,
     float claimPortalDistance = 15.0f,
-    VisualDrawSubmission* outLastSubmission = nullptr) {
+    VisualDrawSubmission* outLastSubmission = nullptr,
+    SubmissionInvariantReport* outInvariants = nullptr) {
+    if (outInvariants != nullptr) {
+        *outInvariants = SubmissionInvariantReport{};
+    }
     VisualSequenceDigest seq{};
     for (std::size_t i = 0; i < frameCount; ++i) {
         VisualDrawSubmission sub = stepZoneVisualFrame(
             session, dtSec, wind, extraMaterialStems, floraInstances,
             dinoSpeedScale, nullptr, minutesPerSecond, cameraPos,
             opticsIntensity01, claimPortalDistance);
+        if (outInvariants != nullptr) {
+            outInvariants->merge(validateVisualSubmission(sub), i);
+        }
         seq.append(computeSubmissionDigest(sub));
         if (outLastSubmission != nullptr && i + 1u == frameCount) {
             *outLastSubmission = std::move(sub);

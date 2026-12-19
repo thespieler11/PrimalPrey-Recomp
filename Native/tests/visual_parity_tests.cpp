@@ -8189,6 +8189,69 @@ void testValidateVisualSubmissionSynthetic() {
         check(!r.ok() && r.has(SubmissionInvariantIssue::InvalidWeatherRender),
               "detects InvalidWeatherRender");
     }
+    // 10. StateDiffStatsMismatch (global and per-pass)
+    {
+        VisualDrawSubmission badGlobal = valid;
+        badGlobal.stats.materialChanges += 1u;
+        const auto rg = validateVisualSubmission(badGlobal);
+        check(!rg.ok() && rg.has(SubmissionInvariantIssue::StateDiffStatsMismatch),
+              "detects global StateDiffStatsMismatch");
+
+        VisualDrawSubmission badPerPass = valid;
+        badPerPass.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].fogChanges += 1u;
+        const auto rp = validateVisualSubmission(badPerPass);
+        check(!rp.ok() && rp.has(SubmissionInvariantIssue::StateDiffStatsMismatch),
+              "detects per-pass StateDiffStatsMismatch");
+    }
+    // 11. Bounded scalar uniform checks
+    {
+        VisualDrawSubmission badFog = valid;
+        badFog.uniforms.fog.start = 500.0f;
+        badFog.uniforms.fog.end = 100.0f;
+        check(!validateVisualSubmission(badFog).ok() &&
+                  validateVisualSubmission(badFog).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects inverted fog range");
+
+        VisualDrawSubmission badDaylight = valid;
+        badDaylight.uniforms.lighting.daylightFactor = 1.25f;
+        check(validateVisualSubmission(badDaylight).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects out-of-range daylightFactor");
+
+        VisualDrawSubmission badReflect = valid;
+        badReflect.uniforms.water.reflectivity = -0.1f;
+        check(validateVisualSubmission(badReflect).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative water reflectivity");
+
+        VisualDrawSubmission badFlash = valid;
+        badFlash.uniforms.weather.lightningFlash = -0.5f;
+        check(validateVisualSubmission(badFlash).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative lightningFlash");
+    }
+    // 12. stepZoneVisualSequence invariant aggregation
+    {
+        ZoneVisualSession session{};
+        session.rig.materials = cache;
+        session.skyboxBaseName = "day";
+        session.currentMinuteOfDay = 720;
+        SubmissionInvariantReport seqInvariants{};
+        VisualDrawSubmission lastSub{};
+        const VisualSequenceDigest seq = stepZoneVisualSequence(
+            session, 5u, 0.25f, wind, {"bark", "alpha"}, flora, 1.0f, 2.0f,
+            {0.0f, 0.0f, 0.0f}, 1.0f, 15.0f, &lastSub, &seqInvariants);
+        check(seq.frameCount == 5u && seqInvariants.ok() && seqInvariants.violationCount == 0u,
+              "stepZoneVisualSequence passes validateVisualSubmission on every frame");
+        check(validateVisualSubmission(lastSub).ok(),
+              "final submission from stepZoneVisualSequence passes validation");
+
+        SubmissionInvariantReport merged{};
+        merged.merge(validateVisualSubmission(valid), 0u);
+        VisualDrawSubmission bad = valid;
+        bad.stats.materialChanges += 1u;
+        merged.merge(validateVisualSubmission(bad), 3u);
+        check(!merged.ok() && merged.firstBadIndex == 3u &&
+                  merged.has(SubmissionInvariantIssue::StateDiffStatsMismatch),
+              "SubmissionInvariantReport::merge preserves first bad frame index");
+    }
 }
 
 int main(int argc, char** argv) {

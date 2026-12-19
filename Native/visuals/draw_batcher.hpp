@@ -141,6 +141,86 @@ struct DrawBatchStats {
 
 namespace detail {
 
+[[nodiscard]] inline DrawBatchStats computeDrawBatchStats(
+    const std::vector<DrawQueueItem>& items) noexcept {
+    DrawBatchStats stats{};
+    stats.totalItems = items.size();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto& item = items[i];
+        const std::size_t passIdx = visualDrawPassIndex(item.pass);
+        if (passIdx >= kVisualDrawPassCount) {
+            continue;
+        }
+        ++stats.passCounts[passIdx];
+        auto& pstats = stats.perPass[passIdx];
+        ++pstats.drawCount;
+
+        const DrawStateDiff diff = (i == 0)
+            ? initialDrawStateDiff()
+            : computeDrawStateDiff(items[i - 1], item);
+
+        if (diff.passChanged) {
+            ++stats.passChanges;
+        }
+        if (diff.materialChanged || diff.passChanged) {
+            ++pstats.materialChanges;
+        }
+        if (diff.materialChanged) {
+            ++stats.materialChanges;
+        }
+        if (diff.alphaChanged || diff.passChanged) {
+            ++pstats.alphaChanges;
+        }
+        if (diff.alphaChanged) {
+            ++stats.alphaStateChanges;
+        }
+        if (diff.depthChanged || diff.passChanged) {
+            ++pstats.depthChanges;
+        }
+        if (diff.depthChanged) {
+            ++stats.depthStateChanges;
+        }
+        if (diff.cullChanged || diff.passChanged) {
+            ++pstats.cullChanges;
+        }
+        if (diff.cullChanged) {
+            ++stats.cullStateChanges;
+        }
+        if (diff.fogChanged || diff.passChanged) {
+            ++pstats.fogChanges;
+        }
+        if (diff.fogChanged) {
+            ++stats.fogStateChanges;
+        }
+    }
+    return stats;
+}
+
+[[nodiscard]] inline bool drawBatchStatsDiffsEqual(const DrawBatchStats& a,
+                                                   const DrawBatchStats& b) noexcept {
+    if (a.passChanges != b.passChanges ||
+        a.materialChanges != b.materialChanges ||
+        a.alphaStateChanges != b.alphaStateChanges ||
+        a.depthStateChanges != b.depthStateChanges ||
+        a.cullStateChanges != b.cullStateChanges ||
+        a.fogStateChanges != b.fogStateChanges) {
+        return false;
+    }
+    for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
+        const PassStateStats& pa = a.perPass[p];
+        const PassStateStats& pb = b.perPass[p];
+        if (pa.drawCount != pb.drawCount ||
+            pa.materialChanges != pb.materialChanges ||
+            pa.alphaChanges != pb.alphaChanges ||
+            pa.depthChanges != pb.depthChanges ||
+            pa.cullChanges != pb.cullChanges ||
+            pa.fogChanges != pb.fogChanges) {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline bool drawItemPrecedes(const DrawQueueItem& a, const DrawQueueItem& b) noexcept {
     if (a.pass != b.pass) {
         return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
@@ -240,54 +320,7 @@ struct RenderDrawBatcher {
     }
 
     DrawBatchStats computeStats() const noexcept {
-        DrawBatchStats stats{};
-        stats.totalItems = items.size();
-        for (std::size_t i = 0; i < items.size(); ++i) {
-            const auto& item = items[i];
-            const std::size_t passIdx = visualDrawPassIndex(item.pass);
-            ++stats.passCounts[passIdx];
-            auto& pstats = stats.perPass[passIdx];
-            ++pstats.drawCount;
-
-            const DrawStateDiff diff = (i == 0)
-                ? initialDrawStateDiff()
-                : computeDrawStateDiff(items[i - 1], item);
-
-            if (diff.passChanged) {
-                ++stats.passChanges;
-            }
-            if (diff.materialChanged || diff.passChanged) {
-                ++pstats.materialChanges;
-            }
-            if (diff.materialChanged) {
-                ++stats.materialChanges;
-            }
-            if (diff.alphaChanged || diff.passChanged) {
-                ++pstats.alphaChanges;
-            }
-            if (diff.alphaChanged) {
-                ++stats.alphaStateChanges;
-            }
-            if (diff.depthChanged || diff.passChanged) {
-                ++pstats.depthChanges;
-            }
-            if (diff.depthChanged) {
-                ++stats.depthStateChanges;
-            }
-            if (diff.cullChanged || diff.passChanged) {
-                ++pstats.cullChanges;
-            }
-            if (diff.cullChanged) {
-                ++stats.cullStateChanges;
-            }
-            if (diff.fogChanged || diff.passChanged) {
-                ++pstats.fogChanges;
-            }
-            if (diff.fogChanged) {
-                ++stats.fogStateChanges;
-            }
-        }
-        return stats;
+        return detail::computeDrawBatchStats(items);
     }
 };
 
@@ -1387,9 +1420,10 @@ enum class SubmissionInvariantIssue : std::uint32_t {
     ItemOrderViolation   = 1u << 3,
     NonFiniteUniform     = 1u << 4,
     NonFiniteDrawItem    = 1u << 5,
-    InvalidFloraInstance = 1u << 6,
-    InvalidCelestialDraw = 1u << 7,
-    InvalidWeatherRender = 1u << 8,
+    InvalidFloraInstance   = 1u << 6,
+    InvalidCelestialDraw   = 1u << 7,
+    InvalidWeatherRender   = 1u << 8,
+    StateDiffStatsMismatch = 1u << 9,
 };
 
 struct SubmissionInvariantReport {
@@ -1411,6 +1445,17 @@ struct SubmissionInvariantReport {
         }
         issueMask |= static_cast<std::uint32_t>(issue);
         ++violationCount;
+    }
+
+    void merge(const SubmissionInvariantReport& other, std::size_t fallbackIndex = 0u) noexcept {
+        if (other.ok()) {
+            return;
+        }
+        if (violationCount == 0u) {
+            firstBadIndex = fallbackIndex;
+        }
+        issueMask |= other.issueMask;
+        violationCount += other.violationCount;
     }
 };
 
@@ -1467,15 +1512,22 @@ struct SubmissionInvariantReport {
         }
     }
 
+    const DrawBatchStats expectedStats = detail::computeDrawBatchStats(submission.sortedItems);
+    if (!detail::drawBatchStatsDiffsEqual(submission.stats, expectedStats)) {
+        report.record(SubmissionInvariantIssue::StateDiffStatsMismatch, 0u);
+    }
+
     const VisualFrameUniforms& u = submission.uniforms;
     const auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
         return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
     };
     if (!std::isfinite(u.fog.start) ||
         !std::isfinite(u.fog.end) ||
+        u.fog.end < u.fog.start ||
         !allFinite3(u.lighting.sunDirection) ||
         !allFinite3(u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.daylightFactor) ||
+        u.lighting.daylightFactor < 0.0f || u.lighting.daylightFactor > 1.0f ||
         !allFinite3(u.lighting.sunColor) ||
         !allFinite3(u.lighting.ambientColor) ||
         !allFinite3(u.lighting.clearColor) ||
@@ -1489,7 +1541,9 @@ struct SubmissionInvariantReport {
         !std::isfinite(u.water.rippleAmplitude) ||
         !std::isfinite(u.water.shorelineFoamWidthRaw) ||
         !std::isfinite(u.water.reflectivity) ||
-        !std::isfinite(u.weather.lightningFlash)) {
+        u.water.reflectivity < 0.0f || u.water.reflectivity > 1.0f ||
+        !std::isfinite(u.weather.lightningFlash) ||
+        u.weather.lightningFlash < 0.0f) {
         report.record(SubmissionInvariantIssue::NonFiniteUniform, 0u);
     }
 
