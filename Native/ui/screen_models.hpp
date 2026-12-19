@@ -470,7 +470,10 @@ inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
         const auto& p = *flow.activeProfile();
         vm.creditsBadge = formatCreditsBadge(p.credits);
         vm.backgroundAssetKey = mainMenuUpsellAssetKey(p.unlockedEpisode.baseEpisode);
-        vm.summaryLines.push_back("Hunter: " + p.name);
+        const std::string_view hunterName = trimAscii(p.name);
+        if (!hunterName.empty()) {
+            vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
+        }
         vm.summaryLines.push_back("Credits: " + std::to_string(p.credits));
         vm.summaryLines.push_back("Total money earned to date: $" + std::to_string(p.totalEarned));
     } else {
@@ -555,10 +558,16 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
     const auto& selected = flow.selectedContract();
     if (profile.has_value()) {
         vm.creditsBadge = formatCreditsBadge(profile->credits);
-        vm.summaryLines.push_back(
-            "Hunter: " + profile->name + " (" +
+        const std::string_view hunterName = trimAscii(profile->name);
+        const std::string episodeBadge =
             formatEpisodeBadge(profile->unlockedEpisode.baseEpisode,
-                               profile->unlockedEpisode.subEpisode) + ")");
+                               profile->unlockedEpisode.subEpisode);
+        if (!hunterName.empty()) {
+            vm.summaryLines.push_back("Hunter: " + std::string(hunterName) + " (" +
+                                      episodeBadge + ")");
+        } else {
+            vm.summaryLines.push_back("Episode: " + episodeBadge);
+        }
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
     }
 
@@ -2089,12 +2098,17 @@ inline ScreenViewModel buildConfigBackupsView(
 
     std::size_t validCount = 0u;
     std::size_t corruptCount = 0u;
+    std::vector<std::string_view> seenNames;
 
     for (const auto& info : backups) {
         const std::string_view name = trimAscii(info.name);
         if (name.empty()) {
             continue;
         }
+        if (std::find(seenNames.begin(), seenNames.end(), name) != seenNames.end()) {
+            continue;
+        }
+        seenNames.push_back(name);
         ScreenRow row;
         row.id.assign(name);
         row.title.assign(name);

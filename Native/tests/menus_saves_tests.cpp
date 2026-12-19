@@ -17978,6 +17978,56 @@ void testScreenModelsProfileDedupAndBriefingParity() {
                 "briefing-parity: duplicate/blank weapon and equipment rows deduplicated");
 }
 
+void testScreenModelsBackupDedupAndHunterTrimParity() {
+    using namespace pp::ui;
+
+    // 1. buildConfigBackupsView deduplicates trimmed backup names (first-seen order).
+    const auto backupVm = buildConfigBackupsView({
+        {"pre_hunt", 2u, 1u, 0u, 1u, true, {}},
+        {"  pre_hunt  ", 9u, 9u, 9u, 0u, false, "duplicate corrupt"},
+        {"   ", 1u, 0u, 0u, 0u, true, {}},
+        {"post_hunt", 3u, 0u, 1u, 0u, false, "bad syntax"},
+    });
+    pp::require(backupVm.rows.size() == 2u &&
+                    backupVm.rows[0].id == "pre_hunt" && backupVm.rows[0].badge == "Valid" &&
+                    backupVm.rows[1].id == "post_hunt" && backupVm.rows[1].badge == "Corrupt",
+                "backup-dedup: trimmed names deduplicated preserving first-seen entry");
+    pp::require(backupVm.summaryLines.size() == 2u &&
+                    backupVm.summaryLines[0] == "Backups: 2" &&
+                    backupVm.summaryLines[1] == "Valid: 1, Corrupt: 1",
+                "backup-dedup: summary counts exclude duplicate and blank names");
+
+    // 2. buildMainMenuView and buildContractSelectView trim/omit blank hunter names.
+    CareerCatalog cat;
+    CareerFlow flow;
+    HunterProfileState profile;
+    profile.name = "  Alice  ";
+    profile.unlockedEpisode = EpisodeRank{2, 1};
+    flow.selectProfile(profile);
+    auto& mutProfile = const_cast<std::optional<HunterProfileState>&>(flow.activeProfile());
+    pp::require(mutProfile.has_value(), "hunter-trim: active profile exists");
+    mutProfile->name = "  Alice  ";
+
+    const auto mainTrimVm = buildMainMenuView(flow);
+    pp::require(!mainTrimVm.summaryLines.empty() && mainTrimVm.summaryLines[0] == "Hunter: Alice",
+                "hunter-trim: MainMenu trims hunter name");
+    const auto contractTrimVm = buildContractSelectView(flow, cat);
+    pp::require(!contractTrimVm.summaryLines.empty() &&
+                    contractTrimVm.summaryLines[0] == "Hunter: Alice (Ep 2.1)",
+                "hunter-trim: ContractSelect trims hunter name");
+
+    mutProfile->name = "   ";
+    const auto mainBlankVm = buildMainMenuView(flow);
+    for (const auto& line : mainBlankVm.summaryLines) {
+        pp::require(line.rfind("Hunter:", 0) != 0,
+                    "hunter-trim: MainMenu omits blank Hunter line");
+    }
+    const auto contractBlankVm = buildContractSelectView(flow, cat);
+    pp::require(!contractBlankVm.summaryLines.empty() &&
+                    contractBlankVm.summaryLines[0] == "Episode: Ep 2.1",
+                "hunter-trim: ContractSelect shows Episode line when hunter name is blank");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18146,6 +18196,7 @@ int main(int argc, char** argv) {
         testScreenModelsNoOpTrimmedDiffs();
         testTrophySignPreviewAssetKeys();
         testScreenModelsProfileDedupAndBriefingParity();
+        testScreenModelsBackupDedupAndHunterTrimParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
