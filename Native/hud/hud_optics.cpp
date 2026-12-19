@@ -660,6 +660,36 @@ StasisMineDeployPlan planStasisMineDeploy(int remainingCount) noexcept {
     return plan;
 }
 
+ReclaimResult reclaimDinoBait(DinoBaitReclaimState& state,
+                              std::uintptr_t targetHandle) noexcept {
+    // Mirrors Reclaimer::vtable[2] (0x004B75A0..0x004B7668, vt=0x005C447C).
+    ReclaimResult result;
+    state.remainingCount += 1;
+    result.newCount = state.remainingCount;
+    for (std::size_t i = 0; i < kDinoBaitSlotCount; ++i) {
+        if (state.slots[i] == targetHandle) {
+            state.slots[i] = 0u;
+            result.clearedSlot = static_cast<int>(i);
+            result.clearedOffset = kDinoBaitSlotsOffset + i * 4u;
+            break;
+        }
+    }
+    result.returnValue = 1;
+    return result;
+}
+
+ReclaimResult reclaimStasisMine(StasisMineReclaimState& state) noexcept {
+    // Mirrors Reclaimer::vtable[4] (0x004B7670..0x004B76C3, vt=0x005C447C).
+    ReclaimResult result;
+    state.remainingCount += 1;
+    result.newCount = state.remainingCount;
+    state.handle = 0u;
+    result.clearedSlot = 0;
+    result.clearedOffset = kStasisMineHandleOffset;
+    result.returnValue = 1;
+    return result;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

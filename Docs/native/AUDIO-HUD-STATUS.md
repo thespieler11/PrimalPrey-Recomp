@@ -2050,3 +2050,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 110)
 - Build `2520` (`Run-AudioHud.ps1 -Action build -Num 2520`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
 - Full CTest `2521` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+## Implemented (Turn 111)
+
+### 1. Ground `Reclaimer` Deployable Reclaim Callbacks (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- `Reclaimer::vtable[2]` (`0x004B75A0..0x004B7668`, `vt=0x005C447C`):
+  - Added `kReclaimerPlayerOffset = 0x04u`, `kPlayerDinoBaitOffset = 0x268u`, `kDinoBaitSlotCount = 3u`, `DinoBaitReclaimState`, `ReclaimResult`, and `reclaimDinoBait(state, targetHandle)`.
+  - Increments `[item + 0x16C]` unconditionally, searches deployed slots `[item + 0x194]`, `[item + 0x198]`, `[item + 0x19C]` for `targetHandle` and clears the first matching slot to `0`, and returns `1`.
+- `Reclaimer::vtable[4]` (`0x004B7670..0x004B76C3`, `vt=0x005C447C`):
+  - Added `kPlayerStasisMineOffset = 0x26Cu`, `StasisMineReclaimState`, and `reclaimStasisMine(state)`.
+  - Increments `[item + 0x16C]` unconditionally, clears `[item + 0x194]` to `0`, and returns `1`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended deployable tests to verify `reclaimDinoBait()` (slot 1 `+0x198`, slot 2 `+0x19C`, and unmatched handle still incrementing count and returning `1`) and `reclaimStasisMine()` (incrementing count, clearing `+0x194`, returning `1`).
+
+## Verification (Turn 111)
+- Build `2530` (`Run-AudioHud.ps1 -Action build -Num 2530`): built Release x64 targets cleanly (`Exit=0`, `6.19s`).
+- Full CTest `2531` (no filter, 82 tests): `82/82` passed (`100%`, `21.41 sec`, `Exit=0`).

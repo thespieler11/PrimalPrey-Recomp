@@ -665,6 +665,44 @@ struct StasisMineDeployPlan {
 
 StasisMineDeployPlan planStasisMineDeploy(int remainingCount) noexcept;
 
+// Disassembly-grounded Reclaimer (vt=0x005C447C) deployable reclaim callbacks:
+// - Reclaimer::vtable[2] (0x004B75A0..0x004B7668):
+//     * Reads item = [player + 0x268] (SDEDinoBait slot on SPlayer).
+//     * Increments [item + 0x16C] by 1 unconditionally.
+//     * Searches deployed slots [item + 0x194], [item + 0x198], [item + 0x19C]
+//       for targetHandle and clears the first matching slot to 0.
+//     * Returns 1.
+// - Reclaimer::vtable[4] (0x004B7670..0x004B76C3):
+//     * Reads item = [player + 0x26C] (SDEStasisMine slot on SPlayer).
+//     * Increments [item + 0x16C] by 1 unconditionally.
+//     * Unconditionally clears [item + 0x194] to 0.
+//     * Returns 1.
+inline constexpr std::size_t kReclaimerPlayerOffset = 0x04u;
+inline constexpr std::size_t kPlayerDinoBaitOffset = 0x268u;
+inline constexpr std::size_t kPlayerStasisMineOffset = 0x26Cu;
+inline constexpr std::size_t kDinoBaitSlotCount = 3u;
+
+struct DinoBaitReclaimState {
+    int remainingCount = 0; // [item + 0x16C]
+    std::array<std::uintptr_t, kDinoBaitSlotCount> slots{}; // [item + 0x194..0x19C]
+};
+
+struct StasisMineReclaimState {
+    int remainingCount = 0;      // [item + 0x16C]
+    std::uintptr_t handle = 0u;  // [item + 0x194]
+};
+
+struct ReclaimResult {
+    int returnValue = 0; // EAX=1 on both vtable[2] and vtable[4]
+    int clearedSlot = -1;
+    std::size_t clearedOffset = 0u;
+    int newCount = 0;
+};
+
+ReclaimResult reclaimDinoBait(DinoBaitReclaimState& state,
+                              std::uintptr_t targetHandle) noexcept;
+ReclaimResult reclaimStasisMine(StasisMineReclaimState& state) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

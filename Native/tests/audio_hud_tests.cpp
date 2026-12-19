@@ -3014,6 +3014,34 @@ void testHudOptics() {
                   mineReady.forwardDistance == 5.0f &&
                   mineReady.copyOwnerAndConfig && mineReady.clearMineState,
               "SDEStasisMine::vtable[13] decrements count, allocates 0x200, copies owner/config");
+
+        DinoBaitReclaimState baitState;
+        baitState.remainingCount = 0;
+        baitState.slots = {0x1111u, 0x2222u, 0x3333u};
+        const auto recSlot1 = reclaimDinoBait(baitState, 0x2222u);
+        check(recSlot1.returnValue == 1 && recSlot1.newCount == 1 &&
+                  recSlot1.clearedSlot == 1 && recSlot1.clearedOffset == 0x198u &&
+                  baitState.slots[0] == 0x1111u && baitState.slots[1] == 0u &&
+                  baitState.slots[2] == 0x3333u,
+              "Reclaimer::vtable[2] increments count and clears matching DinoBait slot 1 (+0x198)");
+        const auto recSlot2 = reclaimDinoBait(baitState, 0x3333u);
+        check(recSlot2.returnValue == 1 && recSlot2.newCount == 2 &&
+                  recSlot2.clearedSlot == 2 && recSlot2.clearedOffset == 0x19Cu &&
+                  baitState.slots[2] == 0u,
+              "Reclaimer::vtable[2] clears matching DinoBait slot 2 (+0x19C)");
+        const auto recMiss = reclaimDinoBait(baitState, 0x9999u);
+        check(recMiss.returnValue == 1 && recMiss.newCount == 3 &&
+                  recMiss.clearedSlot == -1 && baitState.slots[0] == 0x1111u,
+              "Reclaimer::vtable[2] increments count and returns 1 when handle not found");
+
+        StasisMineReclaimState mineState;
+        mineState.remainingCount = 0;
+        mineState.handle = 0x4444u;
+        const auto recMine = reclaimStasisMine(mineState);
+        check(recMine.returnValue == 1 && recMine.newCount == 1 &&
+                  recMine.clearedSlot == 0 && recMine.clearedOffset == 0x194u &&
+                  mineState.remainingCount == 1 && mineState.handle == 0u,
+              "Reclaimer::vtable[4] increments count, clears StasisMine handle (+0x194), returns 1");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
