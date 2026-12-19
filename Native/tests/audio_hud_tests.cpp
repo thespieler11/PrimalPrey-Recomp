@@ -2497,6 +2497,18 @@ void testHudOptics() {
     check(!optics.executeConsoleCommand("unknown_cmd 1"),
           "executeConsoleCommand rejects unknown commands");
 
+    // Shared vtable[6] readout parity (0x0045F194..0x0045F1EF, 0x005C0FBC = 10.0f).
+    check(kEquipBaseReadoutScale == 10.0f && kBinocZoomStepRef == 10.0f,
+          "kEquipBaseReadoutScale matches 0x005C0FBC (10.0f)");
+    check(computeEquipReadoutValue(true, 7, 9.9f) == 7 &&
+              computeEquipReadoutValue(true, 0, 9.9f) == 0 &&
+              computeEquipReadoutValue(true, -3, 9.9f) == 0,
+          "computeEquipReadoutValue override path ([+0x174]==1) clamps <=0 to 0");
+    check(computeEquipReadoutValue(false, 7, 2.79f) == 27 &&
+              computeEquipReadoutValue(false, 0, -1.29f) == -12 &&
+              computeEquipReadoutValue(false, 0, 0.0f) == 0,
+          "computeEquipReadoutValue float path truncates rawValue*10.0f via _ftol semantics");
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

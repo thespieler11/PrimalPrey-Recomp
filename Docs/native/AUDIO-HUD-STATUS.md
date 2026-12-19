@@ -1690,3 +1690,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 90)
 - Build `2476` (`Run-AudioHud.ps1 -Action build -Num 2476`): built Release x64 targets cleanly (`Exit=0`, `5.89s`).
 - Full CTest `2477` (no filter, 82 tests): `82/82` passed (`100%`, `20.59 sec`, `Exit=0`).
+
+## Implemented (Turn 91)
+
+### 1. Shared Equipment `vtable[6]` Readout Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `0x005C0FBC` (`f32 = 10.0f`, xref `0x0045F1DB`) in shared base-class `vtable[6]` (`0x0045F194..0x0045F1EF`, shared across `SDEBinoc`, `SDWFoam`, `SDWRail`, and 6 more classes):
+  - Added `kEquipBaseReadoutScale = 10.0f` and kept `kBinocZoomStepRef` as a compatibility alias.
+  - Added `computeEquipReadoutValue(bool useOverride, int overrideValue, float rawValue)` mirroring `0x0045F1AE..0x0045F1EC`: when `[this + 0x174] == 1`, returns `max(0, [this + 0x170])`; otherwise returns `_ftol(float([this + 0x138]) * 10.0f)` truncation.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `kEquipBaseReadoutScale == 10.0f`, override clamping (`<= 0` -> `0`), and `_ftol` truncation (`2.79f -> 27`, `-1.29f -> -12`, `0.0f -> 0`).
+
+## Verification (Turn 91)
+- Build `2478` (`Run-AudioHud.ps1 -Action build -Num 2478`): built Release x64 targets cleanly (`Exit=0`, `6.52s`).
+- Full CTest `2479` (no filter, 82 tests): `82/82` passed (`100%`, `21.98 sec`, `Exit=0`).

@@ -95,6 +95,19 @@ const char* opticsModeName(OpticsMode mode) noexcept {
     return "None";
 }
 
+int computeEquipReadoutValue(bool useOverride, int overrideValue, float rawValue) noexcept {
+    // Shared vtable[6] (0x0045F194..0x0045F1EF):
+    //   0x0045F1AE: cmp [ecx+0x174], 1  -> override path clamps <=0 to 0
+    //   0x0045F1D5: fld [eax+0x138]; fmul [0x5c0fbc] (10.0f); call _ftol (0x59b058)
+    if (useOverride) {
+        return overrideValue > 0 ? overrideValue : 0;
+    }
+    if (!std::isfinite(rawValue)) {
+        return 0;
+    }
+    return static_cast<int>(rawValue * kEquipBaseReadoutScale);
+}
+
 int WeaponScopeState::loadScope() noexcept {
     hasScope = true;
     return 1;

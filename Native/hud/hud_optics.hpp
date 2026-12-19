@@ -22,17 +22,25 @@ inline constexpr const char* kThermalIconStem = "thermal";
 // Disassembly-grounded SDEBinoc float/double constants from PrimalPrey.exe
 // (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
 // - 0x005C19C8 (f32 10240.0) xref 0x0043BB4D SDEBinoc::vtable[4] (vt=0x005C1974)
-// - 0x005C0FBC (f32 10.0)    xref 0x0045F1DB SDEBinoc::vtable[6] (vt=0x005C1974)
+// - 0x005C0FBC (f32 10.0)    xref 0x0045F1DB SDEBinoc::vtable[6] (vt=0x005C1974),
+//                            shared with SDWFoam::vtable[6] / SDWRail::vtable[6] (+6 more)
+//                            at 0x0045F194..0x0045F1EF (scales [this + 0x138] before _ftol @ 0x0059B058)
 // - 0x005C1A20 (f32 0.85)    xref 0x0043C987 SDEBinoc::vtable[0] (vt=0x005C1974)
 // - 0x005C1A28 (f64 0.7)     xref 0x0043C933 SDEBinoc::vtable[0] (vt=0x005C1974)
 // - 0x005C1A30 (f64 2.0)     xref 0x0043C917 SDEBinoc::vtable[0] (vt=0x005C1974)
 // - 0x005C0EE8 (f32 1.0)     xref 0x0043BF0E SDEBinoc::vtable[8] (vt=0x005C1974)
 inline constexpr float kBinocMaxRangeMeters = 10240.0f;
-inline constexpr float kBinocZoomStepRef = 10.0f;
+inline constexpr float kEquipBaseReadoutScale = 10.0f;
+inline constexpr float kBinocZoomStepRef = kEquipBaseReadoutScale; // compatibility alias for 0x005C0FBC
 inline constexpr float kBinocOverlayAlphaScale = 0.85f;
 inline constexpr double kBinocContrastScale = 0.7;
 inline constexpr double kBinocDefaultZoom = 2.0;
 inline constexpr float kBinocUnitScale = 1.0f;
+
+// Shared equipment base-class vtable[6] readout (0x0045F194..0x0045F1EF):
+//   if ([this + 0x174] == 1) return [this + 0x170] > 0 ? [this + 0x170] : 0;
+//   else                     return _ftol(float([this + 0x138]) * 10.0f);
+int computeEquipReadoutValue(bool useOverride, int overrideValue, float rawValue) noexcept;
 
 // Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
 // - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)
