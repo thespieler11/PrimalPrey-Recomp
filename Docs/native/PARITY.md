@@ -1,5 +1,22 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire opt-in footstep audio config & audio summary counters into `FieldBridge`)
+- **Added / Wired:**
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `FieldBridgeConfig::enableFootstepAudioCues` (default `false`), opt-in toggle for `PlayerSounds` footstep/quicksand slots `0..8` (`0x004B0BB0..0x004B115E`).
+    - Propagated `enableFootstepAudioCues || config.runtime.session.player.emitFootstepAudioCues` into `FieldRuntime::create(...)` and kept both config fields synchronized on `out.config_`.
+    - Added `FieldBridge::footstepAudioCuesEnabled() const noexcept`.
+    - Added `audio_footstep_cues=` and `audio_culled_by_distance=` to `FieldBridge::logSummary(...)`.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 64 verifying `FieldBridgeConfig::enableFootstepAudioCues` default (`false`), both top-level and nested opt-in propagation, and `FieldBridge::logSummary(...)` emitting `audio_footstep_cues=0` and `audio_culled_by_distance=0`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2958` (`x64 Release build`): `Exit=0`, `19.6s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2959` (`x64 Release test`): `Exit=0`, `22.51s`, archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2960` (`Win32 Release build`): `Exit=0`, `8.41s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2961` (`Win32 Release test`): cancelled after 120s pre-lock stall (no output files written).
+  - `2962` (`Win32 Release test`): `Exit=0`, `0.93s` test time, archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Still pending (placeholders):** `Mud`/`Stone`/`Quicksand` terrain-material classification for `PlayerFootstepSurface`, `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire opt-in sound distance cull config & stats into `FieldBridge`)
 - **Added / Wired:**
   - `Native/renderer/field_bridge.hpp`:

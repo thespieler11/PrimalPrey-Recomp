@@ -5580,6 +5580,46 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!cullBridge.audioDistanceCullEnabled());
     }
 
+    // 64) FieldBridge opt-in footstep audio cues config and logSummary counters.
+    {
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walk = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+
+        pp::FieldBridgeConfig defaultCfg{};
+        defaultCfg.enableReticle = false;
+        FR_REQUIRE(!defaultCfg.enableFootstepAudioCues);
+        pp::FieldBridge defaultBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, defaultCfg);
+        FR_REQUIRE(!defaultBridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(!defaultBridge.runtime().session().config().player.emitFootstepAudioCues);
+        FR_REQUIRE(defaultBridge.stats().audioPlayerFootstepCues == 0u);
+
+        pp::FieldBridgeConfig topLevelCfg{};
+        topLevelCfg.enableReticle = false;
+        topLevelCfg.enableFootstepAudioCues = true;
+        pp::FieldBridge topLevelBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, topLevelCfg);
+        FR_REQUIRE(topLevelBridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(topLevelBridge.config().enableFootstepAudioCues);
+        FR_REQUIRE(topLevelBridge.runtime().session().config().player.emitFootstepAudioCues);
+
+        pp::FieldBridgeConfig nestedCfg{};
+        nestedCfg.enableReticle = false;
+        nestedCfg.runtime.session.player.emitFootstepAudioCues = true;
+        pp::FieldBridge nestedBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, nestedCfg);
+        FR_REQUIRE(nestedBridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(nestedBridge.config().enableFootstepAudioCues);
+
+        std::ostringstream summaryOut;
+        defaultBridge.logSummary(summaryOut, "unit_test");
+        const std::string summary = summaryOut.str();
+        FR_REQUIRE(summary.find("audio_footstep_cues=0") != std::string::npos);
+        FR_REQUIRE(summary.find("audio_culled_by_distance=0") != std::string::npos);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

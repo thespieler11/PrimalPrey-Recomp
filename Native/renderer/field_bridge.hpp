@@ -105,6 +105,7 @@ struct FieldBridgeConfig {
     bool enableReticle = true;
     bool enableHudStatus = false; // Enabled in interactive --walk mode; off in offscreen reticle readbacks.
     bool enableAudioDistanceCull = false; // Opt-in exe 0x004C59C0 / 0x004C5A0C > 400.0f spatialized sound cull.
+    bool enableFootstepAudioCues = false; // Opt-in PlayerSounds footstep/quicksand slots 0..8 (0x004B0BB0..0x004B115E).
     float hudTextPixelSize = 2.0f;
     bool tightenReticleOnAim = true;
     float aimReticleGapScale = 0.55f;
@@ -525,16 +526,23 @@ public:
         std::vector<FieldLoadedActor> loadedActors =
             buildFieldLoadedActorsFromPlayback(playback, huntResult);
 
+        FieldRuntimeConfig runtimeCfg = config.runtime;
+        runtimeCfg.session.player.emitFootstepAudioCues =
+            runtimeCfg.session.player.emitFootstepAudioCues || config.enableFootstepAudioCues;
+
         FieldRuntime runtime = FieldRuntime::create(
             walkRuntime,
             &huntResult,
             missionSpec,
             dinosaurs,
-            config.runtime,
+            runtimeCfg,
             &loadedActors);
 
         FieldBridge out{};
         out.config_ = config;
+        out.config_.enableFootstepAudioCues = runtimeCfg.session.player.emitFootstepAudioCues;
+        out.config_.runtime.session.player.emitFootstepAudioCues =
+            runtimeCfg.session.player.emitFootstepAudioCues;
         out.audioRouter_.setDistanceCullEnabled(config.enableAudioDistanceCull);
         out.runtime_ = std::move(runtime);
         out.payloadMode_ =
@@ -1510,6 +1518,9 @@ public:
     bool audioDistanceCullEnabled() const noexcept {
         return audioRouter_.distanceCullEnabled();
     }
+    bool footstepAudioCuesEnabled() const noexcept {
+        return runtime_.session().config().player.emitFootstepAudioCues;
+    }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
         WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);
@@ -1618,6 +1629,8 @@ public:
            << " rail_trail_srvs=0"
 #endif
            << " audio_cues=" << stats_.audioCuesDispatched
+           << " audio_footstep_cues=" << stats_.audioPlayerFootstepCues
+           << " audio_culled_by_distance=" << stats_.audioCuesCulledByDistance
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
            << " audio_wav_duration_hits=" << stats_.audioWavDurationHits
