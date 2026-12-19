@@ -18213,6 +18213,81 @@ void testMenuControllerDiffAndConfigSummaryTrimming() {
                 "mc-cfg-trim: blank config error defaults cleanly");
 }
 
+void testMenuControllerProfileSummaryTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ProfileSummary sum;
+    sum.name = "  Alice  ";
+    sum.valid = true;
+    sum.hasDinoPrefs = true;
+    sum.hasTrophies = false;
+    sum.credits = 250;
+    sum.unlockedEpisode = {1, 2};
+    sum.equippedWeaponId = "   ";
+    sum.episodeMarkers = {"", "  \t ", "  ep11.dat  "};
+    const ScreenViewModel vm =
+        MenuController::formatProfileSummaryViewModel(sum, "  \t ");
+    pp::require(vm.screenKey == "profile_summary",
+                "mc-prof-sum-trim: blank screenKey defaults cleanly");
+    pp::require(vm.title == "Alice",
+                "mc-prof-sum-trim: padded profile name is trimmed");
+    bool sawWeapon = false;
+    for (const auto& line : vm.summaryLines) {
+        if (line.rfind("Weapon:", 0) == 0) {
+            sawWeapon = true;
+        }
+    }
+    pp::require(!sawWeapon,
+                "mc-prof-sum-trim: blank equippedWeaponId omits Weapon line");
+    pp::require(vm.rows.size() == 3u &&
+                    vm.rows[2].id == "ep11.dat" &&
+                    vm.rows[2].title == "ep11.dat",
+                "mc-prof-sum-trim: blank episode markers skipped and valid ones trimmed");
+
+    ProfileSummary weaponSum = sum;
+    weaponSum.name = "   ";
+    weaponSum.equippedWeaponId = "  rifle_2  ";
+    const ScreenViewModel weaponVm =
+        MenuController::formatProfileSummaryViewModel(weaponSum, "  custom_sum  ");
+    pp::require(weaponVm.screenKey == "custom_sum",
+                "mc-prof-sum-trim: padded screenKey is trimmed");
+    pp::require(weaponVm.title == "Unknown",
+                "mc-prof-sum-trim: blank profile name defaults to Unknown");
+    bool sawTrimmedWeapon = false;
+    for (const auto& line : weaponVm.summaryLines) {
+        if (line == "Weapon: rifle_2") {
+            sawTrimmedWeapon = true;
+        }
+    }
+    pp::require(sawTrimmedWeapon,
+                "mc-prof-sum-trim: padded equippedWeaponId is trimmed");
+
+    ProfileSummary errSum;
+    errSum.name = "  Bad  ";
+    errSum.valid = false;
+    errSum.error = "  \t ";
+    const ScreenViewModel errVm =
+        MenuController::formatProfileSummaryViewModel(errSum, "profile_summary");
+    pp::require(!errVm.summaryLines.empty() &&
+                    errVm.summaryLines[0] == "Status: Corrupt (Invalid profile)",
+                "mc-prof-sum-trim: blank profile error defaults cleanly");
+
+    std::size_t corruptCount = 0;
+    const ScreenRow okRow = MenuController::formatProfileSummaryRow(sum, "  Active  ", corruptCount);
+    pp::require(okRow.id == "Alice" && okRow.title == "Alice" &&
+                    okRow.badge == "Active" && corruptCount == 0u,
+                "mc-prof-sum-trim: row trims name and badge");
+    const ScreenRow blankBadgeRow = MenuController::formatProfileSummaryRow(sum, "   ", corruptCount);
+    pp::require(blankBadgeRow.badge.empty(),
+                "mc-prof-sum-trim: whitespace badge stays empty");
+    const ScreenRow errRow = MenuController::formatProfileSummaryRow(errSum, "Active", corruptCount);
+    pp::require(errRow.id == "Bad" && errRow.title == "Bad" &&
+                    errRow.subtitle == "Corrupt: Invalid profile" &&
+                    errRow.badge == "Corrupt" && corruptCount == 1u,
+                "mc-prof-sum-trim: corrupt row trims name and defaults blank error");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18385,6 +18460,7 @@ int main(int argc, char** argv) {
         testScreenModelsLastWinsDeduplication();
         testMenuControllerTitleAndOwnerTrimming();
         testMenuControllerDiffAndConfigSummaryTrimming();
+        testMenuControllerProfileSummaryTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

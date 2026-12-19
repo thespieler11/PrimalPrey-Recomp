@@ -2099,8 +2099,11 @@ public:
         std::string_view screenKey) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = std::string(screenKey);
-        vm.title = sum.name;
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        vm.screenKey = !trimmedKey.empty() ? std::string(trimmedKey)
+                                           : std::string("profile_summary");
+        const std::string_view trimmedName = trimAscii(sum.name);
+        vm.title = !trimmedName.empty() ? std::string(trimmedName) : std::string("Unknown");
         if (sum.valid) {
             vm.creditsBadge = formatCreditsBadge(sum.credits);
             vm.summaryLines.push_back("Episode: E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
@@ -2111,11 +2114,15 @@ public:
                                       std::to_string(sum.completedMissionCount));
             vm.summaryLines.push_back("Episode markers: " +
                                       std::to_string(sum.episodeMarkerCount));
-            if (hasNonWhitespace(sum.equippedWeaponId)) {
-                vm.summaryLines.push_back("Weapon: " + sum.equippedWeaponId);
+            const std::string_view trimmedWeapon = trimAscii(sum.equippedWeaponId);
+            if (!trimmedWeapon.empty()) {
+                vm.summaryLines.push_back("Weapon: " + std::string(trimmedWeapon));
             }
         } else {
-            vm.summaryLines.push_back("Status: Corrupt (" + sum.error + ")");
+            const std::string_view trimmedError = trimAscii(sum.error);
+            const std::string_view errorText =
+                !trimmedError.empty() ? trimmedError : std::string_view("Invalid profile");
+            vm.summaryLines.push_back("Status: Corrupt (" + std::string(errorText) + ")");
         }
 
         ScreenRow prefsRow;
@@ -2130,10 +2137,14 @@ public:
         trophiesRow.value = sum.hasTrophies ? "Present" : "Missing";
         vm.rows.push_back(std::move(trophiesRow));
 
-        for (const auto& base : sum.episodeMarkers) {
+        for (const auto& rawBase : sum.episodeMarkers) {
+            const std::string_view base = trimAscii(rawBase);
+            if (base.empty()) {
+                continue;
+            }
             ScreenRow markerRow;
-            markerRow.id = base;
-            markerRow.title = base;
+            markerRow.id = std::string(base);
+            markerRow.title = std::string(base);
             markerRow.value = "Present";
             vm.rows.push_back(std::move(markerRow));
         }
@@ -2144,12 +2155,18 @@ public:
     static ScreenRow formatProfileSummaryRow(const profile::ProfileSummary& sum,
                                              std::string_view badge,
                                              std::size_t& corruptCount) {
+        const std::string_view trimmedName = trimAscii(sum.name);
+        const std::string displayName =
+            !trimmedName.empty() ? std::string(trimmedName) : std::string("Unknown");
         ScreenRow row;
-        row.id = sum.name;
-        row.title = sum.name;
+        row.id = displayName;
+        row.title = displayName;
         if (!sum.valid) {
             ++corruptCount;
-            row.subtitle = "Corrupt: " + sum.error;
+            const std::string_view trimmedError = trimAscii(sum.error);
+            const std::string_view errorText =
+                !trimmedError.empty() ? trimmedError : std::string_view("Invalid profile");
+            row.subtitle = "Corrupt: " + std::string(errorText);
             row.badge = "Corrupt";
         } else {
             row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
@@ -2157,8 +2174,9 @@ public:
                            " | " + formatCreditsBadge(sum.credits) +
                            " | Trophies: " + std::to_string(sum.trophyCount) +
                            " | Markers: " + std::to_string(sum.episodeMarkerCount);
-            if (!badge.empty()) {
-                row.badge = std::string(badge);
+            const std::string_view trimmedBadge = trimAscii(badge);
+            if (!trimmedBadge.empty()) {
+                row.badge = std::string(trimmedBadge);
             }
         }
         row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
@@ -2191,10 +2209,11 @@ public:
         std::size_t corruptCount = 0;
         vm.rows.reserve(summaries.size());
         for (const auto& sum : summaries) {
+            const std::string_view sumName = trimAscii(sum.name);
             std::string_view badge;
-            if (!activeName.empty() && sum.name == activeName) {
+            if (!activeName.empty() && sumName == activeName) {
                 badge = "Active";
-            } else if (!lastHunter.empty() && sum.name == lastHunter) {
+            } else if (!lastHunter.empty() && sumName == lastHunter) {
                 badge = "Last";
             }
             vm.rows.push_back(formatProfileSummaryRow(sum, badge, corruptCount));
