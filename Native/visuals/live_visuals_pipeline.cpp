@@ -826,6 +826,26 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
     if (w.speedMps <= 0.0f) {
         return;
     }
+    float minY = 0.0f;
+    bool hasFiniteY = false;
+    for (const SceneVertex& v : batch.vertices) {
+        if (!std::isfinite(v.position.y)) {
+            continue;
+        }
+        if (!hasFiniteY || v.position.y < minY) {
+            minY = v.position.y;
+            hasFiniteY = true;
+        }
+    }
+    if (!hasFiniteY) {
+        return;
+    }
+    // Anchor local-space meshes at heightThresholdY (unchanged) and elevated
+    // world-space flora meshes at their own trunk base so trees on hills do
+    // not shear sideways off the terrain.
+    const float baseY = (minY > heightThresholdY)
+                            ? (minY + heightThresholdY)
+                            : heightThresholdY;
     constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
     const float rad = w.directionDeg * kDegToRad;
     const float dirX = std::sin(rad);
@@ -833,10 +853,10 @@ void applyFloraWindSwayToBatch(DrawBatch& batch,
     const float amp = w.speedMps * swayGain;
     const float phase = timeSec * (1.2f + w.speedMps * 0.15f);
     for (SceneVertex& v : batch.vertices) {
-        if (!std::isfinite(v.position.y) || v.position.y <= heightThresholdY) {
+        if (!std::isfinite(v.position.y) || v.position.y <= baseY) {
             continue;
         }
-        const float heightFactor = v.position.y - heightThresholdY;
+        const float heightFactor = v.position.y - baseY;
         const float spatial = v.position.x * 0.37f + v.position.z * 0.29f;
         const float wave = std::sin(phase + spatial) * amp * heightFactor;
         v.position.x += dirX * wave;

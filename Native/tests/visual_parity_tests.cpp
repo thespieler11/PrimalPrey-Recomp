@@ -14120,6 +14120,18 @@ static void testLiveVisualsD3D11BindingAndOpticsSynthetic() {
         check(floraBatch.vertices[1].position.x != 0.0f ||
                   floraBatch.vertices[1].position.z != 0.0f,
               "applyFloraWindSwayToBatch sways elevated canopy vertex under wind");
+
+        // World-space flora placed on an elevated hill keeps its base pinned to terrain.
+        pp::DrawBatch hillFloraBatch{};
+        hillFloraBatch.vertices.push_back(pp::SceneVertex{{5.0f, 20.0f, -3.0f}, 0.0f, 0.0f});
+        hillFloraBatch.vertices.push_back(pp::SceneVertex{{5.0f, 23.0f, -3.0f}, 0.0f, 1.0f});
+        applyFloraWindSwayToBatch(hillFloraBatch, cfg.wind, 1.25f);
+        check(hillFloraBatch.vertices[0].position.x == 5.0f &&
+                  hillFloraBatch.vertices[0].position.z == -3.0f,
+              "applyFloraWindSwayToBatch pins base of elevated world-space flora to terrain");
+        check(hillFloraBatch.vertices[1].position.x != 5.0f ||
+                  hillFloraBatch.vertices[1].position.z != -3.0f,
+              "applyFloraWindSwayToBatch sways canopy of elevated world-space flora");
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION in testLiveVisualsD3D11BindingAndOpticsSynthetic: " << e.what() << "\n";
         check(false, "testLiveVisualsD3D11BindingAndOpticsSynthetic threw unexpected exception");
