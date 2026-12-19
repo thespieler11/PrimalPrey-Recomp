@@ -10406,6 +10406,176 @@ void testProfileBackupsAndControllerActions() {
                 "ctrl pbuf: records trace entry for clear_hunter_backups");
 }
 
+void testProfileBackupCopyRenameAndDiff() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("profile_backup_ops");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+
+    // Missing source returns false.
+    pp::require(!store.copyProfileBackup("missing", "dst"),
+                "pbop: copyProfileBackup returns false for missing source");
+    pp::require(!store.renameProfileBackup("missing", "dst"),
+                "pbop: renameProfileBackup returns false for missing source");
+    pp::require(!loadProfileBackupState(store, "missing").has_value(),
+                "pbop: loadProfileBackupState returns nullopt for missing snapshot");
+    pp::require(!store.loadProfileBackupDinoPrefs("missing").has_value(),
+                "pbop: loadProfileBackupDinoPrefs returns nullopt for missing snapshot");
+    pp::require(!store.loadProfileBackupTrophies("missing").has_value(),
+                "pbop: loadProfileBackupTrophies returns nullopt for missing snapshot");
+    pp::require(store.listProfileBackupEpisodeMarkers("missing").empty(),
+                "pbop: listProfileBackupEpisodeMarkers returns empty for missing snapshot");
+
+    // Seed a hunter with trophies and an episode marker, then snapshot it.
+    HunterProfileState alpha;
+    alpha.name = "Alpha";
+    alpha.credits = 1200;
+    alpha.totalEarned = 2100;
+    alpha.unlockedEpisode = {2, 2};
+    alpha.ownedWeapons = {"TranqPistol", "Rifle308"};
+    alpha.equippedWeaponId = "Rifle308";
+    alpha.equippedWeaponIds = {"Rifle308"};
+    TrophyRecord tr;
+    tr.species = "Raptor";
+    tr.sex = "female";
+    tr.weight = 140;
+    alpha.trophies.push_back(tr);
+    saveProfileStateAndEpisodeProgress(store, alpha, /*updateLastHunter=*/true, "ABCDE");
+    pp::require(store.backupProfile("Alpha", "snap_orig"), "pbop: backup snap_orig");
+
+    // Copy snapshot and verify contents + backup state loader.
+    pp::require(store.copyProfileBackup("snap_orig", "snap_copy"),
+                "pbop: copyProfileBackup succeeds");
+    pp::require(store.profileBackupExists("snap_orig") &&
+                    store.profileBackupExists("snap_copy"),
+                "pbop: both original and copied snapshots exist");
+    const auto loadedCopy = loadProfileBackupState(store, "snap_copy");
+    pp::require(loadedCopy.has_value() && loadedCopy->credits == 1200 &&
+                    loadedCopy->trophies.size() == 1u &&
+                    loadedCopy->unlockedEpisode.baseEpisode == 2 &&
+                    loadedCopy->unlockedEpisode.subEpisode == 2,
+                "pbop: loadProfileBackupState matches original");
+    pp::require(store.loadProfileBackupTrophies("snap_copy").has_value(),
+                "pbop: loadProfileBackupTrophies succeeds");
+    const auto copyMarkers = store.listProfileBackupEpisodeMarkers("snap_copy");
+    pp::require(copyMarkers.size() == 1u && copyMarkers.front() == "ep22.dat",
+                "pbop: copied backup retains ep22.dat");
+
+    // Self-copy and self-rename validate and return true.
+    pp::require(store.copyProfileBackup("snap_copy", "snap_copy"),
+                "pbop: self-copy returns true");
+    pp::require(store.renameProfileBackup("snap_copy", "snap_copy"),
+                "pbop: self-rename returns true");
+
+    // Renaming over an existing different backup throws.
+    bool overwriteThrew = false;
+    try {
+        (void)store.renameProfileBackup("snap_copy", "snap_orig");
+    } catch (const std::exception&) {
+        overwriteThrew = true;
+    }
+    pp::require(overwriteThrew, "pbop: renameProfileBackup rejects existing destination");
+
+    // Rename to a fresh snapshot name succeeds.
+    pp::require(store.renameProfileBackup("snap_copy", "snap_renamed"),
+                "pbop: renameProfileBackup succeeds");
+    pp::require(!store.profileBackupExists("snap_copy") &&
+                    store.profileBackupExists("snap_renamed"),
+                "pbop: old name removed and new name present after rename");
+
+    // Corrupt source backup rejects copy/rename.
+    root.writeTextFileAtomic(
+        root.resolveNested({kProfileBackupsDirName, "snap_corrupt", kDinoPrefsFileName}),
+        "set unclosed \"quote\n");
+    bool corruptCopyThrew = false;
+    try {
+        (void)store.copyProfileBackup("snap_corrupt", "snap_bad_dst");
+    } catch (const std::exception&) {
+        corruptCopyThrew = true;
+    }
+    pp::require(corruptCopyThrew && !store.profileBackupExists("snap_bad_dst"),
+                "pbop: corrupt backup fails copy without creating destination");
+    bool corruptRenameThrew = false;
+    try {
+        (void)store.renameProfileBackup("snap_corrupt", "snap_bad_dst2");
+    } catch (const std::exception&) {
+        corruptRenameThrew = true;
+    }
+    pp::require(corruptRenameThrew && !store.profileBackupExists("snap_bad_dst2"),
+                "pbop: corrupt backup fails rename without moving directory");
+
+    // Path traversal rejected.
+    bool traversalThrew = false;
+    try {
+        (void)store.copyProfileBackup("../escape", "snap_x");
+    } catch (const std::exception&) {
+        traversalThrew = true;
+    }
+    pp::require(traversalThrew, "pbop: copyProfileBackup rejects path traversal");
+
+    // Diff matching backup reports equal.
+    const ProfileDiff eqDiff = diffProfileBackup(store, "Alpha", "snap_orig");
+    pp::require(eqDiff.valid && eqDiff.equal, "pbop: diff against identical backup is equal");
+
+    // Mutate live Alpha and diff against snap_orig.
+    alpha.credits = 2500;
+    alpha.ownedWeapons.insert("Shotgun");
+    saveProfileState(store, alpha, /*updateLastHunter=*/true);
+    const ProfileDiff changedDiff = diffProfileBackup(store, "Alpha", "snap_orig");
+    pp::require(changedDiff.valid && !changedDiff.equal &&
+                    changedDiff.creditsChanged &&
+                    changedDiff.baseCredits == 2500 &&
+                    changedDiff.otherCredits == 1200 &&
+                    changedDiff.removedWeapons.size() == 1u &&
+                    changedDiff.removedWeapons.front() == "Shotgun",
+                "pbop: diffProfileBackup detects credits and weapon changes");
+
+    // MenuController helpers, view model, and ProfileSelect dispatch actions.
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.selectHunter("Alpha").ok, "pbop ctrl: selectHunter Alpha");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "pbop ctrl: transition to ProfileSelect");
+
+    const ScreenViewModel diffVm = ctrl.buildProfileBackupDiffViewModel("Alpha", "snap_orig");
+    pp::require(diffVm.screenKey == "profile_backup_diff" && !diffVm.rows.empty(),
+                "pbop ctrl: buildProfileBackupDiffViewModel reports changes");
+
+    const ScreenViewModel missingDiffVm =
+        ctrl.buildProfileBackupDiffViewModel("Alpha", "no_such_snap");
+    pp::require(missingDiffVm.screenKey == "profile_backup_diff" &&
+                    !missingDiffVm.rows.empty() &&
+                    missingDiffVm.rows.front().badge == "Error",
+                "pbop ctrl: missing backup diff view model reports Error row");
+
+    pp::require(ctrl.dispatchAction("copy_hunter_backup", "snap_orig=snap_via_dispatch").ok,
+                "pbop ctrl: dispatch copy_hunter_backup succeeds");
+    pp::require(store.profileBackupExists("snap_via_dispatch"),
+                "pbop ctrl: copied snapshot exists on disk");
+
+    pp::require(!ctrl.dispatchAction("copy_hunter_backup", "missing_eq").ok,
+                "pbop ctrl: dispatch copy_hunter_backup rejects malformed payload");
+
+    pp::require(ctrl.dispatchAction("rename_hunter_backup",
+                                    "snap_via_dispatch=snap_renamed_dispatch").ok,
+                "pbop ctrl: dispatch rename_hunter_backup succeeds");
+    pp::require(!store.profileBackupExists("snap_via_dispatch") &&
+                    store.profileBackupExists("snap_renamed_dispatch"),
+                "pbop ctrl: renamed snapshot moved on disk");
+
+    pp::require(!ctrl.dispatchAction("rename_hunter_backup", " =dst").ok,
+                "pbop ctrl: dispatch rename_hunter_backup rejects whitespace source");
+
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "rename_hunter_backup" &&
+                    !trace.entries().back().ok,
+                "pbop ctrl: trace records failed rename_hunter_backup");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10499,6 +10669,7 @@ int main(int argc, char** argv) {
         testProfileSummariesAndEpisodeMarkerCleanup();
         testProfileDiffAndEpisodeMarkerControllerActions();
         testProfileBackupsAndControllerActions();
+        testProfileBackupCopyRenameAndDiff();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

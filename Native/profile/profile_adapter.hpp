@@ -319,6 +319,65 @@ inline void saveProfileStateImpl(const SandboxProfileStore& store,
     }
 }
 
+inline ui::HunterProfileState decodeProfileState(std::string_view fallbackName,
+                                               const SaveScript& prefs) {
+    ui::HunterProfileState state;
+    if (auto savedName = getLastSetValue(prefs, "hunter_name");
+        savedName.has_value() && ui::hasNonWhitespace(*savedName)) {
+        state.name = std::move(*savedName);
+    } else {
+        state.name = std::string(fallbackName);
+    }
+    if (auto credits = getLastSetInt(prefs, "credits")) {
+        state.credits = *credits;
+    }
+    if (auto total = getLastSetInt(prefs, "total_earned")) {
+        state.totalEarned = *total;
+    }
+    if (auto baseEp = getLastSetInt(prefs, "unlocked_base_ep")) {
+        state.unlockedEpisode.baseEpisode = (*baseEp >= 1 && *baseEp <= 4) ? *baseEp : 1;
+    }
+    if (auto subEp = getLastSetInt(prefs, "unlocked_sub_ep")) {
+        state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
+    }
+    if (auto eqW = getLastSetValue(prefs, "equipped_weapon");
+        eqW.has_value() && ui::hasNonWhitespace(*eqW)) {
+        state.equippedWeaponId = std::move(*eqW);
+    }
+    state.equippedWeaponIds =
+        detail::splitOrderedCsv(getLastSetValue(prefs, "equipped_weapons").value_or(""));
+    if (state.equippedWeaponIds.empty() && ui::hasNonWhitespace(state.equippedWeaponId)) {
+        state.equippedWeaponIds.push_back(state.equippedWeaponId);
+    } else if (!state.equippedWeaponIds.empty() && !ui::hasNonWhitespace(state.equippedWeaponId)) {
+        state.equippedWeaponId = state.equippedWeaponIds.front();
+    }
+    state.ownedWeapons = detail::splitCsv(getLastSetValue(prefs, "owned_weapons").value_or(""));
+    state.ownedEquipment = detail::splitCsv(getLastSetValue(prefs, "owned_equipment").value_or(""));
+    state.equippedEquipmentIds =
+        detail::splitCsv(getLastSetValue(prefs, "equipped_equipment").value_or(""));
+    state.completedMissions =
+        detail::splitCsv(getLastSetValue(prefs, "completed_missions").value_or(""));
+
+    const std::int32_t trophyCount = getLastSetInt(prefs, "trophy_count").value_or(0);
+    if (trophyCount > 0) {
+        // Bound reservation and iteration to the number of entries actually present in the file
+        // so a corrupted huge trophy_count cannot cause excessive allocation or spinning.
+        const std::size_t maxEntries = prefs.entries.size();
+        const std::size_t boundedCount =
+            std::min<std::size_t>(static_cast<std::size_t>(trophyCount), maxEntries);
+        state.trophies.reserve(boundedCount);
+        for (std::size_t i = 0; i < boundedCount; ++i) {
+            if (auto raw = getLastSetValue(prefs, "trophy_" + std::to_string(i))) {
+                if (auto parsed = detail::parseTrophyEntry(*raw)) {
+                    state.trophies.push_back(std::move(*parsed));
+                }
+            }
+        }
+    }
+
+    return state;
+}
+
 } // namespace detail
 
 // Persist HunterProfileState strictly inside the SandboxProfileStore:
@@ -352,62 +411,19 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
     if (!prefs.has_value()) {
         return std::nullopt;
     }
+    return detail::decodeProfileState(hunterName, *prefs);
+}
 
-    ui::HunterProfileState state;
-    if (auto savedName = getLastSetValue(*prefs, "hunter_name");
-        savedName.has_value() && ui::hasNonWhitespace(*savedName)) {
-        state.name = std::move(*savedName);
-    } else {
-        state.name = std::string(hunterName);
+// Load HunterProfileState from profile_backups/<snapshotName>/DinoPrefs.txt.
+// Returns std::nullopt if the backup snapshot or its DinoPrefs.txt does not exist.
+inline std::optional<ui::HunterProfileState> loadProfileBackupState(const SandboxProfileStore& store,
+                                                                    std::string_view snapshotName) {
+    SandboxRoot::validateComponent(snapshotName);
+    const auto prefs = store.loadProfileBackupDinoPrefs(snapshotName);
+    if (!prefs.has_value()) {
+        return std::nullopt;
     }
-    if (auto credits = getLastSetInt(*prefs, "credits")) {
-        state.credits = *credits;
-    }
-    if (auto total = getLastSetInt(*prefs, "total_earned")) {
-        state.totalEarned = *total;
-    }
-    if (auto baseEp = getLastSetInt(*prefs, "unlocked_base_ep")) {
-        state.unlockedEpisode.baseEpisode = (*baseEp >= 1 && *baseEp <= 4) ? *baseEp : 1;
-    }
-    if (auto subEp = getLastSetInt(*prefs, "unlocked_sub_ep")) {
-        state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
-    }
-    if (auto eqW = getLastSetValue(*prefs, "equipped_weapon");
-        eqW.has_value() && ui::hasNonWhitespace(*eqW)) {
-        state.equippedWeaponId = std::move(*eqW);
-    }
-    state.equippedWeaponIds =
-        detail::splitOrderedCsv(getLastSetValue(*prefs, "equipped_weapons").value_or(""));
-    if (state.equippedWeaponIds.empty() && ui::hasNonWhitespace(state.equippedWeaponId)) {
-        state.equippedWeaponIds.push_back(state.equippedWeaponId);
-    } else if (!state.equippedWeaponIds.empty() && !ui::hasNonWhitespace(state.equippedWeaponId)) {
-        state.equippedWeaponId = state.equippedWeaponIds.front();
-    }
-    state.ownedWeapons = detail::splitCsv(getLastSetValue(*prefs, "owned_weapons").value_or(""));
-    state.ownedEquipment = detail::splitCsv(getLastSetValue(*prefs, "owned_equipment").value_or(""));
-    state.equippedEquipmentIds =
-        detail::splitCsv(getLastSetValue(*prefs, "equipped_equipment").value_or(""));
-    state.completedMissions =
-        detail::splitCsv(getLastSetValue(*prefs, "completed_missions").value_or(""));
-
-    const std::int32_t trophyCount = getLastSetInt(*prefs, "trophy_count").value_or(0);
-    if (trophyCount > 0) {
-        // Bound reservation and iteration to the number of entries actually present in the file
-        // so a corrupted huge trophy_count cannot cause excessive allocation or spinning.
-        const std::size_t maxEntries = prefs->entries.size();
-        const std::size_t boundedCount =
-            std::min<std::size_t>(static_cast<std::size_t>(trophyCount), maxEntries);
-        state.trophies.reserve(boundedCount);
-        for (std::size_t i = 0; i < boundedCount; ++i) {
-            if (auto raw = getLastSetValue(*prefs, "trophy_" + std::to_string(i))) {
-                if (auto parsed = detail::parseTrophyEntry(*raw)) {
-                    state.trophies.push_back(std::move(*parsed));
-                }
-            }
-        }
-    }
-
-    return state;
+    return detail::decodeProfileState(snapshotName, *prefs);
 }
 
 inline std::optional<ui::HunterProfileState> loadLastHunterProfile(const SandboxProfileStore& store) {
@@ -723,6 +739,51 @@ inline ProfileDiff diffProfiles(const SandboxProfileStore& store,
     }
 
     return diffProfileStates(*baseState, *otherState, baseMarkers, otherMarkers);
+}
+
+// Compare a live sandboxed profile against a saved snapshot in profile_backups/<snapshotName>/
+// without throwing on missing or corrupt saves. Both names are validated as sandbox components.
+inline ProfileDiff diffProfileBackup(const SandboxProfileStore& store,
+                                     std::string_view hunterName,
+                                     std::string_view snapshotName) {
+    SandboxRoot::validateComponent(hunterName);
+    SandboxRoot::validateComponent(snapshotName);
+
+    ProfileDiff diff;
+    diff.baseName = std::string(hunterName);
+    diff.otherName = std::string(snapshotName);
+
+    std::optional<ui::HunterProfileState> baseState;
+    std::optional<ui::HunterProfileState> backupState;
+    std::vector<std::string> baseMarkers;
+    std::vector<std::string> backupMarkers;
+
+    try {
+        baseState = loadProfileState(store, hunterName);
+        if (!baseState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "base profile not found: " + std::string(hunterName);
+            return diff;
+        }
+        baseMarkers = store.listProfileEpisodeMarkers(hunterName);
+
+        backupState = loadProfileBackupState(store, snapshotName);
+        if (!backupState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "profile backup not found: " + std::string(snapshotName);
+            return diff;
+        }
+        backupMarkers = store.listProfileBackupEpisodeMarkers(snapshotName);
+    } catch (const std::exception& ex) {
+        diff.valid = false;
+        diff.equal = false;
+        diff.error = ex.what();
+        return diff;
+    }
+
+    return diffProfileStates(*baseState, *backupState, baseMarkers, backupMarkers);
 }
 
 // Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.

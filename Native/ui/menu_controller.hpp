@@ -616,6 +616,56 @@ public:
         return TransitionResult::success();
     }
 
+    TransitionResult copyHunterBackup(std::string_view sourceName,
+                                      std::string_view destName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(sourceName) || !hasNonWhitespace(destName)) {
+            return failAndTrace(cur, cur, "copy_hunter_backup", destName,
+                                "source and destination snapshot names must not be empty");
+        }
+        const std::string tracePayload =
+            std::string(sourceName) + "=" + std::string(destName);
+        bool copied = false;
+        try {
+            copied = store_.copyProfileBackup(sourceName, destName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_hunter_backup", tracePayload, ex.what());
+        }
+        if (!copied) {
+            return failAndTrace(cur, cur, "copy_hunter_backup", tracePayload,
+                                "profile backup not found: " + std::string(sourceName));
+        }
+        lastStatus_ = "Copied profile backup " + std::string(sourceName) +
+                      " to " + std::string(destName);
+        recordTrace(cur, cur, "copy_hunter_backup", tracePayload, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    TransitionResult renameHunterBackup(std::string_view oldName,
+                                        std::string_view newName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldName) || !hasNonWhitespace(newName)) {
+            return failAndTrace(cur, cur, "rename_hunter_backup", newName,
+                                "old and new snapshot names must not be empty");
+        }
+        const std::string tracePayload =
+            std::string(oldName) + "=" + std::string(newName);
+        bool renamed = false;
+        try {
+            renamed = store_.renameProfileBackup(oldName, newName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "rename_hunter_backup", tracePayload, ex.what());
+        }
+        if (!renamed) {
+            return failAndTrace(cur, cur, "rename_hunter_backup", tracePayload,
+                                "profile backup not found: " + std::string(oldName));
+        }
+        lastStatus_ = "Renamed profile backup " + std::string(oldName) +
+                      " to " + std::string(newName);
+        recordTrace(cur, cur, "rename_hunter_backup", tracePayload, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     TransitionResult clearHunterBackups() {
         const ScreenId cur = flow_.currentScreen();
         std::size_t removed = 0;
@@ -673,14 +723,45 @@ public:
         }
     }
 
+    // Non-throwing wrapper around profile::diffProfileBackup().
+    profile::ProfileDiff diffHunterBackup(std::string_view hunterName,
+                                          std::string_view snapshotName) const {
+        try {
+            return profile::diffProfileBackup(store_, hunterName, snapshotName);
+        } catch (const std::exception& ex) {
+            profile::ProfileDiff failed;
+            failed.baseName = std::string(hunterName);
+            failed.otherName = std::string(snapshotName);
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = ex.what();
+            return failed;
+        }
+    }
+
+    ScreenViewModel buildProfileBackupDiffViewModel(
+        std::string_view hunterName,
+        std::string_view snapshotName,
+        std::string_view title = "Profile Backup Differences") const {
+        const profile::ProfileDiff diff = diffHunterBackup(hunterName, snapshotName);
+        return formatProfileDiffViewModel(diff, "profile_backup_diff", title);
+    }
+
     ScreenViewModel buildProfileDiffViewModel(
         std::string_view baseHunter,
         std::string_view otherHunter,
         std::string_view title = "Profile Differences") const {
         const profile::ProfileDiff diff = diffHunters(baseHunter, otherHunter);
+        return formatProfileDiffViewModel(diff, "profile_diff", title);
+    }
+
+    static ScreenViewModel formatProfileDiffViewModel(
+        const profile::ProfileDiff& diff,
+        std::string_view screenKey,
+        std::string_view title) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = "profile_diff";
+        vm.screenKey = std::string(screenKey);
         vm.title = std::string(title);
         vm.actions.push_back({"back", "Back", true, {}, {}});
 
@@ -3439,6 +3520,34 @@ public:
         }
         if (actionId == "delete_hunter_backup" && cur == ScreenId::ProfileSelect) {
             return deleteHunterBackup(payload);
+        }
+        if (actionId == "copy_hunter_backup" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<sourceName>=<destName>' payload for copy_hunter_backup");
+            }
+            const std::string_view sourceName = payload.substr(0u, eq);
+            const std::string_view destName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(sourceName) || !hasNonWhitespace(destName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<sourceName>=<destName>' payload for copy_hunter_backup");
+            }
+            return copyHunterBackup(sourceName, destName);
+        }
+        if (actionId == "rename_hunter_backup" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<oldName>=<newName>' payload for rename_hunter_backup");
+            }
+            const std::string_view oldName = payload.substr(0u, eq);
+            const std::string_view newName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(oldName) || !hasNonWhitespace(newName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<oldName>=<newName>' payload for rename_hunter_backup");
+            }
+            return renameHunterBackup(oldName, newName);
         }
         if (actionId == "clear_hunter_backups" && cur == ScreenId::ProfileSelect) {
             return clearHunterBackups();

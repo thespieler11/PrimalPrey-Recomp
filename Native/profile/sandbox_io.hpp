@@ -3061,6 +3061,99 @@ public:
         return !ec && removed > 0;
     }
 
+    // Copies profile_backups/<sourceName>/ to profile_backups/<destName>/
+    // after pre-validating DinoPrefs.txt, trophies.txt, and ep*.dat markers.
+    // Returns false if the source snapshot does not exist.
+    bool copyProfileBackup(std::string_view sourceName, std::string_view destName) const {
+        SandboxRoot::validateComponent(sourceName);
+        SandboxRoot::validateComponent(destName);
+        const auto srcDir = root_.resolveNested({kProfileBackupsDirName, sourceName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(srcDir, ec) || ec) {
+            return false;
+        }
+        const auto dstDir = root_.resolveNested({kProfileBackupsDirName, destName});
+        if (sourceName == destName) {
+            // Still validate known artifacts when self-copying.
+            if (auto prefsText = root_.readTextFileIfExists(srcDir / kDinoPrefsFileName)) {
+                (void)parseSaveScript(*prefsText);
+            }
+            if (auto trophiesText = root_.readTextFileIfExists(srcDir / kTrophiesFileName)) {
+                (void)parseTrophies(*trophiesText);
+            }
+            for (const auto& base : listEpisodeMarkersInDir(srcDir)) {
+                if (auto markerText = root_.readTextFileIfExists(srcDir / base)) {
+                    (void)parseEpisodeMarker(base, *markerText);
+                }
+            }
+            return true;
+        }
+        validateAndCopyProfileArtifacts(srcDir, dstDir, /*hunterNameOverride=*/std::nullopt);
+        return true;
+    }
+
+    // Renames profile_backups/<oldName>/ to profile_backups/<newName>/ after
+    // pre-validating all known save artifacts. Throws if a different destination
+    // snapshot already exists. Returns false if the source snapshot does not exist.
+    bool renameProfileBackup(std::string_view oldName, std::string_view newName) const {
+        SandboxRoot::validateComponent(oldName);
+        SandboxRoot::validateComponent(newName);
+        const auto oldDir = root_.resolveNested({kProfileBackupsDirName, oldName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(oldDir, ec) || ec) {
+            return false;
+        }
+        if (oldName != newName && profileBackupExists(newName)) {
+            throw std::runtime_error("destination profile backup already exists: " +
+                                     std::string(newName));
+        }
+
+        if (auto prefsText = root_.readTextFileIfExists(oldDir / kDinoPrefsFileName)) {
+            (void)parseSaveScript(*prefsText);
+        }
+        if (auto trophiesText = root_.readTextFileIfExists(oldDir / kTrophiesFileName)) {
+            (void)parseTrophies(*trophiesText);
+        }
+        for (const auto& base : listEpisodeMarkersInDir(oldDir)) {
+            if (auto markerText = root_.readTextFileIfExists(oldDir / base)) {
+                (void)parseEpisodeMarker(base, *markerText);
+            }
+        }
+
+        if (oldName == newName) {
+            return true;
+        }
+
+        const auto newDir = root_.resolveNested({kProfileBackupsDirName, newName});
+        std::filesystem::rename(oldDir, newDir, ec);
+        if (ec) {
+            throw std::runtime_error("failed to rename profile backup '" + std::string(oldName) +
+                                     "' to '" + std::string(newName) + "': " + ec.message());
+        }
+        return true;
+    }
+
+    std::optional<SaveScript> loadProfileBackupDinoPrefs(std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(snapshotName);
+        auto text = root_.readTextFileIfExists(
+            root_.resolveNested({kProfileBackupsDirName, snapshotName, kDinoPrefsFileName}));
+        if (!text) return std::nullopt;
+        return parseSaveScript(*text);
+    }
+
+    std::optional<TrophyDocument> loadProfileBackupTrophies(std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(snapshotName);
+        auto text = root_.readTextFileIfExists(
+            root_.resolveNested({kProfileBackupsDirName, snapshotName, kTrophiesFileName}));
+        if (!text) return std::nullopt;
+        return parseTrophies(*text);
+    }
+
+    std::vector<std::string> listProfileBackupEpisodeMarkers(std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(snapshotName);
+        return listEpisodeMarkersInDir(root_.resolveNested({kProfileBackupsDirName, snapshotName}));
+    }
+
     std::size_t clearProfileBackups() const {
         const auto names = listProfileBackups();
         std::size_t removed = 0;
