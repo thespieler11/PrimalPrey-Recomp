@@ -266,7 +266,7 @@ float CrosshairTargetProbe::recordResult(std::uint32_t nowTickMs,
                                          float rawDistance) noexcept {
     initialized = true;
     lastRaycastTickMs = nowTickMs;
-    if (rawDistance < 0.0f || rawDistance > kCrosshairTargetRaycastRange) {
+    if (!(rawDistance >= 0.0f && rawDistance <= kCrosshairTargetRaycastRange)) {
         lastDistance = kCrosshairTargetNoHitDistance;
     } else {
         lastDistance = rawDistance;

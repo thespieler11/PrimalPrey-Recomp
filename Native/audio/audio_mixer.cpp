@@ -35,7 +35,7 @@ float millibelsToLinear(std::int32_t millibels) noexcept {
 }
 
 std::int32_t linearToMillibels(float gain) noexcept {
-    if (gain <= 0.0f) return kMinMillibels;
+    if (!(gain > 0.0f)) return kMinMillibels;
     if (gain >= 1.0f) return kMaxMillibels;
     const float mb = 2000.0f * std::log10(gain);
     const std::int32_t rounded = static_cast<std::int32_t>(std::lround(mb));

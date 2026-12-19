@@ -2249,3 +2249,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 125)
 - Build `2578` (`Run-AudioHud.ps1 -Action build -Num 2578`): built Release x64 targets cleanly (`Exit=0`, `4.51s`).
 - Full CTest `2579` (no filter, 82 tests): `82/82` passed (`100%`, `21.05 sec`, `Exit=0`).
+
+## Implemented (Turn 126)
+- `Native/audio/audio_mixer.cpp`:
+  - Made `linearToMillibels()` NaN-safe (`if (!(gain > 0.0f)) return kMinMillibels;`), avoiding `std::lround(NaN)` UB and returning the `-10000` mB silent floor for non-positive or NaN gains.
+- `Native/hud/hud_layout.cpp`:
+  - Made `CrosshairTargetProbe::recordResult()` NaN-safe (`if (!(rawDistance >= 0.0f && rawDistance <= kCrosshairTargetRaycastRange))`), ensuring NaN distances map to `kCrosshairTargetNoHitDistance` (`-1.0f`) instead of poisoning `lastDistance`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added NaN assertions for `linearToMillibels()` and `CrosshairTargetProbe::recordResult()`.
+
+## Verification (Turn 126)
+- Build `2580` (`Run-AudioHud.ps1 -Action build -Num 2580`): built Release x64 targets cleanly (`Exit=0`, `6.17s`).
+- Full CTest `2581` (no filter, 82 tests): `82/82` passed (`100%`, `20.68 sec`, `Exit=0`).

@@ -73,6 +73,8 @@ void testMillibels() {
     check(near(millibelsToLinear(-2000), 0.1f, 1e-4f), "weather.sss -2000 mB == 0.1 gain");
     check(near(millibelsToLinear(-602), 0.5f, 1e-3f), "-602 mB ~= 0.5 gain");
     check(linearToMillibels(0.0f) == kMinMillibels, "0.0 gain -> -10000 mB");
+    check(linearToMillibels(std::numeric_limits<float>::quiet_NaN()) == kMinMillibels,
+          "NaN gain -> -10000 mB");
     check(linearToMillibels(1.0f) == kMaxMillibels, "1.0 gain -> 0 mB");
     check(std::abs(linearToMillibels(0.1f) - (-2000)) <= 1, "0.1 gain -> -2000 mB");
 }
@@ -474,6 +476,9 @@ void testHudReticleCompassAndLayout() {
               "CrosshairTargetProbe returns -1.0f beyond 1024.0f max range");
         check(probe.recordResult(700, -5.0f) == kCrosshairTargetNoHitDistance,
               "CrosshairTargetProbe returns -1.0f for negative miss distance");
+        check(probe.recordResult(1000, std::numeric_limits<float>::quiet_NaN()) ==
+                  kCrosshairTargetNoHitDistance,
+              "CrosshairTargetProbe returns -1.0f for NaN distance");
         // Wraparound across UINT32_MAX.
         probe.recordResult(0xFFFFFF60u, 42.0f);
         check(!probe.shouldRaycast(0x0000005Au) && probe.shouldRaycast(0x0000005Bu),
