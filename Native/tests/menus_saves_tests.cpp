@@ -17061,6 +17061,128 @@ void testLoadoutIdDeduplication() {
                 "dedup: buildDescriptor should trim and deduplicate equippedEquipmentIds");
 }
 
+void testLoadoutSlotNormalizationAndDispatch() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::CareerFlow;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::ScreenFlowTrace;
+    using pp::ui::StoreItem;
+
+    // 1) CareerFlow::equipWeaponSlot normalizes padded/duplicate slots before cap check & unequip.
+    CareerFlow flow;
+    HunterProfileState profile;
+    profile.name = "SlotHunter";
+    profile.ownedWeapons = {"Rifle", "Trank"};
+    pp::require(flow.selectProfile(profile).ok, "slot-norm: selectProfile failed");
+    flow.activeProfile()->equippedWeaponId = " Rifle ";
+    flow.activeProfile()->equippedWeaponIds = {"Rifle", " Rifle ", "   "};
+    pp::require(flow.equipWeaponSlot(" Trank ", true).ok,
+                "slot-norm: padded duplicate should not consume second slot");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 2u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "Rifle" &&
+                    flow.activeProfile()->equippedWeaponIds[1] == "Trank" &&
+                    flow.activeProfile()->equippedWeaponId == "Rifle",
+                "slot-norm: equippedWeaponIds normalized after equipWeaponSlot");
+    flow.activeProfile()->equippedWeaponIds = {" Rifle ", "Rifle", " Trank "};
+    pp::require(flow.equipWeaponSlot("Rifle", false).ok, "slot-norm: unequip Rifle failed");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 1u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "Trank" &&
+                    flow.activeProfile()->equippedWeaponId == "Trank",
+                "slot-norm: unequip removes all padded duplicates and promotes remaining slot");
+
+    // 2) CareerFlow::equipWeapon normalizes padded/duplicate slots before swapping.
+    flow.activeProfile()->equippedWeaponIds = {" Trank ", "Rifle", "Trank", "   "};
+    pp::require(flow.equipWeapon(" Rifle ").ok, "slot-norm: equipWeapon failed");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 2u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "Rifle" &&
+                    flow.activeProfile()->equippedWeaponIds[1] == "Trank" &&
+                    flow.activeProfile()->equippedWeaponId == "Rifle",
+                "slot-norm: equipWeapon normalizes and swaps primary slot");
+
+    // 3) MenuController loadout mutators trim payloads and canonicalize purchase auto-equip id.
+    const auto tempRoot = std::filesystem::temp_directory_path() / "pp_ms_loadout_dispatch_norm";
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(tempRoot, ec);
+        std::filesystem::create_directories(tempRoot, ec);
+    }
+    struct Cleanup {
+        std::filesystem::path dir;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    } cleanup{tempRoot};
+
+    SandboxRoot root = SandboxRoot::fromPath(tempRoot.string());
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    StoreItem weapon;
+    weapon.kind = StoreItem::Kind::Weapon;
+    weapon.id = "TrankProj";
+    weapon.displayName = "Tranq";
+    weapon.price = 100;
+    weapon.baseEpisode = 1;
+    weapon.subEpisode = 1;
+    catalog.weapons.push_back(weapon);
+
+    StoreItem equip;
+    equip.kind = StoreItem::Kind::Equipment;
+    equip.id = "CoverScent";
+    equip.displayName = "Cover Scent";
+    equip.price = 50;
+    equip.baseEpisode = 1;
+    equip.subEpisode = 1;
+    catalog.equipment.push_back(equip);
+
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.createHunter("DispatchHunter").ok, "slot-norm: createHunter failed");
+
+    trace.clear();
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, " trankproj ", true).ok,
+                "slot-norm: lowercase padded purchaseItemAndSave failed");
+    pp::require(ctrl.flow().activeProfile()->isWeaponEquipped("TrankProj"),
+                "slot-norm: purchaseItemAndSave auto-equips canonical id");
+    pp::require(ctrl.lastStatusMessage() == "Purchased TrankProj",
+                "slot-norm: purchaseItemAndSave uses canonical trimmed status");
+    pp::require(!trace.entries().empty() && trace.entries().back().payload == "TrankProj",
+                "slot-norm: purchaseItemAndSave uses canonical trimmed trace payload");
+
+    trace.clear();
+    pp::require(ctrl.equipWeaponAndSave(" TrankProj ").ok, "slot-norm: equipWeaponAndSave failed");
+    pp::require(ctrl.lastStatusMessage() == "Equipped weapon TrankProj" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "TrankProj",
+                "slot-norm: equipWeaponAndSave trims status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.equipWeaponSlotAndSave(" TrankProj ", false).ok,
+                "slot-norm: equipWeaponSlotAndSave unequip failed");
+    pp::require(ctrl.lastStatusMessage() == "Unequipped weapon TrankProj" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "TrankProj",
+                "slot-norm: equipWeaponSlotAndSave trims status and trace payload");
+
+    trace.clear();
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, " coverscent ", true).ok,
+                "slot-norm: lowercase padded equipment purchaseItemAndSave failed");
+    pp::require(ctrl.flow().activeProfile()->equippedEquipmentIds.count("CoverScent") == 1u,
+                "slot-norm: equipment purchaseItemAndSave auto-equips canonical id");
+    pp::require(ctrl.lastStatusMessage() == "Purchased CoverScent" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "CoverScent",
+                "slot-norm: equipment purchaseItemAndSave uses canonical trimmed status/trace");
+
+    trace.clear();
+    pp::require(ctrl.equipEquipmentAndSave(" CoverScent ", false).ok,
+                "slot-norm: equipEquipmentAndSave unequip failed");
+    pp::require(ctrl.lastStatusMessage() == "Unequipped CoverScent" &&
+                    !trace.entries().empty() && trace.entries().back().payload == "CoverScent",
+                "slot-norm: equipEquipmentAndSave trims status and trace payload");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17216,6 +17338,7 @@ int main(int argc, char** argv) {
         testSandboxLayoutMutatorTrimming();
         testSandboxNonLayoutMutatorTrimming();
         testLoadoutIdDeduplication();
+        testLoadoutSlotNormalizationAndDispatch();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

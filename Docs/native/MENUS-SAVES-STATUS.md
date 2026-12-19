@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6107`: all targets compiled and linked cleanly (`Exit=0`, `11.11s`).
+- Full CTest run `6108`: **81/81 passed (100%)** (`21.58 sec`; `menus_saves_synthetic` `3.11 sec`).
+- Earlier run: `6106` (build failed: `makeUniqueTempDir` identifier not found in new `testLoadoutSlotNormalizationAndDispatch`; switched to `std::filesystem::temp_directory_path() / "pp_ms_loadout_dispatch_norm"` before `6107`).
 - Build `6104`: all targets compiled and linked cleanly (`Exit=0`, `10.99s`).
 - Full CTest run `6105`: **81/81 passed (100%)** (`21.06 sec`; `menus_saves_synthetic` `2.85 sec`).
 - Earlier runs: `6102` (build OK, `11.2s`), `6103` (`menus_saves_synthetic` failed: new `testLoadoutIdDeduplication` needed `transitionTo(ScreenId::ContractSelect)` before `enterHuntBriefing()`; fixed before `6104`).

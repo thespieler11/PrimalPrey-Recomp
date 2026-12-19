@@ -454,22 +454,7 @@ public:
         }
         profile.name = std::string(trimAscii(profile.name));
         profile.unlockedEpisode.clamp();
-        profile.equippedWeaponId = std::string(trimAscii(profile.equippedWeaponId));
-        std::vector<std::string> cleanWeaponIds;
-        cleanWeaponIds.reserve(profile.equippedWeaponIds.size() + 1u);
-        for (const auto& wid : profile.equippedWeaponIds) {
-            const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty() &&
-                std::find(cleanWeaponIds.begin(), cleanWeaponIds.end(), trimmed) == cleanWeaponIds.end()) {
-                cleanWeaponIds.emplace_back(trimmed);
-            }
-        }
-        if (cleanWeaponIds.empty() && !profile.equippedWeaponId.empty()) {
-            cleanWeaponIds.push_back(profile.equippedWeaponId);
-        } else if (!cleanWeaponIds.empty() && profile.equippedWeaponId.empty()) {
-            profile.equippedWeaponId = cleanWeaponIds.front();
-        }
-        profile.equippedWeaponIds = std::move(cleanWeaponIds);
+        normalizeEquippedWeaponSlots(profile);
         auto trimStringSet = [](std::set<std::string>& values) {
             std::set<std::string> clean;
             for (const auto& v : values) {
@@ -599,10 +584,8 @@ public:
         if (activeProfile_->ownedWeapons.count(key) == 0) {
             return TransitionResult::fail("weapon not owned: " + key);
         }
+        normalizeEquippedWeaponSlots(*activeProfile_);
         auto& slots = activeProfile_->equippedWeaponIds;
-        if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
-            slots.push_back(std::string(trimAscii(activeProfile_->equippedWeaponId)));
-        }
         auto it = std::find(slots.begin(), slots.end(), key);
         if (it != slots.end()) {
             std::swap(slots.front(), *it);
@@ -620,10 +603,8 @@ public:
             return TransitionResult::fail("no active hunter profile");
         }
         const std::string key(trimAscii(weaponId));
+        normalizeEquippedWeaponSlots(*activeProfile_);
         auto& slots = activeProfile_->equippedWeaponIds;
-        if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
-            slots.push_back(std::string(trimAscii(activeProfile_->equippedWeaponId)));
-        }
         if (equipped) {
             if (activeProfile_->ownedWeapons.count(key) == 0) {
                 return TransitionResult::fail("weapon not owned: " + key);
@@ -752,6 +733,25 @@ public:
     }
 
 private:
+    static void normalizeEquippedWeaponSlots(HunterProfileState& profile) {
+        profile.equippedWeaponId = std::string(trimAscii(profile.equippedWeaponId));
+        std::vector<std::string> cleanWeaponIds;
+        cleanWeaponIds.reserve(profile.equippedWeaponIds.size() + 1u);
+        for (const auto& wid : profile.equippedWeaponIds) {
+            const std::string_view trimmed = trimAscii(wid);
+            if (!trimmed.empty() &&
+                std::find(cleanWeaponIds.begin(), cleanWeaponIds.end(), trimmed) == cleanWeaponIds.end()) {
+                cleanWeaponIds.emplace_back(trimmed);
+            }
+        }
+        if (cleanWeaponIds.empty() && !profile.equippedWeaponId.empty()) {
+            cleanWeaponIds.push_back(profile.equippedWeaponId);
+        } else if (!cleanWeaponIds.empty() && profile.equippedWeaponId.empty()) {
+            profile.equippedWeaponId = cleanWeaponIds.front();
+        }
+        profile.equippedWeaponIds = std::move(cleanWeaponIds);
+    }
+
     static bool isTransitionAllowed(ScreenId from, ScreenId to) noexcept {
         switch (from) {
             case ScreenId::MainMenu:

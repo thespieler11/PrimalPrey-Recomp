@@ -3101,16 +3101,21 @@ public:
                                          std::string_view itemId,
                                          bool autoEquip = true) {
         const ScreenId cur = flow_.currentScreen();
+        const std::string_view trimmedId = trimAscii(itemId);
         CareerFlow prevFlow = flow_;
-        const TransitionResult res = flow_.purchaseItem(catalog_, kind, itemId);
+        const TransitionResult res = flow_.purchaseItem(catalog_, kind, trimmedId);
         if (!res.ok) {
-            return failAndTrace(cur, flow_.currentScreen(), "purchase_item", itemId, res.error);
+            return failAndTrace(cur, flow_.currentScreen(), "purchase_item", trimmedId, res.error);
         }
+        const StoreItem* item = (kind == StoreItem::Kind::Weapon)
+                                    ? catalog_.findWeapon(trimmedId)
+                                    : catalog_.findEquipment(trimmedId);
+        const std::string_view canonicalId = item ? std::string_view(item->id) : trimmedId;
         if (autoEquip) {
             if (kind == StoreItem::Kind::Weapon) {
-                flow_.equipWeapon(itemId);
+                flow_.equipWeapon(canonicalId);
             } else {
-                flow_.equipEquipment(itemId, true);
+                flow_.equipEquipment(canonicalId, true);
             }
         }
         if (flow_.activeProfile().has_value()) {
@@ -3118,75 +3123,80 @@ public:
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
                 flow_ = std::move(prevFlow);
-                return failAndTrace(cur, flow_.currentScreen(), "purchase_item", itemId, ex.what());
+                return failAndTrace(cur, flow_.currentScreen(), "purchase_item", canonicalId,
+                                    ex.what());
             }
         }
-        lastStatus_ = "Purchased " + std::string(itemId);
-        recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, true, lastStatus_);
+        lastStatus_ = "Purchased " + std::string(canonicalId);
+        recordTrace(cur, flow_.currentScreen(), "purchase_item", canonicalId, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult equipWeaponAndSave(std::string_view weaponId) {
         const ScreenId cur = flow_.currentScreen();
+        const std::string_view trimmedId = trimAscii(weaponId);
         CareerFlow prevFlow = flow_;
-        const TransitionResult res = flow_.equipWeapon(weaponId);
+        const TransitionResult res = flow_.equipWeapon(trimmedId);
         if (!res.ok) {
-            return failAndTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, res.error);
+            return failAndTrace(cur, flow_.currentScreen(), "equip_weapon", trimmedId, res.error);
         }
         if (flow_.activeProfile().has_value()) {
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
                 flow_ = std::move(prevFlow);
-                return failAndTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, ex.what());
+                return failAndTrace(cur, flow_.currentScreen(), "equip_weapon", trimmedId,
+                                    ex.what());
             }
-            lastStatus_ = "Equipped weapon " + std::string(weaponId);
+            lastStatus_ = "Equipped weapon " + std::string(trimmedId);
         }
-        recordTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, true, lastStatus_);
+        recordTrace(cur, flow_.currentScreen(), "equip_weapon", trimmedId, true, lastStatus_);
         return res;
     }
 
     TransitionResult equipWeaponSlotAndSave(std::string_view weaponId, bool equipped) {
         const ScreenId cur = flow_.currentScreen();
+        const std::string_view trimmedId = trimAscii(weaponId);
         const std::string_view actionId = equipped ? "equip_weapon_slot" : "unequip_weapon_slot";
         CareerFlow prevFlow = flow_;
-        const TransitionResult res = flow_.equipWeaponSlot(weaponId, equipped);
+        const TransitionResult res = flow_.equipWeaponSlot(trimmedId, equipped);
         if (!res.ok) {
-            return failAndTrace(cur, flow_.currentScreen(), actionId, weaponId, res.error);
+            return failAndTrace(cur, flow_.currentScreen(), actionId, trimmedId, res.error);
         }
         if (flow_.activeProfile().has_value()) {
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
                 flow_ = std::move(prevFlow);
-                return failAndTrace(cur, flow_.currentScreen(), actionId, weaponId, ex.what());
+                return failAndTrace(cur, flow_.currentScreen(), actionId, trimmedId, ex.what());
             }
             lastStatus_ = std::string(equipped ? "Equipped weapon " : "Unequipped weapon ") +
-                          std::string(weaponId);
+                          std::string(trimmedId);
         }
-        recordTrace(cur, flow_.currentScreen(), actionId, weaponId, true, lastStatus_);
+        recordTrace(cur, flow_.currentScreen(), actionId, trimmedId, true, lastStatus_);
         return res;
     }
 
     TransitionResult equipEquipmentAndSave(std::string_view equipmentId, bool equipped) {
         const ScreenId cur = flow_.currentScreen();
+        const std::string_view trimmedId = trimAscii(equipmentId);
         const std::string_view actionId = equipped ? "equip_equipment" : "unequip_equipment";
         CareerFlow prevFlow = flow_;
-        const TransitionResult res = flow_.equipEquipment(equipmentId, equipped);
+        const TransitionResult res = flow_.equipEquipment(trimmedId, equipped);
         if (!res.ok) {
-            return failAndTrace(cur, flow_.currentScreen(), actionId, equipmentId, res.error);
+            return failAndTrace(cur, flow_.currentScreen(), actionId, trimmedId, res.error);
         }
         if (flow_.activeProfile().has_value()) {
             try {
                 profile::saveProfileState(store_, *flow_.activeProfile(), true);
             } catch (const std::exception& ex) {
                 flow_ = std::move(prevFlow);
-                return failAndTrace(cur, flow_.currentScreen(), actionId, equipmentId, ex.what());
+                return failAndTrace(cur, flow_.currentScreen(), actionId, trimmedId, ex.what());
             }
             lastStatus_ = std::string(equipped ? "Equipped " : "Unequipped ") +
-                          std::string(equipmentId);
+                          std::string(trimmedId);
         }
-        recordTrace(cur, flow_.currentScreen(), actionId, equipmentId, true, lastStatus_);
+        recordTrace(cur, flow_.currentScreen(), actionId, trimmedId, true, lastStatus_);
         return res;
     }
 
