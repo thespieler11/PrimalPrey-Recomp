@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5572` (`Run-AppShell.ps1 -Action build -Num 5572`): `Exit=0`, `11.43s`.
-- Full CTest `5573` (`Run-AppShell.ps1 -Action test -Num 5573`): `Exit=0`, `81/81` tests passed (`100%`, `21.04s` elapsed / `20.97s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5579` (`Run-AppShell.ps1 -Action build -Num 5579`): `Exit=0`, `11.27s`.
+- Full CTest `5580` (`Run-AppShell.ps1 -Action test -Num 5580`): `Exit=0`, `81/81` tests passed (`100%`, `20.79s` elapsed / `20.72s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_CLOSE` preserves canonical `formatDisplaySummaryLine(...)` and `windowDpiScale()` in `formatShutdownSummary(...)`.
-2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` combined with explicit `--fov`/`--refresh`/`--mode` overrides and invalid `--contract` rejection in `startupSummary()`.
-3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying `SimulationClock` interpolation alpha monotonicity and focus-loss residual clearing during 60/120/240 Hz refresh switches.
+1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `WM_SIZE` (`kSizeMaximized` / `kSizeMinimized` / `kSizeRestored`) interleaved with `WM_DISPLAYCHANGE` and `WM_DPICHANGED` keeps `prevClientWidth`/`prevClientHeight` and `formatFrameDiagnostics(...)` consistent.
+2. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `applySettingsPreset(...)` -> `setAspectOverride(...)` / `setClipPlanes(...)` -> `resetWorkingToDefaults()` -> `revert()` -> `apply()` round-trips cleanly through INI serialization and `formatSettingsDiffCompact(...)`.
+3. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `HuntRestarted` cue ordering and bounded ring eviction when restarting from `PauseMenu` with dirty settings overlay open.

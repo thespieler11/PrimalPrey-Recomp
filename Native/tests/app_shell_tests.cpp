@@ -19484,6 +19484,311 @@ void testHudPauseSettingsFooterAndWeaponBarReboundAcrossDevices() {
     CHECK(sharedFooter.find("Pause (Suppressed)") == std::string::npos);
 }
 
+void testWin32DisplayChangeDpiChangedClosePreservesSummaryAndScale() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width=1600", "--height=900", "--refresh=144", "--mode=windowed", "--no-vsync"};
+    const ShellHostStartupResult init = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(init.ok);
+    CHECK(!init.exitEarly);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5f));
+
+    // Dispatch WM_DISPLAYCHANGE (1920x1080) and WM_DPICHANGED (144 DPI = 1.50x).
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange,
+        32,
+        static_cast<std::intptr_t>((1080u << 16) | 1920u));
+    CHECK(dispRes.handled);
+    CHECK(dispRes.displayChanged);
+
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged,
+        static_cast<std::uintptr_t>((144u << 16) | 144u),
+        0);
+    CHECK(dpiRes.handled);
+    CHECK(dpiRes.dpiChanged);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    // Invalid zero DPI must not clobber existing DPI or scale.
+    const auto badDpi = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, 0, 0);
+    CHECK(badDpi.handled);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    // Step one frame before WM_CLOSE to record pacing and capture display/DPI diagnostics.
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const Win32HostFrameReport rep = host.stepFrame(1.0 / 144.0, 1.0 / 288.0, noop);
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 1920);
+    CHECK(rep.displayChangeHeight == 1080);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.prevDpi == kWin32DefaultDpi);
+    CHECK(rep.dpiX == 144);
+    CHECK(!rep.shouldQuit);
+
+    const std::string expectedDisplay = formatDisplaySummaryLine(host.driver().controller().shell().display());
+    const std::string diag = host.formatFrameDiagnostics(rep);
+    CHECK(diag.find("displayChanged=1(1920x1080)") != std::string::npos);
+    CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+    CHECK(diag.find(expectedDisplay) != std::string::npos);
+
+    // WM_CLOSE transitions to Exiting while preserving display summary and DPI scale.
+    const auto closeRes = host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.handled);
+    CHECK(closeRes.closeRequested);
+    CHECK(host.shouldQuit());
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    const Win32HostFrameReport quitRep = host.stepFrame(1.0 / 144.0, 1.0 / 288.0, noop);
+    CHECK(quitRep.shouldQuit);
+    CHECK(formatWin32HostFrameReport(quitRep).find("quit=1") != std::string::npos);
+
+    // shutdown(false) records canonical display summary and keeps windowDpiScale intact.
+    CHECK(host.shutdown(false));
+    const std::string shutdownLine = host.lastShutdownSummary();
+    CHECK(shutdownLine.find("shutdown settings=skipped") != std::string::npos);
+    CHECK(shutdownLine.find(expectedDisplay) != std::string::npos);
+    CHECK(shutdownLine == host.formatShutdownSummary(true, false));
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+}
+
+void testCliPresetOverridesAndInvalidContractStartupSummary() {
+    using namespace pp::app;
+
+    // 1. --preset combined with explicit --fov, --refresh, --mode, and --fps-cap overrides.
+    {
+        ShellHostSession session;
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "high_refresh_competitive",
+            "--fov=78",
+            "--refresh", "144",
+            "--mode", "windowed",
+            "--fps-cap=165",
+        };
+        const ShellHostStartupResult res = initializeShellHost(
+            session, static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(res.effectivePresetName == "high_refresh_competitive");
+        CHECK(res.effectiveFpsCap == 165);
+
+        const DisplayConfig disp = session.controller.shell().display();
+        CHECK(disp.refreshHz == 144);
+        CHECK(disp.mode == DisplayMode::Windowed);
+        CHECK(approxEq(disp.verticalFovDegrees, 78.0f, 1e-4f));
+        CHECK(approxEq(session.frameLimiter.config().targetFps, 165.0, 1e-4));
+
+        const std::string expectedDisplay = formatDisplaySummaryLine(disp);
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find(expectedDisplay) != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=165") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=none") != std::string::npos);
+    }
+
+    // 2. --contract without --sss fails early and populates startupSummary.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell",
+            "--preset=controller_couch",
+            "--contract", "missing_contract",
+        };
+        const ShellHostStartupResult res = host.startup(
+            static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.message.find("--sss") != std::string::npos);
+        CHECK(host.startupSummary().find("preset=controller_couch") != std::string::npos);
+        CHECK(host.startupSummary().find("catalog=none") != std::string::npos);
+    }
+
+    // 3. Invalid --contract with a valid temporary Missions.sss fails cleanly and preserves summary.
+    {
+        const std::filesystem::path tmpSss =
+            std::filesystem::temp_directory_path() / "pp_app_shell_invalid_contract_test.sss";
+        {
+            std::ofstream out(tmpSss, std::ios::binary);
+            out << "object Mission\n"
+                   "{\n"
+                   "    set name \"Base Template\"\n"
+                   "}\n"
+                   "object MissionHunt1:Mission\n"
+                   "{\n"
+                   "    set name \"Valid Hunt\"\n"
+                   "    set mapname \"hunt1.z\"\n"
+                   "    set trigger1 \"Utahraptor 1000 M 0 2 0 600 0 0 0 1 0\"\n"
+                   "}\n";
+        }
+        const std::string sssStr = tmpSss.string();
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell",
+            "--preset=high_refresh_competitive",
+            "--refresh=120",
+            "--sss", sssStr.c_str(),
+            "--contract", "does_not_exist",
+        };
+        const ShellHostStartupResult res = host.startup(
+            static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        std::error_code ec;
+        std::filesystem::remove(tmpSss, ec);
+
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("does_not_exist") != std::string::npos);
+        CHECK(host.startupSummary().find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(host.startupSummary().find("120Hz") != std::string::npos);
+        CHECK(host.startupSummary().find("catalog=loaded") != std::string::npos);
+    }
+}
+
+void testFieldSessionBridgeAlphaMonotonicityAndFocusLossRefreshSwitch() {
+    using namespace pp::app;
+
+    AppShell shell;
+    ContractSelection contract{};
+    contract.contractId = "alpha_focus_refresh";
+    contract.zoneFile = "alpha.zon";
+    CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+
+    // Fixed 60 Hz simulation step (16.666 ms).
+    ClockConfig clockCfg{};
+    clockCfg.fixedStepSeconds = 1.0 / 60.0;
+    clockCfg.maxFrameDtSeconds = 0.1;
+    clockCfg.maxStepsPerFrame = 8;
+    shell.clock().setConfig(clockCfg);
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "alpha_focus_refresh";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_alpha";
+    obj.targetCount = 1u;
+    obj.reward = 250;
+    sCfg.mission.objectives.push_back(obj);
+
+    pp::GroundWalkState walkState{};
+    pp::FieldSession session(sCfg);
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    auto checkMonotonicSubSteps = [&](int refreshHz, int subStepFrames) {
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = refreshHz;
+        disp.vsync = false;
+        shell.setDisplay(sanitizeDisplayConfig(disp));
+        CHECK(shell.display().refreshHz == refreshHz);
+
+        const double dt = 1.0 / static_cast<double>(refreshHz);
+        double prevAlpha = -1.0;
+        RawFrameInput focused{};
+        focused.focused = true;
+        for (int i = 0; i < subStepFrames; ++i) {
+            const auto r = advanceAppShellWithFieldSession(
+                shell, walkState, session, dt, focused, flatSampler);
+            CHECK(r.frame.state == AppState::LiveHunt);
+            CHECK(r.frame.interpolationAlpha >= 0.0);
+            CHECK(r.frame.interpolationAlpha < 1.0);
+            CHECK(r.frame.interpolationAlpha > prevAlpha);
+            prevAlpha = r.frame.interpolationAlpha;
+        }
+    };
+
+    // At 120 Hz, 1 sub-step frame (8.33 ms) accumulates alpha ~= 0.5 without running a tick.
+    // Focus loss immediately clears the residual accumulator and drops injected look/fire/zoom.
+    {
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = 120;
+        disp.vsync = false;
+        shell.setDisplay(sanitizeDisplayConfig(disp));
+
+        RawFrameInput focused{};
+        focused.focused = true;
+        const auto sub = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 120.0, focused, flatSampler);
+        CHECK(sub.frame.stepsExecuted == 0);
+        CHECK(sub.frame.interpolationAlpha > 0.45 && sub.frame.interpolationAlpha < 0.55);
+
+        const float yawBeforeBlur = walkState.yaw;
+        RawFrameInput blurred{};
+        blurred.focused = false;
+        blurred.mouseDeltaX = 64.0f;
+        blurred.mouseDeltaY = -32.0f;
+        blurred.setMouse(AppMouseBtn::Left, true);
+        const auto blurRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 120.0, blurred, flatSampler,
+            pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(blurRes.frame.inputReleased);
+        CHECK(blurRes.frame.stepsExecuted == 0);
+        CHECK(blurRes.frame.interpolationAlpha == 0.0);
+        CHECK(!blurRes.steppedSessionThisFrame);
+        CHECK(approxEq(walkState.yaw, yawBeforeBlur, 1e-6));
+    }
+
+    // Resume and verify monotonic alpha progression across 240 Hz (3 sub-steps < 1/60s),
+    // then clear on focus loss and run a clean 60 Hz full tick.
+    checkMonotonicSubSteps(240, 3);
+
+    {
+        RawFrameInput blurred{};
+        blurred.focused = false;
+        const auto clearRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 240.0, blurred, flatSampler);
+        CHECK(clearRes.frame.interpolationAlpha == 0.0);
+        CHECK(clearRes.frame.stepsExecuted == 0);
+
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = 60;
+        disp.vsync = false;
+        shell.setDisplay(sanitizeDisplayConfig(disp));
+
+        RawFrameInput tick{};
+        tick.focused = true;
+        tick.mouseDeltaX = 10.0f;
+        const auto fullRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, tick, flatSampler);
+        CHECK(fullRes.frame.stepsExecuted == 1);
+        CHECK(fullRes.steppedSessionThisFrame);
+        CHECK(fullRes.frame.interpolationAlpha >= 0.0 && fullRes.frame.interpolationAlpha < 1.0);
+    }
+
+    // Multi-step frame (2/60s) consumes look delta exactly once.
+    {
+        const float yawStart = walkState.yaw;
+        RawFrameInput singleStep{};
+        singleStep.focused = true;
+        singleStep.mouseDeltaX = 16.0f;
+        const auto rSingle = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, singleStep, flatSampler);
+        CHECK(rSingle.frame.stepsExecuted == 1);
+        const float singleYawDelta = walkState.yaw - yawStart;
+
+        const float yawMid = walkState.yaw;
+        const auto rDouble = advanceAppShellWithFieldSession(
+            shell, walkState, session, 2.0 / 60.0, singleStep, flatSampler);
+        CHECK(rDouble.frame.stepsExecuted == 2);
+        const float doubleYawDelta = walkState.yaw - yawMid;
+        CHECK(approxEq(doubleYawDelta, singleYawDelta, 1e-4f));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -19686,6 +19991,9 @@ int main(int argc, char** argv) {
             testWin32RawInputFlagsWheelFlipsCaptureKillFocusAndScaleClamp();
             testLoadingMultiStageFailureRecoveryAudioCueHistoryShrink();
             testHudPauseSettingsFooterAndWeaponBarReboundAcrossDevices();
+            testWin32DisplayChangeDpiChangedClosePreservesSummaryAndScale();
+            testCliPresetOverridesAndInvalidContractStartupSummary();
+            testFieldSessionBridgeAlphaMonotonicityAndFocusLossRefreshSwitch();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
