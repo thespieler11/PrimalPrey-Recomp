@@ -2558,3 +2558,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 145)
 - Build `2664` (`Run-AudioHud.ps1 -Action build -Num 2664`): built Release x64 targets cleanly (`Exit=0`, `3.91s`). (Initial build `2663` failed on missing `using namespace pp::hud;`, `addEntry`, and `near` helper in the new test blocks; fixed before `2664`.)
 - Full CTest `2665` (no filter, 82 tests): `82/82` passed (`100%`, `20.59 sec`, `Exit=0`).
+
+## Implemented (Turn 146)
+- `Native/hud/hud_layout.cpp`:
+  - Hardened `BitmapFontMetrics::measureTextWidth()` to clamp `glyphWidth` and `advanceX` to finite non-negative values and return `0.0f` if the computed width is negative or non-finite.
+  - Sanitized `config.font.lineSpacing` and `config.font.glyphHeight` in `computeHudLayout()` to finite non-negative values before computing ammo, equipment, callbox, mission timer, binoculars range, and area-limitations text coordinates.
+- `Native/hud/hud_callbox.cpp`:
+  - Sanitized `anchors.hudCallbox` (`x`/`y` finite, `w`/`h` finite non-negative) plus `config.font.lineSpacing` and `config.font.glyphHeight` in `CallBoxState::buildLayout()` so invalid inputs cannot emit NaN/Inf/negative panel rects or text positions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `measureTextWidth()` negative/NaN metric clamping, `computeHudLayout()` finite text coordinates under bad font metrics, and `CallBoxState::buildLayout()` anchor rect and text coordinate sanitization.
+
+## Verification (Turn 146)
+- Build `2666` (`Run-AudioHud.ps1 -Action build -Num 2666`): built Release x64 targets cleanly (`Exit=0`, `5.65s`).
+- Full CTest `2667` (no filter, 82 tests): `82/82` passed (`100%`, `20.65 sec`, `Exit=0`).

@@ -429,12 +429,12 @@ float BitmapFontMetrics::measureTextWidth(std::string_view text,
                                           float scale) const noexcept {
     if (text.empty()) return 0.0f;
     const float s = (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
-    const float gw = std::isfinite(glyphWidth) ? glyphWidth : 0.0f;
-    const float ax = std::isfinite(advanceX) ? advanceX : 0.0f;
+    const float gw = (std::isfinite(glyphWidth) && glyphWidth >= 0.0f) ? glyphWidth : 0.0f;
+    const float ax = (std::isfinite(advanceX) && advanceX >= 0.0f) ? advanceX : 0.0f;
     const float w = (text.size() == 1)
                         ? gw * s
                         : (static_cast<float>(text.size() - 1) * ax + gw) * s;
-    return std::isfinite(w) ? w : 0.0f;
+    return (std::isfinite(w) && w >= 0.0f) ? w : 0.0f;
 }
 
 std::vector<HudSpriteCommand> layoutNumericDigits(int value,
@@ -696,6 +696,15 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.texts.push_back(std::move(windText));
     }
 
+    const float safeLineSpacing =
+        (std::isfinite(config.font.lineSpacing) && config.font.lineSpacing >= 0.0f)
+            ? config.font.lineSpacing
+            : 0.0f;
+    const float safeGlyphHeight =
+        (std::isfinite(config.font.glyphHeight) && config.font.glyphHeight >= 0.0f)
+            ? config.font.glyphHeight
+            : 0.0f;
+
     // Bottom-right weapon & ammo indicator, gated by SDECrosshair::vtable[2]
     // (0x00441116) "showweapon" rule: hidden when binocular or scope is active.
     const bool showWeapon = crosshairShowsWeapon(
@@ -745,13 +754,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             ammoText.text = buf;
             const float textW = config.font.measureTextWidth(ammoText.text);
             ammoText.x = ammoRight - textW;
-            ammoText.y = ammoY - config.font.lineSpacing - 4.0f;
+            ammoText.y = ammoY - safeLineSpacing - 4.0f;
             layout.texts.push_back(std::move(ammoText));
         }
     }
 
     // Equipment slot badges stacked above bottom-right corner.
-    float eqY = ammoY - config.font.lineSpacing - 28.0f;
+    float eqY = ammoY - safeLineSpacing - 28.0f;
     for (const auto& eq : snapshot.equipment) {
         if (!eq.equipped) continue;
         HudTextCommand eqText;
@@ -763,7 +772,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         eqText.color = eq.active ? HudColorRgba{120, 255, 120, 255}
                                  : HudColorRgba{220, 220, 220, 255};
         layout.texts.push_back(std::move(eqText));
-        eqY -= config.font.lineSpacing;
+        eqY -= safeLineSpacing;
     }
 
     // Callbox widget anchored to screens.scr:hudcallbox (0x005F18E4 / 0x005F1A00).
@@ -781,7 +790,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             cbText.id = "hud_callbox_text";
             cbText.text = snapshot.callboxText;
             cbText.x = layout.anchors.hudCallbox.x + 8.0f;
-            cbText.y = layout.anchors.hudCallbox.centerY() - config.font.glyphHeight * 0.5f;
+            cbText.y = layout.anchors.hudCallbox.centerY() - safeGlyphHeight * 0.5f;
             cbText.color = {200, 255, 200, 255};
             layout.texts.push_back(std::move(cbText));
         }
@@ -803,7 +812,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         timeText.text = tbuf;
         const float tw = config.font.measureTextWidth(timeText.text);
         timeText.x = layout.anchors.hudTime.centerX() - tw * 0.5f;
-        timeText.y = layout.anchors.hudTime.centerY() - config.font.glyphHeight * 0.5f;
+        timeText.y = layout.anchors.hudTime.centerY() - safeGlyphHeight * 0.5f;
         layout.texts.push_back(std::move(timeText));
     }
 
@@ -849,7 +858,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         rangeText.text = rbuf;
         const float rangeW = config.font.measureTextWidth(rangeText.text);
         rangeText.x = layout.anchors.binocInfo.centerX() - rangeW * 0.5f;
-        rangeText.y = layout.anchors.binocInfo.y + 8.0f + config.font.lineSpacing;
+        rangeText.y = layout.anchors.binocInfo.y + 8.0f + safeLineSpacing;
         rangeText.color = {200, 255, 200, 255};
         rangeText.layer = 11;
         layout.texts.push_back(std::move(rangeText));
@@ -868,7 +877,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         areaText.text = abuf;
         const float aw = config.font.measureTextWidth(areaText.text);
         areaText.x = (w - aw) * 0.5f;
-        areaText.y = layout.anchors.hudTime.y - config.font.lineSpacing - 6.0f;
+        areaText.y = layout.anchors.hudTime.y - safeLineSpacing - 6.0f;
         areaText.color = {240, 220, 140, 255};
         layout.texts.push_back(std::move(areaText));
     }

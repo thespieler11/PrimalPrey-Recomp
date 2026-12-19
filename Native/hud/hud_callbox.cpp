@@ -306,7 +306,25 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     }
 
     layout.visible = true;
-    const HudRect& r = anchors.hudCallbox;
+    HudRect r{};
+    r.x = std::isfinite(anchors.hudCallbox.x) ? anchors.hudCallbox.x : 0.0f;
+    r.y = std::isfinite(anchors.hudCallbox.y) ? anchors.hudCallbox.y : 0.0f;
+    r.w = (std::isfinite(anchors.hudCallbox.w) && anchors.hudCallbox.w >= 0.0f)
+              ? anchors.hudCallbox.w
+              : 0.0f;
+    r.h = (std::isfinite(anchors.hudCallbox.h) && anchors.hudCallbox.h >= 0.0f)
+              ? anchors.hudCallbox.h
+              : 0.0f;
+    layout.anchorRect = r;
+
+    const float safeLineSpacing =
+        (std::isfinite(config.font.lineSpacing) && config.font.lineSpacing >= 0.0f)
+            ? config.font.lineSpacing
+            : 0.0f;
+    const float safeGlyphHeight =
+        (std::isfinite(config.font.glyphHeight) && config.font.glyphHeight >= 0.0f)
+            ? config.font.glyphHeight
+            : 0.0f;
 
     HudSpriteCommand bg;
     bg.id = "callbox_panel_bg";
@@ -338,7 +356,7 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
         group.text = "inactive";
     }
     group.x = r.x + padX;
-    group.y = r.y + padY + config.font.lineSpacing;
+    group.y = r.y + padY + safeLineSpacing;
     group.scale = 0.8f;
     group.color.a = 217;
     layout.texts.push_back(std::move(group));
@@ -347,7 +365,7 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     status.id = "callbox_phase";
     status.text = (phase_ == CallBoxPhase::Calling) ? "CALLING" : "READY";
     status.x = r.x + padX;
-    status.y = r.y + r.h - config.font.glyphHeight - padY;
+    status.y = r.y + r.h - safeGlyphHeight - padY;
     status.scale = 0.85f;
     status.color.a = 255;
     layout.texts.push_back(std::move(status));

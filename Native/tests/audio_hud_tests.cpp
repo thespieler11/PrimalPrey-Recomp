@@ -8771,6 +8771,81 @@ object HexDino
         }
         check(allTextsFinite, "computeTsuKeyLegend emits only finite text coordinates");
     }
+
+    // BitmapFontMetrics::measureTextWidth rejects negative/non-finite glyph metrics.
+    {
+        using namespace pp::hud;
+        BitmapFontMetrics badFont{};
+        badFont.glyphWidth = -12.0f;
+        badFont.advanceX = nanVal;
+        check(badFont.measureTextWidth("A") == 0.0f,
+              "measureTextWidth clamps negative glyphWidth to 0 for single char");
+        check(badFont.measureTextWidth("ABC") == 0.0f,
+              "measureTextWidth clamps negative glyphWidth and NaN advanceX to 0");
+        badFont.glyphWidth = 8.0f;
+        badFont.advanceX = -4.0f;
+        check(near(badFont.measureTextWidth("ABC"), 8.0f),
+              "measureTextWidth clamps negative advanceX to 0");
+    }
+
+    // computeHudLayout and CallBoxState::buildLayout sanitize font metrics & anchor rects.
+    {
+        using namespace pp::hud;
+        HudConfig badHudCfg{};
+        badHudCfg.viewportWidth = 800.0f;
+        badHudCfg.viewportHeight = 600.0f;
+        badHudCfg.clHud = true;
+        badHudCfg.clAmmoString = true;
+        badHudCfg.font.glyphWidth = -10.0f;
+        badHudCfg.font.glyphHeight = nanVal;
+        badHudCfg.font.advanceX = posInf;
+        badHudCfg.font.lineSpacing = -16.0f;
+
+        HudSnapshot snap{};
+        snap.weapon.name = "Rifle";
+        snap.weapon.ammoInMag = 5;
+        snap.weapon.ammoReserve = 20;
+        snap.equipment.push_back({0, "Binoculars", true, true, 1.0f});
+        snap.callboxActive = true;
+        snap.callboxText = "READY";
+        snap.showHudTime = true;
+        snap.missionTimeSeconds = 42.0f;
+        snap.binocTarget = {true, "RAPTOR", 50.0f, 90.0f, 4.0f};
+        snap.areaLimitations = {true, 50.0f, 50.0f, 50.0f};
+
+        const HudLayout hudLayout = computeHudLayout(badHudCfg, snap);
+        bool allHudTextsFinite = true;
+        for (const auto& t : hudLayout.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) {
+                allHudTextsFinite = false;
+            }
+        }
+        check(allHudTextsFinite,
+              "computeHudLayout emits finite text coordinates on bad font metrics");
+
+        CallBoxState cb;
+        cb.setTargets(makeDefaultCallBoxTargets());
+        cb.equip();
+        HudScreenAnchors badAnchors{};
+        badAnchors.hudCallbox = {nanVal, posInf, -50.0f, nanVal};
+        const CallBoxLayout cbLayout = cb.buildLayout(badHudCfg, badAnchors);
+        check(cbLayout.visible &&
+                  std::isfinite(cbLayout.anchorRect.x) &&
+                  std::isfinite(cbLayout.anchorRect.y) &&
+                  cbLayout.anchorRect.x == 0.0f &&
+                  cbLayout.anchorRect.y == 0.0f &&
+                  cbLayout.anchorRect.w == 0.0f &&
+                  cbLayout.anchorRect.h == 0.0f,
+              "CallBoxState::buildLayout sanitizes non-finite/negative anchor rect");
+        bool allCbTextsFinite = true;
+        for (const auto& t : cbLayout.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) {
+                allCbTextsFinite = false;
+            }
+        }
+        check(allCbTextsFinite,
+              "CallBoxState::buildLayout emits finite text coordinates on bad font metrics");
+    }
 }
 
 int main(int argc, char** argv) {
