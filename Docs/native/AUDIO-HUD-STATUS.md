@@ -3264,3 +3264,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2804`: Release x64 succeeded cleanly (`Exit=0`, `8.68s`).
   - Full CTest `2805`: `82/82` passed (`100%`, `20.95 sec`, `Exit=0`).
+
+## Turn 197 — Cancel Active Fade on `updateVoiceParams` and Preserve Newlines in `wrapHudText`
+- **Changed**:
+  - `Native/audio/audio_mixer.cpp`:
+    - Cleared `v.fadeActive = false;` and `v.fadeStopAtEnd = false;` in `SoftwareAudioMixer::updateVoiceParams()` (matching `setVoiceGain` and `setStemGain`) so explicit `baseGain` updates from callers like weather/weapon/callbox loops are not overwritten or stopped by a stale active fade.
+  - `Native/hud/hud_screens.cpp`:
+    - Updated `wrapHudText()` to split on explicit LF/CRLF/CR line breaks before word-wrapping each segment, preserving explicit newlines and blank lines in dialog body text instead of collapsing them via `std::istringstream` extraction.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `updateVoiceParams()` cancels an active stop-fade and retains the updated `baseGain` across `mixFloat()`.
+    - Added regression assertions verifying `wrapHudText()` preserves explicit LF, blank, and CRLF line breaks.
+- **Verification**:
+  - Build `2806`: Release x64 succeeded cleanly (`Exit=0`, `10.97s`).
+  - Full CTest `2807`: `82/82` passed (`100%`, `21.35 sec`, `Exit=0`).

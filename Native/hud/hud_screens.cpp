@@ -310,24 +310,44 @@ std::vector<std::string> wrapHudText(std::string_view text,
         return lines;
     }
 
-    std::istringstream iss{std::string(text)};
-    std::string word;
-    std::string current;
-    while (iss >> word) {
-        if (current.empty()) {
-            current = word;
-        } else {
-            const std::string candidate = current + " " + word;
-            if (font.measureTextWidth(candidate, scale) <= maxWidthPixels) {
-                current = candidate;
-            } else {
-                lines.push_back(std::move(current));
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        const std::size_t eol = text.find_first_of("\r\n", pos);
+        const std::string_view segment =
+            (eol == std::string_view::npos) ? text.substr(pos) : text.substr(pos, eol - pos);
+
+        std::istringstream iss{std::string(segment)};
+        std::string word;
+        std::string current;
+        bool anyWord = false;
+        while (iss >> word) {
+            anyWord = true;
+            if (current.empty()) {
                 current = word;
+            } else {
+                const std::string candidate = current + " " + word;
+                if (font.measureTextWidth(candidate, scale) <= maxWidthPixels) {
+                    current = candidate;
+                } else {
+                    lines.push_back(std::move(current));
+                    current = word;
+                }
             }
         }
-    }
-    if (!current.empty()) {
-        lines.push_back(std::move(current));
+        if (anyWord) {
+            lines.push_back(std::move(current));
+        } else if (eol != std::string_view::npos || pos > 0) {
+            lines.emplace_back();
+        }
+
+        if (eol == std::string_view::npos) {
+            break;
+        }
+        if (text[eol] == '\r' && (eol + 1) < text.size() && text[eol + 1] == '\n') {
+            pos = eol + 2;
+        } else {
+            pos = eol + 1;
+        }
     }
     return lines;
 }

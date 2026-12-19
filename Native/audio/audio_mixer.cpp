@@ -561,6 +561,8 @@ bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
     if (handle == kInvalidVoice) return false;
     for (auto& v : voices_) {
         if (v.active && v.handle == handle) {
+            v.fadeActive = false;
+            v.fadeStopAtEnd = false;
             v.params = sanitizeSpatialParams(params);
             v.cachedGains = computeSpatialGains(listener_, v.params);
             return true;

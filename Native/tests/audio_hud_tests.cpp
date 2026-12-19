@@ -11195,6 +11195,40 @@ object HexDino
                               !zeroGainMixer.isVoiceFading(fading) &&
                               std::fabs(zeroGainMixer.voiceGain(fading) - 0.25f) < 1e-4f,
                           "zero masterGain advances non-stopping fade to targetGain");
+
+                    // updateVoiceParams cancels active fades so explicit baseGain sticks.
+                    pp::audio::SoftwareAudioMixer updFadeMixer(44100);
+                    pp::audio::SpatialSoundParams updParams;
+                    updParams.positional = false;
+                    updParams.loop = true;
+                    updParams.baseGain = 1.0f;
+                    const auto updVoice = updFadeMixer.play(reuseClip, updParams);
+                    check(updFadeMixer.fadeVoiceGain(updVoice, 0.0f, 100.0 / 44100.0, true),
+                          "stop-fade armed before updateVoiceParams");
+                    updParams.baseGain = 0.6f;
+                    check(updFadeMixer.updateVoiceParams(updVoice, updParams) &&
+                              !updFadeMixer.isVoiceFading(updVoice),
+                          "updateVoiceParams cancels active fade");
+                    std::vector<float> updOut;
+                    updFadeMixer.mixFloat(200, updOut);
+                    check(updFadeMixer.isPlaying(updVoice) &&
+                              std::fabs(updFadeMixer.voiceGain(updVoice) - 0.6f) < 1e-5f,
+                          "voice stays alive at updated baseGain after updateVoiceParams");
+
+                    // wrapHudText preserves explicit LF and CRLF newlines.
+                    pp::hud::BitmapFontMetrics wrapFont{};
+                    wrapFont.glyphWidth = 8.0f;
+                    wrapFont.glyphHeight = 12.0f;
+                    wrapFont.advanceX = 8.0f;
+                    wrapFont.lineSpacing = 14.0f;
+                    const auto mlWrapped =
+                        pp::hud::wrapHudText("Line one\n\nLine two\r\nLine three", wrapFont, 400.0f, 1.0f);
+                    check(mlWrapped.size() == 4 &&
+                              mlWrapped[0] == "Line one" &&
+                              mlWrapped[1].empty() &&
+                              mlWrapped[2] == "Line two" &&
+                              mlWrapped[3] == "Line three",
+                          "wrapHudText preserves explicit LF/CRLF and blank lines");
                 }
             }
         }
