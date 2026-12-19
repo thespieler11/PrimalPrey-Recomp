@@ -92,7 +92,7 @@ inline bool parseFloatStrict(std::string_view sv, float& out) noexcept {
 }
 
 inline bool parseDisplayModeName(std::string_view sv, DisplayMode& out) {
-    const std::string lower = toLowerAscii(sv);
+    const std::string lower = toLowerAscii(trimAscii(sv));
     if (lower == "windowed" || lower == "win") {
         out = DisplayMode::Windowed;
         return true;

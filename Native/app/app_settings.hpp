@@ -512,6 +512,11 @@ inline bool saveAppSettingsFile(const std::filesystem::path& path, const AppSett
 }
 
 inline AppSettingsParseResult loadAppSettingsFile(const std::filesystem::path& path, AppSettings& out) {
+    if (path.empty()) {
+        AppSettingsParseResult res{};
+        res.error = "Settings path is empty";
+        return res;
+    }
     std::error_code ec;
     if (std::filesystem::is_directory(path, ec)) {
         AppSettingsParseResult res{};

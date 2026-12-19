@@ -61,11 +61,13 @@ inline bool parseShellSettingsPreset(std::string_view name, ShellSettingsPreset&
         out = ShellSettingsPreset::Default;
         return true;
     }
-    if (lower == "high_refresh_competitive" || lower == "high_refresh" || lower == "competitive") {
+    if (lower == "high_refresh_competitive" || lower == "high-refresh-competitive" ||
+        lower == "high_refresh" || lower == "high-refresh" || lower == "competitive") {
         out = ShellSettingsPreset::HighRefreshCompetitive;
         return true;
     }
-    if (lower == "controller_couch" || lower == "controller" || lower == "couch") {
+    if (lower == "controller_couch" || lower == "controller-couch" ||
+        lower == "controller" || lower == "couch") {
         out = ShellSettingsPreset::ControllerCouch;
         return true;
     }

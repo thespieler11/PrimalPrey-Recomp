@@ -1795,6 +1795,120 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
             CHECK(host.shouldQuit());
         }
 
+        // Focused corpus test: AppShellWin32Host + ShellSettingsPreset::Default reset from a
+        // modified HighRefreshCompetitive INI, followed by TrophySummary -> replay -> LiveHunt
+        // audio cue ordering and per-state budget transitions.
+        {
+            const auto resetIni =
+                std::filesystem::temp_directory_path() / "pp_app_shell_corpus_default_reset.ini";
+            std::filesystem::remove(resetIni, ec);
+            const std::string iniStr = resetIni.string();
+
+            AppSettings seed = buildShellSettingsPreset(ShellSettingsPreset::HighRefreshCompetitive);
+            seed.display.aspectOverride = 2.388889f;
+            seed.display.nearClip = 0.25f;
+            seed.display.farClip = 2400.0f;
+            CHECK(saveAppSettingsFile(resetIni, seed));
+
+            const char* argvReset[] = {
+                "app_shell_corpus_default_reset",
+                "--sss", sssArg.c_str(),
+                "--settings", iniStr.c_str(),
+                "--contract", catalog.front().selection.contractId.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto sr = host.startup(8, argvReset);
+            CHECK(sr.ok && !sr.exitEarly && sr.loadedSettings && sr.selectedInitialContract);
+            CHECK(host.driver().controller().shell().display().refreshHz == 240);
+            CHECK(approxEq(host.driver().controller().shell().display().aspectOverride, 2.388889, 1e-4));
+
+            ShellAudioCueTracker cues;
+            cues.setMaxHistory(16);
+            cues.reset(host.driver());
+            auto noop = [](double, const FrameInputSnapshot&) {};
+
+            // Start hunt -> complete load -> LiveHunt -> PauseMenu -> reset to Default preset.
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().openSettings());
+
+            applySettingsPreset(host.driver().settingsModel(), ShellSettingsPreset::Default);
+            CHECK(host.driver().settingsModel().isDirty());
+            CHECK(host.applyWorkingSettings());
+            CHECK(!host.driver().settingsModel().isDirty());
+            const auto& resetDisp = host.driver().controller().shell().display();
+            CHECK(resetDisp.refreshHz == DisplayConfig{}.refreshHz);
+            CHECK(resetDisp.vsync == DisplayConfig{}.vsync);
+            CHECK(approxEq(resetDisp.aspectOverride, DisplayConfig{}.aspectOverride, 1e-5));
+            CHECK(approxEq(resetDisp.nearClip, DisplayConfig{}.nearClip, 1e-5));
+            CHECK(approxEq(resetDisp.farClip, DisplayConfig{}.farClip, 1e-4));
+            // Switch VSync off so FrameLimiter activates and tracks per-state paced budgets.
+            host.driver().settingsModel().setVsync(false);
+            CHECK(host.applyWorkingSettings());
+            CHECK(!host.driver().controller().shell().display().vsync);
+            host.driver().controller().closeSettings();
+            CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+
+            // Complete hunt -> TrophySummary, reset budget stats & cue history for clean replay check.
+            pp::HuntSummary hs{};
+            hs.missionId = catalog.front().selection.contractId;
+            hs.status = pp::MissionStatus::Succeeded;
+            hs.earnedReward = 900;
+            CHECK(host.driver().controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            host.resetBudgetStats();
+            cues.reset(host.driver());
+
+            const double dt = 1.0 / 60.0;
+            const auto trophyStep = host.stepFrame(dt, 0.002, noop);
+            CHECK(trophyStep.session.controller.stateAfter == AppState::TrophySummary);
+            (void)cues.collectAndRecord(host.driver(), trophyStep.session);
+
+            // Replay from TrophySummary -> Loading -> LiveHunt.
+            CHECK(host.driver().activateMenuItemId("replay"));
+            const auto loadStep = host.stepFrame(dt, 0.003, noop);
+            CHECK(loadStep.session.controller.stateAfter == AppState::Loading);
+            const auto replayCues = cues.collectAndRecord(host.driver(), loadStep.session);
+            bool sawHuntRestarted = false;
+            for (const auto& ev : replayCues) {
+                if (ev.id == ShellAudioCueId::HuntRestarted) {
+                    sawHuntRestarted = true;
+                }
+            }
+            CHECK(sawHuntRestarted);
+
+            CHECK(host.driver().completeLoad());
+            const auto liveStep = host.stepFrame(dt, 0.002, noop);
+            CHECK(liveStep.session.controller.stateAfter == AppState::LiveHunt);
+            const auto liveCues = cues.collectAndRecord(host.driver(), liveStep.session);
+            bool sawLoadCompleted = false;
+            for (const auto& ev : liveCues) {
+                if (ev.id == ShellAudioCueId::LoadCompleted) {
+                    sawLoadCompleted = true;
+                }
+            }
+            CHECK(sawLoadCompleted);
+
+            const auto& stats = host.budgetStats();
+            CHECK(stats.totalFrames == 3);
+            CHECK(stats.stateStats(AppState::TrophySummary).pacedFrames == 1);
+            CHECK(stats.stateStats(AppState::Loading).pacedFrames == 1);
+            CHECK(stats.stateStats(AppState::LiveHunt).pacedFrames == 1);
+            CHECK(stats.overBudgetFrames == 0);
+            CHECK(host.shutdown(true));
+
+            AppSettings reloaded{};
+            const auto pr = loadAppSettingsFile(resetIni, reloaded);
+            CHECK(pr.ok && pr.malformedLines == 0);
+            CHECK(reloaded.display.refreshHz == DisplayConfig{}.refreshHz);
+            CHECK(approxEq(reloaded.display.aspectOverride, DisplayConfig{}.aspectOverride, 1e-5));
+            std::filesystem::remove(resetIni, ec);
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 
@@ -29751,6 +29865,79 @@ void testBridgeResumeHeldInputAndPromptDeviceAudit() {
     }
 }
 
+void testCliPresetAliasesEmptySettingsAndMinimizePointerClear() {
+    using namespace pp::app;
+    // 1. Hyphenated preset aliases and whitespace-trimmed --mode value.
+    {
+        ShellSettingsPreset preset = ShellSettingsPreset::Default;
+        CHECK(parseShellSettingsPreset("high-refresh-competitive", preset));
+        CHECK(preset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(parseShellSettingsPreset("  HIGH-REFRESH  ", preset));
+        CHECK(preset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(parseShellSettingsPreset("controller-couch", preset));
+        CHECK(preset == ShellSettingsPreset::ControllerCouch);
+
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "controller-couch",
+            "--mode", " exclusive-fullscreen ",
+        };
+        const ShellCliArgs cli = parseShellCliArgs(5, argv);
+        CHECK(cli.ok);
+        CHECK(cli.preset.has_value() && *cli.preset == ShellSettingsPreset::ControllerCouch);
+        CHECK(cli.displayMode.has_value() && *cli.displayMode == DisplayMode::ExclusiveFullscreen);
+    }
+
+    // 2. Explicit empty-path rejection in loadAppSettingsFile (symmetric with saveAppSettingsFile).
+    {
+        AppSettings loaded{};
+        const auto res = loadAppSettingsFile("", loaded);
+        CHECK(!res.ok);
+        CHECK(res.error == "Settings path is empty");
+    }
+
+    // 3. Repeated WM_DISPLAYCHANGE + WM_DPICHANGED + WM_SIZE minimize/restore clears
+    //    stale raw mouse deltas, wheel remainder, and held mouse buttons on minimize
+    //    while preserving focus and held keyboard keys until WM_KILLFOCUS.
+    {
+        auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+        };
+        Win32WindowPump pump;
+        pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(24, -12);
+        pump.dispatchMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(60u << 16), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+
+        pump.dispatchMessage(win32_window_msg::kDisplayChange, 32, packXY(2560, 1440));
+        pump.dispatchMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(144u | (144u << 16)), 0);
+        const auto minRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(minRes.handled && minRes.minimized);
+        CHECK(pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+
+        const RawFrameInput afterMin = pump.consumeFrameInput();
+        CHECK(afterMin.focused);
+        CHECK(afterMin.hasKey(AppKey::W));
+        CHECK(!afterMin.hasMouse(AppMouseBtn::Left));
+        CHECK(approxEq(afterMin.mouseDeltaX, 0.0, 1e-6));
+        CHECK(approxEq(afterMin.mouseDeltaY, 0.0, 1e-6));
+
+        // Restore -> WM_KILLFOCUS clears remaining held keyboard key and focus.
+        const auto restoreRes = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1920, 1080));
+        CHECK(restoreRes.handled && !restoreRes.minimized);
+        pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+        const RawFrameInput afterKill = pump.consumeFrameInput();
+        CHECK(!afterKill.focused);
+        CHECK(!afterKill.hasKey(AppKey::W));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -30064,6 +30251,7 @@ int main(int argc, char** argv) {
             testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays();
             testAppSettingsCliModeAliasesAndFocusEdgeAudit();
             testBridgeResumeHeldInputAndPromptDeviceAudit();
+            testCliPresetAliasesEmptySettingsAndMinimizePointerClear();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
