@@ -13817,6 +13817,273 @@ void testWin32DisplayChangeDpiMinimizeRestoreSecondaryMonitor() {
     CHECK(centered.top == (1400 - 720) / 2);
 }
 
+void testHudWeaponSlotBarAndPauseSettingsFooterAcrossFamilies() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_slots_footer";
+    entry.selection.title = "HUD Slots Footer";
+    entry.selection.zoneFile = "test.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    // Rebind weapon slots 1..6 and set distinct Pause/Cancel bindings across KB+M and Gamepad.
+    driver.settingsModel().syncFromShell(driver.controller().shell());
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot1, AppKey::Q).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot2, AppKey::E).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot3, AppKey::F).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot4, AppKey::Tab).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot5, AppKey::M).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Slot6, AppKey::R).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot1, AppPadBtn::DPadUp).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot2, AppPadBtn::DPadRight).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot3, AppPadBtn::DPadDown).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot4, AppPadBtn::DPadLeft).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot5, AppPadBtn::LB).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Slot6, AppPadBtn::RB).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Pause, AppKey::BracketLeft).ok);
+    CHECK(driver.settingsModel().rebindKeyWithReport(AppAction::Cancel, AppKey::Escape).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Pause, AppPadBtn::Start).ok);
+    CHECK(driver.settingsModel().rebindPadWithReport(AppAction::Cancel, AppPadBtn::East).ok);
+    CHECK(driver.applySettings());
+
+    // Enter LiveHunt and verify weaponSlotBarText reflects rebound slots for both device families.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    const ShellHudViewState liveKbm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveKbm.weaponSlotHints.size() == 6);
+    CHECK(liveKbm.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+    CHECK(liveKbm.weaponSlotBarText.find("[E] 2") != std::string::npos);
+    CHECK(liveKbm.weaponSlotBarText.find("[F] 3") != std::string::npos);
+    CHECK(liveKbm.weaponSlotBarText.find("[Tab] 4") != std::string::npos);
+    CHECK(liveKbm.weaponSlotBarText.find("[M] 5") != std::string::npos);
+    CHECK(liveKbm.weaponSlotBarText.find("[R] 6") != std::string::npos);
+    CHECK(liveKbm.pauseSettingsFooterText.empty());
+
+    const ShellHudViewState livePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(livePad.weaponSlotHints.size() == 6);
+    CHECK(livePad.weaponSlotBarText.find("[DPadUp] 1") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[DPadRight] 2") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[DPadDown] 3") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[DPadLeft] 4") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[LB] 5") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[RB] 6") != std::string::npos);
+
+    // Pause -> open settings overlay -> make dirty FOV edit and inspect pauseSettingsFooterText.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shouldSuppressPauseToggle());
+    CHECK(!driver.controller().pauseAndCancelShareBinding());
+
+    driver.settingsModel().setVerticalFovDegrees(92.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const ShellHudViewState pauseKbm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(pauseKbm.hasActivePause && pauseKbm.settingsOpen && pauseKbm.settingsDirty);
+    CHECK(pauseKbm.pauseToggleSuppressed);
+    CHECK(pauseKbm.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(pauseKbm.pauseSettingsFooterText.find("[[] Pause (Suppressed)") != std::string::npos);
+    CHECK(pauseKbm.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(pauseKbm.pauseSettingsFooterText.find("display.cl_fov") != std::string::npos);
+
+    const ShellHudViewState pausePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(pausePad.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(pausePad.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(pausePad.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(pausePad.pauseSettingsFooterText.find("display.cl_fov") != std::string::npos);
+
+    // Reverting clears dirty diff from pauseSettingsFooterText while keeping suppressed Pause hint.
+    driver.settingsModel().revert();
+    const ShellHudViewState pauseClean = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(!pauseClean.settingsDirty);
+    CHECK(pauseClean.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(pauseClean.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(pauseClean.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+}
+
+void testContractCatalogFilteringAndShellHostPresetFpsCapInit() {
+    using namespace pp::app;
+
+    const std::string sssText =
+        "object Mission\n"
+        "{\n"
+        "  set name \"Base Template\"\n"
+        "  set mapname \"base.zon\"\n"
+        "}\n"
+        "object RandomMission:Mission\n"
+        "{\n"
+        "  set name \"Random Template\"\n"
+        "  set random \"yes\"\n"
+        "}\n"
+        "object m_raptor:Mission\n"
+        "{\n"
+        "  set name \"Raptor Pack\"\n"
+        "  set mapname \"raptor_ridge.zon\"\n"
+        "  set timeofday \"06:30\"\n"
+        "  set trophyhunt \"yes\"\n"
+        "  set trigger1 \"Utahraptor 2500 male 0 2 33 600 0 0 0 11 450\"\n"
+        "}\n"
+        "object m_trex_egg:Mission\n"
+        "{\n"
+        "  set name \"Rex Egg Run\"\n"
+        "  set mapname \"volcano.zon\"\n"
+        "  set trophyhunt \"no\"\n"
+        "  set trigger1 \"TRex 5000 any 1 1 10 900 0 0 1 12 0\"\n"
+        "}\n"
+        "object m_trike_lb:Mission\n"
+        "{\n"
+        "  set name \"Heavy Trike\"\n"
+        "  set mapname \"plains.zon\"\n"
+        "  set trophyhunt \"yes\"\n"
+        "  set trigger1 \"Triceratops 1200 male 0 1 5 480 0 0 4 13 3200\"\n"
+        "}\n";
+
+    const auto doc = pp::sss::parse(sssText);
+    const auto catalog = buildContractCatalog(doc);
+    CHECK(catalog.size() == 3); // Base and Random templates skipped by default.
+
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+    const auto raptors = filterContractsBySpecies(catalog, "utahraptor");
+    CHECK(raptors.size() == 1);
+    CHECK(raptors[0]->selection.contractId == "m_raptor");
+
+    const auto trophyHunts = filterTrophyHunts(catalog);
+    CHECK(trophyHunts.size() == 2);
+    CHECK(trophyHunts[0]->selection.contractId == "m_raptor");
+    CHECK(trophyHunts[1]->selection.contractId == "m_trike_lb");
+
+    const BriefingCard eggCard = buildBriefingCard(*findContractById(catalog, "m_trex_egg"));
+    CHECK(eggCard.valid());
+    CHECK(eggCard.isEggMission && !eggCard.isPayByPound && !eggCard.isTrophyHunt);
+    CHECK(eggCard.aliveRequired);
+    CHECK(eggCard.otherSpecies.size() == 2); // Utahraptor (2) | Iguanodon (8)
+
+    const BriefingCard lbCard = buildBriefingCard(*findContractById(catalog, "m_trike_lb"));
+    CHECK(lbCard.isPayByPound && lbCard.isTrophyHunt && !lbCard.isEggMission);
+    CHECK(lbCard.weightReqPounds == 3200);
+
+    // Write temp SSS file and initialize ShellHostSession with --contract, --preset, and --fps-cap.
+    const std::filesystem::path sssPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_catalog_host_init_test.sss";
+    std::error_code ec;
+    std::filesystem::remove(sssPath, ec);
+    {
+        std::ofstream out(sssPath);
+        CHECK(out.is_open());
+        out << sssText;
+    }
+
+    const std::string sssStr = sssPath.string();
+    const char* argv[] = {
+        "app_shell",
+        "--sss", sssStr.c_str(),
+        "--contract", "m_raptor",
+        "--preset", "high_refresh_competitive",
+        "--fps-cap", "165",
+    };
+    ShellHostSession host{};
+    const auto startup = initializeShellHost(host, 9, argv);
+    CHECK(startup.ok && !startup.exitEarly);
+    CHECK(startup.loadedCatalog && startup.selectedInitialContract);
+    CHECK(startup.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(startup.effectiveFpsCap == 165);
+    CHECK(host.frameLimiter.isActive());
+    CHECK(host.frameLimiter.config().targetFps == 165);
+    CHECK(host.controller.briefingCard().contractId == "m_raptor");
+    CHECK(host.controller.briefingCard().isTrophyHunt);
+    CHECK(startup.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+    CHECK(startup.startupSummary.find("fpsCap=165") != std::string::npos);
+    CHECK(startup.startupSummary.find("catalog=loaded") != std::string::npos);
+
+    std::filesystem::remove(sssPath, ec);
+}
+
+void testSettingsResetDefaultsBindingIntegrityAndCliDisplayPrecedence() {
+    using namespace pp::app;
+
+    const std::filesystem::path iniPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_reset_cli_prec_test.ini";
+    std::error_code ec;
+    std::filesystem::remove(iniPath, ec);
+
+    // Seed custom INI with non-default display, sensitivity, and rebound controls.
+    AppSettings custom{};
+    custom.display.width = 1600;
+    custom.display.height = 900;
+    custom.display.refreshHz = 75;
+    custom.display.mode = DisplayMode::Windowed;
+    custom.display.vsync = true;
+    custom.sensitivity.invertMouseY = true;
+    custom.sensitivity.mouseYawDegPerCount = 0.25f;
+    custom.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey = AppKey::Q;
+    custom.bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey = AppKey::BracketRight;
+    CHECK(saveAppSettingsFile(iniPath.string(), custom));
+
+    // Load into SettingsMenuModel, resetWorkingToDefaults(), verify binding integrity across save/reload.
+    AppSettings loaded{};
+    CHECK(loadAppSettingsFile(iniPath.string(), loaded).ok);
+    SettingsMenuModel model(loaded);
+    CHECK(!model.isDirty());
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+
+    const auto defaults = makeDefaultBindings();
+    for (std::size_t i = 0; i < kAppActionCount; ++i) {
+        CHECK(actionBindingEquals(model.working().bindings[i], defaults[i]));
+    }
+    // Confirm intentional shared Escape binding between Pause and Cancel survived default reset.
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+
+    AppShell shell;
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(saveAppSettingsFile(iniPath.string(), captureSettings(shell)));
+
+    AppSettings reloaded{};
+    CHECK(loadAppSettingsFile(iniPath.string(), reloaded).ok);
+    CHECK(appSettingsEquals(reloaded, sanitizeAppSettings(AppSettings{})));
+
+    // Verify CLI --width/--height/--refresh/--no-vsync override both INI and --preset.
+    AppSettings iniForCli{};
+    iniForCli.display.width = 1280;
+    iniForCli.display.height = 720;
+    iniForCli.display.refreshHz = 60;
+    iniForCli.display.vsync = true;
+    CHECK(saveAppSettingsFile(iniPath.string(), iniForCli));
+
+    const std::string iniStr = iniPath.string();
+    const char* argv[] = {
+        "app_shell",
+        "--settings", iniStr.c_str(),
+        "--preset", "controller_couch",
+        "--width", "2560",
+        "--height", "1440",
+        "--refresh", "144",
+        "--no-vsync",
+    };
+    ShellHostSession host{};
+    const auto startup = initializeShellHost(host, 12, argv);
+    CHECK(startup.ok && !startup.exitEarly && startup.loadedSettings);
+    CHECK(startup.effectivePreset == ShellSettingsPreset::ControllerCouch);
+    CHECK(host.controller.shell().display().width == 2560);
+    CHECK(host.controller.shell().display().height == 1440);
+    CHECK(host.controller.shell().display().refreshHz == 144);
+    CHECK(!host.controller.shell().display().vsync);
+    // Non-overridden preset property (ControllerCouch enables toggleCrouch/toggleSprint) still applies.
+    CHECK(host.controller.shell().controls().settings().toggleCrouch);
+    CHECK(host.controller.shell().controls().settings().toggleSprint);
+    CHECK(startup.startupSummary.find("res=2560x1440@144Hz") != std::string::npos);
+
+    std::filesystem::remove(iniPath, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -13956,6 +14223,9 @@ int main(int argc, char** argv) {
             testAudioCuePauseSettingsRevertRestartAndReplayRollover();
             testFieldSessionBridgeCrouchSprintZoomAndEdgesAt120And240Hz();
             testWin32DisplayChangeDpiMinimizeRestoreSecondaryMonitor();
+            testHudWeaponSlotBarAndPauseSettingsFooterAcrossFamilies();
+            testContractCatalogFilteringAndShellHostPresetFpsCapInit();
+            testSettingsResetDefaultsBindingIntegrityAndCliDisplayPrecedence();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

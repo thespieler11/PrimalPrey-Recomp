@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5449` (`Run-AppShell.ps1 -Action build -Num 5449`): `Exit=0`, `10.02s` (prior: build `5448` `Exit=1` fixed `GroundWalkState::position.z` -> `std::hypot(walkState.x, walkState.z)`).
-- Full CTest `5450` (`Run-AppShell.ps1 -Action test -Num 5450`): `Exit=0`, `81/81` tests passed (`100%`, `20.47s` elapsed / `20.41s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5454` (`Run-AppShell.ps1 -Action build -Num 5454`): `Exit=0`, `9.75s` (prior: `5451` fixed `SettingsMenuModel` method names & `AppKey` enum values; `5452` built clean; `5453` fixed synthetic SSS object syntax).
+- Full CTest `5455` (`Run-AppShell.ps1 -Action test -Num 5455`): `Exit=0`, `81/81` tests passed (`100%`, `20.76s` elapsed / `20.70s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `LiveHunt` `weaponSlotBarText` reflects rebound weapon slots (`1..6`) alongside `PauseMenu` `pauseSettingsFooterText` across `KeyboardMouse` and `Gamepad` prompt families.
-2. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `shell_host_entry.hpp` test verifying `Missions.sss` filtering (`filterContractsBySpecies`, `filterTrophyHunts`) and `initializeShellHost` initial contract selection with `--preset` + `--fps-cap` diagnostics.
-3. Add a `app_settings.hpp` + `shell_cli_args.hpp` + `settings_menu_model.hpp` test verifying `resetWorkingToDefaults()` preserves `ActionBindingTable` integrity across INI save/reload and CLI `--width`/`--height`/`--refresh` override precedence.
+1. Add a `win32_raw_input_reg.hpp` + `win32_window_pump.hpp` test verifying `computeRawMouseFlags` option combinations (`noLegacy`, `captureMouse`, `inputSink`) and `WM_SIZE` minimize/maximize/restore transitions interleaved with `WM_CAPTURECHANGED`.
+2. Add a `trophy_card.hpp` + `shell_session_driver.hpp` test verifying `buildTrophyCard` / `formatTrophyCardText` formatting across completed, failed, and timed-out `pp::HuntSummary` outcomes and `resetToMainMenu()` clearing active trophy/pause snapshots.
+3. Add a `frame_limiter.hpp` + `display_timing.hpp` test verifying `SimulationClock` interpolation alpha across dynamic `refreshHz` switches (`60` -> `144` -> `240`) with `FrameLimiter` reconfiguration and pause zero-drift checks.
