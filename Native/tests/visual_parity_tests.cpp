@@ -8394,6 +8394,76 @@ void testValidateVisualSubmissionSynthetic() {
         waterFogShift.uniforms.water.waterFogRgb[0] += 0.05f;
         check(!(computeSubmissionDigest(waterFogShift) == baseDigest),
               "computeSubmissionDigest detects water.waterFogRgb drift");
+
+        VisualDrawSubmission fogScaledShift = valid;
+        fogScaledShift.uniforms.fog.baseStartScaled += 1.0f;
+        check(!(computeSubmissionDigest(fogScaledShift) == baseDigest),
+              "computeSubmissionDigest detects fog.baseStartScaled drift");
+
+        VisualDrawSubmission fogEffShift = valid;
+        fogEffShift.uniforms.fog.effectiveStartScaled += 1.0f;
+        check(!(computeSubmissionDigest(fogEffShift) == baseDigest),
+              "computeSubmissionDigest detects fog.effectiveStartScaled drift");
+
+        VisualDrawSubmission fogEndScaledShift = valid;
+        fogEndScaledShift.uniforms.fog.endScaled += 1.0f;
+        check(!(computeSubmissionDigest(fogEndScaledShift) == baseDigest),
+              "computeSubmissionDigest detects fog.endScaled drift");
+
+        VisualDrawSubmission sunElevShift = valid;
+        sunElevShift.uniforms.lighting.sunElevationRad += 0.05f;
+        check(!(computeSubmissionDigest(sunElevShift) == baseDigest),
+              "computeSubmissionDigest detects lighting.sunElevationRad drift");
+
+        VisualDrawSubmission sunAzimShift = valid;
+        sunAzimShift.uniforms.lighting.sunAzimuthRad += 0.05f;
+        check(!(computeSubmissionDigest(sunAzimShift) == baseDigest),
+              "computeSubmissionDigest detects lighting.sunAzimuthRad drift");
+
+        VisualDrawSubmission moonElevShift = valid;
+        moonElevShift.uniforms.lighting.moonElevationRad += 0.05f;
+        check(!(computeSubmissionDigest(moonElevShift) == baseDigest),
+              "computeSubmissionDigest detects lighting.moonElevationRad drift");
+
+        VisualDrawSubmission dinoBlendShift = valid;
+        dinoBlendShift.frame.anim.dinoBlendWeight =
+            (dinoBlendShift.frame.anim.dinoBlendWeight > 0.5f) ? 0.25f : 0.75f;
+        check(!(computeSubmissionDigest(dinoBlendShift) == baseDigest),
+              "computeSubmissionDigest detects anim.dinoBlendWeight drift");
+
+        VisualDrawSubmission dinoTermShift = valid;
+        dinoTermShift.frame.anim.dinoTerminalDeath = !dinoTermShift.frame.anim.dinoTerminalDeath;
+        check(!(computeSubmissionDigest(dinoTermShift) == baseDigest),
+              "computeSubmissionDigest detects anim.dinoTerminalDeath drift");
+
+        VisualDrawSubmission weapBusyShift = valid;
+        weapBusyShift.frame.anim.weaponBusy = !weapBusyShift.frame.anim.weaponBusy;
+        check(!(computeSubmissionDigest(weapBusyShift) == baseDigest),
+              "computeSubmissionDigest detects anim.weaponBusy drift");
+
+        VisualDrawSubmission weapLowShift = valid;
+        weapLowShift.frame.anim.weaponLowered = !weapLowShift.frame.anim.weaponLowered;
+        check(!(computeSubmissionDigest(weapLowShift) == baseDigest),
+              "computeSubmissionDigest detects anim.weaponLowered drift");
+
+        VisualDrawSubmission badFogScaled = valid;
+        badFogScaled.uniforms.fog.effectiveStartScaled = 500.0f;
+        badFogScaled.uniforms.fog.endScaled = 100.0f;
+        check(validateVisualSubmission(badFogScaled)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects fog.endScaled < fog.effectiveStartScaled");
+
+        VisualDrawSubmission badSunAzim = valid;
+        badSunAzim.uniforms.lighting.sunAzimuthRad = std::numeric_limits<float>::quiet_NaN();
+        check(validateVisualSubmission(badSunAzim)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects non-finite lighting.sunAzimuthRad");
+
+        VisualDrawSubmission badDinoBlend = valid;
+        badDinoBlend.frame.anim.dinoBlendWeight = 1.5f;
+        check(validateVisualSubmission(badDinoBlend)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects anim.dinoBlendWeight > 1.0");
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {

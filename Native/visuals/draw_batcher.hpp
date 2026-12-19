@@ -1278,6 +1278,9 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU64(fh, u.fog.packedRgb);
     detail::fnv1aMixFloatQ(fh, u.fog.start);
     detail::fnv1aMixFloatQ(fh, u.fog.end);
+    detail::fnv1aMixFloatQ(fh, u.fog.baseStartScaled);
+    detail::fnv1aMixFloatQ(fh, u.fog.effectiveStartScaled);
+    detail::fnv1aMixFloatQ(fh, u.fog.endScaled);
     for (float c : u.fog.colorRgb) {
         detail::fnv1aMixFloatQ(fh, c);
     }
@@ -1289,9 +1292,12 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     for (float c : u.lighting.sunDirection) {
         detail::fnv1aMixFloatQ(fh, c);
     }
+    detail::fnv1aMixFloatQ(fh, u.lighting.sunElevationRad);
+    detail::fnv1aMixFloatQ(fh, u.lighting.sunAzimuthRad);
     for (float c : u.lighting.moonDirection) {
         detail::fnv1aMixFloatQ(fh, c);
     }
+    detail::fnv1aMixFloatQ(fh, u.lighting.moonElevationRad);
     detail::fnv1aMixFloatQ(fh, u.lighting.daylightFactor);
     detail::fnv1aMixU8(fh, u.lighting.sunVisible ? 1u : 0u);
     detail::fnv1aMixU8(fh, u.lighting.moonVisible ? 1u : 0u);
@@ -1324,8 +1330,12 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU8(fh, u.weather.lightningActive ? 1u : 0u);
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.dinoState));
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoNormalizedTime);
+    detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoBlendWeight);
+    detail::fnv1aMixU8(fh, submission.frame.anim.dinoTerminalDeath ? 1u : 0u);
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.weaponState));
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.weaponNormalizedTime);
+    detail::fnv1aMixU8(fh, submission.frame.anim.weaponBusy ? 1u : 0u);
+    detail::fnv1aMixU8(fh, submission.frame.anim.weaponLowered ? 1u : 0u);
 
     std::uint64_t qh = kFnvOffset;
     for (const auto& r : submission.passRanges) {
@@ -1570,10 +1580,17 @@ struct SubmissionInvariantReport {
     if (!std::isfinite(u.fog.start) ||
         !std::isfinite(u.fog.end) ||
         u.fog.end < u.fog.start ||
+        !std::isfinite(u.fog.baseStartScaled) ||
+        !std::isfinite(u.fog.effectiveStartScaled) ||
+        !std::isfinite(u.fog.endScaled) ||
+        u.fog.endScaled < u.fog.effectiveStartScaled ||
         !allUnitColor3(u.fog.colorRgb) ||
         !allUnitColor3(u.fog.waterFogRgb) ||
         !allFinite3(u.lighting.sunDirection) ||
+        !std::isfinite(u.lighting.sunElevationRad) ||
+        !std::isfinite(u.lighting.sunAzimuthRad) ||
         !allFinite3(u.lighting.moonDirection) ||
+        !std::isfinite(u.lighting.moonElevationRad) ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
@@ -1603,6 +1620,9 @@ struct SubmissionInvariantReport {
         !std::isfinite(submission.frame.anim.dinoNormalizedTime) ||
         submission.frame.anim.dinoNormalizedTime < 0.0f ||
         submission.frame.anim.dinoNormalizedTime > 1.0f ||
+        !std::isfinite(submission.frame.anim.dinoBlendWeight) ||
+        submission.frame.anim.dinoBlendWeight < 0.0f ||
+        submission.frame.anim.dinoBlendWeight > 1.0f ||
         !std::isfinite(submission.frame.anim.weaponNormalizedTime) ||
         submission.frame.anim.weaponNormalizedTime < 0.0f ||
         submission.frame.anim.weaponNormalizedTime > 1.0f) {
