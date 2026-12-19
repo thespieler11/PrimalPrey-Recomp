@@ -19779,7 +19779,7 @@ void testMenusSavesGameLoopHook() {
     pp::require(hook.lastDrawList().viewportW == 800.0f && hook.lastDrawList().viewportH == 600.0f,
                 "resized draw list dimensions must match viewport");
 
-    // Create profile, select contract, enter briefing, and launch via hook.
+    // Create profile, select contract, enter briefing, and test cancel from Loading clears launch.
     pp::require(live.createAndSelectProfile("HookHunter"), "create HookHunter failed");
     pp::require(live.openContractSelect(), "openContractSelect failed");
     pp::require(live.selectContract("E1M1_HookHunt"), "selectContract failed");
@@ -19787,10 +19787,25 @@ void testMenusSavesGameLoopHook() {
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
 
     stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(hook.hasPendingHuntLaunch(), "hook must expose pending hunt launch");
+    LiveMenuInputEvent cancelLoad{};
+    cancelLoad.cancel = true;
+    hook.enqueueInput(cancelLoad);
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(!hook.hasPendingHuntLaunch(),
+                "cancelling Loading must clear stale pending hunt launch");
+    pp::require(live.currentScreen() == ScreenId::ContractSelect,
+                "cancelling Loading must return to ContractSelect");
+
+    // Re-enter briefing and launch via hook.
+    pp::require(live.openHuntBriefing(), "re-openHuntBriefing failed");
+    pp::require(live.beginHuntLoad(), "re-beginHuntLoad failed");
+
+    stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
     pp::require(hook.desiredPhase() == pp::GameLoopPhase::Loading,
                 "desired phase must be Loading after beginHuntLoad");
     pp::require(hook.hasPendingHuntLaunch(), "hook must expose pending hunt launch");
-    pp::require(launchCallbacks == 1, "hunt launch callback must fire once");
+    pp::require(launchCallbacks == 2, "hunt launch callback must fire for second launch");
 
     const auto launchReq = hook.consumePendingHuntLaunch();
     pp::require(launchReq.has_value(), "consumePendingHuntLaunch must return descriptor/config");
@@ -20058,6 +20073,43 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
                 "opening Settings overlay must visibly change the screen");
 
     rasterizer.shutdown();
+
+    // Frame F: verify MenusSavesGameLoopHook auto-initializes and auto-renders via D3D11.
+    live.returnToMainMenu();
+    MenusSavesGameLoopHook autoHook(live);
+    pp::GameLoopFrameContext hookCtx{};
+    hookCtx.viewportWidth = kW;
+    hookCtx.viewportHeight = kH;
+    hookCtx.d3dDevice = device;
+    hookCtx.d3dContext = context;
+    hookCtx.backBufferRtv = cleanup.rtv;
+    pp::require(autoHook.onInit(hookCtx), "MenusSavesGameLoopHook::onInit must succeed");
+    pp::require(autoHook.isRasterizerInitialized(),
+                "MenusSavesGameLoopHook must auto-initialize MenuD3D11Rasterizer");
+    const FLOAT clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    context->ClearRenderTargetView(cleanup.rtv, clearBlack);
+    autoHook.onRenderOverlay(hookCtx);
+    pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+                    autoHook.rasterFramesSubmitted() == 1u &&
+                    autoHook.lastRasterError().empty(),
+                "MenusSavesGameLoopHook::onRenderOverlay must render in 1 D3D11 draw call");
+    context->CopyResource(cleanup.staging, cleanup.rt);
+    D3D11_MAPPED_SUBRESOURCE hookMapped{};
+    const HRESULT hmhr = context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &hookMapped);
+    pp::require(SUCCEEDED(hmhr), "hook staging Map must succeed");
+    std::vector<std::uint8_t> hookPx(
+        static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+    for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+        std::memcpy(hookPx.data() + y * static_cast<std::size_t>(kW) * 4u,
+                    static_cast<const std::uint8_t*>(hookMapped.pData) + y * hookMapped.RowPitch,
+                    static_cast<std::size_t>(kW) * 4u);
+    }
+    context->Unmap(cleanup.staging, 0u);
+    pp::require(countNonBlackPixels(hookPx) > 5000u,
+                "MenusSavesGameLoopHook auto-render must produce visible non-black pixels");
+    autoHook.onShutdown();
+    pp::require(!autoHook.isRasterizerInitialized(),
+                "MenusSavesGameLoopHook::onShutdown must release MenuD3D11Rasterizer");
     pp::require(!rasterizer.isInitialized(), "shutdown must clear initialized state");
 #endif
 }
