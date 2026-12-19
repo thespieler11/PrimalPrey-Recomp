@@ -543,6 +543,120 @@ public:
         return TransitionResult::success();
     }
 
+    TransitionResult backupHunter(std::string_view hunterName,
+                                  std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(hunterName) || !hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "backup_hunter", snapshotName,
+                                "hunter name and snapshot name must not be empty");
+        }
+        const std::string tracePayload = std::string(hunterName) + "=" + std::string(snapshotName);
+        try {
+            if (!store_.backupProfile(hunterName, snapshotName)) {
+                return failAndTrace(cur, cur, "backup_hunter", tracePayload,
+                                    "hunter profile not found: " + std::string(hunterName));
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "backup_hunter", tracePayload, ex.what());
+        }
+        lastStatus_ = "Backed up hunter " + std::string(hunterName) +
+                      " to snapshot " + std::string(snapshotName);
+        recordTrace(cur, cur, "backup_hunter", tracePayload, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    TransitionResult restoreHunterBackup(std::string_view snapshotName,
+                                         std::string_view targetHunterName,
+                                         bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName) || !hasNonWhitespace(targetHunterName)) {
+            return failAndTrace(cur, cur, "restore_hunter_backup", snapshotName,
+                                "snapshot name and target hunter name must not be empty");
+        }
+        const std::string tracePayload =
+            std::string(snapshotName) + "=" + std::string(targetHunterName);
+        try {
+            if (!store_.restoreProfileBackup(snapshotName, targetHunterName, overwriteExisting)) {
+                return failAndTrace(cur, cur, "restore_hunter_backup", tracePayload,
+                                    "profile backup not found: " + std::string(snapshotName));
+            }
+            if (flow_.activeProfile().has_value() &&
+                flow_.activeProfile()->name == targetHunterName) {
+                if (auto reloaded = profile::loadProfileState(store_, targetHunterName)) {
+                    *flow_.activeProfile() = std::move(*reloaded);
+                }
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "restore_hunter_backup", tracePayload, ex.what());
+        }
+        lastStatus_ = "Restored backup " + std::string(snapshotName) +
+                      " to hunter " + std::string(targetHunterName);
+        recordTrace(cur, cur, "restore_hunter_backup", tracePayload, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    TransitionResult deleteHunterBackup(std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName,
+                                "snapshot name must not be empty");
+        }
+        bool removed = false;
+        try {
+            removed = store_.deleteProfileBackup(snapshotName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName, ex.what());
+        }
+        if (!removed) {
+            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName,
+                                "profile backup not found: " + std::string(snapshotName));
+        }
+        lastStatus_ = "Deleted profile backup " + std::string(snapshotName);
+        recordTrace(cur, cur, "delete_hunter_backup", snapshotName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    TransitionResult clearHunterBackups() {
+        const ScreenId cur = flow_.currentScreen();
+        std::size_t removed = 0;
+        try {
+            removed = store_.clearProfileBackups();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_hunter_backups", {}, ex.what());
+        }
+        lastStatus_ = "Cleared " + std::to_string(removed) + " profile backup(s)";
+        recordTrace(cur, cur, "clear_hunter_backups", {}, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    ScreenViewModel buildProfileBackupsViewModel(
+        std::string_view title = "Profile Backups") const {
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = "profile_backups";
+        vm.title = std::string(title);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+
+        std::vector<std::string> names;
+        try {
+            names = store_.listProfileBackups();
+        } catch (const std::exception& ex) {
+            vm.summaryLines.push_back("Error: " + std::string(ex.what()));
+            return vm;
+        }
+
+        vm.summaryLines.push_back("Backups: " + std::to_string(names.size()));
+        for (const auto& name : names) {
+            ScreenRow row;
+            row.id = name;
+            row.title = name;
+            row.subtitle = "Snapshot directory: profile_backups/" + name;
+            row.badge = "Backup";
+            vm.rows.push_back(std::move(row));
+        }
+        return vm;
+    }
+
     // Non-throwing wrapper around profile::diffProfiles().
     profile::ProfileDiff diffHunters(std::string_view baseHunter,
                                      std::string_view otherHunter) const {
@@ -3294,6 +3408,40 @@ public:
         }
         if (actionId == "clear_episode_markers" && cur == ScreenId::ProfileSelect) {
             return clearHunterEpisodeMarkers(payload);
+        }
+        if (actionId == "backup_hunter" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<hunterName>=<snapshotName>' payload for backup_hunter");
+            }
+            const std::string_view hunterName = payload.substr(0u, eq);
+            const std::string_view snapshotName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(hunterName) || !hasNonWhitespace(snapshotName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<hunterName>=<snapshotName>' payload for backup_hunter");
+            }
+            return backupHunter(hunterName, snapshotName);
+        }
+        if (actionId == "restore_hunter_backup" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<snapshotName>=<targetHunterName>' payload for restore_hunter_backup");
+            }
+            const std::string_view snapshotName = payload.substr(0u, eq);
+            const std::string_view targetHunterName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(snapshotName) || !hasNonWhitespace(targetHunterName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<snapshotName>=<targetHunterName>' payload for restore_hunter_backup");
+            }
+            return restoreHunterBackup(snapshotName, targetHunterName);
+        }
+        if (actionId == "delete_hunter_backup" && cur == ScreenId::ProfileSelect) {
+            return deleteHunterBackup(payload);
+        }
+        if (actionId == "clear_hunter_backups" && cur == ScreenId::ProfileSelect) {
+            return clearHunterBackups();
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);

@@ -134,6 +134,7 @@ inline void validateTrophyWord(std::string_view word, const char* context) {
 // Exact filenames observed in Primal Prey 1.0.0.1 and core/saves.hpp.
 inline constexpr std::string_view kConfigFileName = "config.cfg";
 inline constexpr std::string_view kConfigBackupsDirName = "config_backups";
+inline constexpr std::string_view kProfileBackupsDirName = "profile_backups";
 inline constexpr std::string_view kDinoPrefsFileName = "DinoPrefs.txt";
 inline constexpr std::string_view kTrophiesFileName = "trophies.txt";
 
@@ -2983,7 +2984,191 @@ public:
         return removed;
     }
 
+    // --- Sandboxed profile backups (profile_backups/<snapshotName>/) ---
+
+    bool profileBackupExists(std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(snapshotName);
+        const auto dir = root_.resolveNested({kProfileBackupsDirName, snapshotName});
+        std::error_code ec;
+        return std::filesystem::is_directory(dir, ec) && !ec;
+    }
+
+    std::vector<std::string> listProfileBackups() const {
+        const auto backupsDir = root_.resolveChild(kProfileBackupsDirName);
+        std::vector<std::string> names;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(backupsDir, ec) || ec) {
+            return names;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(backupsDir, ec)) {
+            if (ec) break;
+            std::error_code entryEc;
+            if (entry.is_directory(entryEc) && !entryEc) {
+                names.push_back(entry.path().filename().string());
+            }
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    // Snapshots profiles/<hunterName>/ into profile_backups/<snapshotName>/
+    // after pre-validating DinoPrefs.txt, trophies.txt, and ep*.dat markers.
+    // Returns false if the source profile does not exist.
+    bool backupProfile(std::string_view hunterName, std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(hunterName);
+        SandboxRoot::validateComponent(snapshotName);
+        const auto srcDir = root_.resolveNested({"profiles", hunterName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(srcDir, ec) || ec) {
+            return false;
+        }
+        const auto dstDir = root_.resolveNested({kProfileBackupsDirName, snapshotName});
+        validateAndCopyProfileArtifacts(srcDir, dstDir, /*hunterNameOverride=*/std::nullopt);
+        return true;
+    }
+
+    // Restores profile_backups/<snapshotName>/ into profiles/<targetHunterName>/
+    // after pre-validating all known save artifacts. When overwriteExisting is
+    // false, throws if the target profile already exists. Returns false if the
+    // backup snapshot does not exist.
+    bool restoreProfileBackup(std::string_view snapshotName,
+                              std::string_view targetHunterName,
+                              bool overwriteExisting = true) const {
+        SandboxRoot::validateComponent(snapshotName);
+        SandboxRoot::validateComponent(targetHunterName);
+        const auto srcDir = root_.resolveNested({kProfileBackupsDirName, snapshotName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(srcDir, ec) || ec) {
+            return false;
+        }
+        if (!overwriteExisting && profileExists(targetHunterName)) {
+            throw std::runtime_error("destination profile already exists: " +
+                                     std::string(targetHunterName));
+        }
+        const auto dstDir = root_.resolveNested({"profiles", targetHunterName});
+        validateAndCopyProfileArtifacts(srcDir, dstDir, targetHunterName);
+        return true;
+    }
+
+    bool deleteProfileBackup(std::string_view snapshotName) const {
+        SandboxRoot::validateComponent(snapshotName);
+        const auto dir = root_.resolveNested({kProfileBackupsDirName, snapshotName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec) || ec) {
+            return false;
+        }
+        const auto removed = std::filesystem::remove_all(dir, ec);
+        return !ec && removed > 0;
+    }
+
+    std::size_t clearProfileBackups() const {
+        const auto names = listProfileBackups();
+        std::size_t removed = 0;
+        for (const auto& name : names) {
+            if (deleteProfileBackup(name)) {
+                ++removed;
+            }
+        }
+        return removed;
+    }
+
 private:
+    static std::vector<std::string> listEpisodeMarkersInDir(const std::filesystem::path& dir) {
+        std::vector<std::string> markers;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec) || ec) {
+            return markers;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec) break;
+            std::error_code entryEc;
+            if (!entry.is_regular_file(entryEc) || entryEc) {
+                continue;
+            }
+            const std::string fileName = entry.path().filename().string();
+            if (fileName.size() == 8u &&
+                fileName[0] == 'e' && fileName[1] == 'p' &&
+                fileName[2] >= '1' && fileName[2] <= '4' &&
+                fileName[3] >= '1' && fileName[3] <= '3' &&
+                fileName.compare(4u, 4u, ".dat") == 0) {
+                markers.push_back(fileName);
+            }
+        }
+        std::sort(markers.begin(), markers.end());
+        return markers;
+    }
+
+    void validateAndCopyProfileArtifacts(const std::filesystem::path& srcDir,
+                                         const std::filesystem::path& dstDir,
+                                         std::optional<std::string_view> hunterNameOverride) const {
+        std::optional<std::string> prefsSerialized;
+        if (auto prefsText = root_.readTextFileIfExists(srcDir / kDinoPrefsFileName)) {
+            SaveScript prefs = parseSaveScript(*prefsText);
+            if (hunterNameOverride.has_value() && getLastSetValue(prefs, "hunter_name").has_value()) {
+                upsertSetRecord(prefs, "hunter_name", *hunterNameOverride, true);
+            }
+            prefsSerialized = serializeSaveScript(prefs);
+        }
+
+        std::optional<std::string> trophiesSerialized;
+        if (auto trophiesText = root_.readTextFileIfExists(srcDir / kTrophiesFileName)) {
+            const TrophyDocument doc = parseTrophies(*trophiesText);
+            (void)doc;
+            trophiesSerialized = *trophiesText;
+        }
+
+        std::vector<std::pair<std::string, std::string>> markerPayloads;
+        for (const auto& base : listEpisodeMarkersInDir(srcDir)) {
+            auto markerText = root_.readTextFileIfExists(srcDir / base);
+            if (!markerText) continue;
+            const EpisodeMarker parsed = parseEpisodeMarker(base, *markerText);
+            markerPayloads.emplace_back(base, serializeEpisodeMarker(parsed));
+        }
+
+        auto requireNotDir = [](const std::filesystem::path& target) {
+            std::error_code dirEc;
+            if (std::filesystem::is_directory(target, dirEc) && !dirEc) {
+                throw std::runtime_error("profile target is a directory: " +
+                                         target.filename().string());
+            }
+        };
+        const auto dstPrefsPath = dstDir / kDinoPrefsFileName;
+        const auto dstTrophiesPath = dstDir / kTrophiesFileName;
+        if (prefsSerialized) requireNotDir(dstPrefsPath);
+        if (trophiesSerialized) requireNotDir(dstTrophiesPath);
+        for (const auto& [base, _] : markerPayloads) {
+            requireNotDir(dstDir / base);
+        }
+
+        // Remove stale episode markers when overwriting an existing destination.
+        std::error_code dstEc;
+        if (std::filesystem::is_directory(dstDir, dstEc) && !dstEc) {
+            for (const auto& existingBase : listEpisodeMarkersInDir(dstDir)) {
+                bool stillPresent = false;
+                for (const auto& [base, _] : markerPayloads) {
+                    if (base == existingBase) {
+                        stillPresent = true;
+                        break;
+                    }
+                }
+                if (!stillPresent) {
+                    root_.removeFileIfExists(dstDir / existingBase);
+                }
+            }
+        }
+
+        root_.ensureDirectoryExists(dstDir);
+        if (prefsSerialized) {
+            root_.writeTextFileAtomic(dstPrefsPath, *prefsSerialized);
+        }
+        if (trophiesSerialized) {
+            root_.writeTextFileAtomic(dstTrophiesPath, *trophiesSerialized);
+        }
+        for (const auto& [base, payload] : markerPayloads) {
+            root_.writeTextFileAtomic(dstDir / base, payload);
+        }
+    }
+
     SandboxRoot root_;
 };
 

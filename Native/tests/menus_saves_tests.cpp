@@ -10263,6 +10263,149 @@ void testProfileDiffAndEpisodeMarkerControllerActions() {
                 "ctrl marker: records trace entry for clear_episode_markers");
 }
 
+void testProfileBackupsAndControllerActions() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("profile_backups");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+
+    // Empty store returns empty backup list.
+    pp::require(store.listProfileBackups().empty(), "pbuf: initially empty");
+    pp::require(!store.profileBackupExists("snap1"), "pbuf: snap1 does not exist");
+    pp::require(!store.backupProfile("Missing", "snap1"),
+                "pbuf: backupProfile returns false for missing source");
+    pp::require(!store.restoreProfileBackup("snap1", "Alpha"),
+                "pbuf: restoreProfileBackup returns false for missing snapshot");
+    pp::require(!store.deleteProfileBackup("snap1"),
+                "pbuf: deleteProfileBackup returns false for missing snapshot");
+
+    // Seed a rich hunter profile with trophies and episode markers.
+    HunterProfileState alpha;
+    alpha.name = "Alpha";
+    alpha.credits = 1500;
+    alpha.totalEarned = 2400;
+    alpha.unlockedEpisode = {2, 1};
+    alpha.ownedWeapons = {"TranqPistol", "Rifle308"};
+    alpha.equippedWeaponId = "Rifle308";
+    alpha.equippedWeaponIds = {"Rifle308", "TranqPistol"};
+    alpha.completedMissions = {"Mission11"};
+    TrophyRecord tr;
+    tr.species = "Tyrannosaurus";
+    tr.sex = "male";
+    tr.weight = 6200;
+    alpha.trophies.push_back(tr);
+    saveProfileState(store, alpha, false);
+    saveEpisodeProgress(store, alpha, "ABCDE");
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{1, 1, "VWXYZ"});
+
+    // Snapshot Alpha into snap1.
+    pp::require(store.backupProfile("Alpha", "snap1"), "pbuf: backup Alpha -> snap1");
+    pp::require(store.profileBackupExists("snap1"), "pbuf: snap1 exists");
+    pp::require(store.listProfileBackups() == std::vector<std::string>{"snap1"},
+                "pbuf: listProfileBackups contains snap1");
+
+    // Mutate Alpha (add extra marker, spend credits, drop trophy).
+    alpha.credits = 100;
+    alpha.trophies.clear();
+    saveProfileState(store, alpha, false);
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{3, 1, "STALE"});
+    pp::require(store.listProfileEpisodeMarkers("Alpha").size() == 3u,
+                "pbuf: mutated Alpha has 3 episode markers");
+
+    // Restore snap1 into a new hunter name Beta; verify hunter_name rewrite and markers.
+    pp::require(store.restoreProfileBackup("snap1", "Beta", true),
+                "pbuf: restore snap1 -> Beta");
+    const auto beta = loadProfileState(store, "Beta");
+    pp::require(beta.has_value() && beta->name == "Beta" && beta->credits == 1500 &&
+                    beta->trophies.size() == 1u && beta->equippedWeaponId == "Rifle308",
+                "pbuf: restored Beta matches snapshot");
+    const auto betaMarkers = store.listProfileEpisodeMarkers("Beta");
+    pp::require(betaMarkers == std::vector<std::string>{"ep11.dat", "ep21.dat"},
+                "pbuf: restored Beta has snapshot episode markers");
+
+    // overwriteExisting=false rejects existing destination.
+    bool threwOverwrite = false;
+    try {
+        (void)store.restoreProfileBackup("snap1", "Beta", false);
+    } catch (const std::exception&) {
+        threwOverwrite = true;
+    }
+    pp::require(threwOverwrite, "pbuf: overwriteExisting=false rejects existing Beta");
+
+    // Corrupt source refuses to create backup directory.
+    store.createProfile("Corrupt");
+    root.writeTextFileAtomic(root.resolveNested({"profiles", "Corrupt", kDinoPrefsFileName}),
+                             "set broken_unterminated \"oops\n");
+    bool threwCorrupt = false;
+    try {
+        (void)store.backupProfile("Corrupt", "bad_snap");
+    } catch (const std::exception&) {
+        threwCorrupt = true;
+    }
+    pp::require(threwCorrupt && !store.profileBackupExists("bad_snap"),
+                "pbuf: corrupt source rejected without creating bad_snap");
+
+    // Path traversal rejected on both hunter and snapshot names.
+    bool threwTraversal = false;
+    try {
+        (void)store.backupProfile("Alpha", "../escape");
+    } catch (const std::exception&) {
+        threwTraversal = true;
+    }
+    pp::require(threwTraversal, "pbuf: traversal snapshot name rejected");
+
+    // MenuController direct helpers + ProfileSelect dispatch shortcuts.
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.selectHunter("Alpha").ok, "ctrl pbuf: select Alpha");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "ctrl pbuf: enter ProfileSelect");
+
+    pp::require(!ctrl.dispatchAction("backup_hunter", "Alpha").ok,
+                "ctrl pbuf: backup_hunter requires '=' payload");
+    pp::require(ctrl.dispatchAction("backup_hunter", "Beta=snap2").ok,
+                "ctrl pbuf: dispatch backup_hunter Beta=snap2");
+    pp::require(store.profileBackupExists("snap2"), "ctrl pbuf: snap2 created");
+
+    const auto vm = ctrl.buildProfileBackupsViewModel();
+    pp::require(vm.screenKey == "profile_backups" && vm.rows.size() == 2u &&
+                    vm.rows[0].id == "snap1" && vm.rows[1].id == "snap2",
+                "ctrl pbuf: view model lists sorted backups");
+
+    // Restoring snap1 over active hunter Alpha refreshes activeProfile in place
+    // and removes the stale ep31.dat marker.
+    pp::require(ctrl.dispatchAction("restore_hunter_backup", "snap1=Alpha").ok,
+                "ctrl pbuf: dispatch restore_hunter_backup snap1=Alpha");
+    pp::require(ctrl.currentScreen() == ScreenId::ProfileSelect,
+                "ctrl pbuf: stays on ProfileSelect after active restore");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->credits == 1500 &&
+                    ctrl.flow().activeProfile()->trophies.size() == 1u,
+                "ctrl pbuf: active profile refreshed in place");
+    const auto alphaMarkersAfter = store.listProfileEpisodeMarkers("Alpha");
+    pp::require(alphaMarkersAfter == std::vector<std::string>{"ep11.dat", "ep21.dat"},
+                "ctrl pbuf: stale ep31.dat marker removed on restore");
+
+    pp::require(!ctrl.dispatchAction("restore_hunter_backup", "snap1").ok,
+                "ctrl pbuf: restore_hunter_backup requires '=' payload");
+    pp::require(ctrl.dispatchAction("delete_hunter_backup", "snap2").ok &&
+                    !store.profileBackupExists("snap2"),
+                "ctrl pbuf: delete_hunter_backup removes snap2");
+    pp::require(!ctrl.dispatchAction("delete_hunter_backup", "snap2").ok,
+                "ctrl pbuf: deleting missing snap2 fails cleanly");
+    pp::require(ctrl.dispatchAction("clear_hunter_backups").ok &&
+                    store.listProfileBackups().empty(),
+                "ctrl pbuf: clear_hunter_backups removes remaining backups");
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "clear_hunter_backups" &&
+                    trace.entries().back().ok,
+                "ctrl pbuf: records trace entry for clear_hunter_backups");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10355,6 +10498,7 @@ int main(int argc, char** argv) {
         testProfileCopyRenameAndEpisodeMarkers();
         testProfileSummariesAndEpisodeMarkerCleanup();
         testProfileDiffAndEpisodeMarkerControllerActions();
+        testProfileBackupsAndControllerActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
