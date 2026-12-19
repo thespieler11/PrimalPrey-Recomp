@@ -16291,6 +16291,126 @@ void testMenuControllerSettingAndBindMutatorTrimming() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuControllerLayoutMutatorTrimming() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::MenuController;
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+                          "pp_menus_saves_ctrl_layout_mut_trim_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot);
+
+    const SandboxRoot sandbox = SandboxRoot::fromPath(tempRoot.string());
+    SandboxProfileStore store(sandbox);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Blank/whitespace-only inputs are rejected cleanly.
+    pp::require(!ctrl.setLayoutDirective("  \t ", "tgt", "scr").ok,
+                "ctrl-layout-mut-trim: setLayoutDirective rejects blank mode");
+    pp::require(!ctrl.setLayoutDirective("s", "  \t ", "scr").ok,
+                "ctrl-layout-mut-trim: setLayoutDirective rejects blank target");
+    pp::require(!ctrl.setLayoutDirective("s", "tgt", "  \t ").ok,
+                "ctrl-layout-mut-trim: setLayoutDirective rejects blank screenRef");
+    pp::require(!ctrl.removeLayoutDirective("  \t ").ok,
+                "ctrl-layout-mut-trim: removeLayoutDirective rejects blank target");
+    pp::require(!ctrl.setLayoutMode("  \t ", "h").ok,
+                "ctrl-layout-mut-trim: setLayoutMode rejects blank target");
+    pp::require(!ctrl.setLayoutMode("tgt", "  \t ").ok,
+                "ctrl-layout-mut-trim: setLayoutMode rejects blank mode");
+    pp::require(!ctrl.setLayoutScreenRef("  \t ", "scr2").ok,
+                "ctrl-layout-mut-trim: setLayoutScreenRef rejects blank target");
+    pp::require(!ctrl.setLayoutScreenRef("tgt", "  \t ").ok,
+                "ctrl-layout-mut-trim: setLayoutScreenRef rejects blank screenRef");
+    pp::require(!ctrl.copyLayoutDirective("  \t ", "dst").ok,
+                "ctrl-layout-mut-trim: copyLayoutDirective rejects blank src");
+    pp::require(!ctrl.copyLayoutDirective("src", "  \t ").ok,
+                "ctrl-layout-mut-trim: copyLayoutDirective rejects blank dst");
+    pp::require(!ctrl.remapLayoutTarget("  \t ", "dst").ok,
+                "ctrl-layout-mut-trim: remapLayoutTarget rejects blank oldTarget");
+    pp::require(!ctrl.remapLayoutTarget("src", "  \t ").ok,
+                "ctrl-layout-mut-trim: remapLayoutTarget rejects blank newTarget");
+    pp::require(!ctrl.swapLayoutTargets("  \t ", "b").ok,
+                "ctrl-layout-mut-trim: swapLayoutTargets rejects blank targetA");
+    pp::require(!ctrl.swapLayoutTargets("a", "  \t ").ok,
+                "ctrl-layout-mut-trim: swapLayoutTargets rejects blank targetB");
+    pp::require(!ctrl.replaceLayoutScreenRef("  \t ", "new").ok,
+                "ctrl-layout-mut-trim: replaceLayoutScreenRef rejects blank old");
+    pp::require(!ctrl.replaceLayoutScreenRef("old", "  \t ").ok,
+                "ctrl-layout-mut-trim: replaceLayoutScreenRef rejects blank new");
+    pp::require(!ctrl.replaceLayoutMode("  \t ", "h").ok,
+                "ctrl-layout-mut-trim: replaceLayoutMode rejects blank old");
+    pp::require(!ctrl.replaceLayoutMode("s", "  \t ").ok,
+                "ctrl-layout-mut-trim: replaceLayoutMode rejects blank new");
+    pp::require(!ctrl.toggleLayoutMode("  \t ").ok,
+                "ctrl-layout-mut-trim: toggleLayoutMode rejects blank target");
+    pp::require(!ctrl.restoreAuthenticLayout("  \t ").ok,
+                "ctrl-layout-mut-trim: restoreAuthenticLayout rejects blank target");
+    pp::require(!ctrl.removeLayoutsForMode("  \t ").ok,
+                "ctrl-layout-mut-trim: removeLayoutsForMode rejects blank mode");
+    pp::require(!ctrl.removeLayoutsForScreenRef("  \t ").ok,
+                "ctrl-layout-mut-trim: removeLayoutsForScreenRef rejects blank screenRef");
+
+    // All 13 layout mutators trim ASCII whitespace before validating/persisting.
+    pp::require(ctrl.setLayoutDirective("  s  ", "\tpanel_a  ", "  screens.scr:a  ").ok &&
+                    ctrl.lastStatusMessage() == "Set layout panel_a (s screens.scr:a)" &&
+                    ctrl.hasLayoutTarget("panel_a"),
+                "ctrl-layout-mut-trim: setLayoutDirective trims args");
+    pp::require(ctrl.setLayoutMode("  panel_a  ", "  h  ").ok &&
+                    ctrl.lastStatusMessage() == "Set layout mode for panel_a to h",
+                "ctrl-layout-mut-trim: setLayoutMode trims args");
+    pp::require(ctrl.setLayoutScreenRef("  panel_a  ", "  screens.scr:b  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Set layout screenRef for panel_a to screens.scr:b",
+                "ctrl-layout-mut-trim: setLayoutScreenRef trims args");
+    pp::require(ctrl.copyLayoutDirective("  panel_a  ", "  panel_b  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied layout from panel_a to panel_b" &&
+                    ctrl.hasLayoutTarget("panel_b"),
+                "ctrl-layout-mut-trim: copyLayoutDirective trims args");
+    pp::require(ctrl.remapLayoutTarget("  panel_b  ", "  panel_c  ").ok &&
+                    ctrl.lastStatusMessage() == "Remapped layout from panel_b to panel_c" &&
+                    !ctrl.hasLayoutTarget("panel_b") &&
+                    ctrl.hasLayoutTarget("panel_c"),
+                "ctrl-layout-mut-trim: remapLayoutTarget trims args");
+    pp::require(ctrl.swapLayoutTargets("  panel_a  ", "  panel_c  ").ok &&
+                    ctrl.lastStatusMessage() == "Swapped layouts panel_a <-> panel_c",
+                "ctrl-layout-mut-trim: swapLayoutTargets trims args");
+    pp::require(ctrl.replaceLayoutScreenRef("  screens.scr:b  ", "  screens.scr:c  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Replaced 2 layout screenRef(s) screens.scr:b -> screens.scr:c",
+                "ctrl-layout-mut-trim: replaceLayoutScreenRef trims args");
+    pp::require(ctrl.replaceLayoutMode("  h  ", "  s  ").ok &&
+                    ctrl.lastStatusMessage() == "Replaced 2 layout mode(s) h -> s",
+                "ctrl-layout-mut-trim: replaceLayoutMode trims args");
+    pp::require(ctrl.toggleLayoutMode("  panel_a  ").ok &&
+                    ctrl.lastStatusMessage() == "Toggled layout mode for panel_a to h",
+                "ctrl-layout-mut-trim: toggleLayoutMode trims target");
+    pp::require(ctrl.removeLayoutsForMode("  h  ").ok &&
+                    ctrl.lastStatusMessage() == "Removed 1 layout directive(s) for mode h" &&
+                    !ctrl.hasLayoutTarget("panel_a") &&
+                    ctrl.hasLayoutTarget("panel_c"),
+                "ctrl-layout-mut-trim: removeLayoutsForMode trims mode");
+    pp::require(ctrl.removeLayoutsForScreenRef("  screens.scr:c  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Removed 1 layout directive(s) for screens.scr:c" &&
+                    ctrl.layoutCount() == 0u,
+                "ctrl-layout-mut-trim: removeLayoutsForScreenRef trims screenRef");
+    pp::require(ctrl.restoreAuthenticLayout("  screen:mainmenu  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "Restored authentic layout for screen:mainmenu (s mainmenu.scr)" &&
+                    ctrl.hasLayoutTarget("screen:mainmenu"),
+                "ctrl-layout-mut-trim: restoreAuthenticLayout trims target");
+    pp::require(ctrl.removeLayoutDirective("  screen:mainmenu  ").ok &&
+                    ctrl.lastStatusMessage() == "Removed layout for screen:mainmenu" &&
+                    ctrl.layoutCount() == 0u,
+                "ctrl-layout-mut-trim: removeLayoutDirective trims target");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16438,6 +16558,7 @@ int main(int argc, char** argv) {
         testSandboxScriptLookupTrimmingAndBlankGuards();
         testMenuControllerSettingsAndBindLookupTrimming();
         testMenuControllerSettingAndBindMutatorTrimming();
+        testMenuControllerLayoutMutatorTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

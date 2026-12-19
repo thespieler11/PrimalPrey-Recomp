@@ -4696,36 +4696,40 @@ public:
                                         std::string_view target,
                                         std::string_view screenRef) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(mode)) {
-            return failAndTrace(cur, cur, "set_layout", target,
+        const std::string_view trimmedMode = trimAscii(mode);
+        const std::string_view trimmedTarget = trimAscii(target);
+        const std::string_view trimmedScreenRef = trimAscii(screenRef);
+        if (trimmedMode.empty()) {
+            return failAndTrace(cur, cur, "set_layout", trimmedTarget,
                                 "layout mode must not be empty");
         }
-        if (!hasNonWhitespace(target)) {
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "set_layout", target,
                                 "layout target must not be empty");
         }
-        if (!hasNonWhitespace(screenRef)) {
-            return failAndTrace(cur, cur, "set_layout", target,
+        if (trimmedScreenRef.empty()) {
+            return failAndTrace(cur, cur, "set_layout", trimmedTarget,
                                 "layout screenRef must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            cfg.setLayout(mode, target, screenRef, false);
+            cfg.setLayout(trimmedMode, trimmedTarget, trimmedScreenRef, false);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_layout", target, ex.what());
+            return failAndTrace(cur, cur, "set_layout", trimmedTarget, ex.what());
         }
-        lastStatus_ = "Set layout " + std::string(target) + " (" + std::string(mode) + " " +
-                      std::string(screenRef) + ")";
-        recordTrace(cur, cur, "set_layout", target, true, lastStatus_);
+        lastStatus_ = "Set layout " + std::string(trimmedTarget) + " (" +
+                      std::string(trimmedMode) + " " + std::string(trimmedScreenRef) + ")";
+        recordTrace(cur, cur, "set_layout", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Removes all `layout` directives for <target> from sandbox config.cfg.
     TransitionResult removeLayoutDirective(std::string_view target) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "remove_layout", target,
                                 "layout target must not be empty");
         }
@@ -4733,17 +4737,18 @@ public:
         bool removed = false;
         try {
             cfg = store_.loadConfig();
-            removed = cfg.removeLayout(target);
+            removed = cfg.removeLayout(trimmedTarget);
             if (!removed) {
-                return failAndTrace(cur, cur, "remove_layout", target,
-                                    "layout not found for target: " + std::string(target));
+                return failAndTrace(cur, cur, "remove_layout", trimmedTarget,
+                                    "layout not found for target: " +
+                                        std::string(trimmedTarget));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remove_layout", target, ex.what());
+            return failAndTrace(cur, cur, "remove_layout", trimmedTarget, ex.what());
         }
-        lastStatus_ = "Removed layout for " + std::string(target);
-        recordTrace(cur, cur, "remove_layout", target, true, lastStatus_);
+        lastStatus_ = "Removed layout for " + std::string(trimmedTarget);
+        recordTrace(cur, cur, "remove_layout", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4804,28 +4809,31 @@ public:
     // config.cfg while preserving its screenRef and quoting style.
     TransitionResult setLayoutMode(std::string_view target, std::string_view newMode) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        const std::string_view trimmedMode = trimAscii(newMode);
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "set_layout_mode", target,
                                 "layout target must not be empty");
         }
-        if (!hasNonWhitespace(newMode)) {
-            return failAndTrace(cur, cur, "set_layout_mode", target,
+        if (trimmedMode.empty()) {
+            return failAndTrace(cur, cur, "set_layout_mode", trimmedTarget,
                                 "layout mode must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.setLayoutMode(target, newMode)) {
-                return failAndTrace(cur, cur, "set_layout_mode", target,
-                                    "layout not found for target: " + std::string(target));
+            if (!cfg.setLayoutMode(trimmedTarget, trimmedMode)) {
+                return failAndTrace(cur, cur, "set_layout_mode", trimmedTarget,
+                                    "layout not found for target: " +
+                                        std::string(trimmedTarget));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_layout_mode", target, ex.what());
+            return failAndTrace(cur, cur, "set_layout_mode", trimmedTarget, ex.what());
         }
-        lastStatus_ = "Set layout mode for " + std::string(target) + " to " +
-                      std::string(newMode);
-        recordTrace(cur, cur, "set_layout_mode", target, true, lastStatus_);
+        lastStatus_ = "Set layout mode for " + std::string(trimmedTarget) + " to " +
+                      std::string(trimmedMode);
+        recordTrace(cur, cur, "set_layout_mode", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4852,28 +4860,31 @@ public:
     TransitionResult setLayoutScreenRef(std::string_view target,
                                         std::string_view newScreenRef) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        const std::string_view trimmedScreenRef = trimAscii(newScreenRef);
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "set_layout_screen", target,
                                 "layout target must not be empty");
         }
-        if (!hasNonWhitespace(newScreenRef)) {
-            return failAndTrace(cur, cur, "set_layout_screen", target,
+        if (trimmedScreenRef.empty()) {
+            return failAndTrace(cur, cur, "set_layout_screen", trimmedTarget,
                                 "layout screenRef must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.setLayoutScreenRef(target, newScreenRef, false)) {
-                return failAndTrace(cur, cur, "set_layout_screen", target,
-                                    "layout not found for target: " + std::string(target));
+            if (!cfg.setLayoutScreenRef(trimmedTarget, trimmedScreenRef, false)) {
+                return failAndTrace(cur, cur, "set_layout_screen", trimmedTarget,
+                                    "layout not found for target: " +
+                                        std::string(trimmedTarget));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_layout_screen", target, ex.what());
+            return failAndTrace(cur, cur, "set_layout_screen", trimmedTarget, ex.what());
         }
-        lastStatus_ = "Set layout screenRef for " + std::string(target) + " to " +
-                      std::string(newScreenRef);
-        recordTrace(cur, cur, "set_layout_screen", target, true, lastStatus_);
+        lastStatus_ = "Set layout screenRef for " + std::string(trimmedTarget) + " to " +
+                      std::string(trimmedScreenRef);
+        recordTrace(cur, cur, "set_layout_screen", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4882,29 +4893,31 @@ public:
     TransitionResult copyLayoutDirective(std::string_view sourceTarget,
                                          std::string_view destTarget) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(sourceTarget)) {
+        const std::string_view trimmedSource = trimAscii(sourceTarget);
+        const std::string_view trimmedDest = trimAscii(destTarget);
+        if (trimmedSource.empty()) {
             return failAndTrace(cur, cur, "copy_layout", sourceTarget,
                                 "layout source target must not be empty");
         }
-        if (!hasNonWhitespace(destTarget)) {
+        if (trimmedDest.empty()) {
             return failAndTrace(cur, cur, "copy_layout", destTarget,
                                 "layout destination target must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.copyLayout(sourceTarget, destTarget)) {
-                return failAndTrace(cur, cur, "copy_layout", sourceTarget,
+            if (!cfg.copyLayout(trimmedSource, trimmedDest)) {
+                return failAndTrace(cur, cur, "copy_layout", trimmedSource,
                                     "layout not found for target: " +
-                                        std::string(sourceTarget));
+                                        std::string(trimmedSource));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "copy_layout", sourceTarget, ex.what());
+            return failAndTrace(cur, cur, "copy_layout", trimmedSource, ex.what());
         }
-        lastStatus_ = "Copied layout from " + std::string(sourceTarget) + " to " +
-                      std::string(destTarget);
-        recordTrace(cur, cur, "copy_layout", destTarget, true, lastStatus_);
+        lastStatus_ = "Copied layout from " + std::string(trimmedSource) + " to " +
+                      std::string(trimmedDest);
+        recordTrace(cur, cur, "copy_layout", trimmedDest, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4913,29 +4926,31 @@ public:
     TransitionResult remapLayoutTarget(std::string_view oldTarget,
                                        std::string_view newTarget) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldTarget)) {
+        const std::string_view trimmedOld = trimAscii(oldTarget);
+        const std::string_view trimmedNew = trimAscii(newTarget);
+        if (trimmedOld.empty()) {
             return failAndTrace(cur, cur, "remap_layout", oldTarget,
                                 "layout old target must not be empty");
         }
-        if (!hasNonWhitespace(newTarget)) {
+        if (trimmedNew.empty()) {
             return failAndTrace(cur, cur, "remap_layout", newTarget,
                                 "layout new target must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.remapLayoutTarget(oldTarget, newTarget)) {
-                return failAndTrace(cur, cur, "remap_layout", oldTarget,
+            if (!cfg.remapLayoutTarget(trimmedOld, trimmedNew)) {
+                return failAndTrace(cur, cur, "remap_layout", trimmedOld,
                                     "layout not found for target: " +
-                                        std::string(oldTarget));
+                                        std::string(trimmedOld));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remap_layout", oldTarget, ex.what());
+            return failAndTrace(cur, cur, "remap_layout", trimmedOld, ex.what());
         }
-        lastStatus_ = "Remapped layout from " + std::string(oldTarget) + " to " +
-                      std::string(newTarget);
-        recordTrace(cur, cur, "remap_layout", newTarget, true, lastStatus_);
+        lastStatus_ = "Remapped layout from " + std::string(trimmedOld) + " to " +
+                      std::string(trimmedNew);
+        recordTrace(cur, cur, "remap_layout", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -4944,30 +4959,32 @@ public:
     TransitionResult swapLayoutTargets(std::string_view targetA,
                                        std::string_view targetB) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(targetA)) {
+        const std::string_view trimmedA = trimAscii(targetA);
+        const std::string_view trimmedB = trimAscii(targetB);
+        if (trimmedA.empty()) {
             return failAndTrace(cur, cur, "swap_layouts", targetA,
                                 "layout targetA must not be empty");
         }
-        if (!hasNonWhitespace(targetB)) {
+        if (trimmedB.empty()) {
             return failAndTrace(cur, cur, "swap_layouts", targetB,
                                 "layout targetB must not be empty");
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            if (!cfg.swapLayoutTargets(targetA, targetB)) {
-                return failAndTrace(cur, cur, "swap_layouts", targetA,
+            if (!cfg.swapLayoutTargets(trimmedA, trimmedB)) {
+                return failAndTrace(cur, cur, "swap_layouts", trimmedA,
                                     "neither layout target found: " +
-                                        std::string(targetA) + ", " +
-                                        std::string(targetB));
+                                        std::string(trimmedA) + ", " +
+                                        std::string(trimmedB));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "swap_layouts", targetA, ex.what());
+            return failAndTrace(cur, cur, "swap_layouts", trimmedA, ex.what());
         }
-        lastStatus_ = "Swapped layouts " + std::string(targetA) + " <-> " +
-                      std::string(targetB);
-        recordTrace(cur, cur, "swap_layouts", targetA, true, lastStatus_);
+        lastStatus_ = "Swapped layouts " + std::string(trimmedA) + " <-> " +
+                      std::string(trimmedB);
+        recordTrace(cur, cur, "swap_layouts", trimmedA, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -5013,11 +5030,13 @@ public:
     TransitionResult replaceLayoutScreenRef(std::string_view oldScreenRef,
                                             std::string_view newScreenRef) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldScreenRef)) {
+        const std::string_view trimmedOld = trimAscii(oldScreenRef);
+        const std::string_view trimmedNew = trimAscii(newScreenRef);
+        if (trimmedOld.empty()) {
             return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
                                 "layout old screenRef must not be empty");
         }
-        if (!hasNonWhitespace(newScreenRef)) {
+        if (trimmedNew.empty()) {
             return failAndTrace(cur, cur, "replace_layout_screen", newScreenRef,
                                 "layout new screenRef must not be empty");
         }
@@ -5025,21 +5044,21 @@ public:
         std::size_t updated = 0;
         try {
             cfg = store_.loadConfig();
-            updated = cfg.replaceLayoutScreenRef(oldScreenRef, newScreenRef, false);
+            updated = cfg.replaceLayoutScreenRef(trimmedOld, trimmedNew, false);
             if (updated == 0) {
-                return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+                return failAndTrace(cur, cur, "replace_layout_screen", trimmedOld,
                                     "no layouts found for screenRef: " +
-                                        std::string(oldScreenRef));
+                                        std::string(trimmedOld));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+            return failAndTrace(cur, cur, "replace_layout_screen", trimmedOld,
                                 ex.what());
         }
         lastStatus_ = "Replaced " + std::to_string(updated) +
-                      " layout screenRef(s) " + std::string(oldScreenRef) +
-                      " -> " + std::string(newScreenRef);
-        recordTrace(cur, cur, "replace_layout_screen", newScreenRef, true,
+                      " layout screenRef(s) " + std::string(trimmedOld) +
+                      " -> " + std::string(trimmedNew);
+        recordTrace(cur, cur, "replace_layout_screen", trimmedNew, true,
                     lastStatus_);
         return TransitionResult::success();
     }
@@ -5049,11 +5068,13 @@ public:
     TransitionResult replaceLayoutMode(std::string_view oldMode,
                                        std::string_view newMode) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldMode)) {
+        const std::string_view trimmedOld = trimAscii(oldMode);
+        const std::string_view trimmedNew = trimAscii(newMode);
+        if (trimmedOld.empty()) {
             return failAndTrace(cur, cur, "replace_layout_mode", oldMode,
                                 "layout old mode must not be empty");
         }
-        if (!hasNonWhitespace(newMode)) {
+        if (trimmedNew.empty()) {
             return failAndTrace(cur, cur, "replace_layout_mode", newMode,
                                 "layout new mode must not be empty");
         }
@@ -5061,20 +5082,20 @@ public:
         std::size_t updated = 0;
         try {
             cfg = store_.loadConfig();
-            updated = cfg.replaceLayoutMode(oldMode, newMode);
+            updated = cfg.replaceLayoutMode(trimmedOld, trimmedNew);
             if (updated == 0) {
-                return failAndTrace(cur, cur, "replace_layout_mode", oldMode,
+                return failAndTrace(cur, cur, "replace_layout_mode", trimmedOld,
                                     "no layouts found for mode: " +
-                                        std::string(oldMode));
+                                        std::string(trimmedOld));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "replace_layout_mode", oldMode, ex.what());
+            return failAndTrace(cur, cur, "replace_layout_mode", trimmedOld, ex.what());
         }
         lastStatus_ = "Replaced " + std::to_string(updated) +
-                      " layout mode(s) " + std::string(oldMode) + " -> " +
-                      std::string(newMode);
-        recordTrace(cur, cur, "replace_layout_mode", newMode, true, lastStatus_);
+                      " layout mode(s) " + std::string(trimmedOld) + " -> " +
+                      std::string(trimmedNew);
+        recordTrace(cur, cur, "replace_layout_mode", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -5082,7 +5103,8 @@ public:
     // (hide) in sandbox config.cfg.
     TransitionResult toggleLayoutMode(std::string_view target) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "toggle_layout_mode", target,
                                 "layout target must not be empty");
         }
@@ -5090,25 +5112,25 @@ public:
         std::string newMode;
         try {
             cfg = store_.loadConfig();
-            const auto existing = cfg.layoutForTarget(target);
+            const auto existing = cfg.layoutForTarget(trimmedTarget);
             if (!existing.has_value()) {
-                return failAndTrace(cur, cur, "toggle_layout_mode", target,
+                return failAndTrace(cur, cur, "toggle_layout_mode", trimmedTarget,
                                     "layout not found for target: " +
-                                        std::string(target));
+                                        std::string(trimmedTarget));
             }
-            if (!cfg.toggleLayoutMode(target)) {
-                return failAndTrace(cur, cur, "toggle_layout_mode", target,
+            if (!cfg.toggleLayoutMode(trimmedTarget)) {
+                return failAndTrace(cur, cur, "toggle_layout_mode", trimmedTarget,
                                     "layout mode is not toggleable (expected 's' or 'h'): " +
                                         existing->mode);
             }
-            newMode = cfg.layoutForTarget(target)->mode;
+            newMode = cfg.layoutForTarget(trimmedTarget)->mode;
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "toggle_layout_mode", target, ex.what());
+            return failAndTrace(cur, cur, "toggle_layout_mode", trimmedTarget, ex.what());
         }
-        lastStatus_ = "Toggled layout mode for " + std::string(target) + " to " +
+        lastStatus_ = "Toggled layout mode for " + std::string(trimmedTarget) + " to " +
                       newMode;
-        recordTrace(cur, cur, "toggle_layout_mode", target, true, lastStatus_);
+        recordTrace(cur, cur, "toggle_layout_mode", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -5116,15 +5138,16 @@ public:
     // `kAuthenticLayouts` into sandbox config.cfg.
     TransitionResult restoreAuthenticLayout(std::string_view target) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        if (trimmedTarget.empty()) {
             return failAndTrace(cur, cur, "restore_layout", target,
                                 "layout target must not be empty");
         }
-        const AuthenticLayoutEntry* entry = findAuthenticLayout(target);
+        const AuthenticLayoutEntry* entry = findAuthenticLayout(trimmedTarget);
         if (entry == nullptr) {
-            return failAndTrace(cur, cur, "restore_layout", target,
+            return failAndTrace(cur, cur, "restore_layout", trimmedTarget,
                                 "unknown authentic layout target: " +
-                                    std::string(target));
+                                    std::string(trimmedTarget));
         }
         profile::GameConfig cfg;
         try {
@@ -5132,12 +5155,12 @@ public:
             cfg.setLayout(entry->mode, entry->target, entry->screenRef, false);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "restore_layout", target, ex.what());
+            return failAndTrace(cur, cur, "restore_layout", trimmedTarget, ex.what());
         }
         lastStatus_ = "Restored authentic layout for " + std::string(entry->target) +
                       " (" + std::string(entry->mode) + " " +
                       std::string(entry->screenRef) + ")";
-        recordTrace(cur, cur, "restore_layout", target, true, lastStatus_);
+        recordTrace(cur, cur, "restore_layout", trimmedTarget, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -5164,7 +5187,8 @@ public:
     // Removes all `layout` directives matching <mode> from sandbox config.cfg.
     TransitionResult removeLayoutsForMode(std::string_view mode) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(mode)) {
+        const std::string_view trimmedMode = trimAscii(mode);
+        if (trimmedMode.empty()) {
             return failAndTrace(cur, cur, "remove_layouts_for_mode", mode,
                                 "layout mode must not be empty");
         }
@@ -5172,25 +5196,29 @@ public:
         std::size_t removed = 0;
         try {
             cfg = store_.loadConfig();
-            removed = cfg.removeLayoutsForMode(mode);
+            removed = cfg.removeLayoutsForMode(trimmedMode);
             if (removed == 0) {
-                return failAndTrace(cur, cur, "remove_layouts_for_mode", mode,
-                                    "no layouts found for mode: " + std::string(mode));
+                return failAndTrace(cur, cur, "remove_layouts_for_mode", trimmedMode,
+                                    "no layouts found for mode: " +
+                                        std::string(trimmedMode));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remove_layouts_for_mode", mode, ex.what());
+            return failAndTrace(cur, cur, "remove_layouts_for_mode", trimmedMode,
+                                ex.what());
         }
         lastStatus_ = "Removed " + std::to_string(removed) +
-                      " layout directive(s) for mode " + std::string(mode);
-        recordTrace(cur, cur, "remove_layouts_for_mode", mode, true, lastStatus_);
+                      " layout directive(s) for mode " + std::string(trimmedMode);
+        recordTrace(cur, cur, "remove_layouts_for_mode", trimmedMode, true,
+                    lastStatus_);
         return TransitionResult::success();
     }
 
     // Removes all `layout` directives referencing <screenRef> from sandbox config.cfg.
     TransitionResult removeLayoutsForScreenRef(std::string_view screenRef) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(screenRef)) {
+        const std::string_view trimmedScreenRef = trimAscii(screenRef);
+        if (trimmedScreenRef.empty()) {
             return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
                                 "layout screenRef must not be empty");
         }
@@ -5198,20 +5226,21 @@ public:
         std::size_t removed = 0;
         try {
             cfg = store_.loadConfig();
-            removed = cfg.removeLayoutsForScreenRef(screenRef);
+            removed = cfg.removeLayoutsForScreenRef(trimmedScreenRef);
             if (removed == 0) {
-                return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
+                return failAndTrace(cur, cur, "remove_layouts_for_screen",
+                                    trimmedScreenRef,
                                     "no layouts found for screenRef: " +
-                                        std::string(screenRef));
+                                        std::string(trimmedScreenRef));
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
-                                ex.what());
+            return failAndTrace(cur, cur, "remove_layouts_for_screen",
+                                trimmedScreenRef, ex.what());
         }
         lastStatus_ = "Removed " + std::to_string(removed) +
-                      " layout directive(s) for " + std::string(screenRef);
-        recordTrace(cur, cur, "remove_layouts_for_screen", screenRef, true,
+                      " layout directive(s) for " + std::string(trimmedScreenRef);
+        recordTrace(cur, cur, "remove_layouts_for_screen", trimmedScreenRef, true,
                     lastStatus_);
         return TransitionResult::success();
     }
