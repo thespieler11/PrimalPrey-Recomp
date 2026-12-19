@@ -36,7 +36,10 @@ SpatialSoundParams sanitizeSpatialParams(SpatialSoundParams p) noexcept {
     if (!std::isfinite(p.maxDistance) || !(p.maxDistance > p.minDistance)) {
         const float nextMin =
             std::nextafter(p.minDistance, std::numeric_limits<float>::infinity());
-        const float fallback = std::max(kSoundDefaultMaxDistance, p.minDistance + 1.0f);
+        const double fallbackD = std::max(static_cast<double>(kSoundDefaultMaxDistance),
+                                          static_cast<double>(p.minDistance) + 1.0);
+        const float fallback = static_cast<float>(std::min(
+            fallbackD, static_cast<double>(std::numeric_limits<float>::max())));
         p.maxDistance = std::isfinite(nextMin) ? std::max(fallback, nextMin) : p.minDistance;
     }
     p.rolloffFactor = (std::isfinite(p.rolloffFactor) && p.rolloffFactor > 0.0f)

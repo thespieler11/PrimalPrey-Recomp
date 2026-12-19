@@ -3101,3 +3101,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2766`: Release x64 succeeded cleanly (`Exit=0`, `9.29s`).
   - Full CTest `2767`: `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).
+
+## Turn 184 — Extreme-Float Audit of `script_audio.cpp`, `weather_audio.cpp`, and `sound_scene.cpp`
+- **Changed**:
+  - `Native/audio/script_audio.cpp`:
+    - Added `<limits>` and guarded `fieldAsFloat()` against out-of-range `double`-to-`float` cast UB (rejecting non-finite values or `|d| > FLT_MAX`).
+    - Trimmed ASCII whitespace in `splitObjectName()` to match `parseWeatherAudioConfig()` in `weather_audio.cpp`.
+  - `Native/audio/weather_audio.cpp`:
+    - Updated `computeWeatherLoopMillibels()` to compute the normalized element fraction and millibel interpolation in `double` for accuracy at large `maxElements` (e.g. `INT32_MAX`).
+  - `Native/audio/sound_scene.cpp`:
+    - Updated `sanitizeSpatialParams()` fallback distance calculation (`minDistance + 1.0`) to use `double` clamped to `FLT_MAX`, avoiding float precision loss/overflow near `FLT_MAX`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `parseDinoAudio()` out-of-range double delay rejection, `computeWeatherLoopMillibels()` with `INT32_MAX` `maxElements` and `FLT_MAX` count, and `ScheduledSoundQueue::schedule()` `sanitizeSpatialParams()` under `FLT_MAX` `minDistance`.
+- **Verification**:
+  - Build `2771`: Release x64 succeeded cleanly (`Exit=0`, `7.16s`).
+  - Full CTest `2772`: `82/82` passed (`100%`, `20.80 sec`, `Exit=0`).

@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -73,8 +74,11 @@ std::string_view trimAscii(std::string_view s) {
 
 std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
     if (const auto* d = std::get_if<double>(&f.value)) {
-        const float v = static_cast<float>(*d);
-        return std::isfinite(v) ? std::optional<float>(v) : std::nullopt;
+        if (!std::isfinite(*d) ||
+            std::fabs(*d) > static_cast<double>(std::numeric_limits<float>::max())) {
+            return std::nullopt;
+        }
+        return static_cast<float>(*d);
     }
     if (const auto* i = std::get_if<std::int64_t>(&f.value)) {
         return static_cast<float>(*i);
@@ -98,11 +102,11 @@ std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
 void splitObjectName(std::string_view raw, std::string& outName, std::string& outParent) {
     const std::size_t colon = raw.find(':');
     if (colon == std::string_view::npos) {
-        outName.assign(raw);
+        outName.assign(trimAscii(raw));
         outParent.clear();
     } else {
-        outName.assign(raw.substr(0, colon));
-        outParent.assign(raw.substr(colon + 1));
+        outName.assign(trimAscii(raw.substr(0, colon)));
+        outParent.assign(trimAscii(raw.substr(colon + 1)));
     }
 }
 

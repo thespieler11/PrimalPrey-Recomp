@@ -10745,6 +10745,50 @@ object HexDino
                     }
                     check(cbFinite,
                           "CallBoxState buildLayout stays finite under FLT_MAX anchors and font");
+
+                    // script_audio, weather_audio, and sound_scene extreme-float / trim hardening
+                    const pp::sss::Document extDinoDoc = pp::sss::parse(
+                        "Object BaseDino\n"
+                        "{\n"
+                        "  set FootSound00 \"base_step\"\n"
+                        "}\n"
+                        "Object ChildDino:BaseDino\n"
+                        "{\n"
+                        "  set DeathDropSoundDelay \"1e300\"\n"
+                        "}\n");
+                    const auto extDinos = pp::audio::parseDinoAudio(extDinoDoc);
+                    check(extDinos.size() == 2 &&
+                              extDinos[1].name == "ChildDino" &&
+                              extDinos[1].parentName == "BaseDino" &&
+                              extDinos[1].deathDropSoundDelaySec == 0.0f &&
+                              !extDinos[1].footSoundStems.empty(),
+                          "parseDinoAudio inherits parent and rejects out-of-range double delay");
+
+                    pp::audio::WeatherElementAudio extWx{};
+                    extWx.loopMinVolumeMb = -2000;
+                    extWx.maxElements = std::numeric_limits<std::int32_t>::max();
+                    check(pp::audio::computeWeatherLoopMillibels(extWx, maxF) == 0 &&
+                              pp::audio::computeWeatherLoopMillibels(extWx, 0.0f) == -2000,
+                          "computeWeatherLoopMillibels handles INT32_MAX maxElements and FLT_MAX count");
+
+                    pp::audio::ScheduledSoundQueue extQueue;
+                    pp::audio::SpatialSoundParams extSp{};
+                    extSp.minDistance = maxF;
+                    extSp.maxDistance = 0.0f;
+                    extQueue.schedule("missing", 0.0, extSp);
+                    pp::audio::NullAudioBackend extNull;
+                    pp::audio::AudioBank extBank;
+                    pp::audio::AudioCueTable extCues;
+                    pp::audio::ListenerState extListener{};
+                    bool spFinite = false;
+                    extQueue.tick(0.016, extNull, extBank, extCues, extListener,
+                                  [&](pp::audio::SpatialSoundParams sp) {
+                                      spFinite = std::isfinite(sp.minDistance) &&
+                                                 std::isfinite(sp.maxDistance);
+                                      return sp;
+                                  });
+                    check(spFinite,
+                          "ScheduledSoundQueue sanitizeSpatialParams stays finite under FLT_MAX minDistance");
                 }
             }
         }
