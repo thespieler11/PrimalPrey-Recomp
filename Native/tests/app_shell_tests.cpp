@@ -8571,6 +8571,215 @@ void testWin32DisplayMultiMonitorFallbackAndBppRejection() {
     CHECK(best == (DisplayModeDesc{1920, 1080, 120, 32}));
 }
 
+void testShellSessionDriverPauseSettingsCancelAutoRevertsAndResyncs() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    auto& shell = driver.controller().shell();
+
+    ContractSelection contract{};
+    contract.contractId = "driver_pause_revert";
+    contract.title = "Driver Pause Revert Test";
+    contract.zoneFile = "zones/test.zon";
+    CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(shell.router().state() == AppState::PauseMenu);
+
+    // Update live shell FOV before opening settings; openSettings() should sync it.
+    DisplayConfig cfg = shell.display();
+    cfg.verticalFovDegrees = 72.0f;
+    shell.setDisplay(cfg);
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 72.0f));
+
+    // Make unsaved dirty edits in SettingsMenuModel.
+    driver.settingsModel().setVerticalFovDegrees(95.0f);
+    driver.settingsModel().setMouseSensitivity(0.28f, 0.24f);
+    CHECK(driver.settingsModel().isDirty());
+
+    // Dismissing PauseMenu settings overlay via Cancel (Escape) auto-reverts dirty edits.
+    RawFrameInput cancelDown{};
+    cancelDown.focused = true;
+    cancelDown.setKey(AppKey::Escape, true);
+    int steps = 0;
+    const ShellSessionStepReport cancelRep = driver.advanceFrame(
+        1.0 / 60.0, cancelDown, [&](double, const FrameInputSnapshot&) { ++steps; });
+    CHECK(steps == 0);
+    CHECK(cancelRep.controller.cancelled);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(cancelRep.settingsSynced);
+    CHECK(!cancelRep.settingsDirty);
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(shell.display().verticalFovDegrees, 72.0f));
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 72.0f));
+
+    // External live-shell mutation after close is picked up on the next openSettings() call.
+    RawFrameInput release{};
+    release.focused = true;
+    driver.advanceFrame(1.0 / 60.0, release, [&](double, const FrameInputSnapshot&) { ++steps; });
+    cfg.verticalFovDegrees = 80.0f;
+    shell.setDisplay(cfg);
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 80.0f));
+}
+
+void testWin32ResetCursorAnchorAndSysKeyModifiersWithKillFocus() {
+    using namespace pp::app;
+
+    auto packMousePos = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+
+    Win32InputAccumulator acc;
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0u, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0u, 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(100, 100)));
+
+    // Resetting cursor anchor must not drop held keys or buttons, and must suppress jump delta.
+    acc.resetCursorAnchor();
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(300, 260)));
+    const RawFrameInput afterAnchor = acc.consumeFrameInput();
+    CHECK(afterAnchor.hasKey(AppKey::W));
+    CHECK(afterAnchor.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(afterAnchor.mouseDeltaX, 0.0f));
+    CHECK(approxEq(afterAnchor.mouseDeltaY, 0.0f));
+
+    // Next move produces normal relative delta from the new (300, 260) anchor.
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(312, 250)));
+    const RawFrameInput moved = acc.consumeFrameInput();
+    CHECK(approxEq(moved.mouseDeltaX, 12.0f));
+    CHECK(approxEq(moved.mouseDeltaY, 10.0f));
+
+    // WM_SYSKEYDOWN / WM_SYSKEYUP track modifier keys alongside Tab.
+    CHECK(acc.handleMessage(win32_msg::kSysKeyDown, 0x10u, 0)); // VK_SHIFT
+    CHECK(acc.handleMessage(win32_msg::kSysKeyDown, 0x11u, 0)); // VK_CONTROL
+    CHECK(acc.handleMessage(win32_msg::kSysKeyDown, 0x09u, 0)); // VK_TAB
+    CHECK(acc.handleMessage(win32_msg::kSysKeyUp, 0x09u, 0));
+    const RawFrameInput sysHeld = acc.consumeFrameInput();
+    CHECK(sysHeld.hasKey(AppKey::LeftShift));
+    CHECK(sysHeld.hasKey(AppKey::LeftCtrl));
+    CHECK(!sysHeld.hasKey(AppKey::Tab));
+
+    // WM_KILLFOCUS clears focus, all held keys/buttons, and resets cursor anchor.
+    CHECK(acc.handleMessage(win32_msg::kKillFocus, 0u, 0));
+    CHECK(!acc.isFocused());
+    const RawFrameInput lost = acc.consumeFrameInput();
+    CHECK(lost.keyMask == 0);
+    CHECK(lost.mouseMask == 0);
+    CHECK(approxEq(lost.mouseDeltaX, 0.0f));
+    CHECK(approxEq(lost.mouseDeltaY, 0.0f));
+
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0u, 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(50, 50)));
+    const RawFrameInput refocused = acc.consumeFrameInput();
+    CHECK(refocused.focused);
+    CHECK(approxEq(refocused.mouseDeltaX, 0.0f));
+    CHECK(approxEq(refocused.mouseDeltaY, 0.0f));
+}
+
+void testLoadingCoordinatorFailRetryAndAudioCueOrder() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    driver.setAutoBeginLoadOnEnter(false);
+    ShellAudioCueTracker cues;
+    cues.setMaxHistory(32);
+    cues.reset(driver);
+
+    auto& router = driver.controller().shell().router();
+    ContractSelection contract{};
+    contract.contractId = "load_fail_retry";
+    contract.title = "Load Fail Retry Test";
+    contract.zoneFile = "zones/retry.zon";
+
+    RawFrameInput idle{};
+    idle.focused = true;
+    int steps = 0;
+
+    // Enter ContractBriefing -> Loading and begin staged load.
+    CHECK(router.selectContract(contract) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.beginLoad("Loading zone geometry"));
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.25f, "Loading catalog"));
+    CHECK(driver.loader().progress() >= 0.40f);
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+
+    // Fail load: must return to ContractBriefing, clear progress, and record LoadFailed.
+    CHECK(driver.failLoad("missing zone mesh"));
+    CHECK(router.state() == AppState::ContractBriefing);
+    CHECK(driver.loader().isFailed());
+    CHECK(approxEq(driver.loader().progress(), 0.0f));
+    CHECK(approxEq(router.loadProgress(), 0.0f));
+    CHECK(driver.loader().error() == "missing zone mesh");
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+
+    // Clean retry: ContractBriefing -> Loading -> all stages -> LiveHunt.
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.beginLoad("Retrying zone geometry"));
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.loader().error().empty());
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+
+    CHECK(driver.advanceLoadStage()); // -> CatalogAssets
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+    CHECK(driver.advanceLoadStage()); // -> SessionEntities
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+    CHECK(driver.advanceLoadStage()); // -> Finalize
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+    CHECK(driver.advanceLoadStage()); // -> Completed (LiveHunt)
+    cues.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, [&](double, const FrameInputSnapshot&) { ++steps; }));
+
+    CHECK(router.state() == AppState::LiveHunt);
+    CHECK(driver.loader().isCompleted());
+    CHECK(approxEq(driver.loader().progress(), 1.0f));
+    CHECK(driver.loader().error().empty());
+
+    // Verify key lifecycle cues appeared in exact order.
+    const auto& hist = cues.history();
+    auto findFrom = [&](std::size_t start, ShellAudioCueId id) -> std::size_t {
+        for (std::size_t i = start; i < hist.size(); ++i) {
+            if (hist[i].id == id) return i;
+        }
+        return hist.size();
+    };
+
+    const std::size_t iBrief1 = findFrom(0, ShellAudioCueId::StateEnterBriefing);
+    const std::size_t iLoad1 = findFrom(iBrief1 + 1, ShellAudioCueId::StateEnterLoading);
+    const std::size_t iBrief2 = findFrom(iLoad1 + 1, ShellAudioCueId::StateEnterBriefing);
+    const std::size_t iFail = findFrom(iBrief1 + 1, ShellAudioCueId::LoadFailed);
+    const std::size_t iLoad2 = findFrom(iFail + 1, ShellAudioCueId::StateEnterLoading);
+    const std::size_t iStage = findFrom(iLoad2 + 1, ShellAudioCueId::LoadStageAdvanced);
+    const std::size_t iLive = findFrom(iStage + 1, ShellAudioCueId::StateEnterLiveHunt);
+    const std::size_t iDone = findFrom(iStage + 1, ShellAudioCueId::LoadCompleted);
+
+    CHECK(iBrief1 < hist.size());
+    CHECK(iLoad1 < hist.size());
+    CHECK(iBrief2 < hist.size());
+    CHECK(iFail < hist.size());
+    CHECK(hist[iFail].detail == "missing zone mesh");
+    CHECK(iLoad2 < hist.size());
+    CHECK(iStage < hist.size());
+    CHECK(iLive < hist.size());
+    CHECK(iDone < hist.size());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -8647,6 +8856,9 @@ int main(int argc, char** argv) {
             testShellControllerPauseSettingsDistinctBindingsPreservesDirtyEdits();
             testWin32RawMouseCountsScaleAndMouseMoveIndependence();
             testWin32DisplayMultiMonitorFallbackAndBppRejection();
+            testShellSessionDriverPauseSettingsCancelAutoRevertsAndResyncs();
+            testWin32ResetCursorAnchorAndSysKeyModifiersWithKillFocus();
+            testLoadingCoordinatorFailRetryAndAudioCueOrder();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
