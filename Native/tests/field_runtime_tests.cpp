@@ -6743,6 +6743,39 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(wr.emittedBloodDrop);
         FR_REQUIRE(wr.bloodDropScale >= 40.0f - 1e-4f && wr.bloodDropScale <= 60.0f + 1e-4f);
         FR_REQUIRE(!wr.bloodDropDeactivated);
+
+        // Non-lethal damage hit arms bloodDropTimer; zero-damage tranq and lethal hits do not.
+        pp::WildlifeAgent shotAgent{};
+        shotAgent.id = 8802u;
+        shotAgent.vitals.maxHealth = 100.0f;
+        shotAgent.vitals.health = 100.0f;
+        shotAgent.vitals.sleepThreshold = 50.0f;
+        shotAgent.vitals.status = pp::ActorVitalStatus::Awake;
+        shotAgent.behavior = pp::WildlifeBehaviorState::Idle;
+
+        pp::ShotPayload tranqOnly{};
+        tranqOnly.mode = pp::ShotEffectMode::Sleep;
+        tranqOnly.sleepDose = 10.0f;
+        const auto tranqImpact = pp::applyWildlifeShot(shotAgent, tranqOnly, bloodSp, mt);
+        FR_REQUIRE(!tranqImpact.bloodDropActivated);
+        FR_REQUIRE(!shotAgent.bloodDropTimer.active);
+
+        pp::ShotPayload nonLethal{};
+        nonLethal.mode = pp::ShotEffectMode::Damage;
+        nonLethal.healthDamage = 25.0f;
+        const auto nonLethalImpact = pp::applyWildlifeShot(shotAgent, nonLethal, bloodSp, mt);
+        FR_REQUIRE(nonLethalImpact.bloodDropActivated);
+        FR_REQUIRE(shotAgent.bloodDropTimer.active);
+
+        pp::WildlifeAgent lethalAgent{};
+        lethalAgent.id = 8803u;
+        lethalAgent.vitals.maxHealth = 100.0f;
+        lethalAgent.vitals.health = 20.0f;
+        lethalAgent.vitals.status = pp::ActorVitalStatus::Awake;
+        lethalAgent.behavior = pp::WildlifeBehaviorState::Idle;
+        const auto lethalImpact = pp::applyWildlifeShot(lethalAgent, nonLethal, bloodSp, mt);
+        FR_REQUIRE(!lethalImpact.bloodDropActivated);
+        FR_REQUIRE(!lethalAgent.bloodDropTimer.active);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

@@ -651,6 +651,7 @@ struct WildlifeShotImpact {
     float remainingHealthRatio = 0.0f;       // 0x0044BC1A..0x0044BC59
     float remainingTranqRatio = 0.0f;        // 0x0044BEBD..0x0044BF1E
     bool triggersKnockback = false;          // 0x0044BD37 (damage >= 1.0f)
+    bool bloodDropActivated = false;         // SDinosaur::vtable[42] (0x0044F08A) armed on non-lethal hit
 };
 
 struct WildlifeShotResolution {
@@ -1490,6 +1491,11 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
         agent.stateDurationSeconds = 0.0f;
         out.incapacitated = true;
     } else {
+        if (out.vital.damageApplied > 0.0f &&
+            agent.vitals.status == ActorVitalStatus::Awake &&
+            activateBloodDropTimer(agent.bloodDropTimer, species, dw::nextRngUnitD(agent.rngState))) {
+            out.bloodDropActivated = true;
+        }
         const bool wasIncap = (out.previousBehavior == WildlifeBehaviorState::Asleep ||
                                out.previousBehavior == WildlifeBehaviorState::Defeated);
         if (out.vital.wokeFromDamage || (out.vital.affected && species.provokeOnHit)) {
