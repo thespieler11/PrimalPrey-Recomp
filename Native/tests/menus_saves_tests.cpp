@@ -5635,6 +5635,173 @@ void testViewModelAssetKeyWiringAndLastMissionController() {
                 "ctrl_last_mission: failed save traced");
 }
 
+void testTrophyRoomZoneAndMissionSummary() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+
+    ScopedTempDir tmp("tr_zone_mission_summary");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // No active profile -> nullopt.
+    pp::require(!ctrl.buildActiveTrophyZoneSummaryViewModel().has_value(),
+                "trzm: inactive zone summary returns nullopt");
+    pp::require(!ctrl.buildActiveTrophyMissionSummaryViewModel().has_value(),
+                "trzm: inactive mission summary returns nullopt");
+
+    // Blank/whitespace/missing guards.
+    pp::require(!ctrl.buildHunterTrophyZoneSummaryViewModel("").has_value(),
+                "trzm: empty hunter zone summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyZoneSummaryViewModel("   ").has_value(),
+                "trzm: whitespace hunter zone summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyZoneSummaryViewModel("Ghost").has_value(),
+                "trzm: missing hunter zone summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyZoneSummaryViewModel("").has_value(),
+                "trzm: empty backup zone summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyZoneSummaryViewModel("MissingSnap").has_value(),
+                "trzm: missing backup zone summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyMissionSummaryViewModel("").has_value(),
+                "trzm: empty hunter mission summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyMissionSummaryViewModel("   ").has_value(),
+                "trzm: whitespace hunter mission summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyMissionSummaryViewModel("Ghost").has_value(),
+                "trzm: missing hunter mission summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyMissionSummaryViewModel("MissingSnap").has_value(),
+                "trzm: missing backup mission summary returns nullopt");
+
+    // Empty active profile summaries.
+    pp::require(ctrl.createHunter("EmptyZM").ok, "trzm: create EmptyZM");
+    const auto emptyZone = ctrl.buildActiveTrophyZoneSummaryViewModel();
+    pp::require(emptyZone.has_value() &&
+                    emptyZone->screenKey == "active_trophy_zone_summary" &&
+                    emptyZone->rows.empty() &&
+                    emptyZone->summaryLines.size() == 4u &&
+                    emptyZone->summaryLines[1] == "Zones: 0" &&
+                    emptyZone->summaryLines[2] == "Total trophies: 0" &&
+                    emptyZone->summaryLines[3] == "No trophies recorded.",
+                "trzm: empty active zone summary has expected empty text");
+    const auto emptyMission = ctrl.buildActiveTrophyMissionSummaryViewModel();
+    pp::require(emptyMission.has_value() &&
+                    emptyMission->screenKey == "active_trophy_mission_summary" &&
+                    emptyMission->rows.empty() &&
+                    emptyMission->summaryLines.size() == 4u &&
+                    emptyMission->summaryLines[1] == "Missions: 0" &&
+                    emptyMission->summaryLines[2] == "Total trophies: 0" &&
+                    emptyMission->summaryLines[3] == "No trophies recorded.",
+                "trzm: empty active mission summary has expected empty text");
+
+    // Persist a hunter with mixed-case zones/missions and blank entries.
+    HunterProfileState scout;
+    scout.name = "Scout";
+    scout.credits = 2400;
+    scout.trophies = {
+        TrophyRecord{"Rex", "male", 8200, "ZoneB", "M2"},
+        TrophyRecord{"raptor", "female", 410, "zoneb", "m2"},
+        TrophyRecord{"Trike", "female", 6300, "ZoneA", "M1"},
+        TrophyRecord{"Stego", "male", 4800, "", "   "},
+    };
+    pp::profile::saveProfileState(store, scout);
+
+    const auto hunterZone = ctrl.buildHunterTrophyZoneSummaryViewModel("Scout");
+    pp::require(hunterZone.has_value() &&
+                    hunterZone->screenKey == "profile_trophy_zone_summary" &&
+                    hunterZone->creditsBadge == "CREDIT: $2400" &&
+                    hunterZone->rows.size() == 3u,
+                "trzm: hunter zone summary groups into 3 zones");
+    pp::require(hunterZone->summaryLines[0] == "Hunter: Scout" &&
+                    hunterZone->summaryLines[1] == "Zones: 3" &&
+                    hunterZone->summaryLines[2] == "Total trophies: 4",
+                "trzm: hunter zone summary header counts match");
+    // Alphabetical by lowercase key: unknown, zonea, zoneb.
+    pp::require(hunterZone->rows[0].id == "unknown" &&
+                    hunterZone->rows[0].title == "Unknown" &&
+                    hunterZone->rows[0].badge == "1x" &&
+                    hunterZone->rows[0].value == "4800 lbs" &&
+                    hunterZone->rows[0].subtitle == "Count: 1 | Best: Stego 4800 lbs | male",
+                "trzm: blank zone grouped as Unknown");
+    pp::require(hunterZone->rows[1].id == "zonea" &&
+                    hunterZone->rows[1].badge == "1x" &&
+                    hunterZone->rows[1].previewAssetKey == "ssm:trophy_sign_trike",
+                "trzm: zonea row matches Trike");
+    pp::require(hunterZone->rows[2].id == "zoneb" &&
+                    hunterZone->rows[2].badge == "2x" &&
+                    hunterZone->rows[2].value == "8200 lbs" &&
+                    hunterZone->rows[2].previewAssetKey == "ssm:trophy_sign_rex" &&
+                    hunterZone->rows[2].subtitle == "Count: 2 | Best: Rex 8200 lbs | male",
+                "trzm: zoneb groups mixed case and selects heaviest");
+
+    const auto hunterMission = ctrl.buildHunterTrophyMissionSummaryViewModel("Scout");
+    pp::require(hunterMission.has_value() &&
+                    hunterMission->screenKey == "profile_trophy_mission_summary" &&
+                    hunterMission->rows.size() == 3u,
+                "trzm: hunter mission summary groups into 3 missions");
+    pp::require(hunterMission->rows[0].id == "m1" &&
+                    hunterMission->rows[0].badge == "1x" &&
+                    hunterMission->rows[1].id == "m2" &&
+                    hunterMission->rows[1].badge == "2x" &&
+                    hunterMission->rows[1].value == "8200 lbs" &&
+                    hunterMission->rows[2].id == "unknown" &&
+                    hunterMission->rows[2].badge == "1x",
+                "trzm: hunter mission rows ordered alphabetically with counts");
+
+    // Active profile untouched by named hunter queries.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptyZM",
+                "trzm: active profile untouched");
+
+    // Select Scout and verify active helpers with custom titles.
+    pp::require(ctrl.selectHunter("Scout").ok, "trzm: select Scout");
+    const auto activeZone = ctrl.buildActiveTrophyZoneSummaryViewModel("My Zones");
+    pp::require(activeZone.has_value() &&
+                    activeZone->title == "My Zones" &&
+                    activeZone->rows.size() == 3u,
+                "trzm: active zone summary uses custom title");
+    const auto activeMission = ctrl.buildActiveTrophyMissionSummaryViewModel("My Missions");
+    pp::require(activeMission.has_value() &&
+                    activeMission->title == "My Missions" &&
+                    activeMission->rows.size() == 3u,
+                "trzm: active mission summary uses custom title");
+
+    // Backup isolation after clearing live Scout trophies.
+    pp::require(store.backupProfile("Scout", "snap_zm"), "trzm: backup Scout");
+    scout.trophies.clear();
+    pp::profile::saveProfileState(store, scout);
+
+    const auto clearedZone = ctrl.buildHunterTrophyZoneSummaryViewModel("Scout");
+    pp::require(clearedZone.has_value() && clearedZone->rows.empty(),
+                "trzm: cleared live hunter zone summary is empty");
+    const auto backupZone =
+        ctrl.buildProfileBackupTrophyZoneSummaryViewModel("snap_zm", "Snap Zones");
+    pp::require(backupZone.has_value() &&
+                    backupZone->screenKey == "profile_backup_trophy_zone_summary" &&
+                    backupZone->title == "Snap Zones" &&
+                    backupZone->rows.size() == 3u,
+                "trzm: backup zone summary preserved after live clear");
+    const auto backupMission =
+        ctrl.buildProfileBackupTrophyMissionSummaryViewModel("snap_zm", "Snap Missions");
+    pp::require(backupMission.has_value() &&
+                    backupMission->screenKey == "profile_backup_trophy_mission_summary" &&
+                    backupMission->title == "Snap Missions" &&
+                    backupMission->rows.size() == 3u,
+                "trzm: backup mission summary preserved after live clear");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt without throwing.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_zm",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.buildProfileBackupTrophyZoneSummaryViewModel("snap_zm").has_value(),
+                "trzm: corrupt backup zone summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyMissionSummaryViewModel("snap_zm").has_value(),
+                "trzm: corrupt backup mission summary returns nullopt");
+}
+
 } // namespace
 
 static void testLoadoutEquipmentCapEnforcement() {
@@ -12533,6 +12700,7 @@ int main(int argc, char** argv) {
         testTrophyRoomInfoTextExport();
         testTrophyRoomActiveAndPersonalBestsViewModels();
         testTrophyRoomHeaviestAndSpeciesSummary();
+        testTrophyRoomZoneAndMissionSummary();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
