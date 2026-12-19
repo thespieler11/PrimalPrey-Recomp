@@ -15380,6 +15380,266 @@ void testLoadingCoordinatorStagesAndAudioCueRollover() {
     CHECK(cues.history().size() == sizeBeforeIdle);
 }
 
+void testCliPresetFpsCapFovPrecedenceAndFailedParseNonMutation() {
+    using namespace pp::app;
+
+    // 1. Both `--flag value` and `--flag=value` syntax produce identical overrides
+    //    and apply on top of --preset in initializeShellHost.
+    {
+        const char* argvSplit[] = {
+            "app_shell",
+            "--preset", "high_refresh_competitive",
+            "--fps-cap", "165",
+            "--fov", "82.5",
+            "--width", "2560",
+            "--height", "1440",
+        };
+        const char* argvInline[] = {
+            "app_shell",
+            "--preset=high_refresh_competitive",
+            "--fps-cap=165",
+            "--fov=82.5",
+            "--width=2560",
+            "--height=1440",
+        };
+
+        ShellHostSession sSplit{};
+        const auto rSplit = initializeShellHost(sSplit, 11, argvSplit);
+        CHECK(rSplit.ok);
+        CHECK(!rSplit.exitEarly);
+        CHECK(rSplit.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(rSplit.effectiveFpsCap == 165);
+        CHECK(sSplit.controller.shell().display().width == 2560);
+        CHECK(sSplit.controller.shell().display().height == 1440);
+        CHECK(sSplit.controller.shell().display().refreshHz == 240);
+        CHECK(!sSplit.controller.shell().display().vsync);
+        CHECK(approxEq(sSplit.controller.shell().display().verticalFovDegrees, 82.5f));
+        CHECK(sSplit.frameLimiter.isActive());
+        CHECK(sSplit.frameLimiter.config().targetFps == 165);
+        CHECK(rSplit.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(rSplit.startupSummary.find("fpsCap=165") != std::string::npos);
+
+        ShellHostSession sInline{};
+        const auto rInline = initializeShellHost(sInline, 6, argvInline);
+        CHECK(rInline.ok);
+        CHECK(!rInline.exitEarly);
+        CHECK(rInline.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(rInline.effectiveFpsCap == 165);
+        CHECK(sInline.controller.shell().display().width == 2560);
+        CHECK(sInline.controller.shell().display().height == 1440);
+        CHECK(sInline.controller.shell().display().refreshHz == 240);
+        CHECK(!sInline.controller.shell().display().vsync);
+        CHECK(approxEq(sInline.controller.shell().display().verticalFovDegrees, 82.5f));
+        CHECK(sInline.frameLimiter.config().targetFps == 165);
+    }
+
+    // 2. Failed CLI parse does not mutate DisplayConfig or fpsCap in applyCliOverrides.
+    {
+        DisplayConfig display{};
+        display.width = 1920;
+        display.height = 1080;
+        display.refreshHz = 144;
+        display.mode = DisplayMode::Windowed;
+        display.vsync = false;
+        display.verticalFovDegrees = 75.0f;
+        int fpsCap = 120;
+
+        const char* badFov[] = {
+            "app_shell",
+            "--width=3840",
+            "--fps-cap=240",
+            "--fov=999.0",
+        };
+        const auto parsedBad = parseShellCliArgs(4, badFov);
+        CHECK(!parsedBad.ok);
+        applyCliOverrides(parsedBad, display, fpsCap);
+        CHECK(display.width == 1920);
+        CHECK(display.height == 1080);
+        CHECK(display.refreshHz == 144);
+        CHECK(display.mode == DisplayMode::Windowed);
+        CHECK(!display.vsync);
+        CHECK(approxEq(display.verticalFovDegrees, 75.0f));
+        CHECK(fpsCap == 120);
+
+        const char* badPreset[] = {
+            "app_shell",
+            "--preset=ultra_bogus",
+        };
+        const auto parsedBadPreset = parseShellCliArgs(2, badPreset);
+        CHECK(!parsedBadPreset.ok);
+        ShellHostSession badSession{};
+        const auto badStart = initializeShellHost(badSession, 2, badPreset);
+        CHECK(!badStart.ok);
+        CHECK(badStart.exitEarly);
+        CHECK(!badStart.message.empty());
+    }
+}
+
+void testRouterExitingTerminalRejectionAndMenuNavFocusLoss() {
+    using namespace pp::app;
+
+    // 1. Exiting is strictly terminal across every GameStateRouter transition method.
+    {
+        GameStateRouter router;
+        ContractSelection contract{};
+        contract.contractId = "term_01";
+        contract.title = "Terminal State Test";
+        contract.zoneFile = "term.zon";
+
+        CHECK(router.selectContract(contract) == TransitionResult::Ok);
+        CHECK(router.requestExit() == TransitionResult::Ok);
+        CHECK(router.isExiting());
+        CHECK(router.state() == AppState::Exiting);
+        const std::size_t histCount = router.history().size();
+
+        pp::HuntSummary summary{};
+        CHECK(router.selectContract(contract) == TransitionResult::TerminalState);
+        CHECK(router.startLoad() == TransitionResult::TerminalState);
+        CHECK(router.completeLoad() == TransitionResult::TerminalState);
+        CHECK(router.failLoad("late failure") == TransitionResult::TerminalState);
+        CHECK(router.requestPause() == TransitionResult::TerminalState);
+        CHECK(router.resume() == TransitionResult::TerminalState);
+        CHECK(router.completeHunt(summary) == TransitionResult::TerminalState);
+        CHECK(router.restartHunt() == TransitionResult::TerminalState);
+        CHECK(router.backToMenu() == TransitionResult::TerminalState);
+        CHECK(router.requestExit() == TransitionResult::TerminalState);
+
+        CHECK(router.state() == AppState::Exiting);
+        CHECK(router.history().size() == histCount);
+    }
+
+    // 2. MenuNavEdgeTracker resets edge memory on focus loss so held keys do not
+    //    spuriously swallow the next rising edge after focus returns.
+    {
+        ActionBindingTable bindings;
+        MenuNavEdgeTracker tracker;
+
+        RawFrameInput held{};
+        held.focused = true;
+        held.setKey(AppKey::Down, true);
+        held.setKey(AppKey::Enter, true);
+
+        const MenuNavInput first = tracker.sample(held, bindings);
+        CHECK(first.moveNextPressed);
+        CHECK(first.confirmPressed);
+
+        // Still held while focused -> no new edges.
+        const MenuNavInput repeat = tracker.sample(held, bindings);
+        CHECK(!repeat.moveNextPressed);
+        CHECK(!repeat.confirmPressed);
+
+        // Focus loss clears tracker state even though keys remain held in raw input.
+        held.focused = false;
+        const MenuNavInput blurred = tracker.sample(held, bindings);
+        CHECK(!blurred.movePrevPressed);
+        CHECK(!blurred.moveNextPressed);
+        CHECK(!blurred.confirmPressed);
+        CHECK(!blurred.cancelPressed);
+
+        // Regaining focus with keys still held emits clean fresh edges because tracker reset.
+        held.focused = true;
+        const MenuNavInput refocused = tracker.sample(held, bindings);
+        CHECK(refocused.moveNextPressed);
+        CHECK(refocused.confirmPressed);
+    }
+}
+
+void testFrameLimiterModesAndBudgetStatsPercentileReset() {
+    using namespace pp::app;
+
+    // 1. FrameLimiter uncapped vs VSync vs explicit refresh modes.
+    {
+        DisplayConfig display{};
+        display.vsync = true;
+        display.refreshHz = 144;
+
+        FrameLimiter limiter;
+        // VSync on with no override -> software limiter inactive.
+        limiter.configureFromDisplay(display, 0);
+        CHECK(!limiter.isActive());
+        const auto vsyncEval = limiter.evaluate(0.002);
+        CHECK(!vsyncEval.active);
+        CHECK(!vsyncEval.overBudget);
+        CHECK(approxEq(vsyncEval.sleepSeconds, 0.0));
+        CHECK(approxEq(vsyncEval.spinSeconds, 0.0));
+
+        // VSync on with explicit fpsCapOverride -> still inactive (VSync owns pacing).
+        limiter.configureFromDisplay(display, 120);
+        CHECK(!limiter.isActive());
+        CHECK(limiter.config().targetFps == 120);
+        CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / 120.0));
+
+        // VSync off with refreshHz 0 and override 0 -> uncapped, inactive.
+        display.vsync = false;
+        display.refreshHz = 0;
+        limiter.configureFromDisplay(display, 0);
+        CHECK(!limiter.isActive());
+        CHECK(limiter.config().targetFps == 0);
+        CHECK(approxEq(limiter.targetFrameSeconds(), 0.0));
+
+        // VSync off with explicit 240 Hz refresh -> active hybrid sleep/spin.
+        display.refreshHz = 240;
+        limiter.configureFromDisplay(display, 0);
+        CHECK(limiter.isActive());
+        CHECK(limiter.config().targetFps == 240);
+        const double target240 = 1.0 / 240.0;
+        const auto under = limiter.evaluate(0.001);
+        CHECK(under.active);
+        CHECK(!under.overBudget);
+        CHECK(approxEq(under.remainingSeconds, target240 - 0.001));
+        CHECK(under.sleepSeconds > 0.0);
+        CHECK(approxEq(under.sleepSeconds + under.spinSeconds, under.remainingSeconds));
+
+        const auto over = limiter.evaluate(0.010);
+        CHECK(over.active);
+        CHECK(over.overBudget);
+        CHECK(approxEq(over.remainingSeconds, 0.0));
+        CHECK(approxEq(over.sleepSeconds, 0.0));
+        CHECK(approxEq(over.spinSeconds, 0.0));
+    }
+
+    // 2. Win32FrameBudgetStats rolling percentiles & clean reset.
+    {
+        Win32FrameBudgetStats stats;
+        FrameLimiter limiter(FrameLimiterConfig{120, false, 0.0015});
+
+        // Feed 10 ordered frame durations (1ms..10ms).
+        for (int i = 1; i <= 10; ++i) {
+            const auto d = limiter.evaluate(static_cast<double>(i) * 0.001);
+            stats.record(d, AppState::LiveHunt);
+        }
+        CHECK(stats.totalFrames == 10u);
+        CHECK(stats.pacedFrames == 10u);
+        CHECK(stats.overBudgetFrames == 2u); // 9ms and 10ms exceed 8.333ms
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.010));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.0), 0.001));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(1.0), 0.010));
+        const double p50 = stats.recentPercentileElapsedSeconds(0.5);
+        CHECK(p50 >= 0.005 && p50 <= 0.006);
+        const double p95 = stats.recentPercentileElapsedSeconds(0.95);
+        CHECK(p95 >= 0.009 && p95 <= 0.010);
+
+        // Reset clears all counters, per-state buckets, and rolling window.
+        stats.reset();
+        CHECK(stats.totalFrames == 0u);
+        CHECK(stats.pacedFrames == 0u);
+        CHECK(stats.overBudgetFrames == 0u);
+        CHECK(stats.recentCount == 0u);
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.0));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.5), 0.0));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.0));
+        CHECK(stats.stateStats(AppState::LiveHunt).pacedFrames == 0u);
+        CHECK(formatWin32FrameBudgetStats(stats) == "budget=off");
+
+        // Post-reset recording tracks only the new sample.
+        stats.record(limiter.evaluate(0.003), AppState::MainMenu);
+        CHECK(stats.totalFrames == 1u);
+        CHECK(stats.recentCount == 1u);
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.003));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.003));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -15537,6 +15797,9 @@ int main(int argc, char** argv) {
             testSettingsPresetSwitchDiffsAndRevertsRebinds();
             testWin32RawMouseFlagsAndScaleSanitization();
             testLoadingCoordinatorStagesAndAudioCueRollover();
+            testCliPresetFpsCapFovPrecedenceAndFailedParseNonMutation();
+            testRouterExitingTerminalRejectionAndMenuNavFocusLoss();
+            testFrameLimiterModesAndBudgetStatsPercentileReset();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

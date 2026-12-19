@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5484` (`Run-AppShell.ps1 -Action build -Num 5484`): `Exit=0`, `10.54s` (prior: `5481`–`5483` caught `parseAppSettings` `AppSettingsParseResult::ok`, `AppAction::Slot1`/`Slot2`, `std::array` indexing, `collectSettingsDiff(model)`, and `RebindResult::ok`).
-- Full CTest `5485` (`Run-AppShell.ps1 -Action test -Num 5485`): `Exit=0`, `81/81` tests passed (`100%`, `21.4s` elapsed / `21.33s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5486` (`Run-AppShell.ps1 -Action build -Num 5486`): `Exit=0`, `10.69s`.
+- Full CTest `5487` (`Run-AppShell.ps1 -Action test -Num 5487`): `Exit=0`, `81/81` tests passed (`100%`, `20.86s` elapsed / `20.79s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` + `--fps-cap` + `--fov` precedence with both `--flag value` and `--flag=value` syntax and failed-parse non-mutation.
-2. Add a `game_state_router.hpp` + `menu_nav.hpp` test verifying `Exiting` terminal-state rejection across all router transitions and `MenuNavEdgeTracker` reset on focus loss while keys remain held.
-3. Add a `frame_limiter.hpp` + `app_shell_win32_host.hpp` test verifying `FrameLimiter` uncapped vs VSync vs explicit refresh modes and `Win32FrameBudgetStats` rolling percentile bounds after `resetBudgetStats()`.
+1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DPICHANGED` + `WM_DISPLAYCHANGE` + `WM_SIZE` minimize/restore sequences during an open `PauseMenu` settings overlay preserve dirty edits and focus state.
+2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `buildShellHudViewState` and `formatShellHudStatusLine` across `MainMenu`, `ContractBriefing`, `Loading`, `LiveHunt`, `PauseMenu`, and `TrophySummary` with controller vs keyboard prompt families.
+3. Add a `app_settings.hpp` + `settings_menu_model.hpp` test verifying malformed/partial INI files keep safe defaults for missing keys while still applying valid keys and round-tripping all 23 action bindings verbatim.
