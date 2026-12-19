@@ -3,6 +3,7 @@
 #include "ui/career_flow.hpp"
 #include "ui/screen_models.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -55,7 +56,9 @@ public:
         desc.equippedWeaponIds.reserve(briefing.equippedWeaponIds.size() + 1u);
         for (const auto& wid : briefing.equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty()) {
+            if (!trimmed.empty() &&
+                std::find(desc.equippedWeaponIds.begin(), desc.equippedWeaponIds.end(), trimmed) ==
+                    desc.equippedWeaponIds.end()) {
                 desc.equippedWeaponIds.emplace_back(trimmed);
             }
         }
@@ -68,7 +71,9 @@ public:
         desc.equippedEquipmentIds.reserve(briefing.equippedEquipmentIds.size());
         for (const auto& eid : briefing.equippedEquipmentIds) {
             const std::string_view trimmed = trimAscii(eid);
-            if (!trimmed.empty()) {
+            if (!trimmed.empty() &&
+                std::find(desc.equippedEquipmentIds.begin(), desc.equippedEquipmentIds.end(), trimmed) ==
+                    desc.equippedEquipmentIds.end()) {
                 desc.equippedEquipmentIds.emplace_back(trimmed);
             }
         }

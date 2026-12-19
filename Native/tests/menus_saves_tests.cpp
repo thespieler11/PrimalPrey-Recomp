@@ -16998,6 +16998,69 @@ void testSandboxNonLayoutMutatorTrimming() {
                 "mut-trim: upsertLayoutRecord trims mode/target/screenRef");
 }
 
+void testLoadoutIdDeduplication() {
+    using pp::ui::CareerCatalog;
+    using pp::ui::CareerFlow;
+    using pp::ui::CareerSessionBridge;
+    using pp::ui::ContractEntry;
+    using pp::ui::HuntBriefingData;
+    using pp::ui::HunterProfileState;
+
+    CareerFlow flow;
+    HunterProfileState profile;
+    profile.name = "DedupHunter";
+    profile.ownedWeapons = {"Rifle", "Trank"};
+    profile.ownedEquipment = {"CoverScent", "Compass"};
+    profile.equippedWeaponId = "  Rifle  ";
+    profile.equippedWeaponIds = {" Rifle ", "Trank", "Rifle", "   ", "\tTrank\t"};
+    profile.equippedEquipmentIds = {"CoverScent", "Compass"};
+    const auto selRes = flow.selectProfile(profile);
+    pp::require(selRes.ok, "dedup: selectProfile should succeed");
+    pp::require(flow.activeProfile().has_value(), "dedup: activeProfile missing");
+    pp::require(flow.activeProfile()->equippedWeaponId == "Rifle",
+                "dedup: equippedWeaponId should be trimmed");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 2u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "Rifle" &&
+                    flow.activeProfile()->equippedWeaponIds[1] == "Trank",
+                "dedup: selectProfile should trim and deduplicate equippedWeaponIds");
+
+    CareerCatalog catalog;
+    ContractEntry contract;
+    contract.objectName = "Mission11";
+    contract.displayName = "Test Hunt";
+    contract.mapName = "Zone1";
+    catalog.contracts.push_back(contract);
+    pp::require(flow.transitionTo(pp::ui::ScreenId::ContractSelect).ok,
+                "dedup: transitionTo ContractSelect failed");
+    pp::require(flow.selectContract(catalog, "Mission11").ok, "dedup: selectContract failed");
+    // Simulate a caller mutating activeProfile()->equippedWeaponIds directly with duplicates.
+    flow.activeProfile()->equippedWeaponIds = {" Rifle ", "Rifle", " Trank ", "Trank"};
+    pp::require(flow.enterHuntBriefing().ok, "dedup: enterHuntBriefing failed");
+    const auto& brief = *flow.currentBriefing();
+    pp::require(brief.equippedWeaponIds.size() == 2u &&
+                    brief.equippedWeaponIds[0] == "Rifle" &&
+                    brief.equippedWeaponIds[1] == "Trank",
+                "dedup: enterHuntBriefing should trim and deduplicate equippedWeaponIds");
+
+    HuntBriefingData rawBrief;
+    rawBrief.hunterName = "DedupHunter";
+    rawBrief.contractObjectName = "Mission11";
+    rawBrief.mapName = "Zone1";
+    rawBrief.equippedWeaponId = " Rifle ";
+    rawBrief.equippedWeaponIds = {"Rifle", " Rifle ", "Trank", " ", "Trank"};
+    rawBrief.equippedEquipmentIds = {" CoverScent ", "CoverScent", "Compass", "\t", " Compass"};
+    const auto desc = CareerSessionBridge::buildDescriptor(rawBrief);
+    pp::require(desc.isValid(), "dedup: HuntLaunchDescriptor should be valid");
+    pp::require(desc.equippedWeaponIds.size() == 2u &&
+                    desc.equippedWeaponIds[0] == "Rifle" &&
+                    desc.equippedWeaponIds[1] == "Trank",
+                "dedup: buildDescriptor should trim and deduplicate equippedWeaponIds");
+    pp::require(desc.equippedEquipmentIds.size() == 2u &&
+                    desc.equippedEquipmentIds[0] == "CoverScent" &&
+                    desc.equippedEquipmentIds[1] == "Compass",
+                "dedup: buildDescriptor should trim and deduplicate equippedEquipmentIds");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17152,6 +17215,7 @@ int main(int argc, char** argv) {
         testSandboxBindHelperTrimming();
         testSandboxLayoutMutatorTrimming();
         testSandboxNonLayoutMutatorTrimming();
+        testLoadoutIdDeduplication();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

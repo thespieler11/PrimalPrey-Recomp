@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6104`: all targets compiled and linked cleanly (`Exit=0`, `10.99s`).
+- Full CTest run `6105`: **81/81 passed (100%)** (`21.06 sec`; `menus_saves_synthetic` `2.85 sec`).
+- Earlier runs: `6102` (build OK, `11.2s`), `6103` (`menus_saves_synthetic` failed: new `testLoadoutIdDeduplication` needed `transitionTo(ScreenId::ContractSelect)` before `enterHuntBriefing()`; fixed before `6104`).
 - Build `6100`: all targets compiled and linked cleanly (`Exit=0`, `11.04s`).
 - Full CTest run `6101`: **81/81 passed (100%)** (`21.44 sec`; `menus_saves_synthetic` `2.92 sec`).
 - Build `6096`: all targets compiled and linked cleanly (`Exit=0`, `10.95s`).

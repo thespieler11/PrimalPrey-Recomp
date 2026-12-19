@@ -459,7 +459,8 @@ public:
         cleanWeaponIds.reserve(profile.equippedWeaponIds.size() + 1u);
         for (const auto& wid : profile.equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty()) {
+            if (!trimmed.empty() &&
+                std::find(cleanWeaponIds.begin(), cleanWeaponIds.end(), trimmed) == cleanWeaponIds.end()) {
                 cleanWeaponIds.emplace_back(trimmed);
             }
         }
@@ -690,7 +691,9 @@ public:
         b.equippedWeaponIds.reserve(activeProfile_->equippedWeaponIds.size() + 1u);
         for (const auto& wid : activeProfile_->equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty()) {
+            if (!trimmed.empty() &&
+                std::find(b.equippedWeaponIds.begin(), b.equippedWeaponIds.end(), trimmed) ==
+                    b.equippedWeaponIds.end()) {
                 b.equippedWeaponIds.emplace_back(trimmed);
             }
         }
