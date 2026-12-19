@@ -4412,11 +4412,28 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(pp::kClientPhysicsTiltScaleAlt, 0.3, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsTiltScaleDefault, 0.5, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsTurnDeadzone, 0.05, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsTurnStepEpsilon, 0.0001, 1e-9);
         FR_REQUIRE_NEAR(pp::kClientPhysicsSnapTurnDegPerSec, 180.0, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsPitchSlopeRefDeg, 90.0, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedBase, 100.0, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedMinRange, 50.0, 1e-6);
         FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedMaxRange, 70.0, 1e-6);
+
+        FR_REQUIRE(!pp::shouldApplyClientPhysicsTurnStep(0.0f));
+        FR_REQUIRE(!pp::shouldApplyClientPhysicsTurnStep(0.00009f));
+        FR_REQUIRE(!pp::shouldApplyClientPhysicsTurnStep(-0.00009f));
+        FR_REQUIRE(pp::shouldApplyClientPhysicsTurnStep(0.00011f));
+        FR_REQUIRE(pp::shouldApplyClientPhysicsTurnStep(-0.00011f));
+        FR_REQUIRE(!pp::shouldApplyClientPhysicsTurnStep(std::numeric_limits<float>::quiet_NaN()));
+
+        // Proximity clamp 0x0042B29F..0x0042B3CC: active below 70.0f, blends linearly 50..70, floored at minFloor*|v|.
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(10.0f, 70.0f, 0.2f, true), 10.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(10.0f, 60.0f, 0.2f, true), 5.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(-10.0f, 60.0f, 0.2f, true), -5.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(10.0f, 52.0f, 0.2f, true), 2.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(10.0f, 40.0f, 0.2f, true), 2.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(10.0f, 40.0f, 0.2f, false), 10.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsProximityClamp(std::numeric_limits<float>::quiet_NaN(), 60.0f, 0.2f, true), 0.0, 1e-6);
 
         FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(0.049f, 0.1f), 0.0, 1e-6);
         FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(-0.049f, 0.1f), 0.0, 1e-6);

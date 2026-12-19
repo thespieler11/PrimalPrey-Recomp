@@ -144,12 +144,46 @@ inline constexpr float kClientPhysicsTurnRateScale = 40.0f;       // 0x005C16D0 
 inline constexpr float kClientPhysicsTiltScaleAlt = 0.3f;         // 0x3E99999A @ 0x0042AF9C (when 0x411000 != 0)
 inline constexpr float kClientPhysicsTiltScaleDefault = 0.5f;     // 0x3F000000 @ 0x0042AFB1, 0x0042AFBD
 inline constexpr double kClientPhysicsTurnDeadzone = 0.05;        // 0x005C16C8 @ 0x0042AFE1
+inline constexpr double kClientPhysicsTurnStepEpsilon = 0.0001;   // 0x005C10B8 @ 0x0042B05A
 inline constexpr float kClientPhysicsSnapTurnDegPerSec = 180.0f;  // 0x005C16B0 @ 0x0042B00A, 0x0042B018
 inline constexpr float kClientPhysicsPitchSlopeRefDeg = 90.0f;    // 0x005C16C0 @ 0x0042B158, 0x0042B1A2
 inline constexpr float kClientPhysicsSpeedBase = 100.0f;          // 0x005C16A8 @ 0x0042B2CB, 0x0042B2DA
 inline constexpr float kClientPhysicsSpeedMinRange = 50.0f;       // 100.0f / 2.0f @ 0x0042B2CB..0x0042B2D7
 inline constexpr float kClientPhysicsSpeedMaxRange = 70.0f;       // 100.0f * 0.7f @ 0x0042B2DA..0x0042B2E6 (0x005C16D4)
 inline constexpr float kClientPhysicsArcRefHalfAngleDeg = 45.0f;  // 180.0f - 45.0f - 90.0f @ 0x0042B3E8..0x0042B3F4
+
+// Mirrors 0x0042B049..0x0042B065: returns true when |turnStepDeg| > 0.0001 (rotation applied).
+inline bool shouldApplyClientPhysicsTurnStep(float turnStepDeg) noexcept {
+    if (!std::isfinite(turnStepDeg)) {
+        return false;
+    }
+    return std::abs(static_cast<double>(turnStepDeg)) > kClientPhysicsTurnStepEpsilon;
+}
+
+// Mirrors 0x0042B29F..0x0042B3CC: proximity speed clamp helper.
+// Indirect helpers 0x0079E0E4 = min(float, float) and 0x0079E0E8 = max(float, float)
+// (also used as AABB min/max in 0x005117C5..0x00511841).
+// Callers 0x0042A806/0x0042A826/0x0042A846/0x0042AEE6/0x0042AF06 pass minFloor = 1.0f / [this+0x14].
+inline float computeClientPhysicsProximityClamp(float value,
+                                                float distance,
+                                                float minFloor,
+                                                bool activeTarget) noexcept {
+    if (!std::isfinite(value) || !std::isfinite(distance) || !std::isfinite(minFloor)) {
+        return 0.0f;
+    }
+    if (!activeTarget || distance >= kClientPhysicsSpeedMaxRange) {
+        return value;
+    }
+    const float sign = (value > 0.0f) ? 1.0f : -1.0f;
+    const float span = kClientPhysicsSpeedMaxRange - kClientPhysicsSpeedMinRange; // 20.0f
+    const float rawFactor = (distance - kClientPhysicsSpeedMinRange) / span;
+    const float factor = (rawFactor < 1.0f) ? rawFactor : 1.0f; // call [0x79E0E4] = min(1.0f, rawFactor)
+    const float mag = std::abs(value);
+    const float scaled = factor * mag;
+    const float floorVal = minFloor * mag;
+    const float clampedMag = (floorVal > scaled) ? floorVal : scaled; // call [0x79E0E8] = max(floorVal, scaled)
+    return sign * clampedMag;
+}
 
 // Mirrors 0x0042AFE1..0x0042B049: deadzone 0.05, snaps turn step to +/-180 deg/s * dtSeconds.
 inline float computeClientPhysicsSnapTurnStepDeg(float input, float dtSeconds) noexcept {

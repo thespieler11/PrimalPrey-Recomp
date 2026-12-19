@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SClientPhysics` proximity clamp `0x0042B29F..0x0042B3CC`, turn-step epsilon `0x0042B05A`, and identify `0x0079E0E4`/`0x0079E0E8`)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - Identified indirect float helpers called by `SClientPhysics` and `SD3D6Parser`:
+    - `0x0079E0E4`: `min(float, float)` (used in AABB `minX/minY/minZ` loop `0x005117C5..0x0051182A` and in `0x0042B35D` for `min(1.0f, (dist - 50.0f) / 20.0f)`).
+    - `0x0079E0E8`: `max(float, float)` (used in AABB `maxX/maxY/maxZ` loop `0x005117DF..0x00511841` and in `0x0042B39F` for `max(minFloor * |v|, factor * |v|)`).
+  - Verified callers of `0x0042B29F` (`0x0042A806`, `0x0042A826`, `0x0042A846`, `0x0042AEE6`, `0x0042AF06`) pass `minFloor = 1.0f / [this+0x14]`.
+  - Verified `0x0042B049..0x0042B065` skips applying rotation when `fabs(turnStepDeg) <= 0.0001` (`f64` at `0x005C10B8`).
+  - Also located `eyelevel` command handler at `0x004343BC` calling setter `0x0040E947`, which writes `[this+0x100]` and compares against `[this+0xC8]` (follow-up target).
+- **Changed:**
+  - `Native/core/ground_walk.hpp`: added `kClientPhysicsTurnStepEpsilon = 0.0001`, `shouldApplyClientPhysicsTurnStep(float)`, and `computeClientPhysicsProximityClamp(float value, float distance, float minFloor, bool activeTarget)`.
+  - `Native/tests/field_runtime_tests.cpp`: added regression assertions covering `kClientPhysicsTurnStepEpsilon`, `shouldApplyClientPhysicsTurnStep`, and `computeClientPhysicsProximityClamp` (above/at/below `70.0f`, linear blend `50..70`, floor clamp, negative input, inactive target, NaN).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3072` (`x64 Release build`): `Exit=0`, `20.44s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3073` (`x64 Release test`): `Exit=0`, `20.75s` (`20.67s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3074` (`Win32 Release build`): `Exit=0`, `9.51s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3075` (`Win32 Release test`): `Exit=0`, `1.82s` (`1.74s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Runtime initialization site of `0x0079E0E4`/`0x0079E0E8` (no direct `.text` writes found; identity proved from AABB min/max loop `0x005117B5..0x0051184E`), full `SPlayer` movement/eye-height/slope parity (`0x0040E947` / `[this+0x100]`), and `CoverScent` multiplier (`0x0046A31F`/`0x0046A706`).
+
 ## 2026-12-19 (Verify `SDXSound3DListener` rolloff factor default & real-map `--night-vision` shader tint capture)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SDXSound3DListener` DirectSound3D listener COM wrappers identified in `0x00592EE0..0x00593081`:
