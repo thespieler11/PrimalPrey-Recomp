@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Fix `Missions.sss` `aliveFlag == 2` bug, map `special` flags `1`/`4`, and bind species weight/bitmask table)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
+  - Lines 8-9: `special == 1` is an egg mission (used in `Mission15`: `Styracosaurus 75 dontCare 2 0 23 0 0 0 1 2 0`), and `special == 4` is a pay-by-the-pound special.
+  - Lines 19-29: stock 9-species weight ranges (lbs) and `OtherDinos` bitmasks (`Gastonia=1`, `Utahraptor=2`, `Styracosaurus=4`, `Iguanodon=8`, `Troodon=16`, `Triceratops=32`, `Quetzalcoatlus=64`, `Lambeosaurus=128`, `TRex=256`).
+  - Trigger `aliveFlag`: `1` = alive/tranquilized required (`Mission11`, `Mission12`, `Mission21`, `Mission45`), `2` = dead/corpse/trophy (`Mission13`, `Mission14`, `Mission16`, `Mission23`, `Mission44`), `0` = either (`Mission43`). Previously `adaptHuntMissionSpec` checked `trig.aliveFlag != 0`, mistakenly treating all `aliveFlag == 2` lethal/corpse/trophy missions as `SedatedOnly`.
+- **Changed:**
+  - `Native/core/hunt.hpp`: added `MissionSpecialKind` (`None=0`, `EggMission=1`, `PayByPound=4`), `missionSpecialKindFromFlag`, `MissionSpeciesWeightRange`, `kMissionSpeciesWeightRanges` (9 species), and `findMissionSpeciesWeightRange`.
+  - `Native/core/field_objectives.hpp`: changed `const bool aliveRequired = (trig.aliveFlag != 0);` to `(trig.aliveFlag == 1);`; mapped `MissionSpecialKind::EggMission` (`1`) to `obj.filter.groupTag = "egg"` and stopped warning on known flags `1` and `4` (unknown non-zero flags still warn).
+  - `Native/tests/field_objectives_tests.cpp`: added assertions for `aliveFlag == 2` -> `DefeatedOnly`, `special == 1` -> `groupTag == "egg"` (no warning), `special == 4` (no warning), `missionSpecialKindFromFlag`, and `findMissionSpeciesWeightRange`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3103` (`x64 Release build`): `Exit=0`, `28.45s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3104` (`x64 Release test`): `Exit=0`, `21.48s` (`21.41s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3105` (`Win32 Release build`): `Exit=0`, `10.36s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3106` (`Win32 Release test`): `Exit=0`, `1.15s` (`1.08s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Open-ended `quantity == 0` missions (`Mission15`, `Mission33`, `Mission36`, `Mission43`, `Mission46`) are still rejected by `validateMissionConfig` (`targetCount >= 1`); pay-by-the-pound (`special == 4`) reward formula and `winweight`/`wintime` runtime semantics pending original binary verification; weapon fire-rate/magazine/reload/zoom constants (`SDW*` constructors not yet in `_local_disasm/`).
+
 ## 2026-12-19 (Bind remaining `Missions.sss` metadata/threshold fields and add typed `weather.sss` loader)
 - **Game-data & string-table evidence:**
   - `H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`: bound `desc` (`description`), `dinodesc` (`dinoDescription`, original binary string table `0x005EEA48` / `0x005FA890`), `image` (`imageName`), `winweight` (`winWeightLbs`, pounds), and `wintime` (`winTimeSeconds`, seconds) into `MissionSpec` with strict non-negative integer parsing. No unverified win/fail behavior guessed for `winweight`/`wintime`.

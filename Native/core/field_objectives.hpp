@@ -669,7 +669,11 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         if (options.applyWeightReqAsMinimum && trig.weightReq > 0) {
             obj.filter.minWeight = static_cast<float>(trig.weightReq);
         }
-        const bool aliveRequired = (trig.aliveFlag != 0);
+        // Stock Missions.sss trigger alive flag:
+        //   1 = alive/tranquilized required (e.g. Mission11, Mission12, Mission21, Mission45)
+        //   2 = dead/corpse/trophy (e.g. Mission13, Mission14, Mission16, Mission23, Mission44)
+        //   0 = either (e.g. Mission43) -> falls back to options.lethalTriggerOutcome
+        const bool aliveRequired = (trig.aliveFlag == 1);
         obj.outcomeReq = aliveRequired ? options.aliveTriggerOutcome : options.lethalTriggerOutcome;
         obj.failOnWrongOutcome = aliveRequired ? options.failOnWrongOutcomeForAliveTriggers
                                                : options.failOnWrongOutcomeForLethalTriggers;
@@ -679,7 +683,14 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         }
         obj.reward = static_cast<std::int64_t>(trig.pay);
 
-        if (trig.special != 0) {
+        // Verified Missions.sss special flags (lines 8-9):
+        //   1 = egg mission (e.g. Mission15)
+        //   4 = pay-by-the-pound special (scoring formula pending exe verification)
+        if (trig.special == static_cast<std::int32_t>(MissionSpecialKind::EggMission)) {
+            obj.filter.groupTag = "egg";
+        } else if (trig.special == static_cast<std::int32_t>(MissionSpecialKind::PayByPound)) {
+            // Recognized flag; pay-by-the-pound reward calculation pending exe verification.
+        } else if (trig.special != 0) {
             out.warnings.push_back("trigger '" + obj.id + "' carries unmapped special=" +
                                    std::to_string(trig.special));
         }

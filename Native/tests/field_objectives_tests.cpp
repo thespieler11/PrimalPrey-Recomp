@@ -757,6 +757,67 @@ void testHuntAdapterAndShotTraceBridge() {
     FO_REQUIRE(need2.config.objectives[0].filter.speciesTag == "Gastonia");
     FO_REQUIRE(need2.config.objectives[0].filter.sex == pp::TargetSexReq::Any);
     FO_REQUIRE(need2.config.objectives[0].outcomeReq == pp::ObjectiveOutcomeReq::SedatedOnly);
+
+    // 6. Stock Missions.sss aliveFlag==2 (dead/trophy), special=1 (egg), special=4 (pay-by-pound),
+    //    and species weight/bitmask table (lines 8-9, 19-29).
+    const std::string specialMissionsSss =
+        "object MissionBase\n"
+        "{\n"
+        "    set mapname \"cretaceous13\"\n"
+        "}\n"
+        "object MissionCorpse:MissionBase\n"
+        "{\n"
+        "    set name \"Corpse Contract\"\n"
+        "    set trigger1 \"Utahraptor 1000 dontCare 2 1 133 0 0 0 0 1 0\"\n"
+        "}\n"
+        "object MissionEgg:MissionBase\n"
+        "{\n"
+        "    set name \"Egg Contract\"\n"
+        "    set trigger1 \"Styracosaurus 75 dontCare 2 1 23 0 0 0 1 2 0\"\n"
+        "}\n"
+        "object MissionPound:MissionBase\n"
+        "{\n"
+        "    set name \"Pound Contract\"\n"
+        "    set trigger1 \"TRex 500 male 2 1 256 0 0 0 4 3 0\"\n"
+        "}\n";
+    const pp::MissionScript specialScript = pp::parseMissionScript(specialMissionsSss);
+
+    const auto corpseRes = pp::adaptHuntMissionByName(specialScript, "MissionCorpse");
+    FO_REQUIRE(corpseRes.ok);
+    FO_REQUIRE(corpseRes.config.objectives.size() == 1u);
+    FO_REQUIRE(corpseRes.config.objectives[0].outcomeReq == pp::ObjectiveOutcomeReq::DefeatedOnly);
+    FO_REQUIRE(!corpseRes.config.objectives[0].failOnWrongOutcome);
+    FO_REQUIRE(corpseRes.warnings.empty());
+
+    const auto eggRes = pp::adaptHuntMissionByName(specialScript, "MissionEgg");
+    FO_REQUIRE(eggRes.ok);
+    FO_REQUIRE(eggRes.config.objectives.size() == 1u);
+    FO_REQUIRE(eggRes.config.objectives[0].filter.groupTag == "egg");
+    FO_REQUIRE(eggRes.config.objectives[0].outcomeReq == pp::ObjectiveOutcomeReq::DefeatedOnly);
+    FO_REQUIRE(eggRes.warnings.empty());
+
+    const auto poundRes = pp::adaptHuntMissionByName(specialScript, "MissionPound");
+    FO_REQUIRE(poundRes.ok);
+    FO_REQUIRE(poundRes.warnings.empty());
+
+    FO_REQUIRE(pp::missionSpecialKindFromFlag(0) == pp::MissionSpecialKind::None);
+    FO_REQUIRE(pp::missionSpecialKindFromFlag(1) == pp::MissionSpecialKind::EggMission);
+    FO_REQUIRE(pp::missionSpecialKindFromFlag(4) == pp::MissionSpecialKind::PayByPound);
+    FO_REQUIRE(pp::missionSpecialKindFromFlag(7) == pp::MissionSpecialKind::None);
+
+    const auto* gasW = pp::findMissionSpeciesWeightRange(pp::DinosaurSpecies::Gastonia);
+    FO_REQUIRE(gasW != nullptr && gasW->otherDinosBit == 1u &&
+               gasW->femaleMinLbs == 3500 && gasW->femaleMaxLbs == 4500 &&
+               gasW->maleMinLbs == 3500 && gasW->maleMaxLbs == 4500);
+    const auto* styW = pp::findMissionSpeciesWeightRange(pp::DinosaurSpecies::Styracosaurus);
+    FO_REQUIRE(styW != nullptr && styW->otherDinosBit == 4u &&
+               styW->femaleMinLbs == 5500 && styW->femaleMaxLbs == 6500 &&
+               styW->maleMinLbs == 4500 && styW->maleMaxLbs == 5500);
+    const auto* rexW = pp::findMissionSpeciesWeightRange(pp::DinosaurSpecies::TRex);
+    FO_REQUIRE(rexW != nullptr && rexW->otherDinosBit == 256u &&
+               rexW->femaleMinLbs == 9000 && rexW->femaleMaxLbs == 11000 &&
+               rexW->maleMinLbs == 13000 && rexW->maleMaxLbs == 15000);
+    FO_REQUIRE(pp::findMissionSpeciesWeightRange(pp::DinosaurSpecies::Unknown) == nullptr);
 }
 
 void testValidationAndFailClosed() {

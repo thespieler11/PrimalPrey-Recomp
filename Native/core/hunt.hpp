@@ -684,6 +684,58 @@ inline std::vector<DinosaurSpecies> decodeOtherDinosMask(std::uint32_t mask) {
 // Typed Missions.sss Reader (via pp::sss)
 // ---------------------------------------------------------------------------
 
+// Verified Missions.sss special flag values (lines 8-9):
+//   0 = normal mission trigger
+//   1 = egg mission (e.g. Mission15 "Styracosaurus Eggs")
+//   4 = pay-by-the-pound special
+enum class MissionSpecialKind : std::int32_t {
+    None = 0,
+    EggMission = 1,
+    PayByPound = 4,
+};
+
+inline constexpr MissionSpecialKind missionSpecialKindFromFlag(std::int32_t flag) noexcept {
+    switch (flag) {
+        case 0: return MissionSpecialKind::None;
+        case 1: return MissionSpecialKind::EggMission;
+        case 4: return MissionSpecialKind::PayByPound;
+        default: return MissionSpecialKind::None;
+    }
+}
+
+// Verified stock Missions.sss species weight ranges (pounds) and OtherDinos bitmask
+// (H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss lines 19-29).
+struct MissionSpeciesWeightRange {
+    DinosaurSpecies species = DinosaurSpecies::Unknown;
+    std::uint32_t otherDinosBit = 0u;
+    std::int32_t femaleMinLbs = 0;
+    std::int32_t femaleMaxLbs = 0;
+    std::int32_t maleMinLbs = 0;
+    std::int32_t maleMaxLbs = 0;
+};
+
+inline constexpr std::array<MissionSpeciesWeightRange, 9> kMissionSpeciesWeightRanges{{
+    {DinosaurSpecies::Gastonia,        1u,   3500,  4500,  3500,  4500},
+    {DinosaurSpecies::Utahraptor,      2u,    400,   600,   400,   600},
+    {DinosaurSpecies::Styracosaurus,   4u,   5500,  6500,  4500,  5500},
+    {DinosaurSpecies::Iguanodon,       8u,   9500, 10500,  9500, 10500},
+    {DinosaurSpecies::Troodon,        16u,     60,    80,    60,    80},
+    {DinosaurSpecies::Triceratops,    32u,  11500, 12500,  9500, 10500},
+    {DinosaurSpecies::Quetzalcoatlus, 64u,    200,   300,   200,   300},
+    {DinosaurSpecies::Lambeosaurus,  128u,  15500, 16500, 15500, 16500},
+    {DinosaurSpecies::TRex,          256u,   9000, 11000, 13000, 15000},
+}};
+
+inline constexpr const MissionSpeciesWeightRange* findMissionSpeciesWeightRange(
+    DinosaurSpecies species) noexcept {
+    for (const auto& entry : kMissionSpeciesWeightRanges) {
+        if (entry.species == species) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 // Verified 12-token Missions.sss trigger string parsed by Mission_ParseTrigger (004AA9F8).
 struct MissionTrigger {
     std::string key;
