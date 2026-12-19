@@ -492,6 +492,195 @@ public:
         return vm;
     }
 
+    TransitionResult deleteHunterEpisodeMarker(std::string_view hunterName,
+                                               int firstDigit,
+                                               int secondDigit) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(hunterName)) {
+            return failAndTrace(cur, cur, "delete_episode_marker", hunterName,
+                                "hunter name must not be empty");
+        }
+        const std::string target =
+            std::string(hunterName) + ":" + std::to_string(firstDigit) + std::to_string(secondDigit);
+        bool removed = false;
+        try {
+            if (!store_.profileExists(hunterName)) {
+                return failAndTrace(cur, cur, "delete_episode_marker", target,
+                                    "hunter profile not found: " + std::string(hunterName));
+            }
+            removed = store_.deleteProfileEpisodeMarker(hunterName, firstDigit, secondDigit);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "delete_episode_marker", target, ex.what());
+        }
+        if (!removed) {
+            return failAndTrace(cur, cur, "delete_episode_marker", target,
+                                "episode marker not found: " + target);
+        }
+        lastStatus_ = "Deleted episode marker " + target;
+        recordTrace(cur, cur, "delete_episode_marker", target, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    TransitionResult clearHunterEpisodeMarkers(std::string_view hunterName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(hunterName)) {
+            return failAndTrace(cur, cur, "clear_episode_markers", hunterName,
+                                "hunter name must not be empty");
+        }
+        std::size_t removed = 0;
+        try {
+            if (!store_.profileExists(hunterName)) {
+                return failAndTrace(cur, cur, "clear_episode_markers", hunterName,
+                                    "hunter profile not found: " + std::string(hunterName));
+            }
+            removed = store_.clearProfileEpisodeMarkers(hunterName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_episode_markers", hunterName, ex.what());
+        }
+        lastStatus_ = "Cleared " + std::to_string(removed) + " episode marker(s) for " +
+                      std::string(hunterName);
+        recordTrace(cur, cur, "clear_episode_markers", hunterName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Non-throwing wrapper around profile::diffProfiles().
+    profile::ProfileDiff diffHunters(std::string_view baseHunter,
+                                     std::string_view otherHunter) const {
+        try {
+            return profile::diffProfiles(store_, baseHunter, otherHunter);
+        } catch (const std::exception& ex) {
+            profile::ProfileDiff failed;
+            failed.baseName = std::string(baseHunter);
+            failed.otherName = std::string(otherHunter);
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = ex.what();
+            return failed;
+        }
+    }
+
+    ScreenViewModel buildProfileDiffViewModel(
+        std::string_view baseHunter,
+        std::string_view otherHunter,
+        std::string_view title = "Profile Differences") const {
+        const profile::ProfileDiff diff = diffHunters(baseHunter, otherHunter);
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = "profile_diff";
+        vm.title = std::string(title);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+
+        vm.summaryLines.push_back("Base: " + diff.baseName + " | Other: " + diff.otherName);
+
+        if (!diff.valid) {
+            vm.summaryLines.push_back("Error: " + diff.error);
+            ScreenRow row;
+            row.id = "diff_error";
+            row.title = "Diff failed";
+            row.subtitle = diff.error;
+            row.badge = "Error";
+            vm.rows.push_back(std::move(row));
+            return vm;
+        }
+
+        if (diff.equal) {
+            vm.summaryLines.push_back("No differences found.");
+            ScreenRow row;
+            row.id = "diff_equal";
+            row.title = "Profiles match";
+            row.subtitle = diff.baseName + " and " + diff.otherName + " have identical state";
+            row.badge = "Equal";
+            vm.rows.push_back(std::move(row));
+            return vm;
+        }
+
+        if (diff.creditsChanged) {
+            vm.creditsBadge = formatCreditsBadge(diff.otherCredits);
+            ScreenRow row;
+            row.id = "diff_credits";
+            row.title = "Credits";
+            row.subtitle = std::to_string(diff.baseCredits) + " -> " +
+                           std::to_string(diff.otherCredits);
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+        if (diff.totalEarnedChanged) {
+            ScreenRow row;
+            row.id = "diff_total_earned";
+            row.title = "Total Earned";
+            row.subtitle = std::to_string(diff.baseTotalEarned) + " -> " +
+                           std::to_string(diff.otherTotalEarned);
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+        if (diff.unlockedEpisodeChanged) {
+            ScreenRow row;
+            row.id = "diff_episode";
+            row.title = "Unlocked Episode";
+            row.subtitle = "E" + std::to_string(diff.baseUnlockedEpisode.baseEpisode) +
+                           "M" + std::to_string(diff.baseUnlockedEpisode.subEpisode) + " -> E" +
+                           std::to_string(diff.otherUnlockedEpisode.baseEpisode) +
+                           "M" + std::to_string(diff.otherUnlockedEpisode.subEpisode);
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+        if (diff.equippedWeaponChanged) {
+            ScreenRow row;
+            row.id = "diff_equipped_weapon";
+            row.title = "Equipped Weapon";
+            row.subtitle = (diff.baseEquippedWeaponId.empty() ? "None" : diff.baseEquippedWeaponId) +
+                           " -> " +
+                           (diff.otherEquippedWeaponId.empty() ? "None" : diff.otherEquippedWeaponId);
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+        if (diff.equippedWeaponsChanged) {
+            ScreenRow row;
+            row.id = "diff_equipped_weapons";
+            row.title = "Equipped Weapon Slots";
+            row.subtitle = std::to_string(diff.baseEquippedWeaponIds.size()) + " -> " +
+                           std::to_string(diff.otherEquippedWeaponIds.size()) + " slot(s)";
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+        if (diff.trophyCountChanged) {
+            ScreenRow row;
+            row.id = "diff_trophy_count";
+            row.title = "Trophy Count";
+            row.subtitle = std::to_string(diff.baseTrophyCount) + " -> " +
+                           std::to_string(diff.otherTrophyCount);
+            row.badge = "Changed";
+            vm.rows.push_back(std::move(row));
+        }
+
+        auto pushDiffItems = [&vm](const std::string& prefix,
+                                   const std::string& badge,
+                                   const std::vector<std::string>& items) {
+            for (const auto& item : items) {
+                ScreenRow row;
+                row.id = prefix + ":" + item;
+                row.title = item;
+                row.subtitle = prefix;
+                row.badge = badge;
+                vm.rows.push_back(std::move(row));
+            }
+        };
+
+        pushDiffItems("weapon", "Added", diff.addedWeapons);
+        pushDiffItems("weapon", "Removed", diff.removedWeapons);
+        pushDiffItems("equipment", "Added", diff.addedEquipment);
+        pushDiffItems("equipment", "Removed", diff.removedEquipment);
+        pushDiffItems("equipped_equipment", "Added", diff.addedEquippedEquipment);
+        pushDiffItems("equipped_equipment", "Removed", diff.removedEquippedEquipment);
+        pushDiffItems("mission", "Added", diff.addedMissions);
+        pushDiffItems("mission", "Removed", diff.removedMissions);
+        pushDiffItems("marker", "Added", diff.addedEpisodeMarkers);
+        pushDiffItems("marker", "Removed", diff.removedEpisodeMarkers);
+
+        vm.summaryLines.push_back("Changes: " + std::to_string(vm.rows.size()));
+        return vm;
+    }
+
     TransitionResult selectContract(std::string_view contractObjectName) {
         const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.selectContract(catalog_, contractObjectName, enforceEpisodeGate_);
@@ -3086,6 +3275,25 @@ public:
                                     "expected '<oldName>=<newName>' payload for rename_hunter");
             }
             return renameHunter(oldName, newName);
+        }
+        if (actionId == "delete_episode_marker" && cur == ScreenId::ProfileSelect) {
+            const std::size_t colon = payload.find(':');
+            if (colon == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<hunterName>:<d1><d2>' payload for delete_episode_marker");
+            }
+            const std::string_view name = payload.substr(0u, colon);
+            const std::string_view digits = payload.substr(colon + 1u);
+            if (!hasNonWhitespace(name) || digits.size() != 2u ||
+                digits[0] < '0' || digits[0] > '9' ||
+                digits[1] < '0' || digits[1] > '9') {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<hunterName>:<d1><d2>' payload for delete_episode_marker");
+            }
+            return deleteHunterEpisodeMarker(name, digits[0] - '0', digits[1] - '0');
+        }
+        if (actionId == "clear_episode_markers" && cur == ScreenId::ProfileSelect) {
+            return clearHunterEpisodeMarkers(payload);
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);

@@ -10122,6 +10122,147 @@ void testProfileSummariesAndEpisodeMarkerCleanup() {
                 "marker cleanup: clearProfileEpisodeMarkers removes all markers idempotently");
 }
 
+void testProfileDiffAndEpisodeMarkerControllerActions() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) Pure in-memory diffProfileStates: identical states.
+    HunterProfileState a;
+    a.name = "Alpha";
+    a.credits = 1000;
+    a.totalEarned = 250;
+    a.unlockedEpisode = EpisodeRank{1, 2};
+    a.ownedWeapons = {"RifleA"};
+    a.ownedEquipment = {"Scope1"};
+    a.equippedWeaponId = "RifleA";
+    a.equippedWeaponIds = {"RifleA"};
+    a.equippedEquipmentIds = {"Scope1"};
+    a.completedMissions = {"Mission11"};
+    a.trophies.push_back(TrophyRecord{"TRex", "male", 4200, "z1", "Mission11"});
+
+    const ProfileDiff eq = diffProfileStates(a, a, {"ep11.dat"}, {"ep11.dat"});
+    pp::require(eq.valid && eq.equal && !eq.creditsChanged && !eq.trophyCountChanged &&
+                    eq.addedWeapons.empty() && eq.removedWeapons.empty() &&
+                    eq.addedEpisodeMarkers.empty() && eq.removedEpisodeMarkers.empty(),
+                "profile diff: identical states report equal");
+
+    // 2) In-memory diffProfileStates: differences across all tracked fields.
+    HunterProfileState b = a;
+    b.name = "Beta";
+    b.credits = 1500;
+    b.totalEarned = 900;
+    b.unlockedEpisode = EpisodeRank{2, 1};
+    b.ownedWeapons = {"RifleA", "RifleB"};
+    b.ownedEquipment = {"Binoculars"};
+    b.equippedWeaponId = "RifleB";
+    b.equippedWeaponIds = {"RifleB", "RifleA"};
+    b.equippedEquipmentIds = {"Binoculars"};
+    b.completedMissions = {"Mission11", "Mission12"};
+    b.trophies.push_back(TrophyRecord{"Raptor", "female", 310, "z2", "Mission12"});
+
+    const ProfileDiff d = diffProfileStates(a, b, {"ep11.dat", "ep12.dat"}, {"ep11.dat", "ep21.dat"});
+    pp::require(d.valid && !d.equal &&
+                    d.creditsChanged && d.baseCredits == 1000 && d.otherCredits == 1500 &&
+                    d.totalEarnedChanged && d.baseTotalEarned == 250 && d.otherTotalEarned == 900 &&
+                    d.unlockedEpisodeChanged &&
+                    d.equippedWeaponChanged && d.equippedWeaponsChanged &&
+                    d.addedWeapons.size() == 1u && d.addedWeapons[0] == "RifleB" &&
+                    d.removedWeapons.empty() &&
+                    d.addedEquipment.size() == 1u && d.addedEquipment[0] == "Binoculars" &&
+                    d.removedEquipment.size() == 1u && d.removedEquipment[0] == "Scope1" &&
+                    d.addedEquippedEquipment.size() == 1u && d.addedEquippedEquipment[0] == "Binoculars" &&
+                    d.removedEquippedEquipment.size() == 1u && d.removedEquippedEquipment[0] == "Scope1" &&
+                    d.addedMissions.size() == 1u && d.addedMissions[0] == "Mission12" &&
+                    d.trophyCountChanged && d.baseTrophyCount == 1u && d.otherTrophyCount == 2u &&
+                    d.addedEpisodeMarkers.size() == 1u && d.addedEpisodeMarkers[0] == "ep21.dat" &&
+                    d.removedEpisodeMarkers.size() == 1u && d.removedEpisodeMarkers[0] == "ep12.dat",
+                "profile diff: detects differences across all tracked fields");
+
+    // 3) Sandboxed diffProfiles + MenuController helpers & dispatch actions.
+    ScopedTempDir tmp("profile_diff_actions");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    saveProfileState(store, a, true);
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{1, 1, "ABCDE"});
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{1, 2, "BCDEF"});
+    saveProfileState(store, b, true);
+    store.saveEpisodeMarker("Beta", pp::EpisodeMarker{1, 1, "ABCDE"});
+    store.saveEpisodeMarker("Beta", pp::EpisodeMarker{2, 1, "CDEFG"});
+
+    const ProfileDiff diskDiff = diffProfiles(store, "Alpha", "Beta");
+    pp::require(diskDiff.valid && !diskDiff.equal && diskDiff.creditsChanged &&
+                    diskDiff.addedWeapons.size() == 1u &&
+                    diskDiff.addedEpisodeMarkers.size() == 1u &&
+                    diskDiff.removedEpisodeMarkers.size() == 1u,
+                "profile diff: diffProfiles compares sandboxed profiles on disk");
+
+    const ProfileDiff missingDiff = diffProfiles(store, "Alpha", "MissingHunter");
+    pp::require(!missingDiff.valid && !missingDiff.equal && !missingDiff.error.empty(),
+                "profile diff: missing profile returns valid=false");
+
+    bool threwInvalid = false;
+    try {
+        (void)diffProfiles(store, "../escape", "Beta");
+    } catch (const std::exception&) {
+        threwInvalid = true;
+    }
+    pp::require(threwInvalid, "profile diff: rejects traversal component names");
+
+    // Corrupt a profile and verify diffProfiles returns valid=false without throwing.
+    store.createProfile("CorruptHunter");
+    root.writeTextFileAtomic(root.resolveNested({"profiles", "CorruptHunter", kDinoPrefsFileName}),
+                             "set hunter_name \"broken\r\n");
+    const ProfileDiff corruptDiff = diffProfiles(store, "Alpha", "CorruptHunter");
+    pp::require(!corruptDiff.valid && !corruptDiff.equal && !corruptDiff.error.empty(),
+                "profile diff: corrupt profile returns valid=false without throwing");
+
+    CareerCatalog cat;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, cat);
+    ctrl.setFlowTrace(&trace);
+
+    const auto diffVm = ctrl.buildProfileDiffViewModel("Alpha", "Beta");
+    pp::require(diffVm.screenId == ScreenId::ProfileSelect &&
+                    diffVm.screenKey == "profile_diff" &&
+                    diffVm.creditsBadge == formatCreditsBadge(1500) &&
+                    !diffVm.rows.empty(),
+                "ctrl diff: buildProfileDiffViewModel populates rows and credits badge");
+
+    const auto eqVm = ctrl.buildProfileDiffViewModel("Alpha", "Alpha");
+    pp::require(eqVm.rows.size() == 1u && eqVm.rows[0].badge == "Equal",
+                "ctrl diff: equal profiles show Equal row");
+
+    const auto errVm = ctrl.buildProfileDiffViewModel("Alpha", "CorruptHunter");
+    pp::require(errVm.rows.size() == 1u && errVm.rows[0].badge == "Error",
+                "ctrl diff: corrupt profile diff shows Error row");
+
+    // Move to ProfileSelect and exercise delete_episode_marker / clear_episode_markers actions.
+    pp::require(ctrl.dispatchAction("profiles").ok, "ctrl marker: enter ProfileSelect");
+    pp::require(!ctrl.dispatchAction("delete_episode_marker", "Alpha").ok,
+                "ctrl marker: rejects malformed payload without colon");
+    pp::require(!ctrl.dispatchAction("delete_episode_marker", "Alpha:1").ok,
+                "ctrl marker: rejects malformed payload with 1 digit");
+    pp::require(!ctrl.dispatchAction("delete_episode_marker", "Alpha:99").ok,
+                "ctrl marker: rejects out-of-range marker digits");
+    pp::require(ctrl.dispatchAction("delete_episode_marker", "Alpha:12").ok &&
+                    store.listProfileEpisodeMarkers("Alpha").size() == 1u,
+                "ctrl marker: delete_episode_marker removes ep12.dat");
+    pp::require(!ctrl.dispatchAction("delete_episode_marker", "Alpha:12").ok,
+                "ctrl marker: deleting already-removed marker fails cleanly");
+    pp::require(!ctrl.dispatchAction("clear_episode_markers", "   ").ok,
+                "ctrl marker: clear_episode_markers rejects whitespace name");
+    pp::require(!ctrl.dispatchAction("clear_episode_markers", "MissingHunter").ok,
+                "ctrl marker: clear_episode_markers fails for missing hunter");
+    pp::require(ctrl.dispatchAction("clear_episode_markers", "Alpha").ok &&
+                    store.listProfileEpisodeMarkers("Alpha").empty(),
+                "ctrl marker: clear_episode_markers removes remaining markers");
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "clear_episode_markers" &&
+                    trace.entries().back().ok,
+                "ctrl marker: records trace entry for clear_episode_markers");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10213,6 +10354,7 @@ int main(int argc, char** argv) {
         testConfigBackupManagementAndDispatchActions();
         testProfileCopyRenameAndEpisodeMarkers();
         testProfileSummariesAndEpisodeMarkerCleanup();
+        testProfileDiffAndEpisodeMarkerControllerActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -533,6 +533,198 @@ inline std::vector<ProfileSummary> listProfileSummaries(const SandboxProfileStor
     return summaries;
 }
 
+struct ProfileDiff {
+    std::string baseName;
+    std::string otherName;
+    bool valid = true;
+    std::string error;
+    bool equal = true;
+
+    bool creditsChanged = false;
+    std::int64_t baseCredits = 0;
+    std::int64_t otherCredits = 0;
+
+    bool totalEarnedChanged = false;
+    std::int64_t baseTotalEarned = 0;
+    std::int64_t otherTotalEarned = 0;
+
+    bool unlockedEpisodeChanged = false;
+    ui::EpisodeRank baseUnlockedEpisode{};
+    ui::EpisodeRank otherUnlockedEpisode{};
+
+    bool equippedWeaponChanged = false;
+    std::string baseEquippedWeaponId;
+    std::string otherEquippedWeaponId;
+
+    bool equippedWeaponsChanged = false;
+    std::vector<std::string> baseEquippedWeaponIds;
+    std::vector<std::string> otherEquippedWeaponIds;
+
+    std::vector<std::string> addedWeapons;
+    std::vector<std::string> removedWeapons;
+
+    std::vector<std::string> addedEquipment;
+    std::vector<std::string> removedEquipment;
+
+    std::vector<std::string> addedEquippedEquipment;
+    std::vector<std::string> removedEquippedEquipment;
+
+    std::vector<std::string> addedMissions;
+    std::vector<std::string> removedMissions;
+
+    bool trophyCountChanged = false;
+    std::size_t baseTrophyCount = 0;
+    std::size_t otherTrophyCount = 0;
+
+    std::vector<std::string> addedEpisodeMarkers;
+    std::vector<std::string> removedEpisodeMarkers;
+};
+
+namespace detail {
+
+inline void computeSetDiff(const std::set<std::string>& base,
+                           const std::set<std::string>& other,
+                           std::vector<std::string>& added,
+                           std::vector<std::string>& removed) {
+    added.clear();
+    removed.clear();
+    for (const auto& item : other) {
+        if (base.find(item) == base.end()) {
+            added.push_back(item);
+        }
+    }
+    for (const auto& item : base) {
+        if (other.find(item) == other.end()) {
+            removed.push_back(item);
+        }
+    }
+}
+
+inline void computeSortedVectorDiff(const std::vector<std::string>& baseVec,
+                                    const std::vector<std::string>& otherVec,
+                                    std::vector<std::string>& added,
+                                    std::vector<std::string>& removed) {
+    std::set<std::string> base(baseVec.begin(), baseVec.end());
+    std::set<std::string> other(otherVec.begin(), otherVec.end());
+    computeSetDiff(base, other, added, removed);
+}
+
+} // namespace detail
+
+// Pure in-memory comparison of two HunterProfileState values (and optional
+// sorted/unsorted episode marker filename lists).
+inline ProfileDiff diffProfileStates(const ui::HunterProfileState& base,
+                                     const ui::HunterProfileState& other,
+                                     const std::vector<std::string>& baseMarkers = {},
+                                     const std::vector<std::string>& otherMarkers = {}) {
+    ProfileDiff diff;
+    diff.baseName = base.name;
+    diff.otherName = other.name;
+
+    diff.baseCredits = base.credits;
+    diff.otherCredits = other.credits;
+    diff.creditsChanged = (base.credits != other.credits);
+
+    diff.baseTotalEarned = base.totalEarned;
+    diff.otherTotalEarned = other.totalEarned;
+    diff.totalEarnedChanged = (base.totalEarned != other.totalEarned);
+
+    diff.baseUnlockedEpisode = base.unlockedEpisode;
+    diff.otherUnlockedEpisode = other.unlockedEpisode;
+    diff.unlockedEpisodeChanged =
+        (base.unlockedEpisode.baseEpisode != other.unlockedEpisode.baseEpisode ||
+         base.unlockedEpisode.subEpisode != other.unlockedEpisode.subEpisode);
+
+    diff.baseEquippedWeaponId = base.equippedWeaponId;
+    diff.otherEquippedWeaponId = other.equippedWeaponId;
+    diff.equippedWeaponChanged = (base.equippedWeaponId != other.equippedWeaponId);
+
+    diff.baseEquippedWeaponIds = base.equippedWeaponIds;
+    diff.otherEquippedWeaponIds = other.equippedWeaponIds;
+    diff.equippedWeaponsChanged = (base.equippedWeaponIds != other.equippedWeaponIds);
+
+    detail::computeSetDiff(base.ownedWeapons, other.ownedWeapons,
+                           diff.addedWeapons, diff.removedWeapons);
+    detail::computeSetDiff(base.ownedEquipment, other.ownedEquipment,
+                           diff.addedEquipment, diff.removedEquipment);
+    detail::computeSetDiff(base.equippedEquipmentIds, other.equippedEquipmentIds,
+                           diff.addedEquippedEquipment, diff.removedEquippedEquipment);
+    detail::computeSetDiff(base.completedMissions, other.completedMissions,
+                           diff.addedMissions, diff.removedMissions);
+
+    diff.baseTrophyCount = base.trophies.size();
+    diff.otherTrophyCount = other.trophies.size();
+    diff.trophyCountChanged = (base.trophies.size() != other.trophies.size());
+
+    detail::computeSortedVectorDiff(baseMarkers, otherMarkers,
+                                    diff.addedEpisodeMarkers, diff.removedEpisodeMarkers);
+
+    diff.equal =
+        !diff.creditsChanged &&
+        !diff.totalEarnedChanged &&
+        !diff.unlockedEpisodeChanged &&
+        !diff.equippedWeaponChanged &&
+        !diff.equippedWeaponsChanged &&
+        diff.addedWeapons.empty() &&
+        diff.removedWeapons.empty() &&
+        diff.addedEquipment.empty() &&
+        diff.removedEquipment.empty() &&
+        diff.addedEquippedEquipment.empty() &&
+        diff.removedEquippedEquipment.empty() &&
+        diff.addedMissions.empty() &&
+        diff.removedMissions.empty() &&
+        !diff.trophyCountChanged &&
+        diff.addedEpisodeMarkers.empty() &&
+        diff.removedEpisodeMarkers.empty();
+
+    return diff;
+}
+
+// Compare two sandboxed profiles without throwing on missing or corrupt saves.
+// Both names are validated as sandbox path components.
+inline ProfileDiff diffProfiles(const SandboxProfileStore& store,
+                                std::string_view baseHunter,
+                                std::string_view otherHunter) {
+    SandboxRoot::validateComponent(baseHunter);
+    SandboxRoot::validateComponent(otherHunter);
+
+    ProfileDiff diff;
+    diff.baseName = std::string(baseHunter);
+    diff.otherName = std::string(otherHunter);
+
+    std::optional<ui::HunterProfileState> baseState;
+    std::optional<ui::HunterProfileState> otherState;
+    std::vector<std::string> baseMarkers;
+    std::vector<std::string> otherMarkers;
+
+    try {
+        baseState = loadProfileState(store, baseHunter);
+        if (!baseState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "base profile not found: " + std::string(baseHunter);
+            return diff;
+        }
+        baseMarkers = store.listProfileEpisodeMarkers(baseHunter);
+
+        otherState = loadProfileState(store, otherHunter);
+        if (!otherState) {
+            diff.valid = false;
+            diff.equal = false;
+            diff.error = "other profile not found: " + std::string(otherHunter);
+            return diff;
+        }
+        otherMarkers = store.listProfileEpisodeMarkers(otherHunter);
+    } catch (const std::exception& ex) {
+        diff.valid = false;
+        diff.equal = false;
+        diff.error = ex.what();
+        return diff;
+    }
+
+    return diffProfileStates(*baseState, *otherState, baseMarkers, otherMarkers);
+}
+
 // Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.
 inline void saveEpisodeProgress(const SandboxProfileStore& store,
                                 const ui::HunterProfileState& state,
