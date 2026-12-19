@@ -11629,6 +11629,46 @@ void testLiveAudioHudIntegration() {
               bridge.stats().nightVisionFrames == 1u,
           "live bridge tracks accurate per-frame stats");
 
+    // Frame 4: ambient weather loop + deterministic thunder trigger.
+    bank.addClip(makeToneClip("rain", 120.0f, pp::audio::AudioCueCategory::AmbientLoop));
+    bank.addClip(makeToneClip("thunder01", 80.0f, pp::audio::AudioCueCategory::WeatherThunder));
+    pp::audio::WeatherAudioConfig wcfg{};
+    pp::audio::WeatherElementAudio rainElem{};
+    rainElem.name = "WeatherElementRain";
+    rainElem.loopSoundStem = "rain";
+    rainElem.loopMinVolumeMb = -2000;
+    rainElem.minElements = 0;
+    rainElem.maxElements = 100;
+    rainElem.hasThunder = true;
+    rainElem.isWet = true;
+    wcfg.elements.push_back(rainElem);
+    pp::audio::WeatherThunderEntry th{};
+    th.key = "Thunder00";
+    th.minPrecip = 0.0f;
+    th.maxPrecip = 1.0f;
+    th.soundRef = "Weather:thunder01";
+    th.soundStem = "thunder01";
+    wcfg.thunder.push_back(th);
+    bridge.session().sound().weather().setConfig(wcfg);
+
+    pp::audio::LiveAudioHudFrameInputs in4 = in1;
+    in4.weatherElement = "WeatherElementRain";
+    in4.weatherIntensity = 0.8f;
+    in4.thunderTrigger = true;
+    const auto r4 = bridge.updateFromFieldTick(tick1, actors, in4);
+    check(r4.weatherLoopActive && bridge.stats().weatherLoopActive,
+          "live bridge starts weather loop from LiveAudioHudFrameInputs");
+    check(r4.thunderPlayed && bridge.stats().thunderEventsDispatched == 1u,
+          "live bridge dispatches weather thunder one-shot on trigger");
+
+    // Frame 5: clearing weatherElement stops the weather loop cleanly.
+    pp::audio::LiveAudioHudFrameInputs in5 = in1;
+    in5.weatherElement.clear();
+    in5.thunderTrigger = false;
+    const auto r5 = bridge.updateFromFieldTick(tick1, actors, in5);
+    check(!r5.weatherLoopActive && !bridge.stats().weatherLoopActive,
+          "live bridge stops weather loop when weatherElement is cleared");
+
     // Reset clears stats and session state cleanly.
     bridge.reset();
     check(bridge.stats().framesProcessed == 0u &&
@@ -11765,8 +11805,29 @@ void testHudD3D11OverlayWarp() {
     const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     context->ClearRenderTargetView(rtv.get(), clearColor);
 
+    // Create and clear a D32_FLOAT depth buffer to 0.5f to confirm the overlay
+    // pass does not disturb scene depth values.
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = 128u;
+    depthDesc.Height = 128u;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    pp::d3d11::ComRef<ID3D11Texture2D> depthTex;
+    pp::d3d11::ComRef<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(device->CreateTexture2D(&depthDesc, nullptr, depthTex.put())) &&
+              SUCCEEDED(device->CreateDepthStencilView(depthTex.get(), nullptr, dsv.put())),
+          "offscreen 128x128 D32_FLOAT DSV created for depth-preservation check");
+    if (dsv) {
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 0.5f, 0u);
+    }
+
     pp::d3d11::OffscreenPassTarget target{};
     target.colorTarget = rtv.get();
+    target.depthTarget = dsv.get();
     target.viewport = {0.0f, 0.0f, 128.0f, 128.0f, 0.0f, 1.0f};
 
     const HRESULT drawHr = overlay.draw(renderer, target, drawList);
@@ -11777,6 +11838,34 @@ void testHudD3D11OverlayWarp() {
           "HudD3D11Overlay routed cached STX stem through textured SRV");
     check(overlay.lastDrawCallCount() >= 2u,
           "HudD3D11Overlay flushed separate batches for SRV/blend transitions");
+
+    // Verify scene depth buffer remains untouched at 0.5f after HUD overlay pass.
+    if (depthTex) {
+        D3D11_TEXTURE2D_DESC depthStageDesc = depthDesc;
+        depthStageDesc.Usage = D3D11_USAGE_STAGING;
+        depthStageDesc.BindFlags = 0u;
+        depthStageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        pp::d3d11::ComRef<ID3D11Texture2D> depthStageTex;
+        if (SUCCEEDED(device->CreateTexture2D(&depthStageDesc, nullptr, depthStageTex.put()))) {
+            context->CopyResource(depthStageTex.get(), depthTex.get());
+            D3D11_MAPPED_SUBRESOURCE dm{};
+            if (SUCCEEDED(context->Map(depthStageTex.get(), 0u, D3D11_MAP_READ, 0u, &dm))) {
+                std::size_t alteredDepth = 0u;
+                const auto* base = static_cast<const std::uint8_t*>(dm.pData);
+                for (std::uint32_t y = 0; y < 128u; ++y) {
+                    const auto* row = reinterpret_cast<const float*>(base + y * dm.RowPitch);
+                    for (std::uint32_t x = 0; x < 128u; ++x) {
+                        if (std::fabs(row[x] - 0.5f) > 1e-6f) {
+                            ++alteredDepth;
+                        }
+                    }
+                }
+                context->Unmap(depthStageTex.get(), 0u);
+                check(alteredDepth == 0u,
+                      "HudD3D11Overlay leaves D32_FLOAT scene depth buffer untouched");
+            }
+        }
+    }
 
     // Read back center pixel to verify non-zero rendered output.
     D3D11_TEXTURE2D_DESC stageDesc = rtDesc;

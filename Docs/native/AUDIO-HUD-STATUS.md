@@ -3352,3 +3352,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Headless WASAPI render endpoint probe (`PreyAudioWasapiSmoke.exe --probe`):
     - `WASAPI_PROBE initialized=1 status=WASAPI shared-mode event-driven render pump running`
     - `AUDIO_HUD_WASAPI_SMOKE passed`
+
+## Implemented (Turn 203)
+
+### 1. Live Ambient & Weather Audio Bridge Wiring (`Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`)
+- Wired `LiveAudioHudConfig::enableAmbientLoop` directly to `SoundRuntime::setAmbientSoundsEnabled()` in both `LiveAudioHudIntegration` constructors and per-frame in `updateFromFieldTick()`.
+- Added `weatherElement`, `weatherIntensity`, and `thunderTrigger` to `LiveAudioHudFrameInputs`, plus `weatherLoopActive` and `thunderPlayed` / `thunderEventsDispatched` reporting in `LiveAudioHudFrameResult` and `LiveAudioHudStats`.
+- Drove `SoundRuntime::weather()` (`WeatherAudioController`) per frame when `enableWeatherAudio && enableAmbientLoop` are enabled: starts/updates the active weather bed loop, stops it cleanly when cleared or disabled, and dispatches deterministic thunder one-shots when triggered.
+
+### 2. Integration & Depth-Preservation Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testLiveAudioHudIntegration()` to cover live `WeatherElementRain` loop activation, deterministic `thunder01` dispatch, and clean teardown when `weatherElement` is cleared.
+- Extended `testHudD3D11OverlayWarp()` to bind a `128x128` `DXGI_FORMAT_D32_FLOAT` DSV cleared to `0.5f` and verify via staging readback that `HudD3D11Overlay::draw()` leaves all scene depth pixels untouched (`alteredDepth == 0`).
+
+## Verification (Turn 203)
+- Build `2860` (`Run-AudioHud.ps1 -Action build -Num 2860`): Release x64 succeeded cleanly (`Exit=0`, `13.73s`).
+- Full CTest `2861` (no filter, 88 tests): `88/88` passed (`100%`, `21.82 sec`, `Exit=0`, `audio_hud_synthetic` 1.55s).

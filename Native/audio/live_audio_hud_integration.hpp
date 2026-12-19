@@ -41,6 +41,9 @@ struct LiveAudioHudFrameInputs {
     float windSpeedMps = 0.0f;
     bool coverScentActive = false;
     float coverScentRemaining = 0.0f;
+    std::string weatherElement;
+    float weatherIntensity = 0.0f; // normalized [0, 1] or element count passed to weather controller
+    bool thunderTrigger = false;
     HudAudioTriggers extraTriggers{};
     pp::hud::HudRuntimeInputs hudInputs{};
 };
@@ -53,6 +56,8 @@ struct LiveAudioHudStats {
     std::uint64_t overlayQuadsEmitted = 0u;
     std::uint64_t hurtFlashFrames = 0u;
     std::uint64_t nightVisionFrames = 0u;
+    std::uint64_t thunderEventsDispatched = 0u;
+    bool weatherLoopActive = false;
     bool wasapiInitialized = false;
 };
 
@@ -63,6 +68,8 @@ struct LiveAudioHudFrameResult {
     ListenerState listener{};
     std::vector<CuePlayResult> fieldSoundEvents;
     std::size_t stoppedLoopCount = 0u;
+    bool weatherLoopActive = false;
+    bool thunderPlayed = false;
     bool nightVisionActive = false;
     bool hurtFlashActive = false;
 };

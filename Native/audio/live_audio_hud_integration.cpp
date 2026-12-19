@@ -182,6 +182,7 @@ LiveAudioHudIntegration::LiveAudioHudIntegration(LiveAudioHudConfig config)
         backendStatus_ = "software_mixer";
     }
     session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    session_->sound().setAmbientSoundsEnabled(config_.enableAmbientLoop);
     session_->hud().config().viewportWidth = config_.viewportWidth;
     session_->hud().config().viewportHeight = config_.viewportHeight;
 }
@@ -192,6 +193,7 @@ LiveAudioHudIntegration::LiveAudioHudIntegration(IAudioBackend& externalBackend,
       activeBackend_(&externalBackend) {
     backendStatus_ = "external_backend";
     session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    session_->sound().setAmbientSoundsEnabled(config_.enableAmbientLoop);
     session_->hud().config().viewportWidth = config_.viewportWidth;
     session_->hud().config().viewportHeight = config_.viewportHeight;
 }
@@ -338,6 +340,54 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         activeBackend_);
 
     out.fieldSoundEvents = dispatchFieldAudioCues(tick.sim.audioCues, tick, out.stoppedLoopCount);
+
+    // Sync ambient loop toggle and drive weather loop / thunder from frame inputs.
+    SoundRuntime& sr = session_->sound();
+    if (sr.ambientSoundsEnabled() != config_.enableAmbientLoop) {
+        sr.setAmbientSoundsEnabled(config_.enableAmbientLoop);
+    }
+    if (activeBackend_) {
+        WeatherAudioController& weather = sr.weather();
+        if (!config_.enableWeatherAudio || !config_.enableAmbientLoop) {
+            if (weather.loopVoice() != kInvalidVoice) {
+                weather.stopLoop(*activeBackend_);
+            }
+        } else {
+            const float intensity = std::isfinite(inputs.weatherIntensity)
+                                        ? std::max(0.0f, inputs.weatherIntensity)
+                                        : 0.0f;
+            if (!inputs.weatherElement.empty()) {
+                if (weather.activeElementName() != inputs.weatherElement ||
+                    weather.loopVoice() == kInvalidVoice) {
+                    weather.setActiveElement(
+                        *activeBackend_,
+                        sr.bank(),
+                        inputs.weatherElement,
+                        intensity,
+                        1.0f);
+                } else {
+                    weather.updateElementCount(intensity, activeBackend_, 1.0f);
+                }
+            } else if (weather.loopVoice() != kInvalidVoice) {
+                weather.stopLoop(*activeBackend_);
+            }
+
+            if (inputs.thunderTrigger) {
+                const float precip = std::clamp(intensity, 0.0f, 1.0f);
+                const CuePlayResult thunder = weather.triggerThunder(
+                    *activeBackend_,
+                    sr.bank(),
+                    precip,
+                    out.listener);
+                if (thunder.handle != kInvalidVoice) {
+                    out.thunderPlayed = true;
+                    ++stats_.thunderEventsDispatched;
+                }
+            }
+        }
+        out.weatherLoopActive = (weather.loopVoice() != kInvalidVoice);
+        stats_.weatherLoopActive = out.weatherLoopActive;
+    }
 
     out.nightVisionActive = inputs.nightVisionActive || tick.sim.nightVisionActive;
     out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
