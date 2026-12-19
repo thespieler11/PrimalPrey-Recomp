@@ -6960,6 +6960,232 @@ void testPromptHintsReboundPauseCancelSuppressed() {
     CHECK(autoHints[1].preferredLabel == "Start");
 }
 
+void testHudStatusAndOverlayPendingDiffAlignment() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_diff_align";
+    entry.selection.title = "HUD Diff Alignment";
+    entry.selection.zoneFile = "ZoneDiff.zon";
+    driver.controller().setCatalog({entry});
+
+    DisplayConfig disp = driver.controller().shell().display();
+    disp.width = 1920;
+    disp.height = 1080;
+    disp.refreshHz = 144;
+    disp.mode = DisplayMode::BorderlessFullscreen;
+    disp.vsync = false;
+    disp.verticalFovDegrees = 70.0f;
+    driver.controller().shell().setDisplay(disp);
+    driver.syncSettingsFromShell();
+
+    const std::string expectedDisplay = formatDisplaySummaryLine(disp);
+
+    // 1. MainMenu open & dirty settings overlay.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(85.0f);
+    driver.settingsModel().setInvertMouseY(true);
+    CHECK(driver.settingsModel().isDirty());
+
+    const ShellHudViewState mainDirty = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(mainDirty.state == AppState::MainMenu);
+    CHECK(mainDirty.settingsOpen && mainDirty.settingsDirty);
+    CHECK(!mainDirty.settingsDiffSummary.empty());
+
+    const std::string mainStatus = formatShellHudStatusLine(mainDirty);
+    const std::string mainOverlay = formatShellHudOverlaySummary(mainDirty);
+    CHECK(mainStatus.find(expectedDisplay) != std::string::npos);
+    CHECK(mainStatus.find("pending=[" + mainDirty.settingsDiffSummary + "]") != std::string::npos);
+    CHECK(mainOverlay.find("pending: " + mainDirty.settingsDiffSummary) != std::string::npos);
+
+    // Revert clears diff text from both formatters.
+    driver.revertSettings();
+    const ShellHudViewState mainClean = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(mainClean.settingsDiffSummary.empty());
+    CHECK(formatShellHudStatusLine(mainClean).find("pending=[") == std::string::npos);
+    CHECK(formatShellHudOverlaySummary(mainClean).find("pending:") == std::string::npos);
+    driver.controller().closeSettings();
+
+    // 2. PauseMenu open & dirty settings overlay.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(90.0f);
+    const ShellHudViewState pauseDirty = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(pauseDirty.state == AppState::PauseMenu);
+    CHECK(pauseDirty.hasActivePause);
+    CHECK(pauseDirty.settingsOpen && pauseDirty.settingsDirty);
+    CHECK(!pauseDirty.settingsDiffSummary.empty());
+    CHECK(pauseDirty.pause.pendingSettingsDiff == pauseDirty.settingsDiffSummary);
+    bool foundPendingLine = false;
+    for (const auto& line : pauseDirty.pause.summaryLines) {
+        if (line == "Pending: " + pauseDirty.settingsDiffSummary) {
+            foundPendingLine = true;
+            break;
+        }
+    }
+    CHECK(foundPendingLine);
+
+    const std::string pauseStatus = formatShellHudStatusLine(pauseDirty);
+    const std::string pauseOverlay = formatShellHudOverlaySummary(pauseDirty);
+    CHECK(pauseStatus.find(expectedDisplay) != std::string::npos);
+    CHECK(pauseStatus.find("pending=[" + pauseDirty.settingsDiffSummary + "]") != std::string::npos);
+    CHECK(pauseOverlay.find("pending: " + pauseDirty.settingsDiffSummary) != std::string::npos);
+    CHECK(pauseOverlay.find("PauseMenu | HUD Diff Alignment") == 0);
+}
+
+void testWin32HighDpiWheelFlipAndCaptureChanged() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const auto makeWheelWParam = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16;
+    };
+
+    // Focus window, hold W & D movement keys, and hold Left & Right mouse buttons.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'D', 0);
+    host.dispatchWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kMouseMove, 0, (100 << 16) | 100);
+    host.dispatchWindowMessage(win32_msg::kMouseMove, 0, (112 << 16) | 94);
+
+    // High-DPI positive sub-notch accumulation: +40, +40, +60 -> +140 (WheelUp + remainder +20).
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(40), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 40);
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(40), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 80);
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(60), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 20);
+
+    const RawFrameInput afterUp = host.windowPump().accumulator().consumeFrameInput();
+    CHECK(afterUp.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(!afterUp.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(afterUp.hasKey(AppKey::W) && afterUp.hasKey(AppKey::D));
+    CHECK(afterUp.hasMouse(AppMouseBtn::Left) && afterUp.hasMouse(AppMouseBtn::Right));
+
+    // Reversing direction resets residual (+20 -> discarded, becomes -50), then -80 triggers WheelDown (-10 left).
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(-50), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == -50);
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(-80), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == -10);
+
+    const RawFrameInput afterDown = host.windowPump().accumulator().consumeFrameInput();
+    CHECK(!afterDown.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(afterDown.hasMouse(AppMouseBtn::WheelDown));
+
+    // Queue a non-zero mouse delta and negative wheel residual, then fire WM_CAPTURECHANGED.
+    host.dispatchWindowMessage(win32_msg::kMouseMove, 0, (125 << 16) | 88);
+    host.dispatchWindowMessage(win32_msg::kMouseWheel, makeWheelWParam(-35), 0);
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == -45);
+
+    host.dispatchWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    CHECK(host.windowPump().accumulator().isFocused());
+    CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 0);
+
+    const RawFrameInput afterCapture = host.windowPump().accumulator().consumeFrameInput();
+    CHECK(afterCapture.focused);
+    CHECK(afterCapture.hasKey(AppKey::W) && afterCapture.hasKey(AppKey::D));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Left));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Right));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Middle));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(approxEq(afterCapture.mouseDeltaX, 0.0f, 1e-6));
+    CHECK(approxEq(afterCapture.mouseDeltaY, 0.0f, 1e-6));
+}
+
+void testHighRefreshClockAlphaMonotonicityAndPauseZeroDrift() {
+    using namespace pp::app;
+
+    constexpr double kFixedDt = 1.0 / 60.0;
+    const std::array<int, 4> kRates{60, 120, 144, 240};
+
+    for (const int hz : kRates) {
+        AppShell shell;
+        ClockConfig cfg{};
+        cfg.fixedStepSeconds = kFixedDt;
+        cfg.maxFrameDtSeconds = 0.1;
+        cfg.maxStepsPerFrame = 8;
+        shell.clock().setConfig(cfg);
+
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = hz;
+        shell.setDisplay(disp);
+
+        CHECK(shell.router().selectContract(ContractSelection{"clock_mono", "Clock Mono", "ZoneC.zon"}) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+
+        const double frameDt = 1.0 / static_cast<double>(hz);
+        double prevAlpha = -1.0;
+        std::uint64_t prevTotalSteps = 0;
+
+        for (int frame = 0; frame < hz; ++frame) {
+            int stepped = 0;
+            RawFrameInput in{};
+            in.focused = true;
+            const auto rep = shell.advanceFrame(frameDt, in, [&](double, const FrameInputSnapshot&) {
+                ++stepped;
+            });
+            CHECK(rep.interpolationAlpha >= 0.0 && rep.interpolationAlpha < 1.0);
+            if (stepped == 0 && frame > 0) {
+                CHECK(rep.interpolationAlpha >= prevAlpha - 1e-12);
+            }
+            prevAlpha = rep.interpolationAlpha;
+            CHECK(shell.clock().totalFixedSteps() == prevTotalSteps + static_cast<std::uint64_t>(stepped));
+            prevTotalSteps = shell.clock().totalFixedSteps();
+        }
+
+        // Verify simTimeSeconds matches totalFixedSteps * fixedStepSeconds with zero drift.
+        const double expectedSimTime =
+            static_cast<double>(shell.clock().totalFixedSteps()) * kFixedDt;
+        CHECK(approxEq(shell.clock().simTimeSeconds(), expectedSimTime, 1e-12));
+
+        // Repeated pause/unpause cycles after partial sub-tick frames discard residual cleanly.
+        for (int cycle = 0; cycle < 5; ++cycle) {
+            RawFrameInput in{};
+            in.focused = true;
+            int stepsDuringLive = 0;
+            (void)shell.advanceFrame(kFixedDt * 0.45, in, [&](double, const FrameInputSnapshot&) {
+                ++stepsDuringLive;
+            });
+            CHECK(stepsDuringLive == 0);
+            CHECK(shell.clock().accumulatorSeconds() > 0.0);
+
+            CHECK(shell.router().requestPause() == TransitionResult::Ok);
+            int stepsPaused = 0;
+            const auto pauseRep = shell.advanceFrame(0.05, in, [&](double, const FrameInputSnapshot&) {
+                ++stepsPaused;
+            });
+            CHECK(stepsPaused == 0);
+            CHECK(approxEq(shell.clock().accumulatorSeconds(), 0.0, 1e-15));
+            CHECK(approxEq(pauseRep.interpolationAlpha, 0.0, 1e-15));
+
+            CHECK(shell.router().resume() == TransitionResult::Ok);
+            const auto afterResumeSteps = shell.clock().totalFixedSteps();
+            // A tiny resume frame (0.45 * fixedDt) must not combine with discarded pre-pause residual.
+            int stepsAfterResume = 0;
+            (void)shell.advanceFrame(kFixedDt * 0.45, in, [&](double, const FrameInputSnapshot&) {
+                ++stepsAfterResume;
+            });
+            CHECK(stepsAfterResume == 0);
+            CHECK(shell.clock().totalFixedSteps() == afterResumeSteps);
+        }
+
+        const double finalExpectedSimTime =
+            static_cast<double>(shell.clock().totalFixedSteps()) * kFixedDt;
+        CHECK(approxEq(shell.clock().simTimeSeconds(), finalExpectedSimTime, 1e-12));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -7018,6 +7244,9 @@ int main(int argc, char** argv) {
             testHostShutdownSummarySavedSkippedFailed();
             testHost240HzLoadingSpikeIsolation();
             testPromptHintsReboundPauseCancelSuppressed();
+            testHudStatusAndOverlayPendingDiffAlignment();
+            testWin32HighDpiWheelFlipAndCaptureChanged();
+            testHighRefreshClockAlphaMonotonicityAndPauseZeroDrift();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5298` (`Run-AppShell.ps1 -Action build -Num 5298`): `Exit=0`, `7.76s`.
-- Full CTest `5299` (`Run-AppShell.ps1 -Action test -Num 5299`): `Exit=0`, `81/81` tests passed (`100%`, `20.72s` elapsed / `20.65s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5304` (`Run-AppShell.ps1 -Action build -Num 5304`): `Exit=0`, `7.73s`.
+- Full CTest `5305` (`Run-AppShell.ps1 -Action test -Num 5305`): `Exit=0`, `81/81` tests passed (`100%`, `20.28s` elapsed / `20.22s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHudViewState` test confirming `formatShellHudStatusLine(...)` and `formatShellHudOverlaySummary(...)` stay aligned on `pending=[...]` / `pending: ...` diff text and canonical `formatDisplaySummaryLine(...)` across `MainMenu` and `PauseMenu` dirty settings overlays.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test covering rapid `WM_MOUSEWHEEL` high-DPI sub-notch accumulation across direction flips and `WM_CAPTURECHANGED` clearing mouse buttons without dropping held movement keys or focus.
-3. Add a `SimulationClock` + `AppShell` test confirming 60/120/144/240 Hz interpolation alpha monotonicity and zero residual drift after repeated pause/unpause cycles in `LiveHunt`.
+1. Add a `ShellAudioCueTracker` + `ShellSessionDriver` test covering `MainMenu` -> `SettingsOpen` -> `SettingsApplied` / `SettingsReverted` -> `ContractBriefing` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `HuntRestarted` cue ordering and bounded ring eviction when `maxHistory` is set to 1.
+2. Add a `DisplayConfig` + `AppShellWin32Host` test covering `WM_DPICHANGED` + `WM_DISPLAYCHANGE` + `WM_SIZE` minimize/restore while `PauseMenu` settings overlay is dirty, verifying `windowDpi()`, `windowDpiScale()`, `isMinimized()`, and canonical `formatDisplaySummaryLine(...)` remain consistent.
+3. Add a `SettingsMenuModel` + `AppSettings` test covering `applySettingsPreset(...)` -> `resetWorkingToDefaults()` -> INI round-trip for `HighRefreshCompetitive` and `ControllerCouch`, confirming exact `collectSettingsDiff(...)` parity and zero unintended mutation of unbound/shared action slots.
