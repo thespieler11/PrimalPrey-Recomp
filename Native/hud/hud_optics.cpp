@@ -486,15 +486,19 @@ EquipUseGateOutcome evaluateEquipUseGate(bool solidBar,
                                          float currentEnergy,
                                          float energyCost) noexcept {
     // Mirrors shared equipment/weapon vtable[13] (0x00461E54..0x00461EF2).
-    if (cooldownTimer < cooldownMin) {
+    if (!std::isfinite(cooldownTimer) || !std::isfinite(cooldownMin) ||
+        cooldownTimer < cooldownMin) {
         return EquipUseGateOutcome::BlockedCooldown;
     }
     if (solidBar) {
         return currentAmmo <= 0 ? EquipUseGateOutcome::BlockedNoAmmo
                                 : EquipUseGateOutcome::ReadyToFire;
     }
-    return currentEnergy < energyCost ? EquipUseGateOutcome::BlockedLowEnergy
-                                      : EquipUseGateOutcome::ReadyToFire;
+    if (!std::isfinite(currentEnergy) || !std::isfinite(energyCost) ||
+        currentEnergy < energyCost) {
+        return EquipUseGateOutcome::BlockedLowEnergy;
+    }
+    return EquipUseGateOutcome::ReadyToFire;
 }
 
 int computeWeaponSharedVtable5() noexcept {
@@ -946,7 +950,7 @@ float OpticsState::effectiveFovDeg() const noexcept {
 
 float OpticsState::effectiveZoomFactor() const noexcept {
     const float eff = effectiveFovDeg();
-    if (eff <= 0.0f) return kBinocUnitScale;
+    if (!(eff > 0.0f)) return kBinocUnitScale;
     return baseFovDeg_ / eff;
 }
 

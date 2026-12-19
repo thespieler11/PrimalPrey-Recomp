@@ -2671,3 +2671,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 153)
 - Build `2683` (`Run-AudioHud.ps1 -Action build -Num 2683`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
 - Full CTest `2684` (no filter, 82 tests): `82/82` passed (`100%`, `21.22 sec`, `Exit=0`).
+
+## Implemented (Turn 154)
+- `Native/audio/audio_mixer.cpp`:
+  - Used a per-entry `std::error_code entryEc;` in `AudioBank::loadDirectory()` so a single entry error cannot poison the directory iterator error code.
+  - Guarded `std::fmod` and overflow in `SoftwareAudioMixer::setStemPositionSec()` and `setVoicePositionSec()` with `std::isfinite()` so extreme finite `seconds` values cannot overflow `seconds * sampleRate` into `NaN` via `fmod`.
+- `Native/hud/hud_callbox.cpp`:
+  - Hardened `CallBoxState::executeCommand()` to reject unexpected trailing tokens (`usecallbox` > 2 tokens, `callbox select` != 3 tokens, other `callbox` actions != 2 tokens).
+  - Moved `anchorRect` sanitization ahead of the hidden early return in `CallBoxState::buildLayout()` so hidden layouts never expose NaN or negative anchor dimensions.
+- `Native/hud/hud_optics.cpp`:
+  - Hardened `evaluateEquipUseGate()` with `std::isfinite()` checks for `cooldownTimer`/`cooldownMin` (returns `BlockedCooldown`) and `currentEnergy`/`energyCost` (returns `BlockedLowEnergy`), matching `isEquipUseBlocked()`.
+  - Changed `eff <= 0.0f` to `!(eff > 0.0f)` in `OpticsState::effectiveZoomFactor()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `setVoicePositionSec()` overflow/loop safety, `CallBoxState::executeCommand()` trailing token rejection, `CallBoxState::buildLayout()` hidden anchor sanitization, and `evaluateEquipUseGate()` NaN cooldown/energy blocking.
+
+## Verification (Turn 154)
+- Build `2685` (`Run-AudioHud.ps1 -Action build -Num 2685`): built Release x64 targets cleanly (`Exit=0`, `7.27s`).
+- Full CTest `2686` (no filter, 82 tests): `82/82` passed (`100%`, `21.65 sec`, `Exit=0`).

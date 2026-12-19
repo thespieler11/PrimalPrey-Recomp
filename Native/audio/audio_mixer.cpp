@@ -270,7 +270,9 @@ bool AudioBank::loadDirectory(const std::filesystem::path& dir,
     std::vector<std::filesystem::path> wavPaths;
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
         if (ec) break;
-        if (!entry.is_regular_file(ec) || entry.is_symlink(ec)) continue;
+        std::error_code entryEc;
+        if (!entry.is_regular_file(entryEc) || entryEc) continue;
+        if (entry.is_symlink(entryEc) || entryEc) continue;
         const std::string ext = normalizeAsciiLower(entry.path().extension().string());
         if (ext == ".wav") {
             wavPaths.push_back(entry.path());
@@ -893,11 +895,11 @@ std::size_t SoftwareAudioMixer::setStemPositionSec(std::string_view stem,
                 const double lenD = static_cast<double>(srcLen);
                 double cursor = (seconds <= 0.0) ? 0.0 : seconds * sr;
                 if (v.params.loop) {
-                    cursor = std::fmod(cursor, lenD);
-                    if (cursor < 0.0) cursor += lenD;
+                    cursor = std::isfinite(cursor) ? std::fmod(cursor, lenD) : 0.0;
+                    if (!std::isfinite(cursor) || cursor < 0.0) cursor = 0.0;
                 } else {
                     const double maxFrame = static_cast<double>(srcLen - 1);
-                    if (cursor > maxFrame) cursor = maxFrame;
+                    if (!std::isfinite(cursor) || cursor > maxFrame) cursor = maxFrame;
                 }
                 v.frameCursor = cursor;
             }
@@ -1043,11 +1045,11 @@ bool SoftwareAudioMixer::setVoicePositionSec(VoiceHandle handle, double seconds)
             const double lenD = static_cast<double>(srcLen);
             double target = (seconds <= 0.0) ? 0.0 : seconds * sr;
             if (v.params.loop) {
-                target = std::fmod(target, lenD);
-                if (target < 0.0) target += lenD;
+                target = std::isfinite(target) ? std::fmod(target, lenD) : 0.0;
+                if (!std::isfinite(target) || target < 0.0) target = 0.0;
             } else {
                 const double maxFrame = static_cast<double>(srcLen - 1);
-                if (target > maxFrame) target = maxFrame;
+                if (!std::isfinite(target) || target > maxFrame) target = maxFrame;
             }
             v.frameCursor = target;
             return true;

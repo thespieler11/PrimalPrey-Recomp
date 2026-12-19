@@ -299,13 +299,6 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
                                         const HudScreenAnchors& anchors) const {
     CallBoxLayout layout;
     layout.phase = phase_;
-    layout.anchorRect = anchors.hudCallbox;
-    if (!config.clHud || !isEquipped()) {
-        layout.visible = false;
-        return layout;
-    }
-
-    layout.visible = true;
     HudRect r{};
     r.x = std::isfinite(anchors.hudCallbox.x) ? anchors.hudCallbox.x : 0.0f;
     r.y = std::isfinite(anchors.hudCallbox.y) ? anchors.hudCallbox.y : 0.0f;
@@ -316,6 +309,12 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
               ? anchors.hudCallbox.h
               : 0.0f;
     layout.anchorRect = r;
+    if (!config.clHud || !isEquipped()) {
+        layout.visible = false;
+        return layout;
+    }
+
+    layout.visible = true;
 
     const float safeLineSpacing =
         (std::isfinite(config.font.lineSpacing) && config.font.lineSpacing >= 0.0f)
@@ -400,8 +399,11 @@ bool CallBoxState::executeCommand(std::string_view command, HudScreenState* scre
     }
     const std::string cmd = toLowerAscii(tokens[0]);
     if (cmd == "usecallbox") {
+        if (tokens.size() > 2) {
+            return false;
+        }
         bool on = !isEquipped();
-        if (tokens.size() >= 2) {
+        if (tokens.size() == 2) {
             const std::string arg = toLowerAscii(tokens[1]);
             if (arg == "1" || arg == "on" || arg == "true" || arg == "yes") {
                 on = true;
@@ -425,6 +427,15 @@ bool CallBoxState::executeCommand(std::string_view command, HudScreenState* scre
         return false;
     }
     const std::string action = toLowerAscii(tokens[1]);
+    if (action == "select") {
+        if (tokens.size() != 3) {
+            return false;
+        }
+        return selectByName(tokens[2]);
+    }
+    if (tokens.size() != 2) {
+        return false;
+    }
     if (action == "on" || action == "equip") {
         equip(screens);
         return true;
@@ -447,9 +458,6 @@ bool CallBoxState::executeCommand(std::string_view command, HudScreenState* scre
     }
     if (action == "stop") {
         return stopCall();
-    }
-    if (action == "select" && tokens.size() >= 3) {
-        return selectByName(tokens[2]);
     }
     return false;
 }

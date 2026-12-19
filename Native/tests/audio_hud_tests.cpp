@@ -9212,6 +9212,46 @@ object HexDino
         check(pp::hud::HudSpriteCatalog::normalizeStxStem("0123-.stx") == "0123-",
               "normalizeStxStem preserves numeric prefix when nothing follows dash");
     }
+
+    // audio_mixer, hud_callbox, and hud_optics hardening.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        pp::audio::SoftwareAudioMixer mixer(44100);
+        const auto clip = makeConstClip("seek_overflow", 44100, 64, 1000);
+        pp::audio::SpatialSoundParams sp{};
+        sp.loop = true;
+        const auto h = mixer.play(clip, sp);
+        check(mixer.setVoicePositionSec(h, 1e308) &&
+                  std::isfinite(mixer.voicePositionSec(h)) &&
+                  mixer.voicePositionSec(h) == 0.0,
+              "setVoicePositionSec avoids NaN when seconds*sampleRate overflows on loop");
+
+        pp::hud::CallBoxState cb;
+        cb.setTargets(pp::hud::makeDefaultCallBoxTargets());
+        check(!cb.executeCommand("usecallbox on extra"),
+              "CallBoxState::executeCommand rejects trailing tokens on usecallbox");
+        check(!cb.executeCommand("callbox next extra"),
+              "CallBoxState::executeCommand rejects trailing tokens on callbox next");
+        check(!cb.executeCommand("callbox select TRex extra"),
+              "CallBoxState::executeCommand rejects trailing tokens on callbox select");
+
+        pp::hud::HudConfig cbCfg{};
+        pp::hud::HudScreenAnchors badAnchors{};
+        badAnchors.hudCallbox = pp::hud::HudRect{nanVal, nanVal, -5.0f, nanVal};
+        const auto hiddenCb = cb.buildLayout(cbCfg, badAnchors);
+        check(!hiddenCb.visible && hiddenCb.anchorRect.x == 0.0f &&
+                  hiddenCb.anchorRect.y == 0.0f &&
+                  hiddenCb.anchorRect.w == 0.0f &&
+                  hiddenCb.anchorRect.h == 0.0f,
+              "CallBoxState::buildLayout sanitizes anchorRect even when hidden");
+
+        check(pp::hud::evaluateEquipUseGate(true, nanVal, 1.0f, 5, 10.0f, 1.0f) ==
+                  pp::hud::EquipUseGateOutcome::BlockedCooldown,
+              "evaluateEquipUseGate blocks on NaN cooldownTimer");
+        check(pp::hud::evaluateEquipUseGate(false, 2.0f, 1.0f, 0, nanVal, 1.0f) ==
+                  pp::hud::EquipUseGateOutcome::BlockedLowEnergy,
+              "evaluateEquipUseGate blocks on NaN currentEnergy");
+    }
 }
 
 int main(int argc, char** argv) {
