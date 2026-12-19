@@ -10821,6 +10821,29 @@ object HexDino
                               extSess.stasisMineBeepTimerSec() == 0.0f &&
                               extSess.stats().stasisMineBeeps == 0,
                           "AudioHudSession step clamps extreme double dt without overflow");
+
+                    pp::hud::TsuKeyLegendConfig extLegendCfg{};
+                    extLegendCfg.x = maxF;
+                    extLegendCfg.y = maxF;
+                    extLegendCfg.width = maxF;
+                    extLegendCfg.rowHeight = maxF;
+                    extLegendCfg.iconSize = maxF;
+                    const auto extLegend = pp::hud::computeTsuKeyLegend(extLegendCfg);
+                    bool legendFinite = std::isfinite(extLegend.bounds.x) &&
+                                        std::isfinite(extLegend.bounds.y) &&
+                                        std::isfinite(extLegend.bounds.w) &&
+                                        std::isfinite(extLegend.bounds.h);
+                    for (const auto& s : extLegend.sprites) {
+                        legendFinite = legendFinite && std::isfinite(s.rect.x) &&
+                                       std::isfinite(s.rect.y) &&
+                                       std::isfinite(s.rect.w) &&
+                                       std::isfinite(s.rect.h);
+                    }
+                    for (const auto& t : extLegend.texts) {
+                        legendFinite = legendFinite && std::isfinite(t.x) && std::isfinite(t.y);
+                    }
+                    check(legendFinite,
+                          "computeTsuKeyLegend stays finite under FLT_MAX inputs");
                 }
             }
         }

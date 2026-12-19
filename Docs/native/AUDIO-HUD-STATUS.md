@@ -3131,3 +3131,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2776`: Release x64 succeeded cleanly (`Exit=0`, `7.99s`).
   - Full CTest `2777`: `82/82` passed (`100%`, `21.67 sec`, `Exit=0`).
+
+## Turn 186 — Extreme-Float and Integer-Overflow Audit of `wasapi_backend.cpp`, `audio_mixer.cpp`, and `hud_screens.cpp`
+- **Changed**:
+  - `Native/hud/hud_screens.cpp`:
+    - Added `<limits>` and `clampToFloat(double)` helper (returns `0.0f` for non-finite values, clamps to `[-FLT_MAX, FLT_MAX]`).
+    - Computed `computeTsuKeyLegend()` height, row Y, icon Y, and text positions in `double` clamped via `clampToFloat` so extreme finite float inputs (`FLT_MAX`) cannot overflow to `inf`.
+  - `Native/audio/audio_mixer.cpp`:
+    - In `SoftwareAudioMixer::mixFloat()`, compared `v.frameCursor >= static_cast<double>(srcLen)` before casting to `std::size_t` to avoid float-to-integer conversion UB for out-of-range finite cursors.
+  - `Native/audio/wasapi_backend.cpp`:
+    - In `WasapiAudioBackend::renderLoop()`, widened frame/channel buffer index arithmetic to `std::size_t` for both float32 and PCM16 mix loops.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `computeTsuKeyLegend()` stays finite under `FLT_MAX` inputs.
+- **Verification**:
+  - Build `2778`: Release x64 succeeded cleanly (`Exit=0`, `17.78s`).
+  - Full CTest `2779`: `82/82` passed (`100%`, `32.40 sec`, `Exit=0`).

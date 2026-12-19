@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 
 namespace pp::hud {
@@ -46,6 +47,14 @@ std::string defaultTitleForSlot(ScreenLayoutSlot slot) {
         case ScreenLayoutSlot::HudTime: return "TIME";
     }
     return "INFO";
+}
+
+float clampToFloat(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+    if (v > kMaxF) return std::numeric_limits<float>::max();
+    if (v < -kMaxF) return -std::numeric_limits<float>::max();
+    return static_cast<float>(v);
 }
 
 std::string formatElapsedMmSs(float seconds) {
@@ -466,8 +475,12 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
         (std::isfinite(config.rowHeight) && config.rowHeight >= 0.0f) ? config.rowHeight : 0.0f;
     const float safeIconSize =
         (std::isfinite(config.iconSize) && config.iconSize >= 0.0f) ? config.iconSize : 0.0f;
-    const float pad = 6.0f;
-    const float height = pad * 2.0f + safeRowH * static_cast<float>(kEntries.size());
+    const double pad = 6.0;
+    const double dX = static_cast<double>(safeX);
+    const double dY = static_cast<double>(safeY);
+    const double dRowH = static_cast<double>(safeRowH);
+    const double dIconSize = static_cast<double>(safeIconSize);
+    const float height = clampToFloat(pad * 2.0 + dRowH * static_cast<double>(kEntries.size()));
     out.bounds = {safeX, safeY, safeW, height};
 
     out.sprites.push_back({
@@ -484,12 +497,12 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
 
     for (std::size_t i = 0; i < kEntries.size(); ++i) {
         const auto& e = kEntries[i];
-        const float rowY = safeY + pad + safeRowH * static_cast<float>(i);
-        const float iconY = rowY + (safeRowH - safeIconSize) * 0.5f;
+        const double rowY = dY + pad + dRowH * static_cast<double>(i);
+        const double iconY = rowY + (dRowH - dIconSize) * 0.5;
         out.sprites.push_back({
             std::string(e.id) + "_icon",
             blipSpriteStem(e.kind),
-            {safeX + pad, iconY, safeIconSize, safeIconSize},
+            {clampToFloat(dX + pad), clampToFloat(iconY), safeIconSize, safeIconSize},
             {255, 255, 255, 255},
             CrosshairBlendMode::AlphaBlend,
             0.0f,
@@ -500,8 +513,8 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
         out.texts.push_back({
             std::string(e.id) + "_label",
             e.label,
-            safeX + pad + safeIconSize + 8.0f,
-            rowY + 2.0f,
+            clampToFloat(dX + pad + dIconSize + 8.0),
+            clampToFloat(rowY + 2.0),
             0.9f,
             {220, 232, 216, 255},
             6,
