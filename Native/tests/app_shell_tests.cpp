@@ -16684,6 +16684,357 @@ void testSettingsClipPlanesAndAspectOverrideRoundTripAndSanitization() {
     CHECK(approxEq(parsed.display.aspectOverride, 1.6f, 1e-4));
 }
 
+void testPauseFooterAndPendingDiffAspectClipDistinctBindings() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "footer_aspect_clip";
+    entry.selection.title = "Aspect Clip Pause Overlay";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    driver.controller().setCatalog({entry});
+
+    // Rebind Pause (M / Start) and Cancel (Escape / East) so they do not share a binding.
+    ActionBindingTable& binds = driver.controller().shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::M, false);
+    binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+    driver.syncSettingsFromShell();
+    CHECK(!driver.pauseAndCancelShareBinding());
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    CHECK(driver.shouldSuppressPauseToggle());
+
+    // Edit aspectOverride, nearClip, and farClip without applying yet.
+    driver.settingsModel().setAspectOverride(2.39f);
+    driver.settingsModel().setClipPlanes(0.25f, 2200.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const auto kbView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbView.hasActivePause);
+    CHECK(kbView.settingsOpen);
+    CHECK(kbView.settingsDirty);
+    CHECK(kbView.pauseToggleSuppressed);
+    CHECK(!kbView.pauseAndCancelShareBinding);
+    CHECK(kbView.settingsDiffSummary.find("display.aspect_override:") != std::string::npos);
+    CHECK(kbView.settingsDiffSummary.find("display.near_clip:") != std::string::npos);
+    CHECK(kbView.settingsDiffSummary.find("display.far_clip:") != std::string::npos);
+    CHECK(kbView.pause.pendingSettingsDiff == kbView.settingsDiffSummary);
+
+    CHECK(kbView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText.find("[M] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText.find("display.aspect_override:") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText.find("display.near_clip:") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText.find("display.far_clip:") != std::string::npos);
+    CHECK(kbView.pauseSettingsFooterText == formatPauseSettingsFooter(kbView));
+
+    const std::string pauseText = formatPauseSnapshotText(kbView.pause);
+    CHECK(pauseText.find("Pending: " + kbView.settingsDiffSummary) != std::string::npos);
+    const std::string statusLine = formatShellHudStatusLine(kbView);
+    CHECK(statusLine.find("pending=[") != std::string::npos);
+    CHECK(statusLine.find("display.aspect_override:") != std::string::npos);
+    const std::string overlayText = formatShellHudOverlaySummary(kbView);
+    CHECK(overlayText.find(" | pending: ") != std::string::npos);
+
+    const auto padView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padView.pause.pendingSettingsDiff == kbView.settingsDiffSummary);
+    CHECK(padView.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("display.aspect_override:") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("display.near_clip:") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("display.far_clip:") != std::string::npos);
+
+    // Reverting clears pending diff while preserving distinct-binding suppressed Pause hint.
+    driver.revertSettings();
+    const auto cleanKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(!cleanKb.settingsDirty);
+    CHECK(cleanKb.settingsDiffSummary.empty());
+    CHECK(cleanKb.pause.pendingSettingsDiff.empty());
+    CHECK(cleanKb.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(cleanKb.pauseSettingsFooterText.find("[M] Pause (Suppressed)") != std::string::npos);
+    CHECK(cleanKb.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+}
+
+void testShellHostHeadlessAndContractPrecedenceStartupSummary() {
+    using namespace pp::app;
+
+    const auto tmpDir = std::filesystem::temp_directory_path();
+    const auto tmpIni = tmpDir / "pp_app_shell_headless_contract.ini";
+    const auto tmpSss = tmpDir / "pp_app_shell_headless_contract_Missions.sss";
+    std::error_code ec;
+    std::filesystem::remove(tmpIni, ec);
+    std::filesystem::remove(tmpSss, ec);
+
+    // Write INI defaults (1280x720@60, FOV=65, windowed).
+    AppSettings iniSettings{};
+    iniSettings.display.width = 1280;
+    iniSettings.display.height = 720;
+    iniSettings.display.refreshHz = 60;
+    iniSettings.display.verticalFovDegrees = 65.0f;
+    iniSettings.display.mode = DisplayMode::Windowed;
+    iniSettings.display.vsync = false;
+    CHECK(saveAppSettingsFile(tmpIni.string(), iniSettings));
+
+    // Write minimal Missions.sss with two contracts.
+    {
+        std::ofstream out(tmpSss);
+        CHECK(out.is_open());
+        out << "object Mission\n"
+               "{\n"
+               "    set name \"Base Template\"\n"
+               "}\n"
+               "object alpha_hunt:Mission\n"
+               "{\n"
+               "    set name \"Alpha Hunt\"\n"
+               "    set mapname \"alpha.z\"\n"
+               "}\n"
+               "object beta_hunt:Mission\n"
+               "{\n"
+               "    set name \"Beta Hunt\"\n"
+               "    set mapname \"beta.z\"\n"
+               "}\n";
+    }
+
+    const std::string iniStr = tmpIni.string();
+    const std::string sssStr = tmpSss.string();
+
+    // 1. --headless + --contract=beta_hunt preserves INI display settings and selects beta_hunt.
+    {
+        ShellHostSession session;
+        const std::string contractArg = "--contract=beta_hunt";
+        const char* argv[] = {
+            "app_shell",
+            "--headless",
+            "--settings",
+            iniStr.c_str(),
+            "--sss",
+            sssStr.c_str(),
+            contractArg.c_str(),
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(session.cli.headless);
+        CHECK(res.loadedSettings);
+        CHECK(res.loadedCatalog);
+        CHECK(res.selectedInitialContract);
+        CHECK(session.controller.shell().display().width == 1280);
+        CHECK(session.controller.shell().display().height == 720);
+        CHECK(session.controller.shell().display().refreshHz == 60);
+        CHECK(approxEq(session.controller.shell().display().verticalFovDegrees, 65.0f, 1e-3));
+        CHECK(session.controller.shell().router().selectedContract().contractId == "beta_hunt");
+        CHECK(res.startupSummary.find("preset=default") != std::string::npos);
+        CHECK(res.startupSummary.find("1280x720@60Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+    }
+
+    // 2. --contract without --sss fails early with populated startupSummary.
+    {
+        ShellHostSession session;
+        const char* argv[] = {
+            "app_shell",
+            "--headless",
+            "--settings",
+            iniStr.c_str(),
+            "--contract",
+            "beta_hunt",
+        };
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(!res.ok && res.exitEarly);
+        CHECK(session.cli.headless);
+        CHECK(res.loadedSettings);
+        CHECK(!res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("without a loaded --sss catalog") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=none") != std::string::npos);
+    }
+
+    // 3. Invalid --contract with loaded --sss fails early with populated startupSummary.
+    {
+        ShellHostSession session;
+        const char* argv[] = {
+            "app_shell",
+            "--headless",
+            "--settings",
+            iniStr.c_str(),
+            "--sss",
+            sssStr.c_str(),
+            "--contract",
+            "missing_contract_id",
+        };
+        const auto res = initializeShellHost(session, 8, argv);
+        CHECK(!res.ok && res.exitEarly);
+        CHECK(res.loadedSettings);
+        CHECK(res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("missing_contract_id") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+    }
+
+    std::filesystem::remove(tmpIni, ec);
+    std::filesystem::remove(tmpSss, ec);
+}
+
+void testFieldSessionBridgeReleasedGatingAndZoomDeltaPause144And240Hz() {
+    using namespace pp::app;
+
+    // 1. Direct toFieldWeaponInput gating across focused/released combinations.
+    {
+        FrameInputSnapshot snap{};
+        snap.primaryFire = true;
+        snap.secondaryAim = true;
+        snap.reloadPressed = true;
+        snap.released = false;
+
+        const auto active = toFieldWeaponInput(snap, true, 1.5f);
+        CHECK(active.focused);
+        CHECK(active.fireHeld);
+        CHECK(active.aimHeld);
+        CHECK(active.reloadHeld);
+        CHECK(approxEq(active.zoomDelta, 1.5f, 1e-6));
+
+        const auto unfocused = toFieldWeaponInput(snap, false, 1.5f);
+        CHECK(!unfocused.focused);
+        CHECK(!unfocused.fireHeld);
+        CHECK(!unfocused.aimHeld);
+        CHECK(!unfocused.reloadHeld);
+        CHECK(approxEq(unfocused.zoomDelta, 0.0f, 1e-6));
+
+        snap.released = true;
+        const auto releasedFocused = toFieldWeaponInput(snap, true, 1.5f);
+        CHECK(!releasedFocused.focused);
+        CHECK(!releasedFocused.fireHeld);
+        CHECK(!releasedFocused.aimHeld);
+        CHECK(!releasedFocused.reloadHeld);
+        CHECK(approxEq(releasedFocused.zoomDelta, 0.0f, 1e-6));
+    }
+
+    // 2. Multi-step single-consumption zoomDelta and released gating across PauseMenu at 144Hz & 240Hz.
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    auto makeSession = [](const char* id) {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = id;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        return pp::FieldSession(sCfg);
+    };
+
+    auto runAtRefresh = [&](int refreshHz) {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = refreshHz;
+        shell.setDisplay(disp);
+
+        CHECK(shell.router().selectContract(ContractSelection{"zoom_gate", "Zoom Gate", "flat.z"}) ==
+              TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        (void)shell.router().consumeInputRelease();
+        shell.clock().reset();
+
+        pp::GroundWalkState walkState{};
+        pp::FieldSession session = makeSession("zoom_gate");
+        CHECK(session.isValid());
+
+        const double fixedDt = shell.clock().config().fixedStepSeconds;
+        const double multiStepDt = fixedDt * 3.0 + 1e-5; // forces 3 fixed steps in a single render frame
+
+        // Step a single-step zoom frame first to measure expected 1x zoomDelta effect on aimZoomTarget.
+        RawFrameInput aimIn{};
+        aimIn.focused = true;
+        aimIn.setMouse(AppMouseBtn::Right, true);
+
+        const float zoomBefore = session.weaponState().aimZoomTarget;
+        const auto singleRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, fixedDt + 1e-5, aimIn, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(singleRes.frame.stepsExecuted == 1);
+        const float singleZoomDelta = session.weaponState().aimZoomTarget - zoomBefore;
+
+        // Multi-step frame with the same zoomDelta must apply it at most once (not 3x).
+        const float zoomBeforeMulti = session.weaponState().aimZoomTarget;
+        const auto multiRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, multiStepDt, aimIn, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(multiRes.frame.stepsExecuted == 3);
+        const float multiZoomDelta = session.weaponState().aimZoomTarget - zoomBeforeMulti;
+        CHECK(approxEq(multiZoomDelta, singleZoomDelta, 1e-4));
+
+        // Open PauseMenu while fire/aim/reload/zoomDelta are held -> released=true, no session step.
+        const float zoomBeforePause = session.weaponState().aimZoomTarget;
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        pauseIn.setMouse(AppMouseBtn::Left, true);
+        pauseIn.setMouse(AppMouseBtn::Right, true);
+        pauseIn.setKey(AppKey::R, true);
+        const auto pausedRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / static_cast<double>(refreshHz), pauseIn, flatSampler,
+            pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(shell.router().state() == AppState::PauseMenu);
+        CHECK(pausedRes.frame.inputReleased);
+        CHECK(pausedRes.frame.stepsExecuted == 0);
+        CHECK(!pausedRes.steppedSessionThisFrame);
+        CHECK(approxEq(session.weaponState().aimZoomTarget, zoomBeforePause, 1e-6));
+
+        // While paused, held trigger + zoomDelta remain frozen.
+        RawFrameInput heldIn{};
+        heldIn.focused = true;
+        heldIn.setMouse(AppMouseBtn::Left, true);
+        heldIn.setMouse(AppMouseBtn::Right, true);
+        heldIn.setKey(AppKey::R, true);
+        const auto stillPaused = advanceAppShellWithFieldSession(
+            shell, walkState, session, multiStepDt, heldIn, flatSampler,
+            pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(stillPaused.frame.stepsExecuted == 0);
+        CHECK(!stillPaused.steppedSessionThisFrame);
+        CHECK(approxEq(session.weaponState().aimZoomTarget, zoomBeforePause, 1e-6));
+
+        // Close PauseMenu (Escape rising edge after clearing key).
+        RawFrameInput clearEsc{};
+        clearEsc.focused = true;
+        (void)advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / static_cast<double>(refreshHz), clearEsc, flatSampler);
+        RawFrameInput resumeIn{};
+        resumeIn.focused = true;
+        resumeIn.setKey(AppKey::Escape, true);
+        const auto resumed = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / static_cast<double>(refreshHz), resumeIn, flatSampler);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+        CHECK(resumed.frame.stepsExecuted <= 1);
+        (void)shell.router().consumeInputRelease();
+
+        // Resume multi-step frame with zoomDelta=1.0 -> again applied at most once.
+        const float zoomBeforeResume = session.weaponState().aimZoomTarget;
+        const auto postResumeMulti = advanceAppShellWithFieldSession(
+            shell, walkState, session, multiStepDt, aimIn, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(postResumeMulti.frame.stepsExecuted == 3);
+        CHECK(approxEq(session.weaponState().aimZoomTarget - zoomBeforeResume, singleZoomDelta, 1e-4));
+    };
+
+    runAtRefresh(144);
+    runAtRefresh(240);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -16856,6 +17207,9 @@ int main(int argc, char** argv) {
             testAudioCueHuntRestartedOrderingAndBoundedRingTruncation();
             testWin32DisplayDpiMinimizeRestoreNegativeOriginMonitor();
             testSettingsClipPlanesAndAspectOverrideRoundTripAndSanitization();
+            testPauseFooterAndPendingDiffAspectClipDistinctBindings();
+            testShellHostHeadlessAndContractPrecedenceStartupSummary();
+            testFieldSessionBridgeReleasedGatingAndZoomDeltaPause144And240Hz();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5516` (`Run-AppShell.ps1 -Action build -Num 5516`): `Exit=0`, `11.37s`.
-- Full CTest `5517` (`Run-AppShell.ps1 -Action test -Num 5517`): `Exit=0`, `81/81` tests passed (`100%`, `20.79s` elapsed / `20.73s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5526` (`Run-AppShell.ps1 -Action build -Num 5526`): `Exit=0`, `12.07s`.
+- Full CTest `5527` (`Run-AppShell.ps1 -Action test -Num 5527`): `Exit=0`, `81/81` tests passed (`100%`, `24.77s` elapsed / `24.69s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_hud_bridge.hpp` + `pause_snapshot.hpp` test verifying `pauseSettingsFooterText` and `pendingSettingsDiff` when `aspectOverride`, `nearClip`, and `farClip` are edited with distinct `Pause`/`Cancel` bindings across `KeyboardMouse` and `Gamepad`.
-2. Add a `shell_host_entry.hpp` + `shell_cli_args.hpp` test verifying `--headless` and `--contract` precedence over INI defaults, including `startupSummary` formatting on missing/invalid contract IDs.
-3. Add a `field_session_bridge.hpp` test verifying `toFieldWeaponInput` `released` gating and single-consumption `zoomDelta` across a `PauseMenu` open/close cycle at `144 Hz` and `240 Hz`.
+1. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `LoadFailed` -> retry -> `LoadCompleted` cue sequencing when a failure occurs during `CatalogAssets` vs `Finalize` under a bounded ring (`maxHistory=3`).
+2. Add a `win32_display.hpp` + `win32_window_pump.hpp` test verifying `chooseClosestDisplayMode` exact-resolution tie-breaking with mixed `16/24/32 bpp` and `60/120/144/240 Hz` duplicates alongside `WM_DPICHANGED` extreme clamping.
+3. Add a `shell_session_driver.hpp` + `menu_nav.hpp` test verifying `MainMenu` / `PauseMenu` hover focus override, disabled-item wrap-around, and `restartHunt()` clearing dirty settings overlays cleanly.
