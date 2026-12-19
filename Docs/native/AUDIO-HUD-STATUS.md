@@ -1638,3 +1638,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 87)
 - Build `2470` (`Run-AudioHud.ps1 -Action build -Num 2470`): built Release x64 targets cleanly (`Exit=0`, `6.08s`).
 - Full CTest `2471` (no filter, 82 tests): `82/82` passed (`100%`, `21.22 sec`, `Exit=0`).
+
+
+## Implemented (Turn 88)
+
+### 1. HUD Corpus Parity (`Native/hud/hud_callbox.hpp`, `Native/hud/hud_callbox.cpp`)
+- Added `kCallBoxDefaultRangeMeters = 100.0f` derived from corpus `Equip.sss` (`object CallBox { set Range 100 }`).
+- Replaced both `150.0f` `// PLACEHOLDER` defaults on `CallBoxTarget::lureRangeMeters` and `makeDefaultCallBoxTargets()` with `kCallBoxDefaultRangeMeters`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Updated `testHudCallBox()` to assert `kCallBoxDefaultRangeMeters == 100.0f` and default target `lureRangeMeters` parity.
+- Updated `audio_hud_corpus` to verify `Equip.sss` `object CallBox` `Range` matches `pp::hud::kCallBoxDefaultRangeMeters` (`100.0f`).
+
+## Verification (Turn 88)
+- Build `2472` (`Run-AudioHud.ps1 -Action build -Num 2472`): built Release x64 targets cleanly (`Exit=0`, `9.18s`).
+- Full CTest `2473` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).

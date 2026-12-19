@@ -29,6 +29,10 @@ inline constexpr const char* kCallBoxRoarSuffix = "-roar";
 inline constexpr const char* kCallBoxNormalDinosGroup = "Normal_dinosaurs";
 inline constexpr const char* kCallBoxQuetzalcoatlus = "Quetzalcoatlus";
 
+// Authentic CallBox lure range from corpus Equip.sss:
+//   object CallBox { set Range 100 }
+inline constexpr float kCallBoxDefaultRangeMeters = 100.0f;
+
 // SDECallBox animation/equipment phase matching "stand" and "call" init checks.
 enum class CallBoxPhase {
     Inactive = 0,
@@ -41,7 +45,7 @@ const char* callBoxPhaseName(CallBoxPhase phase) noexcept;
 struct CallBoxTarget {
     std::string dinoName;
     std::string roarStem;
-    float lureRangeMeters = 150.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float lureRangeMeters = kCallBoxDefaultRangeMeters;
     bool isSpecialGroup = false;    // e.g. Quetzalcoatlus vs Normal_dinosaurs
 };
 

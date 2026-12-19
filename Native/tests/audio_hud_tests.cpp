@@ -689,8 +689,29 @@ void runCorpusTests(int argc, char** argv) {
         pp::audio::ScriptAudioConfig scriptCfg;
         const auto equipPath = root / "Equip.sss";
         if (std::filesystem::is_regular_file(equipPath)) {
-            scriptCfg.equip = pp::audio::parseEquipAudio(
-                pp::sss::parse(readTextFile(equipPath)));
+            const auto equipDoc = pp::sss::parse(readTextFile(equipPath));
+            scriptCfg.equip = pp::audio::parseEquipAudio(equipDoc);
+            bool callBoxRangeVerified = false;
+            for (const auto& obj : equipDoc.objects()) {
+                if (obj.name == "CallBox") {
+                    for (const auto& field : obj.fields) {
+                        if (field.key == "Range") {
+                            if (const auto* intVal = std::get_if<std::int64_t>(&field.value)) {
+                                callBoxRangeVerified =
+                                    (static_cast<float>(*intVal) ==
+                                     pp::hud::kCallBoxDefaultRangeMeters);
+                            } else if (const auto* dblVal = std::get_if<double>(&field.value)) {
+                                callBoxRangeVerified =
+                                    near(static_cast<float>(*dblVal),
+                                         pp::hud::kCallBoxDefaultRangeMeters,
+                                         1e-3f);
+                            }
+                        }
+                    }
+                }
+            }
+            check(callBoxRangeVerified,
+                  "corpus Equip.sss CallBox Range matches kCallBoxDefaultRangeMeters (100.0f)");
         }
         const auto dinoPath = root / "Dinosaurs.sss";
         if (std::filesystem::is_regular_file(dinoPath)) {
@@ -2644,6 +2665,9 @@ void testHudCallBox() {
     cb.setTargets(makeDefaultCallBoxTargets());
     cb.setCallDurationSec(2.0);
     check(cb.targets().size() == 9, "default callbox target count == 9");
+    check(kCallBoxDefaultRangeMeters == 100.0f &&
+              near(cb.targets()[0].lureRangeMeters, kCallBoxDefaultRangeMeters, 1e-3f),
+          "default callbox targets use Equip.sss Range 100.0f");
     check(cb.phase() == CallBoxPhase::Inactive && !cb.isEquipped(),
           "callbox starts inactive");
     check(!cb.triggerCall(), "cannot trigger call while unequipped");

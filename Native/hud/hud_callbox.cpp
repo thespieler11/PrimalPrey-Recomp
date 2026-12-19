@@ -91,7 +91,7 @@ std::vector<CallBoxTarget> makeDefaultCallBoxTargets() {
         CallBoxTarget target;
         target.dinoName = entry.name;
         target.roarStem = makeCallBoxRoarStem(entry.name);
-        target.lureRangeMeters = 150.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        target.lureRangeMeters = kCallBoxDefaultRangeMeters;
         target.isSpecialGroup = entry.special;
         out.push_back(std::move(target));
     }
