@@ -132,6 +132,40 @@ bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue
     return false;
 }
 
+void tickEquipTimers(EquipTimerBank& bank, bool active, float dt) noexcept {
+    // Shared vtable[4] (0x0045FF98..0x00460115):
+    //   Early return when [this + 0x4] == 0.
+    //   For each of the 5 timer/limit pairs (+0x144/+0x158 .. +0x154/+0x168):
+    //     if (timer <= limit) timer += dt;
+    //     else                timer = FLT_MAX (0x7F7FFFFF);
+    if (!active || !std::isfinite(dt)) {
+        return;
+    }
+    for (std::size_t i = 0; i < kEquipTimerCount; ++i) {
+        if (!std::isfinite(bank.timers[i]) || !std::isfinite(bank.limits[i])) {
+            continue;
+        }
+        if (bank.timers[i] <= bank.limits[i]) {
+            bank.timers[i] += dt;
+        } else {
+            bank.timers[i] = kEquipTimerSaturated;
+        }
+    }
+}
+
+bool finishEquipReload(std::uint32_t& flags, int ammoValue, int maxAmmo, float& reloadTimer) noexcept {
+    // Shared vtable[19] (0x00462A79..0x00462AC9):
+    //   Clears bit 0x02 at [this + 0x188].
+    //   Returns 1 if ammo [this + 0x170] >= maxAmmo [this + 0x16c].
+    //   Otherwise resets [this + 0x160] to 0 and returns 0.
+    flags &= ~kEquipFlagReloading;
+    if (ammoValue >= maxAmmo) {
+        return true;
+    }
+    reloadTimer = 0.0f;
+    return false;
+}
+
 int WeaponScopeState::loadScope() noexcept {
     hasScope = true;
     return 1;

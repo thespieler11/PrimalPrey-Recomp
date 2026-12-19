@@ -1723,3 +1723,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 92)
 - Build `2480` (`Run-AudioHud.ps1 -Action build -Num 2480`): built Release x64 targets cleanly (`Exit=0`, `6.21s`).
 - Full CTest `2481` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`).
+
+## Implemented (Turn 93)
+
+### 1. Shared Equipment `vtable[4]` & `vtable[19]` Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared base-class `vtable[4]` (`0x0045FF5E..0x00460115`, shared across `SDEDinoBait`, `SDEStasisMine`, `SDWFoam`, and 6 more classes):
+  - Added `kEquipTimerCount = 5`, `kEquipTimerSaturated = std::numeric_limits<float>::max()` (`0x7F7FFFFF`), and `EquipTimerBank` matching the 5 consecutive timer/limit pairs at `(+0x144,+0x158)` .. `(+0x154,+0x168)`.
+  - Added `tickEquipTimers(EquipTimerBank& bank, bool active, float dt)` mirroring the `[this + 0x4] == 0` early-out and per-pair `if (timer <= limit) timer += dt; else timer = FLT_MAX;` update (with non-finite guards).
+- Grounded shared base-class `vtable[19]` (`0x00462A79..0x00462AC9`, shared across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, and 8 more classes):
+  - Added `kEquipFlagReloading = 0x02u` (bit 1 cleared via `and ecx, 0xfffffffd` at `0x00462A90`).
+  - Added `finishEquipReload(std::uint32_t& flags, int ammoValue, int maxAmmo, float& reloadTimer)` clearing `kEquipFlagReloading`, returning `true` when `ammoValue >= maxAmmo`, else resetting `reloadTimer` (`[this + 0x160]`) to `0.0f` and returning `false`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `tickEquipTimers` inactive early-out, `<= limit` advancement, and `> limit` saturation to `FLT_MAX`.
+- Added assertions verifying `finishEquipReload` flag clearing, unrelated flag preservation, full-ammo return (`true`), and partial-ammo timer reset (`false`).
+
+## Verification (Turn 93)
+- Build `2482` (`Run-AudioHud.ps1 -Action build -Num 2482`): built Release x64 targets cleanly (`Exit=0`, `5.77s`).
+- Full CTest `2483` (no filter, 82 tests): `82/82` passed (`100%`, `20.66 sec`, `Exit=0`).

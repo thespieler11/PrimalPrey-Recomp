@@ -2525,6 +2525,37 @@ void testHudOptics() {
               !isEquipUseBlocked(false, 0.5f, 0.5f, 0, 0.2f, 0.2f),
           "isEquipUseBlocked enforces cooldown and charge>=cost in continuous mode");
 
+    // Shared vtable[4] timer bank tick & saturation parity (0x0045FF5E..0x00460115).
+    {
+        EquipTimerBank bank{};
+        bank.timers = {0.0f, 1.0f, 2.0f, 0.5f, 3.0f};
+        bank.limits = {1.0f, 1.0f, 1.0f, 0.25f, 3.0f};
+        tickEquipTimers(bank, false, 0.5f);
+        check(bank.timers[0] == 0.0f && bank.timers[2] == 2.0f,
+              "tickEquipTimers early-outs when inactive ([+0x4]==0)");
+        tickEquipTimers(bank, true, 0.25f);
+        check(std::fabs(bank.timers[0] - 0.25f) < 1e-6f &&
+                  std::fabs(bank.timers[1] - 1.25f) < 1e-6f &&
+                  bank.timers[2] == kEquipTimerSaturated &&
+                  bank.timers[3] == kEquipTimerSaturated &&
+                  std::fabs(bank.timers[4] - 3.25f) < 1e-6f,
+              "tickEquipTimers advances <= limit and saturates > limit to FLT_MAX");
+    }
+
+    // Shared vtable[19] reload completion parity (0x00462A79..0x00462AC9).
+    {
+        std::uint32_t flags = 0x05u | kEquipFlagReloading;
+        float reloadTimer = 1.75f;
+        const bool full = finishEquipReload(flags, 8, 8, reloadTimer);
+        check(full && (flags & kEquipFlagReloading) == 0 && (flags & 0x05u) == 0x05u &&
+                  std::fabs(reloadTimer - 1.75f) < 1e-6f,
+              "finishEquipReload clears reloading bit and returns true when ammo>=maxAmmo");
+        flags |= kEquipFlagReloading;
+        const bool needReload = finishEquipReload(flags, 3, 8, reloadTimer);
+        check(!needReload && (flags & kEquipFlagReloading) == 0 && reloadTimer == 0.0f,
+              "finishEquipReload clears reloading bit, zeros timer, and returns false when ammo<maxAmmo");
+    }
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

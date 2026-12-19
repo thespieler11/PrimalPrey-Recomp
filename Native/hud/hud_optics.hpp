@@ -3,6 +3,10 @@
 #include "hud/hud_layout.hpp"
 #include "hud/hud_screens.hpp"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,10 +55,29 @@ inline constexpr float kBinocUnitScale = 1.0f;
 //                            returns 1 (blocked/cannot use) if timer [this + 0x144] < cooldown [this + 0x13c],
 //                            or if solidbar == 1 and ammo [this + 0x170] <= 0,
 //                            or if solidbar != 1 and charge [this + 0x138] < cost [this + 0x12c].
+// - vtable[4]  (0x0045FF5E..0x00460115, shared across SDEDinoBait, SDEStasisMine, SDWFoam +6 more):
+//                            early-outs if [this + 0x4] == 0; advances 5 timer/max pairs at
+//                            (+0x144,+0x158), (+0x148,+0x15c), (+0x14c,+0x160), (+0x150,+0x164),
+//                            (+0x154,+0x168): if (timer <= max) timer += dt; else timer = FLT_MAX (0x7F7FFFFF).
+// - vtable[19] (0x00462A79..0x00462AC9, shared across SDEBinoc, SDEDinoBait, SDEStasisMine +8 more):
+//                            clears bit 0x02 of flags [this + 0x188]; returns 1 when
+//                            ammo [this + 0x170] >= maxAmmo [this + 0x16c], else clears
+//                            [this + 0x160] = 0 and returns 0.
 inline constexpr int kEquipContinuousMaxAmmo = 10;
+inline constexpr std::size_t kEquipTimerCount = 5;
+inline constexpr float kEquipTimerSaturated = std::numeric_limits<float>::max(); // 0x7F7FFFFF
+inline constexpr std::uint32_t kEquipFlagReloading = 0x02u;
+
+struct EquipTimerBank {
+    std::array<float, kEquipTimerCount> timers{}; // [this + 0x144 .. +0x154]
+    std::array<float, kEquipTimerCount> limits{}; // [this + 0x158 .. +0x168]
+};
+
 int computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue) noexcept;
 int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept;
 bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost) noexcept;
+void tickEquipTimers(EquipTimerBank& bank, bool active, float dt) noexcept;
+bool finishEquipReload(std::uint32_t& flags, int ammoValue, int maxAmmo, float& reloadTimer) noexcept;
 
 // Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
 // - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)
