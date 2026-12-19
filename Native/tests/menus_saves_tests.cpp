@@ -12271,6 +12271,158 @@ void testTrophyRoomActiveAndPersonalBestsViewModels() {
                 "trpb: corrupt backup PB VM returns nullopt");
 }
 
+void testTrophyRoomHeaviestAndSpeciesSummary() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+
+    ScopedTempDir tmp("tr_species_summary");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // No active profile -> nullopt.
+    pp::require(!ctrl.heaviestActiveTrophyForSpecies("Raptor").has_value(),
+                "trss: inactive heaviest returns nullopt");
+    pp::require(!ctrl.buildActiveTrophySpeciesSummaryViewModel().has_value(),
+                "trss: inactive species summary returns nullopt");
+
+    // Blank/whitespace/missing guards.
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies("", "Raptor").has_value(),
+                "trss: empty hunter heaviest returns nullopt");
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies("Ghost", "   ").has_value(),
+                "trss: whitespace species heaviest returns nullopt");
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies("Ghost", "Raptor").has_value(),
+                "trss: missing hunter heaviest returns nullopt");
+    pp::require(!ctrl.heaviestProfileBackupTrophyForSpecies("", "Raptor").has_value(),
+                "trss: empty backup heaviest returns nullopt");
+    pp::require(!ctrl.heaviestProfileBackupTrophyForSpecies("   ", "Raptor").has_value(),
+                "trss: whitespace backup heaviest returns nullopt");
+    pp::require(!ctrl.heaviestProfileBackupTrophyForSpecies("MissingSnap", "Raptor").has_value(),
+                "trss: missing backup heaviest returns nullopt");
+    pp::require(!ctrl.buildHunterTrophySpeciesSummaryViewModel("").has_value(),
+                "trss: empty hunter summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophySpeciesSummaryViewModel("   ").has_value(),
+                "trss: whitespace hunter summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophySpeciesSummaryViewModel("Ghost").has_value(),
+                "trss: missing hunter summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophySpeciesSummaryViewModel("MissingSnap").has_value(),
+                "trss: missing backup summary returns nullopt");
+
+    // Empty active profile summary.
+    pp::require(ctrl.createHunter("EmptyH").ok, "trss: create EmptyH");
+    const auto emptySummary = ctrl.buildActiveTrophySpeciesSummaryViewModel();
+    pp::require(emptySummary.has_value() &&
+                    emptySummary->screenKey == "active_trophy_species_summary" &&
+                    emptySummary->rows.empty() &&
+                    emptySummary->summaryLines.size() == 4u &&
+                    emptySummary->summaryLines[1] == "Species: 0" &&
+                    emptySummary->summaryLines[2] == "Total trophies: 0" &&
+                    emptySummary->summaryLines[3] == "No trophies recorded.",
+                "trss: empty active summary has expected empty text");
+
+    // Persist a second hunter with mixed-case duplicate species.
+    HunterProfileState ranger;
+    ranger.name = "Ranger";
+    ranger.credits = 3100;
+    ranger.trophies = {
+        TrophyRecord{"Rex", "male", 8500, "ZoneC", "M3"},
+        TrophyRecord{"raptor", "female", 400, "ZoneA", "M1"},
+        TrophyRecord{"Raptor", "male", 520, "", ""},
+        TrophyRecord{"Trike", "female", 6200, "ZoneD", "M4"},
+        TrophyRecord{"REX", "male", 9100, "ZoneE", "M5"},
+    };
+    pp::profile::saveProfileState(store, ranger);
+
+    // Inspect named hunter without mutating active EmptyH.
+    const auto hunterHeaviest = ctrl.heaviestHunterTrophyForSpecies("Ranger", "rAPtOr");
+    pp::require(hunterHeaviest.has_value() &&
+                    hunterHeaviest->species == "Raptor" &&
+                    hunterHeaviest->weightLabel == "520 lbs" &&
+                    hunterHeaviest->actorName == "Trophy-Raptor-2",
+                "trss: heaviest hunter lookup is case-insensitive and picks heaviest");
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies("Ranger", "Stego").has_value(),
+                "trss: missing species returns nullopt");
+
+    const auto hunterSummary = ctrl.buildHunterTrophySpeciesSummaryViewModel("Ranger");
+    pp::require(hunterSummary.has_value() &&
+                    hunterSummary->screenKey == "profile_trophy_species_summary" &&
+                    hunterSummary->creditsBadge == "CREDIT: $3100" &&
+                    hunterSummary->rows.size() == 3u,
+                "trss: hunter summary groups into 3 species");
+    pp::require(hunterSummary->summaryLines[0] == "Hunter: Ranger" &&
+                    hunterSummary->summaryLines[1] == "Species: 3" &&
+                    hunterSummary->summaryLines[2] == "Total trophies: 5",
+                "trss: hunter summary header counts match");
+    // Alphabetical by lowercase key: raptor, rex, trike.
+    pp::require(hunterSummary->rows[0].id == "raptor" &&
+                    hunterSummary->rows[0].badge == "2x" &&
+                    hunterSummary->rows[0].value == "520 lbs" &&
+                    hunterSummary->rows[0].previewAssetKey == "ssm:trophy_sign_raptor" &&
+                    hunterSummary->rows[0].subtitle == "Count: 2 | Best: 520 lbs | male",
+                "trss: raptor row groups mixed case and omits blank mission");
+    pp::require(hunterSummary->rows[1].id == "rex" &&
+                    hunterSummary->rows[1].badge == "2x" &&
+                    hunterSummary->rows[1].value == "9100 lbs" &&
+                    hunterSummary->rows[1].subtitle == "Count: 2 | Best: 9100 lbs | male | M5",
+                "trss: rex row picks heaviest and includes mission");
+    pp::require(hunterSummary->rows[2].id == "trike" &&
+                    hunterSummary->rows[2].badge == "1x" &&
+                    hunterSummary->rows[2].value == "6200 lbs",
+                "trss: trike row has 1x badge");
+
+    // Active profile unchanged.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptyH",
+                "trss: active profile untouched after named hunter queries");
+
+    // Select Ranger and verify active helpers.
+    pp::require(ctrl.selectHunter("Ranger").ok, "trss: select Ranger");
+    const auto activeHeaviest = ctrl.heaviestActiveTrophyForSpecies("rex");
+    pp::require(activeHeaviest.has_value() &&
+                    activeHeaviest->weightLabel == "9100 lbs" &&
+                    activeHeaviest->actorName == "Trophy-REX-4",
+                "trss: active heaviest lookup matches Rex");
+    const auto activeSummary = ctrl.buildActiveTrophySpeciesSummaryViewModel("My Species");
+    pp::require(activeSummary.has_value() &&
+                    activeSummary->title == "My Species" &&
+                    activeSummary->rows.size() == 3u,
+                "trss: active species summary uses custom title and 3 rows");
+
+    // Backup isolation after clearing live Ranger trophies.
+    pp::require(store.backupProfile("Ranger", "snap_ss"), "trss: backup Ranger");
+    ranger.trophies.clear();
+    pp::profile::saveProfileState(store, ranger);
+
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies("Ranger", "rex").has_value(),
+                "trss: cleared live hunter heaviest returns nullopt");
+    const auto backupHeaviest = ctrl.heaviestProfileBackupTrophyForSpecies("snap_ss", "REX");
+    pp::require(backupHeaviest.has_value() && backupHeaviest->weightLabel == "9100 lbs",
+                "trss: backup heaviest preserved after live clear");
+    const auto backupSummary =
+        ctrl.buildProfileBackupTrophySpeciesSummaryViewModel("snap_ss", "Snap Species");
+    pp::require(backupSummary.has_value() &&
+                    backupSummary->screenKey == "profile_backup_trophy_species_summary" &&
+                    backupSummary->title == "Snap Species" &&
+                    backupSummary->summaryLines[0] == "Snapshot: snap_ss" &&
+                    backupSummary->rows.size() == 3u,
+                "trss: backup species summary preserved after live clear");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_ss",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.heaviestProfileBackupTrophyForSpecies("snap_ss", "rex").has_value(),
+                "trss: corrupt backup heaviest returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophySpeciesSummaryViewModel("snap_ss").has_value(),
+                "trss: corrupt backup summary returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -12380,6 +12532,7 @@ int main(int argc, char** argv) {
         testHunterAndBackupTrophyRoomInspection();
         testTrophyRoomInfoTextExport();
         testTrophyRoomActiveAndPersonalBestsViewModels();
+        testTrophyRoomHeaviestAndSpeciesSummary();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
