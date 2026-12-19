@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5430` (`Run-AppShell.ps1 -Action build -Num 5430`): `Exit=0`, `10.14s`.
-- Full CTest `5431` (`Run-AppShell.ps1 -Action test -Num 5431`): `Exit=0`, `81/81` tests passed (`100%`, `23.53s` elapsed / `23.46s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5436` (`Run-AppShell.ps1 -Action build -Num 5436`): `Exit=0`, `10.15s`.
+- Full CTest `5437` (`Run-AppShell.ps1 -Action test -Num 5437`): `Exit=0`, `81/81` tests passed (`100%`, `20.81s` elapsed / `20.75s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DISPLAYCHANGE` -> `WM_DPICHANGED` -> `WM_SIZE` (`kSizeMaximized`) with a negative-origin secondary monitor preserves monitor-clamped display state and clean `formatFrameDiagnostics(...)`.
-2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `pauseSettingsFooterText` updates immediately after rebinding `Apply`/`Revert`/`Cancel` across `KeyboardMouse` and `Gamepad` devices.
-3. Add a `loading_coordinator.hpp` + `shell_audio_cue_bridge.hpp` test verifying `Finalize` stage failure rolls back cleanly to `ContractBriefing`, emits the failure cue, and retries to `LiveHunt` with zero stale cues.
+1. Add a `win32_raw_input_reg.hpp` + `win32_window_pump.hpp` test verifying raw-mouse attachment state and `WM_INPUT` / `WM_CAPTURECHANGED` / `WM_KILLFOCUS` handling across a `PauseMenu` -> `LiveHunt` resume transition.
+2. Add a `headless_shell_runner.hpp` + `app_settings.hpp` test verifying `runHeadlessShellScenario` with a `HighRefreshCompetitive` preset (`240 Hz`, ultrawide `aspectOverride`) preserves settings round-trip and clean `TrophySummary` exit.
+3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-species `MissionTrigger1` contracts render consistent briefing and trophy objective/species summaries without truncation.

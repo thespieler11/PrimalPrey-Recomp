@@ -12702,6 +12702,254 @@ void testFieldSessionBridgeInvertYAndScopeZoomAcrossRefreshTransition() {
     }
 }
 
+void testWin32DisplayChangeDpiMaximizedNegativeOriginMonitor() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Negative-origin secondary monitor (left of primary: -2560..0 x 0..1440, 40px taskbar).
+    const RectPx negBounds{-2560, 0, 0, 1440};
+    const RectPx negWork{-2560, 0, 0, 1400};
+
+    AppShellWin32Host host;
+    DisplayConfig cfg = host.driver().controller().shell().display();
+    cfg.width = 1920;
+    cfg.height = 1080;
+    cfg.refreshHz = 144;
+    cfg.mode = DisplayMode::Windowed;
+    cfg.vsync = false;
+    host.driver().controller().shell().setDisplay(cfg);
+    host.driver().syncSettingsFromShell();
+    host.frameLimiter().configureFromDisplay(cfg, 0);
+
+    // 1. WM_DISPLAYCHANGE -> WM_DPICHANGED (144 DPI = 150%) -> WM_SIZE (kSizeMaximized to work area).
+    const std::intptr_t lDisp = (static_cast<std::intptr_t>(1440) << 16) | 2560;
+    const std::intptr_t lMaxWork = (static_cast<std::intptr_t>(negWork.height()) << 16) | negWork.width();
+    const std::uintptr_t wDpi144 = (static_cast<std::uintptr_t>(144) << 16) | 144u;
+
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lDisp);
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, wDpi144, 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, lMaxWork);
+
+    const auto rep = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(!host.isMinimized());
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.dpiX == 144 && rep.dpiY == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+    CHECK(rep.displayResized);
+    CHECK(rep.prevClientWidth == 1920 && rep.prevClientHeight == 1080);
+    CHECK(rep.clientWidth == 2560 && rep.clientHeight == 1400);
+
+    const DisplayConfig afterMax = host.driver().controller().shell().display();
+    CHECK(afterMax.width == 2560 && afterMax.height == 1400);
+    CHECK(afterMax.refreshHz == 144);
+
+    // computeWindowRect clamps windowed placement strictly inside the negative-origin work area.
+    const RectPx windowedRect = computeWindowRect(afterMax, negWork, negBounds);
+    CHECK(windowedRect.left == -2560 && windowedRect.top == 0);
+    CHECK(windowedRect.width() == 2560 && windowedRect.height() == 1400);
+
+    // Borderless fullscreen on negative-origin monitor covers full negBounds.
+    DisplayConfig borderless = afterMax;
+    borderless.mode = DisplayMode::BorderlessFullscreen;
+    const RectPx fullRect = computeWindowRect(borderless, negWork, negBounds);
+    CHECK(fullRect.left == -2560 && fullRect.top == 0);
+    CHECK(fullRect.width() == 2560 && fullRect.height() == 1440);
+
+    // Diagnostics string contains canonical display summary, resize transition, displayChanged, and dpi.
+    const std::string diag = host.formatFrameDiagnostics(rep);
+    CHECK(diag.find(formatDisplaySummaryLine(afterMax)) != std::string::npos);
+    CHECK(diag.find("resized=2560x1400(from 1920x1080)") != std::string::npos);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=144") != std::string::npos);
+    CHECK(diag.find("scale=1.50") != std::string::npos);
+
+    // Subsequent steady frame clears one-shot transition flags while preserving DPI and size.
+    const auto steady = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(!steady.displayChanged && !steady.dpiChanged && !steady.displayResized);
+    CHECK(host.windowDpi() == 144);
+    CHECK(host.driver().controller().shell().display().width == 2560);
+    CHECK(host.driver().controller().shell().display().height == 1400);
+}
+
+void testPauseSettingsFooterUpdatesOnCancelConfirmPauseRebind() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "footer_rebind";
+    entry.selection.title = "Footer Rebind";
+    entry.selection.zoneFile = "ZoneA.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    // Enter PauseMenu with settings overlay open.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+
+    // Distinct Pause vs Cancel bindings trigger suppressed-Pause footer mode.
+    auto& bindings = driver.controller().shell().controls().bindings();
+    bindings.bindKey(AppAction::Pause, AppKey::M, false);
+    bindings.bindKey(AppAction::Pause, AppKey::None, true);
+    bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+    bindings.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    bindings.bindKey(AppAction::Cancel, AppKey::None, true);
+    bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+    driver.syncSettingsFromShell();
+
+    CHECK(driver.shouldSuppressPauseToggle());
+    CHECK(!driver.pauseAndCancelShareBinding());
+
+    // Initial clean footer on KeyboardMouse and Gamepad.
+    const auto kbmClean = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbmClean.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(kbmClean.pauseSettingsFooterText.find("[M] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbmClean.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+    const auto padClean = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padClean.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(padClean.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(padClean.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+    // Dirty the settings model: "Apply / Revert" and compact diff appear in footer immediately.
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    CHECK(driver.settingsModel().isDirty());
+    const auto kbmDirty = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbmDirty.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(kbmDirty.pauseSettingsFooterText.find("Apply / Revert (") != std::string::npos);
+    CHECK(kbmDirty.pauseSettingsFooterText.find("display.cl_fov") != std::string::npos);
+
+    // Rebind Cancel (Q / Back) and Pause (Tab / North) via live table -> footer updates immediately.
+    bindings.bindKey(AppAction::Cancel, AppKey::Q, false);
+    bindings.bindPad(AppAction::Cancel, AppPadBtn::Back);
+    bindings.bindKey(AppAction::Pause, AppKey::Tab, false);
+    bindings.bindPad(AppAction::Pause, AppPadBtn::North);
+    driver.syncSettingsFromShell();
+    // Re-dirty after syncSettingsFromShell() resets working copy.
+    driver.settingsModel().setVerticalFovDegrees(82.0f);
+
+    const auto kbmRebound = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbmRebound.pauseSettingsFooterText.find("[Q] Close") != std::string::npos);
+    CHECK(kbmRebound.pauseSettingsFooterText.find("[Tab] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbmRebound.pauseSettingsFooterText.find("Apply / Revert (") != std::string::npos);
+    CHECK(kbmRebound.pauseSettingsFooterText.find("[Esc]") == std::string::npos);
+
+    const auto padRebound = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padRebound.pauseSettingsFooterText.find("[Back] Close") != std::string::npos);
+    CHECK(padRebound.pauseSettingsFooterText.find("[Y] Pause (Suppressed)") != std::string::npos);
+    CHECK(padRebound.pauseSettingsFooterText.find("Apply / Revert (") != std::string::npos);
+    CHECK(padRebound.pauseSettingsFooterText.find("[B]") == std::string::npos);
+
+    // Reverting clears "Apply / Revert" while preserving the rebound Close/Pause labels.
+    driver.settingsModel().revert();
+    const auto kbmReverted = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbmReverted.pauseSettingsFooterText.find("[Q] Close") != std::string::npos);
+    CHECK(kbmReverted.pauseSettingsFooterText.find("[Tab] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbmReverted.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+}
+
+void testLoadingCoordinatorFinalizeFailureRollbackAndRetryAudioCues() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+    auto hasCue = [](const std::vector<ShellAudioCueEvent>& cues, ShellAudioCueId id) {
+        for (const auto& c : cues) {
+            if (c.id == id) return true;
+        }
+        return false;
+    };
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "finalize_retry";
+    entry.selection.title = "Finalize Retry";
+    entry.selection.zoneFile = "ZoneA.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(32);
+    tracker.reset(driver);
+
+    // Begin load: ContractBriefing -> Loading (ZoneGeometry).
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().begin(driver.controller()));
+    const auto enterLoad = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto enterLoadCues = tracker.collectAndRecord(driver, enterLoad);
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(hasCue(enterLoadCues, ShellAudioCueId::StateEnterLoading));
+
+    // Advance ZoneGeometry -> CatalogAssets -> SessionEntities -> Finalize.
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    const auto sCat = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto catCues = tracker.collectAndRecord(driver, sCat);
+    CHECK(driver.loader().stage() == LoadStage::CatalogAssets);
+    CHECK(hasCue(catCues, ShellAudioCueId::LoadStageAdvanced));
+
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    const auto sEnt = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto entCues = tracker.collectAndRecord(driver, sEnt);
+    CHECK(driver.loader().stage() == LoadStage::SessionEntities);
+    CHECK(hasCue(entCues, ShellAudioCueId::LoadStageAdvanced));
+
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    const auto sFin = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto finCues = tracker.collectAndRecord(driver, sFin);
+    CHECK(driver.loader().stage() == LoadStage::Finalize);
+    CHECK(hasCue(finCues, ShellAudioCueId::LoadStageAdvanced));
+
+    // Inject failure during Finalize: rolls back cleanly to ContractBriefing with LoadFailed cue.
+    CHECK(driver.loader().fail(driver.controller(), "Finalize checksum mismatch"));
+    const auto failStep = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto failCues = tracker.collectAndRecord(driver, failStep);
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().isFailed());
+    CHECK(driver.loader().error() == "Finalize checksum mismatch");
+    CHECK(hasCue(failCues, ShellAudioCueId::StateEnterBriefing));
+    CHECK(hasCue(failCues, ShellAudioCueId::LoadFailed));
+
+    // Idle frame in ContractBriefing emits zero stale cues.
+    const auto idleStep = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto idleCues = tracker.collectAndRecord(driver, idleStep);
+    CHECK(idleCues.empty());
+
+    // Clear history and retry: should progress cleanly to LiveHunt with zero stale LoadFailed cues.
+    tracker.clearHistory();
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().begin(driver.controller()));
+    const auto retryStart = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto retryStartCues = tracker.collectAndRecord(driver, retryStart);
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.loader().error().empty());
+    CHECK(hasCue(retryStartCues, ShellAudioCueId::StateEnterLoading));
+
+    for (int i = 0; i < 4; ++i) {
+        CHECK(driver.loader().advanceStage(driver.controller()));
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+        tracker.collectAndRecord(driver, step);
+    }
+
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(driver.loader().isCompleted());
+    CHECK(driver.loader().error().empty());
+    CHECK(hasCue(tracker.history(), ShellAudioCueId::StateEnterLiveHunt));
+    CHECK(hasCue(tracker.history(), ShellAudioCueId::LoadCompleted));
+    CHECK(!hasCue(tracker.history(), ShellAudioCueId::LoadFailed));
+
+    // Subsequent LiveHunt idle frame produces zero duplicate cues.
+    const auto liveIdle = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    CHECK(tracker.collectAndRecord(driver, liveIdle).empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -12829,6 +13077,9 @@ int main(int argc, char** argv) {
             testSettingsMenuClipPlanesSanitizationAndIniRoundTrip();
             testShellHostPresetFpsCapFovContractSwitchPersist();
             testFieldSessionBridgeInvertYAndScopeZoomAcrossRefreshTransition();
+            testWin32DisplayChangeDpiMaximizedNegativeOriginMonitor();
+            testPauseSettingsFooterUpdatesOnCancelConfirmPauseRebind();
+            testLoadingCoordinatorFinalizeFailureRollbackAndRetryAudioCues();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
