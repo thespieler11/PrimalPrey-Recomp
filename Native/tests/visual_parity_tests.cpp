@@ -8291,6 +8291,11 @@ void testValidateVisualSubmissionSynthetic() {
                   validateVisualSubmission(badLightningFlagSync).has(SubmissionInvariantIssue::NonFiniteUniform),
               "detects weatherRender/uniforms lightningActive mismatch");
 
+        VisualDrawSubmission badWetSurfaceSync = valid;
+        badWetSurfaceSync.weatherRender->wetSurface = !valid.uniforms.weather.wetSurface;
+        check(validateVisualSubmission(badWetSurfaceSync).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects weatherRender/uniforms wetSurface mismatch");
+
         const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
         VisualDrawSubmission weatherDrift = valid;
         weatherDrift.weatherRender->driftXZ[0] += 0.5f;
