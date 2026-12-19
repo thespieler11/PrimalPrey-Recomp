@@ -10126,6 +10126,213 @@ void testShellHostContractSelectionWithSssAndUnknownReject() {
     fs::remove(sssPath, ec);
 }
 
+void testWin32PumpSysKeyAltModifiedKeysClearOnKillFocus() {
+    using namespace pp::app;
+
+    Win32WindowPump pump;
+    const std::intptr_t kAltContextLParam = static_cast<std::intptr_t>(1u << 29);
+
+    auto r = pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(r.handled);
+    CHECK(pump.isFocused());
+
+    // Unmapped VK_MENU (Alt) returns unhandled without altering state.
+    r = pump.dispatchMessage(win32_msg::kSysKeyDown, 0x12u, kAltContextLParam);
+    CHECK(!r.handled);
+
+    // Alt-modified WM_SYSKEYDOWN for mapped gameplay/menu keys.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 'W', kAltContextLParam).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 'E', kAltContextLParam).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 0x1Bu, kAltContextLParam).handled); // VK_ESCAPE
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 0x0Du, kAltContextLParam).handled); // VK_RETURN
+
+    // Releasing 'E' via WM_SYSKEYUP clears only 'E'.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyUp, 'E', kAltContextLParam).handled);
+    const RawFrameInput beforeBlur = pump.consumeFrameInput();
+    CHECK(beforeBlur.focused);
+    CHECK(beforeBlur.hasKey(AppKey::W));
+    CHECK(!beforeBlur.hasKey(AppKey::E));
+    CHECK(beforeBlur.hasKey(AppKey::Escape));
+    CHECK(beforeBlur.hasKey(AppKey::Enter));
+
+    // Also hold mouse left button before losing focus.
+    CHECK(pump.dispatchMessage(win32_msg::kLButtonDown, 0u, 0).handled);
+
+    // WM_KILLFOCUS via Win32WindowPump clears all Alt-modified keys and mouse buttons.
+    r = pump.dispatchMessage(win32_msg::kKillFocus, 0u, 0);
+    CHECK(r.handled);
+    CHECK(!pump.isFocused());
+
+    const RawFrameInput afterBlur = pump.consumeFrameInput();
+    CHECK(!afterBlur.focused);
+    CHECK(afterBlur.keyMask == 0u);
+    CHECK(afterBlur.mouseMask == 0u);
+
+    // Regaining focus does not resurrect any previously stuck Alt-modified key.
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0).handled);
+    const RawFrameInput afterRefocus = pump.consumeFrameInput();
+    CHECK(afterRefocus.focused);
+    CHECK(afterRefocus.keyMask == 0u);
+    CHECK(afterRefocus.mouseMask == 0u);
+}
+
+void testGameStateRouterFullCycleHistoryAndInputRelease() {
+    using namespace pp::app;
+
+    GameStateRouter router;
+    CHECK(router.state() == AppState::MainMenu);
+    CHECK(router.history().empty());
+
+    ContractSelection contract{};
+    contract.contractId = "history_cycle";
+    contract.title = "History Cycle Hunt";
+    contract.zoneFile = "cycle.zon";
+
+    // MainMenu -> ContractBriefing (must request input release).
+    CHECK(router.selectContract(contract) == TransitionResult::Ok);
+    auto step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::ContractBriefing);
+    CHECK(!step.shouldStepSim);
+    CHECK(step.releaseInputs);
+    CHECK(!router.step(1.0 / 60.0).releaseInputs);
+
+    // ContractBriefing -> Loading (must request input release).
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::Loading);
+    CHECK(!step.shouldStepSim);
+    CHECK(step.releaseInputs);
+
+    // Loading -> LiveHunt (no release flag, simulation enabled).
+    CHECK(router.completeLoad() == TransitionResult::Ok);
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::LiveHunt);
+    CHECK(step.shouldStepSim);
+    CHECK(!step.releaseInputs);
+
+    // Steady LiveHunt frame keeps sim running with no spurious release.
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::LiveHunt);
+    CHECK(step.shouldStepSim);
+    CHECK(!step.releaseInputs);
+
+    // LiveHunt -> PauseMenu (must request input release, stops sim).
+    CHECK(router.requestPause() == TransitionResult::Ok);
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::PauseMenu);
+    CHECK(!step.shouldStepSim);
+    CHECK(step.releaseInputs);
+
+    // PauseMenu -> TrophySummary (must request input release).
+    pp::HuntSummary summary{};
+    CHECK(router.completeHunt(summary) == TransitionResult::Ok);
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::TrophySummary);
+    CHECK(!step.shouldStepSim);
+    CHECK(step.releaseInputs);
+
+    // TrophySummary -> MainMenu (must request input release).
+    CHECK(router.backToMenu() == TransitionResult::Ok);
+    step = router.step(1.0 / 60.0);
+    CHECK(step.state == AppState::MainMenu);
+    CHECK(!step.shouldStepSim);
+    CHECK(step.releaseInputs);
+
+    const auto& hist = router.history();
+    CHECK(hist.size() == 6);
+    if (hist.size() == 6) {
+        const AppState expectedFrom[6] = {
+            AppState::MainMenu, AppState::ContractBriefing, AppState::Loading,
+            AppState::LiveHunt, AppState::PauseMenu, AppState::TrophySummary,
+        };
+        const AppState expectedTo[6] = {
+            AppState::ContractBriefing, AppState::Loading, AppState::LiveHunt,
+            AppState::PauseMenu, AppState::TrophySummary, AppState::MainMenu,
+        };
+        const RouterEventKind expectedEvent[6] = {
+            RouterEventKind::SelectContract, RouterEventKind::StartLoad, RouterEventKind::LoadComplete,
+            RouterEventKind::RequestPause, RouterEventKind::CompleteHunt, RouterEventKind::QuitToMenu,
+        };
+        for (std::size_t i = 0; i < 6; ++i) {
+            CHECK(hist[i].from == expectedFrom[i]);
+            CHECK(hist[i].to == expectedTo[i]);
+            CHECK(hist[i].event == expectedEvent[i]);
+            if (i > 0) {
+                CHECK(hist[i].appTimeSeconds >= hist[i - 1].appTimeSeconds);
+            }
+        }
+        CHECK(hist.back().appTimeSeconds > hist.front().appTimeSeconds);
+    }
+}
+
+void testShellHudAndPauseSnapshotSettingsDiffClearsOnApplyAndRevert() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "diff_clear_test";
+    entry.selection.title = "Diff Clear Hunt";
+    entry.selection.zoneFile = "diff.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    const float initialFov = driver.controller().shell().display().verticalFovDegrees;
+    const int initialRefresh = driver.controller().shell().display().refreshHz;
+
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(84.0f);
+    driver.settingsModel().setRefreshHz(144);
+    CHECK(driver.settingsModel().isDirty());
+
+    const auto dirtyView = buildShellHudViewState(driver);
+    CHECK(dirtyView.hasActivePause);
+    CHECK(dirtyView.settingsOpen);
+    CHECK(dirtyView.settingsDirty);
+    CHECK(!dirtyView.settingsDiffSummary.empty());
+    CHECK(dirtyView.pause.pendingSettingsDiff == dirtyView.settingsDiffSummary);
+    CHECK(dirtyView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(formatShellHudStatusLine(dirtyView).find(dirtyView.settingsDiffSummary) != std::string::npos);
+    CHECK(formatShellHudOverlaySummary(dirtyView).find(dirtyView.settingsDiffSummary) != std::string::npos);
+
+    // revert() clears settingsDiffSummary immediately while keeping overlay open.
+    driver.settingsModel().revert();
+    CHECK(!driver.settingsModel().isDirty());
+    const auto revertedView = buildShellHudViewState(driver);
+    CHECK(revertedView.hasActivePause);
+    CHECK(revertedView.settingsOpen);
+    CHECK(!revertedView.settingsDirty);
+    CHECK(revertedView.settingsDiffSummary.empty());
+    CHECK(revertedView.pause.pendingSettingsDiff.empty());
+    CHECK(revertedView.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, initialFov));
+    CHECK(driver.controller().shell().display().refreshHz == initialRefresh);
+
+    // Edit again and verify applySettings clears settingsDiffSummary immediately.
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    driver.settingsModel().setRefreshHz(120);
+    CHECK(driver.settingsModel().isDirty());
+    const auto dirtyAgainView = buildShellHudViewState(driver);
+    CHECK(!dirtyAgainView.settingsDiffSummary.empty());
+    CHECK(dirtyAgainView.pause.pendingSettingsDiff == dirtyAgainView.settingsDiffSummary);
+
+    CHECK(driver.settingsModel().apply(driver.controller().shell()));
+    CHECK(!driver.settingsModel().isDirty());
+    const auto appliedView = buildShellHudViewState(driver);
+    CHECK(appliedView.hasActivePause);
+    CHECK(appliedView.settingsOpen);
+    CHECK(!appliedView.settingsDirty);
+    CHECK(appliedView.settingsDiffSummary.empty());
+    CHECK(appliedView.pause.pendingSettingsDiff.empty());
+    CHECK(appliedView.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 78.0f));
+    CHECK(driver.controller().shell().display().refreshHz == 120);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -10223,6 +10430,9 @@ int main(int argc, char** argv) {
             testAudioCueLiveHuntSteadyDedupingAndClearHistoryTruncation();
             testSettingsMenuWeaponSlotRebindRoundTrip();
             testShellHostContractSelectionWithSssAndUnknownReject();
+            testWin32PumpSysKeyAltModifiedKeysClearOnKillFocus();
+            testGameStateRouterFullCycleHistoryAndInputRelease();
+            testShellHudAndPauseSnapshotSettingsDiffClearsOnApplyAndRevert();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

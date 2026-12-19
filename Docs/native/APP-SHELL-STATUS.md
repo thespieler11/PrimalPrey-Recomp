@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5380` (`Run-AppShell.ps1 -Action build -Num 5380`): `Exit=0`, `9.32s`.
-- Full CTest `5381` (`Run-AppShell.ps1 -Action test -Num 5381`): `Exit=0`, `81/81` tests passed (`100%`, `21.18s` elapsed / `21.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5383` (`Run-AppShell.ps1 -Action build -Num 5383`): `Exit=0`, `9.61s` (after fixing `setVerticalFov` -> `setVerticalFovDegrees` caught in `5382`).
+- Full CTest `5384` (`Run-AppShell.ps1 -Action test -Num 5384`): `Exit=0`, `81/81` tests passed (`100%`, `22.24s` elapsed / `22.17s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `Win32WindowPump` + `Win32InputAccumulator` test verifying `WM_SYSKEYDOWN`/`WM_SYSKEYUP` Alt-modified keys clear cleanly on `WM_KILLFOCUS` without leaving stuck keys.
-2. Add a `GameStateRouter` test verifying transition history records `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> TrophySummary -> MainMenu` with deterministic input-release flags.
-3. Add a `ShellHudViewState` + `PauseSnapshot` test verifying `settingsDiffSummary` clears immediately after `applySettings` and after `revert` during `PauseMenu`.
+1. Add a `ShellAudioCueTracker` + `PauseMenu` test verifying `HuntRestarted` cue ordering and history ring integrity across repeated `restartHunt()` cycles.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_MOUSEWHEEL` fractional accumulator remainder resets cleanly on `WM_KILLFOCUS` and `WM_CAPTURECHANGED`.
+3. Add a `SettingsMenuModel` + `ShellSettingsPreset` test verifying switching presets while dirty updates `formatSettingsDiffCompact(...)` accurately and `resetWorkingToDefaults()` marks dirty relative to committed competitive settings.
