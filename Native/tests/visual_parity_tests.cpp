@@ -534,6 +534,8 @@ object WeatherElementRain:WeatherElement
               "buildTransientFxBatch emitted horizontal footprint quad");
         check(std::fabs(fxTestBatch.vertices[0].position.y - fxTestBatch.vertices[2].position.y) < 1e-5f,
               "footprint decal lies horizontally on XZ plane");
+        check(fxTestBatch.vertices[0].position.y > footprint.position[1] + 0.01f,
+              "footprint decal is lifted above ground surface to avoid z-fighting");
         check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
               "footprint decal is fogged and standard-blended");
 
@@ -13753,6 +13755,28 @@ object TRex:Carnivore
     }
     check(lastOut.activeFxCount < peakFx,
           "LiveVisualsPipeline decays transient FX lifetimes cleanly");
+
+    // Verify blood fallback FX spawns on actor.hitThisTick even when Projectiles.sss is unloaded.
+    {
+        ZoneVisualSession bareSess{};
+        bareSess.projectiles = nullptr;
+        LiveVisualsPipeline barePipe(&bareSess);
+        pp::FieldActorSyncState hitActor{};
+        hitActor.actorId = 77u;
+        hitActor.speciesName = "t_rex";
+        hitActor.position = {4.0f, 0.0f, 6.0f};
+        hitActor.hitThisTick = true;
+        std::vector<pp::FieldActorSyncState> oneActor{hitActor};
+        LiveVisualsFrameInput hitIn{};
+        hitIn.dtSec = 0.016f;
+        hitIn.cameraPos = {0.0f, 1.7f, 0.0f};
+        hitIn.weaponKey = "Shotgun";
+        const LiveVisualsFrameOutput hitOut = barePipe.stepFrame(hitIn, nullptr, &oneActor);
+        check(hitOut.activeFxCount > 0u,
+              "LiveVisualsPipeline spawns blood fallback FX on hitThisTick without Projectiles.sss");
+        check(hitOut.viewmodel.weaponKey == "Shotgun",
+              "LiveVisualsPipeline syncs switched weapon key on first frame");
+    }
 
     // Verify dino transition classification helper on defeated actor.
     pp::FieldActorSyncState deadRex{};

@@ -404,9 +404,13 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         fx.kind == TransientFxKind::GroundShadow ||
         fx.kind == TransientFxKind::ImpactDecal;
 
+    std::array<float, 3> c = fx.position;
     std::array<float, 3> axisU{};
     std::array<float, 3> axisV{};
     if (horizontal) {
+        // Lift horizontal ground decals/ripples slightly to avoid terrain z-fighting.
+        constexpr float kHorizontalDecalYOffsetMeters = 0.025f;
+        c[1] += kHorizontalDecalYOffsetMeters;
         const float cy = std::cos(fx.yawRad);
         const float sy = std::sin(fx.yawRad);
         axisU = {cy * halfSize, 0.0f, -sy * halfSize};
@@ -416,7 +420,6 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         axisV = {cameraUp[0] * halfSize, cameraUp[1] * halfSize, cameraUp[2] * halfSize};
     }
 
-    const auto& c = fx.position;
     outBatch.source = pp::BatchSourceKind::Custom;
     outBatch.texture = texture;
     outBatch.world = pp::identityMatrix();

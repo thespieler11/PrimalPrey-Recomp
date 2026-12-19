@@ -265,13 +265,25 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         inst.lastYawRad = actor.yawRadians;
         inst.lastSpeedMps = speed;
 
-        // Bridge alive/defeated footsteps into transient FX decals when moving.
-        if (actor.hitThisTick && sess.projectiles != nullptr) {
+        // Bridge actor hit flags into blood impact FX (with fallback when Projectiles.sss is unloaded).
+        if (actor.hitThisTick) {
             const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
-            (void)emitProjectileImpactFx(
-                sess, config_.defaultDamageProjectileKey,
-                ImpactSurfaceKind::Animal, inst.lastWorldPos,
-                actor.yawRadians, false, camDist);
+            std::size_t spawned = 0u;
+            if (sess.projectiles != nullptr) {
+                spawned = emitProjectileImpactFx(
+                    sess, config_.defaultDamageProjectileKey,
+                    ImpactSurfaceKind::Animal, inst.lastWorldPos,
+                    actor.yawRadians, false, camDist);
+            }
+            if (spawned == 0u) {
+                ImpactFxSpawnDesc fallback{};
+                fallback.surface = ImpactSurfaceKind::Animal;
+                fallback.particleTexture = "Blood";
+                fallback.decalClassId = "Blood";
+                fallback.decalScale = config_.bloodImpactScale;
+                (void)sess.transientFx.spawnImpact(
+                    fallback, inst.lastWorldPos, actor.yawRadians, camDist);
+            }
         }
     }
 
@@ -535,7 +547,17 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
             out.reloadCompletedThisFrame);
     }
 
-    // 3. Build extra material stems including active viewmodel & dino models.
+    // 3. Ensure active viewmodel weapon stem matches input before building draw batch.
+    const std::string_view reqWeaponKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    if (viewmodel_.weaponKey != reqWeaponKey) {
+        viewmodel_.weaponKey = std::string(reqWeaponKey);
+        viewmodel_.modelStem = resolveViewmodelStem(reqWeaponKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        (void)raiseSessionWeapon(sess);
+    }
+
+    // Build extra material stems including active viewmodel & dino models.
     std::vector<std::string_view> stems = input.extraMaterialStems;
     stems.push_back(viewmodel_.modelRoute.materialStem);
     for (const auto& kv : dinoAnims_) {
