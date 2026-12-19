@@ -2954,10 +2954,8 @@ public:
     }
 
     std::optional<EpisodeMarker> loadEpisodeMarker(std::string_view hunterName, int firstDigit, int secondDigit) const {
-        const std::string base = episodeBasename(firstDigit, secondDigit);
-        auto text = root_.readTextFileIfExists(root_.resolveNested({"profiles", hunterName, base}));
-        if (!text) return std::nullopt;
-        return parseEpisodeMarker(base, *text);
+        return loadEpisodeMarkerInDir(root_.resolveNested({"profiles", hunterName}),
+                                      firstDigit, secondDigit);
     }
 
     void saveEpisodeMarker(std::string_view hunterName, const EpisodeMarker& marker) const {
@@ -3154,6 +3152,14 @@ public:
         return listEpisodeMarkersInDir(root_.resolveNested({kProfileBackupsDirName, snapshotName}));
     }
 
+    std::optional<EpisodeMarker> loadProfileBackupEpisodeMarker(std::string_view snapshotName,
+                                                                int firstDigit,
+                                                                int secondDigit) const {
+        SandboxRoot::validateComponent(snapshotName);
+        return loadEpisodeMarkerInDir(root_.resolveNested({kProfileBackupsDirName, snapshotName}),
+                                      firstDigit, secondDigit);
+    }
+
     std::size_t clearProfileBackups() const {
         const auto names = listProfileBackups();
         std::size_t removed = 0;
@@ -3166,6 +3172,15 @@ public:
     }
 
 private:
+    std::optional<EpisodeMarker> loadEpisodeMarkerInDir(const std::filesystem::path& dir,
+                                                        int firstDigit,
+                                                        int secondDigit) const {
+        const std::string base = episodeBasename(firstDigit, secondDigit);
+        auto text = root_.readTextFileIfExists(dir / base);
+        if (!text) return std::nullopt;
+        return parseEpisodeMarker(base, *text);
+    }
+
     static std::vector<std::string> listEpisodeMarkersInDir(const std::filesystem::path& dir) {
         std::vector<std::string> markers;
         std::error_code ec;

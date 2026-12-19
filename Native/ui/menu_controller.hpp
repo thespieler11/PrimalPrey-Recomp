@@ -660,6 +660,60 @@ public:
                                                unlocked, credits);
     }
 
+    // Lists sorted valid episode marker basenames (ep11.dat..ep43.dat) inside
+    // a profile backup snapshot. Returns empty if blank, missing, or on error.
+    std::vector<std::string> listHunterBackupEpisodeMarkers(std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return {};
+        }
+        try {
+            return store_.listProfileBackupEpisodeMarkers(snapshotName);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Loads and parses an episode marker (ep<d1><d2>.dat) from a profile backup
+    // snapshot. Returns std::nullopt if blank, missing, or corrupt.
+    std::optional<pp::EpisodeMarker> loadHunterBackupEpisodeMarker(std::string_view snapshotName,
+                                                                   int firstDigit,
+                                                                   int secondDigit) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            return store_.loadProfileBackupEpisodeMarker(snapshotName, firstDigit, secondDigit);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds a view model listing persisted episode marker files (ep*.dat) inside
+    // a profile backup snapshot. Returns std::nullopt if blank or missing.
+    std::optional<ScreenViewModel> buildProfileBackupEpisodeMarkersViewModel(
+        std::string_view snapshotName,
+        std::string_view title = "Backup Episode Markers") const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            if (!store_.profileBackupExists(snapshotName)) {
+                return std::nullopt;
+            }
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        std::optional<EpisodeRank> unlocked;
+        std::optional<std::int64_t> credits;
+        if (const auto sum = loadProfileBackupSummary(snapshotName);
+            sum.has_value() && sum->valid) {
+            unlocked = sum->unlockedEpisode;
+            credits = sum->credits;
+        }
+        return buildEpisodeMarkersViewModelFor(snapshotName, "profile_backup_episode_markers",
+                                               title, unlocked, credits, /*isBackup=*/true);
+    }
+
     TransitionResult saveHunterEpisodeMarker(std::string_view hunterName,
                                              int firstDigit,
                                              int secondDigit,
@@ -4597,11 +4651,12 @@ public:
     }
 
 private:
-    ScreenViewModel buildEpisodeMarkersViewModelFor(std::string_view hunterName,
+    ScreenViewModel buildEpisodeMarkersViewModelFor(std::string_view ownerName,
                                                     std::string_view screenKey,
                                                     std::string_view title,
                                                     std::optional<EpisodeRank> unlockedEpisode,
-                                                    std::optional<std::int64_t> credits) const {
+                                                    std::optional<std::int64_t> credits,
+                                                    bool isBackup = false) const {
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
         vm.screenKey = std::string(screenKey);
@@ -4615,13 +4670,14 @@ private:
         bool listFailed = false;
         std::string listError;
         try {
-            markers = store_.listProfileEpisodeMarkers(hunterName);
+            markers = isBackup ? store_.listProfileBackupEpisodeMarkers(ownerName)
+                               : store_.listProfileEpisodeMarkers(ownerName);
         } catch (const std::exception& ex) {
             listFailed = true;
             listError = ex.what();
         }
 
-        std::string header = "Hunter: " + std::string(hunterName);
+        std::string header = (isBackup ? "Backup: " : "Hunter: ") + std::string(ownerName);
         if (unlockedEpisode.has_value()) {
             header += " | Unlocked: E" + std::to_string(unlockedEpisode->baseEpisode) +
                       "M" + std::to_string(unlockedEpisode->subEpisode);
@@ -4653,7 +4709,9 @@ private:
             const int d1 = base[2] - '0';
             const int d2 = base[3] - '0';
             try {
-                const auto marker = store_.loadEpisodeMarker(hunterName, d1, d2);
+                const auto marker = isBackup
+                                        ? store_.loadProfileBackupEpisodeMarker(ownerName, d1, d2)
+                                        : store_.loadEpisodeMarker(ownerName, d1, d2);
                 if (marker.has_value()) {
                     row.subtitle = "E" + std::to_string(d1) + "M" + std::to_string(d2) +
                                    " token=" + marker->token;

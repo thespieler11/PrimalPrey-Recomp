@@ -11761,6 +11761,121 @@ void testHunterEpisodeMarkerInspectionAndViewModel() {
                 "hepvm: corrupt DinoPrefs omits credits/unlocked but keeps marker rows");
 }
 
+void testProfileBackupEpisodeMarkerInspectionAndViewModel() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+
+    ScopedTempDir tmp("backup_ep_markers_vm");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Blank / whitespace / nonexistent backup guards.
+    pp::require(!store.loadProfileBackupEpisodeMarker("missing_snap", 1, 1).has_value(),
+                "bepvm: store missing backup marker returns nullopt");
+    bool threwInvalid = false;
+    try {
+        (void)store.loadProfileBackupEpisodeMarker("../escape", 1, 1);
+    } catch (const std::exception&) {
+        threwInvalid = true;
+    }
+    pp::require(threwInvalid, "bepvm: store rejects invalid snapshot component");
+
+    pp::require(ctrl.listHunterBackupEpisodeMarkers("").empty(),
+                "bepvm: empty name list returns empty");
+    pp::require(ctrl.listHunterBackupEpisodeMarkers("   \t").empty(),
+                "bepvm: whitespace name list returns empty");
+    pp::require(ctrl.listHunterBackupEpisodeMarkers("Missing").empty(),
+                "bepvm: missing backup list returns empty");
+    pp::require(!ctrl.loadHunterBackupEpisodeMarker("", 1, 1).has_value(),
+                "bepvm: empty name load returns nullopt");
+    pp::require(!ctrl.loadHunterBackupEpisodeMarker("Missing", 1, 1).has_value(),
+                "bepvm: missing backup load returns nullopt");
+    pp::require(!ctrl.buildProfileBackupEpisodeMarkersViewModel("").has_value(),
+                "bepvm: empty name vm returns nullopt");
+    pp::require(!ctrl.buildProfileBackupEpisodeMarkersViewModel("   ").has_value(),
+                "bepvm: whitespace name vm returns nullopt");
+    pp::require(!ctrl.buildProfileBackupEpisodeMarkersViewModel("Missing").has_value(),
+                "bepvm: missing backup vm returns nullopt");
+
+    // Create a profile and back it up with no episode markers.
+    HunterProfileState st;
+    st.name = "Tracker";
+    st.credits = 600;
+    st.unlockedEpisode = {3, 1};
+    pp::profile::saveProfileState(store, st, false);
+    pp::require(ctrl.backupHunter("Tracker", "snap_empty").ok,
+                "bepvm: backup empty profile");
+
+    const auto emptyVm =
+        ctrl.buildProfileBackupEpisodeMarkersViewModel("snap_empty", "Empty Snapshot");
+    pp::require(emptyVm.has_value() && emptyVm->screenKey == "profile_backup_episode_markers" &&
+                    emptyVm->title == "Empty Snapshot" && emptyVm->rows.empty(),
+                "bepvm: empty backup vm");
+    pp::require(emptyVm->creditsBadge == "CREDIT: $600",
+                "bepvm: empty backup vm carries creditsBadge");
+    pp::require(emptyVm->summaryLines.size() == 2u &&
+                    emptyVm->summaryLines[0] == "Backup: snap_empty | Unlocked: E3M1 | Markers: 0" &&
+                    emptyVm->summaryLines[1] == "No episode markers saved.",
+                "bepvm: empty backup summary lines");
+
+    // Save two valid markers, back up to snap_full, and plant one corrupt marker in the backup.
+    pp::require(ctrl.saveHunterEpisodeMarker("Tracker", 1, 2).ok,
+                "bepvm: save ep12 default token");
+    pp::require(ctrl.saveHunterEpisodeMarker("Tracker", 3, 1, "QRSUV").ok,
+                "bepvm: save ep31 custom token");
+    pp::require(ctrl.backupHunter("Tracker", "snap_full").ok,
+                "bepvm: backup profile with markers");
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_full", "ep41.dat"}),
+        "bad");
+
+    const auto listed = ctrl.listHunterBackupEpisodeMarkers("snap_full");
+    pp::require(listed.size() == 3u && listed[0] == "ep12.dat" &&
+                    listed[1] == "ep31.dat" && listed[2] == "ep41.dat",
+                "bepvm: list returns sorted backup markers including corrupt file");
+
+    const auto m12 = ctrl.loadHunterBackupEpisodeMarker("snap_full", 1, 2);
+    const auto m31 = ctrl.loadHunterBackupEpisodeMarker("snap_full", 3, 1);
+    const auto m41 = ctrl.loadHunterBackupEpisodeMarker("snap_full", 4, 1);
+    pp::require(m12.has_value() && m12->token == "ABCDE",
+                "bepvm: load backup ep12 returns default token");
+    pp::require(m31.has_value() && m31->token == "QRSUV",
+                "bepvm: load backup ep31 returns custom token");
+    pp::require(!m41.has_value(),
+                "bepvm: load corrupt backup ep41 returns nullopt");
+
+    const auto popVm = ctrl.buildProfileBackupEpisodeMarkersViewModel("snap_full");
+    pp::require(popVm.has_value() && popVm->screenKey == "profile_backup_episode_markers" &&
+                    popVm->title == "Backup Episode Markers" && popVm->rows.size() == 3u,
+                "bepvm: populated backup vm has 3 rows");
+    pp::require(popVm->rows[0].id == "ep12.dat" && popVm->rows[0].badge == "OK" &&
+                    popVm->rows[0].subtitle == "E1M2 token=ABCDE",
+                "bepvm: backup ep12 row OK");
+    pp::require(popVm->rows[1].id == "ep31.dat" && popVm->rows[1].badge == "OK" &&
+                    popVm->rows[1].subtitle == "E3M1 token=QRSUV",
+                "bepvm: backup ep31 row OK");
+    pp::require(popVm->rows[2].id == "ep41.dat" && popVm->rows[2].badge == "Corrupt",
+                "bepvm: backup ep41 row marked Corrupt");
+    pp::require(popVm->summaryLines.size() >= 2u && popVm->summaryLines[1] == "Corrupt: 1",
+                "bepvm: populated backup vm reports Corrupt: 1");
+
+    // Corrupt DinoPrefs.txt in backup should still render the backup's markers gracefully.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_full",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    const auto corruptPrefsVm = ctrl.buildProfileBackupEpisodeMarkersViewModel("snap_full");
+    pp::require(corruptPrefsVm.has_value() && corruptPrefsVm->creditsBadge.empty() &&
+                    corruptPrefsVm->rows.size() == 3u &&
+                    corruptPrefsVm->summaryLines[0] == "Backup: snap_full | Markers: 3",
+                "bepvm: corrupt backup DinoPrefs omits credits/unlocked but keeps marker rows");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11866,6 +11981,7 @@ int main(int argc, char** argv) {
         testActiveHunterManagementActions();
         testEpisodeMarkerSaveAndViewModel();
         testHunterEpisodeMarkerInspectionAndViewModel();
+        testProfileBackupEpisodeMarkerInspectionAndViewModel();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
