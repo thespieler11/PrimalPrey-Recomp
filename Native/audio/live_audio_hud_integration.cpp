@@ -495,6 +495,17 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
         CuePlayResult played{};
         if (!cueId.empty()) {
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
+            if (played.handle == kInvalidVoice) {
+                // Direct WAV stem lookup for raw stems emitted by FieldSession::step()
+                // (e.g. "ws-railgun-loop", "ws-shrinkray-hum-loop", dino footstep/call stems)
+                // so looping/named cues play their exact stem and match stopStem(cueId).
+                if (const AudioClip* clip = sr.bank().findClip(cueId)) {
+                    played.stem = clip->stem;
+                    played.gains = computeSpatialGains(listener, params);
+                    activeBackend_->setListener(listener);
+                    played.handle = activeBackend_->play(*clip, params);
+                }
+            }
         }
         if (played.handle == kInvalidVoice && category != AudioCueCategory::Unknown) {
             const std::size_t variant =

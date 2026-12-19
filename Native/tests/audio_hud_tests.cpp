@@ -12220,6 +12220,7 @@ void testAudioHudGameLoopHook() {
     auto& sr = hook.integration().session().sound();
     sr.bank().addClip(makeConstClip("ws-rifle-fire", 22050, 256, 12000));
     sr.bank().addClip(makeConstClip("ws-rifle-load", 22050, 256, 8000));
+    sr.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 6000));
     sr.bank().addClip(makeConstClip("footstep_dirt_01", 22050, 256, 9000));
     sr.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 11000));
     sr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
@@ -12316,6 +12317,13 @@ void testAudioHudGameLoopHook() {
     unnamedDinoCall.pitchScale = 1.05f;
     tick.sim.audioCues.push_back(unnamedDinoCall);
 
+    // Real FieldSession::step() emits raw WAV stem names for weapon loops.
+    pp::FieldAudioCueEvent railLoopStart{};
+    railLoopStart.soundGroup = "WeaponSounds";
+    railLoopStart.soundName = "ws-railgun-loop";
+    railLoopStart.looping = true;
+    tick.sim.audioCues.push_back(railLoopStart);
+
     pp::GameLoopFrameContext stepCtx = initCtx;
     stepCtx.viewportWidth = 1280u;
     stepCtx.viewportHeight = 720u;
@@ -12326,8 +12334,11 @@ void testAudioHudGameLoopHook() {
     check(hook.hasLastFrameResult(),
           "AudioHudGameLoopHook::onAfterStep produces a frame result");
     const auto& frame = hook.lastFrameResult();
-    check(frame.fieldSoundEvents.size() == 5u,
-          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, and unnamed FieldSession dino call cues");
+    check(frame.fieldSoundEvents.size() == 6u,
+          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, and raw weapon loop stem cues");
+    check(frame.fieldSoundEvents.back().stem == "ws-railgun-loop" &&
+              mixer.activeStemCount("ws-railgun-loop") == 1u,
+          "Raw weapon loop WAV stem plays directly instead of falling back to WeaponFire");
     check(frame.weatherLoopActive,
           "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
     check(frame.thunderPlayed,
@@ -12357,6 +12368,21 @@ void testAudioHudGameLoopHook() {
           "AudioHudGameLoopHook overlay includes hurt flash");
     check(frame.overlay.textQuadCount > 0u,
           "AudioHudGameLoopHook overlay includes HUD text quads");
+
+    // Verify matching stopLoop terminates the exact raw WAV stem voice.
+    pp::FieldTickResult stopTick = tick;
+    stopTick.sim.audioCues.clear();
+    pp::FieldAudioCueEvent railLoopStop{};
+    railLoopStop.soundGroup = "WeaponSounds";
+    railLoopStop.soundName = "ws-railgun-loop";
+    railLoopStop.stopLoop = true;
+    stopTick.sim.audioCues.push_back(railLoopStop);
+    pp::GameLoopFrameContext stopCtx = stepCtx;
+    stopCtx.lastTick = &stopTick;
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stopCtx); });
+    check(hook.lastFrameResult().stoppedLoopCount == 1u &&
+              mixer.activeStemCount("ws-railgun-loop") == 0u,
+          "Raw weapon loop stopLoop stops the matching active stem voice");
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
