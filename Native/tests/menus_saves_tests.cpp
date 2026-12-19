@@ -13381,6 +13381,136 @@ void testTrophyRoomWeightStatsAndSummary() {
                 "trws: corrupt backup weight summary nullopt");
 }
 
+void testTrophyRoomBucketSummariesAndUniqueLists() {
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophyRoomGallery;
+
+    // Empty gallery returns empty summaries and unique label lists.
+    const auto emptyGallery = TrophyRoomGallery::build({});
+    pp::require(emptyGallery.speciesSummaries().empty(), "empty speciesSummaries");
+    pp::require(emptyGallery.zoneSummaries().empty(), "empty zoneSummaries");
+    pp::require(emptyGallery.missionSummaries().empty(), "empty missionSummaries");
+    pp::require(emptyGallery.sexSummaries().empty(), "empty sexSummaries");
+    pp::require(emptyGallery.uniqueSpecies().empty(), "empty uniqueSpecies");
+    pp::require(emptyGallery.uniqueZones().empty(), "empty uniqueZones");
+    pp::require(emptyGallery.uniqueMissions().empty(), "empty uniqueMissions");
+    pp::require(emptyGallery.uniqueSexes().empty(), "empty uniqueSexes");
+
+    // Case-insensitive grouping, first-seen label preservation, blanks -> Unknown/unknown,
+    // missionName -> mapName fallback, and 64-bit weight totals.
+    std::vector<TrophyRecord> trophies;
+    TrophyRecord r0;
+    r0.species = "TRex";
+    r0.sex = "Male";
+    r0.weight = 10000;
+    r0.mapName = "RedValley";
+    r0.missionName = "BigHunt";
+    trophies.push_back(r0);
+
+    TrophyRecord r1;
+    r1.species = "trex";
+    r1.sex = "   "; // grouped under "unknown"
+    r1.weight = 12000;
+    r1.mapName = "redvalley";
+    r1.missionName = "   "; // falls back to mapName "redvalley"
+    trophies.push_back(r1);
+
+    TrophyRecord r2;
+    r2.species = "   "; // grouped under "Unknown"
+    r2.sex = "Female";
+    r2.weight = 500;
+    r2.mapName = "   "; // grouped under "Unknown"
+    r2.missionName = ""; // falls back to empty mapName -> "Unknown"
+    trophies.push_back(r2);
+
+    TrophyRecord r3;
+    r3.species = "Troodon";
+    r3.sex = "male";
+    r3.weight = 200;
+    r3.mapName = "GreenBasin";
+    r3.missionName = "bighunt";
+    trophies.push_back(r3);
+
+    const auto gallery = TrophyRoomGallery::build(trophies);
+
+    const auto sp = gallery.speciesSummaries();
+    pp::require(sp.size() == 3u, "speciesSummaries size");
+    // Sorted by ASCII lower key: "trex", "troodon", "unknown"
+    pp::require(sp[0].key == "trex" && sp[0].label == "TRex" &&
+                    sp[0].signAssetKey == "ssm:trophy_sign_trex" &&
+                    sp[0].stats.count == 2u && sp[0].stats.totalWeight == 22000 &&
+                    sp[0].stats.minWeight == 10000 && sp[0].stats.maxWeight == 12000 &&
+                    sp[0].heaviest && sp[0].heaviest->slotIndex == 1u &&
+                    sp[0].lightest && sp[0].lightest->slotIndex == 0u,
+                "trex species bucket");
+    pp::require(sp[1].key == "troodon" && sp[1].label == "Troodon" &&
+                    sp[1].stats.count == 1u && sp[1].heaviest == sp[1].lightest &&
+                    sp[1].heaviest->slotIndex == 3u,
+                "troodon species bucket");
+    pp::require(sp[2].key == "unknown" && sp[2].label == "Unknown" &&
+                    sp[2].stats.count == 1u && sp[2].stats.totalWeight == 500,
+                "unknown species bucket");
+
+    const auto zones = gallery.zoneSummaries();
+    pp::require(zones.size() == 3u &&
+                    zones[0].key == "greenbasin" && zones[0].label == "GreenBasin" &&
+                    zones[1].key == "redvalley" && zones[1].label == "RedValley" &&
+                    zones[1].stats.count == 2u && zones[1].stats.totalWeight == 22000 &&
+                    zones[2].key == "unknown" && zones[2].label == "Unknown",
+                "zoneSummaries buckets");
+
+    const auto missions = gallery.missionSummaries();
+    pp::require(missions.size() == 3u &&
+                    missions[0].key == "bighunt" && missions[0].label == "BigHunt" &&
+                    missions[0].stats.count == 2u && missions[0].stats.totalWeight == 10200 &&
+                    missions[1].key == "redvalley" && missions[1].label == "redvalley" &&
+                    missions[1].stats.count == 1u &&
+                    missions[2].key == "unknown" && missions[2].label == "Unknown",
+                "missionSummaries buckets");
+
+    const auto sexes = gallery.sexSummaries();
+    pp::require(sexes.size() == 3u &&
+                    sexes[0].key == "female" && sexes[0].label == "Female" &&
+                    sexes[1].key == "male" && sexes[1].label == "Male" &&
+                    sexes[1].stats.count == 2u && sexes[1].stats.totalWeight == 10200 &&
+                    sexes[2].key == "unknown" && sexes[2].label == "unknown" &&
+                    sexes[2].stats.count == 1u,
+                "sexSummaries buckets");
+
+    const auto uSp = gallery.uniqueSpecies();
+    pp::require(uSp.size() == 3u && uSp[0] == "TRex" && uSp[1] == "Troodon" &&
+                    uSp[2] == "Unknown",
+                "uniqueSpecies");
+    const auto uZones = gallery.uniqueZones();
+    pp::require(uZones.size() == 3u && uZones[0] == "GreenBasin" &&
+                    uZones[1] == "RedValley" && uZones[2] == "Unknown",
+                "uniqueZones");
+    const auto uMissions = gallery.uniqueMissions();
+    pp::require(uMissions.size() == 3u && uMissions[0] == "BigHunt" &&
+                    uMissions[1] == "redvalley" && uMissions[2] == "Unknown",
+                "uniqueMissions");
+    const auto uSexes = gallery.uniqueSexes();
+    pp::require(uSexes.size() == 3u && uSexes[0] == "Female" && uSexes[1] == "Male" &&
+                    uSexes[2] == "unknown",
+                "uniqueSexes");
+
+    // 64-bit overflow guard inside bucket summary stats.
+    std::vector<TrophyRecord> bigTrophies;
+    TrophyRecord b0;
+    b0.species = "Mega";
+    b0.weight = 1500000000;
+    bigTrophies.push_back(b0);
+    TrophyRecord b1;
+    b1.species = "mega";
+    b1.weight = 1500000000;
+    bigTrophies.push_back(b1);
+    const auto bigSp = TrophyRoomGallery::build(bigTrophies).speciesSummaries();
+    pp::require(bigSp.size() == 1u &&
+                    bigSp[0].stats.totalWeight == 3000000000LL &&
+                    bigSp[0].stats.averageWeight == 1500000000.0,
+                "bucket summary 64-bit totalWeight");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13497,6 +13627,7 @@ int main(int argc, char** argv) {
         testTrophyRoomExtremesAndFilteredView();
         testTrophyRoomWeightsLocationAndFilteredExport();
         testTrophyRoomWeightStatsAndSummary();
+        testTrophyRoomBucketSummariesAndUniqueLists();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -101,6 +101,16 @@ inline std::string formatAverageWeightLabel(double averageWeight) {
     return std::to_string(whole) + "." + std::to_string(frac) + " lbs";
 }
 
+// Per-bucket (species, zone, mission, or sex) aggregate summary for a Trophy Room gallery.
+struct TrophyBucketSummary {
+    std::string key;
+    std::string label;
+    std::string signAssetKey;
+    TrophyWeightStats stats;
+    const TrophyRoomSign* heaviest = nullptr;
+    const TrophyRoomSign* lightest = nullptr;
+};
+
 // Renderer-agnostic display card for "layout s gameinfo screens.scr:trophyroominfo" (VA 0x005FAFB4).
 struct TrophyRoomInfoCard {
     std::size_t slotIndex = 0;
@@ -283,6 +293,50 @@ public:
         return stats;
     }
 
+    std::vector<TrophyBucketSummary> speciesSummaries() const {
+        return buildBucketSummaries([](const TrophyRoomSign& s) -> std::string_view {
+            if (hasNonWhitespace(s.trophy.species)) return s.trophy.species;
+            return "Unknown";
+        });
+    }
+
+    std::vector<TrophyBucketSummary> zoneSummaries() const {
+        return buildBucketSummaries([](const TrophyRoomSign& s) -> std::string_view {
+            if (hasNonWhitespace(s.trophy.mapName)) return s.trophy.mapName;
+            return "Unknown";
+        });
+    }
+
+    std::vector<TrophyBucketSummary> missionSummaries() const {
+        return buildBucketSummaries([](const TrophyRoomSign& s) -> std::string_view {
+            if (hasNonWhitespace(s.missionLabel)) return s.missionLabel;
+            return "Unknown";
+        });
+    }
+
+    std::vector<TrophyBucketSummary> sexSummaries() const {
+        return buildBucketSummaries([](const TrophyRoomSign& s) -> std::string_view {
+            if (hasNonWhitespace(s.sexLabel)) return s.sexLabel;
+            return "Unknown";
+        });
+    }
+
+    std::vector<std::string> uniqueSpecies() const {
+        return extractBucketLabels(speciesSummaries());
+    }
+
+    std::vector<std::string> uniqueZones() const {
+        return extractBucketLabels(zoneSummaries());
+    }
+
+    std::vector<std::string> uniqueMissions() const {
+        return extractBucketLabels(missionSummaries());
+    }
+
+    std::vector<std::string> uniqueSexes() const {
+        return extractBucketLabels(sexSummaries());
+    }
+
     std::vector<const TrophyRoomSign*> signsForZone(
         std::string_view zone,
         TrophySortOrder order = TrophySortOrder::SlotIndex) const {
@@ -433,6 +487,46 @@ private:
             stats.averageWeight =
                 static_cast<double>(stats.totalWeight) / static_cast<double>(stats.count);
         }
+    }
+
+    template <typename LabelFn>
+    std::vector<TrophyBucketSummary> buildBucketSummaries(LabelFn&& labelFn) const {
+        std::map<std::string, TrophyBucketSummary> buckets;
+        for (const auto& sign : signs_) {
+            const std::string_view display = labelFn(sign);
+            const std::string key = toLowerKey(display);
+            auto& bucket = buckets[key];
+            if (bucket.key.empty()) {
+                bucket.key = key;
+                bucket.label = std::string(display);
+                bucket.signAssetKey = "ssm:trophy_sign_" + key;
+            }
+            accumulateWeightStats(bucket.stats, sign.trophy.weight);
+            if (!bucket.heaviest || sign.trophy.weight > bucket.heaviest->trophy.weight) {
+                bucket.heaviest = &sign;
+            }
+            if (!bucket.lightest || sign.trophy.weight < bucket.lightest->trophy.weight) {
+                bucket.lightest = &sign;
+            }
+        }
+        std::vector<TrophyBucketSummary> out;
+        out.reserve(buckets.size());
+        for (auto& [key, bucket] : buckets) {
+            (void)key;
+            finalizeWeightStats(bucket.stats);
+            out.push_back(std::move(bucket));
+        }
+        return out;
+    }
+
+    static std::vector<std::string> extractBucketLabels(
+        const std::vector<TrophyBucketSummary>& buckets) {
+        std::vector<std::string> out;
+        out.reserve(buckets.size());
+        for (const auto& bucket : buckets) {
+            out.push_back(bucket.label);
+        }
+        return out;
     }
 
     static void sortSignPointers(std::vector<const TrophyRoomSign*>& out, TrophySortOrder order) {

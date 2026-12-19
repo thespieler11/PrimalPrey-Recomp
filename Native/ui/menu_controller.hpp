@@ -5741,20 +5741,7 @@ private:
                                                           std::string_view ownerLabel,
                                                           std::string_view ownerName) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
-
-        struct SpeciesBucket {
-            std::size_t count = 0;
-            const TrophyRoomSign* heaviest = nullptr;
-        };
-        std::map<std::string, SpeciesBucket> buckets;
-        for (const auto& sign : gallery.signs()) {
-            const std::string key = toLowerKey(sign.trophy.species);
-            auto& b = buckets[key];
-            ++b.count;
-            if (!b.heaviest || sign.trophy.weight > b.heaviest->trophy.weight) {
-                b.heaviest = &sign;
-            }
-        }
+        const auto buckets = gallery.speciesSummaries();
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
@@ -5767,19 +5754,19 @@ private:
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
 
         vm.rows.reserve(buckets.size());
-        for (const auto& [key, b] : buckets) {
+        for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
             ScreenRow row;
-            row.id = key;
-            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
-            row.subtitle = "Count: " + std::to_string(b.count) +
+            row.id = b.key;
+            row.title = b.label;
+            row.subtitle = "Count: " + std::to_string(b.stats.count) +
                            " | Best: " + sign->weightLabel +
                            " | " + sign->sexLabel;
             if (hasNonWhitespace(sign->missionLabel)) {
                 row.subtitle += " | " + sign->missionLabel;
             }
             row.value = sign->weightLabel;
-            row.badge = std::to_string(b.count) + "x";
+            row.badge = std::to_string(b.stats.count) + "x";
             row.previewAssetKey = sign->signAssetKey;
             vm.rows.push_back(std::move(row));
         }
@@ -5803,36 +5790,17 @@ private:
                                                         std::string_view groupCountLabel,
                                                         TrophyGroupKind kind) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
-
-        struct GroupBucket {
-            std::string displayLabel;
-            std::size_t count = 0;
-            const TrophyRoomSign* heaviest = nullptr;
-        };
-        std::map<std::string, GroupBucket> buckets;
-        for (const auto& sign : gallery.signs()) {
-            std::string_view raw;
-            switch (kind) {
-                case TrophyGroupKind::Zone:
-                    raw = sign.trophy.mapName;
-                    break;
-                case TrophyGroupKind::Mission:
-                    raw = sign.missionLabel;
-                    break;
-                case TrophyGroupKind::Sex:
-                    raw = sign.sexLabel;
-                    break;
-            }
-            const std::string display = hasNonWhitespace(raw) ? std::string(raw) : "Unknown";
-            const std::string key = toLowerKey(display);
-            auto& b = buckets[key];
-            if (b.displayLabel.empty()) {
-                b.displayLabel = display;
-            }
-            ++b.count;
-            if (!b.heaviest || sign.trophy.weight > b.heaviest->trophy.weight) {
-                b.heaviest = &sign;
-            }
+        std::vector<TrophyBucketSummary> buckets;
+        switch (kind) {
+            case TrophyGroupKind::Zone:
+                buckets = gallery.zoneSummaries();
+                break;
+            case TrophyGroupKind::Mission:
+                buckets = gallery.missionSummaries();
+                break;
+            case TrophyGroupKind::Sex:
+                buckets = gallery.sexSummaries();
+                break;
         }
 
         ScreenViewModel vm;
@@ -5846,18 +5814,18 @@ private:
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
 
         vm.rows.reserve(buckets.size());
-        for (const auto& [key, b] : buckets) {
+        for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
             const std::string bestSpecies =
                 hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
             ScreenRow row;
-            row.id = key;
-            row.title = b.displayLabel;
-            row.subtitle = "Count: " + std::to_string(b.count) +
+            row.id = b.key;
+            row.title = b.label;
+            row.subtitle = "Count: " + std::to_string(b.stats.count) +
                            " | Best: " + bestSpecies + " " + sign->weightLabel +
                            " | " + sign->sexLabel;
             row.value = sign->weightLabel;
-            row.badge = std::to_string(b.count) + "x";
+            row.badge = std::to_string(b.stats.count) + "x";
             row.previewAssetKey = sign->signAssetKey;
             vm.rows.push_back(std::move(row));
         }
@@ -5969,39 +5937,18 @@ private:
                         std::to_string(overall.maxWeight) + " lbs",
                     "Min/Max");
 
-        std::map<std::string, std::string> displayNames;
-        std::map<std::string, TrophyWeightStats> bySpecies;
-        for (const auto& sign : gallery.signs()) {
-            const std::string display =
-                hasNonWhitespace(sign.trophy.species) ? sign.trophy.species : "Unknown";
-            const std::string key = toLowerKey(display);
-            if (displayNames.find(key) == displayNames.end()) {
-                displayNames[key] = display;
-            }
-            auto& st = bySpecies[key];
-            if (st.count == 0u) {
-                st.minWeight = sign.trophy.weight;
-                st.maxWeight = sign.trophy.weight;
-            } else {
-                if (sign.trophy.weight < st.minWeight) st.minWeight = sign.trophy.weight;
-                if (sign.trophy.weight > st.maxWeight) st.maxWeight = sign.trophy.weight;
-            }
-            st.totalWeight += static_cast<std::int64_t>(sign.trophy.weight);
-            ++st.count;
-        }
-        for (auto& [key, st] : bySpecies) {
-            st.averageWeight =
-                static_cast<double>(st.totalWeight) / static_cast<double>(st.count);
+        for (const auto& b : gallery.speciesSummaries()) {
             ScreenRow row;
-            row.id = "species_weight_" + key;
-            row.title = displayNames[key];
-            row.subtitle = "Total: " + std::to_string(st.totalWeight) +
-                           " lbs | Avg: " + formatAverageWeightLabel(st.averageWeight) +
-                           " | Range: " + std::to_string(st.minWeight) + "-" +
-                           std::to_string(st.maxWeight) + " lbs";
-            row.value = std::to_string(st.count);
-            row.badge = st.count == 1u ? "1 trophy" : (std::to_string(st.count) + " trophies");
-            row.previewAssetKey = "ssm:trophy_sign_" + key;
+            row.id = "species_weight_" + b.key;
+            row.title = b.label;
+            row.subtitle = "Total: " + std::to_string(b.stats.totalWeight) +
+                           " lbs | Avg: " + formatAverageWeightLabel(b.stats.averageWeight) +
+                           " | Range: " + std::to_string(b.stats.minWeight) + "-" +
+                           std::to_string(b.stats.maxWeight) + " lbs";
+            row.value = std::to_string(b.stats.count);
+            row.badge = b.stats.count == 1u ? "1 trophy"
+                                            : (std::to_string(b.stats.count) + " trophies");
+            row.previewAssetKey = b.signAssetKey;
             vm.rows.push_back(std::move(row));
         }
         return vm;
@@ -6013,28 +5960,11 @@ private:
                                                     std::string_view ownerLabel,
                                                     std::string_view ownerName) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
-        std::set<std::string> speciesKeys;
-        std::set<std::string> zoneKeys;
-        std::set<std::string> missionKeys;
-        const TrophyRoomSign* heaviest = nullptr;
-        const TrophyRoomSign* lightest = nullptr;
-        for (const auto& sign : gallery.signs()) {
-            speciesKeys.insert(toLowerKey(hasNonWhitespace(sign.trophy.species)
-                                              ? sign.trophy.species
-                                              : "Unknown"));
-            zoneKeys.insert(toLowerKey(hasNonWhitespace(sign.trophy.mapName)
-                                           ? sign.trophy.mapName
-                                           : "Unknown"));
-            missionKeys.insert(toLowerKey(hasNonWhitespace(sign.missionLabel)
-                                              ? sign.missionLabel
-                                              : "Unknown"));
-            if (!heaviest || sign.trophy.weight > heaviest->trophy.weight) {
-                heaviest = &sign;
-            }
-            if (!lightest || sign.trophy.weight < lightest->trophy.weight) {
-                lightest = &sign;
-            }
-        }
+        const std::size_t uniqueSpeciesCount = gallery.speciesSummaries().size();
+        const std::size_t uniqueZonesCount = gallery.zoneSummaries().size();
+        const std::size_t uniqueMissionsCount = gallery.missionSummaries().size();
+        const TrophyRoomSign* heaviest = gallery.heaviest();
+        const TrophyRoomSign* lightest = gallery.lightest();
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
@@ -6044,9 +5974,9 @@ private:
         vm.actions.push_back({"back", "Back", true, {}, {}});
         vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
-        vm.summaryLines.push_back("Species: " + std::to_string(speciesKeys.size()) +
-                                  " | Zones: " + std::to_string(zoneKeys.size()) +
-                                  " | Missions: " + std::to_string(missionKeys.size()));
+        vm.summaryLines.push_back("Species: " + std::to_string(uniqueSpeciesCount) +
+                                  " | Zones: " + std::to_string(uniqueZonesCount) +
+                                  " | Missions: " + std::to_string(uniqueMissionsCount));
 
         auto pushCountRow = [&vm](std::string id, std::string label, std::size_t count) {
             ScreenRow row;
@@ -6057,9 +5987,9 @@ private:
             vm.rows.push_back(std::move(row));
         };
         pushCountRow("overview_total", "Total Trophies", gallery.totalCount());
-        pushCountRow("overview_species", "Unique Species", speciesKeys.size());
-        pushCountRow("overview_zones", "Unique Zones", zoneKeys.size());
-        pushCountRow("overview_missions", "Unique Missions", missionKeys.size());
+        pushCountRow("overview_species", "Unique Species", uniqueSpeciesCount);
+        pushCountRow("overview_zones", "Unique Zones", uniqueZonesCount);
+        pushCountRow("overview_missions", "Unique Missions", uniqueMissionsCount);
 
         if (heaviest && lightest) {
             auto pushExtremeRow = [&vm](std::string id, std::string label,
