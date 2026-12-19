@@ -124,6 +124,9 @@ public:
             res.height = static_cast<std::int32_t>((static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
             res.minimized = (wParam == win32_window_msg::kSizeMinimized) ||
                             res.width == 0 || res.height == 0;
+            if (!res.minimized) {
+                accumulator_.resetCursorAnchor();
+            }
             return res;
 
         case win32_window_msg::kDisplayChange:
@@ -135,6 +138,7 @@ public:
                 res.width = 0;
                 res.height = 0;
             }
+            accumulator_.resetCursorAnchor();
             return res;
 
         case win32_window_msg::kDpiChanged:
@@ -142,6 +146,7 @@ public:
             res.dpiChanged = true;
             res.dpiX = static_cast<std::int32_t>(static_cast<std::uint32_t>(wParam) & 0xFFFFu);
             res.dpiY = static_cast<std::int32_t>((static_cast<std::uint32_t>(wParam) >> 16) & 0xFFFFu);
+            accumulator_.resetCursorAnchor();
             return res;
 
         case win32_msg::kInput:

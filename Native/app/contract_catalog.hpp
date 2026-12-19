@@ -356,7 +356,7 @@ inline std::vector<const ContractCatalogEntry*> filterContractsBySpecies(
     const std::vector<ContractCatalogEntry>& catalog,
     std::string_view species) {
     std::vector<const ContractCatalogEntry*> out;
-    const std::string target = detail::asciiLower(species);
+    const std::string target = detail::asciiLower(detail::trimAsciiWhitespace(species));
     if (target.empty()) {
         return out;
     }

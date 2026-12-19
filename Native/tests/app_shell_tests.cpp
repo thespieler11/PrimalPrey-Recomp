@@ -806,6 +806,127 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(tracker.collect(driver, step).empty());
     }
 
+    // Corpus-backed ShellAudioCueTracker + ShellHudViewState lifecycle with Pause Settings overlay:
+    //   MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> Settings (Apply)
+    //   -> LiveHunt -> TrophySummary.
+    {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog(catalog);
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(64);
+        auto hasCue = [](const std::vector<ShellAudioCueEvent>& list, ShellAudioCueId id) {
+            for (const auto& ev : list) {
+                if (ev.id == id) return true;
+            }
+            return false;
+        };
+        auto noopCb = [](double, const FrameInputSnapshot&) {};
+        RawFrameInput idleInput{};
+
+        // Seed on ContractBriefing
+        tracker.reset(driver);
+        auto view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::ContractBriefing);
+        CHECK(std::strcmp(view.layoutTag, "gameinfo:missiondialog") == 0);
+        CHECK(view.hasActiveBriefing);
+        CHECK(!view.settingsOpen);
+        CHECK(view.weaponSlotHints.empty());
+
+        // ContractBriefing -> Loading -> LiveHunt
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+        CHECK(hasCue(cues, ShellAudioCueId::LoadStageAdvanced));
+
+        CHECK(driver.completeLoad());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::LoadCompleted));
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::LiveHunt);
+        CHECK(!view.weaponSlotHints.empty());
+        CHECK(!view.weaponSlotBarText.empty());
+        CHECK(!formatShellHudStatusLine(view).empty());
+
+        // LiveHunt -> PauseMenu
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterPauseMenu));
+
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::PauseMenu);
+        CHECK(view.hasActivePause);
+        CHECK(!view.settingsOpen);
+
+        // PauseMenu -> open Settings overlay -> apply preset -> close Settings
+        CHECK(driver.openSettings());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::SettingsOpened));
+
+        view = buildShellHudViewState(driver);
+        CHECK(view.settingsOpen);
+        CHECK(!view.settingsDirty);
+        CHECK(!view.pauseSettingsFooterText.empty());
+
+        applySettingsPreset(driver.settingsModel(), ShellSettingsPreset::HighRefreshCompetitive);
+        view = buildShellHudViewState(driver);
+        CHECK(view.settingsOpen);
+        CHECK(view.settingsDirty);
+        CHECK(!view.settingsDiffSummary.empty());
+        CHECK(view.pause.pendingSettingsDiff == view.settingsDiffSummary);
+
+        CHECK(driver.applySettings());
+        const auto appliedCue = ShellAudioCueTracker::makeSettingsAppliedCue(AppState::PauseMenu, "preset");
+        tracker.recordHistory({appliedCue});
+        CHECK(appliedCue.id == ShellAudioCueId::SettingsApplied);
+        CHECK(driver.controller().shell().display().refreshHz == 240);
+
+        driver.controller().closeSettings();
+        CHECK(!driver.controller().isSettingsOpen());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::SettingsClosed));
+
+        // PauseMenu -> LiveHunt -> TrophySummary
+        CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+
+        pp::HuntSummary summary{};
+        summary.missionId = catalog[0].selection.contractId;
+        summary.missionName = catalog[0].selection.title;
+        summary.mapName = catalog[0].selection.zoneFile;
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterTrophySummary));
+
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::TrophySummary);
+        CHECK(std::strcmp(view.layoutTag, "gameinfo:trophydialog") == 0);
+        CHECK(view.hasActiveTrophy);
+        CHECK(!tracker.history().empty());
+        CHECK(!formatShellAudioCueHistory(tracker.history()).empty());
+    }
+
     // Corpus ShellHostSession::startupSummary test: INI load + preset + CLI override + Missions.sss catalog.
     {
         const std::filesystem::path tempIni =
@@ -26480,6 +26601,102 @@ void testSettingsPresetsCliAndFieldBridgeAudit() {
     }
 }
 
+void testCatalogBriefingAndWin32DpiCursorAudit() {
+    using namespace pp::app;
+
+    // 1. filterContractsBySpecies trims leading/trailing ASCII whitespace.
+    {
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "M_Trim";
+        entry.selection.title = "Trim Test";
+        entry.selection.zoneFile = "cretaceous13.zon";
+        entry.hasParsedTrigger1 = true;
+        entry.parsedTrigger1.species = "Gastonia";
+        std::vector<ContractCatalogEntry> catalog{entry};
+        CHECK(filterContractsBySpecies(catalog, "  gAsToNiA \t").size() == 1);
+        CHECK(filterContractsBySpecies(catalog, "   \t  ").empty());
+    }
+
+    // 2. buildBriefingCard trims whitespace-only title/timeOfDay and falls back cleanly.
+    {
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "  M_Manual  ";
+        entry.selection.title = "   \t ";
+        entry.selection.zoneFile = "  zone_a.zon  ";
+        entry.timeOfDay = "   ";
+        const BriefingCard card = buildBriefingCard(entry);
+        CHECK(card.contractId == "M_Manual");
+        CHECK(card.title == "M_Manual");
+        CHECK(card.zoneFile == "zone_a.zon");
+        CHECK(card.timeOfDay == "12:00");
+        CHECK(card.valid());
+    }
+
+    // 3. Win32WindowPump resets cursor anchor on WM_SIZE (non-minimized), WM_DISPLAYCHANGE, WM_DPICHANGED.
+    {
+        auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+        };
+        Win32WindowPump pump;
+        pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packXY(100, 100));
+        (void)pump.consumeFrameInput();
+
+        // Non-minimized WM_SIZE resets cursor anchor so next move yields zero jump.
+        auto szRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1280, 720));
+        CHECK(szRes.handled && szRes.sizeChanged && !szRes.minimized);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packXY(500, 400));
+        auto in = pump.consumeFrameInput();
+        CHECK(approxEq(in.mouseDeltaX, 0.0f));
+        CHECK(approxEq(in.mouseDeltaY, 0.0f));
+
+        // WM_DISPLAYCHANGE resets cursor anchor.
+        pump.dispatchMessage(win32_window_msg::kDisplayChange, 32, packXY(1920, 1080));
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packXY(50, 60));
+        in = pump.consumeFrameInput();
+        CHECK(approxEq(in.mouseDeltaX, 0.0f));
+        CHECK(approxEq(in.mouseDeltaY, 0.0f));
+
+        // WM_DPICHANGED resets cursor anchor.
+        pump.dispatchMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(144u | (144u << 16)), 0);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packXY(800, 700));
+        in = pump.consumeFrameInput();
+        CHECK(approxEq(in.mouseDeltaX, 0.0f));
+        CHECK(approxEq(in.mouseDeltaY, 0.0f));
+    }
+
+    // 4. AppShellWin32Host handles single-axis WM_DPICHANGED (dpiX==0, dpiY==144) and sanitizes WM_SIZE.
+    {
+        auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+        };
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--headless"};
+        const auto sr = host.startup(2, argv);
+        CHECK(sr.ok && host.isInitialized());
+
+        const auto dpiRes = host.dispatchWindowMessage(
+            win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(144u << 16), 0);
+        CHECK(dpiRes.dpiChanged);
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+
+        // Huge WM_SIZE clamped by sanitizeDisplayConfig() should propagate to lastClientWidth_/Height_.
+        host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(32767, 32767));
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto rep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+        CHECK(rep.displayResized);
+        CHECK(rep.dpiChanged && rep.dpiX == 144 && rep.dpiY == 144);
+        CHECK(rep.clientWidth == host.driver().controller().shell().display().width);
+        CHECK(rep.clientHeight == host.driver().controller().shell().display().height);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -26778,6 +26995,7 @@ int main(int argc, char** argv) {
             testWin32InputPumpRepeatedShutdownAndPromptHudAudit();
             testRouterDriverHostSettingsSyncAndLoaderCueAudit();
             testSettingsPresetsCliAndFieldBridgeAudit();
+            testCatalogBriefingAndWin32DpiCursorAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

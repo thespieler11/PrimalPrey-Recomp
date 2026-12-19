@@ -529,9 +529,10 @@ public:
                 }
                 cfg.width = res.width;
                 cfg.height = res.height;
-                driver_.controller().shell().setDisplay(sanitizeDisplayConfig(cfg));
-                lastClientWidth_ = res.width;
-                lastClientHeight_ = res.height;
+                const DisplayConfig sanitized = sanitizeDisplayConfig(cfg);
+                driver_.controller().shell().setDisplay(sanitized);
+                lastClientWidth_ = sanitized.width;
+                lastClientHeight_ = sanitized.height;
                 pendingResize_ = true;
             }
         }
@@ -544,13 +545,15 @@ public:
             }
         }
 
-        if (res.dpiChanged && res.dpiX > 0) {
+        if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
+            const std::int32_t effDpiX = (res.dpiX > 0) ? res.dpiX : res.dpiY;
+            const std::int32_t effDpiY = (res.dpiY > 0) ? res.dpiY : res.dpiX;
             if (!pendingDpiChange_) {
                 pendingPrevDpi_ = windowDpi_;
             }
-            windowDpi_ = res.dpiX;
-            pendingDpiX_ = res.dpiX;
-            pendingDpiY_ = (res.dpiY > 0) ? res.dpiY : res.dpiX;
+            windowDpi_ = effDpiX;
+            pendingDpiX_ = effDpiX;
+            pendingDpiY_ = effDpiY;
             pendingDpiChange_ = true;
         }
 

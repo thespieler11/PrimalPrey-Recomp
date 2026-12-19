@@ -74,11 +74,13 @@ inline std::string joinSpeciesList(const std::vector<std::string>& species) {
 
 inline BriefingCard buildBriefingCard(const ContractCatalogEntry& entry) {
     BriefingCard card{};
-    card.contractId = entry.selection.contractId;
-    card.title = entry.selection.title.empty() ? entry.selection.contractId : entry.selection.title;
-    card.zoneFile = entry.selection.zoneFile;
-    card.missionKey = entry.selection.missionKey;
-    card.timeOfDay = entry.timeOfDay.empty() ? "12:00" : entry.timeOfDay;
+    card.contractId = detail::trimAsciiWhitespace(entry.selection.contractId);
+    const std::string trimmedTitle = detail::trimAsciiWhitespace(entry.selection.title);
+    card.title = trimmedTitle.empty() ? card.contractId : trimmedTitle;
+    card.zoneFile = detail::trimAsciiWhitespace(entry.selection.zoneFile);
+    card.missionKey = detail::trimAsciiWhitespace(entry.selection.missionKey);
+    const std::string trimmedTime = detail::trimAsciiWhitespace(entry.timeOfDay);
+    card.timeOfDay = trimmedTime.empty() ? "12:00" : trimmedTime;
     card.description = entry.description;
     card.dinoDescription = entry.dinoDescription;
     card.winWeightPounds = entry.winWeightPounds;
