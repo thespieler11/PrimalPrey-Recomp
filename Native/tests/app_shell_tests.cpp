@@ -16221,6 +16221,231 @@ void testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz
     CHECK(approxEq(pitchZoom120, pitch120 * 0.5, 1e-4));
 }
 
+void testWin32RawMouseInputCaptureChangedAndKillFocusState() {
+    using namespace pp::app;
+
+    // Raw mouse registration constants and flag computation.
+    CHECK(win32_raw_input::kUsagePageGeneric == 0x01u);
+    CHECK(win32_raw_input::kUsageGenericMouse == 0x02u);
+    CHECK(computeRawMouseFlags(false) == win32_raw_input::kFlagRemove);
+    RawMouseRegistrationOptions opts{};
+    opts.disableLegacyMouseMessages = true;
+    opts.captureMouse = true;
+    opts.inputSink = false;
+    const std::uint32_t enabledFlags = computeRawMouseFlags(true, opts);
+    CHECK((enabledFlags & win32_raw_input::kFlagNoLegacy) == win32_raw_input::kFlagNoLegacy);
+    CHECK((enabledFlags & win32_raw_input::kFlagCaptureMouse) == win32_raw_input::kFlagCaptureMouse);
+    CHECK((enabledFlags & win32_raw_input::kFlagInputSink) == 0u);
+    opts.inputSink = true;
+    CHECK((computeRawMouseFlags(true, opts) & win32_raw_input::kFlagInputSink) ==
+          win32_raw_input::kFlagInputSink);
+
+    Win32InputAccumulator acc;
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+    CHECK(acc.isFocused());
+
+    // Scale clamps out-of-range/non-finite safely and applies to raw counts.
+    acc.setRawMouseScale(2.0f);
+    CHECK(approxEq(acc.rawMouseScale(), 2.0f, 1e-6));
+    acc.addWin32RawMouseCounts(10, -5); // +X right, -(-5) = +5 up -> scaled (20, 10)
+    acc.addWin32RawMouseCounts(3, 4);   // scaled (6, -8) -> total (26, 2)
+
+    // Hold W and left mouse button, add fractional high-DPI wheel tick.
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0, 0));
+    const std::uintptr_t halfWheel =
+        static_cast<std::uintptr_t>(static_cast<std::uint16_t>(win32_msg::kWheelDelta / 2)) << 16;
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, halfWheel, 0));
+    CHECK(acc.wheelDeltaRemainder() == win32_msg::kWheelDelta / 2);
+
+    // WM_CAPTURECHANGED clears mouse buttons, raw deltas, and wheel remainder,
+    // while preserving focus and held keyboard keys.
+    CHECK(acc.handleMessage(win32_msg::kCaptureChanged, 0, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput afterCapture = acc.consumeFrameInput();
+    CHECK(afterCapture.focused);
+    CHECK(afterCapture.hasKey(AppKey::W));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(afterCapture.mouseDeltaX, 0.0f, 1e-6));
+    CHECK(approxEq(afterCapture.mouseDeltaY, 0.0f, 1e-6));
+
+    // Accumulate new raw counts + button + key, then WM_KILLFOCUS clears everything.
+    acc.addWin32RawMouseCounts(12, -6);
+    CHECK(acc.handleMessage(win32_msg::kRButtonDown, 0, 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, halfWheel, 0));
+    CHECK(acc.handleMessage(win32_msg::kKillFocus, 0, 0));
+    CHECK(!acc.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput afterBlur = acc.consumeFrameInput();
+    CHECK(!afterBlur.focused);
+    CHECK(!afterBlur.hasKey(AppKey::W));
+    CHECK(!afterBlur.hasMouse(AppMouseBtn::Right));
+    CHECK(approxEq(afterBlur.mouseDeltaX, 0.0f, 1e-6));
+    CHECK(approxEq(afterBlur.mouseDeltaY, 0.0f, 1e-6));
+}
+
+void testShellCliPresetRefreshFovOverControllerCouchIni() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_preset_cli_over_couch.ini";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+
+    // Save a ControllerCouch INI first.
+    const AppSettings couch = buildShellSettingsPreset(ShellSettingsPreset::ControllerCouch);
+    CHECK(saveAppSettingsFile(iniPath.string(), couch));
+    CHECK(couch.display.refreshHz == 60);
+    CHECK(couch.display.vsync);
+    CHECK(approxEq(couch.display.verticalFovDegrees, 68.0f, 1e-4));
+
+    const std::string iniArg = iniPath.string();
+    const char* argv[] = {
+        "app_shell_test",
+        "--settings", iniArg.c_str(),
+        "--preset", "high_refresh_competitive",
+        "--refresh", "144",
+        "--fov", "82.5",
+        "--width", "2560",
+        "--height", "1440",
+    };
+
+    ShellHostSession host{};
+    const auto res = initializeShellHost(host, 13, argv);
+    CHECK(res.ok && !res.exitEarly);
+    CHECK(res.loadedSettings);
+    CHECK(res.effectivePresetName == "high_refresh_competitive");
+
+    const DisplayConfig& disp = host.controller.shell().display();
+    CHECK(disp.width == 2560);
+    CHECK(disp.height == 1440);
+    CHECK(approxEq(disp.aspectRatio(), 2560.0f / 1440.0f, 1e-4));
+    CHECK(disp.refreshHz == 144);
+    CHECK(!disp.vsync);
+    CHECK(disp.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(approxEq(disp.verticalFovDegrees, 82.5f, 1e-4));
+
+    // Sensitivity/toggle settings from HighRefreshCompetitive override ControllerCouch INI.
+    const SensitivitySettings& sens = host.controller.shell().controls().settings();
+    CHECK(approxEq(sens.mouseYawDegPerCount, 0.018f, 1e-5));
+    CHECK(!sens.toggleCrouch);
+    CHECK(!sens.toggleSprint);
+    CHECK(!sens.autoReload);
+
+    // Syncing into SettingsMenuModel leaves no stale dirty state.
+    SettingsMenuModel model(captureSettings(host.controller.shell()));
+    CHECK(!model.isDirty());
+    CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+    CHECK(res.startupSummary.find(formatDisplaySummaryLine(disp)) != std::string::npos);
+
+    fs::remove(iniPath, ec);
+}
+
+void testBriefingAndTrophyCardMultiObjectiveTimeLimitMixedSpecies() {
+    using namespace pp::app;
+
+    // 1. BriefingCard with Trigger1, time limit, weight requirement, alive flag, and multiple other species.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "multi_obj_timed_01";
+    entry.selection.title = "Canyon Multi-Target";
+    entry.selection.zoneFile = "canyon01.zon";
+    entry.selection.missionKey = "mission_canyon_01";
+    entry.timeOfDay = "06:30";
+    entry.isTrophyHunt = false;
+    entry.hasParsedTrigger1 = true;
+    entry.parsedTrigger1.species = "Tyrannosaur";
+    entry.parsedTrigger1.gender = "M";
+    entry.parsedTrigger1.pay = 4500;
+    entry.parsedTrigger1.quantity = 2;
+    entry.parsedTrigger1.weightReqPounds = 12000;
+    entry.parsedTrigger1.timeSeconds = 750; // 12:30
+    entry.parsedTrigger1.aliveRequired = true;
+    entry.parsedTrigger1.otherDinosMask =
+        dino_species_mask::kUtahraptor | dino_species_mask::kTriceratops;
+
+    const BriefingCard brief = buildBriefingCard(entry);
+    CHECK(brief.valid());
+    CHECK(brief.timeLimitSeconds == 750);
+    CHECK(brief.aliveRequired);
+    CHECK(brief.otherSpecies.size() == 2u);
+    const std::string briefText = formatBriefingCardText(brief);
+    CHECK(briefText.find("Contract: Canyon Multi-Target (multi_obj_timed_01)") != std::string::npos);
+    CHECK(briefText.find("Target: Tyrannosaur x2 [M] (Alive)") != std::string::npos);
+    CHECK(briefText.find("Pay: $4500  Limit: 12:30") != std::string::npos);
+    CHECK(briefText.find("Min Weight: 12000 lb") != std::string::npos);
+    CHECK(briefText.find("Other Wildlife:") != std::string::npos);
+
+    // 2. TrophyCard with multi-objective progress, time limit, and mixed species outcomes.
+    pp::HuntSummary summary{};
+    summary.missionId = "multi_obj_timed_01";
+    summary.missionName = "Canyon Multi-Target";
+    summary.mapName = "canyon01.zon";
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.earnedReward = 5250;
+    summary.maxPossibleReward = 6000;
+    summary.elapsedSeconds = 515.0; // 8:35
+    summary.timeLimitSeconds = 750.0; // 12:30
+    summary.hasTimeLimit = true;
+    summary.requiredObjectives = 2u;
+    summary.completedRequiredObjectives = 2u;
+    summary.optionalObjectives = 1u;
+    summary.completedOptionalObjectives = 1u;
+    summary.uniqueTargetsTaken = 3u;
+    summary.defeatedCount = 1u;
+    summary.sedatedCount = 2u;
+    summary.heaviestTargetWeight = 13450.5f;
+
+    pp::ObjectiveProgressSnapshot o1{};
+    o1.id = "req_trex";
+    o1.label = "Sedate Tyrannosaur";
+    o1.role = pp::ObjectiveRole::Required;
+    o1.status = pp::ObjectiveStatus::Completed;
+    o1.currentCount = 2u;
+    o1.targetCount = 2u;
+    o1.earnedReward = 4500;
+    summary.objectives.push_back(o1);
+
+    pp::ObjectiveProgressSnapshot o2{};
+    o2.id = "opt_raptor";
+    o2.label = "Remove Raptor";
+    o2.role = pp::ObjectiveRole::Optional;
+    o2.status = pp::ObjectiveStatus::Completed;
+    o2.currentCount = 1u;
+    o2.targetCount = 1u;
+    o2.earnedReward = 750;
+    summary.objectives.push_back(o2);
+
+    pp::SpeciesTally s1{};
+    s1.speciesTag = "Tyrannosaur";
+    s1.totalTaken = 2u;
+    s1.defeatedCount = 0u;
+    s1.sedatedCount = 2u;
+    s1.heaviestWeight = 13450.5f;
+    summary.speciesTallies.push_back(s1);
+
+    pp::SpeciesTally s2{};
+    s2.speciesTag = "Raptor";
+    s2.totalTaken = 1u;
+    s2.defeatedCount = 1u;
+    s2.sedatedCount = 0u;
+    s2.heaviestWeight = 420.0f;
+    summary.speciesTallies.push_back(s2);
+
+    const TrophyCard trophy = buildTrophyCard(summary);
+    CHECK(trophy.succeeded());
+    CHECK(trophy.objectives.size() == 2u);
+    CHECK(trophy.speciesLines.size() == 2u);
+    const std::string trophyText = formatTrophyCardText(trophy);
+    CHECK(trophyText.find("Status: Succeeded") != std::string::npos);
+    CHECK(trophyText.find("Payout: $5250 / $6000") != std::string::npos);
+    CHECK(trophyText.find("Time: 8:35 / 12:30") != std::string::npos);
+    CHECK(trophyText.find("Objectives: 2/2 required, 1/1 optional") != std::string::npos);
+    CHECK(trophyText.find("Heaviest Target: 13450.5 lb") != std::string::npos);
+    CHECK(trophyText.find("Species: Tyrannosaur (total=2, defeated=0, sedated=2, max=13450.5 lb)") != std::string::npos);
+    CHECK(trophyText.find("Species: Raptor (total=1, defeated=1, sedated=0, max=420.0 lb)") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -16387,6 +16612,9 @@ int main(int argc, char** argv) {
             testWin32CloseDestroyDuringPauseSettingsOverlayShutdown();
             testLoadingFailRetryCompleteCueOrderingAndRollover();
             testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz();
+            testWin32RawMouseInputCaptureChangedAndKillFocusState();
+            testShellCliPresetRefreshFovOverControllerCouchIni();
+            testBriefingAndTrophyCardMultiObjectiveTimeLimitMixedSpecies();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

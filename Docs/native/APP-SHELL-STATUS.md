@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5503` (`Run-AppShell.ps1 -Action build -Num 5503`): `Exit=0`, `10.34s`.
-- Full CTest `5504` (`Run-AppShell.ps1 -Action test -Num 5504`): `Exit=0`, `81/81` tests passed (`100%`, `20.9s` elapsed / `20.83s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5508` (`Run-AppShell.ps1 -Action build -Num 5508`): `Exit=0`, `10.45s`.
+- Full CTest `5509` (`Run-AppShell.ps1 -Action test -Num 5509`): `Exit=0`, `81/81` tests passed (`100%`, `21.78s` elapsed / `21.71s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_input.hpp` + `win32_raw_input_reg.hpp` test verifying `WM_INPUT` raw-mouse delta accumulation with `WM_CAPTURECHANGED` and `WM_KILLFOCUS` preserves key state appropriately while resetting pointer deltas.
-2. Add a `shell_settings_presets.hpp` + `shell_cli_args.hpp` test verifying `--preset` + `--refresh` + `--aspect` / FOV CLI overrides apply cleanly over a `ControllerCouch` INI without leaving stale dirty state.
-3. Add a `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-objective contracts with time limits and mixed species outcomes format cleanly for both `ContractBriefing` and `TrophySummary`.
+1. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `HuntRestarted` cue ordering and bounded ring truncation across repeated restarts from `TrophySummary` and `PauseMenu`.
+2. Add a `win32_window_pump.hpp` + `win32_display.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_SIZE` minimize/restore preserve monitor rect placement and valid aspect ratio on negative-origin secondary monitors.
+3. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `setClipPlanes` and `aspectOverride` revert/apply/INI round-trip with non-finite input sanitization.
