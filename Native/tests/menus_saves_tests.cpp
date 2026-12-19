@@ -14677,6 +14677,60 @@ void testTrophyViewUnknownFilterAndSessionBridgeBackfill() {
                 "session-bridge: backfilled descriptor is valid");
 }
 
+void testCareerFlowWeaponSlotNormalizationAndGuards() {
+    // 1. CareerFlow::selectProfile strips blank/whitespace-only entries and backfills equippedWeaponId.
+    pp::ui::HunterProfileState prof;
+    prof.name = "Dana";
+    prof.ownedWeapons = {"Rifle", "Shotgun"};
+    prof.equippedWeaponId = "   ";
+    prof.equippedWeaponIds = {"\t", "Rifle", "  "};
+    pp::ui::CareerFlow flow;
+    pp::require(flow.selectProfile(prof).ok, "career-flow: selectProfile accepts valid hunter");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 1u &&
+                    flow.activeProfile()->equippedWeaponIds.front() == "Rifle",
+                "career-flow: selectProfile strips blank equippedWeaponIds entries");
+    pp::require(flow.activeProfile()->equippedWeaponId == "Rifle",
+                "career-flow: selectProfile backfills blank equippedWeaponId");
+
+    // 2. CareerFlow::enterHuntBriefing backfills blank equippedWeaponId from equippedWeaponIds.
+    pp::ui::CareerCatalog cat;
+    pp::ui::ContractEntry contract;
+    contract.objectName = "Mission11";
+    contract.displayName = "Test Hunt";
+    contract.mapName = "zone01";
+    cat.contracts.push_back(contract);
+    pp::require(flow.selectContract(cat, "Mission11", false).ok,
+                "career-flow: selectContract succeeds");
+    flow.activeProfile()->equippedWeaponId = "   ";
+    flow.activeProfile()->equippedWeaponIds = {"\t", "Shotgun"};
+    pp::require(flow.transitionTo(pp::ui::ScreenId::ContractSelect).ok,
+                "career-flow: transition to ContractSelect succeeds");
+    pp::require(flow.enterHuntBriefing().ok, "career-flow: enterHuntBriefing succeeds");
+    pp::require(flow.currentBriefing()->equippedWeaponId == "Shotgun",
+                "career-flow: enterHuntBriefing backfills blank equippedWeaponId");
+
+    // 3. formatAverageWeightLabel guards huge finite values against int64 overflow.
+    pp::require(pp::ui::formatAverageWeightLabel(1.0e20) == "0.0 lbs",
+                "trophy-view: formatAverageWeightLabel guards huge finite value");
+    pp::require(pp::ui::formatAverageWeightLabel(123.45) == "123.5 lbs",
+                "trophy-view: formatAverageWeightLabel formats normal positive value");
+
+    // 4. StoreAssetReport::find trims leading/trailing ASCII whitespace.
+    pp::ui::StoreAssetReport report;
+    pp::ui::StoreAssetCheck check;
+    check.itemId = "TrankProj";
+    report.checks.push_back(check);
+    pp::require(report.find("  trankproj\t") != nullptr,
+                "store-assets: find trims ASCII whitespace and matches case-insensitively");
+    pp::require(report.find("   ") == nullptr,
+                "store-assets: find rejects whitespace-only itemId");
+
+    // 5. parseTrophyEntry normalizes blank/whitespace-only sex to "unknown".
+    const auto parsed = pp::profile::detail::parseTrophyEntry("Raptor|   |450|zone01|Mission11");
+    pp::require(parsed.has_value() && parsed->sex == "unknown",
+                "profile-adapter: parseTrophyEntry normalizes blank sex to unknown");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14805,6 +14859,7 @@ int main(int argc, char** argv) {
         testAsciiWhitespaceHelpers();
         testStrictAsciiIntAndCsvWhitespace();
         testTrophyViewUnknownFilterAndSessionBridgeBackfill();
+        testCareerFlowWeaponSlotNormalizationAndGuards();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -143,7 +143,7 @@ inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
     }
     ui::TrophyRecord t;
     t.species = parts[0];
-    t.sex = parts[1];
+    t.sex = ui::hasNonWhitespace(parts[1]) ? parts[1] : "unknown";
     if (auto w = ui::parseInt32(parts[2])) {
         t.weight = *w;
     }

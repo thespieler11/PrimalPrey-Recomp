@@ -436,6 +436,10 @@ public:
             return TransitionResult::fail("hunter name must not be empty");
         }
         profile.unlockedEpisode.clamp();
+        profile.equippedWeaponIds.erase(
+            std::remove_if(profile.equippedWeaponIds.begin(), profile.equippedWeaponIds.end(),
+                           [](const std::string& wid) { return !hasNonWhitespace(wid); }),
+            profile.equippedWeaponIds.end());
         if (profile.equippedWeaponIds.empty() && hasNonWhitespace(profile.equippedWeaponId)) {
             profile.equippedWeaponIds.push_back(profile.equippedWeaponId);
         } else if (!profile.equippedWeaponIds.empty() &&
@@ -641,6 +645,13 @@ public:
         b.equippedWeaponIds = activeProfile_->equippedWeaponIds;
         if (b.equippedWeaponIds.empty() && hasNonWhitespace(b.equippedWeaponId)) {
             b.equippedWeaponIds.push_back(b.equippedWeaponId);
+        } else if (!hasNonWhitespace(b.equippedWeaponId)) {
+            for (const auto& wid : b.equippedWeaponIds) {
+                if (hasNonWhitespace(wid)) {
+                    b.equippedWeaponId = wid;
+                    break;
+                }
+            }
         }
         b.equippedEquipmentIds.assign(activeProfile_->equippedEquipmentIds.begin(),
                                       activeProfile_->equippedEquipmentIds.end());

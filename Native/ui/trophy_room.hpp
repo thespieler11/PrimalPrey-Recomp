@@ -94,7 +94,11 @@ inline std::string formatAverageWeightLabel(double averageWeight) {
     if (!std::isfinite(averageWeight) || averageWeight <= 0.0) {
         return "0.0 lbs";
     }
-    const auto tenths = static_cast<std::int64_t>(std::llround(averageWeight * 10.0));
+    const double scaled = averageWeight * 10.0;
+    if (!std::isfinite(scaled) || scaled >= 9.0e18) {
+        return "0.0 lbs";
+    }
+    const auto tenths = static_cast<std::int64_t>(std::llround(scaled));
     const std::int64_t whole = tenths / 10;
     const std::int64_t frac = std::abs(tenths % 10);
     return std::to_string(whole) + "." + std::to_string(frac) + " lbs";

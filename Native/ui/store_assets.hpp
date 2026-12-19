@@ -140,9 +140,10 @@ struct StoreAssetReport {
     }
 
     const StoreAssetCheck* find(std::string_view itemId) const noexcept {
-        if (!hasNonWhitespace(itemId)) return nullptr;
+        const std::string_view trimmed = detail::store_assets::trimAscii(itemId);
+        if (trimmed.empty()) return nullptr;
         for (const auto& c : checks) {
-            if (::pp::detail::hunt::iequalsAscii(c.itemId, itemId)) return &c;
+            if (::pp::detail::hunt::iequalsAscii(c.itemId, trimmed)) return &c;
         }
         return nullptr;
     }
