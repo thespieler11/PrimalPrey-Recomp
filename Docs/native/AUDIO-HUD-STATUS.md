@@ -3025,3 +3025,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2752`: Release x64 succeeded cleanly (`Exit=0`, `6.98s`).
   - Full CTest `2753`: `82/82` passed (`100%`, `21.28 sec`, `Exit=0`).
+
+## Turn 179 — Extreme Float Overflow Hardening & ctype Safety Audit
+- **Changed**:
+  - Audited `std::tolower` / `std::isspace` / `std::isdigit` across `Native/audio/*` and `Native/hud/*`: confirmed all calls already use `unsigned char`.
+  - `Native/audio/audio_mixer.cpp`:
+    - Replaced `std::sqrt(dx * dx + dy * dy + dz * dz)` and `std::sqrt(rx * rx + ry * ry + rz * rz)` in `computeSpatialGains()` with `std::hypot(...)` so extreme finite coordinates (e.g. `1e25f`) do not overflow.
+    - Normalized both direction and `listener.right` components before multiplying in the stereo pan dot product (`(dx * invDist) * (rx * invRightLen) + ...`) so intermediate products cannot overflow to `inf` and produce `NaN`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 5 regression assertions covering `computeSpatialGains()` with `1e25f` coordinates/right vector and `NaN` position, `projectRadarBlip()` at `1e25f`, `BitmapFontMetrics::measureTextWidth()` float overflow guard (`1e38f`), and `computeHudLayout()` with `NaN`/`Inf` config and snapshot fields.
+- **Verification**:
+  - Build `2754`: Release x64 succeeded cleanly (`Exit=0`, `7.62s`).
+  - Full CTest `2755`: `81/82` passed; caught intermediate `dx * rx` dot-product overflow in `computeSpatialGains()` (`audio_hud_synthetic`).
+  - Build `2756`: Release x64 succeeded cleanly (`Exit=0`, `2.51s`).
+  - Full CTest `2757`: `82/82` passed (`100%`, `20.96 sec`, `Exit=0`).

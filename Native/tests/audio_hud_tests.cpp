@@ -10500,6 +10500,64 @@ object HexDino
                       "CallBoxState accepts form-feed and 'no' bool");
                 check(!cb.executeCommand("usecallbox yes extra", nullptr, &msg),
                       "CallBoxState rejects extra trailing token");
+
+                // Extreme finite scaling and NaN/Inf safety in computeSpatialGains, projectRadarBlip,
+                // BitmapFontMetrics::measureTextWidth, and computeHudLayout.
+                {
+                    pp::audio::ListenerState bigListener{};
+                    bigListener.position = {0.0f, 0.0f, 0.0f};
+                    bigListener.right = {1e25f, 0.0f, 0.0f};
+                    pp::audio::SpatialSoundParams bigParams{};
+                    bigParams.positional = true;
+                    bigParams.position = {1e25f, 0.0f, 0.0f};
+                    bigParams.minDistance = 1e24f;
+                    bigParams.maxDistance = 1e26f;
+                    bigParams.rolloffFactor = 1.0f;
+                    bigParams.baseGain = 1.0f;
+                    const auto g = pp::audio::computeSpatialGains(bigListener, bigParams);
+                    check(std::isfinite(g.distance) && g.distance > 0.0f &&
+                              std::isfinite(g.pan) && g.pan > 0.99f &&
+                              std::isfinite(g.rightGain) && g.rightGain > 0.0f &&
+                              std::isfinite(g.leftGain),
+                          "computeSpatialGains uses hypot without overflowing 1e25 coordinates or right vector");
+
+                    pp::audio::SpatialSoundParams nanParams = bigParams;
+                    nanParams.position = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+                    const auto gNan = pp::audio::computeSpatialGains(bigListener, nanParams);
+                    check(gNan.distance == 0.0f && gNan.attenuation == 0.0f &&
+                              gNan.leftGain == 0.0f && gNan.rightGain == 0.0f,
+                          "computeSpatialGains returns zeroed gains on NaN position");
+
+                    pp::hud::RadarBlipInput bigBlip{};
+                    bigBlip.id = "far";
+                    bigBlip.worldX = 1e25f;
+                    bigBlip.worldZ = 0.0f;
+                    const auto pb = pp::hud::projectRadarBlip(0.0f, 0.0f, 0.0f, 1e24f, 120.0f, bigBlip);
+                    check(std::isfinite(pb.distance) && pb.distance > 0.0f &&
+                              pb.clampedToEdge && std::isfinite(pb.radarX) && std::isfinite(pb.radarY),
+                          "projectRadarBlip stays finite and clamps edge at 1e25 coordinates");
+
+                    pp::hud::BitmapFontMetrics fm{};
+                    fm.glyphWidth = 8.0f;
+                    fm.advanceX = 8.0f;
+                    check(fm.measureTextWidth("overflow", 1e38f) == 0.0f,
+                          "BitmapFontMetrics::measureTextWidth guards float overflow");
+
+                    pp::hud::HudConfig badCfg{};
+                    badCfg.viewportWidth = std::numeric_limits<float>::quiet_NaN();
+                    badCfg.viewportHeight = std::numeric_limits<float>::infinity();
+                    badCfg.font.lineSpacing = std::numeric_limits<float>::quiet_NaN();
+                    badCfg.font.glyphHeight = std::numeric_limits<float>::infinity();
+                    pp::hud::HudSnapshot badSnap{};
+                    badSnap.crosshairBarValue = std::numeric_limits<float>::quiet_NaN();
+                    badSnap.missionTimeSeconds = std::numeric_limits<float>::infinity();
+                    badSnap.showHudTime = true;
+                    const auto badLayout = pp::hud::computeHudLayout(badCfg, badSnap);
+                    check(badLayout.crosshairBar.empty() &&
+                              std::isfinite(badLayout.anchors.hudWeapon.x) &&
+                              std::isfinite(badLayout.anchors.hudTime.y),
+                          "computeHudLayout stays finite with NaN/Inf config and snapshot values");
+                }
             }
         }
     }

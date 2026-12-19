@@ -193,7 +193,7 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
     const float dx = params.position.x - listener.position.x;
     const float dy = params.position.y - listener.position.y;
     const float dz = params.position.z - listener.position.z;
-    const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const float dist = std::hypot(dx, dy, dz);
     if (!std::isfinite(dist)) {
         out.distance = 0.0f;
         out.attenuation = 0.0f;
@@ -236,9 +236,12 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
         const float rx = listener.right.x;
         const float ry = listener.right.y;
         const float rz = listener.right.z;
-        const float rightLen = std::sqrt(rx * rx + ry * ry + rz * rz);
+        const float rightLen = std::hypot(rx, ry, rz);
         if (std::isfinite(rightLen) && rightLen > 1e-4f) {
-            const float dot = (dx * rx + dy * ry + dz * rz) * (invDist / rightLen);
+            const float invRightLen = 1.0f / rightLen;
+            const float dot = (dx * invDist) * (rx * invRightLen) +
+                              (dy * invDist) * (ry * invRightLen) +
+                              (dz * invDist) * (rz * invRightLen);
             if (std::isfinite(dot)) {
                 pan = clampf(dot, -1.0f, 1.0f);
             }
