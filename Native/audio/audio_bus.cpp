@@ -189,15 +189,28 @@ bool AudioBusController::executeCommand(std::string_view command, std::string* o
     if (tokens[0] == "set") {
         idx = 1;
         if (tokens.size() < 3) {
+            if (outMessage) {
+                *outMessage = "Usage: set <interfacemusic|snd_music|bus|duck> <value>";
+            }
             return false;
         }
     }
 
     const std::string& key = tokens[idx];
     if (key == kInterfaceMusicVar) {
-        if (tokens.size() != idx + 2) return false;
+        if (tokens.size() != idx + 2) {
+            if (outMessage) {
+                *outMessage = "Usage: [set] interfacemusic <0|1>";
+            }
+            return false;
+        }
         float val = 0.0f;
-        if (!parseFloatToken(tokens[idx + 1], val)) return false;
+        if (!parseFloatToken(tokens[idx + 1], val)) {
+            if (outMessage) {
+                *outMessage = "Usage: [set] interfacemusic <0|1>";
+            }
+            return false;
+        }
         const bool enabled = (val != 0.0f);
         interfaceMusicEnabled_ = enabled;
         if (outMessage) {
@@ -207,9 +220,19 @@ bool AudioBusController::executeCommand(std::string_view command, std::string* o
     }
 
     if (key == kSndMusicVar) {
-        if (tokens.size() != idx + 2) return false;
+        if (tokens.size() != idx + 2) {
+            if (outMessage) {
+                *outMessage = "Usage: [set] snd_music <0|1|float>";
+            }
+            return false;
+        }
         float val = 0.0f;
-        if (!parseFloatToken(tokens[idx + 1], val)) return false;
+        if (!parseFloatToken(tokens[idx + 1], val)) {
+            if (outMessage) {
+                *outMessage = "Usage: [set] snd_music <0|1|float>";
+            }
+            return false;
+        }
         if (val <= 0.0f) {
             sndMusicEnabled_ = false;
             music_ = 0.0f;
@@ -223,11 +246,26 @@ bool AudioBusController::executeCommand(std::string_view command, std::string* o
     }
 
     if (key == "bus") {
-        if (tokens.size() != idx + 3) return false;
+        if (tokens.size() != idx + 3) {
+            if (outMessage) {
+                *outMessage = "Usage: bus <master|sfx|ambient|music|ui> <float>";
+            }
+            return false;
+        }
         AudioBus bus = AudioBus::Master;
-        if (!parseBusName(tokens[idx + 1], bus)) return false;
+        if (!parseBusName(tokens[idx + 1], bus)) {
+            if (outMessage) {
+                *outMessage = "Usage: bus <master|sfx|ambient|music|ui> <float>";
+            }
+            return false;
+        }
         float val = 0.0f;
-        if (!parseFloatToken(tokens[idx + 2], val)) return false;
+        if (!parseFloatToken(tokens[idx + 2], val)) {
+            if (outMessage) {
+                *outMessage = "Usage: bus <master|sfx|ambient|music|ui> <float>";
+            }
+            return false;
+        }
         setBusGain(bus, val);
         if (outMessage) {
             std::ostringstream ss;
@@ -239,9 +277,19 @@ bool AudioBusController::executeCommand(std::string_view command, std::string* o
     }
 
     if (key == "duck") {
-        if (tokens.size() != idx + 2) return false;
+        if (tokens.size() != idx + 2) {
+            if (outMessage) {
+                *outMessage = "Usage: duck <0|1>";
+            }
+            return false;
+        }
         float val = 0.0f;
-        if (!parseFloatToken(tokens[idx + 1], val)) return false;
+        if (!parseFloatToken(tokens[idx + 1], val)) {
+            if (outMessage) {
+                *outMessage = "Usage: duck <0|1>";
+            }
+            return false;
+        }
         duckActive_ = (val != 0.0f);
         if (outMessage) {
             *outMessage = duckActive_ ? "duck on" : "duck off";
@@ -249,6 +297,9 @@ bool AudioBusController::executeCommand(std::string_view command, std::string* o
         return true;
     }
 
+    if (outMessage) {
+        *outMessage = "Unknown audio bus command: " + key;
+    }
     return false;
 }
 

@@ -2829,3 +2829,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 164)
 - Build `2708` (`Run-AudioHud.ps1 -Action build -Num 2708`): built Release x64 targets cleanly (`Exit=0`, `7.03s`).
 - Full CTest `2709` (no filter, 82 tests): `82/82` passed (`100%`, `20.78 sec`, `Exit=0`).
+
+
+## Implemented (Turn 165)
+- `Native/audio/audio_bus.cpp`:
+  - Added consistent `Usage: ...` error messages on wrong arity, unknown bus names, and invalid/non-finite numeric values across `set`, `interfacemusic`, `snd_music`, `bus`, and `duck`, plus `Unknown audio bus command: <key>` fallback.
+- `Native/hud/hud_runtime.cpp`:
+  - Added consistent `Usage: ...` error messages on wrong arity across `hud` subcommands (`help`, `status`, `stats`, `anchors`, `fonts`, `screens`, `cvars`, `audit`, `optics`, `callbox`, `crosshair`, `radar`, `equipment`, `sprites`, `sprite`), `layout`, `callbox`/`usecallbox`, `usestasismine`/`usebait`, optics commands (`setbinoc`, `setscope`, `setscopefov`, `usebinoculars`, `usenightvision`, `usethermal`, `usescope`, `cl_scopeindex`), and `[set]` cvar handlers (`cl_hud`, `cl_ammostring`, `cl_showwind`, `cl_lgunimage`, `cl_huddepth`, `cl_fov`, `tsu_key`, `cl_scopeindex`), plus unknown subcommand/command error messages.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with 31 regression assertions covering `AudioBusController::executeCommand` and `HudRuntime::executeConsoleCommand` usage-error symmetry (including `hud.optics().unloadScope()` before asserting `usescope 1` rejection).
+
+## Verification (Turn 165)
+- Build `2710` (`Run-AudioHud.ps1 -Action build -Num 2710`): built Release x64 targets cleanly (`Exit=0`, `7.04s`).
+- CTest `2711` failed 1/82 (`usescope 1` assertion because `OpticsState::hasScopeLoaded_` defaults to `true`); fixed test to call `hud.optics().unloadScope()` first.
+- Build `2712` (`Run-AudioHud.ps1 -Action build -Num 2712`): built Release x64 targets cleanly (`Exit=0`, `5.07s`).
+- Full CTest `2713` (no filter, 82 tests): `82/82` passed (`100%`, `20.81 sec`, `Exit=0`).

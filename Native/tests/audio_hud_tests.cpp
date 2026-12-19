@@ -9717,6 +9717,112 @@ object HexDino
                       cmdMsg == "Usage: ambientanimals <0|1|on|off>",
                   "set ambientanimals rejects invalid bool with usage message");
         }
+
+        // AudioBusController::executeCommand usage-error symmetry.
+        {
+            pp::audio::AudioBusController bus;
+            std::string busMsg;
+            check(!bus.executeCommand("set interfacemusic", &busMsg) &&
+                      busMsg == "Usage: set <interfacemusic|snd_music|bus|duck> <value>",
+                  "AudioBusController set with missing value returns usage message");
+            check(!bus.executeCommand("interfacemusic maybe", &busMsg) &&
+                      busMsg == "Usage: [set] interfacemusic <0|1>",
+                  "AudioBusController interfacemusic rejects invalid token with usage message");
+            check(!bus.executeCommand("set snd_music", &busMsg) &&
+                      busMsg == "Usage: set <interfacemusic|snd_music|bus|duck> <value>",
+                  "AudioBusController set snd_music missing value returns usage message");
+            check(!bus.executeCommand("snd_music nan", &busMsg) &&
+                      busMsg == "Usage: [set] snd_music <0|1|float>",
+                  "AudioBusController snd_music rejects nan with usage message");
+            check(!bus.executeCommand("bus invalid 0.5", &busMsg) &&
+                      busMsg == "Usage: bus <master|sfx|ambient|music|ui> <float>",
+                  "AudioBusController bus rejects unknown bus with usage message");
+            check(!bus.executeCommand("bus sfx inf", &busMsg) &&
+                      busMsg == "Usage: bus <master|sfx|ambient|music|ui> <float>",
+                  "AudioBusController bus rejects non-finite gain with usage message");
+            check(!bus.executeCommand("duck", &busMsg) &&
+                      busMsg == "Usage: duck <0|1>",
+                  "AudioBusController duck with missing arg returns usage message");
+            check(!bus.executeCommand("duck bogus", &busMsg) &&
+                      busMsg == "Usage: duck <0|1>",
+                  "AudioBusController duck rejects invalid token with usage message");
+            check(!bus.executeCommand("unknownbuscmd 1", &busMsg) &&
+                      busMsg == "Unknown audio bus command: unknownbuscmd",
+                  "AudioBusController unknown command reports error message");
+        }
+
+        // HudRuntime::executeConsoleCommand usage-error symmetry.
+        {
+            pp::hud::HudRuntime hud;
+            std::string hudMsg;
+            check(!hud.executeConsoleCommand("hud status extra", &hudMsg) &&
+                      hudMsg == "Usage: hud status",
+                  "hud status rejects extra arg with usage message");
+            check(!hud.executeConsoleCommand("hud sprites a b", &hudMsg) &&
+                      hudMsg == "Usage: hud sprites [prefix]",
+                  "hud sprites rejects extra args with usage message");
+            check(!hud.executeConsoleCommand("hud sprite", &hudMsg) &&
+                      hudMsg == "Usage: hud sprite <stem>",
+                  "hud sprite with missing stem returns usage message");
+            check(!hud.executeConsoleCommand("hud bogus", &hudMsg) &&
+                      hudMsg == "Unknown hud subcommand: bogus",
+                  "hud unknown subcommand reports error message");
+            check(!hud.executeConsoleCommand("layout bad", &hudMsg) &&
+                      hudMsg == "Usage: layout s|h|sm <layer> [target]",
+                  "layout rejects invalid syntax with usage message");
+            check(!hud.executeConsoleCommand("callbox bogus", &hudMsg) &&
+                      hudMsg == "Usage: callbox <next|prev|use|stop|on|off>",
+                  "callbox rejects invalid subcommand with usage message");
+            check(!hud.executeConsoleCommand("usecallbox maybe", &hudMsg) &&
+                      hudMsg == "Usage: usecallbox [0|1|on|off]",
+                  "usecallbox rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("usestasismine extra", &hudMsg) &&
+                      hudMsg == "Usage: usestasismine",
+                  "usestasismine rejects extra arg with usage message");
+            check(!hud.executeConsoleCommand("usebait extra", &hudMsg) &&
+                      hudMsg == "Usage: usebait",
+                  "usebait rejects extra arg with usage message");
+            check(!hud.executeConsoleCommand("setbinoc", &hudMsg) &&
+                      hudMsg == "Usage: setbinoc <0|1|on|off> [nightvision|0|1]",
+                  "setbinoc with missing arg returns usage message");
+            hud.optics().unloadScope();
+            check(!hud.executeConsoleCommand("usescope 1", &hudMsg) &&
+                      hudMsg == "Usage: usescope [0|1|on|off] (requires loaded scope)",
+                  "usescope without loaded scope returns usage message");
+            check(!hud.executeConsoleCommand("cl_scopeindex nope", &hudMsg) &&
+                      hudMsg == "Usage: cl_scopeindex <int>",
+                  "cl_scopeindex rejects non-int with usage message");
+            check(!hud.executeConsoleCommand("set", &hudMsg) &&
+                      hudMsg == "Usage: set <cvar> <value>",
+                  "set with missing cvar/value returns usage message");
+            check(!hud.executeConsoleCommand("set cl_hud maybe", &hudMsg) &&
+                      hudMsg == "Usage: cl_hud <0|1|on|off>",
+                  "set cl_hud rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("set cl_ammostring maybe", &hudMsg) &&
+                      hudMsg == "Usage: cl_ammostring <0|1|on|off>",
+                  "set cl_ammostring rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("set cl_showwind maybe", &hudMsg) &&
+                      hudMsg == "Usage: cl_showwind <0|1|on|off>",
+                  "set cl_showwind rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("set cl_lgunimage maybe", &hudMsg) &&
+                      hudMsg == "Usage: cl_lgunimage <0|1|on|off>",
+                  "set cl_lgunimage rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("set cl_huddepth nan", &hudMsg) &&
+                      hudMsg == "Usage: cl_huddepth <float>",
+                  "set cl_huddepth rejects nan with usage message");
+            check(!hud.executeConsoleCommand("set cl_fov inf", &hudMsg) &&
+                      hudMsg == "Usage: cl_fov <deg>",
+                  "set cl_fov rejects inf with usage message");
+            check(!hud.executeConsoleCommand("tsu_key maybe", &hudMsg) &&
+                      hudMsg == "Usage: tsu_key <0|1|on|off>",
+                  "tsu_key rejects invalid bool with usage message");
+            check(!hud.executeConsoleCommand("set cl_scopeindex nope", &hudMsg) &&
+                      hudMsg == "Usage: set cl_scopeindex <int>",
+                  "set cl_scopeindex rejects non-int with usage message");
+            check(!hud.executeConsoleCommand("unknownhudcmd 1", &hudMsg) &&
+                      hudMsg == "Unknown HUD command: unknownhudcmd",
+                  "HudRuntime unknown command reports error message");
+        }
     }
 }
 

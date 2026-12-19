@@ -266,78 +266,55 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             return true;
         }
         const std::string sub = toLowerAscii(tokens[1]);
-        if (tokens.size() == 2 && sub == "help") {
+        if (sub == "help" || sub == "status" || sub == "stats" || sub == "anchors" ||
+            sub == "fonts" || sub == "screens" || sub == "cvars" || sub == "audit" ||
+            sub == "optics" || sub == "callbox" || sub == "crosshair" || sub == "radar" ||
+            sub == "equipment") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: hud " + sub;
+                return false;
+            }
             ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatHelp();
+            if (outMessage) {
+                if (sub == "help")           *outMessage = formatHelp();
+                else if (sub == "status")    *outMessage = formatStatus();
+                else if (sub == "stats")     *outMessage = formatStats();
+                else if (sub == "anchors")   *outMessage = formatAnchors();
+                else if (sub == "fonts")     *outMessage = formatFonts();
+                else if (sub == "screens")   *outMessage = formatScreens();
+                else if (sub == "cvars")     *outMessage = formatCvars();
+                else if (sub == "audit")     *outMessage = formatAudit();
+                else if (sub == "optics")    *outMessage = formatOptics();
+                else if (sub == "callbox")   *outMessage = formatCallBox();
+                else if (sub == "crosshair") *outMessage = formatCrosshair();
+                else if (sub == "radar")     *outMessage = formatRadar();
+                else if (sub == "equipment") *outMessage = formatEquipment();
+            }
             return true;
         }
-        if (tokens.size() == 2 && sub == "stats") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatStats();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "anchors") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatAnchors();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "fonts") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatFonts();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "screens") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatScreens();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "cvars") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatCvars();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "audit") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatAudit();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "optics") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatOptics();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "callbox") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatCallBox();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "crosshair") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatCrosshair();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "radar") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatRadar();
-            return true;
-        }
-        if (tokens.size() == 2 && sub == "equipment") {
-            ++stats_.consoleCommands;
-            if (outMessage) *outMessage = formatEquipment();
-            return true;
-        }
-        if ((tokens.size() == 2 || tokens.size() == 3) && sub == "sprites") {
+        if (sub == "sprites") {
+            if (tokens.size() > 3) {
+                if (outMessage) *outMessage = "Usage: hud sprites [prefix]";
+                return false;
+            }
             const std::string_view prefix = (tokens.size() == 3) ? tokens[2] : std::string_view{};
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = formatSprites(prefix);
             return true;
         }
-        if (tokens.size() == 3 && sub == "sprite") {
+        if (sub == "sprite") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: hud sprite <stem>";
+                return false;
+            }
             std::string msg;
             formatSpriteInfo(tokens[2], msg);
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = std::move(msg);
             return true;
+        }
+        if (outMessage) {
+            *outMessage = "Unknown hud subcommand: " + sub;
         }
         return false;
     }
@@ -348,6 +325,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (ok) {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = std::string(trimmed);
+        } else if (outMessage) {
+            *outMessage = "Usage: layout s|h|sm <layer> [target]";
         }
         return ok;
     }
@@ -360,13 +339,20 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             if (outMessage) {
                 *outMessage = std::string("callbox=") + callBoxPhaseName(callBox_.phase());
             }
+        } else if (outMessage) {
+            *outMessage = (first == "callbox")
+                              ? "Usage: callbox <next|prev|use|stop|on|off>"
+                              : "Usage: usecallbox [0|1|on|off]";
         }
         return ok;
     }
 
     // usestasismine (VA 0x005EF5D4) / usebait (VA 0x005EF5E4)
     if (first == kCmdUseStasisMine || first == kCmdUseBait) {
-        if (tokens.size() != 1) return false;
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: " + first;
+            return false;
+        }
         const EquipmentUseKind kind = (first == kCmdUseStasisMine)
                                           ? EquipmentUseKind::StasisMine
                                           : EquipmentUseKind::Bait;
@@ -390,23 +376,45 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             if (outMessage) {
                 *outMessage = std::string("optics=") + opticsModeName(optics_.mode());
             }
+        } else if (outMessage) {
+            if (first == "setbinoc")            *outMessage = "Usage: setbinoc <0|1|on|off> [nightvision|0|1]";
+            else if (first == "setscope")       *outMessage = "Usage: setscope <0|1|on|off> [index]";
+            else if (first == "setscopefov")    *outMessage = "Usage: setscopefov <fovInt>";
+            else if (first == "usebinoculars")  *outMessage = "Usage: usebinoculars [0|1|on|off]";
+            else if (first == "usenightvision") *outMessage = "Usage: usenightvision [0|1|on|off]";
+            else if (first == "usethermal")     *outMessage = "Usage: usethermal [0|1|on|off]";
+            else if (first == "usescope")       *outMessage = "Usage: usescope [0|1|on|off] (requires loaded scope)";
+            else if (first == "cl_scopeindex")  *outMessage = "Usage: cl_scopeindex <int>";
+            else                                *outMessage = "Usage: " + first;
         }
         return ok;
     }
 
     // "[set] <cvar> <value>"
     std::size_t keyIdx = 0;
-    if (first == "set" && tokens.size() >= 3) {
+    if (first == "set") {
+        if (tokens.size() < 3) {
+            if (outMessage) *outMessage = "Usage: set <cvar> <value>";
+            return false;
+        }
         keyIdx = 1;
     }
-    if (tokens.size() != keyIdx + 2) return false;
+    if (tokens.size() != keyIdx + 2) {
+        if (outMessage) {
+            *outMessage = "Usage: " + toLowerAscii(tokens[keyIdx]) + " <value>";
+        }
+        return false;
+    }
 
     const std::string key = toLowerAscii(tokens[keyIdx]);
     const std::string_view val = tokens[keyIdx + 1];
 
     if (key == kCvarClHud) {
         bool b = false;
-        if (!parseBoolToken(val, b)) return false;
+        if (!parseBoolToken(val, b)) {
+            if (outMessage) *outMessage = "Usage: cl_hud <0|1|on|off>";
+            return false;
+        }
         config_.clHud = b;
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "cl_hud=1" : "cl_hud=0";
@@ -414,7 +422,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == kCvarClAmmoString) {
         bool b = false;
-        if (!parseBoolToken(val, b)) return false;
+        if (!parseBoolToken(val, b)) {
+            if (outMessage) *outMessage = "Usage: cl_ammostring <0|1|on|off>";
+            return false;
+        }
         config_.clAmmoString = b;
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "cl_ammostring=1" : "cl_ammostring=0";
@@ -422,7 +433,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == kCvarClShowWind) {
         bool b = false;
-        if (!parseBoolToken(val, b)) return false;
+        if (!parseBoolToken(val, b)) {
+            if (outMessage) *outMessage = "Usage: cl_showwind <0|1|on|off>";
+            return false;
+        }
         config_.clShowWind = b;
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "cl_showwind=1" : "cl_showwind=0";
@@ -430,7 +444,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == kCvarClLgunImage) {
         bool b = false;
-        if (!parseBoolToken(val, b)) return false;
+        if (!parseBoolToken(val, b)) {
+            if (outMessage) *outMessage = "Usage: cl_lgunimage <0|1|on|off>";
+            return false;
+        }
         config_.clLgunImage = b;
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "cl_lgunimage=1" : "cl_lgunimage=0";
@@ -438,7 +455,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == kCvarClHudDepth) {
         float d = 0.0f;
-        if (!parseFloatToken(val, d)) return false;
+        if (!parseFloatToken(val, d)) {
+            if (outMessage) *outMessage = "Usage: cl_huddepth <float>";
+            return false;
+        }
         clHudDepth_ = d;
         ++stats_.consoleCommands;
         if (outMessage) {
@@ -450,7 +470,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == kCvarClFov) {
         float fov = 0.0f;
-        if (!parseFloatToken(val, fov)) return false;
+        if (!parseFloatToken(val, fov)) {
+            if (outMessage) *outMessage = "Usage: cl_fov <deg>";
+            return false;
+        }
         optics_.setBaseFovDeg(fov);
         ++stats_.consoleCommands;
         if (outMessage) {
@@ -462,7 +485,10 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     }
     if (key == "tsu_key") {
         bool b = false;
-        if (!parseBoolToken(val, b)) return false;
+        if (!parseBoolToken(val, b)) {
+            if (outMessage) *outMessage = "Usage: tsu_key <0|1|on|off>";
+            return false;
+        }
         showTsuKeyLegend_ = b;
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "tsu_key=1" : "tsu_key=0";
@@ -478,10 +504,15 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             if (outMessage) {
                 *outMessage = "cl_scopeindex=" + std::to_string(optics_.scopeIndex());
             }
+        } else if (outMessage) {
+            *outMessage = "Usage: set cl_scopeindex <int>";
         }
         return ok;
     }
 
+    if (outMessage) {
+        *outMessage = "Unknown HUD command: " + key;
+    }
     return false;
 }
 
