@@ -1006,6 +1006,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " DRIVER <module> - Looks up a sound driver index by module name\n"
        << " CAPS - Shows hardware 3D buffer and sound card memory capabilities\n"
        << " DURATION <stem> - Reports duration of a loaded sound buffer\n"
+       << " FORMAT [<rate> <ch> <bits>] - Checks primary sound buffer format\n"
+       << " BUFFER <stem> - Shows SDXSoundBuffer metadata for a loaded clip\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
        << " STOP [id] - Stops one or all playing sounds";
     return ss.str();
@@ -1130,6 +1132,78 @@ std::string SoundRuntime::formatBufferDuration(std::string_view stem) const {
        << " frames=" << clip->pcm.size()
        << " rate=" << clip->sampleRate;
     return ss.str();
+}
+
+bool SoundRuntime::formatSoundFormatReport(std::uint32_t requestedRate,
+                                           std::uint16_t requestedChannels,
+                                           std::uint16_t requestedBits,
+                                           std::string* outMessage) const {
+    const std::uint32_t actualRate = backend_.outputSampleRate();
+    constexpr std::uint16_t kActualChannels = 2;
+    constexpr std::uint16_t kActualBits = 16;
+
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundCreateFailed) + "\n" +
+                          std::string(kMsgSoundCreateExSetFormatFailed);
+        }
+        return false;
+    }
+
+    const bool matches = (requestedRate == actualRate) &&
+                         (requestedChannels == kActualChannels) &&
+                         (requestedBits == kActualBits);
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << kMsgSoundSetFormat
+           << " actual=" << actualRate << "Hz/" << kActualChannels << "ch/" << kActualBits << "bit"
+           << " requested=" << requestedRate << "Hz/" << requestedChannels << "ch/"
+           << requestedBits << "bit";
+        if (!matches) {
+            ss << "\n" << kMsgSoundPrimaryFormatMismatch;
+        }
+        *outMessage = ss.str();
+    }
+    return matches;
+}
+
+bool SoundRuntime::formatBufferInfo(std::string_view stem, std::string* outMessage) const {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundBufferLoadNoObject);
+        }
+        return false;
+    }
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundBufferDurationInvalid);
+        }
+        return false;
+    }
+    if (clip->sampleRate == 0) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundBufferDurationNoFormat);
+        }
+        return false;
+    }
+    const double sec =
+        static_cast<double>(clip->pcm.size()) / static_cast<double>(clip->sampleRate);
+    const std::size_t pcmBytes = clip->pcm.size() * sizeof(std::int16_t) * clip->channels;
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << std::fixed << std::setprecision(3);
+        ss << "SDXSoundBuffer stem=" << clip->stem
+           << " rate=" << clip->sampleRate
+           << " ch=" << clip->channels
+           << " frames=" << clip->pcm.size()
+           << " bytes=" << pcmBytes
+           << " duration=" << sec << "s"
+           << " 3d=" << (sound3DEnabled_ ? 1 : 0)
+           << " sw=" << (sound3DSoftware_ ? 1 : 0);
+        *outMessage = ss.str();
+    }
+    return true;
 }
 
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
@@ -1335,6 +1409,44 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             const auto rawTokens = tokenizePreserveCase(command);
             if (outMessage) *outMessage = formatBufferDuration(rawTokens[2]);
             return bank_.findClip(rawTokens[2]) != nullptr;
+        }
+        if (tokens.size() == 2 && tokens[1] == "format") {
+            return formatSoundFormatReport(backend_.outputSampleRate(), 2, 16, outMessage);
+        }
+        if (tokens.size() == 5 && tokens[1] == "format") {
+            try {
+                std::size_t c1 = 0, c2 = 0, c3 = 0;
+                const std::string rStr(tokens[2]);
+                const std::string chStr(tokens[3]);
+                const std::string bStr(tokens[4]);
+                const unsigned long r = std::stoul(rStr, &c1);
+                const unsigned long ch = std::stoul(chStr, &c2);
+                const unsigned long b = std::stoul(bStr, &c3);
+                if (c1 == rStr.size() && c2 == chStr.size() && c3 == bStr.size()) {
+                    return formatSoundFormatReport(static_cast<std::uint32_t>(r),
+                                                   static_cast<std::uint16_t>(ch),
+                                                   static_cast<std::uint16_t>(b),
+                                                   outMessage);
+                }
+            } catch (const std::exception&) {
+            }
+            return false;
+        }
+        if (tokens.size() == 3 && tokens[1] == "buffer") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return formatBufferInfo(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 3 && tokens[1] == "listener" && tokens[2] == "create") {
+            if (!soundEnabled_) {
+                if (outMessage) *outMessage = std::string(kMsgListener3DInvalidParams);
+                return false;
+            }
+            if (!sound3DEnabled_) {
+                if (outMessage) *outMessage = std::string(kMsgListener3DDisabled);
+                return false;
+            }
+            if (outMessage) *outMessage = formatListenerStatus();
+            return true;
         }
         if (tokens.size() == 2 && tokens[1] == "show") {
             if (outMessage) *outMessage = formatSoundStatus();

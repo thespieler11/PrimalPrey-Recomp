@@ -3299,6 +3299,37 @@ void testSoundRuntimeConsoleAndToggles() {
             check(!drvRt.executeConsoleCommand("sound duration no_such_clip", &diag) &&
                       diag == kMsgSoundBufferDurationInvalid,
                   "sound duration reports Invalid Sound Buffer Object for missing clip");
+            check(drvRt.executeConsoleCommand("sound format", &diag) &&
+                      diag.find(kMsgSoundSetFormat) == 0 &&
+                      diag.find("actual=44100Hz/2ch/16bit") != std::string::npos &&
+                      diag.find(kMsgSoundPrimaryFormatMismatch) == std::string::npos,
+                  "sound format reports matching active primary output format");
+            check(!drvRt.executeConsoleCommand("sound format 22050 1 8", &diag) &&
+                      diag.find(kMsgSoundSetFormat) == 0 &&
+                      diag.find(kMsgSoundPrimaryFormatMismatch) != std::string::npos,
+                  "sound format reports mismatch when requested format differs from mixer");
+            check(drvRt.executeConsoleCommand("sound buffer dur_clip", &diag) &&
+                      diag.find("SDXSoundBuffer stem=dur_clip") == 0 &&
+                      diag.find("bytes=44100") != std::string::npos &&
+                      diag.find("duration=1.000s") != std::string::npos,
+                  "sound buffer reports SDXSoundBuffer metadata for loaded clip");
+            check(!drvRt.executeConsoleCommand("sound buffer no_such_clip", &diag) &&
+                      diag == kMsgSoundBufferDurationInvalid,
+                  "sound buffer reports Invalid Sound Buffer Object for missing clip");
+            check(drvRt.executeConsoleCommand("sound listener create", &diag) &&
+                      diag.find(kMsgListener3DCreated) == 0,
+                  "sound listener create reports 3D-Listener Created when enabled");
+            drvRt.setSoundEnabled(false);
+            check(!drvRt.executeConsoleCommand("sound format 44100 2 16", &diag) &&
+                      diag.find(kMsgSoundCreateFailed) == 0 &&
+                      diag.find(kMsgSoundCreateExSetFormatFailed) != std::string::npos,
+                  "sound format reports Create/SetFormat failure when sound disabled");
+            check(!drvRt.executeConsoleCommand("sound buffer dur_clip", &diag) &&
+                      diag == kMsgSoundBufferLoadNoObject,
+                  "sound buffer reports missing sound object when sound disabled");
+            check(!drvRt.executeConsoleCommand("sound listener create", &diag) &&
+                      diag == kMsgListener3DInvalidParams,
+                  "sound listener create reports Invalid Parameters when sound disabled");
         }
 
         check(runtime.executeConsoleCommand("sound queued", &diag) &&

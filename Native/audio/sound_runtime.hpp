@@ -131,6 +131,30 @@ inline constexpr std::string_view kMsgCapFreeSoundCardMem =
     "Free Sound Card Memory";                                                     // 0x0060B640
 inline constexpr std::string_view kMsgCapMaxFreeBlockSoundCardMem =
     "Max Free Block of Sound Card Memory";                                        // 0x0060B65C
+inline constexpr std::string_view kMsgSoundBufferLoadNoObject =
+    "[SDXSoundBuffer::Load] : Failed to create sound object before creating buffer!"; // 0x0060AE38
+inline constexpr std::string_view kMsgSoundCreateFailed =
+    "[SDXSound::Create] : Unable to create DirectSound object";                   // 0x0060B07C
+inline constexpr std::string_view kMsgSoundCreateCoopFailed =
+    "[SDXSound::Create] : Unable to Set DirectSound cooperative level";           // 0x0060B0B8
+inline constexpr std::string_view kMsgSoundCreatePrimaryFailed =
+    "[SDXSound::Create] : Unable to Create Primary SoundBuffer";                  // 0x0060B0FC
+inline constexpr std::string_view kMsgSoundCreateExFailed =
+    "[SDXSound::CreateEx] : Create failed";                                       // 0x0060B168
+inline constexpr std::string_view kMsgSoundCreateExSetFormatFailed =
+    "[SDXSound::CreateEx] : SetFormat failed";                                    // 0x0060B190
+inline constexpr std::string_view kMsgSoundSetFormat =
+    "[SDXSound::SetFormat]";                                                      // 0x0060B1BC
+inline constexpr std::string_view kMsgSoundPrimaryFormatMismatch =
+    "Actual Primary Sound Buffer Format doesn't match Requested.";                // 0x0060B244
+inline constexpr std::string_view kMsgListener3DInvalidParams =
+    "[SDXSound3DListener::Create] : Invalid Parameters!";                         // 0x0060BA5C
+inline constexpr std::string_view kMsgListener3DInterfaceMissing =
+    "[SDXSound3DListener::Create] : Interface IID_IDirectSound3DListener not found!"; // 0x0060BAB4
+inline constexpr std::string_view kMsgListener3DFailed =
+    "[SDXSound3DListener::Create] : Failed to create 3D-Listener!";               // 0x0060BB38
+inline constexpr std::string_view kMsgSoundEmitterInvalidParams =
+    "[SSoundEmitter::GetSoundFilePath] : Invalid Params";                         // 0x0060BCA0
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -363,6 +387,18 @@ public:
     // matching VAs 0x0060AF10 and 0x0060AF50 on missing/invalid buffers.
     std::string formatBufferDuration(std::string_view stem) const;
 
+    // Format authentic `SDXSound::SetFormat` report comparing a requested PCM format
+    // against the active backend output format (VAs 0x0060B1BC, 0x0060B244).
+    // Returns true if the requested format matches the active format (or when omitted).
+    bool formatSoundFormatReport(std::uint32_t requestedRate,
+                                 std::uint16_t requestedChannels,
+                                 std::uint16_t requestedBits,
+                                 std::string* outMessage = nullptr) const;
+
+    // Format authentic `SDXSoundBuffer` metadata report for a loaded clip stem,
+    // emitting VAs 0x0060AE38 (when sound is disabled) or 0x0060AF10 (when missing).
+    bool formatBufferInfo(std::string_view stem, std::string* outMessage = nullptr) const;
+
     // Unified console command dispatcher handling:
     //   "sound" / "sound help" / "sound ?"
     //   "sound init [driverName]"
@@ -371,6 +407,8 @@ public:
     //   "sound drivers" / "sound driver <module>"
     //   "sound caps"
     //   "sound duration <stem>"
+    //   "sound format [<rate> <channels> <bits>]"
+    //   "sound buffer <stem>"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"

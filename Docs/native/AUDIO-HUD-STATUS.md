@@ -1081,3 +1081,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 55)
 - Build `2368` (`Run-AudioHud.ps1 -Action build -Num 2368`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.18s` (`Exit=0`). (Build `2365` caught `clip->samples` vs `clip->pcm`, fixed in `2366`; full CTest `2367` caught disabled-sound checks placed after `sound cleanup` which calls `reset()`, fixed in `2368`.)
 - Full CTest `2369` (no filter, 82 tests): `82/82` passed (`100%`, `21.13 sec`, `Exit=0`).
+
+## Implemented (Turn 56)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SDXSound::Create`, `CreateEx`, `SetFormat`, `SDXSoundBuffer::Load`, `SDXSound3DListener::Create`, and `SSoundEmitter::GetSoundFilePath`:
+  - `kMsgSoundBufferLoadNoObject` (`0x0060AE38`).
+  - `kMsgSoundCreateFailed` (`0x0060B07C`), `kMsgSoundCreateCoopFailed` (`0x0060B0B8`), `kMsgSoundCreatePrimaryFailed` (`0x0060B0FC`), `kMsgSoundCreateExFailed` (`0x0060B168`), `kMsgSoundCreateExSetFormatFailed` (`0x0060B190`), `kMsgSoundSetFormat` (`0x0060B1BC`), `kMsgSoundPrimaryFormatMismatch` (`0x0060B244`).
+  - `kMsgListener3DInvalidParams` (`0x0060BA5C`), `kMsgListener3DInterfaceMissing` (`0x0060BAB4`), `kMsgListener3DFailed` (`0x0060BB38`).
+  - `kMsgSoundEmitterInvalidParams` (`0x0060BCA0`).
+- Added `SoundRuntime::formatSoundFormatReport()` and `SoundRuntime::formatBufferInfo()`.
+- Routed `sound format [<rate> <ch> <bits>]`, `sound buffer <stem>`, and `sound listener create` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests covering `sound format` (matching default, mismatching request, disabled sound), `sound buffer <stem>` (loaded clip metadata with exact PCM byte count and duration, missing clip, disabled sound), and `sound listener create` (enabled and disabled sound).
+
+## Verification (Turn 56)
+- Build `2370` (`Run-AudioHud.ps1 -Action build -Num 2370`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.1s` (`Exit=0`).
+- Full CTest `2371` (no filter, 82 tests): `82/82` passed (`100%`, `21.32 sec`, `Exit=0`).
