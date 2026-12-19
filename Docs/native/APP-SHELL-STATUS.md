@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5833` (`Run-AppShell.ps1 -Action build -Num 5833`): `Exit=0`, `14s`.
-- Full CTest `5834` (`Run-AppShell.ps1 -Action test -Num 5834`): `Exit=0`, `81/81` tests passed (`100%`, `20.85s` elapsed / `20.79s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5836` (`Run-AppShell.ps1 -Action build -Num 5836`): `Exit=0`, `14.24s`.
+- Full CTest `5837` (`Run-AppShell.ps1 -Action test -Num 5837`): `Exit=0`, `81/81` tests passed (`100%`, `21.18s` elapsed / `21.11s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `settings_menu_model.hpp` and `shell_settings_presets.hpp` when switching presets while `settingsDirty` is true and rebind conflicts exist on shared `Pause`/`Cancel` or weapon slots.
-2. Audit `contract_catalog.hpp`, `briefing_card.hpp`, and `trophy_card.hpp` for malformed `MissionTrigger1` records with extra tokens or extreme numeric fields.
-3. Add a focused corpus test exercising `SettingsMenuModel` + `AppSettings` INI round-trip after loading a `Missions.sss` catalog, switching presets, rebinding slots, and reverting/applying under `AppShellWin32Host`.
+1. Audit `shell_hud_bridge.hpp`, `shell_input_prompt_hints.hpp`, and `shell_audio_cue_bridge.hpp` for distinct `Pause`/`Cancel` bindings after preset reset and INI reload.
+2. Audit `win32_display.hpp` and `win32_window_pump.hpp` for multi-monitor negative-origin `WM_DPICHANGED` + `WM_SIZE` ordering during borderless/exclusive mode switches.
+3. Add a focused corpus test exercising `ShellHudViewState` + `ShellAudioCueTracker` across a full `Missions.sss` restart-from-dirty-pause-settings flow with preset switch, revert, and rebind.

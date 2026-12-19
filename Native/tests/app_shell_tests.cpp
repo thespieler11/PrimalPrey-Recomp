@@ -1897,6 +1897,106 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.shutdown(false));
         std::filesystem::remove(tmpBudgetIni, ec);
     }
+
+    // Corpus SettingsMenuModel + preset switching + rebind conflicts + INI round-trip
+    // after loading Missions.sss under AppShellWin32Host.
+    {
+        std::error_code ec;
+        const auto tmpPresetIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_corpus_preset_rebind.ini";
+        std::filesystem::remove(tmpPresetIni, ec);
+        const std::string sssPathStr = missionsPath.string();
+        const std::string iniPathStr = tmpPresetIni.string();
+        const std::string contractIdStr =
+            (m11 != nullptr) ? m11->selection.contractId : catalog[0].selection.contractId;
+
+        {
+            const char* argv[] = {
+                "app_shell",
+                "--sss", sssPathStr.c_str(),
+                "--contract", contractIdStr.c_str(),
+                "--settings", iniPathStr.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto start = host.startup(
+                static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+            CHECK(start.ok && !start.exitEarly);
+            CHECK(start.loadedCatalog && start.selectedInitialContract);
+            CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+            // Enter PauseMenu via Loading -> LiveHunt -> PauseMenu and open settings overlay.
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().openSettings());
+
+            auto& model = host.driver().settingsModel();
+            CHECK(host.driver().pauseAndCancelShareBinding());
+
+            // Switch preset while clean, then introduce rebind conflicts on weapon slot & Pause/Cancel.
+            applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+            CHECK(model.isDirty());
+            const auto slotConflict = model.rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2);
+            CHECK(slotConflict.ok && slotConflict.hadConflict());
+            CHECK(slotConflict.conflicts[0].action == AppAction::Slot2);
+
+            const auto pauseConflict = model.rebindKeyWithReport(AppAction::Pause, AppKey::F);
+            CHECK(pauseConflict.ok && pauseConflict.hadConflict());
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+
+            // Switching to ControllerCouch while dirty preserves the custom rebinds.
+            applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+            CHECK(model.isDirty());
+            CHECK(model.working().display.refreshHz == 60);
+            CHECK(model.working().display.vsync);
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey == AppKey::Digit2);
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot2)].primaryKey == AppKey::None);
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::F);
+
+            // Revert discards both preset changes and rebind edits.
+            model.revert();
+            CHECK(!model.isDirty());
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+            CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey == AppKey::Digit1);
+
+            // Re-apply competitive preset + distinct Pause binding, commit, and persist INI.
+            applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+            CHECK(model.rebindKeyWithReport(AppAction::Pause, AppKey::F).ok);
+            CHECK(host.driver().applySettings(&host.frameLimiter(), start.effectiveFpsCap));
+            CHECK(!model.isDirty());
+            CHECK(!host.driver().pauseAndCancelShareBinding());
+            CHECK(host.driver().shouldSuppressPauseToggle());
+            CHECK(host.shutdown(true));
+        }
+
+        // Reload INI in a fresh host and confirm preset display + rebound Pause survived.
+        {
+            const char* argv[] = {
+                "app_shell",
+                "--sss", sssPathStr.c_str(),
+                "--contract", contractIdStr.c_str(),
+                "--settings", iniPathStr.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto start = host.startup(
+                static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+            CHECK(start.ok && !start.exitEarly);
+            CHECK(start.loadedSettings);
+            CHECK(start.settingsMalformedLines == 0);
+            CHECK(start.settingsIgnoredKeys == 0);
+            CHECK(host.driver().controller().shell().display().refreshHz == 240);
+            CHECK(!host.driver().controller().shell().display().vsync);
+            CHECK(approxEq(host.driver().controller().shell().display().verticalFovDegrees, 90.0f, 1e-4));
+            CHECK(host.driver().controller().shell().controls().bindings().get(AppAction::Pause).primaryKey == AppKey::F);
+            CHECK(host.driver().controller().shell().controls().bindings().get(AppAction::Cancel).primaryKey == AppKey::Escape);
+            CHECK(host.shutdown(false));
+        }
+
+        std::filesystem::remove(tmpPresetIni, ec);
+    }
 }
 
 } // namespace
@@ -27949,6 +28049,114 @@ void testBridgeMinimizeKillFocus240HzAndCliPathTrim() {
     CHECK(shell.router().state() == AppState::TrophySummary);
 }
 
+void testPresetsDirtyRebindConflictsAndTrigger1Extremes() {
+    using namespace pp::app;
+
+    // 1. SettingsMenuModel + presets while dirty with shared Pause/Cancel and weapon slot conflicts.
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+
+    // Rebind Slot1 onto Digit2 and Pause onto Digit3.
+    const auto c1 = model.rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2);
+    CHECK(c1.ok && c1.hadConflict());
+    CHECK(c1.conflicts.size() == 1);
+    CHECK(c1.conflicts[0].action == AppAction::Slot2);
+    CHECK(model.isDirty());
+
+    const auto c2 = model.rebindKeyWithReport(AppAction::Pause, AppKey::Digit3);
+    CHECK(c2.ok && c2.hadConflict());
+    CHECK(c2.conflicts[0].action == AppAction::Slot3);
+
+    // Switching to HighRefreshCompetitive while dirty preserves existing custom bindings.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.working().display.refreshHz == 240);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey == AppKey::Digit2);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot2)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Digit3);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot3)].primaryKey == AppKey::None);
+
+    // Switching to Default resets working copy back to factory defaults (including shared Escape),
+    // while committed_ stays intact until apply().
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(!model.isDirty());
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey == AppKey::Digit1);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot2)].primaryKey == AppKey::Digit2);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Slot3)].primaryKey == AppKey::Digit3);
+
+    // Apply competitive preset, then switch to Default while committed is non-default:
+    // model becomes dirty and revert() restores competitive settings.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    CHECK(collectSettingsDiff(model).size() >= 3);
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(model.working().display.refreshHz == 240);
+
+    // 2. Malformed MissionTrigger1 with extra tokens, overflowing ints, trailing junk, and negatives.
+    MissionTrigger1 trig{};
+    const char* rawTrigger =
+        "TRex 99999999999999999999 Male 1 2abc -1 -60 0 0 4 2147483647 -2147483648 extra_tok_1 extra_tok_2";
+    CHECK(parseMissionTrigger1(rawTrigger, trig));
+    CHECK(trig.valid());
+    CHECK(trig.species == "TRex");
+    CHECK(trig.pay == 0);                          // overflow rejected to fallback 0
+    CHECK(trig.gender == "Male");
+    CHECK(trig.aliveRequired);
+    CHECK(trig.quantity == 0);                     // trailing junk "2abc" rejected to fallback 0
+    CHECK(trig.otherDinosMask == -1);
+    CHECK(trig.timeSeconds == -60);
+    CHECK(trig.special == 4);
+    CHECK(trig.isPayByPound());
+    CHECK(trig.missionId == std::numeric_limits<std::int32_t>::max());
+    CHECK(trig.weightReqPounds == std::numeric_limits<std::int32_t>::min());
+
+    // decodeOtherDinosMask with -1 should safely decode all known species bits without UB.
+    const auto allSpecies = decodeOtherDinosMask(trig.otherDinosMask);
+    CHECK(allSpecies.size() == 9);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "  EXTREME_1  ";
+    entry.selection.title = "   ";
+    entry.selection.zoneFile = "  cretaceous13.zon  ";
+    entry.timeOfDay = "\t";
+    entry.trigger1 = rawTrigger;
+    entry.parsedTrigger1 = trig;
+    entry.hasParsedTrigger1 = true;
+
+    const auto card = buildBriefingCard(entry);
+    CHECK(card.valid());
+    CHECK(card.contractId == "EXTREME_1");
+    CHECK(card.title == "EXTREME_1");
+    CHECK(card.zoneFile == "cretaceous13.zon");
+    CHECK(card.timeOfDay == "12:00");
+    CHECK(card.timeLimitSeconds == -60);
+    const std::string briefText = formatBriefingCardText(card);
+    CHECK(briefText.find("Limit: Unlimited") != std::string::npos);
+    CHECK(briefText.find("Min Weight:") == std::string::npos); // negative weightReqPounds omitted
+
+    // Extreme TrophyCard with INT32_MAX-range elapsedSeconds and non-finite weight.
+    pp::HuntSummary hs{};
+    hs.missionId = "EXTREME_1";
+    hs.status = pp::MissionStatus::Succeeded;
+    hs.elapsedSeconds = 1e20;
+    hs.hasTimeLimit = true;
+    hs.timeLimitSeconds = std::numeric_limits<double>::quiet_NaN();
+    hs.heaviestTargetWeight = std::numeric_limits<float>::infinity();
+    const auto trophy = buildTrophyCard(hs);
+    const std::string trophyText = formatTrophyCardText(trophy);
+    CHECK(trophyText.find("Time:") != std::string::npos);
+    CHECK(trophyText.find("/ 0:00") == std::string::npos);
+    CHECK(trophyText.find("Heaviest Target:") == std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -28254,6 +28462,7 @@ int main(int argc, char** argv) {
             testDistinctPauseCancelHoverAndPromptWheelEdgeCases();
             testWin32LifecycleDuringLoadTrophyAndRestartRing();
             testBridgeMinimizeKillFocus240HzAndCliPathTrim();
+            testPresetsDirtyRebindConflictsAndTrigger1Extremes();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
