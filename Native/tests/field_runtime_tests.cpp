@@ -6824,6 +6824,80 @@ OBJECT Quetzalcoatlus:Dinosaur
             totalDrops += tick.bloodDrops.size();
         }
         FR_REQUIRE(totalDrops >= 1u);
+
+        // Verify FieldRuntime accumulates blood-drop decals, enforces cap, and clears on reset.
+        const pp::ZoneMap bloodMap = buildSyntheticOutdoorZone();
+        pp::WalkRuntime bloodWalk = pp::WalkRuntime::create(bloodMap);
+        FR_REQUIRE(bloodWalk.mutableSession().placeAtPlayerStart() == pp::GroundRejectReason::None);
+        const pp::Point startFoot = bloodWalk.currentFrame().footPosition;
+
+        pp::FieldRuntimeConfig rtBloodCfg{};
+        rtBloodCfg.maxBloodDropDecals = 2u;
+        rtBloodCfg.session.weapon.payload = pp::makeDamageShotPayload(25.0f, false);
+        rtBloodCfg.session.weapon.maxRange = 200.0f;
+        rtBloodCfg.session.player.chargeContactDamage = 0.0f;
+        pp::FieldMissionConfig rtBloodMission{};
+        rtBloodMission.objectives.push_back(bloodObj);
+        rtBloodCfg.missionOverride = rtBloodMission;
+        pp::FieldLoadedActor loadedBlood{};
+        loadedBlood.huntSpawnIndex = 0u;
+        loadedBlood.spawn.actorName = "blood_test_actor";
+        loadedBlood.spawn.speciesName = "Utahraptor";
+        loadedBlood.spawn.species = pp::DinosaurSpecies::Utahraptor;
+        loadedBlood.spawn.x = startFoot.x;
+        loadedBlood.spawn.y = startFoot.y;
+        loadedBlood.spawn.z = startFoot.z + 10.0f;
+        loadedBlood.spawn.hasResolvedGround = true;
+        loadedBlood.spawn.groundY = startFoot.y;
+        loadedBlood.speciesOverride = bloodSp;
+        loadedBlood.speciesOverride->maxHealth = 100.0f;
+        loadedBlood.speciesOverride->minBloodDropRateMs = 50;
+        loadedBlood.speciesOverride->maxBloodDropRateMs = 50;
+        loadedBlood.speciesOverride->minBloodDropTimeMs = 1000;
+        loadedBlood.speciesOverride->maxBloodDropTimeMs = 1000;
+        loadedBlood.speciesOverride->bloodSize = 0.5f;
+        const std::vector<pp::FieldLoadedActor> loadedBloodActors{loadedBlood};
+
+        pp::FieldRuntime rtBlood =
+            pp::FieldRuntime::create(bloodWalk, nullptr, nullptr, nullptr, rtBloodCfg, &loadedBloodActors);
+        FR_REQUIRE(rtBlood.actors().size() == 1u);
+        const pp::ActorId expectedActorId = rtBlood.actors().front().actorId;
+        const pp::Point targetEye{loadedBlood.spawn.x,
+                                  rtBlood.actors().front().position.y + 1.0f,
+                                  loadedBlood.spawn.z};
+        const pp::Point rayOrigin = bloodWalk.currentFrame().cameraPose.eye;
+        const pp::Point rayDir{targetEye.x - rayOrigin.x,
+                               targetEye.y - rayOrigin.y,
+                               targetEye.z - rayOrigin.z};
+        pp::FieldTickInput rtFire{};
+        rtFire.focused = true;
+        rtFire.weapon.focused = true;
+        rtFire.weapon.fireHeld = true;
+        rtFire.hasRayOverride = true;
+        rtFire.rayOverride.origin = rayOrigin;
+        rtFire.rayOverride.direction = rayDir;
+        const auto rtFireStep = rtBlood.step(bloodWalk, rtFire, 0.05f);
+        FR_REQUIRE(rtFireStep.sim.shotHitAnimal);
+        FR_REQUIRE(rtFireStep.sim.wildlifeShotImpact.bloodDropActivated);
+
+        rtFire.weapon.fireHeld = false;
+        rtFire.hasRayOverride = false;
+        for (int t = 0; t < 8; ++t) {
+            (void)rtBlood.step(bloodWalk, rtFire, 0.05f);
+        }
+        FR_REQUIRE(rtBlood.stats().bloodDropsEmitted >= 3u);
+        FR_REQUIRE(rtBlood.bloodDropDecals().size() == 2u);
+        for (const auto& decal : rtBlood.bloodDropDecals()) {
+            FR_REQUIRE(decal.actorId == expectedActorId);
+            FR_REQUIRE(decal.scale >= 0.39f && decal.scale <= 0.61f);
+        }
+        const std::uint64_t emittedBeforeClear = rtBlood.stats().bloodDropsEmitted;
+        rtBlood.clearBloodDropDecals();
+        FR_REQUIRE(rtBlood.bloodDropDecals().empty());
+        FR_REQUIRE(rtBlood.stats().bloodDropsEmitted == emittedBeforeClear);
+        rtBlood.reset(&bloodWalk.sampler(), &bloodWalk.currentFrame());
+        FR_REQUIRE(rtBlood.bloodDropDecals().empty());
+        FR_REQUIRE(rtBlood.stats().bloodDropsEmitted == 0u);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

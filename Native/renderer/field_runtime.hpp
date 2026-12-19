@@ -176,6 +176,9 @@ struct FieldRuntimeConfig {
     bool freezeWalkOnPlayerDowned = true;
     bool freezeWalkOnMissionEnd = false;
 
+    // PLACEHOLDER: pending PrimalPrey.exe decal pool cap (0x004500F7 not in _local_disasm).
+    std::size_t maxBloodDropDecals = 256u;
+
     std::uint32_t fallbackRngSeed = 1u;
     int fallbackTimeOfDayHour = 12;
     std::optional<int> timeOfDayHourOverride;
@@ -288,6 +291,7 @@ struct FieldRuntimeStats {
     std::uint64_t actorsDefeated = 0u;
     std::uint64_t actorsSedated = 0u;
     std::uint64_t chargeContacts = 0u;
+    std::uint64_t bloodDropsEmitted = 0u;
     double totalPlayerDamageTaken = 0.0;
 };
 
@@ -1284,6 +1288,7 @@ public:
         if (!session_.has_value()) return;
         session_->reset();
         stats_ = FieldRuntimeStats{};
+        bloodDropDecals_.clear();
         hasLastPlayerFoot_ = false;
         lastPlayerFoot_ = Point{0.0f, 0.0f, 0.0f};
         initializePlacementAndSync(walkSampler, initialWalkFrame);
@@ -1432,6 +1437,7 @@ public:
 
         FieldSessionStepResult simStep = session_->step(sessionIn, dtSeconds, walkSampler, occ, los);
         syncActorsFromSession(&walkSampler, &simStep);
+        recordBloodDrops(simStep);
         recordStepStats(simStep);
         refreshMissionSnapshot();
 
@@ -1549,6 +1555,8 @@ public:
     const FieldRuntimeStats& stats() const noexcept { return stats_; }
     const FieldMissionSnapshot& missionSnapshot() const noexcept { return missionSnapshot_; }
     const std::vector<FieldActorSyncState>& actors() const noexcept { return actors_; }
+    const std::vector<FieldBloodDropEvent>& bloodDropDecals() const noexcept { return bloodDropDecals_; }
+    void clearBloodDropDecals() noexcept { bloodDropDecals_.clear(); }
     const std::vector<std::string>& missionAdapterWarnings() const noexcept { return adapterWarnings_; }
     HuntSummary summary() const { return session_.has_value() ? session_->summary() : HuntSummary{}; }
 
@@ -1727,6 +1735,18 @@ private:
         }
     }
 
+    void recordBloodDrops(const FieldSessionStepResult& step) {
+        if (step.bloodDrops.empty()) return;
+        for (const FieldBloodDropEvent& drop : step.bloodDrops) {
+            ++stats_.bloodDropsEmitted;
+            if (config_.maxBloodDropDecals == 0u) continue;
+            if (bloodDropDecals_.size() >= config_.maxBloodDropDecals) {
+                bloodDropDecals_.erase(bloodDropDecals_.begin());
+            }
+            bloodDropDecals_.push_back(drop);
+        }
+    }
+
     void recordStepStats(const FieldSessionStepResult& step) noexcept {
         if (!step.simulationFrozen) ++stats_.ticksExecuted;
         stats_.elapsedSeconds = step.elapsedSeconds;
@@ -1802,6 +1822,7 @@ private:
     std::vector<FieldLoadedActor> loadedActors_;
     std::vector<std::string> adapterWarnings_;
     std::vector<FieldActorSyncState> actors_;
+    std::vector<FieldBloodDropEvent> bloodDropDecals_;
     FieldMissionSnapshot missionSnapshot_{};
     FieldRuntimeStats stats_{};
     bool hasLastPlayerFoot_ = false;

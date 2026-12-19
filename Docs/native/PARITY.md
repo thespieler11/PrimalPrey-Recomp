@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Consume `FieldSessionStepResult::bloodDrops` in `FieldRuntime`)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).
+- **Changed:**
+  - `Native/renderer/field_runtime.hpp`:
+    - Added `maxBloodDropDecals = 256u` to `FieldRuntimeConfig` (marked `PLACEHOLDER` pending `0x004500F7` decal pool cap).
+    - Added `bloodDropsEmitted` to `FieldRuntimeStats`.
+    - Added `bloodDropDecals_` buffer, `recordBloodDrops(step)` called in `FieldRuntime::step`, `bloodDropDecals()` accessor, and `clearBloodDropDecals()`; cleared on `reset()`.
+  - `Native/tests/field_runtime_tests.cpp`: added a `FieldRuntime` synthetic test verifying `stats().bloodDropsEmitted` accumulates, `bloodDropDecals()` enforces `maxBloodDropDecals`, `clearBloodDropDecals()` clears only the buffer, and `reset()` clears both.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3135` (`x64 Release build`): failed (test used wrong `FieldRuntime::create` overload and `CameraPose::position`; fixed to `loadedActorsOverride` and `cameraPose.eye`).
+  - `3136` (`x64 Release build`): failed (test used wrong `HuntDinosaurSpawn` fields; fixed to `actorName`/`x`/`y`/`z`/`hasResolvedGround`).
+  - `3137` (`x64 Release build`): `Exit=0`, `10.35s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3138` (`x64 Release test`): `Exit=0`, `21.2s` (`21.13s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3139` (`Win32 Release build`): `Exit=0`, `9.11s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3140` (`Win32 Release test`): `Exit=0`, `1.02s` (`0.94s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** GPU/D3D11 decal draw pass for `FieldRuntime::bloodDropDecals()` and footprints (`0x004500F7` body not in `_local_disasm/`); exact exe blood-drop timer activator VA and `SPlayer::vtable[34]` angle-wrapping body; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Emit `FieldBloodDropEvent` stream from `FieldSession::step`)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`): computes `dropScale = actorScale * bloodSize * rng(0.8, 1.2)` and invokes decal spawn helper `0x004500F7`.
