@@ -18058,7 +18058,7 @@ void testFrameLimiterHybridBoundariesAndDisplayNonFiniteSanitization() {
     CHECK(sanitized.width == 320);
     CHECK(sanitized.height == 16384);
     CHECK(sanitized.refreshHz == 24);
-    CHECK(approxEq(sanitized.verticalFovDegrees, 20.0f, 1e-4f));
+    CHECK(approxEq(sanitized.verticalFovDegrees, 60.0f, 1e-4f));
     CHECK(approxEq(sanitized.nearClip, 0.01f, 1e-5f));
     CHECK(approxEq(sanitized.farClip, sanitized.nearClip + 100.0f, 1e-4f));
     CHECK(approxEq(sanitized.aspectOverride, 0.0f, 1e-5f));
@@ -24285,6 +24285,145 @@ void testPromptHintsUnboundDedupAndMultiMonitorWindowRect() {
     CHECK(borderlessInvalid.right == 1280 && borderlessInvalid.bottom == 720);
 }
 
+void testDisplayTimingFovSanitizationAndClockMaxDtInvariant() {
+    using namespace pp::app;
+
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+    const float infF = std::numeric_limits<float>::infinity();
+
+    // Non-finite FOV resets to default 60 deg; finite extremes clamp to [20, 120].
+    DisplayConfig cfg{};
+    cfg.verticalFovDegrees = nanF;
+    CHECK(approxEq(sanitizeDisplayConfig(cfg).verticalFovDegrees, 60.0f, 1e-4f));
+    cfg.verticalFovDegrees = infF;
+    CHECK(approxEq(sanitizeDisplayConfig(cfg).verticalFovDegrees, 60.0f, 1e-4f));
+    cfg.verticalFovDegrees = 5.0f;
+    CHECK(approxEq(sanitizeDisplayConfig(cfg).verticalFovDegrees, 20.0f, 1e-4f));
+    cfg.verticalFovDegrees = 175.0f;
+    CHECK(approxEq(sanitizeDisplayConfig(cfg).verticalFovDegrees, 120.0f, 1e-4f));
+
+    // SimulationClock::setConfig maintains maxFrameDtSeconds >= fixedStepSeconds even for large steps.
+    SimulationClock clock(ClockConfig{0.25, 0.05, 4});
+    CHECK(clock.config().fixedStepSeconds >= 0.25 - 1e-12);
+    CHECK(clock.config().maxFrameDtSeconds >= clock.config().fixedStepSeconds);
+
+    // Pause/resume clears partial residual so no stale dt spike fires on resume.
+    SimulationClock pauseClock(ClockConfig{1.0 / 60.0, 0.1, 8});
+    (void)pauseClock.advance(0.01);
+    CHECK(pauseClock.accumulatorSeconds() > 0.0);
+    pauseClock.setPaused(true);
+    CHECK(pauseClock.accumulatorSeconds() == 0.0);
+    const ClockAdvanceResult pausedStep = pauseClock.advance(0.05);
+    CHECK(pausedStep.stepsToRun == 0);
+    pauseClock.setPaused(false);
+    CHECK(pauseClock.accumulatorSeconds() == 0.0);
+
+    // FrameLimiter clamps extreme fps/refresh and disables software cap when vsync is enabled.
+    FrameLimiter limiter;
+    DisplayConfig highHz{};
+    highHz.vsync = false;
+    highHz.refreshHz = 2400;
+    limiter.configureFromDisplay(highHz, 0);
+    CHECK(limiter.isActive());
+    CHECK(limiter.config().targetFps == 1000);
+    highHz.vsync = true;
+    limiter.configureFromDisplay(highHz, 240);
+    CHECK(!limiter.isActive());
+    CHECK(limiter.config().targetFps == 240);
+}
+
+void testWin32PumpInterleavedDisplaySizeDpiAndSysKeyKillFocus() {
+    using namespace pp::app;
+
+    Win32WindowPump pump;
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(pump.isFocused());
+
+    // Interleaved WM_DISPLAYCHANGE -> WM_DPICHANGED -> WM_SIZE (normal, partial-zero minimize, restore).
+    const auto dispZero = pump.dispatchMessage(win32_window_msg::kDisplayChange, 32, 0x00000500u);
+    CHECK(dispZero.handled && dispZero.displayChanged);
+    CHECK(dispZero.width == 0 && dispZero.height == 0);
+
+    const std::uintptr_t dpiParam = (static_cast<std::uintptr_t>(144u) << 16) | 144u;
+    const auto dpiRes = pump.dispatchMessage(win32_window_msg::kDpiChanged, dpiParam, 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged && dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+
+    const std::intptr_t partialZeroSize = 0x00000500;
+    const auto minRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, partialZeroSize);
+    CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+
+    const std::intptr_t restoreSize = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+    const auto restRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, restoreSize);
+    CHECK(restRes.handled && restRes.sizeChanged && !restRes.minimized);
+    CHECK(restRes.width == 1920 && restRes.height == 1080);
+
+    // WM_SYSKEYDOWN followed by WM_KILLFOCUS releases held key and pointer state.
+    pump.dispatchMessage(win32_msg::kSysKeyDown, 'W', 0);
+    pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+    pump.dispatchMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(60u << 16), 0);
+    pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!pump.isFocused());
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+    const RawFrameInput cleared = pump.consumeFrameInput();
+    CHECK(!cleared.hasKey(AppKey::W));
+    CHECK(!cleared.hasMouse(AppMouseBtn::Left));
+
+    // WM_DESTROY also clears focus and held inputs.
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    pump.dispatchMessage(win32_msg::kKeyDown, 'R', 0);
+    const auto destroyRes = pump.dispatchMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.handled && destroyRes.destroyReceived && !pump.isFocused());
+    CHECK(!pump.consumeFrameInput().hasKey(AppKey::R));
+}
+
+void testHudPauseSettingsFooterDirtyAndCueRingEviction() {
+    using namespace pp::app;
+
+    // 1. formatPauseSettingsFooter returns empty when not in PauseMenu settings overlay.
+    ShellHudViewState nonPause{};
+    nonPause.hasActivePause = false;
+    nonPause.settingsOpen = true;
+    CHECK(formatPauseSettingsFooter(nonPause).empty());
+
+    ShellHudViewState cleanPause{};
+    cleanPause.hasActivePause = true;
+    cleanPause.settingsOpen = true;
+    cleanPause.settingsDirty = false;
+    cleanPause.promptBarText = "[Esc] Close";
+    CHECK(formatPauseSettingsFooter(cleanPause) == "[Esc] Close");
+
+    ShellHudViewState dirtyPause = cleanPause;
+    dirtyPause.settingsDirty = true;
+    dirtyPause.settingsDiffSummary = "display.cl_fov: 60.0 -> 80.0";
+    const std::string footer = formatPauseSettingsFooter(dirtyPause, " / ");
+    CHECK(footer == "[Esc] Close / Apply / Revert (display.cl_fov: 60.0 -> 80.0)");
+
+    // 2. ShellAudioCueTracker bounded ring eviction without transient overshoot.
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(2);
+    const std::vector<ShellAudioCueEvent> batch1 = {
+        {ShellAudioCueId::MenuMove, AppState::MainMenu, LoadStage::Idle, "1"},
+        {ShellAudioCueId::MenuConfirm, AppState::MainMenu, LoadStage::Idle, "2"},
+        {ShellAudioCueId::SettingsOpened, AppState::MainMenu, LoadStage::Idle, "3"},
+        {ShellAudioCueId::SettingsClosed, AppState::MainMenu, LoadStage::Idle, "4"},
+    };
+    tracker.recordHistory(batch1);
+    CHECK(tracker.history().size() == 2);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsClosed);
+
+    const std::vector<ShellAudioCueEvent> batch2 = {
+        {ShellAudioCueId::LoadCompleted, AppState::LiveHunt, LoadStage::Completed, "5"},
+    };
+    tracker.recordHistory(batch2);
+    CHECK(tracker.history().size() == 2);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsClosed);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::LoadCompleted);
+
+    tracker.setMaxHistory(0);
+    CHECK(tracker.history().empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24566,6 +24705,9 @@ int main(int argc, char** argv) {
             testMenuNavFocusLossDisabledWrapAndControllerBounds();
             testSettingsStickSensitivityDiffCompletenessAndRebindConflicts();
             testPromptHintsUnboundDedupAndMultiMonitorWindowRect();
+            testDisplayTimingFovSanitizationAndClockMaxDtInvariant();
+            testWin32PumpInterleavedDisplaySizeDpiAndSysKeyKillFocus();
+            testHudPauseSettingsFooterDirtyAndCueRingEviction();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

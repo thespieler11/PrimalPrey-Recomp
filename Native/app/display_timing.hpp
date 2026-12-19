@@ -101,7 +101,9 @@ inline DisplayConfig sanitizeDisplayConfig(const DisplayConfig& in) noexcept {
     if (out.height > 16384) out.height = 16384;
     if (out.refreshHz < 24) out.refreshHz = 24;
     if (out.refreshHz > 500) out.refreshHz = 500;
-    if (!std::isfinite(out.verticalFovDegrees) || out.verticalFovDegrees < 20.0f) {
+    if (!std::isfinite(out.verticalFovDegrees)) {
+        out.verticalFovDegrees = 60.0f;
+    } else if (out.verticalFovDegrees < 20.0f) {
         out.verticalFovDegrees = 20.0f;
     } else if (out.verticalFovDegrees > 120.0f) {
         out.verticalFovDegrees = 120.0f;
@@ -162,7 +164,7 @@ public:
         config_.maxFrameDtSeconds =
             (std::isfinite(config.maxFrameDtSeconds) && config.maxFrameDtSeconds >= config_.fixedStepSeconds)
                 ? config.maxFrameDtSeconds
-                : 0.1;
+                : (config_.fixedStepSeconds > 0.1 ? config_.fixedStepSeconds : 0.1);
         config_.maxStepsPerFrame = (config.maxStepsPerFrame >= 1 && config.maxStepsPerFrame <= 64)
             ? config.maxStepsPerFrame
             : 8;
