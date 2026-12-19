@@ -197,8 +197,12 @@ public:
         for (std::size_t i = 0; i < trophies.size(); ++i) {
             const auto& t = trophies[i];
             const std::string key = speciesKeyOrUnknown(t.species);
+            const std::string_view trimmedSpecies = trimAscii(t.species);
             const std::string displaySpecies =
-                hasNonWhitespace(t.species) ? t.species : std::string("Unknown");
+                !trimmedSpecies.empty() ? std::string(trimmedSpecies) : std::string("Unknown");
+            const std::string_view trimmedSex = trimAscii(t.sex);
+            const std::string_view trimmedMission = trimAscii(t.missionName);
+            const std::string_view trimmedMap = trimAscii(t.mapName);
 
             TrophyRoomSign sign;
             sign.slotIndex = i;
@@ -206,10 +210,10 @@ public:
             sign.actorName = "Trophy-" + displaySpecies + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
-            sign.sexLabel = !hasNonWhitespace(t.sex) ? "unknown" : t.sex;
-            sign.missionLabel = hasNonWhitespace(t.missionName)
-                                    ? t.missionName
-                                    : (hasNonWhitespace(t.mapName) ? t.mapName : std::string{});
+            sign.sexLabel = trimmedSex.empty() ? "unknown" : std::string(trimmedSex);
+            sign.missionLabel = !trimmedMission.empty()
+                                    ? std::string(trimmedMission)
+                                    : (!trimmedMap.empty() ? std::string(trimmedMap) : std::string{});
 
             if (t.weight == maxWeight[key] && !bestClaimed[key]) {
                 sign.isPersonalBestForSpecies = true;
@@ -450,9 +454,10 @@ public:
                " | Range: " + std::to_string(stats.minWeight) + "-" +
                std::to_string(stats.maxWeight) + " lbs";
         if (heaviest) {
+            const std::string_view trimmedSpecies = trimAscii(heaviest->trophy.species);
             const std::string bestSpecies =
-                hasNonWhitespace(heaviest->trophy.species)
-                    ? heaviest->trophy.species
+                !trimmedSpecies.empty()
+                    ? std::string(trimmedSpecies)
                     : std::string("Unknown");
             out += " | Best: " + bestSpecies + " " + heaviest->weightLabel;
         }
@@ -707,11 +712,13 @@ public:
 
 private:
     static std::string speciesKeyOrUnknown(std::string_view species) {
-        return hasNonWhitespace(species) ? toLowerKey(species) : std::string("unknown");
+        const std::string_view trimmed = trimAscii(species);
+        return !trimmed.empty() ? toLowerKey(trimmed) : std::string("unknown");
     }
 
     static bool matchesKeyOrUnknown(std::string_view candidate, std::string_view query) noexcept {
-        const std::string_view effective = hasNonWhitespace(candidate) ? candidate : "unknown";
+        const std::string_view trimmed = trimAscii(candidate);
+        const std::string_view effective = !trimmed.empty() ? trimmed : "unknown";
         return ::pp::detail::hunt::iequalsAscii(effective, query);
     }
 
@@ -738,7 +745,8 @@ private:
     std::vector<TrophyBucketSummary> buildBucketSummaries(LabelFn&& labelFn) const {
         std::map<std::string, TrophyBucketSummary> buckets;
         for (const auto& sign : signs_) {
-            const std::string_view display = labelFn(sign);
+            const std::string_view rawDisplay = trimAscii(labelFn(sign));
+            const std::string_view display = !rawDisplay.empty() ? rawDisplay : std::string_view("Unknown");
             const std::string key = toLowerKey(display);
             auto& bucket = buckets[key];
             if (bucket.key.empty()) {
@@ -798,8 +806,9 @@ private:
         card.slotIndex = sign.slotIndex;
         card.actorName = sign.actorName;
         card.signAssetKey = sign.signAssetKey;
+        const std::string_view trimmedSpecies = trimAscii(sign.trophy.species);
         const std::string displaySpecies =
-            !hasNonWhitespace(sign.trophy.species) ? std::string("Unknown") : sign.trophy.species;
+            !trimmedSpecies.empty() ? std::string(trimmedSpecies) : std::string("Unknown");
         card.species = displaySpecies;
         card.sexLabel = sign.sexLabel;
         card.weightLabel = sign.weightLabel;

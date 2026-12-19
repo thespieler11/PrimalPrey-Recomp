@@ -24,14 +24,15 @@ inline std::string joinCsv(const std::set<std::string>& items) {
     std::string out;
     bool first = true;
     for (const auto& item : items) {
-        if (!ui::hasNonWhitespace(item)) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (trimmed.empty()) {
             continue;
         }
         if (!first) {
             out.push_back(',');
         }
         first = false;
-        out.append(item);
+        out.append(trimmed);
     }
     return out;
 }
@@ -40,14 +41,15 @@ inline std::string joinOrderedCsv(const std::vector<std::string>& items) {
     std::string out;
     bool first = true;
     for (const auto& item : items) {
-        if (!ui::hasNonWhitespace(item)) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (trimmed.empty()) {
             continue;
         }
         if (!first) {
             out.push_back(',');
         }
         first = false;
-        out.append(item);
+        out.append(trimmed);
     }
     return out;
 }
@@ -59,13 +61,7 @@ inline std::vector<std::string> splitOrderedCsv(std::string_view csv) {
     while (start <= csv.size()) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
-        std::string_view tok = csv.substr(start, end - start);
-        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
-            tok.remove_prefix(1);
-        }
-        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.back()))) {
-            tok.remove_suffix(1);
-        }
+        const std::string_view tok = ui::trimAscii(csv.substr(start, end - start));
         if (!tok.empty()) {
             std::string key(tok);
             if (seen.insert(key).second) {
@@ -84,13 +80,7 @@ inline std::set<std::string> splitCsv(std::string_view csv) {
     while (start <= csv.size()) {
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
-        std::string_view tok = csv.substr(start, end - start);
-        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
-            tok.remove_prefix(1);
-        }
-        while (!tok.empty() && ui::isSpaceAscii(static_cast<unsigned char>(tok.back()))) {
-            tok.remove_suffix(1);
-        }
+        const std::string_view tok = ui::trimAscii(csv.substr(start, end - start));
         if (!tok.empty()) {
             out.emplace(tok);
         }
@@ -129,11 +119,12 @@ inline std::vector<std::string> splitPipe(std::string_view s) {
 }
 
 inline std::string serializeTrophyEntry(const ui::TrophyRecord& t) {
-    return sanitizePipeField(t.species) + "|" +
-           sanitizePipeField(ui::hasNonWhitespace(t.sex) ? t.sex : "unknown") + "|" +
+    const std::string_view sex = ui::trimAscii(t.sex);
+    return sanitizePipeField(ui::trimAscii(t.species)) + "|" +
+           sanitizePipeField(!sex.empty() ? sex : std::string_view("unknown")) + "|" +
            std::to_string(t.weight) + "|" +
-           sanitizePipeField(t.mapName) + "|" +
-           sanitizePipeField(t.missionName);
+           sanitizePipeField(ui::trimAscii(t.mapName)) + "|" +
+           sanitizePipeField(ui::trimAscii(t.missionName));
 }
 
 inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
@@ -142,14 +133,15 @@ inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
         return std::nullopt;
     }
     ui::TrophyRecord t;
-    t.species = parts[0];
-    t.sex = ui::hasNonWhitespace(parts[1]) ? parts[1] : "unknown";
+    t.species = std::string(ui::trimAscii(parts[0]));
+    const std::string_view sex = ui::trimAscii(parts[1]);
+    t.sex = !sex.empty() ? std::string(sex) : "unknown";
     if (auto w = ui::parseInt32(parts[2])) {
         t.weight = *w;
     }
-    t.mapName = parts[3];
-    t.missionName = parts[4];
-    if (!ui::hasNonWhitespace(t.species)) {
+    t.mapName = std::string(ui::trimAscii(parts[3]));
+    t.missionName = std::string(ui::trimAscii(parts[4]));
+    if (t.species.empty()) {
         return std::nullopt;
     }
     return t;

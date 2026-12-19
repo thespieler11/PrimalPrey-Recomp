@@ -14857,6 +14857,76 @@ void testSessionBridgeBlankVectorBackfillAndSingleTokenTrim() {
                 "profile-adapter: toObservedTrophy uses trimmed single tokens");
 }
 
+void testTrophyRoomAndAdapterAsciiTrimming() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    // 1. TrophyRoomGallery trims outer ASCII whitespace across keys, labels, actor names, and queries.
+    const std::vector<TrophyRecord> trophies = {
+        TrophyRecord{"  T-Rex \t", "  Male\r", 4800, "  zone01 ", "  Mission11\t"},
+        TrophyRecord{"   ", " \t ", 1200, "\r\n", "   "},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.totalCount() == 2u, "trophy-trim: totalCount matches");
+
+    const auto* rex = gallery.findBySlot(0);
+    pp::require(rex != nullptr &&
+                    rex->signAssetKey == "ssm:trophy_sign_t-rex" &&
+                    rex->actorName == "Trophy-T-Rex-0" &&
+                    rex->sexLabel == "Male" &&
+                    rex->missionLabel == "Mission11",
+                "trophy-trim: sign fields trim outer ASCII whitespace");
+    pp::require(gallery.findByActor("Trophy-T-Rex-0") == rex,
+                "trophy-trim: findByActor matches trimmed actor name");
+    pp::require(gallery.signsForSpecies("T-Rex").size() == 1u &&
+                    gallery.signsForZone("zone01").size() == 1u &&
+                    gallery.signsForMission("Mission11").size() == 1u &&
+                    gallery.filter("t-rex", "male", 4000).size() == 1u,
+                "trophy-trim: species/zone/mission/sex queries match trimmed values");
+    pp::require(gallery.weightStatsForSpecies("T-Rex").count == 1u &&
+                    gallery.weightStatsForZone("zone01").count == 1u &&
+                    gallery.weightStatsForMission("Mission11").count == 1u &&
+                    gallery.weightStatsForSex("male").count == 1u,
+                "trophy-trim: weight stats match trimmed values");
+    const auto card = gallery.buildInfoCard(0);
+    pp::require(card.has_value() && card->species == "T-Rex" &&
+                    card->title == "T-Rex (Personal Best)",
+                "trophy-trim: info card trims species");
+    const auto buckets = gallery.speciesSummaries();
+    const auto* rexBucket = TrophyRoomGallery::findBucketByKey(buckets, "t-rex");
+    pp::require(rexBucket != nullptr && rexBucket->label == "T-Rex",
+                "trophy-trim: bucket summary trims key and label");
+    const std::string line = TrophyRoomGallery::formatBucketLine(
+        rexBucket->label, rexBucket->stats, rexBucket->heaviest);
+    pp::require(line.find("Best: T-Rex 4800 lbs") != std::string::npos,
+                "trophy-trim: formatBucketLine trims heaviest species");
+
+    // 2. profile_adapter CSV helpers trim ASCII whitespace on join and split.
+    const std::set<std::string> setItems = {"  rifle ", "\t", " pistol\r"};
+    pp::require(pp::profile::detail::joinCsv(setItems) == "rifle,pistol",
+                "adapter-trim: joinCsv trims and skips blanks");
+    const std::vector<std::string> vecItems = {"  shotgun_1 ", "   ", "\trifle_2\n"};
+    pp::require(pp::profile::detail::joinOrderedCsv(vecItems) == "shotgun_1,rifle_2",
+                "adapter-trim: joinOrderedCsv trims and skips blanks");
+    const auto splitVec = pp::profile::detail::splitOrderedCsv("  a , \t , b , a ");
+    pp::require(splitVec.size() == 2u && splitVec[0] == "a" && splitVec[1] == "b",
+                "adapter-trim: splitOrderedCsv trims and deduplicates");
+
+    // 3. serializeTrophyEntry and parseTrophyEntry trim outer ASCII whitespace.
+    const TrophyRecord rawTrophy{"  Raptor \t", " female ", 950, " zone02 ", " Mission05 "};
+    const std::string serialized = pp::profile::detail::serializeTrophyEntry(rawTrophy);
+    pp::require(serialized == "Raptor|female|950|zone02|Mission05",
+                "adapter-trim: serializeTrophyEntry trims fields");
+    const auto parsed = pp::profile::detail::parseTrophyEntry("  Raptor |  | 950 | zone02 | Mission05  ");
+    pp::require(parsed.has_value() &&
+                    parsed->species == "Raptor" &&
+                    parsed->sex == "unknown" &&
+                    parsed->weight == 950 &&
+                    parsed->mapName == "zone02" &&
+                    parsed->missionName == "Mission05",
+                "adapter-trim: parseTrophyEntry trims fields and defaults blank sex");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14988,6 +15058,7 @@ int main(int argc, char** argv) {
         testCareerFlowWeaponSlotNormalizationAndGuards();
         testLookupTrimmingAndFinishHuntTrophySexNormalization();
         testSessionBridgeBlankVectorBackfillAndSingleTokenTrim();
+        testTrophyRoomAndAdapterAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
