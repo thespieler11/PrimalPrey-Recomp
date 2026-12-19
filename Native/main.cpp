@@ -822,18 +822,20 @@ struct LiveGameApp {
                 const fs::path equipPath = findSssPath("equip.sss");
 
                 // Cache resolved asset directories for AudioHudHook corpus loading.
+                // Authentic Primal Prey layout uses Home/sound (singular) and
+                // Home/2d art/Overlays (flat .stx HUD sprites).
                 if (!missionsPath.empty()) {
                     scriptsAssetDir = missionsPath.parent_path();
                 } else if (!dinosPath.empty()) {
                     scriptsAssetDir = dinosPath.parent_path();
                 }
-                for (const fs::path& cand : {homePath / "sounds", homePath / "audio", homePath / "wav"}) {
+                for (const fs::path& cand : {homePath / "sound", homePath / "sounds", homePath / "audio", homePath / "wav"}) {
                     if (fs::is_directory(cand)) {
                         audioAssetDir = cand;
                         break;
                     }
                 }
-                for (const fs::path& cand : {homePath / "stx", homePath / "textures", homePath / "hud"}) {
+                for (const fs::path& cand : {homePath / "2d art" / "Overlays", homePath / "stx", homePath / "textures", homePath / "hud"}) {
                     if (fs::is_directory(cand)) {
                         hudStxAssetDir = cand;
                         break;
