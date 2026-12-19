@@ -6385,6 +6385,40 @@ void testEquipDeployParitySynthetic() {
           "SDEStasisMine deploy decrements remaining and spawns 5.0f ahead");
 }
 
+void testMaterialTagExtendedKeysSynthetic() {
+    using pp::visuals::VisualMaterialTags;
+    using pp::visuals::parseMaterialTagsSss;
+
+    const VisualMaterialTags defaults{};
+    check(defaults.d3dHint.empty() && defaults.tsMagFilt.empty(),
+          "VisualMaterialTags defaults d3dHint and tsMagFilt to empty");
+
+    constexpr std::string_view kSample = R"(
+Object Tags
+{
+    set TXT-SortType "Opaque"
+    set TXT-D3DHint "Static"
+    set TXT-TSMagFilt "Linear"
+}
+)";
+    const VisualMaterialTags parsed = parseMaterialTagsSss(kSample);
+    check(parsed.d3dHint == "Static",
+          "parseMaterialTagsSss extracts TXT-D3DHint (0x00601110)");
+    check(parsed.tsMagFilt == "Linear",
+          "parseMaterialTagsSss extracts TXT-TSMagFilt (0x00601CB0)");
+
+    constexpr std::string_view kLowerSample = R"(
+Object Tags
+{
+    set txt-d3dhint "Dynamic"
+    set txt-tsmagfilt "Point"
+}
+)";
+    const VisualMaterialTags parsedLower = parseMaterialTagsSss(kLowerSample);
+    check(parsedLower.d3dHint == "Dynamic" && parsedLower.tsMagFilt == "Point",
+          "parseMaterialTagsSss matches TXT-D3DHint and TXT-TSMagFilt case-insensitively");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6483,6 +6517,7 @@ int main(int argc, char** argv) {
         testEquipHudQueryTimersAndFireGateSynthetic();
         testEquipAndWeaponInitDefaultsSynthetic();
         testEquipDeployParitySynthetic();
+        testMaterialTagExtendedKeysSynthetic();
     }
 
     if (g_failures != 0) {

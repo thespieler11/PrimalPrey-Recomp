@@ -1397,6 +1397,8 @@ struct VisualMaterialTags {
     std::string externAlphaMip0;
     std::string downFilter;
     std::string upFilter;
+    std::string d3dHint;    // TXT-D3DHint (0x00601110)
+    std::string tsMagFilt;  // TXT-TSMagFilt (0x00601CB0)
 
     bool isAdditiveBlend() const noexcept {
         return alphaBlend &&
@@ -1622,6 +1624,10 @@ inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
                 tags.downFilter = val;
             } else if (key == "upfilter") {
                 tags.upFilter = val;
+            } else if (key == "txt-d3dhint") {
+                tags.d3dHint = val;
+            } else if (key == "txt-tsmagfilt") {
+                tags.tsMagFilt = val;
             }
         }
     }
