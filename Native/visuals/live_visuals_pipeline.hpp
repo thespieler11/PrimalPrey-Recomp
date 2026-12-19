@@ -153,6 +153,8 @@ struct LiveVisualsFrameOutput {
     std::optional<ThunderCue> triggeredThunder{};
     WaterReflectionParams waterReflection{};
     float shorelineFoam = 0.0f;
+    WindState wind{};
+    float windTimeSec = 0.0f;
     LiveViewmodelState viewmodel{};
     std::size_t activeDinoCount = 0u;
     std::size_t dinoStateTransitionsThisFrame = 0u;
@@ -209,6 +211,8 @@ struct D3D11VisualFrameBinding {
     float waterRipplePhaseRad = 0.0f;
     std::array<float, 3> waterFogRgb{0.075f, 0.067f, 0.137f};
     float lightningFlash = 0.0f;
+    WindState wind{};
+    float windTimeSec = 0.0f;
     LiveViewmodelTransform viewmodelTransform{};
     bool hasActiveOpticOverlay = false;
     OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
@@ -326,6 +330,7 @@ private:
     LiveViewmodelState viewmodel_{};
     LiveVisualsFrameOutput lastOutput_{};
     std::uint64_t frameIndex_ = 0u;
+    float windTimeSec_ = 0.0f;
     float swayPhaseRad_ = 0.0f;
     bool wasReloading_ = false;
     float recoilImpulse_ = 0.0f;

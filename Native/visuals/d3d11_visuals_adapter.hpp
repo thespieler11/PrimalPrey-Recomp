@@ -421,6 +421,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
             } else if (stemLow.find("dirt") != std::string::npos ||
                        stemLow.find("dust") != std::string::npos) {
                 rgb = {168u, 138u, 102u};
+            } else if (fx.kind == TransientFxKind::FootprintDecal) {
+                rgb = {64u, 52u, 40u};
             }
         }
         break;
@@ -944,6 +946,10 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
 
     // 3. World & flora batches.
     if (input.sceneBatches != nullptr) {
+        const WindState effectiveWind =
+            (input.wind.speedMps > 0.0f) ? input.wind : binding.wind;
+        const float effectiveWindTimeSec =
+            (input.windTimeSec > 0.0f) ? input.windTimeSec : binding.windTimeSec;
         for (const LiveSceneBatchEntry& entry : *input.sceneBatches) {
             if (entry.batch == nullptr || entry.textureSrv == nullptr) {
                 continue;
@@ -951,7 +957,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             if (entry.isFlora) {
                 hr = submitFloraBatchWithVisualFrame(
                     submitter, target, binding, *entry.batch, entry.textureSrv,
-                    input.wind, input.windTimeSec, entry.item, materials,
+                    effectiveWind, effectiveWindTimeSec, entry.item, materials,
                     entry.floraHeightThresholdY, entry.floraSwayGain);
                 if (FAILED(hr)) {
                     result.firstError = hr;

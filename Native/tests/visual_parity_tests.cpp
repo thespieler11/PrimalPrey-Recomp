@@ -819,6 +819,37 @@ object WeatherElementRain:WeatherElement
             check(fxFallbackRes.succeeded() && fxFallbackRes.fxSubmitted == 2u,
                   "submitLiveVisualsFrame falls back to fxSrv with semantic tinting when resolver returns null");
 
+            // Fallback-white / untextured footprint decals tint dark muddy brown instead of pure white.
+            TransientVisualFx fpFx{};
+            fpFx.kind = TransientFxKind::FootprintDecal;
+            fpFx.assetStem = "footprint_t_rex";
+            fpFx.position = {0.0f, 0.0f, 2.0f};
+            fpFx.scale = 0.8f;
+            fpFx.initialLifeSec = 4.0f;
+            fpFx.remainingLifeSec = 4.0f;
+            pp::DrawBatch fpBatch{};
+            check(buildTransientFxBatch(fpFx, pp::identityMatrix(), {1.0f, 0.0f, 0.0f},
+                                        {0.0f, 1.0f, 0.0f}, pp::TextureRef{}, fpBatch, false) &&
+                      fpBatch.vertices.size() == 4u &&
+                      fpBatch.vertices[0].color == std::array<std::uint8_t, 3>{64u, 52u, 40u},
+                  "buildTransientFxBatch tints untextured footprint decals dark brown");
+
+            // D3D11VisualFrameBinding carries pipeline wind & accumulated windTimeSec so
+            // submitLiveVisualsFrame animates flora wind sway even when input.wind is unset.
+            LiveVisualsPipeline windPipe;
+            LiveVisualsConfig windCfg{};
+            windCfg.wind.speedMps = 8.0f;
+            windCfg.wind.directionDeg = 45.0f;
+            windPipe.configure(windCfg);
+            LiveVisualsFrameInput windIn{};
+            windIn.dtSec = 0.25f;
+            const LiveVisualsFrameOutput wf1 = windPipe.stepFrame(windIn, nullptr, nullptr);
+            const LiveVisualsFrameOutput wf2 = windPipe.stepFrame(windIn, nullptr, nullptr);
+            const D3D11VisualFrameBinding wBind = buildD3D11VisualFrameBinding(wf2);
+            check(wBind.wind.speedMps > 7.9f && wBind.windTimeSec > wf1.windTimeSec &&
+                      wBind.windTimeSec >= 0.49f,
+                  "D3D11VisualFrameBinding propagates pipeline wind and accumulated windTimeSec");
+
             // Rain streak ribbon orientation follows cameraRight so streaks stay visible along +/-X.
             WeatherParticleInstance rainP{};
             rainP.isSprite = false;

@@ -592,6 +592,9 @@ LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
     }
     out.waterReflection = evaluateSessionWaterReflection(out.submission, input.cameraPos[1]);
     out.shorelineFoam = evaluateSessionShorelineFoam(sess, input.cameraPos[1]);
+    windTimeSec_ += dt;
+    out.wind = config_.wind.sanitized();
+    out.windTimeSec = windTimeSec_;
     out.fog = resolveFogWall(out.submission, out.lighting, input);
 
     // 5. Generate camera-centered weather particle geometry if enabled.
@@ -628,6 +631,7 @@ void LiveVisualsPipeline::reset() {
     resetZoneVisualRuntime(sess);
     dinoAnims_.clear();
     frameIndex_ = 0u;
+    windTimeSec_ = 0.0f;
     swayPhaseRad_ = 0.0f;
     wasReloading_ = false;
     recoilImpulse_ = 0.0f;
@@ -780,6 +784,8 @@ D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
     out.waterRipplePhaseRad = output.submission.uniforms.water.ripplePhaseRad;
     out.waterFogRgb = output.fog.waterFogRgb;
     out.lightningFlash = output.submission.uniforms.weather.lightningFlash;
+    out.wind = output.wind.sanitized();
+    out.windTimeSec = output.windTimeSec;
     out.viewmodelTransform = computeViewmodelTransform(output.viewmodel);
     if (output.viewmodel.opticsOverlay.has_value() &&
         output.viewmodel.opticsOverlay->active) {
