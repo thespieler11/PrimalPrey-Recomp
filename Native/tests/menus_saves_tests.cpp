@@ -15416,6 +15416,57 @@ void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
                      "mm-trim: requestDeleteHunter empty name trace");
     expectEmptyTrace(ctrl.copyHunter(" \t ", "Dst"), "mm-trim: copyHunter empty src trace");
     expectEmptyTrace(ctrl.copyHunter("Src", " \t "), "mm-trim: copyHunter empty dst trace");
+    expectEmptyTrace(ctrl.renameHunter(" \t ", "Dst"), "mm-trim: renameHunter empty old trace");
+    expectEmptyTrace(ctrl.renameHunter("Src", " \t "), "mm-trim: renameHunter empty new trace");
+    expectEmptyTrace(ctrl.backupActiveHunter(" \t "),
+                     "mm-trim: backupActiveHunter empty snapshot trace");
+    expectEmptyTrace(ctrl.restoreActiveHunterBackup(" \t "),
+                     "mm-trim: restoreActiveHunterBackup empty snapshot trace");
+    expectEmptyTrace(ctrl.copyActiveHunter(" \t "),
+                     "mm-trim: copyActiveHunter empty dest trace");
+    expectEmptyTrace(ctrl.renameActiveHunter(" \t "),
+                     "mm-trim: renameActiveHunter empty new name trace");
+    expectEmptyTrace(ctrl.unbindControlCommand(" \t "),
+                     "mm-trim: unbindControlCommand empty cmd trace");
+    expectEmptyTrace(ctrl.copyLayoutDirective(" \t ", "dst"),
+                     "mm-trim: copyLayoutDirective empty src trace");
+    expectEmptyTrace(ctrl.copyLayoutDirective("src", " \t "),
+                     "mm-trim: copyLayoutDirective empty dst trace");
+    expectEmptyTrace(ctrl.remapLayoutTarget(" \t ", "dst"),
+                     "mm-trim: remapLayoutTarget empty old trace");
+    expectEmptyTrace(ctrl.remapLayoutTarget("src", " \t "),
+                     "mm-trim: remapLayoutTarget empty new trace");
+    expectEmptyTrace(ctrl.swapLayoutTargets(" \t ", "b"),
+                     "mm-trim: swapLayoutTargets empty targetA trace");
+    expectEmptyTrace(ctrl.swapLayoutTargets("a", " \t "),
+                     "mm-trim: swapLayoutTargets empty targetB trace");
+    expectEmptyTrace(ctrl.replaceLayoutScreenRef(" \t ", "newref"),
+                     "mm-trim: replaceLayoutScreenRef empty old trace");
+    expectEmptyTrace(ctrl.replaceLayoutScreenRef("oldref", " \t "),
+                     "mm-trim: replaceLayoutScreenRef empty new trace");
+    expectEmptyTrace(ctrl.removeLayoutsForScreenRef(" \t "),
+                     "mm-trim: removeLayoutsForScreenRef empty ref trace");
+    expectEmptyTrace(ctrl.toggleSetting(" \t "), "mm-trim: toggleSetting empty key trace");
+    expectEmptyTrace(ctrl.setSettingInt(" \t ", 1), "mm-trim: setSettingInt empty key trace");
+
+    // dispatchAction malformed / whitespace-only payloads trace canonical trimmedPayload.
+    const auto expectTrimmedTrace = [&](const pp::ui::TransitionResult& res,
+                                        std::string_view expected,
+                                        const char* label) {
+        pp::require(!res.ok && resetTrace.entries().back().payload == expected, label);
+    };
+    expectTrimmedTrace(ctrl.dispatchAction("set_setting", " \t "), "",
+                       "mm-trim: dispatch set_setting whitespace trace");
+    expectTrimmedTrace(ctrl.dispatchAction("copy_setting", " \t bad \t "), "bad",
+                       "mm-trim: dispatch copy_setting trimmed malformed trace");
+    expectTrimmedTrace(ctrl.dispatchAction("set_setting_int", " \t cl_fov=abc \t "),
+                       "cl_fov=abc", "mm-trim: dispatch set_setting_int trimmed bad int trace");
+    expectTrimmedTrace(ctrl.dispatchAction("set_bind", " \t "), "",
+                       "mm-trim: dispatch set_bind whitespace trace");
+    expectTrimmedTrace(ctrl.dispatchAction("set_layout", " \t bad \t "), "bad",
+                       "mm-trim: dispatch set_layout trimmed malformed trace");
+    expectTrimmedTrace(ctrl.dispatchAction("copy_config_backup", " \t onlyone \t "), "onlyone",
+                       "mm-trim: dispatch copy_config_backup trimmed malformed trace");
     ctrl.setFlowTrace(nullptr);
 }
 

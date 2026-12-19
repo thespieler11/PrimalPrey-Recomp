@@ -1897,11 +1897,11 @@ public:
         const std::string_view trimmedOld = trimAscii(oldName);
         const std::string_view trimmedNew = trimAscii(newName);
         if (trimmedOld.empty()) {
-            return failAndTrace(cur, cur, "rename_hunter", oldName,
+            return failAndTrace(cur, cur, "rename_hunter", trimmedOld,
                                 "source hunter name must not be empty");
         }
         if (trimmedNew.empty()) {
-            return failAndTrace(cur, cur, "rename_hunter", newName,
+            return failAndTrace(cur, cur, "rename_hunter", trimmedNew,
                                 "destination hunter name must not be empty");
         }
         try {
@@ -2787,7 +2787,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
-            return failAndTrace(cur, cur, "backup_active_hunter", snapshotName,
+            return failAndTrace(cur, cur, "backup_active_hunter", trimAscii(snapshotName),
                                 "no active hunter profile");
         }
         const std::string name = active->name;
@@ -2801,7 +2801,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
-            return failAndTrace(cur, cur, "restore_active_hunter_backup", snapshotName,
+            return failAndTrace(cur, cur, "restore_active_hunter_backup", trimAscii(snapshotName),
                                 "no active hunter profile");
         }
         const std::string name = active->name;
@@ -2813,7 +2813,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
-            return failAndTrace(cur, cur, "copy_active_hunter", destName,
+            return failAndTrace(cur, cur, "copy_active_hunter", trimAscii(destName),
                                 "no active hunter profile");
         }
         const std::string name = active->name;
@@ -2826,7 +2826,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const auto& active = flow_.activeProfile();
         if (!active.has_value()) {
-            return failAndTrace(cur, cur, "rename_active_hunter", newName,
+            return failAndTrace(cur, cur, "rename_active_hunter", trimAscii(newName),
                                 "no active hunter profile");
         }
         const std::string name = active->name;
@@ -3277,7 +3277,7 @@ public:
             recordTrace(cur, cur, "save_last_mission", normalized, true, lastStatus_);
             return TransitionResult::success();
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "save_last_mission", missionObjectName, ex.what());
+            return failAndTrace(cur, cur, "save_last_mission", trimAscii(missionObjectName), ex.what());
         }
     }
 
@@ -4619,7 +4619,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedCmd = trimAscii(command);
         if (trimmedCmd.empty()) {
-            return failAndTrace(cur, cur, "unbind_command", command,
+            return failAndTrace(cur, cur, "unbind_command", trimmedCmd,
                                 "command must not be empty");
         }
         profile::GameConfig cfg;
@@ -4995,11 +4995,11 @@ public:
         const std::string_view trimmedSource = trimAscii(sourceTarget);
         const std::string_view trimmedDest = trimAscii(destTarget);
         if (trimmedSource.empty()) {
-            return failAndTrace(cur, cur, "copy_layout", sourceTarget,
+            return failAndTrace(cur, cur, "copy_layout", trimmedSource,
                                 "layout source target must not be empty");
         }
         if (trimmedDest.empty()) {
-            return failAndTrace(cur, cur, "copy_layout", destTarget,
+            return failAndTrace(cur, cur, "copy_layout", trimmedDest,
                                 "layout destination target must not be empty");
         }
         profile::GameConfig cfg;
@@ -5028,11 +5028,11 @@ public:
         const std::string_view trimmedOld = trimAscii(oldTarget);
         const std::string_view trimmedNew = trimAscii(newTarget);
         if (trimmedOld.empty()) {
-            return failAndTrace(cur, cur, "remap_layout", oldTarget,
+            return failAndTrace(cur, cur, "remap_layout", trimmedOld,
                                 "layout old target must not be empty");
         }
         if (trimmedNew.empty()) {
-            return failAndTrace(cur, cur, "remap_layout", newTarget,
+            return failAndTrace(cur, cur, "remap_layout", trimmedNew,
                                 "layout new target must not be empty");
         }
         profile::GameConfig cfg;
@@ -5061,11 +5061,11 @@ public:
         const std::string_view trimmedA = trimAscii(targetA);
         const std::string_view trimmedB = trimAscii(targetB);
         if (trimmedA.empty()) {
-            return failAndTrace(cur, cur, "swap_layouts", targetA,
+            return failAndTrace(cur, cur, "swap_layouts", trimmedA,
                                 "layout targetA must not be empty");
         }
         if (trimmedB.empty()) {
-            return failAndTrace(cur, cur, "swap_layouts", targetB,
+            return failAndTrace(cur, cur, "swap_layouts", trimmedB,
                                 "layout targetB must not be empty");
         }
         profile::GameConfig cfg;
@@ -5135,11 +5135,11 @@ public:
         const std::string_view trimmedOld = trimAscii(oldScreenRef);
         const std::string_view trimmedNew = trimAscii(newScreenRef);
         if (trimmedOld.empty()) {
-            return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+            return failAndTrace(cur, cur, "replace_layout_screen", trimmedOld,
                                 "layout old screenRef must not be empty");
         }
         if (trimmedNew.empty()) {
-            return failAndTrace(cur, cur, "replace_layout_screen", newScreenRef,
+            return failAndTrace(cur, cur, "replace_layout_screen", trimmedNew,
                                 "layout new screenRef must not be empty");
         }
         profile::GameConfig cfg;
@@ -5321,7 +5321,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedScreenRef = trimAscii(screenRef);
         if (trimmedScreenRef.empty()) {
-            return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
+            return failAndTrace(cur, cur, "remove_layouts_for_screen", trimmedScreenRef,
                                 "layout screenRef must not be empty");
         }
         profile::GameConfig cfg;
@@ -5352,7 +5352,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(cvarKey);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "toggle_setting", cvarKey,
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
@@ -5428,7 +5428,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(cvarKey);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "set_setting_int", cvarKey,
+            return failAndTrace(cur, cur, "set_setting_int", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
@@ -5513,6 +5513,7 @@ public:
     TransitionResult dispatchAction(std::string_view actionId,
                                     std::string_view payload = {}) {
         const ScreenId cur = flow_.currentScreen();
+        const std::string_view trimmedPayload = trimAscii(payload);
         const auto finish = [&](TransitionResult res) -> TransitionResult {
             if (!res.ok) {
                 lastStatus_ = res.error;
@@ -5532,13 +5533,13 @@ public:
             if (actionId == "set_setting") {
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<key>=<value>' payload for set_setting");
                 }
                 const std::string_view key = trimAscii(payload.substr(0, eq));
                 const std::string_view val = payload.substr(eq + 1);
                 if (key.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "setting key must not be empty");
                 }
                 return setSetting(key, val);
@@ -5546,7 +5547,7 @@ public:
             if (actionId == "copy_setting") {
                 const std::size_t sep = payload.find("->");
                 if (sep == std::string_view::npos) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<srcKey>-><dstKey>' payload for copy_setting");
                 }
                 return copySetting(trimAscii(payload.substr(0, sep)),
@@ -5561,13 +5562,13 @@ public:
             if (actionId == "rename_setting") {
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<oldKey>=<newKey>' payload for rename_setting");
                 }
                 const std::string_view oldKey = trimAscii(payload.substr(0, eq));
                 const std::string_view newKey = trimAscii(payload.substr(eq + 1));
                 if (oldKey.empty() || newKey.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<oldKey>=<newKey>' payload for rename_setting");
                 }
                 return renameSetting(oldKey, newKey);
@@ -5575,13 +5576,13 @@ public:
             if (actionId == "swap_settings") {
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<keyA>=<keyB>' payload for swap_settings");
                 }
                 const std::string_view keyA = trimAscii(payload.substr(0, eq));
                 const std::string_view keyB = trimAscii(payload.substr(eq + 1));
                 if (keyA.empty() || keyB.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<keyA>=<keyB>' payload for swap_settings");
                 }
                 return swapSettings(keyA, keyB);
@@ -5593,7 +5594,7 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldValue>=<newValue>' payload for replace_setting_value");
                 }
                 return replaceSettingValue(payload.substr(0, eq), payload.substr(eq + 1));
@@ -5604,20 +5605,20 @@ public:
             if (actionId == "set_setting_int") {
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<key>=<int>' payload for set_setting_int");
                 }
                 const std::string_view key = trimAscii(payload.substr(0, eq));
                 const std::string_view valStr = trimAscii(payload.substr(eq + 1));
                 if (key.empty() || valStr.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "expected '<key>=<int>' payload for set_setting_int");
                 }
                 std::int32_t parsed = 0;
                 const auto [ptr, ec] =
                     std::from_chars(valStr.data(), valStr.data() + valStr.size(), parsed);
                 if (ec != std::errc{} || ptr != valStr.data() + valStr.size()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmedPayload,
                                         "invalid integer value for setting: " +
                                             std::string(valStr));
                 }
@@ -5638,14 +5639,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
                 }
                 const std::string_view key = trimAscii(payload.substr(0, eq));
                 const std::string_view rest = trimAscii(payload.substr(eq + 1));
                 if (key.empty() || rest.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<key>=<cmd>[|<cmd2>]' payload for set_bind");
                 }
                 const std::size_t pipe = rest.find('|');
@@ -5665,14 +5666,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<key>=<cmd2>' payload for set_secondary_bind");
                 }
                 const std::string_view key = trimAscii(payload.substr(0, eq));
                 const std::string_view cmd2 = trimAscii(payload.substr(eq + 1));
                 if (key.empty() || cmd2.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<key>=<cmd2>' payload for set_secondary_bind");
                 }
                 return setSecondaryControlBind(key, cmd2);
@@ -5690,14 +5691,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldCmd>=<newCmd>' payload for replace_bind_command");
                 }
                 const std::string_view oldCmd = trimAscii(payload.substr(0, eq));
                 const std::string_view newCmd = trimAscii(payload.substr(eq + 1));
                 if (oldCmd.empty() || newCmd.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldCmd>=<newCmd>' payload for replace_bind_command");
                 }
                 return replaceControlCommand(oldCmd, newCmd);
@@ -5706,14 +5707,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<srcKey>=<dstKey>' payload for copy_bind");
                 }
                 const std::string_view srcKey = trimAscii(payload.substr(0, eq));
                 const std::string_view dstKey = trimAscii(payload.substr(eq + 1));
                 if (srcKey.empty() || dstKey.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<srcKey>=<dstKey>' payload for copy_bind");
                 }
                 return copyControlBind(srcKey, dstKey);
@@ -5722,14 +5723,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldKey>=<newKey>' payload for remap_bind");
                 }
                 const std::string_view oldKey = trimAscii(payload.substr(0, eq));
                 const std::string_view newKey = trimAscii(payload.substr(eq + 1));
                 if (oldKey.empty() || newKey.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldKey>=<newKey>' payload for remap_bind");
                 }
                 return remapControlBind(oldKey, newKey);
@@ -5738,14 +5739,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<keyA>=<keyB>' payload for swap_binds");
                 }
                 const std::string_view keyA = trimAscii(payload.substr(0, eq));
                 const std::string_view keyB = trimAscii(payload.substr(eq + 1));
                 if (keyA.empty() || keyB.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<keyA>=<keyB>' payload for swap_binds");
                 }
                 return swapControlBinds(keyA, keyB);
@@ -5754,7 +5755,7 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<mode>|<screenRef>' payload for set_layout");
                 }
                 const std::string_view target = trimAscii(payload.substr(0, eq));
@@ -5762,14 +5763,14 @@ public:
                 const std::size_t pipe = rest.find('|');
                 if (pipe == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<mode>|<screenRef>' payload for set_layout");
                 }
                 const std::string_view mode = trimAscii(rest.substr(0, pipe));
                 const std::string_view screenRef = trimAscii(rest.substr(pipe + 1));
                 if (target.empty() || mode.empty() || screenRef.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<mode>|<screenRef>' payload for set_layout");
                 }
                 return setLayoutDirective(mode, target, screenRef);
@@ -5781,14 +5782,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<mode>' payload for set_layout_mode");
                 }
                 const std::string_view target = trimAscii(payload.substr(0, eq));
                 const std::string_view newMode = trimAscii(payload.substr(eq + 1));
                 if (target.empty() || newMode.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<mode>' payload for set_layout_mode");
                 }
                 return setLayoutMode(target, newMode);
@@ -5797,14 +5798,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<screenRef>' payload for set_layout_screen");
                 }
                 const std::string_view target = trimAscii(payload.substr(0, eq));
                 const std::string_view newScreenRef = trimAscii(payload.substr(eq + 1));
                 if (target.empty() || newScreenRef.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<target>=<screenRef>' payload for set_layout_screen");
                 }
                 return setLayoutScreenRef(target, newScreenRef);
@@ -5813,14 +5814,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<sourceTarget>=<destTarget>' payload for copy_layout");
                 }
                 const std::string_view src = trimAscii(payload.substr(0, eq));
                 const std::string_view dst = trimAscii(payload.substr(eq + 1));
                 if (src.empty() || dst.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<sourceTarget>=<destTarget>' payload for copy_layout");
                 }
                 return copyLayoutDirective(src, dst);
@@ -5829,14 +5830,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldTarget>=<newTarget>' payload for remap_layout");
                 }
                 const std::string_view oldTarget = trimAscii(payload.substr(0, eq));
                 const std::string_view newTarget = trimAscii(payload.substr(eq + 1));
                 if (oldTarget.empty() || newTarget.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldTarget>=<newTarget>' payload for remap_layout");
                 }
                 return remapLayoutTarget(oldTarget, newTarget);
@@ -5845,14 +5846,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<targetA>=<targetB>' payload for swap_layouts");
                 }
                 const std::string_view targetA = trimAscii(payload.substr(0, eq));
                 const std::string_view targetB = trimAscii(payload.substr(eq + 1));
                 if (targetA.empty() || targetB.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<targetA>=<targetB>' payload for swap_layouts");
                 }
                 return swapLayoutTargets(targetA, targetB);
@@ -5861,14 +5862,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldScreenRef>=<newScreenRef>' payload for replace_layout_screen");
                 }
                 const std::string_view oldRef = trimAscii(payload.substr(0, eq));
                 const std::string_view newRef = trimAscii(payload.substr(eq + 1));
                 if (oldRef.empty() || newRef.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldScreenRef>=<newScreenRef>' payload for replace_layout_screen");
                 }
                 return replaceLayoutScreenRef(oldRef, newRef);
@@ -5877,14 +5878,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldMode>=<newMode>' payload for replace_layout_mode");
                 }
                 const std::string_view oldMode = trimAscii(payload.substr(0, eq));
                 const std::string_view newMode = trimAscii(payload.substr(eq + 1));
                 if (oldMode.empty() || newMode.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldMode>=<newMode>' payload for replace_layout_mode");
                 }
                 return replaceLayoutMode(oldMode, newMode);
@@ -5920,14 +5921,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<sourceName>=<destName>' payload for copy_config_backup");
                 }
                 const std::string_view srcName = trimAscii(payload.substr(0, eq));
                 const std::string_view dstName = trimAscii(payload.substr(eq + 1));
                 if (srcName.empty() || dstName.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<sourceName>=<destName>' payload for copy_config_backup");
                 }
                 return copyConfigBackup(srcName, dstName);
@@ -5936,14 +5937,14 @@ public:
                 const std::size_t eq = payload.find('=');
                 if (eq == std::string_view::npos) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldName>=<newName>' payload for rename_config_backup");
                 }
                 const std::string_view oldName = trimAscii(payload.substr(0, eq));
                 const std::string_view newName = trimAscii(payload.substr(eq + 1));
                 if (oldName.empty() || newName.empty()) {
                     return failAndTrace(
-                        cur, cur, actionId, payload,
+                        cur, cur, actionId, trimmedPayload,
                         "expected '<oldName>=<newName>' payload for rename_config_backup");
                 }
                 return renameConfigBackup(oldName, newName);
@@ -5981,13 +5982,13 @@ public:
         if (actionId == "copy_hunter" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<sourceName>=<destName>' payload for copy_hunter");
             }
             const std::string_view srcName = trimAscii(payload.substr(0u, eq));
             const std::string_view dstName = trimAscii(payload.substr(eq + 1u));
             if (srcName.empty() || dstName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<sourceName>=<destName>' payload for copy_hunter");
             }
             return copyHunter(srcName, dstName);
@@ -5995,13 +5996,13 @@ public:
         if (actionId == "rename_hunter" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<oldName>=<newName>' payload for rename_hunter");
             }
             const std::string_view oldName = trimAscii(payload.substr(0u, eq));
             const std::string_view newName = trimAscii(payload.substr(eq + 1u));
             if (oldName.empty() || newName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<oldName>=<newName>' payload for rename_hunter");
             }
             return renameHunter(oldName, newName);
@@ -6010,7 +6011,7 @@ public:
             const std::size_t colon = payload.find(':');
             if (colon == std::string_view::npos) {
                 return failAndTrace(
-                    cur, cur, actionId, payload,
+                    cur, cur, actionId, trimmedPayload,
                     "expected '<hunterName>:<d1><d2>[=<token>]' payload for save_episode_marker");
             }
             const std::string_view name = trimAscii(payload.substr(0u, colon));
@@ -6025,7 +6026,7 @@ public:
                 digits[1] < '0' || digits[1] > '9' ||
                 token.empty()) {
                 return failAndTrace(
-                    cur, cur, actionId, payload,
+                    cur, cur, actionId, trimmedPayload,
                     "expected '<hunterName>:<d1><d2>[=<token>]' payload for save_episode_marker");
             }
             return saveHunterEpisodeMarker(name, digits[0] - '0', digits[1] - '0', token);
@@ -6033,7 +6034,7 @@ public:
         if (actionId == "delete_episode_marker" && cur == ScreenId::ProfileSelect) {
             const std::size_t colon = payload.find(':');
             if (colon == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<hunterName>:<d1><d2>' payload for delete_episode_marker");
             }
             const std::string_view name = trimAscii(payload.substr(0u, colon));
@@ -6041,7 +6042,7 @@ public:
             if (name.empty() || digits.size() != 2u ||
                 digits[0] < '0' || digits[0] > '9' ||
                 digits[1] < '0' || digits[1] > '9') {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<hunterName>:<d1><d2>' payload for delete_episode_marker");
             }
             return deleteHunterEpisodeMarker(name, digits[0] - '0', digits[1] - '0');
@@ -6052,13 +6053,13 @@ public:
         if (actionId == "backup_hunter" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<hunterName>=<snapshotName>' payload for backup_hunter");
             }
             const std::string_view hunterName = trimAscii(payload.substr(0u, eq));
             const std::string_view snapshotName = trimAscii(payload.substr(eq + 1u));
             if (hunterName.empty() || snapshotName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<hunterName>=<snapshotName>' payload for backup_hunter");
             }
             return backupHunter(hunterName, snapshotName);
@@ -6066,13 +6067,13 @@ public:
         if (actionId == "restore_hunter_backup" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<snapshotName>=<targetHunterName>' payload for restore_hunter_backup");
             }
             const std::string_view snapshotName = trimAscii(payload.substr(0u, eq));
             const std::string_view targetHunterName = trimAscii(payload.substr(eq + 1u));
             if (snapshotName.empty() || targetHunterName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<snapshotName>=<targetHunterName>' payload for restore_hunter_backup");
             }
             return restoreHunterBackup(snapshotName, targetHunterName);
@@ -6083,13 +6084,13 @@ public:
         if (actionId == "copy_hunter_backup" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<sourceName>=<destName>' payload for copy_hunter_backup");
             }
             const std::string_view sourceName = trimAscii(payload.substr(0u, eq));
             const std::string_view destName = trimAscii(payload.substr(eq + 1u));
             if (sourceName.empty() || destName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<sourceName>=<destName>' payload for copy_hunter_backup");
             }
             return copyHunterBackup(sourceName, destName);
@@ -6097,13 +6098,13 @@ public:
         if (actionId == "rename_hunter_backup" && cur == ScreenId::ProfileSelect) {
             const std::size_t eq = payload.find('=');
             if (eq == std::string_view::npos) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<oldName>=<newName>' payload for rename_hunter_backup");
             }
             const std::string_view oldName = trimAscii(payload.substr(0u, eq));
             const std::string_view newName = trimAscii(payload.substr(eq + 1u));
             if (oldName.empty() || newName.empty()) {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<oldName>=<newName>' payload for rename_hunter_backup");
             }
             return renameHunterBackup(oldName, newName);
@@ -6143,7 +6144,7 @@ public:
                 digits[1] < '0' || digits[1] > '9' ||
                 token.empty()) {
                 return failAndTrace(
-                    cur, cur, actionId, payload,
+                    cur, cur, actionId, trimmedPayload,
                     "expected '<d1><d2>[=<token>]' payload for save_active_episode_marker");
             }
             return saveActiveHunterEpisodeMarker(digits[0] - '0', digits[1] - '0', token);
@@ -6153,7 +6154,7 @@ public:
             if (digits.size() != 2u ||
                 digits[0] < '0' || digits[0] > '9' ||
                 digits[1] < '0' || digits[1] > '9') {
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, trimmedPayload,
                                     "expected '<d1><d2>' payload for delete_active_episode_marker");
             }
             return deleteActiveHunterEpisodeMarker(digits[0] - '0', digits[1] - '0');
