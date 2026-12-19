@@ -4043,7 +4043,7 @@ void testFootprintAndTransientFxQueueSynthetic() {
     // 4. Deterministic lifetime decay and draw batch routing.
     VisualMaterialCache cache{};
     cache.loadFromSss("alpha",
-                      "object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+                      "object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n}\n");
     cache.loadFromSss("todite",
                       "object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
 
@@ -4566,7 +4566,8 @@ void testSpecialWeaponFxSynthetic() {
 
     VisualMaterialCache cache;
     cache.loadFromSss("no_fog", "Object Tags\n{\n\tset TXT-RSFog \"No\"\n\tset TXT-RSAlphaBlend \"Yes\"\n}\n");
-    cache.loadFromSss("alpha", "Object Tags\n{\n\tset TXT-RSFog \"Yes\"\n\tset TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n\tset TXT-SortType \"Alpha\"\n\tset TXT-RSFog \"No\"\n\tset TXT-RSAlphaBlend \"Yes\"\n\tset TXT-RSZWrite \"No\"\n\tset TXT-RSZTest \"No\"\n}\n");
 
     RenderDrawBatcher batcher;
     std::uint32_t nextId = 500u;
@@ -4581,8 +4582,8 @@ void testSpecialWeaponFxSynthetic() {
             item.meshId == 500u) {
             sawArcNoFog = true;
         }
-        if (item.pass == VisualDrawPass::WorldAlphaBlend && item.fogEnabled &&
-            item.meshId == 502u) {
+        if (item.pass == VisualDrawPass::WorldAlphaBlend && item.materialStem == "alpha" &&
+            !item.fogEnabled && item.meshId == 502u) {
             sawShadowAlpha = true;
         }
         if (item.pass == VisualDrawPass::Overlay && !item.fogEnabled &&
@@ -4591,7 +4592,7 @@ void testSpecialWeaponFxSynthetic() {
         }
     }
     check(sawArcNoFog, "SpecialArc routes to WorldAlphaBlend with no_fog");
-    check(sawShadowAlpha, "GroundShadow routes to WorldAlphaBlend with alpha (fog enabled)");
+    check(sawShadowAlpha, "GroundShadow routes to WorldAlphaBlend with alpha (no fog)");
     check(sawFlareOverlay, "LensFlare routes to Overlay with no_fog");
 
     const std::size_t expired = queue.step(0.10f);
@@ -4850,7 +4851,9 @@ void testDrawBatcherSurfaceFloraHooksSynthetic() {
                       "    set TXT-RSAlphaBlend \"Yes\"\n"
                       "    set TXT-RSSrcBlend \"SrcAlpha\"\n"
                       "    set TXT-RSDstBlend \"InvSrcAlpha\"\n"
-                      "    set TXT-RSFog \"Yes\"\n"
+                      "    set TXT-RSZWrite \"No\"\n"
+                      "    set TXT-RSZTest \"No\"\n"
+                      "    set TXT-RSFog \"No\"\n"
                       "}\n");
     cache.loadFromSss("no_fog",
                       "Object Tags\n{\n"
@@ -4942,8 +4945,8 @@ void testDrawBatcherSurfaceFloraHooksSynthetic() {
           "submitParticleByKey maps DinoBloodSpray -> Blood");
     check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
               batcher.items.back().materialStem == "alpha" &&
-              batcher.items.back().fogEnabled,
-          "Blood particle routes to WorldAlphaBlend with alpha");
+              !batcher.items.back().fogEnabled,
+          "Blood particle routes to WorldAlphaBlend with alpha (no fog)");
 
     check(submitParticleByKey(batcher, cache, "nonexistent_particle", 34u, 24u, 5.0f).empty() &&
               batcher.size() == beforeParticles + 4,
@@ -5197,9 +5200,9 @@ void testWeaponCrosshairAndTrophyRegistriesSynthetic() {
     cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSFog \"Yes\"\n}\n");
     cache.loadFromSss("branches", "Object Tags\n{\n    set TXT-SortType \"Opaque\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSZWrite \"Yes\"\n    set TXT-RSZTest \"Yes\"\n}\n");
     cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n}\n");
-    cache.loadFromSss("crosshair", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
-    cache.loadFromSss("crosshair_add", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n    set TXT-RSFog \"No\"\n}\n");
-    cache.loadFromSss("crosshair_multiply", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"Zero\"\n    set TXT-RSDstBlend \"SrcColor\"\n    set TXT-RSFog \"No\"\n}\n");
+    cache.loadFromSss("crosshair", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n}\n");
+    cache.loadFromSss("crosshair_add", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n}\n");
+    cache.loadFromSss("crosshair_multiply", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"Zero\"\n    set TXT-RSDstBlend \"SrcColor\"\n}\n");
 
     RenderDrawBatcher batcher;
     check(submitWeaponModelByStem(batcher, cache, "v_railgun.SSM", 1u, 10u, 1.5f) == "railgun",
@@ -5562,10 +5565,10 @@ object Mission01:Mission
     set timeofday "06:30"
 }
 )");
-    pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-SortType \"0\"\n}\n");
-    pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-SortType \"2\"\n}\n");
-    pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-SortType \"0\"\n}\n");
-    pack.materials.loadFromSss("todite", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-SortType \"1\"\n}\n");
+    pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-SortType \"Opaque\"\n}\n");
+    pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n    set TXT-SortType \"Alpha\"\n}\n");
+    pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-SortType \"Opaque\"\n}\n");
+    pack.materials.loadFromSss("todite", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-SortType \"Opaque\"\n}\n");
 
     const auto dawnFog = pp::parseStexFogTags(
         pp::StockTagList{
@@ -7870,7 +7873,7 @@ void testZoneSessionFractionalTodSynthetic() {
     pack.materials.loadFromSss(
         "no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
     pack.materials.loadFromSss(
-        "alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+        "alpha", "Object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n}\n");
     pack.missionsTod.push_back(MissionTodEntry{
         "Mission01", "Dawn Patrol", "cretaceous13", "06:00", 360});
 
@@ -7933,11 +7936,11 @@ void testPopulateFullSceneBatchParitySynthetic() {
     pack.materials.loadFromSss(
         "no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
     pack.materials.loadFromSss(
-        "alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+        "alpha", "Object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n}\n");
     pack.materials.loadFromSss(
         "bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSFog \"Yes\"\n}\n");
     pack.materials.loadFromSss(
-        "crosshair", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
+        "crosshair", "Object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
 
     ZoneWeatherFlags flags{};
     ZoneVisualSession session =
@@ -9199,6 +9202,98 @@ void testCorpusRoutingNoFogParity(const std::filesystem::path& sssRoot,
     check(checkedTextures == 307u, "corpus routing noFog parity verified all 307 STXs");
 }
 
+void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
+                                        const std::filesystem::path& modelRoot,
+                                        const std::filesystem::path& textureRoot) {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    const std::size_t loaded = loadStockMaterialCacheFromDirectory(sssRoot, cache, true);
+    check(loaded == kStockAllMaterialTagStems.size(),
+          "draw_batcher routing parity loaded all 9 stock material tag scripts");
+
+    // 1. submitWorldPropByStem agrees with model_routing.hpp / texture_routing.hpp.
+    const std::string_view kPropModels[] = {
+        "dragonfly.SSM", "time portal.SSM", "Fallen_log.SSM", "nest.SSM",
+    };
+    std::uint32_t meshId = 1u;
+    for (std::string_view stem : kPropModels) {
+        RenderDrawBatcher b{};
+        const WorldPropCategory cat = submitWorldPropByStem(b, cache, stem, meshId++, 1u, 10.0f);
+        const ModelVisualRoute route = resolveModelVisualRoute(stem);
+        check(cat != WorldPropCategory::Unknown && b.size() == 1u,
+              "submitWorldPropByStem submits representative corpus prop model");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == route.pass && item.materialStem == route.materialStem &&
+                      item.fogEnabled == !route.noFog,
+                  "submitWorldPropByStem model agrees with resolveModelVisualRoute");
+        }
+    }
+
+    const std::string_view kPropTextures[] = {
+        "0098-dragonfly_wings.stx", "0100-fish_a.stx",
+        "0296-time_portal.stx", "0298-kiosk_screen.stx", "0285-Fallen_log.stx",
+    };
+    for (std::string_view stem : kPropTextures) {
+        RenderDrawBatcher b{};
+        const WorldPropCategory cat = submitWorldPropByStem(b, cache, stem, meshId++, 2u, 10.0f);
+        const TextureVisualRoute route = resolveTextureVisualRoute(stem);
+        check(cat != WorldPropCategory::Unknown && b.size() == 1u,
+              "submitWorldPropByStem submits representative corpus prop texture");
+        if (b.size() == 1u) {
+            const auto& item = b.items[0];
+            check(item.pass == route.pass && item.materialStem == route.materialStem &&
+                      item.fogEnabled == !route.noFog,
+                  "submitWorldPropByStem texture agrees with resolveTextureVisualRoute");
+        }
+    }
+
+    // 2. submitTrophyMountByStem agrees with model_routing.hpp / texture_routing.hpp
+    //    across all corpus *_troph.SSM models.
+    std::size_t trophyModelsChecked = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        const std::string filename = entry.path().filename().string();
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".ssm") continue;
+        const auto info = parseTrophyMountStem(filename);
+        if (!info) continue;
+        ++trophyModelsChecked;
+
+        RenderDrawBatcher b{};
+        const std::size_t sheets = submitTrophyMountByStem(b, cache, filename, meshId, 3u, 8.0f);
+        check(sheets > 0u && b.size() == sheets,
+              "submitTrophyMountByStem submits >=1 sheet for corpus trophy mount");
+
+        std::vector<std::pair<std::string_view, std::string_view>> expectedSheets;
+        const std::string_view primary =
+            resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Primary);
+        if (!primary.empty()) expectedSheets.emplace_back(primary, "bark");
+        const std::string_view secondary =
+            resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Secondary);
+        if (!secondary.empty() && secondary != primary) expectedSheets.emplace_back(secondary, "bark");
+        const std::string_view alpha =
+            resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Alpha);
+        if (!alpha.empty()) expectedSheets.emplace_back(alpha, "branches");
+
+        check(sheets == expectedSheets.size(),
+              "submitTrophyMountByStem sheet count matches dino skin registry");
+        for (std::size_t i = 0; i < b.size() && i < expectedSheets.size(); ++i) {
+            const TextureVisualRoute texRoute = resolveTextureVisualRoute(expectedSheets[i].first);
+            const auto& item = b.items[i];
+            check(item.materialStem == expectedSheets[i].second &&
+                      item.materialStem == texRoute.materialStem &&
+                      item.pass == texRoute.pass &&
+                      item.fogEnabled == !texRoute.noFog &&
+                      item.materialStem != "alpha",
+                  "submitTrophyMountByStem sheet agrees with resolveTextureVisualRoute");
+        }
+    }
+    check(trophyModelsChecked == 18u,
+          "corpus draw_batcher routing parity verified all 18 trophy mounts");
+    (void)textureRoot;
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -9248,6 +9343,7 @@ int main(int argc, char** argv) {
             testCorpusSurfaceFlora(textureRoot, modelRoot);
             testCorpusWeaponCrosshairAndTrophyRegistries(textureRoot, modelRoot);
             testCorpusRoutingNoFogParity(sssRoot, modelRoot, textureRoot);
+            testCorpusDrawBatcherRoutingParity(sssRoot, modelRoot, textureRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
