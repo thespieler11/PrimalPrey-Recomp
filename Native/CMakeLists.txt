@@ -646,34 +646,49 @@ if(BUILD_TESTING)
     endif()
 endif()
 
-# M5 portable Audio mixer/cue table and HUD layout model tests
+# M5 unified Audio + HUD static library target (ready to link into the playable executable)
 option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" OFF)
-if(BUILD_TESTING)
-    add_executable(PreyAudioHudTests
-        tests/audio_hud_tests.cpp
-        audio/audio_bus.cpp
-        audio/audio_hud_session.cpp
-        audio/audio_mixer.cpp
-        audio/hud_audio_bridge.cpp
-        audio/script_audio.cpp
-        audio/sound_runtime.cpp
-        audio/sound_scene.cpp
-        audio/wasapi_backend.cpp
-        audio/weather_audio.cpp
-        hud/hud_callbox.cpp
-        hud/hud_font.cpp
-        hud/hud_layout.cpp
-        hud/hud_optics.cpp
-        hud/hud_runtime.cpp
-        hud/hud_screens.cpp)
-    target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
-    if(WIN32)
-        target_compile_definitions(PreyAudioHudTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-        if(PREY_AUDIO_ENABLE_WASAPI)
-            target_compile_definitions(PreyAudioHudTests PRIVATE PP_AUDIO_ENABLE_WASAPI=1)
-            target_link_libraries(PreyAudioHudTests PRIVATE ole32 uuid)
-        endif()
+option(PREY_HUD_ENABLE_D3D11 "Enable Win64 D3D11 HUD overlay adapter" ON)
+add_library(PreyAudioHud STATIC
+    audio/audio_bus.cpp
+    audio/audio_hud_session.cpp
+    audio/audio_mixer.cpp
+    audio/hud_audio_bridge.cpp
+    audio/live_audio_hud_integration.cpp
+    audio/script_audio.cpp
+    audio/sound_runtime.cpp
+    audio/sound_scene.cpp
+    audio/wasapi_backend.cpp
+    audio/weather_audio.cpp
+    hud/hud_callbox.cpp
+    hud/hud_d3d11_overlay.cpp
+    hud/hud_font.cpp
+    hud/hud_layout.cpp
+    hud/hud_optics.cpp
+    hud/hud_runtime.cpp
+    hud/hud_screens.cpp)
+target_link_libraries(PreyAudioHud PUBLIC PreyCore)
+if(WIN32)
+    target_compile_definitions(PreyAudioHud PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+    if(PREY_AUDIO_ENABLE_WASAPI)
+        target_compile_definitions(PreyAudioHud PUBLIC PP_AUDIO_ENABLE_WASAPI=1)
+        target_link_libraries(PreyAudioHud PUBLIC ole32 uuid)
     endif()
+    if(PREY_HUD_ENABLE_D3D11 AND TARGET PreyRendererD3D11)
+        target_compile_definitions(PreyAudioHud PUBLIC PP_HUD_ENABLE_D3D11=1)
+        target_link_libraries(PreyAudioHud PUBLIC PreyRendererD3D11 d3d11)
+    endif()
+endif()
+if(MSVC)
+    target_compile_options(PreyAudioHud PRIVATE /fp:strict)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(PreyAudioHud PRIVATE -ffp-contract=off)
+endif()
+
+# M5 portable Audio mixer/cue table and HUD layout model tests
+if(BUILD_TESTING)
+    add_executable(PreyAudioHudTests tests/audio_hud_tests.cpp)
+    target_link_libraries(PreyAudioHudTests PRIVATE PreyAudioHud PreyCore)
     if(MSVC)
         target_compile_options(PreyAudioHudTests PRIVATE /fp:strict)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

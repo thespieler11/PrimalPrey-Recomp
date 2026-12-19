@@ -3303,3 +3303,180 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2811`: Release x64 succeeded cleanly (`Exit=0`, `9.01s`). (Build `2810` failed due to unqualified `HudRuntime` in `testNonFiniteAndParseHardening()`, fixed before `2811`.)
   - Full CTest `2812`: `82/82` passed (`100%`, `21.24 sec`, `Exit=0`).
+
+## Turn 200 — Unified `PreyAudioHud` Library, Live `FieldRuntime` Audio/HUD Bridge, and D3D11/2D Overlay Adapter
+- **Changed**:
+  - `Native/CMakeLists.txt`:
+    - Added unified static library target `PreyAudioHud` compiling all `Native/audio/*.cpp` and `Native/hud/*.cpp` with optional `PREY_AUDIO_ENABLE_WASAPI` (`PP_AUDIO_ENABLE_WASAPI=1`, `ole32`, `uuid`) on Win32, ready to link into the main playable executable.
+    - Updated `PreyAudioHudTests` to link `PreyAudioHud` directly instead of duplicating source lists.
+  - `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+    - Added portable NDC screen-space overlay draw-list builder (`HudOverlayQuad`, `HudOverlayDrawList`, `buildHudOverlayDrawList`) covering reticle, ammo counter, compass, radar/TSU blips, optics (scope/binoculars), callbox, hurt/blood flash, night-vision tint, and HUD text boxes, sorted by layer.
+    - Added optional Win64 D3D11 adapter (`HudD3D11Overlay`, gated behind `PP_HUD_ENABLE_D3D11`) submitting batches through `D3D11Renderer` with a cached 1x1 white SRV.
+  - `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+    - Added `LiveAudioHudIntegration` owning an optional `WasapiAudioBackend` (falling back cleanly to `SoftwareAudioMixer`) or using an external `IAudioBackend&`.
+    - Implemented `buildHudSnapshotFromFieldTick`, `buildListenerFromZoneWalk`, and `updateFromFieldTick` consuming live `FieldTickResult` + `FieldActorSyncState` frames: updates 3D listener pose, dispatches weapon fire/reload/dry-fire, spatial dino vocal/footstep, and player hurt/death cues, advances `AudioHudSession`, and emits `HudOverlayDrawList`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `testLiveAudioHudIntegration()` covering 3D listener updates, radar blips, weapon/dino/footstep cue dispatch with non-zero stereo PCM mixing, optics/callbox/night-vision/hurt-flash overlay quads, layer ordering, stats tracking, reset, and degenerate viewport handling.
+    - Added `#undef near` after Windows-pulling headers to prevent `minwindef.h` macro collision.
+- **Verification**:
+  - Configure `2820`: Release x64 succeeded cleanly (`Exit=0`, `1.3s`).
+  - Build `2824`: Release x64 succeeded cleanly (`Exit=0`, `11.05s`).
+  - Full CTest `2825` (no filter, 88 tests): `88/88` passed (`100%`, `23.31 sec`, `Exit=0`).
+
+## Turn 201 — Real Win64 D3D11 HUD Overlay Adapter, STX SRV Cache, and WARP Offscreen Verification
+- **Changed**:
+  - `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+    - Fixed `HudD3D11Overlay::draw()` to match the real `pp::DrawBatch`, `pp::SceneVertex`, and `pp::d3d11::D3D11Renderer::submitBatch(target, batch, textureSrv, blendMode)` API (previously masked when `PP_HUD_ENABLE_D3D11` was unset).
+    - Added cached textured STX sprite SRV support (`registerStexTexture`, `registerTexturePlan`, `loadStexDirectory`, `clearTextureCache`, `hasTexture`, `loadedTextureCount`) using `pp::Reader` + `pp::StexTexture` + `pp::tryBuildTextureUploadPlan` + `pp::d3d11::createTexture2DSrv` keyed by `HudSpriteCatalog::normalizeStxStem`.
+    - Updated `draw()` to route quads to cached STX SRVs (falling back to the 1x1 white SRV), flush on SRV or `BlendMode` transitions, and track `lastSubmittedQuadCount`, `lastTexturedQuadCount`, and `lastDrawCallCount`.
+  - `Native/CMakeLists.txt`:
+    - Added `option(PREY_HUD_ENABLE_D3D11 "Enable Win64 D3D11 HUD overlay adapter" ON)` on Win64 when `TARGET PreyRendererD3D11`, defining `PP_HUD_ENABLE_D3D11=1` and linking `PreyRendererD3D11` and `d3d11` publicly into `PreyAudioHud`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `testHudD3D11OverlayWarp()` under `PP_HUD_ENABLE_D3D11`: creates a WARP D3D11 device/context, initializes `D3D11Renderer` and `HudD3D11Overlay`, uploads a synthetic RGBA8 `TextureUploadPlan` under `"0001-hud_reticle.stx"`, renders a live `LiveAudioHudIntegration::updateFromFieldTick` draw list + textured reticle quad to a 128x128 offscreen RGBA8 RTV, verifies batch flushing and textured SRV routing, reads back rendered pixels to prove non-zero output, and verifies `clearTextureCache()`.
+    - Added `#undef far` and `#undef small` next to `#undef near` to avoid Windows header macro collisions in `audio_hud_tests.cpp`.
+- **Verification**:
+  - Configure `2830`: Release x64 succeeded cleanly (`Exit=0`, `1.05s`).
+  - Build `2833`: Release x64 succeeded cleanly (`Exit=0`, `12.59s`, including `PreyAudioHud.lib` with `PP_HUD_ENABLE_D3D11=1` and `PreyAudioHudTests.exe`).
+    - Intermediate builds: `2831` (`StexTexture::loadFile` -> `Reader` + `StexTexture`), `2832` (`minwindef.h` `small` macro collision) — both resolved before `2833`.
+  - Full CTest `2834` (no filter, 88 tests): `88/88` passed (`100%`, `24.16 sec`, `Exit=0`, including `audio_hud_synthetic` running the WARP D3D11 overlay test in `1.50 sec`).
+
+## Turn 202 — Corpus STX Upload + Live FieldTick WARP Render + WASAPI Endpoint Probe
+- **Changed**:
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Extended `runCorpusTests()` under `PP_HUD_ENABLE_D3D11` with an end-to-end corpus integration test that loads the real WAV/SSS/STX corpus into `LiveAudioHudIntegration`, uploads all corpus STX textures via `HudD3D11Overlay::loadStexDirectory()` on a WARP `ID3D11Device`, runs a live `FieldTickResult` frame (with actor blip, callbox, aiming, hurt flash, night vision, and footstep trigger), draws the resulting overlay to a 256x256 RGBA8 RTV, and verifies non-zero pixel readback and textured SRV routing.
+- **Verification**:
+  - Build `2850`: Release x64 succeeded cleanly (`Exit=0`, `10.48s`).
+  - Full CTest `2851` (no filter, 88 tests): `88/88` passed (`100%`, `23.00 sec`, `Exit=0`, `audio_hud_synthetic` 1.57s, `audio_hud_corpus` 2.01s, `audio_hud_wasapi_smoke` 0.03s).
+  - Verbose `audio_hud_corpus` output:
+    - `HUD_D3D11_CORPUS uploaded=307 stxErrors=0 quads=24 texturedQuads=18 drawCalls=19 litPixels=65536`
+  - Headless WASAPI render endpoint probe (`PreyAudioWasapiSmoke.exe --probe`):
+    - `WASAPI_PROBE initialized=1 status=WASAPI shared-mode event-driven render pump running`
+    - `AUDIO_HUD_WASAPI_SMOKE passed`
+
+## Implemented (Turn 203)
+
+### 1. Live Ambient & Weather Audio Bridge Wiring (`Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`)
+- Wired `LiveAudioHudConfig::enableAmbientLoop` directly to `SoundRuntime::setAmbientSoundsEnabled()` in both `LiveAudioHudIntegration` constructors and per-frame in `updateFromFieldTick()`.
+- Added `weatherElement`, `weatherIntensity`, and `thunderTrigger` to `LiveAudioHudFrameInputs`, plus `weatherLoopActive` and `thunderPlayed` / `thunderEventsDispatched` reporting in `LiveAudioHudFrameResult` and `LiveAudioHudStats`.
+- Drove `SoundRuntime::weather()` (`WeatherAudioController`) per frame when `enableWeatherAudio && enableAmbientLoop` are enabled: starts/updates the active weather bed loop, stops it cleanly when cleared or disabled, and dispatches deterministic thunder one-shots when triggered.
+
+### 2. Integration & Depth-Preservation Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testLiveAudioHudIntegration()` to cover live `WeatherElementRain` loop activation, deterministic `thunder01` dispatch, and clean teardown when `weatherElement` is cleared.
+- Extended `testHudD3D11OverlayWarp()` to bind a `128x128` `DXGI_FORMAT_D32_FLOAT` DSV cleared to `0.5f` and verify via staging readback that `HudD3D11Overlay::draw()` leaves all scene depth pixels untouched (`alteredDepth == 0`).
+
+## Verification (Turn 203)
+- Build `2860` (`Run-AudioHud.ps1 -Action build -Num 2860`): Release x64 succeeded cleanly (`Exit=0`, `13.73s`).
+- Full CTest `2861` (no filter, 88 tests): `88/88` passed (`100%`, `21.82 sec`, `Exit=0`, `audio_hud_synthetic` 1.55s).
+
+## Implemented (Turn 204 — Live Loop Viewport Resize & Software Audio Fallback)
+- `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+  - Added `LiveAudioHudIntegration::setViewportSize(float width, float height)` to keep `config_` and `AudioHudSession::hud().config()` synchronized on window/swapchain resize while ignoring non-finite or non-positive sizes.
+  - Added graceful software mixer fallback when `useWasapiIfAvailable` is requested and WASAPI is disabled at compile time or fails `initializeOutput()` at runtime, tracked via `LiveAudioHudStats::usingSoftwareFallback` and `isSoftwareFallbackActive()` (preserved across `reset()`).
+  - Passed the already-computed `ListenerState` into `dispatchFieldAudioCues()` instead of recomputing it per cue inside the frame loop.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testLiveAudioHudIntegration()` to verify `setViewportSize(1280, 720)` + invalid size rejection, software fallback activation when WASAPI is disabled/unavailable, live cue dispatch under fallback, and `reset()` preserving `usingSoftwareFallback`.
+
+## Verification (Turn 204)
+- Build `2874` (`Run-AudioHud.ps1 -Action build -Num 2874`): Release x64 succeeded cleanly (`Exit=0`, `10.27s`).
+- Full CTest `2875` (no filter, 88 tests): `88/88` passed (`100%`, `24.23 sec`, `Exit=0`).
+
+## Implemented (Turn 205 — BackendProxy Fix for Seamless WASAPI Fallback)
+- `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+  - Fixed a real integration bug where switching `activeBackend_` from `ownedWasapi_` to `ownedSoftware_` on `initializeOutput()` fallback left `AudioHudSession` / `SoundRuntime` holding a reference to the uninitialized `ownedWasapi_` instance.
+  - Added internal forwarding `LiveAudioHudIntegration::BackendProxy` (bound once into `AudioHudSession`) and updated `backendProxy_->setTarget(activeBackend_)` whenever `activeBackend_` changes in `initializeOutput()`, so callbox, equipment, pain/death, stasis-mine beep, weather, and `reset()` calls all route seamlessly to the live backend.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended the software-fallback check in `testLiveAudioHudIntegration()` to assert `session().sound().backend().activeVoiceCount() == backend().activeVoiceCount()` both during active fallback cue dispatch and after `reset()`.
+
+## Verification (Turn 205)
+- Build `2880` (`Run-AudioHud.ps1 -Action build -Num 2880`): Release x64 succeeded cleanly (`Exit=0`, `15.76s`).
+- Full CTest `2881` (no filter, 88 tests): `88/88` passed (`100%`, `23.10 sec`, `Exit=0`, `audio_hud_synthetic` 1.53s).
+
+## Implemented (Turn 206 — `HudD3D11Overlay` RTV & `ProductionD3D11Submitter` Overloads + Target Sanitization)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Refactored `HudD3D11Overlay::draw` into a private `drawImpl<Submitter>` helper that sanitizes the target (`depthTarget = nullptr`, `boundaryFog = nullptr`, `farClipGuard.enabled = false`) so 2D HUD overlay draws never touch scene depth or inherit scene boundary fog even when passed a live 3D scene pass target.
+  - Added swapchain/backbuffer RTV convenience overloads (`ID3D11RenderTargetView*`, `viewportWidth`, `viewportHeight`) rejecting null RTVs and non-positive or non-finite viewport dimensions with `E_INVALIDARG`.
+  - Added `d3d11::ProductionD3D11Submitter` overloads (both `OffscreenPassTarget` and RTV convenience overload) so the live executable can draw HUD overlays through either `D3D11Renderer` or `ProductionD3D11Submitter`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify null-RTV and zero-width rejection, `D3D11Renderer` RTV overload, `ProductionD3D11Submitter` target sanitization with a dirty scene target (`depthTarget != nullptr`, `farClipGuard.enabled = true`), and `ProductionD3D11Submitter` RTV overload.
+
+## Verification (Turn 206)
+- Build `2882` (`Run-AudioHud.ps1 -Action build -Num 2882`): Release x64 succeeded cleanly (`Exit=0`, `16.36s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2890` (no filter, 88 tests): `88/88` passed (`100%`, `20.63 sec`, `Exit=0`, `audio_hud_synthetic` 2.65s).
+
+## Implemented (Turn 207 — Optional Untextured Text Quad Skipping in `HudD3D11Overlay`)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added `setSkipUntexturedTextQuads(bool)` / `skipUntexturedTextQuads()` (default `false` for backward compatibility) and `lastSkippedQuadCount()` on `HudD3D11Overlay`.
+  - When enabled, `HudOverlayCategory::HudText` quads without a cached texture SRV are skipped instead of drawn as solid white 1x1 fallback rectangles over the live 3D frame; batch group initialization now defers until the first submitted quad so skipping leading text quads is safe.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify default-off behavior, skipping untextured `HudText` quads when enabled (`lastSubmittedQuadCount() + lastSkippedQuadCount() == drawList.quads.size()`), and returning `S_OK` with zero draw calls when all quads are skipped.
+
+## Verification (Turn 207)
+- Build `2901` (`Run-AudioHud.ps1 -Action build -Num 2901`): Release x64 succeeded cleanly (`Exit=0`, `16.35s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2902` (no filter, 88 tests): `88/88` passed (`100%`, `20.75 sec`, `Exit=0`, `audio_hud_synthetic` 2.76s).
+
+## Implemented (Turn 208 — Built-in 5x7 ASCII Bitmap Font Atlas in `HudD3D11Overlay`)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added UV sub-rectangle fields (`uvMinX`, `uvMinY`, `uvMaxX`, `uvMaxY`, defaulting to `[0, 1] x [0, 1]`) to `HudOverlayQuad` and updated vertex emission in `HudD3D11Overlay::drawImpl` to use them.
+  - Added `createBitmapFontAtlas()` to `HudD3D11Overlay::initialize()`, baking a self-contained 5x7 monochrome ASCII (32..126) font sheet into a 96x48 RGBA8 SRV (16x6 grid of 6x8 cells, white RGB + 0/255 alpha for vertex-color tinting) released cleanly in `shutdown()`.
+  - Added `setRenderTextGlyphs(bool)` / `renderTextGlyphs()` (default `false` for backward compatibility), `hasFontAtlas()`, and `lastTextGlyphQuadCount()`. When enabled, untextured quads carrying a non-empty `label` (mission timer, ammo string, wind readout, callbox text) expand into batched textured ASCII glyph quads sampling the built-in font SRV, skipping whitespace and taking precedence over `setSkipUntexturedTextQuads(true)`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `hasFontAtlas()`, default-off `renderTextGlyphs()`, `"02:05"` rendering as 5 batched textured glyph quads in 1 draw call, `"A B"` skipping whitespace (2 glyph quads, 1 draw call), and full `drawList` rendering with bitmap text glyphs enabled.
+
+## Verification (Turn 208)
+- Build `2911` (`Run-AudioHud.ps1 -Action build -Num 2911`): Release x64 succeeded cleanly (`Exit=0`, `17.48s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2912` (no filter, 88 tests): `88/88` passed (`100%`, `23.99 sec`, `Exit=0`, `audio_hud_synthetic` 3.22s).
+
+## Implemented (Turn 209 - Sprite/Text RGBA Normalization, UV Forwarding, and Multi-Line Glyph Wrapping)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Fixed `buildHudOverlayDrawList()` to normalize `uint8_t` `HudColorRgba` values (`0..255` -> `0.0f..1.0f`) for both `HudSpriteCommand::tint` (full RGBA multiply instead of clamping raw `tint.a` directly to `1.0f` and ignoring RGB) and `HudTextCommand::color`.
+  - Forwarded `HudSpriteCommand::uvOffsetU` / `uvWidth` into `HudOverlayQuad::uvMinX` / `uvMaxX` so scrolling compass strips and cropped bar fills sample the intended UV sub-rectangle.
+  - Updated `HudD3D11Overlay::drawImpl` bitmap text glyph emission to split multi-line labels on `'\n'` (ignoring `'\r'`), wrapping lines vertically inside the quad bounds (e.g. multi-line callbox prompts) while staying batched in a single draw call.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify multi-line label wrapping (`"AB\r\nCD"` -> 4 batched textured glyph quads, 1 draw call), sprite `uvOffsetU`/`uvWidth` forwarding, sprite `uint8_t` RGBA tint normalization, and text `uint8_t` RGBA color normalization.
+
+## Verification (Turn 209)
+- Build `2915` (`Run-AudioHud.ps1 -Action build -Num 2915`): Release x64 succeeded cleanly (`Exit=0`, `14.74s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2916` (no filter, 88 tests): `88/88` passed (`100%`, `22.88 sec`, `Exit=0`, `audio_hud_synthetic` 3.17s).
+
+## Implemented (Turn 210 - Multi-Line Text Quad Sizing Parity in `buildHudOverlayDrawList`)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Fixed `buildHudOverlayDrawList()` to size `HudTextCommand` quads by `maxCols * fallbackTextCharWidth` by `lineCount * fallbackTextHeight` (splitting on `'\n'` and stripping trailing `'\r'`), matching `HudD3D11Overlay::drawImpl()` multi-line glyph wrapping so multi-line callbox/HUD labels do not stretch horizontally or squash vertically.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `"Line 1\r\nLongerLine"` produces a quad sized `80x28` (`10 cols x 2 lines` at `8x14`).
+
+## Verification (Turn 210)
+- Build `2917` (`Run-AudioHud.ps1 -Action build -Num 2917`): Release x64 succeeded cleanly (`Exit=0`, `13.85s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2918` (no filter, 88 tests): `88/88` passed (`100%`, `24.97 sec`, `Exit=0`, `audio_hud_synthetic` 3.14s).
+
+## Implemented (Turn 211 - Wrap Sampler Mode for Scrolling HUD Quads)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Updated `HudD3D11Overlay::drawImpl()` to select `pp::AddressMode::Wrap` for quads whose horizontal UVs extend outside `[0, 1]` (e.g. scrolling `hud_compass` strips wrapping across North 0°/360°), keeping `pp::AddressMode::Clamp` for standard bounded quads and flushing batches on `addressU` transitions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify clamped `[0, 1]` and wrapping `[0.75, 1.25]` quads sharing the same SRV split into 2 draw calls.
+
+## Verification (Turn 211)
+- Build `2919` (`Run-AudioHud.ps1 -Action build -Num 2919`): Release x64 succeeded cleanly (`Exit=0`, `14.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2920` (no filter, 88 tests): `88/88` passed (`100%`, `25.47 sec`, `Exit=0`, `audio_hud_synthetic` 3.28s).
+
+## Implemented (Turn 212 - Preserve Un-darkened `spriteTint` for Textured STX Overlay SRVs)
+- `Native/hud/hud_d3d11_overlay.hpp` / `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added `HudOverlayQuad::spriteTint` storing the pure normalized `sp.tint` RGBA (without multiplying by untextured `defaultColorForCategory()` fallback tints such as dark Optics/scope `{0.06, 0.08, 0.06}` or Radar `{0.15, 0.45, 0.22}`).
+  - Populated `spriteTint` in `buildHudOverlayDrawList()` for sprites, text, night vision, and hurt flash overlays while keeping `color` unchanged for untextured fallback quads.
+  - Updated `HudD3D11Overlay::drawImpl()` to use `q.spriteTint` when drawing against a real cached STX SRV (`isTextured == true`), ensuring authentic STX artwork renders at full brightness and color fidelity.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `spriteTint` preservation on `hud_compass` and added a WARP D3D11 pixel-readback check confirming a cached white SRV registered as `scope_tint_test` renders bright white (`> 240`) instead of being darkened by the untextured Optics fallback color.
+
+## Verification (Turn 212)
+- Build `2922` (`Run-AudioHud.ps1 -Action build -Num 2922`): Release x64 succeeded cleanly (`Exit=0`, `12.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2923` (no filter, 88 tests): `88/88` passed (`100%`, `24.80 sec`, `Exit=0`, `audio_hud_synthetic` 3.13s).
+
+## Implemented (Turn 213 - Skip All Untextured Labelled Text Quads)
+- `Native/hud/hud_d3d11_overlay.hpp` / `Native/hud/hud_d3d11_overlay.cpp`:
+  - Updated `HudD3D11Overlay::drawImpl()` so `setSkipUntexturedTextQuads(true)` (when `renderTextGlyphs_` is false) skips any untextured quad with a non-empty `label` (such as `hud_ammo_text` in `AmmoCounter` and `hud_callbox_text` in `CallBox`), not only `HudOverlayCategory::HudText`, preventing solid placeholder rectangles over ammo/callbox regions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to count all untextured `HudText` / labelled quads when verifying `skipUntexturedTextQuads(true)` on the full `drawList`, and added an isolated `skipAllLabels` check covering `hud_time`, `hud_ammo_text`, and `hud_callbox_text`.
+
+## Verification (Turn 213)
+- Build `2930` / `2932` (`Run-AudioHud.ps1 -Action build`): Release x64 succeeded cleanly (`2932` `Exit=0`, `12.30s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2931` (`audio_hud_synthetic` failed 3 glyph assertions due to reusing `textOnly` after appending skip quads; fixed in `audio_hud_tests.cpp`).
+- Full CTest `2933` (no filter, 88 tests): `88/88` passed (`100%`, `20.28 sec`, `Exit=0`).

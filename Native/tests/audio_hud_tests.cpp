@@ -3,6 +3,7 @@
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/audio_hud_session.hpp"
 #include "audio/hud_audio_bridge.hpp"
+#include "audio/live_audio_hud_integration.hpp"
 #include "audio/script_audio.hpp"
 #include "audio/sound_runtime.hpp"
 #include "audio/sound_scene.hpp"
@@ -10,11 +11,22 @@
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_callbox.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
 #include "hud/hud_font.hpp"
 #include "hud/hud_layout.hpp"
 #include "hud/hud_optics.hpp"
 #include "hud/hud_runtime.hpp"
 #include "hud/hud_screens.hpp"
+#endif
+
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+#ifdef small
+#undef small
 #endif
 
 #include <cmath>
@@ -1165,6 +1177,146 @@ void runCorpusTests(int argc, char** argv) {
                   << " residualCues=" << session.sound().boundResidualCues()
                   << " cov=" << cov.boundClips << "/" << cov.totalClips
                   << " missingCueStems=" << cov.missingCueStems.size() << "\n";
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        // End-to-end corpus integration: load real WAV/SSS/STX corpus into
+        // LiveAudioHudIntegration, upload all corpus STX textures into
+        // HudD3D11Overlay on a WARP device, run a live FieldTickResult frame,
+        // and verify textured HUD overlay draw + non-zero pixel readback.
+        {
+            pp::audio::LiveAudioHudConfig liveCfg{};
+            liveCfg.useWasapiIfAvailable = false;
+            liveCfg.viewportWidth = 256.0f;
+            liveCfg.viewportHeight = 256.0f;
+            pp::audio::LiveAudioHudIntegration live(liveCfg);
+            std::vector<std::string> liveErrors;
+            check(live.loadCorpus(waveRoot, sssRoot, texRoot, &liveErrors),
+                  "corpus LiveAudioHudIntegration::loadCorpus succeeded");
+
+            pp::d3d11::ComRef<ID3D11Device> device;
+            pp::d3d11::ComRef<ID3D11DeviceContext> context;
+            D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+            const HRESULT devHr = D3D11CreateDevice(
+                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, nullptr, 0u,
+                D3D11_SDK_VERSION, device.put(), &featureLevel, context.put());
+            check(SUCCEEDED(devHr) && device && context,
+                  "corpus WARP D3D11 device created for STX upload");
+            if (SUCCEEDED(devHr) && device && context) {
+                pp::d3d11::D3D11Renderer renderer;
+                check(SUCCEEDED(renderer.initialize(device.get(), context.get())),
+                      "corpus D3D11Renderer initialized on WARP");
+
+                pp::hud::HudD3D11Overlay overlay;
+                check(SUCCEEDED(overlay.initialize(device.get())),
+                      "corpus HudD3D11Overlay initialized on WARP");
+
+                std::vector<std::string> stxErrors;
+                const std::size_t uploaded = overlay.loadStexDirectory(texRoot, &stxErrors);
+                check(uploaded >= 300u && stxErrors.empty(),
+                      "corpus HudD3D11Overlay::loadStexDirectory uploads STX textures cleanly");
+                check(overlay.hasTexture("tsu") &&
+                          overlay.hasTexture("hud_compass") &&
+                          overlay.hasTexture("hud_icon_0"),
+                      "corpus STX cache contains tsu, hud_compass, and hud_icon_0");
+
+                pp::FieldTickResult tick{};
+                tick.walk.cameraPose.eye = {5.0f, 1.8f, 10.0f};
+                tick.walk.footPosition = {5.0f, 0.0f, 10.0f};
+                tick.walk.flyPose.yaw = 0.785398f;
+                tick.ammoInMagazine = 4u;
+                tick.magazineCapacity = 6u;
+                tick.reserveAmmo = 18u;
+                tick.sim.aiming = true;
+                tick.sim.playerHealth = 1500.0f;
+                tick.sim.hurtFlash.active = true;
+                tick.sim.hurtFlash.alpha = 0.5f;
+                tick.sim.nightVisionActive = true;
+
+                pp::FieldActorSyncState actor{};
+                actor.actorId = 7u;
+                actor.actorName = "Raptor";
+                actor.position = {20.0f, 0.0f, 35.0f};
+
+                pp::audio::LiveAudioHudFrameInputs in{};
+                in.weaponName = "Shotgun";
+                in.callboxActive = true;
+                in.callboxText = "Raptor";
+                in.nightVisionActive = true;
+                in.extraTriggers.footstep = true;
+
+                const auto frame = live.updateFromFieldTick(tick, {actor}, in);
+                check(!frame.overlay.quads.empty(),
+                      "corpus LiveAudioHudIntegration emits non-empty HUD overlay");
+                check(live.stats().framesProcessed == 1u &&
+                          live.stats().listenerUpdates == 1u &&
+                          live.stats().overlayQuadsEmitted == frame.overlay.quads.size(),
+                      "corpus LiveAudioHudIntegration stats recorded");
+
+                D3D11_TEXTURE2D_DESC rtDesc{};
+                rtDesc.Width = 256u;
+                rtDesc.Height = 256u;
+                rtDesc.MipLevels = 1u;
+                rtDesc.ArraySize = 1u;
+                rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                rtDesc.SampleDesc.Count = 1u;
+                rtDesc.Usage = D3D11_USAGE_DEFAULT;
+                rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                pp::d3d11::ComRef<ID3D11Texture2D> rtTex;
+                pp::d3d11::ComRef<ID3D11RenderTargetView> rtv;
+                check(SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
+                          SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put())),
+                      "corpus offscreen 256x256 RGBA8 RTV created");
+
+                const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                context->ClearRenderTargetView(rtv.get(), clearColor);
+
+                pp::d3d11::OffscreenPassTarget target{};
+                target.colorTarget = rtv.get();
+                target.viewport = {0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f};
+
+                const HRESULT drawHr = overlay.draw(renderer, target, frame.overlay);
+                check(SUCCEEDED(drawHr),
+                      "corpus HudD3D11Overlay::draw succeeded with real STX SRVs");
+                check(overlay.lastSubmittedQuadCount() == frame.overlay.quads.size() &&
+                          overlay.lastTexturedQuadCount() > 0u,
+                      "corpus HudD3D11Overlay rendered real textured STX HUD quads");
+
+                D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+                stageDesc.Usage = D3D11_USAGE_STAGING;
+                stageDesc.BindFlags = 0u;
+                stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+                if (SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put()))) {
+                    context->CopyResource(stageTex.get(), rtTex.get());
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                        std::size_t litPixels = 0u;
+                        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                        for (std::uint32_t y = 0; y < 256u; ++y) {
+                            const auto* row = base + y * mapped.RowPitch;
+                            for (std::uint32_t x = 0; x < 256u; ++x) {
+                                if (row[x * 4u + 0u] > 0u ||
+                                    row[x * 4u + 1u] > 0u ||
+                                    row[x * 4u + 2u] > 0u) {
+                                    ++litPixels;
+                                }
+                            }
+                        }
+                        context->Unmap(stageTex.get(), 0u);
+                        check(litPixels > 500u,
+                              "corpus WARP HUD overlay produced non-zero rendered pixels");
+                        std::cout << "HUD_D3D11_CORPUS uploaded=" << uploaded
+                                  << " stxErrors=" << stxErrors.size()
+                                  << " quads=" << overlay.lastSubmittedQuadCount()
+                                  << " texturedQuads=" << overlay.lastTexturedQuadCount()
+                                  << " drawCalls=" << overlay.lastDrawCallCount()
+                                  << " litPixels=" << litPixels << "\n";
+                    }
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -11314,6 +11466,734 @@ object HexDino
     }
 }
 
+void testLiveAudioHudIntegration() {
+    auto makeToneClip = [](const char* stem,
+                           float hz,
+                           pp::audio::AudioCueCategory cat,
+                           std::uint32_t frames = 2205u) {
+        pp::audio::AudioClip clip{};
+        clip.stem = stem;
+        clip.sampleRate = 22050u;
+        clip.category = cat;
+        clip.decodedFrames = frames;
+        clip.pcm.resize(frames);
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            const float t = static_cast<float>(i) / 22050.0f;
+            const float s = std::sin(2.0f * 3.14159265f * hz * t) * 0.5f;
+            clip.pcm[i] = static_cast<std::int16_t>(s * 32767.0f);
+        }
+        return clip;
+    };
+
+    pp::audio::SoftwareAudioMixer mixer(44100u);
+    pp::audio::LiveAudioHudConfig cfg{};
+    cfg.useWasapiIfAvailable = false;
+    cfg.sampleRate = 44100u;
+    cfg.viewportWidth = 1024.0f;
+    cfg.viewportHeight = 768.0f;
+    cfg.emitOverlayDrawList = true;
+
+    pp::audio::LiveAudioHudIntegration bridge(mixer, cfg);
+    auto& bank = bridge.session().sound().bank();
+    auto& cues = bridge.session().sound().cues();
+    bank.addClip(makeToneClip("ws-rifle-fire", 440.0f, pp::audio::AudioCueCategory::WeaponFire));
+    bank.addClip(makeToneClip("ws-rifle-load", 330.0f, pp::audio::AudioCueCategory::WeaponReload));
+    bank.addClip(makeToneClip("footstep01", 180.0f, pp::audio::AudioCueCategory::FootstepDirt));
+    bank.addClip(makeToneClip("raptor_roar", 240.0f, pp::audio::AudioCueCategory::DinoVocal));
+    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::Unknown));
+    cues.bind(std::string(pp::audio::kWeaponCueRifleFire), "ws-rifle-fire");
+    cues.bind(std::string(pp::audio::kWeaponCueRifleLoad), "ws-rifle-load");
+    cues.bind(std::string(pp::audio::kPlayerCueFootDirt), "footstep01");
+    cues.bind("raptor_roar", "raptor_roar");
+    cues.bind("ws-rifle-fire", "ws-rifle-fire");
+    cues.bind(std::string(pp::audio::kPlayerCuePain), "player-pain01");
+
+    // Populate representative FieldRuntime actors.
+    std::vector<pp::FieldActorSyncState> actors(3);
+    actors[0].actorId = 100u;
+    actors[0].actorName = "Raptor_A";
+    actors[0].position = {15.0f, 0.0f, 50.0f};
+    actors[0].defeated = false;
+    actors[0].asleep = false;
+    actors[1].actorId = 101u;
+    actors[1].actorName = "Trike_B";
+    actors[1].position = {2.0f, 0.0f, 30.0f};
+    actors[1].asleep = true;
+    actors[2].actorId = 102u;
+    actors[2].actorName = "Rex_C";
+    actors[2].position = {-5.0f, 0.0f, 40.0f};
+    actors[2].defeated = true;
+
+    // Frame 1: baseline standing frame facing North (+Z).
+    pp::FieldTickResult tick1{};
+    tick1.walk.cameraPose.eye = {10.0f, 2.0f, 20.0f};
+    tick1.walk.footPosition = {10.0f, 0.0f, 20.0f};
+    tick1.walk.flyPose.yaw = 0.0f;
+    tick1.walk.flyPose.pitch = 0.0f;
+    tick1.ammoInMagazine = 8u;
+    tick1.magazineCapacity = 8u;
+    tick1.reserveAmmo = 24u;
+    tick1.sim.playerHealth = 2000.0f;
+    tick1.mission.elapsedSeconds = 12.5;
+
+    pp::audio::LiveAudioHudFrameInputs in1{};
+    in1.dtSec = 1.0 / 60.0;
+    in1.weaponName = "rifle";
+    in1.windDirDeg = 45.0f;
+    in1.windSpeedMps = 4.0f;
+
+    const auto r1 = bridge.updateFromFieldTick(tick1, actors, in1);
+    check(near(r1.listener.position.x, 10.0f) && near(r1.listener.position.z, 20.0f),
+          "live bridge updates 3D listener position from ZoneWalkFrame");
+    check(near(r1.listener.forward.z, 1.0f) && near(r1.listener.right.x, 1.0f),
+          "live bridge computes North/East listener basis at yaw=0");
+    check(r1.snapshot.blips.size() == 3u, "live bridge forwards all FieldActorSyncState radar blips");
+    check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
+    check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
+    check(r1.overlay.ammoQuadCount > 0u, "live bridge emits ammo counter overlay quads");
+    check(!r1.overlay.quads.empty(), "live bridge emits non-empty NDC overlay draw list");
+    bool layersSorted = true;
+    for (std::size_t i = 1; i < r1.overlay.quads.size(); ++i) {
+        if (r1.overlay.quads[i].layer < r1.overlay.quads[i - 1].layer) {
+            layersSorted = false;
+            break;
+        }
+    }
+    check(layersSorted, "live bridge overlay draw list is sorted by layer");
+
+    // Frame 2: weapon fire + spatial dino vocal + player footstep cues.
+    pp::FieldTickResult tick2 = tick1;
+    tick2.ammoInMagazine = 7u;
+    tick2.sim.weapon.fired = true;
+    tick2.sim.aiming = true;
+    tick2.sim.shotHitAnimal = true;
+    {
+        pp::FieldAudioCueEvent fireCue{};
+        fireCue.soundGroup = "WeaponSounds";
+        fireCue.soundName = "ws-rifle-fire";
+        fireCue.position = tick2.walk.cameraPose.eye;
+        tick2.sim.audioCues.push_back(fireCue);
+
+        pp::FieldAudioCueEvent dinoCue{};
+        dinoCue.soundGroup = "DinoSounds";
+        dinoCue.soundName = "raptor_roar";
+        dinoCue.position = {15.0f, 1.0f, 50.0f};
+        tick2.sim.audioCues.push_back(dinoCue);
+
+        pp::FieldAudioCueEvent stepCue{};
+        stepCue.soundGroup = "PlayerSounds";
+        stepCue.soundSlot = 0u;
+        stepCue.soundName = "footstep01";
+        tick2.sim.audioCues.push_back(stepCue);
+    }
+
+    const auto r2 = bridge.updateFromFieldTick(tick2, actors, in1);
+    check(r2.fieldSoundEvents.size() == 3u,
+          "live bridge dispatches weapon, dino vocal, and player footstep cues");
+    check(mixer.activeVoiceCount() >= 3u,
+          "live bridge activates voices on backend mixer for dispatched cues");
+    std::vector<float> pcm;
+    mixer.mixFloat(512u, pcm);
+    float peak = 0.0f;
+    for (float s : pcm) {
+        const float a = std::fabs(s);
+        if (a > peak) peak = a;
+    }
+    check(peak > 1e-4f, "live bridge produces non-zero mixed stereo audio output");
+
+    // Frame 3: optics (scope) + callbox + night vision + hurt flash.
+    pp::FieldTickResult tick3 = tick2;
+    tick3.sim.audioCues.clear();
+    tick3.sim.playerDamageTaken = 200.0f;
+    tick3.sim.playerHealth = 1800.0f;
+    tick3.sim.hurtFlash.active = true;
+    tick3.sim.hurtFlash.alpha = 0.8f;
+    tick3.sim.nightVisionActive = true;
+
+    pp::audio::LiveAudioHudFrameInputs in3 = in1;
+    in3.scopeActive = true;
+    in3.nightVisionActive = true;
+    in3.callboxActive = true;
+    in3.callboxText = "Raptor Call";
+
+    const auto r3 = bridge.updateFromFieldTick(tick3, actors, in3);
+    check(r3.nightVisionActive && r3.overlay.nightVisionActive,
+          "live bridge activates night-vision overlay indicator");
+    check(r3.hurtFlashActive && r3.overlay.hurtFlashActive,
+          "live bridge activates hurt/blood flash overlay on player damage");
+    check(r3.overlay.callBoxActive, "live bridge emits callbox overlay quads");
+    check(bridge.stats().framesProcessed == 3u &&
+              bridge.stats().listenerUpdates == 3u &&
+              bridge.stats().fieldAudioCuesDispatched == 3u &&
+              bridge.stats().hurtFlashFrames == 1u &&
+              bridge.stats().nightVisionFrames == 1u,
+          "live bridge tracks accurate per-frame stats");
+
+    // Frame 4: ambient weather loop + deterministic thunder trigger.
+    bank.addClip(makeToneClip("rain", 120.0f, pp::audio::AudioCueCategory::AmbientLoop));
+    bank.addClip(makeToneClip("thunder01", 80.0f, pp::audio::AudioCueCategory::WeatherThunder));
+    pp::audio::WeatherAudioConfig wcfg{};
+    pp::audio::WeatherElementAudio rainElem{};
+    rainElem.name = "WeatherElementRain";
+    rainElem.loopSoundStem = "rain";
+    rainElem.loopMinVolumeMb = -2000;
+    rainElem.minElements = 0;
+    rainElem.maxElements = 100;
+    rainElem.hasThunder = true;
+    rainElem.isWet = true;
+    wcfg.elements.push_back(rainElem);
+    pp::audio::WeatherThunderEntry th{};
+    th.key = "Thunder00";
+    th.minPrecip = 0.0f;
+    th.maxPrecip = 1.0f;
+    th.soundRef = "Weather:thunder01";
+    th.soundStem = "thunder01";
+    wcfg.thunder.push_back(th);
+    bridge.session().sound().weather().setConfig(wcfg);
+
+    pp::audio::LiveAudioHudFrameInputs in4 = in1;
+    in4.weatherElement = "WeatherElementRain";
+    in4.weatherIntensity = 0.8f;
+    in4.thunderTrigger = true;
+    const auto r4 = bridge.updateFromFieldTick(tick1, actors, in4);
+    check(r4.weatherLoopActive && bridge.stats().weatherLoopActive,
+          "live bridge starts weather loop from LiveAudioHudFrameInputs");
+    check(r4.thunderPlayed && bridge.stats().thunderEventsDispatched == 1u,
+          "live bridge dispatches weather thunder one-shot on trigger");
+
+    // Frame 5: clearing weatherElement stops the weather loop cleanly.
+    pp::audio::LiveAudioHudFrameInputs in5 = in1;
+    in5.weatherElement.clear();
+    in5.thunderTrigger = false;
+    const auto r5 = bridge.updateFromFieldTick(tick1, actors, in5);
+    check(!r5.weatherLoopActive && !bridge.stats().weatherLoopActive,
+          "live bridge stops weather loop when weatherElement is cleared");
+
+    // Dynamic viewport resize updates both config and emitted overlay dimensions.
+    bridge.setViewportSize(1280.0f, 720.0f);
+    bridge.setViewportSize(0.0f, -10.0f); // ignored
+    const auto rResize = bridge.updateFromFieldTick(tick1, actors, in5);
+    check(near(bridge.config().viewportWidth, 1280.0f) &&
+              near(bridge.config().viewportHeight, 720.0f) &&
+              near(rResize.overlay.viewportWidth, 1280.0f) &&
+              near(rResize.overlay.viewportHeight, 720.0f),
+          "live bridge setViewportSize updates overlay NDC dimensions and ignores invalid input");
+
+    // Reset clears stats and session state cleanly.
+    bridge.reset();
+    check(bridge.stats().framesProcessed == 0u &&
+              bridge.stats().fieldAudioCuesDispatched == 0u,
+          "live bridge reset clears runtime stats");
+
+    // Owning bridge requesting WASAPI gracefully falls back to SoftwareAudioMixer
+    // when WASAPI is disabled/unavailable at runtime.
+    pp::audio::LiveAudioHudConfig fbCfg{};
+    fbCfg.useWasapiIfAvailable = true;
+    fbCfg.viewportWidth = 800.0f;
+    fbCfg.viewportHeight = 600.0f;
+    pp::audio::LiveAudioHudIntegration fbBridge(fbCfg);
+    const bool wasapiOk = fbBridge.initializeOutput();
+    if (!wasapiOk) {
+        check(fbBridge.isSoftwareFallbackActive() &&
+                  fbBridge.stats().usingSoftwareFallback &&
+                  !fbBridge.isWasapiActive(),
+              "live bridge activates software fallback when WASAPI initializeOutput fails");
+        fbBridge.session().sound().bank().addClip(
+            makeToneClip("ws-rifle-fire", 440.0f, pp::audio::AudioCueCategory::WeaponFire));
+        fbBridge.session().sound().cues().bind("ws-rifle-fire", "ws-rifle-fire");
+        const auto rFb = fbBridge.updateFromFieldTick(tick2, actors, in1);
+        check(!rFb.fieldSoundEvents.empty() &&
+                  fbBridge.backend().activeVoiceCount() >= 1u &&
+                  fbBridge.session().sound().backend().activeVoiceCount() ==
+                      fbBridge.backend().activeVoiceCount(),
+              "live bridge software fallback routes both field cues and session backend to active mixer");
+        fbBridge.reset();
+        check(fbBridge.isSoftwareFallbackActive() &&
+                  fbBridge.stats().framesProcessed == 0u &&
+                  fbBridge.session().sound().backend().activeVoiceCount() == 0u,
+              "live bridge reset preserves software fallback state while clearing voices and frame stats");
+    }
+
+    // Degenerate viewport fallback in buildHudOverlayDrawList.
+    const auto safeList = pp::hud::buildHudOverlayDrawList(
+        r1.sessionStep, 0.0f, -50.0f, true);
+    check(safeList.viewportWidth > 0.0f && safeList.viewportHeight > 0.0f &&
+              safeList.nightVisionActive,
+          "buildHudOverlayDrawList falls back to positive viewport for degenerate input");
+}
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+void testHudD3D11OverlayWarp() {
+    pp::d3d11::ComRef<ID3D11Device> device;
+    pp::d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+    const HRESULT devHr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_WARP,
+        nullptr,
+        0u,
+        nullptr,
+        0u,
+        D3D11_SDK_VERSION,
+        device.put(),
+        &featureLevel,
+        context.put());
+    check(SUCCEEDED(devHr) && device && context,
+          "WARP D3D11 device creation succeeded for HUD overlay test");
+    if (FAILED(devHr) || !device || !context) {
+        return;
+    }
+
+    pp::d3d11::D3D11Renderer renderer;
+    check(SUCCEEDED(renderer.initialize(device.get(), context.get())),
+          "D3D11Renderer initialized on WARP device");
+
+    pp::hud::HudD3D11Overlay overlay;
+    check(SUCCEEDED(overlay.initialize(device.get())),
+          "HudD3D11Overlay initialized with 1x1 white fallback SRV");
+    check(overlay.isInitialized() && overlay.loadedTextureCount() == 0u,
+          "HudD3D11Overlay starts with empty STX texture cache");
+
+    // Upload a synthetic RGBA8 TextureUploadPlan for the reticle sprite.
+    pp::TextureUploadPlan plan{};
+    plan.width = 4u;
+    plan.height = 4u;
+    plan.sourceFormat = pp::StexFormat::Rgb888;
+    plan.alphaSemantics = pp::StexAlphaSemantics::Opaque;
+    plan.mipPolicy = pp::TextureMipPolicy::BaseOnly;
+    pp::TextureUploadLevel lvl{};
+    lvl.level = 0u;
+    lvl.width = 4u;
+    lvl.height = 4u;
+    lvl.rowPitch = 4u * 4u;
+    lvl.slicePitch = 4u * 4u * 4u;
+    lvl.rgba.resize(lvl.slicePitch, 0u);
+    for (std::size_t i = 0; i < 4u * 4u; ++i) {
+        lvl.rgba[i * 4u + 0u] = 64u;
+        lvl.rgba[i * 4u + 1u] = 255u;
+        lvl.rgba[i * 4u + 2u] = 96u;
+        lvl.rgba[i * 4u + 3u] = 255u;
+    }
+    plan.levels.push_back(std::move(lvl));
+    check(SUCCEEDED(overlay.registerTexturePlan("0001-hud_reticle.stx", plan)),
+          "HudD3D11Overlay registers normalized TextureUploadPlan SRV");
+    check(overlay.loadedTextureCount() == 1u &&
+              overlay.hasTexture("hud_reticle") &&
+              overlay.hasTexture("0001-hud_reticle.stx"),
+          "HudD3D11Overlay texture cache normalizes STX stems");
+
+    // Build a live overlay draw list from FieldTickResult.
+    pp::audio::LiveAudioHudConfig cfg{};
+    cfg.useWasapiIfAvailable = false;
+    cfg.viewportWidth = 128.0f;
+    cfg.viewportHeight = 128.0f;
+    pp::audio::LiveAudioHudIntegration bridge(cfg);
+    pp::FieldTickResult tick{};
+    tick.walk.cameraPose.eye = {0.0f, 1.8f, 0.0f};
+    tick.walk.footPosition = {0.0f, 0.0f, 0.0f};
+    tick.ammoInMagazine = 5u;
+    tick.magazineCapacity = 6u;
+    tick.reserveAmmo = 18u;
+    tick.sim.playerHealth = 1800.0f;
+    tick.sim.hurtFlash.active = true;
+    tick.sim.hurtFlash.alpha = 0.65f;
+    tick.sim.nightVisionActive = true;
+
+    pp::audio::LiveAudioHudFrameInputs in{};
+    in.callboxActive = true;
+    in.callboxText = "Raptor";
+    in.nightVisionActive = true;
+    const auto frame = bridge.updateFromFieldTick(tick, {}, in);
+    check(!frame.overlay.quads.empty(),
+          "WARP HUD overlay test generated non-empty draw list");
+
+    // Append a quad matching our cached STX stem to guarantee textured batch routing.
+    pp::hud::HudOverlayDrawList drawList = frame.overlay;
+    pp::hud::HudOverlayQuad texQuad{};
+    texQuad.x = 48.0f;
+    texQuad.y = 48.0f;
+    texQuad.width = 32.0f;
+    texQuad.height = 32.0f;
+    texQuad.ndcMinX = -0.25f;
+    texQuad.ndcMinY = -0.25f;
+    texQuad.ndcMaxX = 0.25f;
+    texQuad.ndcMaxY = 0.25f;
+    texQuad.layer = 50;
+    texQuad.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+    texQuad.category = pp::hud::HudOverlayCategory::Reticle;
+    texQuad.stem = "hud_reticle";
+    texQuad.color = {1.0f, 1.0f, 1.0f, 1.0f};
+    drawList.quads.push_back(texQuad);
+
+    D3D11_TEXTURE2D_DESC rtDesc{};
+    rtDesc.Width = 128u;
+    rtDesc.Height = 128u;
+    rtDesc.MipLevels = 1u;
+    rtDesc.ArraySize = 1u;
+    rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    rtDesc.SampleDesc.Count = 1u;
+    rtDesc.Usage = D3D11_USAGE_DEFAULT;
+    rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    pp::d3d11::ComRef<ID3D11Texture2D> rtTex;
+    pp::d3d11::ComRef<ID3D11RenderTargetView> rtv;
+    check(SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
+              SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put())),
+          "offscreen 128x128 RGBA8 RTV created");
+
+    const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    context->ClearRenderTargetView(rtv.get(), clearColor);
+
+    // Create and clear a D32_FLOAT depth buffer to 0.5f to confirm the overlay
+    // pass does not disturb scene depth values.
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = 128u;
+    depthDesc.Height = 128u;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    pp::d3d11::ComRef<ID3D11Texture2D> depthTex;
+    pp::d3d11::ComRef<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(device->CreateTexture2D(&depthDesc, nullptr, depthTex.put())) &&
+              SUCCEEDED(device->CreateDepthStencilView(depthTex.get(), nullptr, dsv.put())),
+          "offscreen 128x128 D32_FLOAT DSV created for depth-preservation check");
+    if (dsv) {
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 0.5f, 0u);
+    }
+
+    pp::d3d11::OffscreenPassTarget target{};
+    target.colorTarget = rtv.get();
+    target.depthTarget = dsv.get();
+    target.viewport = {0.0f, 0.0f, 128.0f, 128.0f, 0.0f, 1.0f};
+
+    const HRESULT drawHr = overlay.draw(renderer, target, drawList);
+    check(SUCCEEDED(drawHr), "HudD3D11Overlay::draw succeeded on WARP device");
+    check(overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+          "HudD3D11Overlay submitted every quad in draw list");
+    check(overlay.lastTexturedQuadCount() >= 1u,
+          "HudD3D11Overlay routed cached STX stem through textured SRV");
+    check(overlay.lastDrawCallCount() >= 2u,
+          "HudD3D11Overlay flushed separate batches for SRV/blend transitions");
+
+    // Verify scene depth buffer remains untouched at 0.5f after HUD overlay pass.
+    if (depthTex) {
+        D3D11_TEXTURE2D_DESC depthStageDesc = depthDesc;
+        depthStageDesc.Usage = D3D11_USAGE_STAGING;
+        depthStageDesc.BindFlags = 0u;
+        depthStageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        pp::d3d11::ComRef<ID3D11Texture2D> depthStageTex;
+        if (SUCCEEDED(device->CreateTexture2D(&depthStageDesc, nullptr, depthStageTex.put()))) {
+            context->CopyResource(depthStageTex.get(), depthTex.get());
+            D3D11_MAPPED_SUBRESOURCE dm{};
+            if (SUCCEEDED(context->Map(depthStageTex.get(), 0u, D3D11_MAP_READ, 0u, &dm))) {
+                std::size_t alteredDepth = 0u;
+                const auto* base = static_cast<const std::uint8_t*>(dm.pData);
+                for (std::uint32_t y = 0; y < 128u; ++y) {
+                    const auto* row = reinterpret_cast<const float*>(base + y * dm.RowPitch);
+                    for (std::uint32_t x = 0; x < 128u; ++x) {
+                        if (std::fabs(row[x] - 0.5f) > 1e-6f) {
+                            ++alteredDepth;
+                        }
+                    }
+                }
+                context->Unmap(depthStageTex.get(), 0u);
+                check(alteredDepth == 0u,
+                      "HudD3D11Overlay leaves D32_FLOAT scene depth buffer untouched");
+            }
+        }
+    }
+
+    // Read back center pixel to verify non-zero rendered output.
+    D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+    stageDesc.Usage = D3D11_USAGE_STAGING;
+    stageDesc.BindFlags = 0u;
+    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+    check(SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put())),
+          "staging texture created for HUD readback");
+    if (stageTex) {
+        context->CopyResource(stageTex.get(), rtTex.get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+            std::size_t litPixels = 0u;
+            const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+            for (std::uint32_t y = 0; y < 128u; ++y) {
+                const auto* row = base + y * mapped.RowPitch;
+                for (std::uint32_t x = 0; x < 128u; ++x) {
+                    if (row[x * 4u + 0u] > 0u || row[x * 4u + 1u] > 0u || row[x * 4u + 2u] > 0u) {
+                        ++litPixels;
+                    }
+                }
+            }
+            context->Unmap(stageTex.get(), 0u);
+            check(litPixels > 100u,
+                  "WARP D3D11 HUD overlay rendered non-zero pixels to offscreen target");
+        }
+    }
+
+    // Verify swapchain/backbuffer RTV convenience overload and ProductionD3D11Submitter path.
+    check(overlay.draw(renderer, nullptr, 128.0f, 128.0f, drawList) == E_INVALIDARG,
+          "HudD3D11Overlay::draw rejects null RTV");
+    check(overlay.draw(renderer, rtv.get(), 0.0f, 128.0f, drawList) == E_INVALIDARG,
+          "HudD3D11Overlay::draw rejects non-positive viewport width");
+
+    const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+          "HudD3D11Overlay::draw RTV overload succeeded on WARP device");
+
+    pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+    check(SUCCEEDED(prodSubmitter.initialize(device.get(), context.get())),
+          "ProductionD3D11Submitter initialized on WARP device");
+    if (prodSubmitter.isInitialized()) {
+        pp::d3d11::OffscreenPassTarget dirtyTarget = target;
+        dirtyTarget.farClipGuard.enabled = true;
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(prodSubmitter, dirtyTarget, drawList)) &&
+                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+              "HudD3D11Overlay::draw ProductionD3D11Submitter sanitizes dirty scene target");
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(prodSubmitter, rtv.get(), 128.0f, 128.0f, drawList)) &&
+                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+              "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
+    }
+
+    // Verify optional skipping of untextured text quads (including labelled
+    // AmmoCounter/CallBox text such as hud_ammo_text / hud_callbox_text) so
+    // live frames do not render solid placeholder rectangles over the 3D scene.
+    check(!overlay.skipUntexturedTextQuads(),
+          "HudD3D11Overlay skipUntexturedTextQuads defaults to false");
+    overlay.setSkipUntexturedTextQuads(true);
+    check(overlay.skipUntexturedTextQuads(),
+          "HudD3D11Overlay setSkipUntexturedTextQuads(true) persists");
+    std::size_t expectedSkipped = 0u;
+    for (const auto& q : drawList.quads) {
+        if (!overlay.hasTexture(q.stem) &&
+            (q.category == pp::hud::HudOverlayCategory::HudText || !q.label.empty())) {
+            ++expectedSkipped;
+        }
+    }
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSkippedQuadCount() == expectedSkipped &&
+              overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size(),
+          "HudD3D11Overlay skips untextured text quads (including labelled ammo/callbox) when enabled");
+
+    pp::hud::HudOverlayDrawList textOnly{};
+    textOnly.viewportWidth = 128.0f;
+    textOnly.viewportHeight = 128.0f;
+    pp::hud::HudOverlayQuad txtQuad{};
+    txtQuad.x = 8.0f;
+    txtQuad.y = 8.0f;
+    txtQuad.width = 40.0f;
+    txtQuad.height = 14.0f;
+    txtQuad.ndcMinX = -0.875f;
+    txtQuad.ndcMaxX = -0.25f;
+    txtQuad.ndcMinY = 0.65625f;
+    txtQuad.ndcMaxY = 0.875f;
+    txtQuad.category = pp::hud::HudOverlayCategory::HudText;
+    txtQuad.stem = "hud_time";
+    txtQuad.label = "02:05";
+    textOnly.textQuadCount = 1u;
+    textOnly.quads.push_back(txtQuad);
+    pp::hud::HudOverlayDrawList skipAllLabels = textOnly;
+    pp::hud::HudOverlayQuad ammoTxtQuad = txtQuad;
+    ammoTxtQuad.category = pp::hud::HudOverlayCategory::AmmoCounter;
+    ammoTxtQuad.stem = "hud_ammo_text";
+    ammoTxtQuad.label = "rifle 5/20";
+    skipAllLabels.ammoQuadCount = 1u;
+    skipAllLabels.quads.push_back(ammoTxtQuad);
+    pp::hud::HudOverlayQuad callboxTxtQuad = txtQuad;
+    callboxTxtQuad.category = pp::hud::HudOverlayCategory::CallBox;
+    callboxTxtQuad.stem = "hud_callbox_text";
+    callboxTxtQuad.label = "Call";
+    skipAllLabels.callBoxQuadCount = 1u;
+    skipAllLabels.quads.push_back(callboxTxtQuad);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, skipAllLabels)) &&
+              overlay.lastSubmittedQuadCount() == 0u &&
+              overlay.lastSkippedQuadCount() == 3u &&
+              overlay.lastDrawCallCount() == 0u,
+          "HudD3D11Overlay returns S_OK with zero draw calls when all text/ammo/callbox labels are skipped");
+
+    // Verify built-in 5x7 ASCII bitmap font atlas renders labelled text quads
+    // as batched textured glyph quads (taking precedence over skipUntexturedTextQuads).
+    check(overlay.hasFontAtlas(), "HudD3D11Overlay initializes built-in bitmap font atlas");
+    check(!overlay.renderTextGlyphs(),
+          "HudD3D11Overlay renderTextGlyphs defaults to false");
+    overlay.setRenderTextGlyphs(true);
+    check(overlay.renderTextGlyphs(),
+          "HudD3D11Overlay setRenderTextGlyphs(true) persists");
+
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+              overlay.lastTextGlyphQuadCount() == 5u &&
+              overlay.lastSubmittedQuadCount() == 5u &&
+              overlay.lastTexturedQuadCount() == 5u &&
+              overlay.lastSkippedQuadCount() == 0u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay renders '02:05' as 5 batched textured glyph quads");
+
+    pp::hud::HudOverlayDrawList spacedText = textOnly;
+    spacedText.quads[0].label = "A B";
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, spacedText)) &&
+              overlay.lastTextGlyphQuadCount() == 2u &&
+              overlay.lastSubmittedQuadCount() == 2u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay skips space when rendering glyph quads for 'A B'");
+
+    // Multi-line label wrapping (e.g. callbox prompts) splits on '\n' and ignores '\r'.
+    pp::hud::HudOverlayDrawList multiLineText = textOnly;
+    multiLineText.quads[0].label = "AB\r\nCD";
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, multiLineText)) &&
+              overlay.lastTextGlyphQuadCount() == 4u &&
+              overlay.lastSubmittedQuadCount() == 4u &&
+              overlay.lastTexturedQuadCount() == 4u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay wraps multi-line labels into 4 batched textured glyph quads");
+
+    // Verify buildHudOverlayDrawList normalizes uint8_t sprite/text RGBA colors
+    // and forwards UV sub-rectangle fields (uvOffsetU / uvWidth).
+    {
+        pp::hud::HudFrameOutput tintFrame{};
+        pp::hud::HudSpriteCommand sp{};
+        sp.textureStem = "hud_compass";
+        sp.rect = {10.0f, 12.0f, 100.0f, 20.0f};
+        sp.tint = {255, 128, 0, 128};
+        sp.uvOffsetU = 0.25f;
+        sp.uvWidth = 0.5f;
+        sp.layer = 1;
+        tintFrame.mergedSprites.push_back(sp);
+
+        pp::hud::HudTextCommand tx{};
+        tx.id = "hud_time";
+        tx.text = "01:23";
+        tx.x = 20.0f;
+        tx.y = 40.0f;
+        tx.color = {255, 128, 64, 128};
+        tx.layer = 2;
+        tintFrame.mergedTexts.push_back(tx);
+
+        const auto tintedList = pp::hud::buildHudOverlayDrawList(tintFrame, 1024.0f, 768.0f);
+        check(tintedList.quads.size() == 2u,
+              "buildHudOverlayDrawList emits sprite and text quads");
+        const auto& spq = tintedList.quads[0];
+        const auto& txq = tintedList.quads[1];
+        check(std::fabs(spq.uvMinX - 0.25f) < 1e-5f &&
+                  std::fabs(spq.uvMaxX - 0.75f) < 1e-5f,
+              "buildHudOverlayDrawList forwards sprite uvOffsetU and uvWidth");
+        check(spq.color.b < 0.01f && spq.color.a < 0.5f && spq.color.a > 0.35f,
+              "buildHudOverlayDrawList normalizes sprite uint8_t tint RGBA");
+        check(std::fabs(spq.spriteTint.r - 1.0f) < 1e-3f &&
+                  std::fabs(spq.spriteTint.g - (128.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(spq.spriteTint.b) < 1e-3f &&
+                  std::fabs(spq.spriteTint.a - (128.0f / 255.0f)) < 1e-3f,
+              "buildHudOverlayDrawList preserves un-darkened spriteTint RGBA for textured SRVs");
+        check(std::fabs(txq.color.r - 1.0f) < 1e-3f &&
+                  std::fabs(txq.color.g - (128.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(txq.color.b - (64.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(txq.color.a - (128.0f / 255.0f)) < 1e-3f,
+              "buildHudOverlayDrawList normalizes text uint8_t color RGBA");
+
+        // Multi-line text quads must size width to max line length and height to line count.
+        pp::hud::HudFrameOutput multiFrame{};
+        pp::hud::HudTextCommand mtx{};
+        mtx.id = "hud_callbox_text";
+        mtx.text = "Line 1\r\nLongerLine";
+        mtx.x = 12.0f;
+        mtx.y = 24.0f;
+        mtx.layer = 3;
+        multiFrame.mergedTexts.push_back(mtx);
+        pp::hud::HudOverlayBuildOptions bopts{};
+        bopts.fallbackTextCharWidth = 8.0f;
+        bopts.fallbackTextHeight = 14.0f;
+        const auto multiList = pp::hud::buildHudOverlayDrawList(multiFrame, 1024.0f, 768.0f, false, 0.0f, nullptr, bopts);
+        check(multiList.quads.size() == 1u &&
+                  std::fabs(multiList.quads[0].width - 80.0f) < 1e-3f &&
+                  std::fabs(multiList.quads[0].height - 28.0f) < 1e-3f,
+              "buildHudOverlayDrawList sizes multi-line text quads by maxCols x lineCount");
+    }
+
+    // Verify scrolling quads with UVs outside [0, 1] (e.g. compass strip wrapping
+    // across North 0/360 deg) switch to AddressMode::Wrap in their own draw batch.
+    {
+        pp::hud::HudOverlayDrawList wrapList{};
+        wrapList.viewportWidth = 128.0f;
+        wrapList.viewportHeight = 128.0f;
+        pp::hud::HudOverlayQuad clampedQ{};
+        clampedQ.ndcMinX = -0.5f;
+        clampedQ.ndcMaxX = 0.0f;
+        clampedQ.ndcMinY = -0.2f;
+        clampedQ.ndcMaxY = 0.2f;
+        clampedQ.uvMinX = 0.0f;
+        clampedQ.uvMaxX = 1.0f;
+        clampedQ.stem = "unregistered_clamp";
+        clampedQ.category = pp::hud::HudOverlayCategory::Other;
+        pp::hud::HudOverlayQuad wrapQ = clampedQ;
+        wrapQ.ndcMinX = 0.0f;
+        wrapQ.ndcMaxX = 0.5f;
+        wrapQ.uvMinX = 0.75f;
+        wrapQ.uvMaxX = 1.25f;
+        wrapQ.stem = "unregistered_wrap";
+        wrapQ.category = pp::hud::HudOverlayCategory::Compass;
+        wrapList.quads.push_back(clampedQ);
+        wrapList.quads.push_back(wrapQ);
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, wrapList)) &&
+                  overlay.lastSubmittedQuadCount() == 2u &&
+                  overlay.lastDrawCallCount() == 2u,
+              "HudD3D11Overlay splits wrapping horizontal UVs into a separate Wrap-sampler batch");
+    }
+
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSubmittedQuadCount() >= overlay.lastTextGlyphQuadCount(),
+          "HudD3D11Overlay renders full drawList with bitmap text glyphs enabled");
+
+    // Verify textured SRVs use spriteTint instead of dark untextured fallback color.
+    if (stageTex) {
+        pp::TextureUploadPlan whitePlan{};
+        whitePlan.width = 1u;
+        whitePlan.height = 1u;
+        whitePlan.levels.push_back({0u, 1u, 1u, 4u, 4u, {255u, 255u, 255u, 255u}});
+        check(SUCCEEDED(overlay.registerTexturePlan("scope_tint_test", whitePlan)),
+              "HudD3D11Overlay registered white SRV for scope_tint_test");
+
+        pp::hud::HudFrameOutput scopeFrame{};
+        pp::hud::HudSpriteCommand scopeSp{};
+        scopeSp.textureStem = "scope_tint_test";
+        scopeSp.rect = {0.0f, 0.0f, 128.0f, 128.0f};
+        scopeSp.tint = {255u, 255u, 255u, 255u};
+        scopeFrame.mergedSprites.push_back(scopeSp);
+        const auto scopeList = pp::hud::buildHudOverlayDrawList(scopeFrame, 128.0f, 128.0f);
+
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, scopeList)) &&
+                  overlay.lastTexturedQuadCount() == 1u,
+              "HudD3D11Overlay draws cached scope_tint_test SRV");
+        context->CopyResource(stageTex.get(), rtTex.get());
+        D3D11_MAPPED_SUBRESOURCE sm{};
+        if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &sm))) {
+            const auto* px = static_cast<const std::uint8_t*>(sm.pData) + 64u * sm.RowPitch + 64u * 4u;
+            const bool brightWhite = (px[0] > 240u && px[1] > 240u && px[2] > 240u);
+            context->Unmap(stageTex.get(), 0u);
+            check(brightWhite,
+                  "textured Optics/scope SRV renders at full brightness using spriteTint");
+        }
+    }
+
+    overlay.setRenderTextGlyphs(false);
+    overlay.setSkipUntexturedTextQuads(false);
+
+    overlay.clearTextureCache();
+    check(overlay.loadedTextureCount() == 0u,
+          "HudD3D11Overlay clearTextureCache empties cached SRVs");
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -11366,6 +12246,10 @@ int main(int argc, char** argv) {
         testSessionDeployablesAndReclaim();
         testSessionDeployableLifecycle();
         testNonFiniteAndParseHardening();
+        testLiveAudioHudIntegration();
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        testHudD3D11OverlayWarp();
+#endif
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
