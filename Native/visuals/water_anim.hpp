@@ -816,6 +816,151 @@ inline std::vector<DinoTriggeredEvent> evaluateDinoAnimEvents(
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// 2c. Verified SDinosaur::vtable[43]/[44] Transition Gate & Step-Frame Cursor
+// ---------------------------------------------------------------------------
+// Mirrors original binary logic in:
+//   - SDinosaur::vtable[44] (0x0044F3EA, vt=0x005C1EA4):
+//       currentAnimSlot (+0x234), desiredAnimSlot (+0x238), animLocked (+0x2f0),
+//       12-byte anim slot table (+0x23c): { clipIndex (+0), clipName (+4), flags (+8) }.
+//       Flag 0x8 marks a non-looping clip as interruptible; unresolved clips are -1,
+//       failed lookups are cached as -2 (0xfffffffe).
+//   - SDinosaur::vtable[43] (0x0044F1B2, vt=0x005C1EA4):
+//       Reads currentClipId (word [model+0xc]) and currentFrame (0x518800(-1)).
+//       Resets lastFrame (+0x348) to -1 whenever currentClipId != lastClipId (+0x34c)
+//       or currentFrame < lastFrame (loop wrap / backwards seek).
+//       Lazily resolves step-frame clip IDs using format "Anim%s" (0x005F2D3C).
+
+inline constexpr std::uint32_t kStockDinoAnimSlotInterruptibleFlag = 0x8u; // 0x0044F499
+inline constexpr std::int32_t kStockDinoAnimClipUnresolved = -1;           // 0x0044F4B3
+inline constexpr std::int32_t kStockDinoAnimClipMissing = -2;              // 0x0044F554 (0xfffffffe)
+inline constexpr std::string_view kStockDinoAnimFormatPrefix = "Anim";     // 0x005F2D3C "Anim%s"
+
+enum class DinoAnimTransitionGateResult : std::uint8_t {
+    NoChange = 0,          // currentSlot == desiredSlot (0x0044F42B)
+    BlockedLocked = 1,     // animLocked != 0 (0x0044F43C)
+    BlockedNoModel = 2,    // model pointer == nullptr (0x0044F452)
+    WaitCurrentOneShot = 3,// animating && !looping && (flags & 0x8) == 0 (0x0044F465..0x0044F49E)
+    Proceed = 4,           // transition allowed (0x0044F4A4)
+};
+
+struct DinoAnimTransitionGateInput {
+    std::int32_t currentSlot = 0;       // [this+0x234]
+    std::int32_t desiredSlot = 0;       // [this+0x238]
+    bool animLocked = false;            // [this+0x2f0]
+    bool hasModel = true;               // [this+0x168] != nullptr
+    bool isAnimating = false;           // 0x518750()
+    bool isLooping = false;             // 0x518290(-1)
+    std::uint32_t desiredSlotFlags = 0; // [this + desiredSlot*0xc + 0x244]
+    std::int32_t desiredClipIndex = kStockDinoAnimClipUnresolved; // [this + desiredSlot*0xc + 0x23c]
+};
+
+struct DinoAnimTransitionDecision {
+    DinoAnimTransitionGateResult result = DinoAnimTransitionGateResult::NoChange;
+    bool shouldResolveClip = false; // true when result == Proceed && desiredClipIndex == -1
+    std::int32_t resolvedClipIndex = kStockDinoAnimClipUnresolved;
+};
+
+inline DinoAnimTransitionDecision evaluateDinoAnimTransitionGate(
+    const DinoAnimTransitionGateInput& in) noexcept {
+    DinoAnimTransitionDecision out{};
+    out.resolvedClipIndex = in.desiredClipIndex;
+    if (in.currentSlot == in.desiredSlot) {
+        out.result = DinoAnimTransitionGateResult::NoChange;
+        return out;
+    }
+    if (in.animLocked) {
+        out.result = DinoAnimTransitionGateResult::BlockedLocked;
+        return out;
+    }
+    if (!in.hasModel) {
+        out.result = DinoAnimTransitionGateResult::BlockedNoModel;
+        return out;
+    }
+    if (in.isAnimating && !in.isLooping &&
+        (in.desiredSlotFlags & kStockDinoAnimSlotInterruptibleFlag) == 0u) {
+        out.result = DinoAnimTransitionGateResult::WaitCurrentOneShot;
+        return out;
+    }
+    out.result = DinoAnimTransitionGateResult::Proceed;
+    out.shouldResolveClip = (in.desiredClipIndex == kStockDinoAnimClipUnresolved);
+    return out;
+}
+
+inline std::int32_t cacheDinoAnimClipLookup(std::int32_t lookupResult) noexcept {
+    return (lookupResult == kStockDinoAnimClipUnresolved)
+        ? kStockDinoAnimClipMissing
+        : lookupResult;
+}
+
+inline std::string formatDinoAnimLookupKey(std::string_view suffix) {
+    std::string out;
+    out.reserve(kStockDinoAnimFormatPrefix.size() + suffix.size());
+    out.append(kStockDinoAnimFormatPrefix);
+    out.append(suffix);
+    return out;
+}
+
+struct DinoStepFrameCursor {
+    std::int32_t lastClipId = -1; // [this+0x34c]
+    std::int32_t lastFrame = -1;  // [this+0x348]
+
+    struct AdvanceResult {
+        std::int32_t prevFrame = -1;
+        bool resetTriggered = false;
+    };
+
+    // Mirrors SDinosaur::vtable[43] (0x0044F23E..0x0044F267):
+    // resets lastFrame to -1 on clip switch or loop wrap (currentFrame < lastFrame).
+    AdvanceResult advance(std::int32_t currentClipId, std::int32_t currentFrame) noexcept {
+        AdvanceResult r{};
+        if (currentClipId != lastClipId || currentFrame < lastFrame) {
+            lastFrame = -1;
+            r.resetTriggered = true;
+        }
+        r.prevFrame = lastFrame;
+        lastClipId = currentClipId;
+        lastFrame = currentFrame;
+        return r;
+    }
+
+    void reset() noexcept {
+        lastClipId = -1;
+        lastFrame = -1;
+    }
+};
+
+// Evaluates Dinosaurs.sss StepFrame events using SDinosaur::vtable[43] integer frame cursors.
+inline std::vector<DinoTriggeredEvent> evaluateStepFramesForCursor(
+    const DinoAnimProfile& profile,
+    DinoAnimState state,
+    std::int32_t currentClipId,
+    std::int32_t currentFrame,
+    DinoStepFrameCursor& cursor) {
+    std::vector<DinoTriggeredEvent> out;
+    const auto adv = cursor.advance(currentClipId, currentFrame);
+    const std::string& activeClip = profile.clipNameForState(state);
+    if (activeClip.empty() || activeClip == "xxx" || activeClip == "none") {
+        return out;
+    }
+    for (const auto& sf : profile.stepFrames) {
+        if (sf.animName != activeClip) {
+            continue;
+        }
+        const std::int32_t frameIdx = static_cast<std::int32_t>(sf.frameIndex);
+        if (frameIdx > adv.prevFrame && frameIdx <= currentFrame) {
+            out.push_back(DinoTriggeredEvent{
+                DinoTriggeredEvent::Kind::StepFrame,
+                state,
+                sf.frameIndex,
+                0.0f,
+                sf.scalePct,
+            });
+        }
+    }
+    return out;
+}
+
 // Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
 // dinosaur .ssm models without altering the 9-state DinoAnimState enum:
 //   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)

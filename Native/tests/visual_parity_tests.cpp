@@ -5968,6 +5968,80 @@ void testCrosshairRangefinderAndWeaponLifecycleSynthetic() {
           "SDWShrink deactivate hides overlay and clears arcActive");
 }
 
+void testDinoAnimGateAndStepCursorSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. SDinosaur::vtable[44] (0x0044F3EA) transition gate & clip lookup caching.
+    DinoAnimTransitionGateInput in{};
+    in.currentSlot = 2;
+    in.desiredSlot = 2;
+    check(evaluateDinoAnimTransitionGate(in).result == DinoAnimTransitionGateResult::NoChange,
+          "dino gate returns NoChange when currentSlot == desiredSlot");
+
+    in.desiredSlot = 4;
+    in.animLocked = true;
+    check(evaluateDinoAnimTransitionGate(in).result == DinoAnimTransitionGateResult::BlockedLocked,
+          "dino gate blocks transition when animLocked is true");
+
+    in.animLocked = false;
+    in.hasModel = false;
+    check(evaluateDinoAnimTransitionGate(in).result == DinoAnimTransitionGateResult::BlockedNoModel,
+          "dino gate blocks transition when model is null");
+
+    in.hasModel = true;
+    in.isAnimating = true;
+    in.isLooping = false;
+    in.desiredSlotFlags = 0u;
+    check(evaluateDinoAnimTransitionGate(in).result == DinoAnimTransitionGateResult::WaitCurrentOneShot,
+          "dino gate waits on non-looping clip without interruptible flag 0x8");
+
+    in.desiredSlotFlags = kStockDinoAnimSlotInterruptibleFlag;
+    in.desiredClipIndex = kStockDinoAnimClipUnresolved;
+    auto dec = evaluateDinoAnimTransitionGate(in);
+    check(dec.result == DinoAnimTransitionGateResult::Proceed && dec.shouldResolveClip,
+          "dino gate proceeds when interruptible flag 0x8 is set and requests lazy clip lookup");
+
+    in.desiredSlotFlags = 0u;
+    in.isLooping = true;
+    in.desiredClipIndex = 7;
+    dec = evaluateDinoAnimTransitionGate(in);
+    check(dec.result == DinoAnimTransitionGateResult::Proceed && !dec.shouldResolveClip &&
+              dec.resolvedClipIndex == 7,
+          "dino gate proceeds immediately on looping clip with cached index");
+
+    check(cacheDinoAnimClipLookup(kStockDinoAnimClipUnresolved) == kStockDinoAnimClipMissing,
+          "failed dino clip lookup caches sentinel -2 (0xfffffffe)");
+    check(cacheDinoAnimClipLookup(5) == 5,
+          "successful dino clip lookup caches resolved index");
+    check(formatDinoAnimLookupKey("walk") == "Animwalk",
+          "formatDinoAnimLookupKey matches Anim%s (0x005F2D3C)");
+
+    // 2. SDinosaur::vtable[43] (0x0044F1B2) StepFrame integer cursor & loop-wrap reset.
+    DinoAnimProfile profile{};
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Walk)] = "walk";
+    profile.stepFrames.push_back(DinoStepFrameEvent{"stepframe00", "walk", 4u, 0.75f, 0.0f, 0.0f});
+    profile.stepFrames.push_back(DinoStepFrameEvent{"stepframe01", "walk", 12u, 0.80f, 0.0f, 0.0f});
+
+    DinoStepFrameCursor cursor{};
+    auto ev0 = evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 10, 3, cursor);
+    check(ev0.empty() && cursor.lastClipId == 10 && cursor.lastFrame == 3,
+          "step cursor fires nothing before first step frame");
+    auto ev1 = evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 10, 5, cursor);
+    check(ev1.size() == 1 && ev1[0].frameIndex == 4u && approx(ev1[0].scalePct, 0.75f),
+          "step cursor fires frame 4 when advancing from 3 to 5");
+    auto ev2 = evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 10, 12, cursor);
+    check(ev2.size() == 1 && ev2[0].frameIndex == 12u && approx(ev2[0].scalePct, 0.80f),
+          "step cursor fires frame 12 inclusively");
+    // Loop wrap: currentFrame (4) < lastFrame (12) resets lastFrame to -1 so frame 4 re-fires.
+    auto evWrap = evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 10, 4, cursor);
+    check(evWrap.size() == 1 && evWrap[0].frameIndex == 4u,
+          "step cursor resets lastFrame on loop wrap (currentFrame < lastFrame)");
+    // Clip switch: different clipId resets lastFrame to -1.
+    auto evSwitch = evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 11, 4, cursor);
+    check(evSwitch.size() == 1 && evSwitch[0].frameIndex == 4u && cursor.lastClipId == 11,
+          "step cursor resets lastFrame on clip id switch");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6058,6 +6132,7 @@ int main(int argc, char** argv) {
         testScopedWeaponsShrinkArcAndDinoScaleSynthetic();
         testClaimPortalAndDinoField1d4Synthetic();
         testCrosshairRangefinderAndWeaponLifecycleSynthetic();
+        testDinoAnimGateAndStepCursorSynthetic();
     }
 
     if (g_failures != 0) {
