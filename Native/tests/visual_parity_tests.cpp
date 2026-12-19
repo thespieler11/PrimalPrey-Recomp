@@ -4,6 +4,7 @@
 #include "visuals/draw_batcher.hpp"
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
+#include "visuals/live_visuals_pipeline.hpp"
 #include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
 #include "visuals/texture_routing.hpp"
@@ -12580,6 +12581,385 @@ static void testDinoProfileAndStepFrameStrictParsingSynthetic() {
           "parseDinosaursAnimProfilesSss preserves inherited defaults and skips malformed StepFrame entries");
 }
 
+void testLiveVisualsPipelineEndToEndSynthetic() {
+    try {
+    using namespace pp::visuals;
+
+    // 1. Build synthetic ZoneVisualSession with weather, projectiles, dinosaurs, and materials.
+    constexpr std::string_view kWeatherSss = R"(
+object Weather
+{
+    set Thunder00 "0.1:1.0:[Weather:thunder01]"
+    set Lightning00 "Model_Misc:Other:Lightning1"
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set LoopMinVolume -10000
+    set HasThunder 0
+    set IsWet 0
+    set BoxSize 16
+    set IsSprite 1
+}
+object WeatherElementRain:WeatherElement
+{
+    set MapTagName "MapAllowRain"
+    set MinElements 40
+    set MaxElements 120
+    set MinAddRate 200
+    set DragFactor 0.05
+    set FallRate 9.0
+    set DropRange 0.4
+    set LoopSound "Ambient:rain"
+    set LoopMinVolume -1800
+    set HasThunder 1
+    set IsWet 1
+    set BoxSize 8
+    set LineHead "180,190,220"
+    set LineHeadTint 255
+    set LineTail "140,140,160"
+    set LineTailTint 80
+    set IsSprite 0
+    set IntensityRange 24
+}
+)";
+    constexpr std::string_view kProjectilesSss = R"(
+object ProjectileCollision
+{
+    set GroundHitClassID 1
+    set ActorHitClassID 2
+    set StaticHitClassID 3
+    set GroundHoleScale 1.0
+    set ActorHoleScale 1.0
+    set StaticHoleScale 1.0
+    set GroundSpan 5.0
+    set ActorSpan 3.0
+}
+object ProjBullet:ProjectileCollision
+{
+    set dirt_Particle00 "Dirt"
+    set animal_Particle00 "Blood"
+    set water_Particle00 "Water"
+}
+object Projectile
+{
+    set IsSonic 0
+    set IsRailgun 0
+    set Floating 0
+    set ParticleScale 1.0
+}
+object RifleProj:Projectile
+{
+    set Collision "ProjBullet"
+    set ParticleTexture "Smoke"
+}
+)";
+    constexpr std::string_view kDinosSss = R"(
+object Dinosaur
+{
+    set WalkSpeed 2.5
+    set RunSpeed 8.0
+    set DeathDropSoundDelay 0.4
+}
+object Carnivore:Dinosaur
+{
+}
+object TRex:Carnivore
+{
+    set Animstand "stand"
+    set Animwalk "walk"
+    set Animrun "run"
+    set Animhurt "hurt"
+    set Animdead "death"
+    set StepFrame00 "walk:1:100:0"
+    set DeathDropSoundDelay 2.95
+}
+)";
+
+    const WeatherProfile weatherProfile = parseWeatherSss(kWeatherSss);
+    const ProjectilesVisualTable projTable = parseProjectilesVisualSss(kProjectilesSss);
+    const auto dinoProfiles = parseDinosaursAnimProfilesSss(kDinosSss);
+
+    ZoneVisualSession session{};
+    session.weatherProfile = &weatherProfile;
+    session.projectiles = &projTable;
+    session.dinoProfiles = &dinoProfiles;
+    session.rig.materials.setFromTags("bark", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"No\"\nset TXT-RSAlphaTest \"No\"\nset TXT-RSZWrite \"Yes\"\n}\n"));
+    session.rig.materials.setFromTags("todite", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaTest \"Yes\"\nset TXT-RSAlphaRef \"128\"\nset TXT-RSZWrite \"Yes\"\n}\n"));
+    session.rig.materials.setFromTags("branches", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaTest \"Yes\"\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSAlphaRef \"128\"\nset TXT-RSCull \"None\"\n}\n"));
+    session.rig.materials.setFromTags("alpha", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZWrite \"No\"\n}\n"));
+    session.rig.materials.setFromTags("no_fog", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSFog \"No\"\n}\n"));
+    session.rig.materials.setFromTags("crosshair", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZTest \"No\"\nset TXT-RSZWrite \"No\"\n}\n"));
+    session.rig.materials.setFromTags("tsu", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZTest \"No\"\nset TXT-RSZWrite \"No\"\n}\n"));
+
+    session.report.weatherFlags.allowRain = true;
+    (void)selectSessionWeatherElement(session, false);
+    setSessionWeatherIntensity(session, 0.9f);
+    setSessionTimeOfDay(session, 360); // 06:00 sunrise
+
+    // 2. Build a synthetic flat outdoor ZoneMap + WalkRuntime + FieldRuntime with one TRex.
+    struct ZoneByteBuilder {
+        std::vector<char> data;
+        void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+        void u16(std::uint16_t v) { u8(static_cast<std::uint8_t>(v & 0xFFu)); u8(static_cast<std::uint8_t>(v >> 8u)); }
+        void u32(std::uint32_t v) { u16(static_cast<std::uint16_t>(v & 0xFFFFu)); u16(static_cast<std::uint16_t>(v >> 16u)); }
+        void f32(float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            u32(bits);
+        }
+        void raw(const std::vector<char>& v) { data.insert(data.end(), v.begin(), v.end()); }
+        void ascii(std::string_view s) { data.insert(data.end(), s.begin(), s.end()); }
+        void fill(std::size_t n) { data.insert(data.end(), n, '\0'); }
+        void str(std::string_view s) { u16(static_cast<std::uint16_t>(s.size())); ascii(s); }
+        void section(std::uint16_t type, std::uint32_t declared, const std::vector<char>& payload) {
+            u16(type); u32(declared); raw(payload);
+        }
+    };
+
+    constexpr std::uint32_t kGrid = 16u;
+    constexpr float kScale = 16.0f;
+    constexpr float kMax = static_cast<float>(kGrid) * kScale;
+    ZoneByteBuilder b, zero4, zero2, s5, s10, s12, s16, s18, s23;
+    zero4.u32(0u);
+    zero2.u16(0u);
+    b.ascii("SMAP"); b.u8(2u); b.u8(2u);
+    b.u32(kGrid); b.u32(kGrid); b.f32(kScale);
+    b.f32(0.0f); b.f32(0.0f); b.f32(0.0f); b.fill(14u); b.u32(0u);
+    s5.u32(1u); s5.str("PlayerStart");
+    s5.f32(100.0f); s5.f32(100.0f); s5.f32(2.0f);
+    s5.f32(0.0f); s5.f32(0.0f); s5.f32(0.0f); s5.fill(29u);
+    b.section(5u, static_cast<std::uint32_t>(s5.data.size() - 4u), s5.data);
+    b.section(7u, 4u, zero4.data);
+    s10.u32(0u);
+    b.section(10u, static_cast<std::uint32_t>(s10.data.size()), s10.data);
+    s12.u32(0u); s12.u32(0u);
+    b.section(12u, static_cast<std::uint32_t>(s12.data.size()), s12.data);
+    b.section(13u, 4u, zero4.data);
+    b.section(15u, 4u, zero2.data);
+    s16.u32(4u);
+    for (const pp::Point& pt : std::array<pp::Point, 4>{{
+             {0.0f, 0.0f, 0.0f}, {kMax, 0.0f, 0.0f},
+             {kMax, 0.0f, kMax}, {0.0f, 0.0f, kMax}}}) {
+        s16.f32(pt.x); s16.f32(pt.y); s16.f32(pt.z); s16.fill(12u);
+    }
+    b.section(16u, static_cast<std::uint32_t>(s16.data.size()), s16.data);
+    s18.u32(kGrid * kGrid);
+    for (std::uint32_t c = 0u; c < kGrid * kGrid; ++c) { s18.u16(2u); s18.u32(0u); s18.u32(1u); }
+    b.section(18u, static_cast<std::uint32_t>(s18.data.size()), s18.data);
+    const std::vector<char> emptySingle{0};
+    b.section(20u, 1u, emptySingle);
+    b.section(21u, 1u, emptySingle);
+    b.section(22u, 0u, zero4.data);
+    s23.u32(2u);
+    for (const auto& tri : std::array<std::array<std::uint32_t, 3>, 2>{{{0u, 1u, 3u}, {1u, 2u, 3u}}}) {
+        s23.u8(0u); s23.u8(0x07u); s23.u32(3u);
+        for (std::uint32_t v : tri) { s23.u32(v); s23.u8(255u); s23.u8(255u); s23.u8(255u); }
+        s23.u8(0u);
+    }
+    b.section(23u, static_cast<std::uint32_t>(s23.data.size()), s23.data);
+    b.u8(2u);
+    pp::Reader zoneReader(b.data);
+    const pp::ZoneMap zoneMap(zoneReader);
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.boundaryMode = pp::ZoneWalkBoundaryMode::Explicit;
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {kMax, 0.0f}, {kMax, kMax}, {0.0f, kMax},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(zoneMap, walkCfg);
+
+    pp::FieldRuntimeConfig rtCfg{};
+    rtCfg.placeAnimalsOnCreate = false;
+    rtCfg.skipUnresolvedGroundSpawns = false;
+    rtCfg.enableTerrainShotOcclusion = false;
+    rtCfg.enableTerrainSightOcclusion = false;
+    rtCfg.fallbackRngSeed = 42u;
+    rtCfg.session.weapon.magazineCapacity = 6u;
+    rtCfg.session.weapon.initialReserveAmmo = 18u;
+    rtCfg.session.weapon.reloadDurationSeconds = 0.25f;
+    rtCfg.session.weapon.fireIntervalSeconds = 0.1f;
+    rtCfg.session.weapon.maxRange = 100.0f;
+    rtCfg.session.weapon.payload = pp::makeDamageShotPayload(60.0f, false);
+    pp::FieldMissionConfig missionCfg{};
+    missionCfg.missionId = "live_visuals_test";
+    missionCfg.mapName = "synthetic";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "take_trex";
+    obj.label = "Take TRex";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "TRex";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    missionCfg.objectives.push_back(obj);
+    rtCfg.missionOverride = missionCfg;
+
+    pp::FieldLoadedActor loadedRex{};
+    loadedRex.huntSpawnIndex = 0u;
+    loadedRex.placementIndex = 0u;
+    loadedRex.playbackActorIndex = 0u;
+    loadedRex.spawn.species = pp::DinosaurSpecies::TRex;
+    loadedRex.spawn.speciesName = "TRex";
+    loadedRex.spawn.actorName = "TRex_01";
+    loadedRex.spawn.x = 100.0f;
+    loadedRex.spawn.y = 0.0f;
+    loadedRex.spawn.z = 112.0f;
+    loadedRex.spawn.yawRadians = 0.0f;
+    loadedRex.spawn.scale = 1.0f;
+    loadedRex.initialWorldBounds = pp::Bounds{{98.5f, 0.0f, 110.5f}, {101.5f, 3.0f, 113.5f}};
+    pp::WildlifeSpeciesTuning rexTuning{};
+    rexTuning.maxHealth = 100.0f;
+    rexTuning.halfExtents = {1.5f, 1.5f, 1.5f};
+    loadedRex.speciesOverride = rexTuning;
+
+    const std::vector<pp::FieldLoadedActor> loadedActors{loadedRex};
+    pp::FieldRuntime runtime = pp::FieldRuntime::create(
+        walkRuntime, nullptr, nullptr, nullptr, rtCfg, &loadedActors);
+    check(runtime.hasSession() && runtime.isValid(), "LiveVisualsPipeline test: FieldRuntime initialized");
+
+    // 3. Configure LiveVisualsPipeline.
+    LiveVisualsPipeline pipeline(&session);
+    LiveVisualsConfig pipeCfg{};
+    pipeCfg.wind.setFromMph(90.0f, 12.0f);
+    pipeCfg.minutesPerSecond = 60.0f; // 1 game hour per simulated second
+    pipeCfg.waterElevationRaw = 0.0f;
+    pipeCfg.enforceMandatoryFogWall = true;
+    pipeCfg.defaultFarClip = 120.0f;
+    pipeCfg.defaultWeaponKey = "Rifle";
+    pipeCfg.defaultDamageProjectileKey = "RifleProj";
+    pipeCfg.enableWeatherParticles = true;
+    pipeline.configure(pipeCfg);
+    pipeline.triggerLightning(1.0f);
+
+    std::vector<FloraInstanceDesc> flora{};
+    FloraInstanceDesc palm{};
+    palm.modelStem = "palm";
+    palm.materialStem = "branches";
+    palm.meshId = 1u;
+    palm.cameraDistanceRaw = 10.0f;
+    palm.groundYRaw = 0.0f;
+    flora.push_back(palm);
+
+    FloraInstanceDesc lily{};
+    lily.modelStem = "Lilly_pad.SSM";
+    lily.meshId = 2u;
+    lily.cameraDistanceRaw = 8.0f;
+    lily.groundYRaw = -0.1f;
+    lily.candidateWaterRaw = 0.0f;
+    lily.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    flora.push_back(lily);
+
+    LiveVisualsFrameInput frameIn{};
+    frameIn.dtSec = 0.05f;
+    frameIn.cameraPos = {100.0f, 1.7f, 100.0f};
+    frameIn.farClip = 96.0f; // Smaller than typical sky fog end to test mandatory fog wall clamp
+    frameIn.playerMoveSpeedMps = 4.0f;
+    frameIn.weaponKey = "Rifle";
+    frameIn.floraInstances = flora;
+    frameIn.extraMaterialStems = {"bark", "todite"};
+
+    // Frame 1: baseline step (no fire yet).
+    pp::FieldTickInput tickIn1{};
+    tickIn1.focused = true;
+    const pp::FieldTickResult tick1 = runtime.step(walkRuntime, tickIn1, 0.05f);
+    const LiveVisualsFrameOutput out1 = pipeline.stepFromFieldRuntime(runtime, tick1, frameIn);
+    const auto inv1 = validateVisualSubmission(out1.submission);
+    check(inv1.ok(), "LiveVisualsPipeline frame 1 submission passes invariants");
+    check(out1.summary.totalItems > 0u, "LiveVisualsPipeline frame 1 emits draw items");
+    check(out1.weather.activeParticles > 0, "LiveVisualsPipeline frame 1 has active rain particles");
+    check(!out1.weatherParticles.empty(), "LiveVisualsPipeline frame 1 generates weather particle box");
+    check(out1.fog.fogEnd <= out1.fog.farClip + 1e-4f, "LiveVisualsPipeline frame 1 enforces mandatory fog wall");
+    check(out1.activeDinoCount == 1u, "LiveVisualsPipeline tracks TRex dino anim instance");
+
+    const float initialRipple = out1.submission.uniforms.water.ripplePhaseRad;
+    const float initialSunElev = out1.celestial.sunElevationRad;
+    const float initialLightning = out1.weather.lightningFlash;
+    const float initialSway = out1.submission.floraInstances.empty()
+        ? 0.0f : out1.submission.floraInstances[0].windSwayOffset;
+
+    // Frame 2: fire directly at the TRex -> expect muzzle flash + impact FX + recoil kick.
+    pp::FieldTickInput tickIn2{};
+    tickIn2.focused = true;
+    tickIn2.weapon.fireHeld = true;
+    tickIn2.hasRayOverride = true;
+    tickIn2.rayOverride = pp::FieldWeaponRay{
+        pp::Point{100.0f, 1.5f, 100.0f}, pp::Point{0.0f, 0.0f, 1.0f}};
+    frameIn.weaponAiming = false;
+    const pp::FieldTickResult tick2 = runtime.step(walkRuntime, tickIn2, 0.05f);
+    const LiveVisualsFrameOutput out2 = pipeline.stepFromFieldRuntime(runtime, tick2, frameIn);
+    check(out2.weaponFiredThisFrame, "LiveVisualsPipeline frame 2 detects real weapon fire");
+    check(out2.fxSpawnedThisFrame > 0u, "LiveVisualsPipeline frame 2 spawns muzzle/impact FX");
+    check(out2.viewmodel.recoilPitchRad > 0.0f, "LiveVisualsPipeline frame 2 applies recoil pitch kick");
+    check(out2.viewmodel.recoilOffsetZ < 0.0f, "LiveVisualsPipeline frame 2 applies recoil Z kick");
+    check(validateVisualSubmission(out2.submission).ok(), "LiveVisualsPipeline frame 2 submission passes invariants");
+
+    // Step 20 more frames with reload and NightVision optic toggled.
+    LiveVisualsFrameOutput lastOut = out2;
+    bool sawReload = false;
+    bool sawOptic = false;
+    for (int i = 0; i < 20; ++i) {
+        pp::FieldTickInput ti{};
+        ti.focused = true;
+        if (i == 0) {
+            ti.weapon.reloadHeld = true;
+        }
+        if (i == 5) {
+            frameIn.activeOptic = OpticsOverlayKind::NightVision;
+            frameIn.nightVisionActive = true;
+            frameIn.opticsIntensity01 = 0.85f;
+        }
+        const pp::FieldTickResult tr = runtime.step(walkRuntime, ti, 0.05f);
+        lastOut = pipeline.stepFromFieldRuntime(runtime, tr, frameIn);
+        if (lastOut.viewmodel.reloading) sawReload = true;
+        if (lastOut.viewmodel.opticsOverlay.has_value()) sawOptic = true;
+    }
+
+    check(sawReload, "LiveVisualsPipeline mirrors real reload state");
+    check(sawOptic, "LiveVisualsPipeline activates NightVision optics overlay");
+    check(lastOut.submission.uniforms.water.ripplePhaseRad > initialRipple,
+          "LiveVisualsPipeline advances water ripple phase over time");
+    check(lastOut.celestial.sunElevationRad != initialSunElev,
+          "LiveVisualsPipeline advances celestial TOD sun elevation");
+    check(lastOut.weather.lightningFlash < initialLightning,
+          "LiveVisualsPipeline decays lightning flash over time");
+    check(lastOut.viewmodel.recoilPitchRad < out2.viewmodel.recoilPitchRad,
+          "LiveVisualsPipeline recovers recoil kick over time");
+    check(lastOut.fog.fogEnd <= lastOut.fog.farClip + 1e-4f,
+          "LiveVisualsPipeline maintains mandatory fog wall after TOD progression");
+    check(validateVisualSubmission(lastOut.submission).ok(),
+          "LiveVisualsPipeline final frame submission passes invariants");
+    if (!lastOut.submission.floraInstances.empty()) {
+        check(std::isfinite(lastOut.submission.floraInstances[0].windSwayOffset) &&
+              std::abs(lastOut.submission.floraInstances[0].windSwayOffset - initialSway) >= 0.0f,
+              "LiveVisualsPipeline keeps flora wind sway finite across progression");
+    }
+
+    // Check FX decay after stepping long enough for muzzle flash (0.08s) to expire.
+    const std::size_t peakFx = out2.activeFxCount;
+    for (int i = 0; i < 40; ++i) {
+        pp::FieldTickInput ti{};
+        ti.focused = true;
+        const pp::FieldTickResult tr = runtime.step(walkRuntime, ti, 0.05f);
+        lastOut = pipeline.stepFromFieldRuntime(runtime, tr, frameIn);
+    }
+    check(lastOut.activeFxCount < peakFx,
+          "LiveVisualsPipeline decays transient FX lifetimes cleanly");
+
+    // Verify dino transition classification helper on defeated actor.
+    pp::FieldActorSyncState deadRex{};
+    deadRex.actorId = 100u;
+    deadRex.defeated = true;
+    deadRex.vitalStatus = pp::ActorVitalStatus::Defeated;
+    check(LiveVisualsPipeline::classifyDinoAnimState(deadRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Death,
+          "LiveVisualsPipeline classifies defeated actor as Death anim state");
+    } catch (const std::exception& e) {
+        std::cerr << "EXCEPTION in testLiveVisualsPipelineEndToEndSynthetic: " << e.what() << "\n";
+        check(false, "testLiveVisualsPipelineEndToEndSynthetic threw unexpected exception");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12741,6 +13121,7 @@ int main(int argc, char** argv) {
         testDinoBlendNormalizedAndVocalDoublePromotionSynthetic();
         testSssValueToFloatOverflowFallbackSynthetic();
         testDinoProfileAndStepFrameStrictParsingSynthetic();
+        testLiveVisualsPipelineEndToEndSynthetic();
     }
 
     if (g_failures != 0) {
