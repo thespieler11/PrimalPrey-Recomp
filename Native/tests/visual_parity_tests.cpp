@@ -7100,6 +7100,97 @@ static void testZoneSessionThunderAndReflectionSynthetic() {
           "evaluateSessionWaterReflection flags underwater when cameraY < elevationRaw");
 }
 
+static void testZoneSessionDinoProfileAndParticlesSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    for (const char* stem : {"no_fog", "alpha", "bark", "branches", "todite"}) {
+        pack.materials.setFromTags(stem, VisualMaterialTags{});
+    }
+    const std::string weatherSss =
+        "object WeatherElement\n"
+        "{\n"
+        "  set HasThunder 1\n"
+        "  set MaxElements 120\n"
+        "  set Texture \"Rain\"\n"
+        "  set BoxSize 32.0\n"
+        "  set MinLength 0.5\n"
+        "  set MaxLength 1.5\n"
+        "}\n"
+        "object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "  set MapTagName \"MapAllowRain\"\n"
+        "}\n";
+    pack.weatherProfile = parseWeatherSss(weatherSss);
+
+    const std::string dinosSss =
+        "object Dinosaur\n"
+        "{\n"
+        "  set Animstand \"stand\"\n"
+        "  set Animwalk \"walk\"\n"
+        "}\n"
+        "object TRex:Dinosaur\n"
+        "{\n"
+        "  set StepFrame00 \"walk:2:100:0\"\n"
+        "  set DeathDropSoundDelay 2.95\n"
+        "}\n";
+    pack.dinoProfiles = parseDinosaursAnimProfilesSss(dinosSss);
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, flags, "dino_fx_zone");
+    check(session.dinoProfiles == &pack.dinoProfiles,
+          "initializeZoneVisualSession binds dinoProfiles pointer");
+
+    // 1. Unknown species returns null and leaves profile unbound.
+    check(bindSessionDinoProfile(session, "MissingSpecies") == nullptr &&
+              session.rig.anim.dinoProfile == nullptr,
+          "bindSessionDinoProfile returns null for unknown species");
+
+    // 2. Bind TRex profile case-insensitively and attach clip table override.
+    DinoAnimClipTable clipTable{};
+    clipTable.specs[dinoAnimStateIndex(DinoAnimState::Walk)] = {1.0f, 0.1f, true, 10u};
+    const DinoAnimProfile* bound = bindSessionDinoProfile(session, "t_rex", &clipTable);
+    check(bound != nullptr && session.rig.anim.dinoProfile == bound &&
+              approx(bound->deathDropSoundDelaySec, 2.95f),
+          "bindSessionDinoProfile attaches normalized TRex profile");
+
+    // 3. Stepping Walk fires StepFrame event that bridges into transientFx.
+    const WindState wind{45.0f, 8.0f, 3.57632f};
+    check(session.rig.anim.transitionDino(DinoAnimState::Walk),
+          "session dino transitions to Walk");
+    (void)stepZoneVisualFrame(session, 0.35f, wind);
+    const std::size_t spawnedFx = emitDinoStepFx(session, "TRex", {4.0f, 0.0f, 8.0f}, 0.0f, false);
+    check(spawnedFx >= 1u && session.transientFx.size() >= 1u,
+          "bound TRex StepFrame emits footprint FX into session.transientFx");
+
+    // 4. Null-safe when dinoProfiles is detached.
+    session.dinoProfiles = nullptr;
+    check(bindSessionDinoProfile(session, "TRex") == nullptr,
+          "bindSessionDinoProfile returns null when dinoProfiles is null");
+
+    // 5. Weather particles and deterministic parity digest.
+    setSessionWeatherIntensity(session, 0.0f);
+    const auto clearSub = stepZoneVisualFrame(session, 0.1f, wind);
+    check(generateSessionWeatherParticles(clearSub).empty(),
+          "generateSessionWeatherParticles returns empty when clear");
+
+    setSessionWeatherIntensity(session, 0.75f);
+    const auto rainSubA = stepZoneVisualFrame(session, 0.1f, wind);
+    const auto particlesA = generateSessionWeatherParticles(rainSubA, {1.0f, 2.0f, 3.0f}, 42u);
+    const auto particlesB = generateSessionWeatherParticles(rainSubA, {1.0f, 2.0f, 3.0f}, 42u);
+    check(!particlesA.empty() && particlesA.size() == particlesB.size() &&
+              approx(particlesA.front().headPos[0], particlesB.front().headPos[0]) &&
+              approx(particlesA.front().headPos[2], particlesB.front().headPos[2]),
+          "generateSessionWeatherParticles is deterministic for identical seed/camera");
+
+    const VisualSubmissionDigest dClear = computeSessionSubmissionDigest(clearSub);
+    const VisualSubmissionDigest dRainA = computeSessionSubmissionDigest(rainSubA);
+    const VisualSubmissionDigest dRainB = computeSessionSubmissionDigest(rainSubA);
+    check(dRainA.combinedHash == dRainB.combinedHash &&
+              dRainA.combinedHash != dClear.combinedHash,
+          "computeSessionSubmissionDigest is deterministic and reacts to weather state");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7207,6 +7298,7 @@ int main(int argc, char** argv) {
         testZoneSessionEquipPortalAndStepFxSynthetic();
         testZoneSessionWeaponImpactAndLightningSynthetic();
         testZoneSessionThunderAndReflectionSynthetic();
+        testZoneSessionDinoProfileAndParticlesSynthetic();
     }
 
     if (g_failures != 0) {

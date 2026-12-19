@@ -201,6 +201,7 @@ struct ZoneVisualSession {
     bool claimPortalPresent = false;
     const WeatherProfile* weatherProfile = nullptr;
     const ProjectilesVisualTable* projectiles = nullptr;
+    const std::vector<DinoAnimProfile>* dinoProfiles = nullptr;
     std::string skyboxBaseName = "sky";
     std::int32_t currentMinuteOfDay = 720;
     ZoneVisualReport report{};
@@ -241,6 +242,7 @@ inline ZoneVisualSession initializeZoneVisualSession(
     ZoneVisualSession session{};
     session.weatherProfile = &pack.weatherProfile;
     session.projectiles = &pack.projectiles;
+    session.dinoProfiles = &pack.dinoProfiles;
     session.rig.materials = pack.materials;
     session.transientFx = TransientFxQueue(transientFxCapacity);
 
@@ -470,6 +472,40 @@ inline const ThunderCue* pollSessionThunderCue(
     float cameraYRaw,
     float cameraCosViewAngle = 1.0f) noexcept {
     return computeWaterReflectionForSubmission(submission, cameraYRaw, cameraCosViewAngle);
+}
+
+// Binds a Dinosaurs.sss animation profile from session.dinoProfiles onto
+// session.rig.anim (null-safe when session.dinoProfiles is detached or unknown).
+// Optionally applies a caller-supplied DinoAnimClipTable extracted from .ssm.
+inline const DinoAnimProfile* bindSessionDinoProfile(
+    ZoneVisualSession& session,
+    std::string_view speciesName,
+    const DinoAnimClipTable* overrideClipTable = nullptr) noexcept {
+    if (!session.dinoProfiles) {
+        return nullptr;
+    }
+    const DinoAnimProfile* profile = findDinoAnimProfile(*session.dinoProfiles, speciesName);
+    if (!profile) {
+        return nullptr;
+    }
+    session.rig.anim.attachDinoProfile(profile, overrideClipTable);
+    return profile;
+}
+
+// Emits deterministic camera-centered weather particle geometry from a
+// finalized session submission's weatherRender state.
+[[nodiscard]] inline std::vector<WeatherParticleInstance> generateSessionWeatherParticles(
+    const VisualDrawSubmission& submission,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
+    std::uint32_t seed = 0x51A7E123u) {
+    return generateWeatherParticlesForSubmission(submission, cameraPos, seed);
+}
+
+// Computes a deterministic 64-bit FNV-1a parity digest for a finalized
+// session submission (frame uniforms, animations, draw queue, flora, weather).
+[[nodiscard]] inline VisualSubmissionDigest computeSessionSubmissionDigest(
+    const VisualDrawSubmission& submission) noexcept {
+    return computeSubmissionDigest(submission);
 }
 
 // Clears transient FX, resets equipment visual controllers, and clears any
