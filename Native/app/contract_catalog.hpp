@@ -15,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -148,7 +149,14 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
 
 inline std::string objectBaseId(std::string_view rawName) {
     const std::size_t colon = rawName.find(':');
-    return std::string(colon == std::string_view::npos ? rawName : rawName.substr(0, colon));
+    std::string_view base = (colon == std::string_view::npos) ? rawName : rawName.substr(0, colon);
+    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.front()))) {
+        base.remove_prefix(1);
+    }
+    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.back()))) {
+        base.remove_suffix(1);
+    }
+    return std::string(base);
 }
 
 } // namespace detail
@@ -184,6 +192,8 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
     const ContractCatalogOptions& options = ContractCatalogOptions{}) {
     std::vector<ContractCatalogEntry> out;
     out.reserve(doc.objects().size());
+    std::unordered_set<std::string> seenIds;
+    seenIds.reserve(doc.objects().size());
 
     std::int32_t nextIndex = 0;
     for (const auto& obj : doc.objects()) {
@@ -191,8 +201,14 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
             continue;
         }
         const std::string id = detail::objectBaseId(obj.name);
+        if (id.empty()) {
+            continue;
+        }
         const std::string idLower = detail::asciiLower(id);
         if (!options.includeBaseTemplate && idLower == "mission") {
+            continue;
+        }
+        if (seenIds.find(idLower) != seenIds.end()) {
             continue;
         }
 
@@ -243,6 +259,7 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
         if (!entry.selection.valid()) {
             continue;
         }
+        seenIds.insert(idLower);
         entry.selection.missionIndex = nextIndex++;
         out.push_back(std::move(entry));
     }

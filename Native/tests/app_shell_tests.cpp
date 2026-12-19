@@ -22894,6 +22894,145 @@ void testAudioCueAndHudRepeatedLoadFailureRetries() {
     CHECK(overlay2.find("error: bad catalog") != std::string::npos);
 }
 
+void testContractCatalogDuplicateIdsAndWhitespaceNames() {
+    using namespace pp::app;
+
+    const std::string sssText =
+        "object :Mission\n"
+        "{\n"
+        "    set name \"LeadingColon\"\n"
+        "}\n"
+        "object HuntAlpha:Mission\n"
+        "{\n"
+        "    set name \"First Alpha\"\n"
+        "    set mapname \"zone_a.zon\"\n"
+        "}\n"
+        "object huntalpha:Mission\n"
+        "{\n"
+        "    set name \"Duplicate Alpha\"\n"
+        "    set mapname \"zone_b.zon\"\n"
+        "}\n"
+        "object HuntBeta:Mission\n"
+        "{\n"
+        "    set name \"Beta\"\n"
+        "    set mapname \"zone_c.zon\"\n"
+        "}\n";
+    const auto doc = pp::sss::parse(sssText);
+    const auto catalog = buildContractCatalog(doc);
+    CHECK(catalog.size() == 2);
+    CHECK(catalog[0].selection.contractId == "HuntAlpha");
+    CHECK(catalog[0].selection.title == "First Alpha");
+    CHECK(catalog[0].selection.zoneFile == "zone_a.zon");
+    CHECK(catalog[0].selection.missionIndex == 0);
+    CHECK(catalog[1].selection.contractId == "HuntBeta");
+    CHECK(catalog[1].selection.missionIndex == 1);
+
+    const auto* found = findContractById(catalog, "HuntAlpha");
+    CHECK(found != nullptr);
+    CHECK(found->selection.title == "First Alpha");
+
+    // Verify briefing formatting for large and non-positive time limits.
+    CHECK(formatBriefingTimeLimit(-10) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(3661) == "61:01");
+}
+
+void testShellControllerClearsPauseAndTrophyCardsOnExit() {
+    using namespace pp::app;
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "clear_cards";
+    entry.selection.title = "Clear Cards";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.missionKey = "clear_cards:Mission";
+
+    ShellController ctrl;
+    ctrl.setCatalog({entry});
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    RawFrameInput in{};
+    in.focused = true;
+    in.setKey(AppKey::Escape, true);
+    ctrl.advanceFrame(1.0 / 60.0, in, noop);
+    CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+    CHECK(ctrl.pauseSnapshot().contractId == "clear_cards");
+
+    // PauseMenu -> MainMenu via activateMenuItemId must clear pauseSnapshot_.
+    CHECK(ctrl.activateMenuItemId("main_menu"));
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+    CHECK(ctrl.pauseSnapshot().contractId.empty());
+
+    // Enter PauseMenu again and exit via activateMenuItemId -> Exiting must clear pauseSnapshot_.
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    ctrl.advanceFrame(1.0 / 60.0, in, noop);
+    CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+    CHECK(ctrl.pauseSnapshot().contractId == "clear_cards");
+    CHECK(ctrl.activateMenuItemId("exit"));
+    CHECK(ctrl.shell().router().state() == AppState::Exiting);
+    CHECK(ctrl.pauseSnapshot().contractId.empty());
+
+    // Reset, enter TrophySummary, then leave via activateMenuItemId("main_menu") -> clears trophyCard_.
+    ctrl.reset();
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    pp::HuntSummary summary{};
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.elapsedSeconds = 42.0;
+    CHECK(ctrl.shell().router().completeHunt(summary) == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+    CHECK(ctrl.trophyCard().succeeded());
+    CHECK(ctrl.activateMenuItemId("main_menu"));
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+    CHECK(!ctrl.trophyCard().succeeded());
+    CHECK(ctrl.trophyCard().elapsedSeconds == 0.0);
+}
+
+void testWin32SysKeyKillFocusSetFocusCycle() {
+    using namespace pp::app;
+
+    Win32WindowPump pump;
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0).handled);
+    CHECK(pump.isFocused());
+
+    // Hold Alt-modified key, mouse button, partial wheel, and establish cursor anchor.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 'W', 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kLButtonDown, 0u, 0).handled);
+    const std::uintptr_t halfWheel = static_cast<std::uintptr_t>(static_cast<std::uint16_t>(60)) << 16;
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, halfWheel, 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+    const std::intptr_t pos1 = static_cast<std::intptr_t>((100u << 16) | 200u);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0u, pos1).handled);
+
+    // Focus loss clears held keys, mouse buttons, wheel remainder, and cursor anchor.
+    CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0u, 0).handled);
+    CHECK(!pump.isFocused());
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+
+    // Regain focus and move cursor far away: first move must not produce a jump delta.
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0u, 0).handled);
+    CHECK(pump.isFocused());
+    const std::intptr_t pos2 = static_cast<std::intptr_t>((500u << 16) | 600u);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0u, pos2).handled);
+
+    const RawFrameInput snap = pump.consumeFrameInput();
+    CHECK(snap.focused);
+    CHECK(!snap.hasKey(AppKey::W));
+    CHECK(!snap.hasMouse(AppMouseBtn::Left));
+    CHECK(!snap.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(approxEq(snap.mouseDeltaX, 0.0f));
+    CHECK(approxEq(snap.mouseDeltaY, 0.0f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23147,6 +23286,9 @@ int main(int argc, char** argv) {
             testPresetSwitchDiffWithCustomAspectAndClips();
             testSessionDriverIdempotentOpenSettings();
             testAudioCueAndHudRepeatedLoadFailureRetries();
+            testContractCatalogDuplicateIdsAndWhitespaceNames();
+            testShellControllerClearsPauseAndTrophyCardsOnExit();
+            testWin32SysKeyKillFocusSetFocusCycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

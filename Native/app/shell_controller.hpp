@@ -107,7 +107,9 @@ public:
             browsedContractIndex_ = index;
             briefingCard_ = buildBriefingCard(entry);
             settingsOpen_ = false;
-            syncMenuForState(shell_.router().state());
+            const AppState st = shell_.router().state();
+            syncMenuForState(st);
+            syncCardsForState(st);
             return true;
         }
         return false;
@@ -186,7 +188,9 @@ public:
             if (itemId == "exit") {
                 settingsOpen_ = false;
                 const bool ok = (shell_.router().requestExit() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             return false;
@@ -196,12 +200,16 @@ public:
             if (itemId == "start_hunt") {
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().startLoad() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             if (itemId == "back") {
                 const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             return false;
@@ -211,7 +219,9 @@ public:
             if (itemId == "resume") {
                 settingsOpen_ = false;
                 const bool ok = (shell_.router().resume() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             if (itemId == "settings") {
@@ -222,20 +232,26 @@ public:
                 settingsOpen_ = false;
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             if (itemId == "main_menu") {
                 settingsOpen_ = false;
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             if (itemId == "exit") {
                 settingsOpen_ = false;
                 const bool ok = (shell_.router().requestExit() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             return false;
@@ -245,13 +261,17 @@ public:
             if (itemId == "replay" || itemId == "restart_hunt") {
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             if (itemId == "briefing") {
                 if (shell_.router().selectedContract().valid()) {
                     const bool ok = (shell_.router().selectContract(shell_.router().selectedContract()) == TransitionResult::Ok);
-                    syncMenuForState(shell_.router().state());
+                    const AppState next = shell_.router().state();
+                    syncMenuForState(next);
+                    syncCardsForState(next);
                     return ok;
                 }
                 return false;
@@ -259,7 +279,9 @@ public:
             if (itemId == "main_menu") {
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
-                syncMenuForState(shell_.router().state());
+                const AppState next = shell_.router().state();
+                syncMenuForState(next);
+                syncCardsForState(next);
                 return ok;
             }
             return false;
@@ -310,11 +332,7 @@ public:
         AppState stateNow = shell_.router().state();
         if (stateNow != stateBefore) {
             syncMenuForState(stateNow);
-            if (stateNow == AppState::PauseMenu) {
-                pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
-            } else if (stateNow == AppState::TrophySummary && shell_.router().hasSummary()) {
-                trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
-            }
+            syncCardsForState(stateNow);
             // Prevent the same Pause key edge that entered PauseMenu from immediately cancelling out.
             edgeTracker_.reset();
         } else if (stateNow == AppState::MainMenu ||
@@ -344,12 +362,7 @@ public:
             }
         }
 
-        if (shell_.router().state() == AppState::PauseMenu) {
-            pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
-        }
-        if (shell_.router().state() == AppState::TrophySummary && shell_.router().hasSummary()) {
-            trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
-        }
+        syncCardsForState(shell_.router().state());
 
         report.stateAfter = shell_.router().state();
         report.stateChanged = (report.stateAfter != report.stateBefore);
@@ -362,6 +375,11 @@ public:
     void syncAfterExternalTransition() {
         const AppState st = shell_.router().state();
         syncMenuForState(st);
+        syncCardsForState(st);
+    }
+
+private:
+    void syncCardsForState(AppState st) {
         if (st == AppState::PauseMenu) {
             pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
         } else {
