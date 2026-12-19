@@ -6068,11 +6068,12 @@ public:
                 return finish(TransitionResult::success());
             }
             if (actionId == "filter_species") {
-                if (!hasNonWhitespace(payload)) {
+                const std::string_view trimmed = trimAscii(payload);
+                if (trimmed.empty()) {
                     trophySpeciesFilter_.clear();
                     lastStatus_ = "Cleared trophy species filter";
                 } else {
-                    trophySpeciesFilter_ = std::string(payload);
+                    trophySpeciesFilter_.assign(trimmed);
                     lastStatus_ = "Filtered trophies to " + trophySpeciesFilter_;
                 }
                 return finish(TransitionResult::success());
@@ -6083,14 +6084,15 @@ public:
                 return finish(TransitionResult::success());
             }
             if (actionId == "inspect_trophy") {
-                if (!hasNonWhitespace(payload)) {
+                const std::string_view trimmed = trimAscii(payload);
+                if (trimmed.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "trophy actor name must not be empty");
                 }
-                const auto card = inspectTrophyActor(payload);
+                const auto card = inspectTrophyActor(trimmed);
                 if (!card.has_value()) {
                     return failAndTrace(cur, cur, actionId, payload,
-                                        "trophy actor not found: " + std::string(payload));
+                                        "trophy actor not found: " + std::string(trimmed));
                 }
                 lastStatus_ = "Inspected trophy: " + card->title;
                 return finish(TransitionResult::success());
@@ -6113,7 +6115,8 @@ public:
                 return finish(TransitionResult::success());
             }
             if (actionId == "inspect_species") {
-                if (!hasNonWhitespace(payload)) {
+                const std::string_view trimmed = trimAscii(payload);
+                if (trimmed.empty()) {
                     return failAndTrace(cur, cur, actionId, payload,
                                         "species name must not be empty");
                 }
@@ -6121,10 +6124,10 @@ public:
                     return failAndTrace(cur, cur, actionId, payload,
                                         "dinopedia catalog not available");
                 }
-                const DinopediaCard* card = inspectDinopediaSpecies(payload);
+                const DinopediaCard* card = inspectDinopediaSpecies(trimmed);
                 if (!card) {
                     return failAndTrace(cur, cur, actionId, payload,
-                                        "species not found: " + std::string(payload));
+                                        "species not found: " + std::string(trimmed));
                 }
                 lastStatus_ = "Inspected species: " + card->speciesName;
                 return finish(TransitionResult::success());

@@ -118,13 +118,18 @@ inline bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
-inline bool hasNonWhitespace(std::string_view s) noexcept {
-    for (unsigned char c : s) {
-        if (!isSpaceAscii(c)) {
-            return true;
-        }
+inline std::string_view trimAscii(std::string_view s) noexcept {
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
     }
-    return false;
+    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+inline bool hasNonWhitespace(std::string_view s) noexcept {
+    return !trimAscii(s).empty();
 }
 
 inline void validateNoLineBreakOrNull(std::string_view text, const char* context) {
@@ -2151,16 +2156,18 @@ struct GameConfig {
     SaveScript script;
 
     std::string lastHunter() const {
-        return getLastSetValue(script, "last_hunter").value_or("");
+        const auto val = getLastSetValue(script, "last_hunter");
+        return val.has_value() ? std::string(detail::trimAscii(*val)) : std::string{};
     }
     void setLastHunter(std::string_view hunter) {
-        upsertSetRecord(script, "last_hunter", detail::hasNonWhitespace(hunter) ? hunter : std::string_view{}, true);
+        upsertSetRecord(script, "last_hunter", detail::trimAscii(hunter), true);
     }
     std::string lastMission() const {
-        return getLastSetValue(script, "last_mission").value_or("");
+        const auto val = getLastSetValue(script, "last_mission");
+        return val.has_value() ? std::string(detail::trimAscii(*val)) : std::string{};
     }
     void setLastMission(std::string_view mission) {
-        upsertSetRecord(script, "last_mission", detail::hasNonWhitespace(mission) ? mission : std::string_view{}, true);
+        upsertSetRecord(script, "last_mission", detail::trimAscii(mission), true);
     }
     std::optional<std::int32_t> hudEnabled() const {
         return getLastSetInt(script, "cl_hud");

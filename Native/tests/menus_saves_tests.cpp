@@ -15143,6 +15143,80 @@ static void testScreenModelsAndControllerAsciiTrimming() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testGameConfigAndDispatchActionAsciiTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. GameConfig trims leading/trailing ASCII whitespace on last_hunter / last_mission
+    //    while preserving internal spaces and normalizing whitespace-only values to empty.
+    GameConfig cfg;
+    cfg.setLastHunter(" \t Big Bob \r\v\f ");
+    pp::require(cfg.lastHunter() == "Big Bob",
+                "cfg-trim: setLastHunter trims outer ASCII whitespace and preserves inner space");
+    cfg.setLastHunter(" \t\r\n\v\f ");
+    pp::require(cfg.lastHunter().empty(),
+                "cfg-trim: setLastHunter normalizes whitespace-only value to empty");
+    upsertSetRecord(cfg.script, "last_hunter", "  ReadTrim  ", true);
+    pp::require(cfg.lastHunter() == "ReadTrim",
+                "cfg-trim: lastHunter trims raw script value on read");
+
+    cfg.setLastMission(" \t Mission11 \r\v\f ");
+    pp::require(cfg.lastMission() == "Mission11",
+                "cfg-trim: setLastMission trims outer ASCII whitespace");
+    cfg.setLastMission(" \t\r\n\v\f ");
+    pp::require(cfg.lastMission().empty(),
+                "cfg-trim: setLastMission normalizes whitespace-only value to empty");
+    upsertSetRecord(cfg.script, "last_mission", "  M12  ", true);
+    pp::require(cfg.lastMission() == "M12",
+                "cfg-trim: lastMission trims raw script value on read");
+
+    // 2. MenuController::dispatchAction trims payload for TrophyRoom filter_species /
+    //    inspect_trophy and Dinopedia inspect_species.
+    ScopedTempDir tmp("dispatch_trim_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    CareerCatalog cat;
+    const DinopediaCatalog dinoCat = DinopediaCatalog::buildFromSss(
+        "object TRex:Carnivore\n"
+        "{\n"
+        "  set desc \"Tyrant lizard\"\n"
+        "}\n");
+
+    MenuController ctrl(store, cat, &dinoCat);
+    HunterProfileState p;
+    p.name = "TrimHunter";
+    p.trophies.push_back({"TRex", "male", 5100, "zone01", "M11"});
+    pp::require(ctrl.flow().selectProfile(p).ok, "dispatch-trim: selectProfile");
+
+    pp::require(ctrl.flow().transitionTo(ScreenId::TrophyRoom).ok,
+                "dispatch-trim: enter TrophyRoom");
+    const auto filterRes = ctrl.dispatchAction("filter_species", " \t TRex \r\n ");
+    pp::require(filterRes.ok && ctrl.trophySpeciesFilter() == "TRex" &&
+                    ctrl.lastStatusMessage() == "Filtered trophies to TRex",
+                "dispatch-trim: filter_species trims payload");
+
+    const auto inspectOk = ctrl.dispatchAction("inspect_trophy", " \t Trophy-TRex-0 \r\n ");
+    pp::require(inspectOk.ok, "dispatch-trim: inspect_trophy finds trimmed actor");
+
+    const auto inspectMiss = ctrl.dispatchAction("inspect_trophy", " \t Trophy-999 \r\n ");
+    pp::require(!inspectMiss.ok &&
+                    inspectMiss.error == "trophy actor not found: Trophy-999",
+                "dispatch-trim: inspect_trophy trims unmatched actor in error");
+
+    pp::require(ctrl.flow().transitionTo(ScreenId::MainMenu).ok &&
+                    ctrl.flow().transitionTo(ScreenId::Dinopedia).ok,
+                "dispatch-trim: enter Dinopedia");
+    const auto dinoOk = ctrl.dispatchAction("inspect_species", " \t TRex \r\n ");
+    pp::require(dinoOk.ok && ctrl.lastStatusMessage() == "Inspected species: TRex",
+                "dispatch-trim: inspect_species finds trimmed species");
+
+    const auto dinoMiss = ctrl.dispatchAction("inspect_species", " \t NoSuchDino \r\n ");
+    pp::require(!dinoMiss.ok &&
+                    dinoMiss.error == "species not found: NoSuchDino",
+                "dispatch-trim: inspect_species trims unmatched species in error");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15277,6 +15351,7 @@ int main(int argc, char** argv) {
         testTrophyRoomAndAdapterAsciiTrimming();
         testSessionBridgeCareerFlowStoreAndDinopediaTrimming();
         testScreenModelsAndControllerAsciiTrimming();
+        testGameConfigAndDispatchActionAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
