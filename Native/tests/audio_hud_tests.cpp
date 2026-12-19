@@ -11934,6 +11934,34 @@ void testHudD3D11OverlayWarp() {
         }
     }
 
+    // Verify swapchain/backbuffer RTV convenience overload and ProductionD3D11Submitter path.
+    check(overlay.draw(renderer, nullptr, 128.0f, 128.0f, drawList) == E_INVALIDARG,
+          "HudD3D11Overlay::draw rejects null RTV");
+    check(overlay.draw(renderer, rtv.get(), 0.0f, 128.0f, drawList) == E_INVALIDARG,
+          "HudD3D11Overlay::draw rejects non-positive viewport width");
+
+    const float clearBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+          "HudD3D11Overlay::draw RTV overload succeeded on WARP device");
+
+    pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+    check(SUCCEEDED(prodSubmitter.initialize(device.get(), context.get())),
+          "ProductionD3D11Submitter initialized on WARP device");
+    if (prodSubmitter.isInitialized()) {
+        pp::d3d11::OffscreenPassTarget dirtyTarget = target;
+        dirtyTarget.farClipGuard.enabled = true;
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(prodSubmitter, dirtyTarget, drawList)) &&
+                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+              "HudD3D11Overlay::draw ProductionD3D11Submitter sanitizes dirty scene target");
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(prodSubmitter, rtv.get(), 128.0f, 128.0f, drawList)) &&
+                  overlay.lastSubmittedQuadCount() == drawList.quads.size(),
+              "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
+    }
+
     overlay.clearTextureCache();
     check(overlay.loadedTextureCount() == 0u,
           "HudD3D11Overlay clearTextureCache empties cached SRVs");

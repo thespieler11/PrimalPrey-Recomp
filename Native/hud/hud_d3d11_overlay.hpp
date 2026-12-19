@@ -143,11 +143,31 @@ public:
                  const d3d11::OffscreenPassTarget& target,
                  const HudOverlayDrawList& drawList);
 
+    HRESULT draw(d3d11::D3D11Renderer& renderer,
+                 ID3D11RenderTargetView* colorTarget,
+                 float viewportWidth,
+                 float viewportHeight,
+                 const HudOverlayDrawList& drawList);
+
+    HRESULT draw(d3d11::ProductionD3D11Submitter& submitter,
+                 const d3d11::OffscreenPassTarget& target,
+                 const HudOverlayDrawList& drawList);
+
+    HRESULT draw(d3d11::ProductionD3D11Submitter& submitter,
+                 ID3D11RenderTargetView* colorTarget,
+                 float viewportWidth,
+                 float viewportHeight,
+                 const HudOverlayDrawList& drawList);
+
     std::size_t lastSubmittedQuadCount() const noexcept { return lastSubmittedQuadCount_; }
     std::size_t lastTexturedQuadCount() const noexcept { return lastTexturedQuadCount_; }
     std::size_t lastDrawCallCount() const noexcept { return lastDrawCallCount_; }
 
 private:
+    template <typename Submitter>
+    HRESULT drawImpl(Submitter& submitter,
+                     const d3d11::OffscreenPassTarget& target,
+                     const HudOverlayDrawList& drawList);
     ID3D11ShaderResourceView* resolveSrv(std::string_view stem, bool& outTextured) const noexcept;
 
     ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()

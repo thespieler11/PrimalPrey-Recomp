@@ -3390,3 +3390,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 205)
 - Build `2880` (`Run-AudioHud.ps1 -Action build -Num 2880`): Release x64 succeeded cleanly (`Exit=0`, `15.76s`).
 - Full CTest `2881` (no filter, 88 tests): `88/88` passed (`100%`, `23.10 sec`, `Exit=0`, `audio_hud_synthetic` 1.53s).
+
+## Implemented (Turn 206 — `HudD3D11Overlay` RTV & `ProductionD3D11Submitter` Overloads + Target Sanitization)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Refactored `HudD3D11Overlay::draw` into a private `drawImpl<Submitter>` helper that sanitizes the target (`depthTarget = nullptr`, `boundaryFog = nullptr`, `farClipGuard.enabled = false`) so 2D HUD overlay draws never touch scene depth or inherit scene boundary fog even when passed a live 3D scene pass target.
+  - Added swapchain/backbuffer RTV convenience overloads (`ID3D11RenderTargetView*`, `viewportWidth`, `viewportHeight`) rejecting null RTVs and non-positive or non-finite viewport dimensions with `E_INVALIDARG`.
+  - Added `d3d11::ProductionD3D11Submitter` overloads (both `OffscreenPassTarget` and RTV convenience overload) so the live executable can draw HUD overlays through either `D3D11Renderer` or `ProductionD3D11Submitter`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify null-RTV and zero-width rejection, `D3D11Renderer` RTV overload, `ProductionD3D11Submitter` target sanitization with a dirty scene target (`depthTarget != nullptr`, `farClipGuard.enabled = true`), and `ProductionD3D11Submitter` RTV overload.
+
+## Verification (Turn 206)
+- Build `2882` (`Run-AudioHud.ps1 -Action build -Num 2882`): Release x64 succeeded cleanly (`Exit=0`, `16.36s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2890` (no filter, 88 tests): `88/88` passed (`100%`, `20.63 sec`, `Exit=0`, `audio_hud_synthetic` 2.65s).

@@ -475,9 +475,10 @@ ID3D11ShaderResourceView* HudD3D11Overlay::resolveSrv(std::string_view stem,
     return whiteSrv_;
 }
 
-HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
-                              const d3d11::OffscreenPassTarget& target,
-                              const HudOverlayDrawList& drawList) {
+template <typename Submitter>
+HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
+                                  const d3d11::OffscreenPassTarget& target,
+                                  const HudOverlayDrawList& drawList) {
     if (!whiteSrv_) {
         return E_UNEXPECTED;
     }
@@ -487,6 +488,15 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
     if (drawList.quads.empty()) {
         return S_OK;
     }
+
+    // Sanitize target so 2D HUD overlay draws never touch scene depth or inherit
+    // scene boundary fog, even when callers pass their live 3D scene pass target.
+    d3d11::OffscreenPassTarget overlayTarget{};
+    overlayTarget.colorTarget = target.colorTarget;
+    overlayTarget.depthTarget = nullptr;
+    overlayTarget.viewport = target.viewport;
+    overlayTarget.boundaryFog = nullptr;
+    overlayTarget.farClipGuard.enabled = false;
 
     pp::DrawBatch batch{};
     batch.source = pp::BatchSourceKind::Custom;
@@ -513,7 +523,7 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
         }
         batch.vertices = vertices;
         batch.indices = indices;
-        const HRESULT hr = renderer.submitBatch(target, batch, srv, mode);
+        const HRESULT hr = submitter.submitBatch(overlayTarget, batch, srv, mode);
         vertices.clear();
         indices.clear();
         if (SUCCEEDED(hr)) {
@@ -601,6 +611,58 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
     }
 
     return flushGroup(activeSrv, activeMode);
+}
+
+HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
+                              const d3d11::OffscreenPassTarget& target,
+                              const HudOverlayDrawList& drawList) {
+    return drawImpl(renderer, target, drawList);
+}
+
+HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
+                              ID3D11RenderTargetView* colorTarget,
+                              float viewportWidth,
+                              float viewportHeight,
+                              const HudOverlayDrawList& drawList) {
+    if (!colorTarget || !std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+        viewportWidth <= 0.0f || viewportHeight <= 0.0f) {
+        return E_INVALIDARG;
+    }
+    d3d11::OffscreenPassTarget target{};
+    target.colorTarget = colorTarget;
+    target.viewport.x = 0.0f;
+    target.viewport.y = 0.0f;
+    target.viewport.width = viewportWidth;
+    target.viewport.height = viewportHeight;
+    target.viewport.minDepth = 0.0f;
+    target.viewport.maxDepth = 1.0f;
+    return drawImpl(renderer, target, drawList);
+}
+
+HRESULT HudD3D11Overlay::draw(d3d11::ProductionD3D11Submitter& submitter,
+                              const d3d11::OffscreenPassTarget& target,
+                              const HudOverlayDrawList& drawList) {
+    return drawImpl(submitter, target, drawList);
+}
+
+HRESULT HudD3D11Overlay::draw(d3d11::ProductionD3D11Submitter& submitter,
+                              ID3D11RenderTargetView* colorTarget,
+                              float viewportWidth,
+                              float viewportHeight,
+                              const HudOverlayDrawList& drawList) {
+    if (!colorTarget || !std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+        viewportWidth <= 0.0f || viewportHeight <= 0.0f) {
+        return E_INVALIDARG;
+    }
+    d3d11::OffscreenPassTarget target{};
+    target.colorTarget = colorTarget;
+    target.viewport.x = 0.0f;
+    target.viewport.y = 0.0f;
+    target.viewport.width = viewportWidth;
+    target.viewport.height = viewportHeight;
+    target.viewport.minDepth = 0.0f;
+    target.viewport.maxDepth = 1.0f;
+    return drawImpl(submitter, target, drawList);
 }
 
 #endif // _WIN32 && _WIN64 && PP_HUD_ENABLE_D3D11
