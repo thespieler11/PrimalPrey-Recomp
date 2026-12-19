@@ -581,6 +581,45 @@ bool SoftwareAudioMixer::isVoiceLooping(VoiceHandle handle) const noexcept {
     return false;
 }
 
+bool SoftwareAudioMixer::setVoicePosition(VoiceHandle handle,
+                                          const Vec3& position) noexcept {
+    if (handle == kInvalidVoice || !std::isfinite(position.x) ||
+        !std::isfinite(position.y) || !std::isfinite(position.z)) {
+        return false;
+    }
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.position = position;
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            return true;
+        }
+    }
+    return false;
+}
+
+Vec3 SoftwareAudioMixer::voicePosition(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return Vec3{};
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.position;
+        }
+    }
+    return Vec3{};
+}
+
+bool SoftwareAudioMixer::setVoicePositional(VoiceHandle handle,
+                                            bool positional) noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.positional = positional;
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SoftwareAudioMixer::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     if (handle == kInvalidVoice || !std::isfinite(seconds)) return false;
     for (auto& v : voices_) {
@@ -642,6 +681,7 @@ std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
         snap.fading = v.fadeActive;
         snap.baseGain = v.params.baseGain;
         snap.playbackRate = v.params.playbackRate;
+        snap.position = v.params.position;
         snap.gains = v.cachedGains;
         snap.frameCursor = v.frameCursor;
         snap.totalFrames = v.clip->pcm.size();

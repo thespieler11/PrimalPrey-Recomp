@@ -197,6 +197,7 @@ struct VoiceSnapshot {
     bool fading = false;
     float baseGain = 0.0f;
     float playbackRate = 1.0f;
+    Vec3 position{};
     SpatialGainResult gains{};
     double frameCursor = 0.0;
     std::size_t totalFrames = 0;
@@ -263,6 +264,18 @@ public:
         return false;
     }
     virtual bool isVoiceLooping(VoiceHandle /*handle*/) const noexcept {
+        return false;
+    }
+
+    // Move a live voice in 3D world space and recompute spatial gains immediately.
+    virtual bool setVoicePosition(VoiceHandle /*handle*/, const Vec3& /*position*/) noexcept {
+        return false;
+    }
+    virtual Vec3 voicePosition(VoiceHandle /*handle*/) const noexcept {
+        return Vec3{};
+    }
+    // Toggle 3D positional processing on a live voice and recompute gains immediately.
+    virtual bool setVoicePositional(VoiceHandle /*handle*/, bool /*positional*/) noexcept {
         return false;
     }
 
@@ -337,6 +350,9 @@ public:
     bool isVoiceFading(VoiceHandle handle) const noexcept override;
     bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
     bool isVoiceLooping(VoiceHandle handle) const noexcept override;
+    bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
+    Vec3 voicePosition(VoiceHandle handle) const noexcept override;
+    bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;

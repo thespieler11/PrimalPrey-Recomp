@@ -69,6 +69,9 @@ public:
     bool isVoiceFading(VoiceHandle handle) const noexcept override;
     bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
     bool isVoiceLooping(VoiceHandle handle) const noexcept override;
+    bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
+    Vec3 voicePosition(VoiceHandle handle) const noexcept override;
+    bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;

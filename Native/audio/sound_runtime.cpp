@@ -1037,6 +1037,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " GAIN <id> <gain> - Sets base linear gain [0.0..2.0] on a playing sound\n"
        << " FADE <id> <gain> <sec> [stop] - Smoothly fades a playing sound's gain\n"
        << " LOOP <id> <on|off> - Enables or disables looping on a playing sound\n"
+       << " POS <id> <x> <y> <z> - Moves a playing sound in 3D world space\n"
+       << " 3D <id> <on|off> - Toggles 3D positional processing on a playing sound\n"
        << " SEEK <id> <sec> - Seeks a playing sound to a position in seconds\n"
        << " INFO <id> - Shows detailed playback state for a playing sound";
     return ss.str();
@@ -1980,6 +1982,58 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
+        if (tokens.size() == 6 && tokens[1] == "pos") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                Vec3 pos{};
+                if (consumed == idStr.size() &&
+                    parseFloatToken(tokens[3], pos.x) &&
+                    parseFloatToken(tokens[4], pos.y) &&
+                    parseFloatToken(tokens[5], pos.z)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoicePosition(handle, pos)) {
+                        if (outMessage) {
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound pos: #" << idStr
+                               << " (" << pos.x << "," << pos.y << "," << pos.z << ")";
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 4 && tokens[1] == "3d") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                bool positionalFlag = false;
+                if (consumed == idStr.size() && parseBoolToken(tokens[3], positionalFlag)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoicePositional(handle, positionalFlag)) {
+                        if (outMessage) {
+                            *outMessage = "Sound 3d: #" + idStr +
+                                          (positionalFlag ? " 3d=1" : " 3d=0");
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
         if (tokens.size() == 4 && tokens[1] == "seek") {
             try {
                 std::size_t consumed = 0;
@@ -2031,7 +2085,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                                 }
                                 if (v.positional) {
                                     ss << " dist=" << v.gains.distance
-                                       << " pan=" << v.gains.pan;
+                                       << " pan=" << v.gains.pan
+                                       << " xyz=(" << v.position.x << "," << v.position.y
+                                       << "," << v.position.z << ")";
                                 }
                                 if (v.loop) ss << " [loop]";
                                 if (v.paused) ss << " [paused]";

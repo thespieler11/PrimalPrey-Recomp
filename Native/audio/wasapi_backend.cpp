@@ -393,6 +393,23 @@ bool WasapiAudioBackend::isVoiceLooping(VoiceHandle handle) const noexcept {
     return mixer_.isVoiceLooping(handle);
 }
 
+bool WasapiAudioBackend::setVoicePosition(VoiceHandle handle,
+                                          const Vec3& position) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoicePosition(handle, position);
+}
+
+Vec3 WasapiAudioBackend::voicePosition(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.voicePosition(handle);
+}
+
+bool WasapiAudioBackend::setVoicePositional(VoiceHandle handle,
+                                            bool positional) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoicePositional(handle, positional);
+}
+
 bool WasapiAudioBackend::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.setVoicePositionSec(handle, seconds);

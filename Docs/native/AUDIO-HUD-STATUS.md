@@ -1362,3 +1362,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 71)
 - Build `2415` (`Run-AudioHud.ps1 -Action build -Num 2415`): built Release x64 targets cleanly (`Exit=0`, `3.45s`).
 - Full CTest `2416` (no filter, 82 tests): `82/82` passed (`100%`, `20.87 sec`, `Exit=0`).
+
+## Implemented (Turn 72)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setVoicePosition(handle, position)`, `voicePosition(handle)`, and `setVoicePositional(handle, positional)` with default no-op implementations, plus `VoiceSnapshot::position`.
+- Implemented live 3D position and positional-mode updates in `SoftwareAudioMixer` (rejects `kInvalidVoice`, non-finite coordinates, and unknown handles; immediately recomputes `cachedGains` via `computeSpatialGains`). Forwarded all three methods under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND POS <id> <x> <y> <z>` and `SOUND 3D <id> <on|off>` console commands in `SoundRuntime::executeConsoleCommand()`, updated `formatSoundHelp()`, and emitted `xyz=(x,y,z)` for positional voices in `SOUND INFO <id>`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoicePosition()` covering `NullAudioBackend` no-ops, input validation, panning left→right on live voices, distance attenuation beyond `maxDistance`, toggling 2D/3D mode via `setVoicePositional`, `VoiceSnapshot::position`, and `SoundRuntime` `sound pos` / `sound 3d` / `sound info xyz` / `sound help` commands and error handling.
+
+## Verification (Turn 72)
+- Build `2417` (`Run-AudioHud.ps1 -Action build -Num 2417`): built Release x64 targets cleanly (`Exit=0`, `11.61s`).
+- Full CTest `2418` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).

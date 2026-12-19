@@ -5045,6 +5045,146 @@ static void testVoiceFade() {
           "sound help documents FADE command");
 }
 
+static void testVoicePosition() {
+    using namespace pp::audio;
+
+    // NullAudioBackend default no-ops
+    NullAudioBackend nullBackend;
+    check(!nullBackend.setVoicePosition(1, Vec3{1.0f, 2.0f, 3.0f}),
+          "NullAudioBackend setVoicePosition returns false");
+    const Vec3 nullPos = nullBackend.voicePosition(1);
+    check(nullPos.x == 0.0f && nullPos.y == 0.0f && nullPos.z == 0.0f,
+          "NullAudioBackend voicePosition returns origin");
+    check(!nullBackend.setVoicePositional(1, true),
+          "NullAudioBackend setVoicePositional returns false");
+
+    // Constant DC clip for deterministic stereo pan/attenuation verification
+    AudioClip dc;
+    dc.stem = "pos_dc";
+    dc.sampleRate = 1000;
+    dc.pcm.assign(500, 16384);
+
+    SoftwareAudioMixer mixer(1000);
+    ListenerState listener{};
+    listener.position = Vec3{0.0f, 0.0f, 0.0f};
+    listener.forward = Vec3{0.0f, 0.0f, 1.0f};
+    listener.right = Vec3{1.0f, 0.0f, 0.0f};
+    listener.up = Vec3{0.0f, 1.0f, 0.0f};
+    mixer.setListener(listener);
+
+    SpatialSoundParams params{};
+    params.positional = true;
+    params.loop = true;
+    params.baseGain = 1.0f;
+    params.minDistance = 2.0f;
+    params.maxDistance = 50.0f;
+    params.position = Vec3{-5.0f, 0.0f, 0.0f}; // left of listener
+
+    // Validation on invalid handle
+    check(!mixer.setVoicePosition(kInvalidVoice, Vec3{1.0f, 0.0f, 0.0f}),
+          "setVoicePosition rejects kInvalidVoice");
+    check(!mixer.setVoicePositional(kInvalidVoice, false),
+          "setVoicePositional rejects kInvalidVoice");
+    const Vec3 invalidPos = mixer.voicePosition(kInvalidVoice);
+    check(invalidPos.x == 0.0f && invalidPos.y == 0.0f && invalidPos.z == 0.0f,
+          "voicePosition returns origin for kInvalidVoice");
+
+    const VoiceHandle h = mixer.play(dc, params);
+    check(h != kInvalidVoice, "voice starts for position test");
+    check(!mixer.setVoicePosition(h, Vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}),
+          "setVoicePosition rejects NaN x");
+    check(!mixer.setVoicePosition(h, Vec3{0.0f, std::numeric_limits<float>::infinity(), 0.0f}),
+          "setVoicePosition rejects Inf y");
+    check(!mixer.setVoicePosition(h + 999, Vec3{1.0f, 0.0f, 0.0f}),
+          "setVoicePosition rejects unknown handle");
+
+    // Left position: L > R
+    std::vector<float> buf;
+    mixer.mixFloat(8, buf);
+    check(buf[0] > buf[1], "left position produces L > R");
+
+    // Move right: R > L and snapshot updates
+    check(mixer.setVoicePosition(h, Vec3{5.0f, 0.0f, 0.0f}),
+          "setVoicePosition moves voice right");
+    const Vec3 curPos = mixer.voicePosition(h);
+    check(near(curPos.x, 5.0f, 1e-4f) && near(curPos.y, 0.0f, 1e-4f) &&
+              near(curPos.z, 0.0f, 1e-4f),
+          "voicePosition reflects moved coordinates");
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 && near(snaps[0].position.x, 5.0f, 1e-4f) &&
+              snaps[0].gains.pan > 0.5f,
+          "VoiceSnapshot reflects updated position and pan");
+    mixer.mixFloat(8, buf);
+    check(buf[1] > buf[0], "right position produces R > L");
+
+    // Move beyond maxDistance: silence
+    check(mixer.setVoicePosition(h, Vec3{100.0f, 0.0f, 0.0f}),
+          "setVoicePosition moves voice beyond maxDistance");
+    mixer.mixFloat(8, buf);
+    check(near(buf[0], 0.0f, 1e-5f) && near(buf[1], 0.0f, 1e-5f),
+          "beyond maxDistance produces silence");
+
+    // Toggle positional off: full 2D stereo gain regardless of distance
+    check(mixer.setVoicePositional(h, false), "setVoicePositional(false) succeeds");
+    mixer.mixFloat(8, buf);
+    check(buf[0] > 0.4f && near(buf[0], buf[1], 1e-4f),
+          "non-positional voice ignores distance and pans centered");
+
+    // Toggle positional back on: silence returns
+    check(mixer.setVoicePositional(h, true), "setVoicePositional(true) succeeds");
+    mixer.mixFloat(8, buf);
+    check(near(buf[0], 0.0f, 1e-5f) && near(buf[1], 0.0f, 1e-5f),
+          "re-enabling positional restores distance attenuation");
+
+    // Console command integration: sound pos, sound 3d, sound info xyz, sound help
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(dc);
+    runtime.cues().bind("pos_dc", "pos_dc");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play pos_dc 0 0 0 1.0 1", &msg),
+          "sound play pos_dc succeeds");
+    snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1, "one active voice for sound pos");
+    const std::string idStr = std::to_string(snaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound pos " + idStr + " 3 4 5", &msg),
+          "sound pos command succeeds");
+    check(msg.find("(3.00,4.00,5.00)") != std::string::npos,
+          "sound pos formats coordinates");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info " + idStr, &msg),
+          "sound info succeeds for positional voice");
+    check(msg.find("xyz=(3.00,4.00,5.00)") != std::string::npos,
+          "sound info includes xyz coordinates");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound 3d " + idStr + " off", &msg),
+          "sound 3d off succeeds");
+    check(msg.find("3d=0") != std::string::npos, "sound 3d off formats 3d=0");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound 3d " + idStr + " on", &msg),
+          "sound 3d on succeeds");
+    check(msg.find("3d=1") != std::string::npos, "sound 3d on formats 3d=1");
+
+    check(!runtime.executeConsoleCommand("sound pos 999999 1 2 3", &msg),
+          "sound pos rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound pos " + idStr + " bad 2 3", &msg),
+          "sound pos rejects invalid coordinate");
+    check(!runtime.executeConsoleCommand("sound 3d " + idStr + " maybe", &msg),
+          "sound 3d rejects invalid boolean");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("POS <id> <x> <y> <z>") != std::string::npos,
+          "sound help documents POS command");
+    check(msg.find("3D <id> <on|off>") != std::string::npos,
+          "sound help documents 3D command");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5077,6 +5217,7 @@ int main(int argc, char** argv) {
         testVoiceSeekAndInfo();
         testVoiceGainAndLoop();
         testVoiceFade();
+        testVoicePosition();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
