@@ -426,6 +426,9 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
     int lineIdx = 0;
 
     for (const auto& paragraph : content.bodyLines) {
+        if (cursorY + lineSpacing > maxBodyY) {
+            break;
+        }
         const auto wrapped = wrapHudText(paragraph, content.font, textMaxW, 1.0f);
         for (const auto& line : wrapped) {
             if (cursorY + lineSpacing > maxBodyY) {

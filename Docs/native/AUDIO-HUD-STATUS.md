@@ -3277,3 +3277,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2806`: Release x64 succeeded cleanly (`Exit=0`, `10.97s`).
   - Full CTest `2807`: `82/82` passed (`100%`, `21.35 sec`, `Exit=0`).
+
+## Turn 198 — Preserve Whitespace-Only Lines in `wrapLines`, Short-Circuit `buildGameInfoPanel`, and Clamp `callbox_phase` Y
+- **Changed**:
+  - `Native/hud/hud_font.cpp`:
+    - Tracked `emittedForSegment` in `BitmapFontAtlas::wrapLines()` so whitespace-only lines emit a blank line (matching empty-line handling) instead of being silently dropped when word-wrapping is enabled.
+  - `Native/hud/hud_screens.cpp`:
+    - Added an outer-loop `cursorY + lineSpacing > maxBodyY` check in `buildGameInfoPanel()` so it stops calling `wrapHudText()` on remaining paragraphs once the panel body height is full.
+  - `Native/hud/hud_callbox.cpp`:
+    - Clamped `callbox_phase` text Y position to `>= r.y + padY` in `CallBoxState::buildLayout()` so short anchor rectangles cannot push the status label above the panel header padding.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `BitmapFontAtlas::wrapLines()` whitespace-only lines, `buildGameInfoPanel()` body truncation, and `CallBoxState::buildLayout()` short-rect `callbox_phase` Y clamping.
+- **Verification**:
+  - Build `2808`: Release x64 succeeded cleanly (`Exit=0`, `10.7s`).
+  - Full CTest `2809`: `82/82` passed (`100%`, `21.46 sec`, `Exit=0`).

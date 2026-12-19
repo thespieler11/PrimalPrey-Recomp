@@ -11229,6 +11229,53 @@ object HexDino
                               mlWrapped[2] == "Line two" &&
                               mlWrapped[3] == "Line three",
                           "wrapHudText preserves explicit LF/CRLF and blank lines");
+
+                    // BitmapFontAtlas::wrapLines preserves whitespace-only lines as blank lines.
+                    pp::hud::BitmapFontAtlas wsAtlas("ws", wrapFont);
+                    const auto wsWrapped =
+                        wsAtlas.wrapLines("Alpha\n   \nBeta", 400.0f, 1.0f, true);
+                    check(wsWrapped.size() == 3 &&
+                              wsWrapped[0] == "Alpha" &&
+                              wsWrapped[1].empty() &&
+                              wsWrapped[2] == "Beta",
+                          "BitmapFontAtlas::wrapLines preserves whitespace-only line as blank");
+
+                    // buildGameInfoPanel stops emitting body lines once maxBodyY is reached.
+                    pp::hud::HudDialogContent tallContent{};
+                    tallContent.font = wrapFont;
+                    tallContent.showStats = false;
+                    for (int i = 0; i < 40; ++i) {
+                        tallContent.bodyLines.push_back("Paragraph " + std::to_string(i));
+                    }
+                    const auto tallPanel = pp::hud::buildGameInfoPanel(
+                        640.0f, 480.0f, pp::hud::ScreenLayoutSlot::MissionDialog, tallContent);
+                    int bodyCount = 0;
+                    for (const auto& t : tallPanel.texts) {
+                        if (t.id.rfind("panel_body_", 0) == 0) {
+                            ++bodyCount;
+                        }
+                    }
+                    check(bodyCount > 0 && bodyCount < 40,
+                          "buildGameInfoPanel truncates body lines at panel bottom");
+
+                    // CallBoxState::buildLayout clamps callbox_phase y inside short anchor rects.
+                    pp::hud::CallBoxState shortCb;
+                    shortCb.setTargets(pp::hud::makeDefaultCallBoxTargets());
+                    shortCb.equip();
+                    pp::hud::HudConfig cbCfg{};
+                    cbCfg.clHud = true;
+                    cbCfg.font = wrapFont;
+                    pp::hud::HudScreenAnchors shortAnchors{};
+                    shortAnchors.hudCallbox = {10.0f, 20.0f, 180.0f, 10.0f};
+                    const auto shortCbLayout = shortCb.buildLayout(cbCfg, shortAnchors);
+                    bool foundPhaseY = false;
+                    for (const auto& t : shortCbLayout.texts) {
+                        if (t.id == "callbox_phase") {
+                            foundPhaseY = (t.y >= 26.0f);
+                        }
+                    }
+                    check(foundPhaseY,
+                          "CallBoxState::buildLayout clamps callbox_phase y to >= r.y + padY");
                 }
             }
         }

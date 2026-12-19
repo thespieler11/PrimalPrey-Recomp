@@ -129,6 +129,7 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
         } else {
             std::string currentLine;
             double currentWidth = 0.0;
+            bool emittedForSegment = false;
             const double maxWidthD = static_cast<double>(maxWidth);
             const double sD = static_cast<double>(s);
 
@@ -160,6 +161,7 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
                             const double gw = static_cast<double>(resolveGlyph(ch).advanceX) * sD;
                             if (!currentLine.empty() && currentWidth + gw > maxWidthD) {
                                 result.push_back(std::move(currentLine));
+                                emittedForSegment = true;
                                 currentLine.clear();
                                 currentWidth = 0.0;
                             }
@@ -173,6 +175,7 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
                     currentWidth += wsW + wordW;
                 } else {
                     result.push_back(trimRightSpaces(std::move(currentLine)));
+                    emittedForSegment = true;
                     currentLine.clear();
                     currentWidth = 0.0;
 
@@ -184,6 +187,7 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
                             const double gw = static_cast<double>(resolveGlyph(ch).advanceX) * sD;
                             if (!currentLine.empty() && currentWidth + gw > maxWidthD) {
                                 result.push_back(std::move(currentLine));
+                                emittedForSegment = true;
                                 currentLine.clear();
                                 currentWidth = 0.0;
                             }
@@ -196,8 +200,11 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
                 i = wordEnd;
             }
 
-            if (!currentLine.empty() || result.empty()) {
+            if (!currentLine.empty()) {
                 result.push_back(trimRightSpaces(std::move(currentLine)));
+            } else if (!emittedForSegment) {
+                // Preserve whitespace-only lines as blank lines to match empty-line handling.
+                result.emplace_back();
             }
         }
 

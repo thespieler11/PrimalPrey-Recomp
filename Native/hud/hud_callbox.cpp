@@ -382,7 +382,8 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     status.id = "callbox_phase";
     status.text = (phase_ == CallBoxPhase::Calling) ? "CALLING" : "READY";
     status.x = clampToFloat(rx + padX);
-    status.y = clampToFloat(ry + rh - static_cast<double>(safeGlyphHeight) - padY);
+    status.y = clampToFloat(
+        std::max(ry + padY, ry + rh - static_cast<double>(safeGlyphHeight) - padY));
     status.scale = 0.85f;
     status.color.a = 255;
     layout.texts.push_back(std::move(status));
