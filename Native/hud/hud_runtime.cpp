@@ -620,6 +620,7 @@ std::string HudRuntime::formatOptics() const {
         << " scopeIndex=" << optics_.scopeIndex()
         << " baseFov=" << optics_.baseFovDeg()
         << " scopeFov=" << optics_.scopeFovDeg()
+        << " scopeFovInt=" << optics_.scopeFovInt()
         << " effectiveFov=" << optics_.effectiveFovDeg()
         << " zoom=" << optics_.effectiveZoomFactor() << "x"
         << " showWeapon=" << (optics_.showsWeapon() ? 1 : 0);

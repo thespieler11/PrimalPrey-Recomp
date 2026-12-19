@@ -109,6 +109,7 @@ public:
     void setThermal(bool enabled) noexcept;
     void setScope(bool enabled, int scopeIndex = 0) noexcept;
     void setScopeFovDeg(float fovDeg) noexcept;
+    void setScopeFovInt(int fovInt) noexcept;
     void setScopeIndex(int scopeIndex) noexcept;
     void setWeaponState(int state) noexcept;
     void loadScope() noexcept;
@@ -150,6 +151,9 @@ public:
     int weaponState() const noexcept { return weaponState_; }
     float baseFovDeg() const noexcept { return baseFovDeg_; }
     float scopeFovDeg() const noexcept { return scopeFovDeg_; }
+    // Raw integer scope FOV matching SDECrosshair::vtable[2] [this + 0xc8]
+    // (0x00441204..0x0044123F, parsed via atoi @ [0x5c07a8]).
+    int scopeFovInt() const noexcept { return scopeFovInt_; }
     float effectiveFovDeg() const noexcept;
     float effectiveZoomFactor() const noexcept;
     ReticleMode activeReticleMode() const noexcept;
@@ -179,6 +183,7 @@ private:
     int weaponState_ = 0;        // int16 [this + 0x80]
     float baseFovDeg_ = 65.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
     float scopeFovDeg_ = 32.5f;  // PLACEHOLDER: pending PrimalPrey.exe parity
+    int scopeFovInt_ = 32;       // [this + 0xc8] in SDECrosshair::vtable[2] (0x0044123F)
     bool hasTarget_ = false;
     std::string targetDinoName_;
     float targetDistanceMeters_ = 0.0f;

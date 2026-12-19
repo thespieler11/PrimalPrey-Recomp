@@ -2482,12 +2482,18 @@ void testHudOptics() {
     check(optics.executeConsoleCommand("setscope 1") && optics.isScopeActive(),
           "setscope 1 re-enables scope after unusescope");
     check(optics.executeConsoleCommand("setscopefov 16") &&
+              optics.scopeFovInt() == 16 &&
               std::fabs(optics.effectiveFovDeg() - 16.0f) < 1e-4f &&
               std::fabs(optics.effectiveZoomFactor() - 4.0f) < 1e-4f,
-          "setscopefov 16 on 64 base FOV yields 4.0x zoom");
+          "setscopefov 16 on 64 base FOV yields 4.0x zoom and scopeFovInt=16");
+    check(optics.executeConsoleCommand("setscopefov 16.9") &&
+              optics.scopeFovInt() == 16 &&
+              std::fabs(optics.effectiveFovDeg() - 16.0f) < 1e-4f,
+          "setscopefov parses integer via atoi matching SDECrosshair::vtable[2] [this+0xc8]");
     check(optics.executeConsoleCommand("setscopefov 0.5") &&
+              optics.scopeFovInt() == 0 &&
               optics.effectiveFovDeg() == 2.0f,
-          "setscopefov clamps minimum FOV to 2.0 deg");
+          "setscopefov 0.5 yields atoi=0 and clamps effective FOV to 2.0 deg");
     check(!optics.executeConsoleCommand("unknown_cmd 1"),
           "executeConsoleCommand rejects unknown commands");
 
@@ -4444,9 +4450,10 @@ void testHudRuntimeDiagnostics() {
     msg.clear();
     check(session.executeConsoleCommand("hud optics", &msg), "hud optics succeeds");
     check(msg.find("mode=Binoculars") != std::string::npos &&
+              msg.find("scopeFovInt=") != std::string::npos &&
               msg.find("showWeapon=0") != std::string::npos &&
               msg.find("target=Raptor") != std::string::npos,
-          "hud optics reports mode, showWeapon, and target telemetry");
+          "hud optics reports mode, scopeFovInt, showWeapon, and target telemetry");
 
     msg.clear();
     check(session.executeConsoleCommand("hud sprite 0235-hud_icon_0.stx", &msg),

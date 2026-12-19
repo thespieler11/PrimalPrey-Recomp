@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 
@@ -67,20 +68,6 @@ bool parseInt(std::string_view token, int& out) noexcept {
     }
     out = neg ? -value : value;
     return true;
-}
-
-bool parseFloat(std::string_view token, float& out) {
-    if (token.empty()) return false;
-    try {
-        std::size_t consumed = 0;
-        const std::string copy(token);
-        const float value = std::stof(copy, &consumed);
-        if (consumed != copy.size() || !std::isfinite(value)) return false;
-        out = value;
-        return true;
-    } catch (...) {
-        return false;
-    }
 }
 
 std::string formatOneDecimal(float v) {
@@ -185,6 +172,14 @@ void OpticsState::setScope(bool enabled, int scopeIndex) noexcept {
 void OpticsState::setScopeFovDeg(float fovDeg) noexcept {
     if (!std::isfinite(fovDeg)) return;
     scopeFovDeg_ = std::clamp(fovDeg, 2.0f, baseFovDeg_);
+    scopeFovInt_ = static_cast<int>(scopeFovDeg_);
+}
+
+void OpticsState::setScopeFovInt(int fovInt) noexcept {
+    // Grounded in SDECrosshair::vtable[2] (0x00441236..0x0044123F):
+    // stores the raw atoi() result into [this + 0xc8].
+    scopeFovInt_ = fovInt;
+    scopeFovDeg_ = std::clamp(static_cast<float>(fovInt), 2.0f, baseFovDeg_);
 }
 
 void OpticsState::setScopeIndex(int scopeIndex) noexcept {
@@ -257,9 +252,10 @@ bool OpticsState::executeConsoleCommand(std::string_view command) {
 
     if (cmd == "setscopefov") {
         if (tokens.size() < 2) return false;
-        float fov = 0.0f;
-        if (!parseFloat(tokens[1], fov)) return false;
-        setScopeFovDeg(fov);
+        // SDECrosshair::vtable[2] (0x00441204..0x0044123F, str=0x005F1D9C):
+        // calls atoi() via [0x5c07a8] and stores the int32 result at [this + 0xc8].
+        const int fovInt = std::atoi(tokens[1].c_str());
+        setScopeFovInt(fovInt);
         return true;
     }
 

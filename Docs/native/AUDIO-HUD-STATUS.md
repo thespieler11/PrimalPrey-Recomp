@@ -1670,3 +1670,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 89)
 - Build `2474` (`Run-AudioHud.ps1 -Action build -Num 2474`): built Release x64 targets cleanly (`Exit=0`, `6.03s`).
 - Full CTest `2475` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).
+
+## Implemented (Turn 90)
+
+### 1. Optics `setscopefov` Integer Parsing (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`, `Native/hud/hud_runtime.cpp`)
+- Grounded `setscopefov` console parsing in `SDECrosshair::vtable[2]` (`0x00441204..0x0044123F`, string `0x005F1D9C`):
+  - Parses argument via `std::atoi()` (matching `call dword ptr [0x5c07a8]` at `0x00441226`).
+  - Added `OpticsState::setScopeFovInt(int)` and `OpticsState::scopeFovInt()` storing the raw `int32` matching `[this + 0xc8]` at `0x0044123F`, while clamping `scopeFovDeg_` to `[2.0f, baseFovDeg_]`.
+  - Removed unused `parseFloat` helper from `hud_optics.cpp`.
+  - Updated `HudRuntime::formatOptics()` (`hud optics`) to emit `scopeFovInt=`.
+- Confirmed `cl_huddepth` (`0x005EED4C`) is present in `_local_disasm/strings_gameplay.txt` with no disassembly xrefs in `_local_disasm/disasm_gameplay.txt`; existing `HudRuntime` cvar storage (`set cl_huddepth` / `cl_huddepth` / `hud cvars` / `HudFrameOutput::hudDepth`) remains intact.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Verified `setscopefov 16` yields `scopeFovInt() == 16` and `4.0x` zoom on `64` base FOV.
+- Verified `setscopefov 16.9` truncates to `scopeFovInt() == 16` via `atoi`.
+- Verified `setscopefov 0.5` yields `scopeFovInt() == 0` and clamps `effectiveFovDeg()` to `2.0f`.
+- Verified `hud optics` output includes `scopeFovInt=`.
+
+## Verification (Turn 90)
+- Build `2476` (`Run-AudioHud.ps1 -Action build -Num 2476`): built Release x64 targets cleanly (`Exit=0`, `5.89s`).
+- Full CTest `2477` (no filter, 82 tests): `82/82` passed (`100%`, `20.59 sec`, `Exit=0`).
