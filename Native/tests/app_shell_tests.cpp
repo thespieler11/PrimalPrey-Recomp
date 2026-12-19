@@ -24953,6 +24953,234 @@ void testInputMenuNavWin32AndPauseSettingsAudit() {
     }
 }
 
+void testRouterFrameLimiterPresetCliHostHudCueAudit() {
+    using namespace pp::app;
+
+    // 1. GameStateRouter history FIFO cap, load progress sanitization, and reset() invariants.
+    {
+        GameStateRouter router;
+        ContractSelection c{};
+        c.contractId = "audit_c1";
+        c.title = "Audit Contract";
+        c.zoneFile = "audit.zon";
+
+        router.setLoadProgress(std::numeric_limits<float>::quiet_NaN());
+        CHECK(router.loadProgress() == 0.0f);
+        router.setLoadProgress(std::numeric_limits<float>::infinity());
+        CHECK(router.loadProgress() == 0.0f);
+        router.setLoadProgress(2.5f);
+        CHECK(router.loadProgress() == 1.0f);
+        router.setLoadProgress(-0.5f);
+        CHECK(router.loadProgress() == 0.0f);
+
+        CHECK(router.selectContract(c) == TransitionResult::Ok);
+        CHECK(router.selectContract(c) == TransitionResult::IgnoredSameState);
+        CHECK(router.startLoad() == TransitionResult::Ok);
+        CHECK(router.completeLoad() == TransitionResult::Ok);
+
+        // Push > kMaxHistory transitions via pause/resume toggles.
+        for (std::size_t i = 0; i < GameStateRouter::kMaxHistory + 10; ++i) {
+            CHECK(router.requestPause() == TransitionResult::Ok);
+            CHECK(router.resume() == TransitionResult::Ok);
+        }
+        CHECK(router.history().size() == GameStateRouter::kMaxHistory);
+        CHECK(router.history().back().to == AppState::LiveHunt);
+
+        // Complete hunt -> selectContract from TrophySummary works cleanly.
+        pp::HuntSummary hs{};
+        hs.missionId = "audit_c1";
+        hs.status = pp::MissionStatus::Succeeded;
+        CHECK(router.completeHunt(hs) == TransitionResult::Ok);
+        CHECK(router.hasSummary());
+        CHECK(router.selectContract(c) == TransitionResult::Ok);
+        CHECK(router.state() == AppState::ContractBriefing);
+
+        // reset() clears every field back to initial state.
+        router.step(1.25);
+        router.reset();
+        CHECK(router.state() == AppState::MainMenu);
+        CHECK(router.focused());
+        CHECK(router.history().empty());
+        CHECK(!router.hasSummary());
+        CHECK(!router.selectedContract().valid());
+        CHECK(router.lastError().empty());
+        CHECK(router.loadProgress() == 0.0f);
+        CHECK(router.timeInStateSeconds() == 0.0);
+        CHECK(router.totalAppTimeSeconds() == 0.0);
+        CHECK(router.ticksInState() == 0);
+        CHECK(!router.consumeInputRelease());
+    }
+
+    // 2. AppShell::reset() and FrameLimiter high-refresh boundary behavior.
+    {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.width = 2560;
+        disp.height = 1440;
+        disp.verticalFovDegrees = 90.0f;
+        shell.setDisplay(disp);
+        SensitivitySettings sens = shell.controls().settings();
+        sens.invertMouseY = true;
+        shell.controls().setSettings(sens);
+        shell.advanceFrame(1.0 / 60.0, RawFrameInput{}, [](double, const FrameInputSnapshot&) {});
+        CHECK(shell.diagnostics().framesProcessed == 1);
+
+        shell.reset();
+        CHECK(shell.diagnostics().framesProcessed == 0);
+        // reset() clears transient control/HUD state while preserving user settings.
+        CHECK(shell.controls().settings().invertMouseY);
+        CHECK(shell.router().state() == AppState::MainMenu);
+        CHECK(shell.display().width != 2560 || shell.display().height != 1440);
+
+        FrameLimiterConfig cfg{};
+        cfg.vsyncEnabled = false;
+        cfg.targetFps = 5000;          // clamped to 1000
+        cfg.spinGuardSeconds = 1.0;    // clamped to 0.02
+        FrameLimiter limiter(cfg);
+        CHECK(limiter.config().targetFps == 1000);
+        CHECK(approxEq(limiter.config().spinGuardSeconds, 0.02, 1e-9));
+
+        cfg.targetFps = 144;
+        cfg.spinGuardSeconds = 0.0;
+        limiter.setConfig(cfg);
+        const double target = limiter.targetFrameSeconds();
+        const FramePaceDecision exact = limiter.evaluate(target);
+        CHECK(exact.active && exact.overBudget);
+        CHECK(exact.remainingSeconds == 0.0 && exact.sleepSeconds == 0.0 && exact.spinSeconds == 0.0);
+
+        const FramePaceDecision under = limiter.evaluate(target * 0.5);
+        CHECK(under.active && !under.overBudget);
+        CHECK(approxEq(under.sleepSeconds, target * 0.5, 1e-9));
+        CHECK(under.spinSeconds == 0.0);
+
+        const FramePaceDecision nanElapsed = limiter.evaluate(std::numeric_limits<double>::quiet_NaN());
+        CHECK(nanElapsed.active && !nanElapsed.overBudget && nanElapsed.elapsedSeconds == 0.0);
+    }
+
+    // 3. Presets, CLI ERANGE check, and INI -> preset -> CLI precedence.
+    {
+        ShellSettingsPreset preset = ShellSettingsPreset::Default;
+        CHECK(parseShellSettingsPreset("HIGH_REFRESH", preset) &&
+              preset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(parseShellSettingsPreset("Couch", preset) &&
+              preset == ShellSettingsPreset::ControllerCouch);
+        CHECK(parseShellSettingsPreset("factory", preset) &&
+              preset == ShellSettingsPreset::Default);
+        CHECK(!parseShellSettingsPreset("unknown_preset", preset));
+
+        const char* argvUnderflow[] = {"host", "--fov=1e-50"};
+        CHECK(!parseShellCliArgs(2, argvUnderflow).ok);
+        const char* argvOverflow[] = {"host", "--fov=1e50"};
+        CHECK(!parseShellCliArgs(2, argvOverflow).ok);
+
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path() / "pp_app_shell_audit_preset_cli";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+
+        const std::filesystem::path iniPath = tmpDir / "settings.ini";
+        {
+            std::ofstream out(iniPath);
+            out << "[display]\n"
+                << "width=1600\n"
+                << "height=900\n"
+                << "refreshHz=60\n"
+                << "vsync=1\n"
+                << "cl_fov=65\n"
+                << "unknown_display_key=123\n"
+                << "malformed_line_no_equals\n";
+        }
+        const std::string iniStr = iniPath.string();
+        const char* argv[] = {
+            "host",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--fov=88",
+            "--fps-cap=165",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 7, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.loadedSettings);
+        CHECK(res.settingsMalformedLines == 1);
+        CHECK(res.settingsIgnoredKeys == 1);
+        CHECK(!res.settingsWarning.empty());
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        // INI resolution preserved through preset, preset refresh/vsync applied, CLI fov/fps-cap win.
+        CHECK(host.controller.shell().display().width == 1600);
+        CHECK(host.controller.shell().display().height == 900);
+        CHECK(host.controller.shell().display().refreshHz == 240);
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 88.0f, 1e-3));
+        CHECK(host.frameLimiter.config().targetFps == 165);
+        CHECK(!host.startup.startupSummary.empty());
+
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+
+    // 4. HUD bridge, audio cue ring shrink & restart ordering, and Win32 host failed startup reset.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "restart_audit";
+        entry.selection.title = "Restart Audit";
+        entry.selection.zoneFile = "audit.zon";
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(4);
+        tracker.reset(driver);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Restart hunt from LiveHunt -> emits StateEnterLoading + HuntRestarted with live loadStage.
+        CHECK(driver.restartHunt());
+        auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        auto cues = tracker.collectAndRecord(driver, step);
+        bool sawRestart = false;
+        for (const auto& ev : cues) {
+            if (ev.id == ShellAudioCueId::HuntRestarted) {
+                sawRestart = true;
+                CHECK(ev.detail == "restart_audit");
+                CHECK(ev.loadStage == driver.loader().stage());
+            }
+        }
+        CHECK(sawRestart);
+        tracker.setMaxHistory(1);
+        CHECK(tracker.history().size() <= 1);
+
+        // Win32 host failed startup clears initialized_ cleanly even after a valid startup.
+        AppShellWin32Host winHost;
+        const char* okArgv[] = {"host"};
+        CHECK(winHost.startup(1, okArgv).ok);
+        CHECK(winHost.isInitialized());
+        const char* badArgv[] = {"host", "--bad-flag"};
+        const auto badStart = winHost.startup(2, badArgv);
+        CHECK(!badStart.ok && badStart.exitEarly);
+        CHECK(!winHost.isInitialized());
+
+        Win32HostFrameReport rep{};
+        rep.pace.active = true;
+        rep.pace.overBudget = true;
+        rep.pace.targetFrameSeconds = 1.0 / 144.0;
+        rep.pace.elapsedSeconds = 0.010;
+        rep.displayResized = true;
+        rep.prevClientWidth = 1280;
+        rep.prevClientHeight = 720;
+        rep.clientWidth = 1920;
+        rep.clientHeight = 1080;
+        rep.shouldQuit = true;
+        const std::string line = formatWin32HostFrameReport(rep);
+        CHECK(line.find("pace=OVER") != std::string::npos);
+        CHECK(line.find("resized=1920x1080(from 1280x720)") != std::string::npos);
+        CHECK(line.find("quit=1") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25243,6 +25471,7 @@ int main(int argc, char** argv) {
             testCatalogBriefingAndTrophyExtremeMetadata();
             testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings();
             testInputMenuNavWin32AndPauseSettingsAudit();
+            testRouterFrameLimiterPresetCliHostHudCueAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
