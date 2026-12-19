@@ -1397,6 +1397,9 @@ inline std::string formatLayoutModeLabel(std::string_view mode) {
     if (trimmed == "h") {
         return "Hide";
     }
+    if (trimmed.empty()) {
+        return "Mode: <unset>";
+    }
     return "Mode: " + std::string(trimmed);
 }
 
@@ -1662,7 +1665,7 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
         ScreenRow row;
         row.id.assign(key);
         row.title.assign(key);
-        row.value = setting.value;
+        row.value.assign(trimAscii(setting.value));
         if (known != nullptr) {
             row.badge = std::string(cvarKindName(known->kind));
             row.subtitle = "Verified";

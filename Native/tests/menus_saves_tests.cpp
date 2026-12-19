@@ -17722,6 +17722,37 @@ void testScreenModelsBlankCvarDiffs() {
                 "blank-cvar-diff: summary diff excludes both-blank cvar entries");
 }
 
+void testScreenModelsLayoutModeLabelAndCvarValueTrim() {
+    using namespace pp::ui;
+
+    pp::require(formatLayoutModeLabel("") == "Mode: <unset>",
+                "formatLayoutModeLabel('') returns 'Mode: <unset>'");
+    pp::require(formatLayoutModeLabel("  \t ") == "Mode: <unset>",
+                "formatLayoutModeLabel whitespace returns 'Mode: <unset>'");
+    pp::require(formatLayoutModeLabel("custom") == "Mode: custom",
+                "formatLayoutModeLabel preserves custom mode");
+
+    const ScreenViewModel layoutsVm = buildLayoutsView({
+        {"  ", "screen:mainmenu", "mainmenu.scr"},
+        {"s", "screen:credit_screen", "screens.scr:credits"},
+    });
+    const ScreenRow* mainRow = layoutsVm.findRow("screen:mainmenu");
+    pp::require(mainRow != nullptr && mainRow->badge.empty() &&
+                    mainRow->subtitle == "Mode: <unset>",
+                "buildLayoutsView labels blank mode as 'Mode: <unset>'");
+
+    const ScreenViewModel cvarsVm = buildCvarsView({
+        {"  cl_fov  ", "  90\t "},
+        {"custom_blank", "   \t  "},
+    });
+    const ScreenRow* fovRow = cvarsVm.findRow("cl_fov");
+    const ScreenRow* blankRow = cvarsVm.findRow("custom_blank");
+    pp::require(fovRow != nullptr && fovRow->value == "90",
+                "buildCvarsView trims setting value");
+    pp::require(blankRow != nullptr && blankRow->value.empty(),
+                "buildCvarsView trims whitespace-only setting value to empty");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17884,6 +17915,7 @@ int main(int argc, char** argv) {
         testScreenModelsBlankBindsAndNulloptDiffParity();
         testScreenModelsBlankBindAndLayoutDiffs();
         testScreenModelsBlankCvarDiffs();
+        testScreenModelsLayoutModeLabelAndCvarValueTrim();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
