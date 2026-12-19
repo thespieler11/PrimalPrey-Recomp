@@ -611,6 +611,13 @@ struct LiveGameApp {
     PlacedModelScene placedModelScene{};
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
     std::size_t loadedModelTextures = 0u;
+    PlacedModelScene weaponViewmodelScene{};
+    d3d11::PlacedModelGpuCache weaponViewmodelGpuCache{};
+    std::size_t loadedWeaponTextures = 0u;
+    Point weaponBoundsCenter{};
+    float weaponNormScale = 1.0f;
+    int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
+    std::string weaponModelName;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -979,12 +986,119 @@ struct LiveGameApp {
                             actorLighting);
                     }
                 }
+                // Assemble first-person 3D weapon viewmodel mesh from Home/models/weapons/*.ssm.
+                buildWeaponViewmodel();
             } catch (...) {
                 placedModelScene = PlacedModelScene{};
                 actorPlayback = ActorPlaybackScene{};
+                weaponViewmodelScene = PlacedModelScene{};
             }
         }
         return true;
+    }
+
+    void buildWeaponViewmodel() {
+        weaponViewmodelScene = PlacedModelScene{};
+        weaponBoundsCenter = Point{};
+        weaponNormScale = 1.0f;
+        weaponBarrelAxis = 2;
+        weaponModelName.clear();
+        if (modelCorpus.entries.empty()) {
+            return;
+        }
+        constexpr std::array<const char*, 4> kWeaponCandidates{
+            "rifle.ssm",
+            "shotgun.ssm",
+            "railgun.ssm",
+            "sonic_gun.ssm",
+        };
+        PlacedModelAssemblyOptions vmOpts{};
+        vmOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+        vmOpts.transform.applyNormalAnchorTransform = false;
+        vmOpts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        vmOpts.externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
+        vmOpts.explicitGroupSkinPolicy =
+            ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+        vmOpts.missingMaterial = MissingMaterialPolicy::Skip;
+        vmOpts.invalidPlacement = InvalidPlacementPolicy::Skip;
+        vmOpts.useDiagnosticWhiteForUnbound = true;
+        vmOpts.respectStexFogTag = false;
+        vmOpts.expand5551BinaryAlpha = true;
+        vmOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+
+        for (const char* cand : kWeaponCandidates) {
+            PlacedModelSpec spec{};
+            spec.model = cand;
+            spec.kind = "weapon_viewmodel";
+            spec.x = 0.0f;
+            spec.y = 0.0f;
+            spec.z = 0.0f;
+            spec.yawRadians = 0.0f;
+            spec.scale = 1.0f;
+            std::vector<PlacedModelSpec> one{spec};
+            PlacedModelScene scene = assemblePlacedModels(
+                one, modelCorpus, modelStxCorpus, vmOpts, dinoCatalog.get(), nullptr);
+            if (!scene.batches.empty()) {
+                weaponViewmodelScene = std::move(scene);
+                weaponModelName = cand;
+                break;
+            }
+        }
+        if (weaponViewmodelScene.batches.empty()) {
+            return;
+        }
+
+        // Compute local AABB to center, normalize scale, and orient longest axis forward (+Z).
+        bool anyVert = false;
+        Point minP{};
+        Point maxP{};
+        for (const PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+            for (const SceneVertex& v : pmb.batch.vertices) {
+                if (!anyVert) {
+                    minP = v.position;
+                    maxP = v.position;
+                    anyVert = true;
+                } else {
+                    minP.x = std::min(minP.x, v.position.x);
+                    minP.y = std::min(minP.y, v.position.y);
+                    minP.z = std::min(minP.z, v.position.z);
+                    maxP.x = std::max(maxP.x, v.position.x);
+                    maxP.y = std::max(maxP.y, v.position.y);
+                    maxP.z = std::max(maxP.z, v.position.z);
+                }
+            }
+        }
+        if (!anyVert) {
+            weaponViewmodelScene = PlacedModelScene{};
+            return;
+        }
+        weaponBoundsCenter = Point{
+            (minP.x + maxP.x) * 0.5f,
+            (minP.y + maxP.y) * 0.5f,
+            (minP.z + maxP.z) * 0.5f,
+        };
+        const float sx = maxP.x - minP.x;
+        const float sy = maxP.y - minP.y;
+        const float sz = maxP.z - minP.z;
+        const float maxDim = std::max({sx, sy, sz});
+        weaponNormScale = (std::isfinite(maxDim) && maxDim > 1e-4f) ? (0.58f / maxDim) : 1.0f;
+        if (sx >= sz && sx >= sy) {
+            weaponBarrelAxis = 0;
+        } else if (sy >= sz && sy >= sx) {
+            weaponBarrelAxis = 1;
+        } else {
+            weaponBarrelAxis = 2;
+        }
+    }
+
+    void uploadWeaponViewmodelTextures() {
+        loadedWeaponTextures = 0u;
+        weaponViewmodelGpuCache.reset();
+        if (device && !weaponViewmodelScene.textureRequests.empty()) {
+            const auto stats =
+                weaponViewmodelGpuCache.uploadSceneTextures(device.get(), weaponViewmodelScene);
+            loadedWeaponTextures = stats.uploadedDeclaredMips + stats.uploadedBaseOnly;
+        }
     }
 
     void bindTerrainTextures() {
@@ -1086,6 +1200,7 @@ struct LiveGameApp {
                 placedModelGpuCache.uploadSceneTextures(device.get(), placedModelScene);
             loadedModelTextures = uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
         }
+        uploadWeaponViewmodelTextures();
 
         config.width = width;
         config.height = height;
@@ -1166,7 +1281,10 @@ struct LiveGameApp {
             tickInput.weapon.focused = focused;
         }
 
-        if (visualsHook.hasBinding()) {
+        const bool has3dWeapon = !weaponViewmodelScene.batches.empty() && swapChain.dsv() != nullptr;
+        if (has3dWeapon) {
+            audioHudHook.clearViewmodelState();
+        } else if (visualsHook.hasBinding()) {
             audioHudHook.setViewmodelState(
                 visualsHook.lastBinding().viewmodelTransform,
                 visualsHook.lastOutput().viewmodel.aiming);
@@ -1294,6 +1412,91 @@ struct LiveGameApp {
                         nullptr,
                         true);
                 }
+
+                // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
+                if (has3dWeapon && swapChain.height() > 0u) {
+                    context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                    const bool aiming =
+                        visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
+                    float swayX = 0.0f;
+                    float swayY = 0.0f;
+                    float recoilZ = 0.0f;
+                    if (visualsHook.hasBinding()) {
+                        const auto& vm = visualsHook.lastBinding().viewmodelTransform;
+                        swayX = std::clamp(vm.offsetLocal[0] * 0.15f, -0.04f, 0.04f);
+                        swayY = std::clamp(vm.offsetLocal[1] * 0.15f, -0.04f, 0.04f);
+                        recoilZ = std::clamp(vm.offsetLocal[2] * 0.15f, -0.06f, 0.06f);
+                    }
+                    const float tx = (aiming ? 0.0f : 0.21f) + swayX;
+                    const float ty = (aiming ? -0.11f : -0.18f) + swayY;
+                    const float tz = (aiming ? 0.44f : 0.56f) + recoilZ;
+                    const float s = weaponNormScale;
+                    const Point c = weaponBoundsCenter;
+
+                    // Orient longest weapon axis forward along +Z in camera space.
+                    Matrix orient = identityMatrix();
+                    if (weaponBarrelAxis == 0) {
+                        // Local +X -> +Z, local +Z -> -X
+                        orient[0][0] = 0.0f;  orient[0][2] = s;
+                        orient[1][1] = s;
+                        orient[2][0] = -s;    orient[2][2] = 0.0f;
+                    } else if (weaponBarrelAxis == 1) {
+                        // Local +Y -> +Z, local +Z -> -Y
+                        orient[0][0] = s;
+                        orient[1][1] = 0.0f;  orient[1][2] = s;
+                        orient[2][1] = -s;    orient[2][2] = 0.0f;
+                    } else {
+                        orient[0][0] = s;
+                        orient[1][1] = s;
+                        orient[2][2] = s;
+                    }
+                    Matrix shift = identityMatrix();
+                    shift[3][0] = -c.x;
+                    shift[3][1] = -c.y;
+                    shift[3][2] = -c.z;
+                    Matrix place = identityMatrix();
+                    place[3][0] = tx;
+                    place[3][1] = ty;
+                    place[3][2] = tz;
+                    const Matrix modelMat = multiplyMatrices(multiplyMatrices(shift, orient), place);
+
+                    CameraPose vmPose{};
+                    vmPose.eye = Point{0.0f, 0.0f, 0.0f};
+                    vmPose.lookDirection = Point{0.0f, 0.0f, 1.0f};
+                    vmPose.up = Point{0.0f, 1.0f, 0.0f};
+                    PerspectiveParams vmPersp{};
+                    vmPersp.verticalFovRadians = 50.0f * (3.14159265f / 180.0f);
+                    vmPersp.aspectRatio =
+                        static_cast<float>(swapChain.width()) /
+                        static_cast<float>(swapChain.height());
+                    vmPersp.nearPlane = 0.05f;
+                    vmPersp.farPlane = 10.0f;
+                    const CameraMatrices vmCam = buildCameraMatrices(vmPose, vmPersp);
+                    const Matrix vmMvp = multiplyMatrices(modelMat, vmCam.viewProjection);
+
+                    d3d11::OffscreenPassTarget vmTarget = passTarget;
+                    vmTarget.boundaryFog = nullptr;
+                    for (PlacedModelBatch& pmb : weaponViewmodelScene.batches) {
+                        pmb.batch.viewProjection = vmMvp;
+                        pmb.batch.fog.enabled = false;
+                    }
+                    (void)d3d11::submitPlacedModelPass(
+                        submitter,
+                        vmTarget,
+                        weaponViewmodelScene,
+                        weaponViewmodelGpuCache,
+                        ModelPassFilter::OpaqueAndAlphaTest,
+                        nullptr,
+                        true);
+                    (void)d3d11::submitPlacedModelPass(
+                        submitter,
+                        vmTarget,
+                        weaponViewmodelScene,
+                        weaponViewmodelGpuCache,
+                        ModelPassFilter::AlphaBlendOnly,
+                        nullptr,
+                        true);
+                }
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
@@ -1336,12 +1539,15 @@ struct LiveGameApp {
                 loadedModelTextures =
                     uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
             }
+            uploadWeaponViewmodelTextures();
         }
     }
 
     void shutdown() {
         stepper.shutdown();
         actorPlayback = ActorPlaybackScene{};
+        weaponViewmodelGpuCache.reset();
+        loadedWeaponTextures = 0u;
         placedModelGpuCache.reset();
         loadedModelTextures = 0u;
         for (auto& faceSrv : skyboxFaceSrvs) {

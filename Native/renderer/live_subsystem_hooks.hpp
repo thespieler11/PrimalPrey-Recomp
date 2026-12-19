@@ -705,6 +705,9 @@ public:
         viewmodelAiming_ = aiming;
         hasViewmodel_ = true;
     }
+    void clearViewmodelState() noexcept {
+        hasViewmodel_ = false;
+    }
 
     bool onInit(const GameLoopFrameContext& ctx) override {
         pp::audio::LiveAudioHudConfig cfg{};
