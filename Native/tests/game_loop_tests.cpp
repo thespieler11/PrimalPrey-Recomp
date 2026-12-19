@@ -693,6 +693,12 @@ void testLiveSubsystemHooksFullRoute() {
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(menusSavesHook.currentScreen() == pp::ui::ScreenId::MainMenu);
     GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+#if defined(_WIN32) && defined(_WIN64)
+    GL_REQUIRE(menusSavesHook.isMenuOverlayInitialized());
+    GL_REQUIRE(menusSavesHook.lastMenuQuadCount() > 0u);
+    GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() >= 1u);
+    const std::uint64_t drawsAfterMainMenu = menusSavesHook.menuDrawsSubmitted();
+#endif
 
     // 2. Profile -> Mission/Contract -> Loadout -> Briefing -> Load -> Live Hunt
     auto* menu = menusSavesHook.menu();
@@ -742,6 +748,10 @@ void testLiveSubsystemHooksFullRoute() {
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(menu->isPauseMenuOpen());
     GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+#if defined(_WIN32) && defined(_WIN64)
+    GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() > drawsAfterMainMenu);
+    const std::uint64_t drawsAfterPause = menusSavesHook.menuDrawsSubmitted();
+#endif
     stepper.setPaused(false);
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(!menu->isPauseMenuOpen());
@@ -754,6 +764,9 @@ void testLiveSubsystemHooksFullRoute() {
     (void)runOne(1.0 / 60.0, idleIn);
     GL_REQUIRE(menusSavesHook.currentScreen() == pp::ui::ScreenId::TrophyRoom);
     GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+#if defined(_WIN32) && defined(_WIN64)
+    GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() > drawsAfterPause);
+#endif
 
     // 6. Clean shutdown
     stepper.shutdown();

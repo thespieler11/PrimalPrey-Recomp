@@ -175,8 +175,173 @@ private:
 };
 
 // ============================================================================
-// W3 — MenusSavesHook (LiveMenuIntegration + SandboxProfileStore)
+// W3 — MenusSavesHook (LiveMenuIntegration + SandboxProfileStore + D3D11 menu rasterizer)
 // ============================================================================
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+namespace detail {
+
+inline pp::hud::HudOverlayColor uiColorToHud(const pp::ui::UiColor& c) noexcept {
+    return pp::hud::HudOverlayColor{
+        static_cast<float>(c.r) / 255.0f,
+        static_cast<float>(c.g) / 255.0f,
+        static_cast<float>(c.b) / 255.0f,
+        static_cast<float>(c.a) / 255.0f,
+    };
+}
+
+inline void pushUiQuad(pp::hud::HudOverlayDrawList& out,
+                       float x, float y, float w, float h,
+                       const pp::hud::HudOverlayColor& color,
+                       std::int32_t layer,
+                       std::string label = {}) {
+    if (w <= 0.0f || h <= 0.0f || color.a <= 0.0f) {
+        return;
+    }
+    const float vw = (out.viewportWidth > 0.0f) ? out.viewportWidth : 1280.0f;
+    const float vh = (out.viewportHeight > 0.0f) ? out.viewportHeight : 720.0f;
+    pp::hud::HudOverlayQuad q{};
+    q.x = x;
+    q.y = y;
+    q.width = w;
+    q.height = h;
+    q.ndcMinX = x * (2.0f / vw) - 1.0f;
+    q.ndcMaxX = (x + w) * (2.0f / vw) - 1.0f;
+    q.ndcMaxY = 1.0f - y * (2.0f / vh);
+    q.ndcMinY = 1.0f - (y + h) * (2.0f / vh);
+    q.layer = layer;
+    q.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+    q.category = label.empty() ? pp::hud::HudOverlayCategory::Other
+                               : pp::hud::HudOverlayCategory::HudText;
+    q.color = color;
+    q.spriteTint = color;
+    q.label = std::move(label);
+    if (q.category == pp::hud::HudOverlayCategory::HudText) {
+        ++out.textQuadCount;
+    }
+    out.quads.push_back(std::move(q));
+}
+
+inline void pushUiBorder(pp::hud::HudOverlayDrawList& out,
+                         float x, float y, float w, float h,
+                         float thickness,
+                         const pp::hud::HudOverlayColor& color,
+                         std::int32_t layer) {
+    if (w <= 0.0f || h <= 0.0f || thickness <= 0.0f || color.a <= 0.0f) {
+        return;
+    }
+    pushUiQuad(out, x, y, w, thickness, color, layer);
+    pushUiQuad(out, x, y + h - thickness, w, thickness, color, layer);
+    pushUiQuad(out, x, y + thickness, thickness, std::max(0.0f, h - 2.0f * thickness), color, layer);
+    pushUiQuad(out, x + w - thickness, y + thickness, thickness, std::max(0.0f, h - 2.0f * thickness), color, layer);
+}
+
+inline void pushUiTextTight(pp::hud::HudOverlayDrawList& out,
+                            const pp::ui::UiRect& rect,
+                            const std::string& text,
+                            float fontSize,
+                            const pp::hud::HudOverlayColor& color,
+                            std::int32_t layer,
+                            bool centerHorizontally = false) {
+    if (text.empty() || color.a <= 0.0f) {
+        return;
+    }
+    std::size_t maxCols = 0u;
+    std::size_t lines = 0u;
+    std::size_t start = 0u;
+    for (std::size_t i = 0u; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '\n') {
+            std::size_t len = i - start;
+            if (len > 0u && text[i - 1u] == '\r') {
+                --len;
+            }
+            maxCols = std::max(maxCols, len);
+            ++lines;
+            start = i + 1u;
+        }
+    }
+    if (maxCols == 0u || lines == 0u) {
+        return;
+    }
+    const float fs = (fontSize > 0.0f) ? fontSize : 14.0f;
+    const float charW = std::max(6.0f, fs * 0.56f);
+    const float lineH = std::max(10.0f, fs * 1.05f);
+    const float desiredW = static_cast<float>(maxCols) * charW;
+    const float desiredH = static_cast<float>(lines) * lineH;
+    const float drawW = (rect.w > 0.0f) ? std::min(rect.w, desiredW) : desiredW;
+    const float drawH = (rect.h > 0.0f) ? std::min(rect.h, desiredH) : desiredH;
+    const float drawX = centerHorizontally
+        ? (rect.x + std::max(0.0f, (rect.w - drawW) * 0.5f))
+        : rect.x;
+    const float drawY = rect.y + std::max(0.0f, (rect.h - drawH) * 0.5f);
+    pushUiQuad(out, drawX, drawY, drawW, drawH, color, layer, text);
+}
+
+inline pp::hud::HudOverlayDrawList buildHudDrawListFromUi(const pp::ui::UiDrawList& ui) {
+    pp::hud::HudOverlayDrawList out{};
+    out.viewportWidth = (ui.viewportW > 0.0f) ? ui.viewportW : 1280.0f;
+    out.viewportHeight = (ui.viewportH > 0.0f) ? ui.viewportH : 720.0f;
+    out.quads.reserve(ui.primitives.size() * 2u);
+
+    std::int32_t layer = 100;
+    for (const pp::ui::UiDrawPrimitive& p : ui.primitives) {
+        const auto fill = uiColorToHud(p.color);
+        const auto border = uiColorToHud(p.borderColor);
+        const float borderThickness = (p.focused || p.hovered) ? 2.0f : 1.0f;
+        switch (p.kind) {
+            case pp::ui::UiPrimitiveKind::FilledRect:
+                pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, fill, layer);
+                if (border.a > 0.0f) {
+                    pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, borderThickness, border, layer + 1);
+                }
+                break;
+            case pp::ui::UiPrimitiveKind::StrokedRect:
+                pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, borderThickness,
+                             (border.a > 0.0f) ? border : fill, layer);
+                break;
+            case pp::ui::UiPrimitiveKind::Badge:
+                pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, fill, layer);
+                if (border.a > 0.0f) {
+                    pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, 1.0f, border, layer + 1);
+                }
+                if (!p.text.empty()) {
+                    const pp::hud::HudOverlayColor txtCol =
+                        (border.a > 0.0f) ? border : pp::hud::HudOverlayColor{0.96f, 0.96f, 0.94f, 1.0f};
+                    pushUiTextTight(out, p.rect, p.text, p.fontSize, txtCol, layer + 2, true);
+                }
+                break;
+            case pp::ui::UiPrimitiveKind::SliderBar: {
+                const pp::hud::HudOverlayColor trackBg{0.10f, 0.14f, 0.12f, 0.92f};
+                pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, trackBg, layer);
+                const float prog = std::clamp(p.progress, 0.0f, 1.0f);
+                pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w * prog, p.rect.h, fill, layer + 1);
+                if (border.a > 0.0f) {
+                    pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, 1.0f, border, layer + 2);
+                }
+                break;
+            }
+            case pp::ui::UiPrimitiveKind::ImageQuad: {
+                const pp::hud::HudOverlayColor imgCol{
+                    fill.r * 0.55f, fill.g * 0.60f, fill.b * 0.55f,
+                    std::min(0.65f, fill.a),
+                };
+                pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, imgCol, layer);
+                if (border.a > 0.0f) {
+                    pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, 1.0f, border, layer + 1);
+                }
+                break;
+            }
+            case pp::ui::UiPrimitiveKind::Text:
+                pushUiTextTight(out, p.rect, p.text, p.fontSize, fill, layer + 1, false);
+                break;
+        }
+        layer += 4;
+    }
+    return out;
+}
+
+} // namespace detail
+#endif
+
 class MenusSavesHook final : public IGameLoopHooks {
 public:
     MenusSavesHook() = default;
@@ -227,9 +392,22 @@ public:
                 *store_, catalog_, nullptr, nullptr, nullptr, false);
             menu_->syncNavigation();
 
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+            if (ctx.d3dDevice != nullptr) {
+                auto* dev = static_cast<ID3D11Device*>(ctx.d3dDevice);
+                if (SUCCEEDED(menuOverlay_.initialize(dev))) {
+                    menuOverlay_.setSkipUntexturedTextQuads(false);
+                    menuOverlay_.setRenderTextGlyphs(true);
+                    menuOverlayInitialized_ = true;
+                }
+            }
+#endif
+
             const float w = ctx.viewportWidth > 0u ? static_cast<float>(ctx.viewportWidth) : 1280.0f;
             const float h = ctx.viewportHeight > 0u ? static_cast<float>(ctx.viewportHeight) : 720.0f;
             lastDrawList_ = menu_->buildDrawList(w, h);
+            menuDrawsSubmitted_ = 0u;
+            lastMenuQuadCount_ = 0u;
             initialized_ = true;
             return true;
         } catch (const std::exception& e) {
@@ -255,9 +433,39 @@ public:
         lastDrawList_ = menu_->buildDrawList(w, h);
         ++overlayFrames_;
         lastPrimitiveCount_ = lastDrawList_.primitives.size();
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        const bool shouldDrawMenu = !menu_->isInLiveHunt() ||
+                                    (ctx.phase != GameLoopPhase::Playing) ||
+                                    menu_->isPauseMenuOpen() ||
+                                    menu_->isSettingsOpen();
+        if (shouldDrawMenu &&
+            menuOverlayInitialized_ &&
+            ctx.rendererSubmitter != nullptr &&
+            ctx.backBufferRtv != nullptr &&
+            ctx.viewportWidth > 0u &&
+            ctx.viewportHeight > 0u &&
+            !lastDrawList_.primitives.empty()) {
+            const pp::hud::HudOverlayDrawList hudDl = detail::buildHudDrawListFromUi(lastDrawList_);
+            lastMenuQuadCount_ = hudDl.quads.size();
+            if (!hudDl.quads.empty()) {
+                auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
+                auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
+                if (SUCCEEDED(menuOverlay_.draw(*submitter, rtv, w, h, hudDl))) {
+                    ++menuDrawsSubmitted_;
+                }
+            }
+        }
+#endif
     }
 
     void onShutdown() override {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        if (menuOverlayInitialized_) {
+            menuOverlay_.shutdown();
+            menuOverlayInitialized_ = false;
+        }
+#endif
         menu_.reset();
         store_.reset();
         if (ownsTempSandbox_ && !sandboxDir_.empty()) {
@@ -290,8 +498,17 @@ public:
         return menu_ ? menu_->currentScreen() : pp::ui::ScreenId::MainMenu;
     }
     bool isInitialized() const noexcept { return initialized_; }
+    bool isMenuOverlayInitialized() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return menuOverlayInitialized_;
+#else
+        return false;
+#endif
+    }
     std::uint64_t overlayFrames() const noexcept { return overlayFrames_; }
+    std::uint64_t menuDrawsSubmitted() const noexcept { return menuDrawsSubmitted_; }
     std::size_t lastPrimitiveCount() const noexcept { return lastPrimitiveCount_; }
+    std::size_t lastMenuQuadCount() const noexcept { return lastMenuQuadCount_; }
     const std::string& lastError() const noexcept { return lastError_; }
     const std::filesystem::path& sandboxDir() const noexcept { return sandboxDir_; }
 
@@ -303,9 +520,15 @@ private:
     pp::ui::CareerCatalog catalog_{};
     std::unique_ptr<pp::ui::LiveMenuIntegration> menu_;
     pp::ui::UiDrawList lastDrawList_{};
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    pp::hud::HudD3D11Overlay menuOverlay_{};
+    bool menuOverlayInitialized_ = false;
+#endif
     bool initialized_ = false;
     std::uint64_t overlayFrames_ = 0u;
+    std::uint64_t menuDrawsSubmitted_ = 0u;
     std::size_t lastPrimitiveCount_ = 0u;
+    std::size_t lastMenuQuadCount_ = 0u;
     std::string lastError_;
 };
 
@@ -459,7 +682,7 @@ public:
     }
 
     void onRenderOverlay(const GameLoopFrameContext& ctx) override {
-        if (!initialized_ || !hasResult_) {
+        if (!initialized_ || !hasResult_ || ctx.phase != GameLoopPhase::Playing) {
             return;
         }
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)

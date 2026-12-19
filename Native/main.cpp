@@ -389,9 +389,16 @@ std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath
         }
         const auto ext = toLowerAscii(entry.path().extension().string());
         if (ext == ".stx") {
-            const std::string key = toLowerAscii(entry.path().filename().string());
+            const std::string filename = entry.path().filename().string();
+            const std::string key = toLowerAscii(filename);
             if (index.find(key) == index.end()) {
                 index.emplace(key, entry.path());
+            }
+            if (detail::placed_models::hasFourDigitPrefix(filename)) {
+                const std::string strippedKey = toLowerAscii(filename.substr(5u));
+                if (index.find(strippedKey) == index.end()) {
+                    index.emplace(strippedKey, entry.path());
+                }
             }
         }
     }
@@ -637,12 +644,22 @@ struct LiveGameApp {
         activeZoneName = std::string(zoneName.begin(), zoneName.end());
         bool loadedZone = false;
         if (!homePath.empty()) {
-            const fs::path zonePath = homePath / "zones" / zoneName;
-            if (fs::is_regular_file(zonePath)) {
+            const std::array<fs::path, 3> zoneCandidates{
+                homePath / "maps" / zoneName,
+                homePath / "zones" / zoneName,
+                homePath / zoneName,
+            };
+            for (const fs::path& zonePath : zoneCandidates) {
+                if (!fs::is_regular_file(zonePath)) {
+                    continue;
+                }
                 try {
                     Reader r(zonePath);
                     zoneMap = std::make_unique<ZoneMap>(r);
                     loadedZone = !zoneMap->vertices.empty() && !zoneMap->triangles.empty();
+                    if (loadedZone) {
+                        break;
+                    }
                 } catch (...) {
                     zoneMap.reset();
                     loadedZone = false;
@@ -710,11 +727,22 @@ struct LiveGameApp {
                 }
                 modelCorpus = buildRecursiveSsmCorpus(homePath);
                 modelStxCorpus = buildRecursiveStxCorpus(homePath);
-                const fs::path catPath = homePath / "catalog" / "Dino.cat";
-                if (fs::is_regular_file(catPath)) {
+                const fs::path gameRoot = homePath.parent_path();
+                const std::array<fs::path, 3> catCandidates{
+                    gameRoot / "Dino.cat",
+                    homePath / "Dino.cat",
+                    homePath / "catalog" / "Dino.cat",
+                };
+                for (const fs::path& catPath : catCandidates) {
+                    if (!fs::is_regular_file(catPath)) {
+                        continue;
+                    }
                     try {
                         Reader catReader(catPath);
                         dinoCatalog = std::make_unique<Catalog>(catReader);
+                        if (dinoCatalog) {
+                            break;
+                        }
                     } catch (...) {
                         dinoCatalog.reset();
                     }
@@ -729,6 +757,34 @@ struct LiveGameApp {
                 std::vector<PendingActor> pendingActors;
 
                 auto findSssPath = [&](const char* lowerName) -> fs::path {
+                    // Authentic Primal Prey layout places .sss files at the game root
+                    // alongside Home/. Check gameRoot and homePath directly before recursing.
+                    auto checkDirDirect = [&](const fs::path& dir) -> fs::path {
+                        if (dir.empty() || !fs::is_directory(dir)) {
+                            return {};
+                        }
+                        std::error_code ec;
+                        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+                            if (ec) {
+                                break;
+                            }
+                            std::error_code stEc;
+                            const fs::file_status st = fs::symlink_status(entry.path(), stEc);
+                            if (stEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+                                continue;
+                            }
+                            if (toLowerAscii(entry.path().filename().string()) == lowerName) {
+                                return entry.path();
+                            }
+                        }
+                        return {};
+                    };
+                    if (fs::path hit = checkDirDirect(gameRoot); !hit.empty()) {
+                        return hit;
+                    }
+                    if (fs::path hit = checkDirDirect(homePath); !hit.empty()) {
+                        return hit;
+                    }
                     std::error_code ec;
                     for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
                         if (ec) {
@@ -1230,6 +1286,49 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return 0;
         }
+        case WM_MOUSEMOVE: {
+            if (app && app->stepper.phase() != GameLoopPhase::Playing) {
+                if (auto* menu = app->menusSavesHook.menu()) {
+                    pp::ui::LiveMenuInputEvent mev{};
+                    mev.hasMousePos = true;
+                    mev.mouseX = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                    mev.mouseY = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                    (void)menu->handleInput(
+                        mev,
+                        static_cast<float>(app->stepper.width()),
+                        static_cast<float>(app->stepper.height()));
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
+        case WM_LBUTTONDOWN: {
+            if (app && app->stepper.phase() != GameLoopPhase::Playing) {
+                if (auto* menu = app->menusSavesHook.menu()) {
+                    pp::ui::LiveMenuInputEvent mev{};
+                    mev.hasMousePos = true;
+                    mev.mouseClick = true;
+                    mev.mouseX = static_cast<float>(static_cast<short>(LOWORD(lParam)));
+                    mev.mouseY = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+                    const auto res = menu->handleInput(
+                        mev,
+                        static_cast<float>(app->stepper.width()),
+                        static_cast<float>(app->stepper.height()));
+                    if (menu->currentScreen() == pp::ui::ScreenId::Loading) {
+                        (void)menu->finishHuntLoad();
+                    }
+                    if (res.launchedHunt || menu->isInLiveHunt()) {
+                        app->stepper.setPhase(GameLoopPhase::Playing);
+                        app->walkDevice.setCursorEngaged(true);
+                    } else if (res.exitedApp) {
+                        app->running = false;
+                        PostQuitMessage(0);
+                    }
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
         case WM_KEYDOWN:
         case WM_KEYUP: {
             if (app) {
@@ -1253,8 +1352,12 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 mev,
                                 static_cast<float>(app->stepper.width()),
                                 static_cast<float>(app->stepper.height()));
+                            if (menu->currentScreen() == pp::ui::ScreenId::Loading) {
+                                (void)menu->finishHuntLoad();
+                            }
                             if (res.launchedHunt || menu->isInLiveHunt()) {
                                 app->stepper.setPhase(GameLoopPhase::Playing);
+                                app->walkDevice.setCursorEngaged(true);
                             } else if (res.exitedApp) {
                                 app->running = false;
                                 PostQuitMessage(0);
