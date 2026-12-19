@@ -249,6 +249,9 @@ private:
 };
 
 inline float interpolateScalar(float prev, float curr, double alpha) noexcept {
+    if (!std::isfinite(prev) || !std::isfinite(curr)) {
+        return std::isfinite(curr) ? curr : (std::isfinite(prev) ? prev : 0.0f);
+    }
     const double t = (std::isnan(alpha) || alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
     return static_cast<float>(static_cast<double>(prev) + (static_cast<double>(curr) - static_cast<double>(prev)) * t);
 }

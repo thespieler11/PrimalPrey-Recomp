@@ -31248,6 +31248,91 @@ void testDisplaySummaryAndFrameLimiterDynamicRefreshAudit() {
     }
 }
 
+void testInterpolateScalarNonFiniteAndHostIniCaptureDisplay() {
+    using namespace pp::app;
+
+    // 1. interpolateScalar non-finite stability matches interpolateAngleRad.
+    {
+        const float qNaN = std::numeric_limits<float>::quiet_NaN();
+        const float posInf = std::numeric_limits<float>::infinity();
+        const float negInf = -std::numeric_limits<float>::infinity();
+
+        CHECK(approxEq(interpolateScalar(10.0f, 20.0f, 0.25), 12.5f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(10.0f, 20.0f, qNaN), 10.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(qNaN, 25.0f, 0.5), 25.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(15.0f, qNaN, 0.5), 15.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(posInf, 30.0f, 0.5), 30.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(30.0f, negInf, 0.5), 30.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(qNaN, posInf, 0.5), 0.0f, 1e-5f));
+        CHECK(approxEq(interpolateScalar(negInf, posInf, 0.5), 0.0f, 1e-5f));
+    }
+
+    // 2. AppShellWin32Host repeated startup/shutdown cycles with malformed INI warnings.
+    {
+        const std::filesystem::path tmpIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_malformed_cycle.ini";
+        {
+            std::ofstream out(tmpIni, std::ios::out | std::ios::trunc | std::ios::binary);
+            out << "[]\n"
+                   "=orphan_value\n"
+                   "[display]\n"
+                   "width=1600\n"
+                   "height=900\n"
+                   "unknown_key=123\n";
+        }
+
+        const std::string iniStr = tmpIni.string();
+        const char* argv[] = {"app_shell", "--settings", iniStr.c_str(), "--headless"};
+        AppShellWin32Host host;
+
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            const ShellHostStartupResult res = host.startup(4, argv);
+            CHECK(res.ok);
+            CHECK(!res.exitEarly);
+            CHECK(res.loadedSettings);
+            CHECK(res.settingsMalformedLines >= 2u);
+            CHECK(res.settingsIgnoredKeys >= 1u);
+            CHECK(res.settingsWarning.find("malformed line") != std::string::npos);
+            CHECK(res.settingsWarning.find("ignored key") != std::string::npos);
+            CHECK(host.driver().controller().shell().display().width == 1600);
+            CHECK(host.driver().controller().shell().display().height == 900);
+            CHECK(host.shutdown(false));
+        }
+
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+    }
+
+    // 3. WM_CAPTURECHANGED preserves focus & held keys while clearing pointer state;
+    //    WM_DISPLAYCHANGE resets the relative cursor anchor so the next WM_MOUSEMOVE has zero delta.
+    {
+        Win32WindowPump pump;
+        pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, (100 << 16) | 100);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, (110 << 16) | 120);
+
+        pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0);
+        const RawFrameInput afterCap = pump.consumeFrameInput();
+        CHECK(afterCap.focused);
+        CHECK(afterCap.hasKey(AppKey::W));
+        CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+        CHECK(approxEq(afterCap.mouseDeltaX, 0.0f, 1e-5f));
+        CHECK(approxEq(afterCap.mouseDeltaY, 0.0f, 1e-5f));
+
+        // Establish a fresh cursor anchor, then fire WM_DISPLAYCHANGE.
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, (50 << 16) | 50);
+        const auto dispRes = pump.dispatchMessage(
+            win32_window_msg::kDisplayChange, 32, (1080 << 16) | 1920);
+        CHECK(dispRes.displayChanged);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, (250 << 16) | 300);
+        const RawFrameInput afterDisp = pump.consumeFrameInput();
+        CHECK(approxEq(afterDisp.mouseDeltaX, 0.0f, 1e-5f));
+        CHECK(approxEq(afterDisp.mouseDeltaY, 0.0f, 1e-5f));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -31567,6 +31652,7 @@ int main(int argc, char** argv) {
             testPresetSwitchCliTrimAndSettingsDiffFmt();
             testBridgeAndInputOverflowAndPumpCursorAnchor();
             testDisplaySummaryAndFrameLimiterDynamicRefreshAudit();
+            testInterpolateScalarNonFiniteAndHostIniCaptureDisplay();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
