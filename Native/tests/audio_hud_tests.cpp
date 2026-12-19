@@ -7722,18 +7722,28 @@ void testSessionDeployableLifecycle() {
               s2.soundEvents.back().gains.pan > 0.5f,
           "lifecycle emits ws-mine-beep from mine 3D position once interval elapses");
 
-    // 2. Empty deploy triggers itemuseddialog which decays across step().
+    // 2. Empty deploy triggers itemuseddialog which decays accurately across step(),
+    // including sub-millisecond ticks.
     const auto empty = session.deployStasisMine(0x8888u);
     check(!empty.plan.allowed && empty.plan.showItemUsedDialog &&
               session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs &&
               session.lastItemUsedDialogKey() != nullptr,
           "lifecycle opens itemuseddialog on empty mine deploy");
 
+    for (int i = 0; i < 5; ++i) {
+        const auto subTick = session.step(snap, 0.0004);
+        check(subTick.playerAlive,
+              "lifecycle reports playerAlive=true during sub-ms ticks");
+    }
+    check(session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs - 2u,
+          "lifecycle accumulates sub-millisecond itemuseddialog decay");
+
     const auto stepDecay = session.step(snap, 2.0);
-    check(session.lastItemUsedDialogMs() == 3000u &&
+    check(session.lastItemUsedDialogMs() == 2998u &&
               session.lastItemUsedDialogKey() != nullptr &&
-              stepDecay.itemUsedDialogMs == 3000u &&
-              stepDecay.itemUsedDialogKey != nullptr,
+              stepDecay.itemUsedDialogMs == 2998u &&
+              stepDecay.itemUsedDialogKey != nullptr &&
+              stepDecay.playerAlive,
           "lifecycle decays itemuseddialog timer by elapsed dt");
 
     const auto stepExpire = session.step(snap, 3.5);
@@ -7826,6 +7836,8 @@ void testSessionDeployableLifecycle() {
               deadStep.stunTimerSec == 0.0f &&
               deadStep.itemUsedDialogMs == 0u &&
               deadStep.itemUsedDialogKey == nullptr &&
+              !deadStep.playerAlive &&
+              session.playerHurtFlash().durationOrScale == kPlayerHurtFlashDuration &&
               session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
               !session.sound().weaponLoop().isActive(),
           "lifecycle gates HUD equipment, triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
@@ -7867,6 +7879,8 @@ void testSessionDeployableLifecycle() {
               extDeadStep.stunTimerSec == 0.0f &&
               extDeadStep.itemUsedDialogMs == 0u &&
               extDeadStep.itemUsedDialogKey == nullptr &&
+              !extDeadStep.playerAlive &&
+              session.playerHurtFlash().durationOrScale == kPlayerHurtFlashDuration &&
               session.playerHurtFlashRemainingSec() == 0.0f &&
               session.playerStunTimerSec() == 0.0f &&
               session.lastItemUsedDialogMs() == 0u &&

@@ -73,12 +73,15 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
                 playerStunTimerSec_ > dtF ? (playerStunTimerSec_ - dtF) : 0.0f;
         }
         if (lastItemUsedDialogMs_ > 0u) {
-            const double dtMs = dtSec * 1000.0;
-            if (dtMs >= static_cast<double>(lastItemUsedDialogMs_)) {
+            itemUsedDialogAccumMs_ += dtSec * 1000.0;
+            if (itemUsedDialogAccumMs_ >= static_cast<double>(lastItemUsedDialogMs_)) {
                 lastItemUsedDialogMs_ = 0u;
                 lastItemUsedDialogKey_ = nullptr;
-            } else {
-                lastItemUsedDialogMs_ -= static_cast<std::uint32_t>(dtMs);
+                itemUsedDialogAccumMs_ = 0.0;
+            } else if (itemUsedDialogAccumMs_ >= 1.0) {
+                const auto wholeMs = static_cast<std::uint32_t>(itemUsedDialogAccumMs_);
+                lastItemUsedDialogMs_ -= wholeMs;
+                itemUsedDialogAccumMs_ -= static_cast<double>(wholeMs);
             }
         }
     }
@@ -105,6 +108,8 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
             lastItemUsedDialogMs_ = 0u;
             lastItemUsedDialogKey_ = nullptr;
         }
+        itemUsedDialogAccumMs_ = 0.0;
+        playerHurtFlash_ = PlayerHurtFlashParams{};
         playerHurtFlashRemainingSec_ = 0.0f;
         playerStunTimerSec_ = 0.0f;
     }
@@ -194,6 +199,7 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     out.stunTimerSec = playerStunTimerSec_;
     out.itemUsedDialogKey = lastItemUsedDialogKey_;
     out.itemUsedDialogMs = lastItemUsedDialogMs_;
+    out.playerAlive = playerAlive;
     return out;
 }
 
@@ -227,9 +233,11 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
             playerAnimState_ = out.death.state;
             if (out.death.clearActiveTimer) {
                 playerStunTimerSec_ = 0.0f;
+                playerHurtFlash_ = PlayerHurtFlashParams{};
                 playerHurtFlashRemainingSec_ = 0.0f;
                 lastItemUsedDialogMs_ = 0u;
                 lastItemUsedDialogKey_ = nullptr;
+                itemUsedDialogAccumMs_ = 0.0;
             }
             sound_.stopCallBoxLoop();
             sound_.stopWeaponLoop();
@@ -370,6 +378,7 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
     } else if (out.plan.showItemUsedDialog) {
         lastItemUsedDialogKey_ = out.plan.dialogKey;
         lastItemUsedDialogMs_ = out.plan.dialogDurationMs;
+        itemUsedDialogAccumMs_ = 0.0;
         ++stats_.itemUsedDialogsShown;
     }
     out.newCount = stasisMine_.remainingCount;
@@ -429,6 +438,7 @@ void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
     stasisMineBeepTimerSec_ = 0.0f;
     lastItemUsedDialogKey_ = nullptr;
     lastItemUsedDialogMs_ = 0u;
+    itemUsedDialogAccumMs_ = 0.0;
 }
 
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {

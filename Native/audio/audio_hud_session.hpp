@@ -56,6 +56,7 @@ struct AudioHudStepResult {
     float stunTimerSec = 0.0f;
     const char* itemUsedDialogKey = nullptr;
     std::uint32_t itemUsedDialogMs = 0u;
+    bool playerAlive = true;
 };
 
 // Unified headless M5 Audio + HUD session coordinator tying together:
@@ -190,6 +191,7 @@ private:
     Vec3 stasisMinePosition_{};
     const char* lastItemUsedDialogKey_ = nullptr;
     std::uint32_t lastItemUsedDialogMs_ = 0u;
+    double itemUsedDialogAccumMs_ = 0.0;
 };
 
 } // namespace pp::audio

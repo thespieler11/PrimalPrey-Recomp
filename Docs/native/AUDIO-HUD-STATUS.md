@@ -2182,3 +2182,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2563`: `81/82` (`audio_hud_synthetic` failed new test assertion due to `damageType = 1` instead of `kPlayerStunDamageType`).
 - Build `2564` (`Run-AudioHud.ps1 -Action build -Num 2564`): rebuilt Release x64 targets cleanly after using `kPlayerStunDamageType` (`Exit=0`, `3.81s`).
 - Full CTest `2565` (no filter, 82 tests): `82/82` passed (`100%`, `20.31 sec`, `Exit=0`).
+
+## Implemented (Turn 120)
+- `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`:
+  - Added `double itemUsedDialogAccumMs_` so sub-millisecond `dtSec` ticks accumulate accurately instead of truncating `static_cast<std::uint32_t>(dtSec * 1000.0)` to zero and stalling `lastItemUsedDialogMs_`. Cleared the accumulator whenever the dialog is set, expires, clears on death, or resets.
+  - Exposed `bool playerAlive` on `AudioHudStepResult` so callers receive the unified dead-state evaluation directly from `step()`.
+  - Reset `playerHurtFlash_ = PlayerHurtFlashParams{}` alongside `playerHurtFlashRemainingSec_ = 0.0f` on both lethal hits in `applyPlayerProjectileHit()` and external death in `step()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify sub-millisecond `itemUsedDialog` decay (5 × `0.0004s` = `2 ms`), `AudioHudStepResult::playerAlive` across alive/dead/external-death steps, and reset `playerHurtFlash_` params on death.
+
+## Verification (Turn 120)
+- Build `2566` (`Run-AudioHud.ps1 -Action build -Num 2566`): built Release x64 targets cleanly (`Exit=0`, `4.73s`).
+- CTest `2567`: `81/82` (`audio_hud_synthetic` failed 2 new assertions expecting `durationOrScale == 0.0f` instead of default `kPlayerHurtFlashDuration`).
+- Build `2568` (`Run-AudioHud.ps1 -Action build -Num 2568`): rebuilt Release x64 targets cleanly (`Exit=0`, `3.92s`).
+- Full CTest `2569` (no filter, 82 tests): `82/82` passed (`100%`, `20.57 sec`, `Exit=0`).
