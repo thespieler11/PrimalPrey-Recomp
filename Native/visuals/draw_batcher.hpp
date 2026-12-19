@@ -603,8 +603,11 @@ inline WaterSurfaceKind submitWaterSurfaceByStem(
 
 // Submits a stock particle sprite by stem or alias (e.g. "Rain01", "shock",
 // "railgun", "splash", "0047-Blood.stx") using resolveParticleTextureStem.
-// Energy particles (Electron/Rail/Shrink/Sonic) use "no_fog" in WorldAlphaBlend;
-// Water uses "alpha" in Water; other particles use "alpha" in WorldAlphaBlend.
+// Water uses "alpha" in Water pass; all other particles (including energy
+// particles Electron/Rail/Shrink/Sonic) use "alpha" in WorldAlphaBlend,
+// matching texture_routing.hpp and corpus alpha.sss (TXT-RSFog="No" plus
+// TXT-RSAlphaBlend="Yes", TXT-RSZWrite="No", TXT-RSCull="None").
+// PLACEHOLDER: pending original binary parity for per-draw energy particle blend overrides.
 // Returns the resolved particle texture stem (empty if nothing was submitted).
 inline std::string_view submitParticleByKey(
     RenderDrawBatcher& batcher,
@@ -619,10 +622,6 @@ inline std::string_view submitParticleByKey(
     }
     if (resolved == "Water") {
         batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId, materialId, cameraDistance);
-    } else if (resolved == "Electron" || resolved == "Rail" ||
-               resolved == "Shrink" || resolved == "Sonic") {
-        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
-                       meshId, materialId, cameraDistance);
     } else {
         batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
                        meshId, materialId, cameraDistance);

@@ -274,8 +274,11 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
 
     // 3. Particle sprites (0047..0054, incl. 0047-Blood, 0048-Dirt, 0054-Water)
     // Checked before water-surface / terrain / decal rules to disambiguate duplicate archive stems.
-    // alpha.sss explicitly sets TXT-RSFog="No".
-    if (archiveIndex == 47 || archiveIndex == 48 || archiveIndex == 54 ||
+    // alpha.sss explicitly sets TXT-RSFog="No" plus alpha-blending/no-zwrite/two-sided state.
+    if (archiveIndex == 54) {
+        return {TextureVisualCategory::Particle, VisualDrawPass::Water, "alpha", true, true, false};
+    }
+    if (archiveIndex == 47 || archiveIndex == 48 ||
         (archiveIndex < 0 && (low == "electron" || low == "rail" || low == "rain01" ||
                               low == "shrink" || low == "sonic"))) {
         return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};

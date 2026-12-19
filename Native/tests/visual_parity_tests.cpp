@@ -4921,19 +4921,25 @@ void testDrawBatcherSurfaceFloraHooksSynthetic() {
               WaterSurfaceKind::None && batcher.size() == beforeWater + 2,
           "non-water stem is ignored by submitWaterSurfaceByStem");
 
-    // 3. submitParticleByKey routes energy particles with no_fog, Water into Water pass, others alpha
+    // 3. submitParticleByKey routes Water into Water pass and all other particles
+    //    (including energy particles Electron/Rail/Shrink/Sonic) to WorldAlphaBlend
+    //    with alpha (matching texture_routing.hpp and corpus alpha.sss).
     const std::size_t beforeParticles = batcher.size();
     check(submitParticleByKey(batcher, cache, "shock", 30u, 20u, 10.0f) == "Electron",
           "submitParticleByKey maps shock -> Electron");
     check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
-              batcher.items.back().materialStem == "no_fog" &&
+              batcher.items.back().materialStem == "alpha" &&
+              batcher.items.back().drawState.alpha == pp::AlphaMode::AlphaBlend &&
               !batcher.items.back().fogEnabled,
-          "Electron particle routes to WorldAlphaBlend with no_fog");
+          "Electron particle routes to WorldAlphaBlend with alpha (blend, no fog)");
 
     check(submitParticleByKey(batcher, cache, "railgun", 31u, 21u, 12.0f) == "Rail",
           "submitParticleByKey maps railgun -> Rail");
-    check(batcher.items.back().materialStem == "no_fog",
-          "Rail particle uses no_fog");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
+              batcher.items.back().materialStem == "alpha" &&
+              batcher.items.back().drawState.alpha == pp::AlphaMode::AlphaBlend &&
+              !batcher.items.back().fogEnabled,
+          "Rail particle routes to WorldAlphaBlend with alpha (blend, no fog)");
 
     check(submitParticleByKey(batcher, cache, "splash", 32u, 22u, 14.0f) == "Water",
           "submitParticleByKey maps splash -> Water");
@@ -5447,8 +5453,8 @@ void testTextureRoutingSynthetic() {
           "0048-Dirt.stx routes to Particle");
     const TextureVisualRoute particleWater = resolveTextureVisualRoute("0054-Water.stx");
     check(particleWater.category == TextureVisualCategory::Particle &&
-              particleWater.pass == VisualDrawPass::WorldAlphaBlend,
-          "0054-Water.stx routes to Particle");
+              particleWater.pass == VisualDrawPass::Water,
+          "0054-Water.stx routes to Particle in Water pass");
     const TextureVisualRoute surfaceWater = resolveTextureVisualRoute("0096-water.stx");
     check(surfaceWater.category == TextureVisualCategory::WaterSurface &&
               surfaceWater.pass == VisualDrawPass::Water,
@@ -9388,22 +9394,27 @@ void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
         }
     }
 
-    // 8. submitParticleByKey agrees with resolveTextureVisualRoute for standard alpha sprites.
-    const std::string_view kAlphaParticleStxs[] = {
-        "0047-Blood.stx", "0048-Dirt.stx", "0051-Rain01.stx",
+    // 8. submitParticleByKey agrees with resolveTextureVisualRoute and real alpha.sss
+    //    cache across all 8 corpus particle STXs (0047..0054).
+    const std::string_view kAllParticleStxs[] = {
+        "0047-Blood.stx", "0048-Dirt.stx", "0049-Electron.stx", "0050-Rail.stx",
+        "0051-Rain01.stx", "0052-Shrink.stx", "0053-Sonic.stx", "0054-Water.stx",
     };
-    for (std::string_view stem : kAlphaParticleStxs) {
+    for (std::string_view stem : kAllParticleStxs) {
         RenderDrawBatcher b{};
         const std::string_view resolved =
             submitParticleByKey(b, cache, stem, meshId++, 9u, 6.0f);
         const TextureVisualRoute texRoute = resolveTextureVisualRoute(stem);
         check(!resolved.empty() && b.size() == 1u,
-              "submitParticleByKey submits corpus alpha particle STX");
+              "submitParticleByKey submits corpus particle STX");
         if (b.size() == 1u) {
             const auto& item = b.items[0];
-            check(item.pass == texRoute.pass && item.materialStem == texRoute.materialStem &&
+            check(item.pass == texRoute.pass &&
+                      item.materialStem == texRoute.materialStem &&
+                      item.drawState.alpha == pp::AlphaMode::AlphaBlend &&
+                      item.fogEnabled == cache.isFogEnabled(texRoute.materialStem) &&
                       item.fogEnabled == !texRoute.noFog,
-                  "submitParticleByKey alpha sprite agrees with resolveTextureVisualRoute");
+                  "submitParticleByKey agrees with resolveTextureVisualRoute and corpus alpha.sss");
         }
     }
     (void)textureRoot;
