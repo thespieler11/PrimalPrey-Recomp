@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Correct `SDinosaur` `[+0x39c]` ShrinkPct label from `vtable[36]` & add `useExeShrinkFormula` path)
+- **Changed:**
+  - `Native/core/shot_trace.hpp`:
+    - Disassembled `SDinosaur::vtable[36]` (`0x00449BA1`) field loads: `"Age"` -> `int [this+0x1bc]` (`0x00449C15`), `"HitPoints"` -> `int [this+0x384]` (`0x00449C36`), `"TranqPoints"` -> `int [this+0x38c]` (`0x00449C57`), `"ShrinkPct"` -> `float [this+0x39c]` via `atof` (`0x00449C78..0x00449CC6`), `"StunDelayTime"` -> `int [this+0x3a8]` ms via `atoi` (`0x00449CD8..0x00449D26`), `"FoamPoints"` (`0x00449D38`).
+    - Renamed mislabeled `kDinosaurDefaultTranqPoints` -> `kDinosaurDefaultShrinkPct` (`1.0f`, `0x00448CDD`, loaded at `0x00449CC6`) and `computeDinosaurShrinkScaleStep` parameter `tranqPoints` -> `shrinkPct`.
+    - Added `ActorVitalState::useExeShrinkFormula` (`bool`, default `false`, mirroring `useDiscreteFoamHits`). When `true` in `applyShotPayload`'s `ShotEffectMode::Shrink` branch, computes `shrinkScale` via `computeDinosaurShrinkScaleStep(prevScale, shrinkIn, state.shrinkPct, payload.damageScale)` and syncs `shrinkAmount` proportionally (`(1.0 - nextScale) / (1.0 - 0.1) * 100.0`). Default `false` retains the `[0, 100]` placeholder shell mapping for existing corpus/shell callers.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Updated block 77 to check `kDinosaurDefaultShrinkPct` and added an `applyShotPayload` test with `useExeShrinkFormula=true` (`shrinkPct=2.0`, `shrinkDose=1000`, `damageScale=1.0` -> `0.8`; `damageScale=2.0` -> `0.7`; `shrinkDose=50000` -> `0.1` floor).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3038` (`x64 Release build`): `Exit=0`, `25.72s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3039` (`x64 Release test`): `Exit=0`, `20.8s` (`20.71s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3040` (`Win32 Release build`): `Exit=0`, `9.56s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3041` (`Win32 Release test`): `Exit=0`, `1.22s` (`1.14s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Switching live `FieldWeapon`/`Wildlife` callers to `useExeShrinkFormula=true` (requires verifying `Dinosaurs.sss` `ShrinkPct` scale units against `0x00448CDD` default `1.0f` and `Projectiles.sss` `ShrinkProj` damage values), `SPlayer::vtable[27]` (`0x004B5FE6`) player damage/stun intake (`dmg = [proj+0x14]/2000.0f`, `dmgType==3` halves damage and sets `[+0x248]=30.0f`), exact `SDENightVision` tint/alpha curve, and `SPlayer` `WalkSpeed`/`RunSpeed` / eye-height values.
+
 ## 2026-12-19 (Propagate `SDinosaur` stun-delay speed multiplier into `ActorPlaybackScene` animation playback speed)
 - **Changed:**
   - `Native/renderer/actor_playback.hpp`:

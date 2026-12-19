@@ -6217,22 +6217,48 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(bridge.isNightVisionActive());
     }
 
-    // 77. SDinosaur shrink floor (0.1f, 0x0044BFD8), TranqPoints/StunDelayTime defaults (0x00448CDD/0x00448CEA),
+    // 77. SDinosaur shrink floor (0.1f, 0x0044BFD8), ShrinkPct/StunDelayTime defaults (0x00448CDD/0x00448CEA, vtable[36] 0x00449CC6/0x00449D26),
     // and stun-delay speed scale curve (0x0044D9B5..0x0044DA20).
     {
         FR_REQUIRE(pp::kDinosaurDamageTypeShrink == 5u);
-        FR_REQUIRE_NEAR(pp::kDinosaurDefaultTranqPoints, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurDefaultShrinkPct, 1.0, 1e-6);
         FR_REQUIRE(pp::kDinosaurDefaultStunDelayMs == 1000u);
         FR_REQUIRE_NEAR(pp::kDinosaurShrinkScaleDivisor, 10000.0, 1e-4);
         FR_REQUIRE_NEAR(pp::kDinosaurShrinkMinScale, 0.1, 1e-6);
         FR_REQUIRE_NEAR(pp::kDinosaurStunDelayScaleFloor, 0.2, 1e-6);
 
-        // Shrink step formula: currentScale - (damage * tranqPoints) / (10000 * damageScale), clamped >= 0.1f.
+        // Shrink step formula: currentScale - (damage * shrinkPct) / (10000 * damageScale), clamped >= 0.1f.
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(1.0f, 1000.0f, 2.0f, 1.0f), 0.8, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(1.0f, 1000.0f, 2.0f, 2.0f), 0.9, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(0.15f, 2000.0f, 1.0f, 1.0f), 0.1, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(0.05f, 0.0f), 0.1, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurShrinkScaleStep(0.7f, -10.0f), 0.7, 1e-5);
+
+        // applyShotPayload with useExeShrinkFormula=true invokes computeDinosaurShrinkScaleStep directly.
+        {
+            pp::ActorVitalState exeShrink{};
+            exeShrink.useExeShrinkFormula = true;
+            exeShrink.shrinkPct = 2.0f;
+            exeShrink.shrinkScale = 1.0f;
+            pp::ShotPayload sp = pp::makeShrinkShotPayload(1000.0f);
+            sp.damageScale = 1.0f;
+            const auto r1 = pp::applyShotPayload(exeShrink, sp);
+            FR_REQUIRE(r1.affected);
+            FR_REQUIRE_NEAR(exeShrink.shrinkScale, 0.8, 1e-5);
+            FR_REQUIRE_NEAR(r1.shrinkApplied, 0.2, 1e-5);
+
+            sp.damageScale = 2.0f;
+            const auto r2 = pp::applyShotPayload(exeShrink, sp);
+            FR_REQUIRE(r2.affected);
+            FR_REQUIRE_NEAR(exeShrink.shrinkScale, 0.7, 1e-5);
+            FR_REQUIRE_NEAR(r2.shrinkApplied, 0.1, 1e-5);
+
+            sp.shrinkDose = 50000.0f;
+            sp.damageScale = 1.0f;
+            const auto r3 = pp::applyShotPayload(exeShrink, sp);
+            FR_REQUIRE(r3.affected);
+            FR_REQUIRE_NEAR(exeShrink.shrinkScale, 0.1, 1e-5);
+        }
 
         // normalizeActorVitalState clamps shrinkScale to [0.1f, 1.0f].
         pp::ActorVitalState vs{};
