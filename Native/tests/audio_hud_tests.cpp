@@ -11997,6 +11997,39 @@ void testHudD3D11OverlayWarp() {
               overlay.lastSkippedQuadCount() == 1u &&
               overlay.lastDrawCallCount() == 0u,
           "HudD3D11Overlay returns S_OK with zero draw calls when all text quads are skipped");
+
+    // Verify built-in 5x7 ASCII bitmap font atlas renders labelled text quads
+    // as batched textured glyph quads (taking precedence over skipUntexturedTextQuads).
+    check(overlay.hasFontAtlas(), "HudD3D11Overlay initializes built-in bitmap font atlas");
+    check(!overlay.renderTextGlyphs(),
+          "HudD3D11Overlay renderTextGlyphs defaults to false");
+    overlay.setRenderTextGlyphs(true);
+    check(overlay.renderTextGlyphs(),
+          "HudD3D11Overlay setRenderTextGlyphs(true) persists");
+
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+              overlay.lastTextGlyphQuadCount() == 5u &&
+              overlay.lastSubmittedQuadCount() == 5u &&
+              overlay.lastTexturedQuadCount() == 5u &&
+              overlay.lastSkippedQuadCount() == 0u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay renders '02:05' as 5 batched textured glyph quads");
+
+    pp::hud::HudOverlayDrawList spacedText = textOnly;
+    spacedText.quads[0].label = "A B";
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, spacedText)) &&
+              overlay.lastTextGlyphQuadCount() == 2u &&
+              overlay.lastSubmittedQuadCount() == 2u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay skips space when rendering glyph quads for 'A B'");
+
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSubmittedQuadCount() >= overlay.lastTextGlyphQuadCount(),
+          "HudD3D11Overlay renders full drawList with bitmap text glyphs enabled");
+
+    overlay.setRenderTextGlyphs(false);
     overlay.setSkipUntexturedTextQuads(false);
 
     overlay.clearTextureCache();

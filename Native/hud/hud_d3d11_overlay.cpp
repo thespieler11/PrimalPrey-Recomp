@@ -339,12 +339,170 @@ HRESULT HudD3D11Overlay::initialize(ID3D11Device* device) {
         shutdown();
         return hr;
     }
+
+    hr = createBitmapFontAtlas(device);
+    if (FAILED(hr)) {
+        shutdown();
+        return hr;
+    }
     device_ = device;
     return S_OK;
 }
 
+HRESULT HudD3D11Overlay::createBitmapFontAtlas(ID3D11Device* device) {
+    // Self-contained 5x7 monochrome ASCII (32..126) bitmap font packed into a
+    // 16x6 grid of 6x8 cells (96x48 RGBA8, white RGB + 0/255 alpha).
+    static constexpr std::uint8_t kGlyphs5x7[95][7] = {
+        {0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // ' '
+        {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, // '!'
+        {0x0A,0x0A,0x00,0x00,0x00,0x00,0x00}, // '"'
+        {0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A}, // '#'
+        {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, // '$'
+        {0x18,0x19,0x02,0x04,0x08,0x13,0x03}, // '%'
+        {0x0C,0x12,0x14,0x08,0x15,0x12,0x0D}, // '&'
+        {0x04,0x04,0x08,0x00,0x00,0x00,0x00}, // '''
+        {0x02,0x04,0x08,0x08,0x08,0x04,0x02}, // '('
+        {0x08,0x04,0x02,0x02,0x02,0x04,0x08}, // ')'
+        {0x00,0x04,0x15,0x0E,0x15,0x04,0x00}, // '*'
+        {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, // '+'
+        {0x00,0x00,0x00,0x00,0x0C,0x04,0x08}, // ','
+        {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // '-'
+        {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, // '.'
+        {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, // '/'
+        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // '0'
+        {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // '1'
+        {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // '2'
+        {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // '3'
+        {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // '4'
+        {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // '5'
+        {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // '6'
+        {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // '7'
+        {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // '8'
+        {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // '9'
+        {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, // ':'
+        {0x00,0x0C,0x0C,0x00,0x0C,0x04,0x08}, // ';'
+        {0x02,0x04,0x08,0x10,0x08,0x04,0x02}, // '<'
+        {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}, // '='
+        {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, // '>'
+        {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, // '?'
+        {0x0E,0x11,0x01,0x0D,0x15,0x15,0x0E}, // '@'
+        {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'A'
+        {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // 'B'
+        {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // 'C'
+        {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, // 'D'
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // 'E'
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // 'F'
+        {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // 'G'
+        {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // 'H'
+        {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'I'
+        {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // 'J'
+        {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // 'K'
+        {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // 'L'
+        {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // 'M'
+        {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, // 'N'
+        {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'O'
+        {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // 'P'
+        {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // 'Q'
+        {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // 'R'
+        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // 'S'
+        {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // 'T'
+        {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // 'U'
+        {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // 'V'
+        {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, // 'W'
+        {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // 'X'
+        {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // 'Y'
+        {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // 'Z'
+        {0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}, // '['
+        {0x10,0x10,0x08,0x04,0x02,0x01,0x01}, // '\\'
+        {0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}, // ']'
+        {0x04,0x0A,0x11,0x00,0x00,0x00,0x00}, // '^'
+        {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, // '_'
+        {0x08,0x04,0x02,0x00,0x00,0x00,0x00}, // '`'
+        {0x00,0x00,0x0E,0x01,0x0F,0x11,0x0F}, // 'a'
+        {0x10,0x10,0x1E,0x11,0x11,0x11,0x1E}, // 'b'
+        {0x00,0x00,0x0E,0x11,0x10,0x11,0x0E}, // 'c'
+        {0x01,0x01,0x0F,0x11,0x11,0x11,0x0F}, // 'd'
+        {0x00,0x00,0x0E,0x11,0x1F,0x10,0x0E}, // 'e'
+        {0x06,0x08,0x1C,0x08,0x08,0x08,0x08}, // 'f'
+        {0x00,0x00,0x0F,0x11,0x0F,0x01,0x0E}, // 'g'
+        {0x10,0x10,0x1E,0x11,0x11,0x11,0x11}, // 'h'
+        {0x04,0x00,0x0C,0x04,0x04,0x04,0x0E}, // 'i'
+        {0x02,0x00,0x06,0x02,0x02,0x12,0x0C}, // 'j'
+        {0x10,0x10,0x12,0x14,0x18,0x14,0x12}, // 'k'
+        {0x0C,0x04,0x04,0x04,0x04,0x04,0x0E}, // 'l'
+        {0x00,0x00,0x1A,0x15,0x15,0x15,0x15}, // 'm'
+        {0x00,0x00,0x1E,0x11,0x11,0x11,0x11}, // 'n'
+        {0x00,0x00,0x0E,0x11,0x11,0x11,0x0E}, // 'o'
+        {0x00,0x00,0x1E,0x11,0x1E,0x10,0x10}, // 'p'
+        {0x00,0x00,0x0F,0x11,0x0F,0x01,0x01}, // 'q'
+        {0x00,0x00,0x16,0x19,0x10,0x10,0x10}, // 'r'
+        {0x00,0x00,0x0F,0x10,0x0E,0x01,0x1E}, // 's'
+        {0x08,0x08,0x1C,0x08,0x08,0x09,0x06}, // 't'
+        {0x00,0x00,0x11,0x11,0x11,0x13,0x0D}, // 'u'
+        {0x00,0x00,0x11,0x11,0x11,0x0A,0x04}, // 'v'
+        {0x00,0x00,0x11,0x11,0x15,0x15,0x0A}, // 'w'
+        {0x00,0x00,0x11,0x0A,0x04,0x0A,0x11}, // 'x'
+        {0x00,0x00,0x11,0x11,0x0F,0x01,0x0E}, // 'y'
+        {0x00,0x00,0x1F,0x02,0x04,0x08,0x1F}, // 'z'
+        {0x02,0x04,0x04,0x08,0x04,0x04,0x02}, // '{'
+        {0x04,0x04,0x04,0x04,0x04,0x04,0x04}, // '|'
+        {0x08,0x04,0x04,0x02,0x04,0x04,0x08}, // '}'
+        {0x00,0x08,0x15,0x02,0x00,0x00,0x00}, // '~'
+    };
+
+    static constexpr std::uint32_t kCols = 16u;
+    static constexpr std::uint32_t kRows = 6u;
+    static constexpr std::uint32_t kCellW = 6u;
+    static constexpr std::uint32_t kCellH = 8u;
+    static constexpr std::uint32_t kTexW = kCols * kCellW;
+    static constexpr std::uint32_t kTexH = kRows * kCellH;
+
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(kTexW) * kTexH, 0x00FFFFFFu);
+    for (std::uint32_t idx = 0u; idx < 95u; ++idx) {
+        const std::uint32_t gx = (idx % kCols) * kCellW;
+        const std::uint32_t gy = (idx / kCols) * kCellH;
+        for (std::uint32_t row = 0u; row < 7u; ++row) {
+            const std::uint8_t bits = kGlyphs5x7[idx][row];
+            for (std::uint32_t col = 0u; col < 5u; ++col) {
+                if ((bits & (1u << (4u - col))) != 0u) {
+                    const std::size_t px = static_cast<std::size_t>(gy + row) * kTexW + (gx + col);
+                    pixels[px] = 0xFFFFFFFFu;
+                }
+            }
+        }
+    }
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = kTexW;
+    desc.Height = kTexH;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = pixels.data();
+    init.SysMemPitch = kTexW * sizeof(std::uint32_t);
+
+    HRESULT hr = device->CreateTexture2D(&desc, &init, &fontTexture_);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    return device->CreateShaderResourceView(fontTexture_, nullptr, &fontSrv_);
+}
+
 void HudD3D11Overlay::shutdown() noexcept {
     textureCache_.clear();
+    if (fontSrv_) {
+        fontSrv_->Release();
+        fontSrv_ = nullptr;
+    }
+    if (fontTexture_) {
+        fontTexture_->Release();
+        fontTexture_ = nullptr;
+    }
     if (whiteSrv_) {
         whiteSrv_->Release();
         whiteSrv_ = nullptr;
@@ -357,6 +515,7 @@ void HudD3D11Overlay::shutdown() noexcept {
     lastSubmittedQuadCount_ = 0u;
     lastTexturedQuadCount_ = 0u;
     lastSkippedQuadCount_ = 0u;
+    lastTextGlyphQuadCount_ = 0u;
     lastDrawCallCount_ = 0u;
 }
 
@@ -486,6 +645,7 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     lastSubmittedQuadCount_ = 0u;
     lastTexturedQuadCount_ = 0u;
     lastSkippedQuadCount_ = 0u;
+    lastTextGlyphQuadCount_ = 0u;
     lastDrawCallCount_ = 0u;
     if (drawList.quads.empty()) {
         return S_OK;
@@ -544,16 +704,17 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     ID3D11ShaderResourceView* activeSrv = nullptr;
     d3d11::BlendMode activeMode = d3d11::BlendMode::Standard;
 
-    for (const HudOverlayQuad& q : drawList.quads) {
-        bool isTextured = false;
-        ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
-        if (skipUntexturedTextQuads_ &&
-            !isTextured &&
-            q.category == HudOverlayCategory::HudText) {
-            ++lastSkippedQuadCount_;
-            continue;
-        }
-        const d3d11::BlendMode mode = toBlendMode(q.blendMode);
+    const auto toU8 = [](float c) noexcept -> std::uint8_t {
+        const float cl = clamp01(c);
+        return static_cast<std::uint8_t>(std::lround(cl * 255.0f));
+    };
+
+    auto pushQuad = [&](ID3D11ShaderResourceView* srv,
+                        d3d11::BlendMode mode,
+                        float minX, float minY, float maxX, float maxY,
+                        float u0, float v0, float u1, float v1,
+                        const HudOverlayColor& color,
+                        bool isTextured) -> HRESULT {
         if (!hasActiveGroup) {
             activeSrv = srv;
             activeMode = mode;
@@ -568,47 +729,43 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         }
 
         const std::uint32_t base = static_cast<std::uint32_t>(vertices.size());
-        const auto toU8 = [](float c) noexcept -> std::uint8_t {
-            const float cl = clamp01(c);
-            return static_cast<std::uint8_t>(std::lround(cl * 255.0f));
-        };
-        const std::uint8_t r = toU8(q.color.r);
-        const std::uint8_t g = toU8(q.color.g);
-        const std::uint8_t b = toU8(q.color.b);
-        const std::uint8_t a = toU8(q.color.a);
+        const std::uint8_t r = toU8(color.r);
+        const std::uint8_t g = toU8(color.g);
+        const std::uint8_t b = toU8(color.b);
+        const std::uint8_t a = toU8(color.a);
 
-        pp::SceneVertex v0{};
-        v0.position = {q.ndcMinX, q.ndcMinY, 0.0f};
-        v0.u = 0.0f;
-        v0.v = 1.0f;
-        v0.color = {r, g, b};
-        v0.alpha = a;
+        pp::SceneVertex v0tx{};
+        v0tx.position = {minX, minY, 0.0f};
+        v0tx.u = u0;
+        v0tx.v = v1;
+        v0tx.color = {r, g, b};
+        v0tx.alpha = a;
 
-        pp::SceneVertex v1{};
-        v1.position = {q.ndcMaxX, q.ndcMinY, 0.0f};
-        v1.u = 1.0f;
-        v1.v = 1.0f;
-        v1.color = {r, g, b};
-        v1.alpha = a;
+        pp::SceneVertex v1tx{};
+        v1tx.position = {maxX, minY, 0.0f};
+        v1tx.u = u1;
+        v1tx.v = v1;
+        v1tx.color = {r, g, b};
+        v1tx.alpha = a;
 
-        pp::SceneVertex v2{};
-        v2.position = {q.ndcMaxX, q.ndcMaxY, 0.0f};
-        v2.u = 1.0f;
-        v2.v = 0.0f;
-        v2.color = {r, g, b};
-        v2.alpha = a;
+        pp::SceneVertex v2tx{};
+        v2tx.position = {maxX, maxY, 0.0f};
+        v2tx.u = u1;
+        v2tx.v = v0;
+        v2tx.color = {r, g, b};
+        v2tx.alpha = a;
 
-        pp::SceneVertex v3{};
-        v3.position = {q.ndcMinX, q.ndcMaxY, 0.0f};
-        v3.u = 0.0f;
-        v3.v = 0.0f;
-        v3.color = {r, g, b};
-        v3.alpha = a;
+        pp::SceneVertex v3tx{};
+        v3tx.position = {minX, maxY, 0.0f};
+        v3tx.u = u0;
+        v3tx.v = v0;
+        v3tx.color = {r, g, b};
+        v3tx.alpha = a;
 
-        vertices.push_back(v0);
-        vertices.push_back(v1);
-        vertices.push_back(v2);
-        vertices.push_back(v3);
+        vertices.push_back(v0tx);
+        vertices.push_back(v1tx);
+        vertices.push_back(v2tx);
+        vertices.push_back(v3tx);
 
         indices.push_back(base + 0u);
         indices.push_back(base + 1u);
@@ -619,6 +776,60 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         ++lastSubmittedQuadCount_;
         if (isTextured) {
             ++lastTexturedQuadCount_;
+        }
+        return S_OK;
+    };
+
+    for (const HudOverlayQuad& q : drawList.quads) {
+        bool isTextured = false;
+        ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
+        const d3d11::BlendMode mode = toBlendMode(q.blendMode);
+
+        if (renderTextGlyphs_ && !isTextured && !q.label.empty() && fontSrv_ != nullptr) {
+            static constexpr float kCols = 16.0f;
+            static constexpr float kRows = 6.0f;
+            static constexpr float kCellW = 6.0f;
+            static constexpr float kCellH = 8.0f;
+            static constexpr float kTexW = kCols * kCellW;
+            static constexpr float kTexH = kRows * kCellH;
+
+            const std::size_t n = q.label.size();
+            const float stepX = (q.ndcMaxX - q.ndcMinX) / static_cast<float>(n);
+            for (std::size_t i = 0u; i < n; ++i) {
+                const unsigned char ch = static_cast<unsigned char>(q.label[i]);
+                if (ch <= 32u || ch > 126u) {
+                    continue;
+                }
+                const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
+                const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
+                const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
+                const float u0 = gx / kTexW;
+                const float v0 = gy / kTexH;
+                const float u1 = (gx + 5.0f) / kTexW;
+                const float v1 = (gy + 7.0f) / kTexH;
+                const float gMinX = q.ndcMinX + stepX * static_cast<float>(i);
+                const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
+                const HRESULT hr = pushQuad(fontSrv_, mode, gMinX, q.ndcMinY, gMaxX, q.ndcMaxY,
+                                            u0, v0, u1, v1, q.color, true);
+                if (FAILED(hr)) {
+                    return hr;
+                }
+                ++lastTextGlyphQuadCount_;
+            }
+            continue;
+        }
+
+        if (skipUntexturedTextQuads_ &&
+            !isTextured &&
+            q.category == HudOverlayCategory::HudText) {
+            ++lastSkippedQuadCount_;
+            continue;
+        }
+
+        const HRESULT hr = pushQuad(srv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
+                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, q.color, isTextured);
+        if (FAILED(hr)) {
+            return hr;
         }
     }
 

@@ -49,6 +49,11 @@ struct HudOverlayQuad {
     float ndcMinY = 0.0f;
     float ndcMaxX = 0.0f;
     float ndcMaxY = 0.0f;
+    // Normalized UV sub-rectangle (default full texture [0, 1] x [0, 1]).
+    float uvMinX = 0.0f;
+    float uvMinY = 0.0f;
+    float uvMaxX = 1.0f;
+    float uvMaxY = 1.0f;
     std::int32_t layer = 0;
     CrosshairBlendMode blendMode = CrosshairBlendMode::AlphaBlend;
     HudOverlayCategory category = HudOverlayCategory::Other;
@@ -164,9 +169,17 @@ public:
     void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
     bool skipUntexturedTextQuads() const noexcept { return skipUntexturedTextQuads_; }
 
+    // When true, untextured quads carrying a non-empty label are rendered as
+    // crisp textured ASCII glyphs from the built-in 5x7 bitmap font atlas SRV.
+    // Takes precedence over setSkipUntexturedTextQuads(true) for labelled quads.
+    void setRenderTextGlyphs(bool enable) noexcept { renderTextGlyphs_ = enable; }
+    bool renderTextGlyphs() const noexcept { return renderTextGlyphs_; }
+    bool hasFontAtlas() const noexcept { return fontSrv_ != nullptr; }
+
     std::size_t lastSubmittedQuadCount() const noexcept { return lastSubmittedQuadCount_; }
     std::size_t lastTexturedQuadCount() const noexcept { return lastTexturedQuadCount_; }
     std::size_t lastSkippedQuadCount() const noexcept { return lastSkippedQuadCount_; }
+    std::size_t lastTextGlyphQuadCount() const noexcept { return lastTextGlyphQuadCount_; }
     std::size_t lastDrawCallCount() const noexcept { return lastDrawCallCount_; }
 
 private:
@@ -175,15 +188,20 @@ private:
                      const d3d11::OffscreenPassTarget& target,
                      const HudOverlayDrawList& drawList);
     ID3D11ShaderResourceView* resolveSrv(std::string_view stem, bool& outTextured) const noexcept;
+    HRESULT createBitmapFontAtlas(ID3D11Device* device);
 
     ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()
     ID3D11Texture2D* whiteTexture_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
+    ID3D11Texture2D* fontTexture_ = nullptr;
+    ID3D11ShaderResourceView* fontSrv_ = nullptr;
     std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
     bool skipUntexturedTextQuads_ = false;
+    bool renderTextGlyphs_ = false;
     std::size_t lastSubmittedQuadCount_ = 0u;
     std::size_t lastTexturedQuadCount_ = 0u;
     std::size_t lastSkippedQuadCount_ = 0u;
+    std::size_t lastTextGlyphQuadCount_ = 0u;
     std::size_t lastDrawCallCount_ = 0u;
 };
 #endif

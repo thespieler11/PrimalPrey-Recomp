@@ -3413,3 +3413,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 207)
 - Build `2901` (`Run-AudioHud.ps1 -Action build -Num 2901`): Release x64 succeeded cleanly (`Exit=0`, `16.35s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2902` (no filter, 88 tests): `88/88` passed (`100%`, `20.75 sec`, `Exit=0`, `audio_hud_synthetic` 2.76s).
+
+## Implemented (Turn 208 — Built-in 5x7 ASCII Bitmap Font Atlas in `HudD3D11Overlay`)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added UV sub-rectangle fields (`uvMinX`, `uvMinY`, `uvMaxX`, `uvMaxY`, defaulting to `[0, 1] x [0, 1]`) to `HudOverlayQuad` and updated vertex emission in `HudD3D11Overlay::drawImpl` to use them.
+  - Added `createBitmapFontAtlas()` to `HudD3D11Overlay::initialize()`, baking a self-contained 5x7 monochrome ASCII (32..126) font sheet into a 96x48 RGBA8 SRV (16x6 grid of 6x8 cells, white RGB + 0/255 alpha for vertex-color tinting) released cleanly in `shutdown()`.
+  - Added `setRenderTextGlyphs(bool)` / `renderTextGlyphs()` (default `false` for backward compatibility), `hasFontAtlas()`, and `lastTextGlyphQuadCount()`. When enabled, untextured quads carrying a non-empty `label` (mission timer, ammo string, wind readout, callbox text) expand into batched textured ASCII glyph quads sampling the built-in font SRV, skipping whitespace and taking precedence over `setSkipUntexturedTextQuads(true)`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `hasFontAtlas()`, default-off `renderTextGlyphs()`, `"02:05"` rendering as 5 batched textured glyph quads in 1 draw call, `"A B"` skipping whitespace (2 glyph quads, 1 draw call), and full `drawList` rendering with bitmap text glyphs enabled.
+
+## Verification (Turn 208)
+- Build `2911` (`Run-AudioHud.ps1 -Action build -Num 2911`): Release x64 succeeded cleanly (`Exit=0`, `17.48s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2912` (no filter, 88 tests): `88/88` passed (`100%`, `23.99 sec`, `Exit=0`, `audio_hud_synthetic` 3.22s).
