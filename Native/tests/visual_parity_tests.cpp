@@ -7434,6 +7434,100 @@ void testZoneSessionAnimAndMaterialHelpersSynthetic() {
           "resolveSessionMaterialSortKey orders Opaque before AlphaBlend");
 }
 
+void testZoneSessionRuntimeHelpersSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+    pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+    pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, {}, "runtime_helpers_zone");
+
+    // 1. Animation event drain & clear.
+    check(transitionSessionDino(session, DinoAnimState::Walk),
+          "runtime helper test transitions dino to Walk");
+    check(fireSessionWeapon(session),
+          "runtime helper test triggers weapon Fire");
+    session.rig.anim.dinoTriggeredEvents.push_back(DinoTriggeredEvent{});
+
+    const SessionRuntimeSnapshot beforeDrain = snapshotSessionRuntime(session);
+    check(beforeDrain.dinoState == DinoAnimState::Walk,
+          "snapshotSessionRuntime captures dino Walk state");
+    check(beforeDrain.weaponState == WeaponAnimState::Fire,
+          "snapshotSessionRuntime captures weapon Fire state");
+    check(beforeDrain.pendingAnimEvents == 2u,
+          "snapshotSessionRuntime captures 2 pending anim events");
+    check(beforeDrain.pendingDinoTriggeredEvents == 1u,
+          "snapshotSessionRuntime captures 1 pending dino triggered event");
+
+    const SessionAnimEventBatch drained = drainSessionAnimEvents(session);
+    check(!drained.empty() && drained.events.size() == 2u &&
+              drained.dinoTriggeredEvents.size() == 1u,
+          "drainSessionAnimEvents returns queued anim and dino triggered events");
+    check(session.rig.anim.events.empty() &&
+              session.rig.anim.dinoTriggeredEvents.empty() &&
+              session.rig.anim.dinoTriggeredCountThisStep == 0u,
+          "drainSessionAnimEvents clears session event queues");
+
+    check(transitionSessionDino(session, DinoAnimState::Run),
+          "runtime helper test transitions dino to Run");
+    clearSessionAnimEvents(session);
+    check(session.rig.anim.events.empty(),
+          "clearSessionAnimEvents empties anim event log");
+
+    // 2. Water plane helpers.
+    setSessionWaterElevation(session, 12.5f);
+    check(std::fabs(session.rig.water.elevationRaw - 12.5f) < 1e-5f,
+          "setSessionWaterElevation updates water elevationRaw");
+    check(isSessionUnderwater(session, 12.0f),
+          "isSessionUnderwater returns true below elevation");
+    check(!isSessionUnderwater(session, 12.5f),
+          "isSessionUnderwater returns false at surface");
+    check(!isSessionUnderwater(session, 15.0f),
+          "isSessionUnderwater returns false above surface");
+    check(evaluateSessionShorelineFoam(session, 12.5f) == 0.0f,
+          "evaluateSessionShorelineFoam is 0 at shoreline");
+    check(evaluateSessionShorelineFoam(session, 12.25f) > 0.0f,
+          "evaluateSessionShorelineFoam is positive in shallow water");
+
+    // 3. Asset-routing draw-state helpers (model + texture -> material cache).
+    const pp::DrawState flareState = resolveSessionTextureDrawState(session, "0000-Generic_Flare.stx");
+    check(flareState.alpha == pp::AlphaMode::Opaque &&
+              !isSessionMaterialFogEnabled(session, resolveTextureVisualRoute("0000-Generic_Flare.stx").materialStem),
+          "resolveSessionTextureDrawState routes flare texture to no_fog");
+    const pp::DrawState waterTexState = resolveSessionTextureDrawState(session, "0096-water.stx");
+    check(waterTexState.alpha == pp::AlphaMode::AlphaBlend,
+          "resolveSessionTextureDrawState routes water texture to AlphaBlend");
+    const pp::DrawState dinoModelState = resolveSessionModelDrawState(session, "t_rex");
+    check(dinoModelState.alpha == pp::AlphaMode::Opaque &&
+              isSessionMaterialFogEnabled(session, resolveModelVisualRoute("t_rex").materialStem),
+          "resolveSessionModelDrawState routes t_rex model to opaque fogged bark");
+    const pp::DrawState beamModelState = resolveSessionModelDrawState(session, "call_box_beam");
+    check(beamModelState.alpha == pp::AlphaMode::Opaque &&
+              !isSessionMaterialFogEnabled(session, resolveModelVisualRoute("call_box_beam").materialStem),
+          "resolveSessionModelDrawState routes call_box_beam model to no_fog");
+
+    // 4. Snapshot reflects weather, water, FX, and claim portal state.
+    setSessionWeatherIntensity(session, 0.6f);
+    triggerSessionLightning(session, 0.8f);
+    activateSessionClaimPortal(session, "time portal");
+    emitSessionLensFlare(session, {1.0f, 2.0f, 3.0f}, 1.0f, 0.5f, 10.0f);
+    const SessionRuntimeSnapshot after = snapshotSessionRuntime(session);
+    check(std::fabs(after.precipitation - 0.6f) < 1e-5f,
+          "snapshotSessionRuntime captures precipitation");
+    check(std::fabs(after.lightningFlash - 0.8f) < 1e-5f,
+          "snapshotSessionRuntime captures lightningFlash");
+    check(std::fabs(after.waterElevationRaw - 12.5f) < 1e-5f,
+          "snapshotSessionRuntime captures waterElevationRaw");
+    check(after.claimPortalPresent && after.claimPortalPhase == ClaimPortalPhase::WaitingToOpen,
+          "snapshotSessionRuntime captures active claim portal");
+    check(after.transientFxCount == 1u,
+          "snapshotSessionRuntime captures transient FX count");
+    check(after.pendingAnimEvents == 0u,
+          "snapshotSessionRuntime reflects cleared anim events");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7545,6 +7639,7 @@ int main(int argc, char** argv) {
         testZoneSessionEnvironmentAndSkinHelpersSynthetic();
         testZoneSessionMissionEquipPortalHelpersSynthetic();
         testZoneSessionAnimAndMaterialHelpersSynthetic();
+        testZoneSessionRuntimeHelpersSynthetic();
     }
 
     if (g_failures != 0) {

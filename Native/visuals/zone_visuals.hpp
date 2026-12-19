@@ -697,6 +697,107 @@ inline bool lowerSessionWeapon(ZoneVisualSession& session) {
     return session.rig.materialSortKey(materialStem, materialId);
 }
 
+// Consumed animation and profile-triggered events drained from session.rig.anim.
+struct SessionAnimEventBatch {
+    std::vector<AnimEvent> events{};
+    std::vector<DinoTriggeredEvent> dinoTriggeredEvents{};
+
+    [[nodiscard]] bool empty() const noexcept {
+        return events.empty() && dinoTriggeredEvents.empty();
+    }
+};
+
+// Drains and clears all queued animation and dinosaur step/death-drop events
+// from session.rig.anim so runtime callers can consume each event once.
+inline SessionAnimEventBatch drainSessionAnimEvents(ZoneVisualSession& session) {
+    SessionAnimEventBatch batch{};
+    batch.events = std::move(session.rig.anim.events);
+    batch.dinoTriggeredEvents = std::move(session.rig.anim.dinoTriggeredEvents);
+    session.rig.anim.clearEvents();
+    return batch;
+}
+
+// Clears all queued animation and dinosaur triggered events without copying.
+inline void clearSessionAnimEvents(ZoneVisualSession& session) noexcept {
+    session.rig.anim.clearEvents();
+}
+
+// Water plane state helpers forwarding through session.rig.water.
+inline void setSessionWaterElevation(ZoneVisualSession& session,
+                                     float elevationRaw) noexcept {
+    session.rig.water.elevationRaw = elevationRaw;
+}
+
+[[nodiscard]] inline bool isSessionUnderwater(const ZoneVisualSession& session,
+                                              float cameraYRaw) noexcept {
+    return cameraYRaw < session.rig.water.elevationRaw;
+}
+
+[[nodiscard]] inline float evaluateSessionShorelineFoam(
+    const ZoneVisualSession& session,
+    float groundYRaw) noexcept {
+    return session.rig.water.shorelineFoamFactor(groundYRaw);
+}
+
+// Asset-routing helpers resolving corpus .ssm/.stx assets to their draw state
+// using session.rig.materials (loaded from the 9 stock material tag scripts).
+[[nodiscard]] inline DrawState resolveSessionModelDrawState(
+    const ZoneVisualSession& session,
+    std::string_view modelStem) noexcept {
+    const ModelVisualRoute route = resolveModelVisualRoute(modelStem);
+    return session.rig.resolveMaterialDrawState(route.materialStem);
+}
+
+[[nodiscard]] inline DrawState resolveSessionTextureDrawState(
+    const ZoneVisualSession& session,
+    std::string_view textureName) noexcept {
+    const TextureVisualRoute route = resolveTextureVisualRoute(textureName);
+    return session.rig.resolveMaterialDrawState(route.materialStem);
+}
+
+// Lightweight read-only runtime state snapshot for diagnostics, telemetry, or
+// HUD/renderer polling without mutating ZoneVisualSession.
+struct SessionRuntimeSnapshot {
+    std::int32_t minuteOfDay = 0;
+    std::string_view skyboxStem{};
+    std::string_view weatherElementName{};
+    float precipitation = 0.0f;
+    float lightningFlash = 0.0f;
+    bool wetSurface = false;
+    std::int32_t activeParticles = 0;
+    float waterElevationRaw = 0.0f;
+    DinoAnimState dinoState = DinoAnimState::Idle;
+    WeaponAnimState weaponState = WeaponAnimState::Idle;
+    std::size_t transientFxCount = 0;
+    OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
+    bool claimPortalPresent = false;
+    ClaimPortalPhase claimPortalPhase = ClaimPortalPhase::WaitingToOpen;
+    std::size_t pendingAnimEvents = 0;
+    std::size_t pendingDinoTriggeredEvents = 0;
+};
+
+[[nodiscard]] inline SessionRuntimeSnapshot snapshotSessionRuntime(
+    const ZoneVisualSession& session) noexcept {
+    SessionRuntimeSnapshot snap{};
+    snap.minuteOfDay = session.currentMinuteOfDay;
+    snap.skyboxStem = session.skyboxBaseName;
+    snap.weatherElementName = session.report.activeWeatherElementName;
+    snap.precipitation = session.rig.sky.weather.precipitation;
+    snap.lightningFlash = session.rig.sky.weather.lightningFlash;
+    snap.wetSurface = session.rig.sky.weather.wetSurface;
+    snap.activeParticles = session.rig.sky.weather.activeParticles;
+    snap.waterElevationRaw = session.rig.water.elevationRaw;
+    snap.dinoState = session.rig.anim.dino.current;
+    snap.weaponState = session.rig.anim.weapon.current;
+    snap.transientFxCount = session.transientFx.size();
+    snap.activeOptic = session.equip.activeOptic();
+    snap.claimPortalPresent = session.claimPortalPresent;
+    snap.claimPortalPhase = session.claimPortal.phase;
+    snap.pendingAnimEvents = session.rig.anim.events.size();
+    snap.pendingDinoTriggeredEvents = session.rig.anim.dinoTriggeredEvents.size();
+    return snap;
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {
