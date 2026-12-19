@@ -6313,6 +6313,21 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(12.0f, true, pp::kPlayerOpticsModeOff));
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, false, pp::kPlayerOpticsModeOff));
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, true, pp::kPlayerOpticsModeNightVision));
+
+        // SDENightVision::vtable[13] (0x00442984..0x004429DD) & vtable[18] (0x004429DE..0x00442A57).
+        pp::NightVisionItemState nvItem{};
+        FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(!pp::deactivateNightVisionItem(nvItem)); // inactive -> no vtable[136] call
+        FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // vtable[13] flips false -> true
+        FR_REQUIRE(nvItem.active);
+        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // vtable[13] flips true -> false
+        FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // active again
+        FR_REQUIRE(nvItem.active);
+        FR_REQUIRE(pp::deactivateNightVisionItem(nvItem));  // active -> calls vtable[136] and clears
+        FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(!pp::deactivateNightVisionItem(nvItem)); // idempotent once cleared
     }
 
     // 74. FieldSession, FieldRuntime & FieldBridge night-vision optics mode wiring.

@@ -212,4 +212,26 @@ inline bool shouldActivateNightVisionMode(float hour,
     return isNightVisionHour(hour) && opticsActive && currentVisionMode == kPlayerOpticsModeOff;
 }
 
+// Exe parity: SDENightVision::vtable[13] tail (0x00442984..0x004429DD, vt=0x005C1C24) and
+// SDENightVision::vtable[18] (0x004429DE..0x00442A57):
+//   - Byte [this+0x194] tracks whether the night-vision item is currently active.
+//   - vtable[13] (use/toggle): invokes SD3D6Parser::vtable[136] (+0x220, 0x005132A0) via
+//     [this+0x198] -> 0x47094f -> 0x408db0, then flips [this+0x194] (0->1, nonzero->0).
+//   - vtable[18] (holster/deactivate): calls base 0x43bfc0, invokes SD3D6Parser::vtable[136]
+//     ONLY when [this+0x194] != 0, and clears [this+0x194] = 0.
+struct NightVisionItemState {
+    bool active = false; // [this+0x194]
+};
+
+inline bool toggleNightVisionItem(NightVisionItemState& state) noexcept {
+    state.active = !state.active;
+    return true; // Always calls SD3D6Parser::vtable[136] (+0x220)
+}
+
+inline bool deactivateNightVisionItem(NightVisionItemState& state) noexcept {
+    const bool wasActive = state.active;
+    state.active = false;
+    return wasActive; // Calls SD3D6Parser::vtable[136] (+0x220) only if previously active
+}
+
 } // namespace pp

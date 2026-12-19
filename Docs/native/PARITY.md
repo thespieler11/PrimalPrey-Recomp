@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Implement `SDENightVision::vtable[13]` / `vtable[18]` item state toggle and deactivation from original binary)
+- **Original binary evidence (`_local_disasm/helium_extra11.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision::vtable[13]` tail (`0x00442984..0x004429DD`, `vt=0x005C1C24`): invokes `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) via `[this+0x198]` -> `0x47094f` -> `0x408db0`, then flips byte `[this+0x194]` (`0 -> 1`, nonzero -> `0`).
+  - `SDENightVision::vtable[18]` (`0x004429DE..0x00442A57`, `vt=0x005C1C24`): calls base `0x43bfc0`, invokes `SD3D6Parser::vtable[136]` (`+0x220`) **only** when byte `[this+0x194] != 0`, and unconditionally clears `[this+0x194] = 0`.
+- **Changed:**
+  - `Native/core/equipment.hpp`: added `NightVisionItemState`, `toggleNightVisionItem`, and `deactivateNightVisionItem` matching the `[this+0x194]` state transitions and conditional `vtable[136]` invocation.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions verifying `deactivateNightVisionItem` is a no-op when inactive, `toggleNightVisionItem` flips `active` and always requests the `vtable[136]` call, and `deactivateNightVisionItem` clears `active` and requests the `vtable[136]` call once when active.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3207` (`x64 Release build`): `Exit=0`, `27.45s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3208` (`x64 Release test`): `Exit=0`, `23.93s` (`23.86s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3209` (`Win32 Release build`): `Exit=0`, `10.22s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3210` (`Win32 Release test`): `Exit=0`, `1.1s` (`1.03s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Runtime wiring of `SDENightVision` item holster hook into `FieldSession`; inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Wire `SDWRail::vtable[2]` `"use"` branch `0x00463EEE..0x00463F1B` into `queryScopedWeaponCommand`)
 - **Original binary evidence (`_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDWRail::vtable[2]` (`0x00463E2B`, `vt=0x005C2254`):
