@@ -1001,6 +1001,149 @@ inline bool swapBindKeys(SaveScript& script,
 }
 
 // ---------------------------------------------------------------------------
+// Layout Directive Helpers (layout <mode> <target> <screenRef>)
+// Binary / string citations (_local_disasm/strings_gameplay.txt):
+//   0x005F0269  "layout s screen:mainmenu mainmenu.scr"
+//   0x005F04D4  "layout s screen:credit_screen screens.scr:credits"
+//   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+//   0x005F5FD4  "layout s screen:loading_screen screens.scr:loadingscreen"
+//   0x005F6158  "layout s screen:mission_select screens.scr:choosemission"
+//   0x005F8900  "layout s screen:create_hunter screens.scr:createhunter"
+//   0x005FAFB4  "layout s gameinfo screens.scr:trophyroominfo"
+//   0x005FC6C4  "layout s screen:dinopedia_screen screens.scr:dinopedia"
+// ---------------------------------------------------------------------------
+
+struct LayoutRecord {
+    std::string mode;      // e.g. "s" (show) or "h" (hide)
+    std::string target;    // e.g. "screen:mainmenu" or "gameinfo"
+    std::string screenRef; // e.g. "mainmenu.scr" or "screens.scr:credits"
+};
+
+inline std::vector<LayoutRecord> findLayoutRecords(const SaveScript& script,
+                                                   std::string_view target) {
+    std::vector<LayoutRecord> matches;
+    for (const auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
+            entry.args[1].text == target) {
+            matches.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
+        }
+    }
+    return matches;
+}
+
+inline std::optional<LayoutRecord> getLastLayoutRecord(const SaveScript& script,
+                                                       std::string_view target) {
+    const auto matches = findLayoutRecords(script, target);
+    if (matches.empty()) {
+        return std::nullopt;
+    }
+    return matches.back();
+}
+
+// Returns all unique layout records in script order using last-wins semantics per target.
+inline std::vector<LayoutRecord> listLayoutRecords(const SaveScript& script) {
+    std::vector<LayoutRecord> result;
+    for (const auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::layout || entry.args.size() != 3u) {
+            continue;
+        }
+        bool updated = false;
+        for (auto& existing : result) {
+            if (existing.target == entry.args[1].text) {
+                existing.mode = entry.args[0].text;
+                existing.screenRef = entry.args[2].text;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            result.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
+        }
+    }
+    return result;
+}
+
+inline std::size_t countLayoutRecords(const SaveScript& script) {
+    return listLayoutRecords(script).size();
+}
+
+inline void upsertLayoutRecord(SaveScript& script,
+                               std::string_view mode,
+                               std::string_view target,
+                               std::string_view screenRef,
+                               bool quoted = false) {
+    require(!mode.empty(), "layout mode must not be empty");
+    for (unsigned char c : mode) {
+        require(c > 0x20u && c != 0x7Fu,
+                "layout mode must not contain whitespace or control characters");
+    }
+    auto validateToken = [quoted](std::string_view token, const char* emptyMsg, const char* badMsg) {
+        require(!token.empty(), emptyMsg);
+        detail::validateNoLineBreakOrNull(token, badMsg);
+        if (quoted) {
+            for (unsigned char c : token) {
+                require(c != '"', badMsg);
+            }
+        } else {
+            for (unsigned char c : token) {
+                require(c > 0x20u && c != 0x7Fu, badMsg);
+            }
+        }
+    };
+    validateToken(target, "layout target must not be empty",
+                  "layout target contains illegal character");
+    validateToken(screenRef, "layout screenRef must not be empty",
+                  "layout screenRef contains illegal character");
+
+    // Update the last matching `layout` entry by target to match last-wins semantics.
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == target) {
+            it->args[0].text = std::string(mode);
+            it->args[0].quoted = false;
+            it->args[1].text = std::string(target);
+            it->args[1].quoted = quoted;
+            it->args[2].text = std::string(screenRef);
+            it->args[2].quoted = quoted;
+            return;
+        }
+    }
+    ScriptEntry e;
+    e.kind = ScriptKind::layout;
+    e.line = script.entries.size() + 1u;
+    e.command = "layout";
+    e.args.push_back({std::string(mode), false});
+    e.args.push_back({std::string(target), quoted});
+    e.args.push_back({std::string(screenRef), quoted});
+    script.entries.push_back(std::move(e));
+}
+
+inline bool removeLayoutRecord(SaveScript& script, std::string_view target) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [target](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::layout &&
+                                  entry.args.size() == 3u &&
+                                  entry.args[1].text == target;
+                       }),
+        script.entries.end());
+    return script.entries.size() != before;
+}
+
+// Removes all `layout` records while preserving `set`, `bind`, and comments.
+inline std::size_t removeAllLayoutRecords(SaveScript& script) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::layout;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
+}
+
+// ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
 // ---------------------------------------------------------------------------
@@ -1288,6 +1431,27 @@ struct GameConfig {
     }
     bool swapBindKeys(std::string_view keyA, std::string_view keyB) {
         return pp::profile::swapBindKeys(script, keyA, keyB);
+    }
+    std::vector<LayoutRecord> layouts() const {
+        return listLayoutRecords(script);
+    }
+    std::optional<LayoutRecord> layoutForTarget(std::string_view target) const {
+        return getLastLayoutRecord(script, target);
+    }
+    std::size_t layoutCount() const {
+        return countLayoutRecords(script);
+    }
+    void setLayout(std::string_view mode,
+                   std::string_view target,
+                   std::string_view screenRef,
+                   bool quoted = false) {
+        upsertLayoutRecord(script, mode, target, screenRef, quoted);
+    }
+    bool removeLayout(std::string_view target) {
+        return removeLayoutRecord(script, target);
+    }
+    std::size_t clearLayouts() {
+        return removeAllLayoutRecords(script);
     }
 };
 

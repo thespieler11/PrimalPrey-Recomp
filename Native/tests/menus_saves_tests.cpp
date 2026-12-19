@@ -7736,6 +7736,102 @@ void testSandboxBindHelpersAndControllerBindings() {
                 "all 8 bind error paths recorded in trace");
 }
 
+void testLayoutRecordHelpersAndGameConfig() {
+    using namespace pp::profile;
+
+    // Seed authentic layout directives alongside set/bind entries.
+    pp::SaveScript script = pp::parseSaveScript(
+        "-- layout test\r\n"
+        "set cl_fov 70\r\n"
+        "bind f \"reload\" \"\"\r\n"
+        "layout s screen:mainmenu mainmenu.scr\r\n"
+        "layout s screen:mission_select screens.scr:choosemission\r\n"
+        "layout h screen:mainmenu mainmenu.scr\r\n"
+        "layout s gameinfo screens.scr:trophyroominfo\r\n");
+
+    const auto mainMatches = findLayoutRecords(script, "screen:mainmenu");
+    pp::require(mainMatches.size() == 2u, "findLayoutRecords returns both mainmenu entries");
+    pp::require(mainMatches[0].mode == "s" && mainMatches[1].mode == "h",
+                "findLayoutRecords preserves source order");
+
+    const auto lastMain = getLastLayoutRecord(script, "screen:mainmenu");
+    pp::require(lastMain.has_value() && lastMain->mode == "h" &&
+                    lastMain->screenRef == "mainmenu.scr",
+                "getLastLayoutRecord applies last-wins semantics");
+    pp::require(!getLastLayoutRecord(script, "nonexistent").has_value(),
+                "getLastLayoutRecord returns nullopt for missing target");
+
+    const auto unique = listLayoutRecords(script);
+    pp::require(unique.size() == 3u, "listLayoutRecords deduplicates by target");
+    pp::require(countLayoutRecords(script) == 3u, "countLayoutRecords matches unique count");
+    pp::require(unique[0].target == "screen:mainmenu" && unique[0].mode == "h",
+                "listLayoutRecords updates mode in place for duplicate target");
+
+    // Upsert updates existing last duplicate target; appends for new target.
+    upsertLayoutRecord(script, "s", "screen:mainmenu", "mainmenu_alt.scr", false);
+    pp::require(findLayoutRecords(script, "screen:mainmenu").size() == 2u,
+                "upsertLayoutRecord updates last duplicate instead of appending");
+    pp::require(getLastLayoutRecord(script, "screen:mainmenu")->screenRef == "mainmenu_alt.scr",
+                "upsertLayoutRecord updated screenRef");
+
+    upsertLayoutRecord(script, "s", "screen:dinopedia_screen", "screens.scr:dinopedia", false);
+    pp::require(countLayoutRecords(script) == 4u, "upsertLayoutRecord appends new target");
+
+    // Serialization round-trip preserves layout entries.
+    const std::string serialized = serializeSaveScript(script);
+    const pp::SaveScript reparsed = pp::parseSaveScript(serialized);
+    pp::require(countLayoutRecords(reparsed) == 4u, "layout round-trip preserves count");
+    pp::require(getLastLayoutRecord(reparsed, "screen:dinopedia_screen")->screenRef ==
+                    "screens.scr:dinopedia",
+                "layout round-trip preserves dinopedia entry");
+
+    // GameConfig wrapper methods.
+    GameConfig cfg;
+    cfg.script = script;
+    pp::require(cfg.layoutCount() == 4u, "GameConfig::layoutCount ok");
+    pp::require(cfg.layouts().size() == 4u, "GameConfig::layouts ok");
+    pp::require(cfg.layoutForTarget("gameinfo")->screenRef == "screens.scr:trophyroominfo",
+                "GameConfig::layoutForTarget ok");
+
+    cfg.setLayout("h", "create_hunter", "screens.scr:confirmdeletehunter");
+    pp::require(cfg.layoutCount() == 5u, "GameConfig::setLayout appends");
+    pp::require(cfg.removeLayout("screen:mainmenu"), "GameConfig::removeLayout removes duplicates");
+    pp::require(!cfg.removeLayout("screen:mainmenu"), "second removeLayout returns false");
+    pp::require(cfg.layoutCount() == 4u, "count after removeLayout");
+
+    const std::size_t cleared = cfg.clearLayouts();
+    pp::require(cleared == 4u, "GameConfig::clearLayouts removes remaining 4 entries");
+    pp::require(cfg.layoutCount() == 0u, "layoutCount is 0 after clearLayouts");
+    pp::require(cfg.fov() == std::optional<std::int32_t>(70),
+                "clearLayouts preserves set entries");
+    pp::require(cfg.hasBindKey("f"), "clearLayouts preserves bind entries");
+
+    // Validation error paths.
+    auto expectThrows = [](auto fn, const char* msg) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        pp::require(threw, msg);
+    };
+    expectThrows([&]() { upsertLayoutRecord(script, "", "target", "ref"); },
+                 "empty mode throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s w", "target", "ref"); },
+                 "whitespace in mode throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s", "", "ref"); },
+                 "empty target throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s", "bad target", "ref", false); },
+                 "whitespace in unquoted target throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s", "target", "", false); },
+                 "empty screenRef throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s", "target", "bad ref", false); },
+                 "whitespace in unquoted screenRef throws");
+    expectThrows([&]() { upsertLayoutRecord(script, "s", "tar\"get", "ref", true); },
+                 "quote in quoted target throws");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -7810,6 +7906,7 @@ int main(int argc, char** argv) {
         testMenuControllerControlsAndSettingsHelpers();
         testMenuControllerSetSettingIntAndSettingsDispatch();
         testSandboxBindHelpersAndControllerBindings();
+        testLayoutRecordHelpersAndGameConfig();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
