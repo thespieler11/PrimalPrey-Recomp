@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -87,6 +88,12 @@ struct LiveGameHostConfig {
     std::optional<FieldMissionConfig> missionOverride;
     std::vector<FieldLoadedActor> loadedActors;
     std::optional<ZoneWalkFrame> initialWalkFrame;
+
+    // Optional host frame callbacks for external renderer/swapchain and audio backends.
+    std::function<void(const pp::audio::AudioHudStepResult&,
+                       const std::vector<ShellAudioCueEvent>&)> onAudioStep;
+    std::function<void(const struct LiveGameHostFrameResult&,
+                       const pp::visuals::VisualDrawSubmission*)> onRenderFrame;
 };
 
 struct LiveGameHostFrameResult {

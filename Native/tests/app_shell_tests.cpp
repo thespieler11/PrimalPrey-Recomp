@@ -31773,6 +31773,32 @@ void testLiveAppHostEndToEnd() {
         cfg.enableCursorClip = true;
         cfg.persistSettingsOnShutdown = false;
 
+        int audioCallbackCount = 0;
+        int renderCallbackCount = 0;
+        bool sawPauseCueInCallback = false;
+        bool sawNonNullVisualInCallback = false;
+        bool sawUnclippedPauseRender = false;
+        cfg.onAudioStep = [&](const pp::audio::AudioHudStepResult&,
+                              const std::vector<ShellAudioCueEvent>& cues) {
+            ++audioCallbackCount;
+            for (const auto& cue : cues) {
+                if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                    sawPauseCueInCallback = true;
+                }
+            }
+        };
+        cfg.onRenderFrame = [&](const LiveGameHostFrameResult& frame,
+                                const pp::visuals::VisualDrawSubmission* sub) {
+            ++renderCallbackCount;
+            if (sub != nullptr && frame.visualStepped && frame.visualSummary.totalItems > 0u) {
+                sawNonNullVisualInCallback = true;
+            }
+            if (frame.stateAfter == AppState::PauseMenu && !frame.cursorClipped &&
+                !frame.visualStepped) {
+                sawUnclippedPauseRender = true;
+            }
+        };
+
         std::string startErr;
         CHECK(host.startup(cfg, &startErr));
         CHECK(startErr.empty());
@@ -31917,6 +31943,12 @@ void testLiveAppHostEndToEnd() {
         CHECK(!host.isCursorClipped());
         host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
         CHECK(!host.isCursorClipped());
+
+        CHECK(audioCallbackCount == static_cast<int>(host.framesExecuted()));
+        CHECK(renderCallbackCount == static_cast<int>(host.framesExecuted()));
+        CHECK(sawPauseCueInCallback);
+        CHECK(sawNonNullVisualInCallback);
+        CHECK(sawUnclippedPauseRender);
 
         // Refocus + extract -> transition cleanly to TrophySummary (Post-Hunt)
         RawFrameInput extractIn{};

@@ -755,6 +755,10 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     out.audioHud = audioHudSession_->step(hudSnap, safeDt, hudInputs, audioTriggers, eyeHeight);
     out.callBoxEventsForwarded = out.audioHud.callBoxSoundEvents.size();
 
+    if (config_.onAudioStep) {
+        config_.onAudioStep(out.audioHud, out.shellAudioCues);
+    }
+
     // Export ShellHudViewState for UI/overlay layers.
     out.shellHud = buildShellHudViewState(host_.driver(), config_.promptDevice);
 
@@ -792,6 +796,12 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     updateCursorClipState(combinedInput.focused);
     out.cursorClipped = cursorClipped_;
     out.exitRequested = host_.shouldQuit();
+
+    if (config_.onRenderFrame) {
+        const pp::visuals::VisualDrawSubmission* submission =
+            lastVisualSubmission_.has_value() ? &(*lastVisualSubmission_) : nullptr;
+        config_.onRenderFrame(out, submission);
+    }
 
     ++framesExecuted_;
     lastFrame_ = out;
