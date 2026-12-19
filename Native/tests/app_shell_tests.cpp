@@ -11034,6 +11034,299 @@ void testFieldSessionBridgeExtremeDtClampAndZoomSensitivityAcrossPause() {
     CHECK(approxEq(postResumeDeltaYaw, unzoomedDeltaYaw, 1e-5f));
 }
 
+void testShellHostMalformedAndOutOfRangeIniSanitizedBeforePresetAndCli() {
+    using namespace pp::app;
+
+    const std::filesystem::path tmpPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_oob_ini_sanitize.ini";
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    // 1. Out-of-range numeric INI values (cl_fov, refreshHz, mouseYaw/PitchDegPerCount)
+    //    are sanitized cleanly before CLI / preset overrides apply.
+    {
+        std::ofstream ofs(tmpPath, std::ios::trunc);
+        ofs << "version=1\n"
+            << "[display]\n"
+            << "width=1600\n"
+            << "height=900\n"
+            << "refreshHz=999\n"
+            << "cl_fov=250.0\n"
+            << "nearClip=-5.0\n"
+            << "[sensitivity]\n"
+            << "mouseYawDegPerCount=99.0\n"
+            << "mousePitchDegPerCount=-2.0\n"
+            << "scopeZoomSensMultiplier=5.0\n"
+            << "broken_line_without_equals\n";
+        ofs.close();
+
+        const std::string iniStr = tmpPath.string();
+        const char* argv[] = {"app_shell", "--settings", iniStr.c_str(), "--headless"};
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 4, argv);
+        CHECK(res.ok && !res.exitEarly && res.loadedSettings);
+        // Resolution preserved from INI; out-of-range values clamped to valid bounds.
+        CHECK(host.controller.shell().display().width == 1600);
+        CHECK(host.controller.shell().display().height == 900);
+        CHECK(host.controller.shell().display().refreshHz == 500);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 120.0, 1e-4));
+        CHECK(approxEq(host.controller.shell().display().nearClip, 0.01, 1e-5));
+        CHECK(approxEq(host.controller.shell().controls().settings().mouseYawDegPerCount, 2.0, 1e-5));
+        CHECK(approxEq(host.controller.shell().controls().settings().mousePitchDegPerCount, 0.005, 1e-5));
+        CHECK(approxEq(host.controller.shell().controls().settings().scopeZoomSensMultiplier, 1.0, 1e-5));
+    }
+
+    // 2. Non-finite / malformed string values are rejected at parse time while valid
+    //    --preset and --fov / --refresh CLI overrides apply cleanly on top.
+    {
+        std::ofstream ofs(tmpPath, std::ios::trunc);
+        ofs << "version=1\n"
+            << "[display]\n"
+            << "width=1920\n"
+            << "height=1080\n"
+            << "refreshHz=not_a_number\n"
+            << "cl_fov=nan\n"
+            << "[sensitivity]\n"
+            << "mouseYawDegPerCount=inf\n"
+            << "mousePitchDegPerCount=0.0001\n";
+        ofs.close();
+
+        const std::string iniStr = tmpPath.string();
+        AppSettings parsedOnly{};
+        const auto parseRes = loadAppSettingsFile(iniStr, parsedOnly);
+        CHECK(parseRes.ok);
+        const AppSettings sanitizedOnly = sanitizeAppSettings(parsedOnly);
+        CHECK(approxEq(sanitizedOnly.sensitivity.mousePitchDegPerCount, 0.005, 1e-5));
+
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--refresh", "144",
+            "--fov", "82",
+            "--headless"
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 10, argv);
+        CHECK(res.ok && !res.exitEarly && res.loadedSettings);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(host.controller.shell().display().width == 1920);
+        CHECK(host.controller.shell().display().height == 1080);
+        CHECK(host.controller.shell().display().refreshHz == 144);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 82.0, 1e-4));
+        CHECK(approxEq(host.controller.shell().controls().settings().mouseYawDegPerCount, 0.018, 1e-5));
+        CHECK(approxEq(host.controller.shell().controls().settings().mousePitchDegPerCount, 0.018, 1e-5));
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(!host.controller.shell().controls().settings().autoReload);
+        CHECK(res.startupSummary.find("res=1920x1080@144Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+    }
+
+    std::filesystem::remove(tmpPath, ec);
+}
+
+void testWin32PumpHighDpiWheelWithSysKeyAltAcrossKillFocus() {
+    using namespace pp::app;
+
+    auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(delta)) << 16);
+    };
+
+    Win32WindowPump pump;
+    AppShell shell;
+    CHECK(shell.controls().activeWeaponSlot() == 1);
+
+    // 1. Sub-notch high-DPI wheel ticks accumulate while WM_SYSKEYDOWN holds W.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 'W', 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+    const RawFrameInput r1 = pump.consumeFrameInput();
+    CHECK(r1.hasKey(AppKey::W));
+    CHECK(!r1.hasMouse(AppMouseBtn::WheelUp));
+    const FrameInputSnapshot s1 = shell.controls().update(r1, 1.0 / 60.0, true, 1.0f);
+    CHECK(s1.activeWeaponSlot == 1);
+
+    // 2. Completing the notch cycles slot 1 -> 2, and WM_SYSKEYUP releases W cleanly.
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyUp, 'W', 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+    const RawFrameInput r2 = pump.consumeFrameInput();
+    CHECK(!r2.hasKey(AppKey::W));
+    CHECK(r2.hasMouse(AppMouseBtn::WheelUp));
+    const FrameInputSnapshot s2 = shell.controls().update(r2, 1.0 / 60.0, true, 1.0f);
+    CHECK(s2.activeWeaponSlot == 2);
+
+    // 3. Partial wheel remainder + WM_SYSKEYDOWN digit key interrupted by WM_KILLFOCUS
+    //    must release both the syskey and wheel remainder, keeping weapon slot at 2.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, '4', 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(80), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 80);
+    CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0, 0).handled);
+    CHECK(!pump.isFocused());
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+    const RawFrameInput rBlur = pump.consumeFrameInput();
+    CHECK(!rBlur.focused);
+    CHECK(!rBlur.hasKey(AppKey::Digit4));
+    CHECK(!rBlur.hasMouse(AppMouseBtn::WheelUp));
+    const FrameInputSnapshot sBlur = shell.controls().update(rBlur, 1.0 / 60.0, true, 1.0f);
+    CHECK(sBlur.activeWeaponSlot == 2);
+
+    // 4. Regain focus and send a 60-unit wheel tick: must NOT fire using stale +80 remainder.
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+    const RawFrameInput rRefocus = pump.consumeFrameInput();
+    CHECK(rRefocus.focused);
+    CHECK(!rRefocus.hasMouse(AppMouseBtn::WheelUp));
+    const FrameInputSnapshot sRefocus = shell.controls().update(rRefocus, 1.0 / 60.0, true, 1.0f);
+    CHECK(sRefocus.activeWeaponSlot == 2);
+}
+
+void testZoneWalkFieldBridgeResumeDropsEdgesAndPreservesAlpha144Hz() {
+    using namespace pp::app;
+
+    auto makeZoneWalk = []() -> pp::ZoneWalkSession {
+        std::vector<char> bytes;
+        auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+        auto pushU16 = [&](std::uint16_t v) {
+            pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+            pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto pushU32 = [&](std::uint32_t v) {
+            pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+            pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+        };
+        auto pushF32 = [&](float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            pushU32(bits);
+        };
+        auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+        auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+        pushRaw("SMAP", 4u);
+        pushU16(0x0202u);
+        pushU32(1u); pushU32(1u);
+        pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(14u); pushU32(0u);
+        const char psName[] = "PlayerStart";
+        pushU16(5u); pushU32(66u); pushU32(1u);
+        pushU16(11u); pushRaw(psName, 11u);
+        pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+        pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(29u);
+        pushU16(7u); pushU32(4u); pushU32(0u);
+        pushU16(10u); pushU32(4u); pushU32(0u);
+        pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+        pushU16(13u); pushU32(4u); pushU32(0u);
+        pushU16(15u); pushU32(4u); pushU16(0u);
+        pushU16(16u); pushU32(4u); pushU32(0u);
+        pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+        pushU16(20u); pushU32(1u); pushU8(0u);
+        pushU16(21u); pushU32(1u); pushU8(0u);
+        pushU16(22u); pushU32(0u); pushU32(0u);
+        pushU16(23u); pushU32(4u); pushU32(0u);
+        pushU8(2u);
+
+        pp::Reader reader(bytes);
+        pp::ZoneMap map(reader);
+        map.vertices = {
+            {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        };
+        pp::ZoneMap::Triangle t0{};
+        t0.code = 0x07u;
+        t0.vertices = {0u, 2u, 1u};
+        pp::ZoneMap::Triangle t1{};
+        t1.code = 0x07u;
+        t1.vertices = {0u, 3u, 2u};
+        map.triangles = {t0, t1};
+
+        pp::ZoneWalkSamplerOptions sOpts{};
+        sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+        pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+        pp::ZonePlayerStartInfo start{};
+        start.found = true;
+        start.x = 50.0f;
+        start.z = 50.0f;
+        start.yawRadians = 0.0f;
+        pp::ZoneWalkOptions wOpts{};
+        wOpts.sampler = sOpts;
+        wOpts.syncBoundsFromSampler = false;
+        return pp::ZoneWalkSession(std::move(sampler), start, wOpts);
+    };
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "zw_resume_144";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 144;
+    disp.vsync = false;
+    shell.setDisplay(disp);
+    shell.clock().reset();
+
+    pp::ZoneWalkSession zw = makeZoneWalk();
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+    CHECK(shell.router().selectContract(ContractSelection{"zw_resume_144", "ZW Resume 144", "flat.z"}) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Step once in Loading to consume the startLoad() release edge.
+    advanceAppShellWithZoneWalkSession(shell, zw, session, 1.0 / 144.0, RawFrameInput{});
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    // 1. Run 12 frames at 144 Hz confirming interpolation alpha stays strictly within [0, 1).
+    const double dt144 = 1.0 / 144.0;
+    for (int i = 0; i < 12; ++i) {
+        const auto r = advanceAppShellWithZoneWalkSession(
+            shell, zw, session, dt144, RawFrameInput{}, false, false, 0.0f);
+        CHECK(r.frame.state == AppState::LiveHunt);
+        CHECK(r.frame.interpolationAlpha >= 0.0);
+        CHECK(r.frame.interpolationAlpha < 1.0);
+    }
+
+    // 2. Pause with stale look/reload/zoomDelta injected.
+    const float yawBeforePause = zw.controller().state().yaw;
+    const float zoomBeforePause = session.weaponState().effectiveZoom;
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    pauseIn.setKey(AppKey::R, true);
+    pauseIn.mouseDeltaX = 36.0f;
+    pauseIn.mouseDeltaY = -18.0f;
+    const auto rPause = advanceAppShellWithZoneWalkSession(
+        shell, zw, session, dt144, pauseIn, false, false, 2.0f);
+    CHECK(rPause.frame.state == AppState::PauseMenu);
+    CHECK(!rPause.walkedThisFrame);
+    CHECK(!rPause.steppedSessionThisFrame);
+    CHECK(approxEq(zw.controller().state().yaw, yawBeforePause, 1e-6));
+    CHECK(approxEq(session.weaponState().effectiveZoom, zoomBeforePause, 1e-6));
+
+    // 3. Resume edge with stale look/reload/zoomDelta: release edge drops all three cleanly.
+    RawFrameInput resumeIn{};
+    resumeIn.focused = true;
+    resumeIn.setKey(AppKey::Escape, true);
+    resumeIn.setKey(AppKey::R, true);
+    resumeIn.mouseDeltaX = 48.0f;
+    resumeIn.mouseDeltaY = -24.0f;
+    const auto rResume = advanceAppShellWithZoneWalkSession(
+        shell, zw, session, dt144, resumeIn, false, false, 3.0f);
+    CHECK(rResume.frame.state == AppState::LiveHunt);
+    CHECK(rResume.frame.inputReleased);
+    CHECK(approxEq(zw.controller().state().yaw, yawBeforePause, 1e-6));
+    CHECK(approxEq(session.weaponState().effectiveZoom, zoomBeforePause, 1e-6));
+    CHECK(rResume.frame.interpolationAlpha >= 0.0);
+    CHECK(rResume.frame.interpolationAlpha < 1.0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -11143,6 +11436,9 @@ int main(int argc, char** argv) {
             testShellSessionDriverMainMenuSettingsCancelAndResetToMainMenu();
             testWin32DisplayChangeThenDpiChangedInPauseMenuPreservesStateAndFocus();
             testFieldSessionBridgeExtremeDtClampAndZoomSensitivityAcrossPause();
+            testShellHostMalformedAndOutOfRangeIniSanitizedBeforePresetAndCli();
+            testWin32PumpHighDpiWheelWithSysKeyAltAcrossKillFocus();
+            testZoneWalkFieldBridgeResumeDropsEdgesAndPreservesAlpha144Hz();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

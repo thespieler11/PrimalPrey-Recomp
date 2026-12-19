@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5396` (`Run-AppShell.ps1 -Action build -Num 5396`): `Exit=0`, `9.37s`.
-- Full CTest `5397` (`Run-AppShell.ps1 -Action test -Num 5397`): `Exit=0`, `81/81` tests passed (`100%`, `20.32s` elapsed / `20.26s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5403` (`Run-AppShell.ps1 -Action build -Num 5403`): `Exit=0`, `9.57s`.
+- Full CTest `5404` (`Run-AppShell.ps1 -Action test -Num 5404`): `Exit=0`, `81/81` tests passed (`100%`, `21.48s` elapsed / `21.42s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` + `app_settings.hpp` test verifying malformed/out-of-range INI `cl_fov`, `refresh_hz`, and `mouse_sens` values are sanitized cleanly before `ShellSettingsPreset` / CLI overrides apply.
-2. Add a `Win32WindowPump` + `win32_input.hpp` test verifying `WM_MOUSEWHEEL` high-DPI accumulation paired with `WM_SYSKEYDOWN` Alt-key release keeps weapon slot cycling deterministic across `WM_KILLFOCUS`.
-3. Add a `ZoneWalkFieldBridgeResult` test verifying `advanceAppShellWithZoneWalkSession` drops stale look/reload/`zoomDelta` edges on `PauseMenu` -> `LiveHunt` resume and preserves fixed-step interpolation alpha bounds at `144 Hz`.
+1. Add a `ShellHostSession` test verifying `shutdownShellHost(session, true)` persists CLI `--preset` and `--fps-cap`/display changes while refusing to overwrite when `persistSettings=false` or path is empty.
+2. Add a `ShellAudioCueTracker` + `ShellSessionDriver` test verifying `MainMenu` -> `ContractBriefing` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `TrophySummary` emits exact cue ordering with zero duplicate cues during multi-frame idle holds.
+3. Add a `SettingsMenuModel` + `ShellHudViewState` test verifying `rebind*WithReport` conflict clearing updates `promptBarText` and `weaponSlotBarText` immediately before `apply()` and reverts cleanly on `revert()`.
