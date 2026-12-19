@@ -23033,6 +23033,182 @@ void testWin32SysKeyKillFocusSetFocusCycle() {
     CHECK(approxEq(snap.mouseDeltaY, 0.0f));
 }
 
+void testShellHostCliPrecedenceAndMissingContractError() {
+    using namespace pp::app;
+
+    // 1. --fps-cap overrides --preset regardless of argument order.
+    {
+        const char* argv1[] = {"app_shell", "--preset", "high_refresh_competitive", "--fps-cap", "144"};
+        ShellHostSession s1;
+        const auto r1 = initializeShellHost(s1, 5, argv1);
+        CHECK(r1.ok);
+        CHECK(r1.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(r1.effectiveFpsCap == 144);
+        CHECK(s1.controller.shell().display().refreshHz == 240);
+
+        const char* argv2[] = {"app_shell", "--fps-cap", "144", "--preset", "high_refresh_competitive"};
+        ShellHostSession s2;
+        const auto r2 = initializeShellHost(s2, 5, argv2);
+        CHECK(r2.ok);
+        CHECK(r2.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(r2.effectiveFpsCap == 144);
+        CHECK(s2.controller.shell().display().refreshHz == 240);
+    }
+
+    // 2. Duplicate --fps-cap uses last flag wins, including 0 (uncapped).
+    {
+        const char* argvDup[] = {"app_shell", "--fps-cap", "120", "--fps-cap", "60"};
+        ShellHostSession sDup;
+        const auto rDup = initializeShellHost(sDup, 5, argvDup);
+        CHECK(rDup.ok);
+        CHECK(rDup.effectiveFpsCap == 60);
+
+        const char* argvUncap[] = {"app_shell", "--fps-cap", "120", "--fps-cap", "0"};
+        ShellHostSession sUncap;
+        const auto rUncap = initializeShellHost(sUncap, 5, argvUncap);
+        CHECK(rUncap.ok);
+        CHECK(rUncap.effectiveFpsCap == 0);
+    }
+
+    // 3. Missing --contract reports both the contract ID and loaded catalog count.
+    {
+        const std::filesystem::path tmpSss =
+            std::filesystem::temp_directory_path() / "pp_host_missing_contract_test.sss";
+        {
+            std::ofstream out(tmpSss, std::ios::binary | std::ios::trunc);
+            out << "object MAlpha:Mission\n"
+                << "{\n"
+                << "    set name \"Alpha\"\n"
+                << "    set mapname \"alpha.zon\"\n"
+                << "}\n";
+        }
+        const std::string sssArg = tmpSss.string();
+        const char* argvMiss[] = {
+            "app_shell", "--sss", sssArg.c_str(), "--contract", "DoesNotExist"};
+        ShellHostSession sMiss;
+        const auto rMiss = initializeShellHost(sMiss, 5, argvMiss);
+        CHECK(!rMiss.ok);
+        CHECK(rMiss.exitEarly);
+        CHECK(rMiss.loadedCatalog);
+        CHECK(rMiss.message.find("DoesNotExist") != std::string::npos);
+        CHECK(rMiss.message.find("1 loaded") != std::string::npos);
+        CHECK(!rMiss.startupSummary.empty());
+
+        std::error_code ec;
+        std::filesystem::remove(tmpSss, ec);
+    }
+}
+
+void testPresetDefaultResetsCustomAspectAndClipPlanes() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    model.setAspectOverride(2.39f);
+    model.setClipPlanes(0.25f, 8000.0f);
+    CHECK(model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 2.39f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f));
+    CHECK(approxEq(model.working().display.farClip, 8000.0f));
+
+    // Non-Default preset preserves custom aspectOverride and clip planes.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.working().display.refreshHz == 240);
+    CHECK(!model.working().display.vsync);
+    CHECK(approxEq(model.working().display.aspectOverride, 2.39f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f));
+    CHECK(approxEq(model.working().display.farClip, 8000.0f));
+
+    // Default preset resets aspectOverride and clip planes back to factory defaults.
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    const DisplayConfig factory{};
+    CHECK(approxEq(model.working().display.aspectOverride, factory.aspectOverride));
+    CHECK(approxEq(model.working().display.nearClip, factory.nearClip));
+    CHECK(approxEq(model.working().display.farClip, factory.farClip));
+    CHECK(model.working().display.refreshHz == factory.refreshHz);
+    CHECK(model.working().display.vsync == factory.vsync);
+    CHECK(!model.isDirty());
+}
+
+void testFieldSessionBridgePauseResumeWithHeldZoomAndReload() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShell shell;
+    GroundWalkState walkState{};
+    FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "hold_test";
+    FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    sCfg.mission.objectives.push_back(obj);
+    FieldSession session(sCfg);
+    CHECK(session.isValid());
+    auto flatSampler = [](float, float) noexcept -> GroundSample {
+        GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    // Enter LiveHunt.
+    CHECK(shell.router().selectContract({"hold_test", "Hold Test", "zone.zon"}) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+
+    // Pause while holding R (Reload) and Right Mouse (SecondaryAim).
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    pauseIn.setKey(AppKey::R, true);
+    pauseIn.setMouse(AppMouseBtn::Right, true);
+    const auto rPause = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, pauseIn, flatSampler, GroundWalkConfig{}, false, false, 1.0f);
+    CHECK(rPause.frame.state == AppState::PauseMenu);
+    CHECK(rPause.frame.inputReleased);
+
+    // Release Escape while still holding R and Right Mouse in PauseMenu.
+    RawFrameInput heldInPause{};
+    heldInPause.focused = true;
+    heldInPause.setKey(AppKey::R, true);
+    heldInPause.setMouse(AppMouseBtn::Right, true);
+    const auto rPausedTick = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, heldInPause, flatSampler, GroundWalkConfig{}, false, false, 1.0f);
+    CHECK(rPausedTick.frame.state == AppState::PauseMenu);
+
+    // Resume by pressing Escape while STILL holding R and Right Mouse.
+    const auto rResume = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, pauseIn, flatSampler, GroundWalkConfig{}, false, false, 1.0f);
+    CHECK(rResume.frame.state == AppState::LiveHunt);
+    CHECK(rResume.frame.inputReleased);
+    CHECK(!rResume.frame.input.reloadPressed);
+
+    // Next frame: STILL holding Escape, R, and Right Mouse.
+    // Must NOT spuriously re-pause OR emit a spurious reloadPressed edge.
+    const auto rAfterResume = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, pauseIn, flatSampler, GroundWalkConfig{}, false, false, 0.0f);
+    CHECK(rAfterResume.frame.state == AppState::LiveHunt);
+    CHECK(!rAfterResume.frame.input.pausePressed);
+    CHECK(!rAfterResume.frame.input.reloadPressed);
+
+    // Release R and Escape, then press R freshly -> reloadPressed MUST fire.
+    RawFrameInput releaseIn{};
+    releaseIn.focused = true;
+    (void)advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, releaseIn, flatSampler);
+    RawFrameInput freshReload{};
+    freshReload.focused = true;
+    freshReload.setKey(AppKey::R, true);
+    const auto rReload = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, freshReload, flatSampler);
+    CHECK(rReload.frame.state == AppState::LiveHunt);
+    CHECK(rReload.frame.input.reloadPressed);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23289,6 +23465,9 @@ int main(int argc, char** argv) {
             testContractCatalogDuplicateIdsAndWhitespaceNames();
             testShellControllerClearsPauseAndTrophyCardsOnExit();
             testWin32SysKeyKillFocusSetFocusCycle();
+            testShellHostCliPrecedenceAndMissingContractError();
+            testPresetDefaultResetsCustomAspectAndClipPlanes();
+            testFieldSessionBridgePauseResumeWithHeldZoomAndReload();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

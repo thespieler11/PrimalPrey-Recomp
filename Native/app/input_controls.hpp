@@ -371,6 +371,19 @@ public:
         sprintLatched_ = false;
     }
 
+    // Re-latches currently held raw inputs into edge tracking without emitting
+    // rising edges, so keys still held across a focused pause/resume transition
+    // (e.g. Reload or Pause) do not spuriously re-trigger on the next frame.
+    void syncHeldFromRaw(const RawFrameInput& raw) noexcept {
+        if (!raw.focused) {
+            prevHeld_.fill(false);
+            return;
+        }
+        for (std::size_t i = 0; i < kAppActionCount; ++i) {
+            prevHeld_[i] = actionHeld(raw, static_cast<AppAction>(i));
+        }
+    }
+
     void resetAll() noexcept {
         releaseAll();
         activeWeaponSlot_ = 1;

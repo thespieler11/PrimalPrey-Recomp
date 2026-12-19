@@ -140,8 +140,13 @@ public:
         }
 
         const bool releasedByRouter = router_.consumeInputRelease();
+        const bool resumingLiveHunt =
+            (stateBefore == AppState::PauseMenu && router_.state() == AppState::LiveHunt);
         if (releasedByRouter) {
             controls_.releaseAll();
+            if (rawInput.focused && resumingLiveHunt) {
+                controls_.syncHeldFromRaw(rawInput);
+            }
             input.released = true;
         }
 
@@ -151,6 +156,9 @@ public:
         const RouterStepInfo routerInfo = router_.step(rawFrameDtSeconds);
         if (routerInfo.releaseInputs) {
             controls_.releaseAll();
+            if (rawInput.focused && resumingLiveHunt) {
+                controls_.syncHeldFromRaw(rawInput);
+            }
             input.released = true;
         }
 

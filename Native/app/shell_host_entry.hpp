@@ -158,7 +158,9 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         if (!session.controller.selectCatalogContractById(session.cli.initialContractId)) {
             result.ok = false;
             result.exitEarly = true;
-            result.message = "Initial contract not found: " + session.cli.initialContractId;
+            result.message = "Initial contract not found: " + session.cli.initialContractId +
+                             " (" + std::to_string(session.controller.catalog().size()) +
+                             " loaded)";
             result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
             session.startup = result;
             return result;
