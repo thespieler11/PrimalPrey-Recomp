@@ -6081,6 +6081,98 @@ static void testSoundAllTargetSymmetry() {
           "sound help documents <id|all|stem> across all live voice commands");
 }
 
+static void testOutputMuteAndMasterGain() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(!nullBackend.isMuted(), "NullAudioBackend defaults unmuted");
+    nullBackend.setMuted(true);
+    check(nullBackend.isMuted(), "NullAudioBackend tracks setMuted(true)");
+    nullBackend.setMuted(false);
+    check(!nullBackend.isMuted(), "NullAudioBackend tracks setMuted(false)");
+
+    WasapiAudioBackend wasapi;
+    check(!wasapi.isMuted(), "WasapiAudioBackend defaults unmuted");
+    wasapi.setMuted(true);
+    check(wasapi.isMuted(), "WasapiAudioBackend forwards setMuted(true)");
+    wasapi.setMuted(false);
+    check(!wasapi.isMuted(), "WasapiAudioBackend forwards setMuted(false)");
+
+    AudioClip clip;
+    clip.stem = "mute_tone";
+    clip.sampleRate = 1000;
+    clip.pcm.assign(1000, 16000);
+
+    SoftwareAudioMixer mixer(1000);
+    mixer.setMasterGain(0.75f);
+    check(!mixer.isMuted(), "SoftwareAudioMixer defaults unmuted");
+
+    SpatialSoundParams p;
+    p.positional = false;
+    p.baseGain = 1.0f;
+    p.loop = true;
+    const VoiceHandle h = mixer.play(clip, p);
+    check(h != kInvalidVoice, "mute test voice started");
+
+    std::vector<float> buf;
+    mixer.setMuted(true);
+    check(mixer.isMuted(), "mixer reports muted");
+    check(near(mixer.masterGain(), 0.75f), "mute preserves masterGain()");
+
+    mixer.mixFloat(100, buf);
+    bool allZero = true;
+    for (float s : buf) {
+        if (s != 0.0f) {
+            allZero = false;
+            break;
+        }
+    }
+    check(allZero, "muted mixFloat outputs silence");
+    const auto afterMuted = mixer.activeVoiceSnapshots();
+    check(afterMuted.size() == 1 && near(static_cast<float>(afterMuted[0].frameCursor), 100.0f),
+          "muted mixFloat keeps active voice advancing");
+
+    mixer.setMuted(false);
+    mixer.mixFloat(50, buf);
+    check(!buf.empty() && buf[0] > 0.1f, "unmuted mixFloat restores non-zero signal");
+
+    SoundRuntime runtime(mixer);
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound master", &msg) &&
+              msg.find("0.75") != std::string::npos,
+          "sound master reports current gain");
+    check(runtime.executeConsoleCommand("sound master 0.5", &msg) &&
+              near(mixer.masterGain(), 0.5f) &&
+              msg.find("0.50") != std::string::npos,
+          "sound master sets gain");
+    check(!runtime.executeConsoleCommand("sound master -1", &msg),
+          "sound master rejects negative gain");
+    check(!runtime.executeConsoleCommand("sound master nope", &msg),
+          "sound master rejects non-numeric gain");
+
+    check(runtime.executeConsoleCommand("sound mute", &msg) &&
+              mixer.isMuted() && msg.find("Output mute on") != std::string::npos,
+          "sound mute toggles on");
+    check(runtime.executeConsoleCommand("sound master", &msg) &&
+              msg.find("[muted]") != std::string::npos,
+          "sound master notes muted state");
+    check(runtime.executeConsoleCommand("sound mute off", &msg) &&
+              !mixer.isMuted() && msg.find("Output mute off") != std::string::npos,
+          "sound mute off unmutes");
+    check(runtime.executeConsoleCommand("sound mute on", &msg) && mixer.isMuted(),
+          "sound mute on mutes");
+    check(runtime.executeConsoleCommand("sound mute toggle", &msg) && !mixer.isMuted(),
+          "sound mute toggle unmutes");
+    check(!runtime.executeConsoleCommand("sound mute maybe", &msg),
+          "sound mute rejects invalid token");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("MUTE [on|off|toggle]") != std::string::npos &&
+              msg.find("MASTER [gain]") != std::string::npos,
+          "sound help documents MUTE and MASTER");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6122,6 +6214,7 @@ int main(int argc, char** argv) {
         testStemPositionAndSeek();
         testSoundInfoStemAndAll();
         testSoundAllTargetSymmetry();
+        testOutputMuteAndMasterGain();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

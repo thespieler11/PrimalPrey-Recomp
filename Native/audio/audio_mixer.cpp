@@ -1034,8 +1034,9 @@ void SoftwareAudioMixer::refreshAllGains() noexcept {
 void SoftwareAudioMixer::mixFloat(std::size_t frames,
                                   std::vector<float>& outInterleaved) {
     outInterleaved.assign(frames * 2, 0.0f);
-    if (frames == 0 || masterGain_ <= 0.0f) return;
+    if (frames == 0 || (masterGain_ <= 0.0f && !muted_)) return;
 
+    const float effectiveMaster = muted_ ? 0.0f : masterGain_;
     constexpr float kInvInt16 = 1.0f / 32768.0f;
 
     for (auto& v : voices_) {
@@ -1053,8 +1054,8 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
         const double step = (static_cast<double>(v.clip->sampleRate) /
                              static_cast<double>(outputSampleRate_)) *
                             static_cast<double>(rate);
-        float lGain = v.cachedGains.leftGain * masterGain_;
-        float rGain = v.cachedGains.rightGain * masterGain_;
+        float lGain = v.cachedGains.leftGain * effectiveMaster;
+        float rGain = v.cachedGains.rightGain * effectiveMaster;
         const double invOutSr = 1.0 / static_cast<double>(outputSampleRate_);
 
         for (std::size_t i = 0; i < frames; ++i) {
@@ -1068,8 +1069,8 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                     static_cast<float>(t) * (v.fadeTargetGain - v.fadeStartGain);
                 v.params.baseGain = clampf(nextGain, 0.0f, 2.0f);
                 v.cachedGains = computeSpatialGains(listener_, v.params);
-                lGain = v.cachedGains.leftGain * masterGain_;
-                rGain = v.cachedGains.rightGain * masterGain_;
+                lGain = v.cachedGains.leftGain * effectiveMaster;
+                rGain = v.cachedGains.rightGain * effectiveMaster;
             }
 
             const std::size_t idx0 = static_cast<std::size_t>(v.frameCursor);
@@ -1082,19 +1083,21 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                 }
             }
 
-            const std::size_t cur0 = static_cast<std::size_t>(v.frameCursor);
-            const double frac = v.frameCursor - static_cast<double>(cur0);
-            std::size_t cur1 = cur0 + 1;
-            if (cur1 >= srcLen) {
-                cur1 = v.params.loop ? 0 : cur0;
+            if (!muted_) {
+                const std::size_t cur0 = static_cast<std::size_t>(v.frameCursor);
+                const double frac = v.frameCursor - static_cast<double>(cur0);
+                std::size_t cur1 = cur0 + 1;
+                if (cur1 >= srcLen) {
+                    cur1 = v.params.loop ? 0 : cur0;
+                }
+
+                const float s0 = static_cast<float>(pcm[cur0]) * kInvInt16;
+                const float s1 = static_cast<float>(pcm[cur1]) * kInvInt16;
+                const float sample = s0 + static_cast<float>(frac) * (s1 - s0);
+
+                outInterleaved[i * 2 + 0] += sample * lGain;
+                outInterleaved[i * 2 + 1] += sample * rGain;
             }
-
-            const float s0 = static_cast<float>(pcm[cur0]) * kInvInt16;
-            const float s1 = static_cast<float>(pcm[cur1]) * kInvInt16;
-            const float sample = s0 + static_cast<float>(frac) * (s1 - s0);
-
-            outInterleaved[i * 2 + 0] += sample * lGain;
-            outInterleaved[i * 2 + 1] += sample * rGain;
 
             if (v.fadeActive && v.fadeElapsedSec >= v.fadeDurationSec) {
                 v.params.baseGain = v.fadeTargetGain;
@@ -1104,8 +1107,8 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                     break;
                 }
                 v.cachedGains = computeSpatialGains(listener_, v.params);
-                lGain = v.cachedGains.leftGain * masterGain_;
-                rGain = v.cachedGains.rightGain * masterGain_;
+                lGain = v.cachedGains.leftGain * effectiveMaster;
+                rGain = v.cachedGains.rightGain * effectiveMaster;
             }
 
             v.frameCursor += step;

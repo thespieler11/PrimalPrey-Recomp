@@ -1041,7 +1041,9 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " 3D <id|all|stem> <on|off> - Toggles 3D positional processing on playing sound(s)\n"
        << " RANGE <id|all|stem> <min> <max> [rolloff] - Sets 3D attenuation range and rolloff\n"
        << " SEEK <id|all|stem> <sec> - Seeks playing sound(s) to a position in seconds\n"
-       << " INFO <id|all|stem> - Shows detailed playback state for playing sound(s)";
+       << " INFO <id|all|stem> - Shows detailed playback state for playing sound(s)\n"
+       << " MUTE [on|off|toggle] - Toggles or sets non-destructive output mute\n"
+       << " MASTER [gain] - Queries or sets master output gain [0.0..4.0]";
     return ss.str();
 }
 
@@ -2621,6 +2623,48 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
             }
             return false;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "mute") {
+            bool targetMuted = !backend_.isMuted();
+            if (tokens.size() == 3) {
+                if (tokens[2] == "toggle") {
+                    targetMuted = !backend_.isMuted();
+                } else if (!parseBoolToken(tokens[2], targetMuted)) {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound mute [on|off|toggle]";
+                    }
+                    return false;
+                }
+            }
+            backend_.setMuted(targetMuted);
+            if (outMessage) {
+                std::ostringstream ss;
+                ss << std::fixed << std::setprecision(2)
+                   << "Output mute " << (targetMuted ? "on" : "off")
+                   << " (master=" << backend_.masterGain() << ").";
+                *outMessage = ss.str();
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "master") {
+            if (tokens.size() == 3) {
+                float gain = 0.0f;
+                if (!parseFloatToken(tokens[2], gain) || !std::isfinite(gain) || gain < 0.0f) {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound master [gain>=0.0]";
+                    }
+                    return false;
+                }
+                backend_.setMasterGain(gain);
+            }
+            if (outMessage) {
+                std::ostringstream ss;
+                ss << std::fixed << std::setprecision(2)
+                   << "Master gain " << backend_.masterGain()
+                   << (backend_.isMuted() ? " [muted]." : ".");
+                *outMessage = ss.str();
+            }
+            return true;
         }
         if (tokens.size() >= 3 && tokens[1] == "play") {
             return parseAndPlay(2);

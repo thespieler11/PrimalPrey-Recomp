@@ -1516,3 +1516,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 80)
 - Build `2446` (`Run-AudioHud.ps1 -Action build -Num 2446`): built Release x64 targets cleanly (`Exit=0`, `5.85s`).
 - Full CTest `2447` (no filter, 82 tests): `82/82` passed (`100%`, `21.08 sec`, `Exit=0`).
+
+## Implemented (Turn 81)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setMuted(bool)` and `isMuted() const` with default no-op / `false` implementations.
+- Implemented both on `NullAudioBackend`, `SoftwareAudioMixer` (non-destructive output mute that zeroes mixed samples in `mixFloat` while keeping active voices and fades advancing in sync and preserving `masterGain()`), and `WasapiAudioBackend` (forwarded under `mixerMutex_` and preserved across `initialize()` mixer re-creation).
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND MUTE [on|off|toggle]` (no-arg toggles, accepts `on`/`off`/`1`/`0`/`true`/`false`/`toggle`, rejects invalid tokens) and `SOUND MASTER [gain]` (no-arg reports gain and `[muted]` state, numeric arg >= 0 updates `backend_.setMasterGain()`).
+- Updated `formatSoundHelp()` to document `MUTE [on|off|toggle]` and `MASTER [gain]`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testOutputMuteAndMasterGain()` covering `NullAudioBackend` and `WasapiAudioBackend` mute forwarding, `SoftwareAudioMixer` non-destructive mute silence + cursor advancement + unmute signal restore + preserved `masterGain()`, `SoundRuntime` `sound mute` / `sound master` command handling and validation, and `sound help` documentation.
+
+## Verification (Turn 81)
+- Build `2448` (`Run-AudioHud.ps1 -Action build -Num 2448`): built Release x64 targets cleanly (`Exit=0`, `12.02s`).
+- Full CTest `2449` (no filter, 82 tests): `82/82` passed (`100%`, `21.86 sec`, `Exit=0`).

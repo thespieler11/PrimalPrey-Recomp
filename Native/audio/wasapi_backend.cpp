@@ -151,8 +151,10 @@ bool WasapiAudioBackend::initialize() {
     {
         std::lock_guard<std::mutex> lock(mixerMutex_);
         const float savedGain = mixer_.masterGain();
+        const bool savedMuted = mixer_.isMuted();
         mixer_ = SoftwareAudioMixer(mixRate);
         mixer_.setMasterGain(savedGain);
+        mixer_.setMuted(savedMuted);
     }
 
     // Pre-fill initial buffer with silence before starting the stream.
@@ -337,6 +339,16 @@ void WasapiAudioBackend::setMasterGain(float gain) noexcept {
 float WasapiAudioBackend::masterGain() const noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.masterGain();
+}
+
+void WasapiAudioBackend::setMuted(bool muted) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    mixer_.setMuted(muted);
+}
+
+bool WasapiAudioBackend::isMuted() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.isMuted();
 }
 
 bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,

@@ -222,6 +222,10 @@ public:
     virtual void setListener(const ListenerState& listener) noexcept = 0;
     virtual void setMasterGain(float gain) noexcept = 0;
     virtual float masterGain() const noexcept = 0;
+    // Non-destructive output mute: zeroes mixed output while keeping active
+    // voices advancing in sync and preserving masterGain().
+    virtual void setMuted(bool /*muted*/) noexcept {}
+    virtual bool isMuted() const noexcept { return false; }
     // Update spatial/gain parameters on a live voice. Returns true if the
     // backend supports live updates and the handle is currently active.
     virtual bool updateVoiceParams(VoiceHandle /*handle*/,
@@ -410,11 +414,14 @@ public:
     void setListener(const ListenerState& listener) noexcept override { listener_ = listener; }
     void setMasterGain(float gain) noexcept override { masterGain_ = gain; }
     float masterGain() const noexcept override { return masterGain_; }
+    void setMuted(bool muted) noexcept override { muted_ = muted; }
+    bool isMuted() const noexcept override { return muted_; }
 
 private:
     std::uint32_t sampleRate_ = 44100;
     ListenerState listener_{};
     float masterGain_ = 1.0f;
+    bool muted_ = false;
 };
 
 // Deterministic headless stereo software mixer supporting linear resampling,
@@ -435,6 +442,8 @@ public:
     void setListener(const ListenerState& listener) noexcept override;
     void setMasterGain(float gain) noexcept override;
     float masterGain() const noexcept override { return masterGain_; }
+    void setMuted(bool muted) noexcept override { muted_ = muted; }
+    bool isMuted() const noexcept override { return muted_; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
@@ -515,6 +524,7 @@ private:
     std::uint32_t outputSampleRate_ = 44100;
     ListenerState listener_{};
     float masterGain_ = 1.0f;
+    bool muted_ = false;
     VoiceHandle nextHandle_ = 1;
     std::array<Voice, kMaxVoices> voices_{};
 };

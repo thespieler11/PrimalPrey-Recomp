@@ -55,6 +55,8 @@ public:
     void setListener(const ListenerState& listener) noexcept override;
     void setMasterGain(float gain) noexcept override;
     float masterGain() const noexcept override;
+    void setMuted(bool muted) noexcept override;
+    bool isMuted() const noexcept override;
     bool updateVoiceParams(VoiceHandle handle,
                            const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
