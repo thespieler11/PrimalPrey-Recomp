@@ -1254,6 +1254,10 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
             out.message = lastStatus_;
             return out;
         }
+        if (menu_.currentScreen() == ScreenId::ProfileSelect &&
+            menu_.isConfirmingDeleteHunter()) {
+            return activateItem("cancel_delete");
+        }
         if (menu_.currentScreen() == ScreenId::PostHuntSummary ||
             menu_.currentScreen() == ScreenId::TrophyRoom ||
             menu_.currentScreen() == ScreenId::Dinopedia) {

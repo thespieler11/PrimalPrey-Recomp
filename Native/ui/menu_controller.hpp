@@ -6420,7 +6420,16 @@ public:
                 } catch (const std::exception&) {
                     profiles.clear();
                 }
-                return buildProfileSelectView(profiles, active, last);
+                ScreenViewModel vm = buildProfileSelectView(profiles, active, last);
+                if (pendingDeleteHunter_.has_value()) {
+                    vm.summaryLines.push_back("Confirm delete: " + *pendingDeleteHunter_);
+                    vm.actions.clear();
+                    vm.actions.push_back({"confirm_delete", "Confirm Delete", true, std::nullopt,
+                                          {}, "Permanently delete this hunter profile."});
+                    vm.actions.push_back({"cancel_delete", "Cancel", true, std::nullopt, {},
+                                          "Keep this hunter profile."});
+                }
+                return vm;
             }
             case ScreenId::ContractSelect:
                 return buildContractSelectView(flow_, catalog_, enforceEpisodeGate_);

@@ -19982,11 +19982,70 @@ void testMenusSavesGameLoopHook() {
         pp::require(!live.isSettingsOpen() && live.currentScreen() == ScreenId::MainMenu,
                     "Escape from MainMenu Settings must return to MainMenu");
 
+        // Verify two-step hunter delete confirmation exposes Confirm Delete / Cancel
+        // hit regions on ProfileSelect and Escape cancels confirmation without leaving.
+        pp::require(live.openProfileSelect(), "openProfileSelect must succeed");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* deleteHit = hook.lastDrawList().findHitById("delete");
+        pp::require(deleteHit != nullptr && deleteHit->enabled,
+                    "ProfileSelect must expose enabled delete hit region for active hunter");
+        LiveMenuInputEvent clickDelete{};
+        clickDelete.hasMousePos = true;
+        clickDelete.mouseClick = true;
+        clickDelete.mouseX = deleteHit->rect.x + deleteHit->rect.w * 0.5f;
+        clickDelete.mouseY = deleteHit->rect.y + deleteHit->rect.h * 0.5f;
+        hook.enqueueInput(clickDelete);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.menu().isConfirmingDeleteHunter(),
+                    "clicking delete must arm delete confirmation");
+        pp::require(hook.lastDrawList().findHitById("confirm_delete") != nullptr &&
+                        hook.lastDrawList().findHitById("cancel_delete") != nullptr,
+                    "confirm delete state must expose confirm_delete and cancel_delete hit regions");
+
+        LiveMenuInputEvent escCancelDelete{};
+        escCancelDelete.cancel = true;
+        hook.enqueueInput(escCancelDelete);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.menu().isConfirmingDeleteHunter() &&
+                        live.currentScreen() == ScreenId::ProfileSelect,
+                    "Escape during delete confirmation must cancel delete and stay on ProfileSelect");
+
+        // Re-arm and confirm deletion via mouse click.
+        const auto* deleteHit2 = hook.lastDrawList().findHitById("delete");
+        pp::require(deleteHit2 != nullptr && deleteHit2->enabled,
+                    "ProfileSelect must re-expose delete hit region after cancel");
+        LiveMenuInputEvent clickDelete2{};
+        clickDelete2.hasMousePos = true;
+        clickDelete2.mouseClick = true;
+        clickDelete2.mouseX = deleteHit2->rect.x + deleteHit2->rect.w * 0.5f;
+        clickDelete2.mouseY = deleteHit2->rect.y + deleteHit2->rect.h * 0.5f;
+        hook.enqueueInput(clickDelete2);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* confirmHit = hook.lastDrawList().findHitById("confirm_delete");
+        pp::require(confirmHit != nullptr && confirmHit->enabled,
+                    "confirm_delete hit region must be enabled");
+        LiveMenuInputEvent clickConfirm{};
+        clickConfirm.hasMousePos = true;
+        clickConfirm.mouseClick = true;
+        clickConfirm.mouseX = confirmHit->rect.x + confirmHit->rect.w * 0.5f;
+        clickConfirm.mouseY = confirmHit->rect.y + confirmHit->rect.h * 0.5f;
+        hook.enqueueInput(clickConfirm);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.menu().isConfirmingDeleteHunter() &&
+                        !loadProfileState(store, "HookHunter").has_value(),
+                    "confirm_delete click must delete HookHunter from sandbox store");
+
+        pp::require(live.returnToMainMenu(), "returnToMainMenu must succeed");
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* exitHit2 = hook.lastDrawList().findHitById("exit");
+        pp::require(exitHit2 != nullptr && exitHit2->enabled,
+                    "MainMenu must re-expose enabled exit hit region");
+
         LiveMenuInputEvent clickExit{};
         clickExit.hasMousePos = true;
         clickExit.mouseClick = true;
-        clickExit.mouseX = exitHit->rect.x + exitHit->rect.w * 0.5f;
-        clickExit.mouseY = exitHit->rect.y + exitHit->rect.h * 0.5f;
+        clickExit.mouseX = exitHit2->rect.x + exitHit2->rect.w * 0.5f;
+        clickExit.mouseY = exitHit2->rect.y + exitHit2->rect.h * 0.5f;
         hook.enqueueInput(clickExit);
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         stepper.setPhase(hook.desiredPhase());
