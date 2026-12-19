@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6096`: all targets compiled and linked cleanly (`Exit=0`, `10.95s`).
+- Full CTest run `6097`: **81/81 passed (100%)** (`20.76 sec`; `menus_saves_synthetic` `3.13 sec`).
+- Earlier run: `6094` (build failed: unqualified `SaveScript` in new `testSandboxLayoutMutatorTrimming`; fixed to `pp::SaveScript` before `6096`).
 - Build `6092`: all targets compiled and linked cleanly (`Exit=0`, `11.15s`).
 - Full CTest run `6093`: **81/81 passed (100%)** (`21.69 sec`; `menus_saves_synthetic` `3.53 sec`).
 - Build `6090`: all targets compiled and linked cleanly (`Exit=0`, `11.24s`).

@@ -1681,17 +1681,19 @@ inline bool removeLayoutRecord(SaveScript& script, std::string_view target) {
 inline bool setLayoutMode(SaveScript& script,
                           std::string_view target,
                           std::string_view newMode) {
-    require(!target.empty(), "layout target must not be empty");
-    require(!newMode.empty(), "layout mode must not be empty");
-    for (char c : newMode) {
+    const std::string_view trimmedTarget = detail::trimAscii(target);
+    const std::string_view trimmedMode = detail::trimAscii(newMode);
+    require(!trimmedTarget.empty(), "layout target must not be empty");
+    require(!trimmedMode.empty(), "layout mode must not be empty");
+    for (char c : trimmedMode) {
         const unsigned char uc = static_cast<unsigned char>(c);
         require(uc > 0x20u && uc < 0x7Fu && c != '"',
                 "layout mode must not contain whitespace or control characters");
     }
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == target) {
-            it->args[0].text = std::string(newMode);
+            it->args[1].text == trimmedTarget) {
+            it->args[0].text = std::string(trimmedMode);
             it->args[0].quoted = false;
             return true;
         }
@@ -1727,24 +1729,26 @@ inline bool setLayoutScreenRef(SaveScript& script,
                                std::string_view target,
                                std::string_view newScreenRef,
                                bool quoted = false) {
-    require(!target.empty(), "layout target must not be empty");
-    require(!newScreenRef.empty(), "layout screenRef must not be empty");
-    detail::validateNoLineBreakOrNull(newScreenRef,
+    const std::string_view trimmedTarget = detail::trimAscii(target);
+    const std::string_view trimmedScreenRef = detail::trimAscii(newScreenRef);
+    require(!trimmedTarget.empty(), "layout target must not be empty");
+    require(!trimmedScreenRef.empty(), "layout screenRef must not be empty");
+    detail::validateNoLineBreakOrNull(trimmedScreenRef,
                                       "layout screenRef contains illegal character");
     if (quoted) {
-        for (unsigned char c : newScreenRef) {
+        for (unsigned char c : trimmedScreenRef) {
             require(c != '"', "layout screenRef contains illegal character");
         }
     } else {
-        for (unsigned char c : newScreenRef) {
+        for (unsigned char c : trimmedScreenRef) {
             require(c > 0x20u && c != 0x7Fu,
                     "layout screenRef contains illegal character");
         }
     }
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == target) {
-            it->args[2].text = std::string(newScreenRef);
+            it->args[1].text == trimmedTarget) {
+            it->args[2].text = std::string(trimmedScreenRef);
             it->args[2].quoted = quoted;
             return true;
         }
@@ -1757,21 +1761,23 @@ inline bool setLayoutScreenRef(SaveScript& script,
 inline bool copyLayoutRecord(SaveScript& script,
                              std::string_view sourceTarget,
                              std::string_view destTarget) {
-    require(!sourceTarget.empty(), "layout source target must not be empty");
-    require(!destTarget.empty(), "layout destination target must not be empty");
-    const auto src = getLastLayoutRecord(script, sourceTarget);
+    const std::string_view trimmedSource = detail::trimAscii(sourceTarget);
+    const std::string_view trimmedDest = detail::trimAscii(destTarget);
+    require(!trimmedSource.empty(), "layout source target must not be empty");
+    require(!trimmedDest.empty(), "layout destination target must not be empty");
+    const auto src = getLastLayoutRecord(script, trimmedSource);
     if (!src.has_value()) {
         return false;
     }
     bool quoted = false;
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == sourceTarget) {
+            it->args[1].text == trimmedSource) {
             quoted = it->args[1].quoted || it->args[2].quoted;
             break;
         }
     }
-    upsertLayoutRecord(script, src->mode, destTarget, src->screenRef, quoted);
+    upsertLayoutRecord(script, src->mode, trimmedDest, src->screenRef, quoted);
     return true;
 }
 
@@ -1782,32 +1788,34 @@ inline bool copyLayoutRecord(SaveScript& script,
 inline bool remapLayoutTarget(SaveScript& script,
                               std::string_view oldTarget,
                               std::string_view newTarget) {
-    require(!oldTarget.empty() && !newTarget.empty(), "layout target must not be empty");
-    for (unsigned char c : oldTarget) {
+    const std::string_view trimmedOld = detail::trimAscii(oldTarget);
+    const std::string_view trimmedNew = detail::trimAscii(newTarget);
+    require(!trimmedOld.empty() && !trimmedNew.empty(), "layout target must not be empty");
+    for (unsigned char c : trimmedOld) {
         require(c > 0x20u && c != 0x7Fu && c != '"',
                 "layout target contains illegal character");
     }
-    for (unsigned char c : newTarget) {
+    for (unsigned char c : trimmedNew) {
         require(c > 0x20u && c != 0x7Fu && c != '"',
                 "layout target contains illegal character");
     }
-    const auto existing = getLastLayoutRecord(script, oldTarget);
+    const auto existing = getLastLayoutRecord(script, trimmedOld);
     if (!existing.has_value()) {
         return false;
     }
-    if (oldTarget == newTarget) {
+    if (trimmedOld == trimmedNew) {
         return true;
     }
     bool quoted = false;
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == oldTarget) {
+            it->args[1].text == trimmedOld) {
             quoted = it->args[1].quoted || it->args[2].quoted;
             break;
         }
     }
-    removeLayoutRecord(script, oldTarget);
-    upsertLayoutRecord(script, existing->mode, newTarget, existing->screenRef, quoted);
+    removeLayoutRecord(script, trimmedOld);
+    upsertLayoutRecord(script, existing->mode, trimmedNew, existing->screenRef, quoted);
     return true;
 }
 
@@ -1819,21 +1827,23 @@ inline bool remapLayoutTarget(SaveScript& script,
 inline bool swapLayoutTargets(SaveScript& script,
                               std::string_view targetA,
                               std::string_view targetB) {
-    require(!targetA.empty() && !targetB.empty(), "layout target must not be empty");
-    for (unsigned char c : targetA) {
+    const std::string_view trimmedA = detail::trimAscii(targetA);
+    const std::string_view trimmedB = detail::trimAscii(targetB);
+    require(!trimmedA.empty() && !trimmedB.empty(), "layout target must not be empty");
+    for (unsigned char c : trimmedA) {
         require(c > 0x20u && c != 0x7Fu && c != '"',
                 "layout target contains illegal character");
     }
-    for (unsigned char c : targetB) {
+    for (unsigned char c : trimmedB) {
         require(c > 0x20u && c != 0x7Fu && c != '"',
                 "layout target contains illegal character");
     }
-    const auto layoutA = getLastLayoutRecord(script, targetA);
-    const auto layoutB = getLastLayoutRecord(script, targetB);
+    const auto layoutA = getLastLayoutRecord(script, trimmedA);
+    const auto layoutB = getLastLayoutRecord(script, trimmedB);
     if (!layoutA.has_value() && !layoutB.has_value()) {
         return false;
     }
-    if (targetA == targetB) {
+    if (trimmedA == trimmedB) {
         return true;
     }
     auto findQuoted = [&script](std::string_view target) {
@@ -1845,15 +1855,15 @@ inline bool swapLayoutTargets(SaveScript& script,
         }
         return false;
     };
-    const bool quotedA = layoutA.has_value() ? findQuoted(targetA) : false;
-    const bool quotedB = layoutB.has_value() ? findQuoted(targetB) : false;
-    removeLayoutRecord(script, targetA);
-    removeLayoutRecord(script, targetB);
+    const bool quotedA = layoutA.has_value() ? findQuoted(trimmedA) : false;
+    const bool quotedB = layoutB.has_value() ? findQuoted(trimmedB) : false;
+    removeLayoutRecord(script, trimmedA);
+    removeLayoutRecord(script, trimmedB);
     if (layoutB.has_value()) {
-        upsertLayoutRecord(script, layoutB->mode, targetA, layoutB->screenRef, quotedB);
+        upsertLayoutRecord(script, layoutB->mode, trimmedA, layoutB->screenRef, quotedB);
     }
     if (layoutA.has_value()) {
-        upsertLayoutRecord(script, layoutA->mode, targetB, layoutA->screenRef, quotedA);
+        upsertLayoutRecord(script, layoutA->mode, trimmedB, layoutA->screenRef, quotedA);
     }
     return true;
 }
@@ -1911,16 +1921,18 @@ inline std::size_t replaceLayoutScreenRef(SaveScript& script,
                                           std::string_view oldScreenRef,
                                           std::string_view newScreenRef,
                                           bool quoted = false) {
-    require(!oldScreenRef.empty(), "layout old screenRef must not be empty");
-    require(!newScreenRef.empty(), "layout new screenRef must not be empty");
-    detail::validateNoLineBreakOrNull(newScreenRef,
+    const std::string_view trimmedOld = detail::trimAscii(oldScreenRef);
+    const std::string_view trimmedNew = detail::trimAscii(newScreenRef);
+    require(!trimmedOld.empty(), "layout old screenRef must not be empty");
+    require(!trimmedNew.empty(), "layout new screenRef must not be empty");
+    detail::validateNoLineBreakOrNull(trimmedNew,
                                       "layout screenRef contains illegal character");
     if (quoted) {
-        for (unsigned char c : newScreenRef) {
+        for (unsigned char c : trimmedNew) {
             require(c != '"', "layout screenRef contains illegal character");
         }
     } else {
-        for (unsigned char c : newScreenRef) {
+        for (unsigned char c : trimmedNew) {
             require(c > 0x20u && c != 0x7Fu,
                     "layout screenRef contains illegal character");
         }
@@ -1928,8 +1940,8 @@ inline std::size_t replaceLayoutScreenRef(SaveScript& script,
     std::size_t updated = 0;
     for (auto& entry : script.entries) {
         if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
-            entry.args[2].text == oldScreenRef) {
-            entry.args[2].text = std::string(newScreenRef);
+            entry.args[2].text == trimmedOld) {
+            entry.args[2].text = std::string(trimmedNew);
             entry.args[2].quoted = quoted;
             ++updated;
         }
@@ -1943,17 +1955,19 @@ inline std::size_t replaceLayoutScreenRef(SaveScript& script,
 inline std::size_t replaceLayoutMode(SaveScript& script,
                                      std::string_view oldMode,
                                      std::string_view newMode) {
-    require(!oldMode.empty(), "layout old mode must not be empty");
-    require(!newMode.empty(), "layout new mode must not be empty");
-    for (unsigned char c : newMode) {
+    const std::string_view trimmedOld = detail::trimAscii(oldMode);
+    const std::string_view trimmedNew = detail::trimAscii(newMode);
+    require(!trimmedOld.empty(), "layout old mode must not be empty");
+    require(!trimmedNew.empty(), "layout new mode must not be empty");
+    for (unsigned char c : trimmedNew) {
         require(c > 0x20u && c != 0x7Fu && c != '"',
                 "layout mode contains illegal character");
     }
     std::size_t updated = 0;
     for (auto& entry : script.entries) {
         if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
-            entry.args[0].text == oldMode) {
-            entry.args[0].text = std::string(newMode);
+            entry.args[0].text == trimmedOld) {
+            entry.args[0].text = std::string(trimmedNew);
             entry.args[0].quoted = false;
             ++updated;
         }
@@ -1966,10 +1980,11 @@ inline std::size_t replaceLayoutMode(SaveScript& script,
 // binary (e.g. 0x005F108C / 0x005F10B8, 0x005FAFB4 / 0x005FAFE4).
 // Returns false if <target> has no layout record or its mode is neither "s" nor "h".
 inline bool toggleLayoutMode(SaveScript& script, std::string_view target) {
-    require(!target.empty(), "layout target must not be empty");
+    const std::string_view trimmedTarget = detail::trimAscii(target);
+    require(!trimmedTarget.empty(), "layout target must not be empty");
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == target) {
+            it->args[1].text == trimmedTarget) {
             if (it->args[0].text == "s") {
                 it->args[0].text = "h";
                 it->args[0].quoted = false;

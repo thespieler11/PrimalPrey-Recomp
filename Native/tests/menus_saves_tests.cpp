@@ -16822,6 +16822,74 @@ void testSandboxBindHelperTrimming() {
                 "bind-trim: replaceBindCommand no-ops when trimmed commands match");
 }
 
+void testSandboxLayoutMutatorTrimming() {
+    using namespace pp::profile;
+
+    pp::SaveScript script;
+    upsertLayoutRecord(script, "s", "panel_a", "screens.scr:a");
+    upsertLayoutRecord(script, "h", "panel_b", "screens.scr:b");
+
+    // Blank / whitespace-only guards still throw.
+    expectThrow([&] { (void)setLayoutMode(script, " \t ", "h"); },
+                "layout-mut-trim: setLayoutMode rejects blank target");
+    expectThrow([&] { (void)setLayoutMode(script, "panel_a", " \t "); },
+                "layout-mut-trim: setLayoutMode rejects blank mode");
+    expectThrow([&] { (void)setLayoutScreenRef(script, " \t ", "screens.scr:x"); },
+                "layout-mut-trim: setLayoutScreenRef rejects blank target");
+    expectThrow([&] { (void)setLayoutScreenRef(script, "panel_a", " \t "); },
+                "layout-mut-trim: setLayoutScreenRef rejects blank screenRef");
+    expectThrow([&] { (void)copyLayoutRecord(script, " \t ", "panel_c"); },
+                "layout-mut-trim: copyLayoutRecord rejects blank source");
+    expectThrow([&] { (void)copyLayoutRecord(script, "panel_a", " \t "); },
+                "layout-mut-trim: copyLayoutRecord rejects blank dest");
+    expectThrow([&] { (void)remapLayoutTarget(script, " \t ", "panel_c"); },
+                "layout-mut-trim: remapLayoutTarget rejects blank oldTarget");
+    expectThrow([&] { (void)remapLayoutTarget(script, "panel_a", " \t "); },
+                "layout-mut-trim: remapLayoutTarget rejects blank newTarget");
+    expectThrow([&] { (void)swapLayoutTargets(script, " \t ", "panel_b"); },
+                "layout-mut-trim: swapLayoutTargets rejects blank targetA");
+    expectThrow([&] { (void)swapLayoutTargets(script, "panel_a", " \t "); },
+                "layout-mut-trim: swapLayoutTargets rejects blank targetB");
+    expectThrow([&] { (void)replaceLayoutScreenRef(script, " \t ", "screens.scr:x"); },
+                "layout-mut-trim: replaceLayoutScreenRef rejects blank old");
+    expectThrow([&] { (void)replaceLayoutScreenRef(script, "screens.scr:a", " \t "); },
+                "layout-mut-trim: replaceLayoutScreenRef rejects blank new");
+    expectThrow([&] { (void)replaceLayoutMode(script, " \t ", "h"); },
+                "layout-mut-trim: replaceLayoutMode rejects blank old");
+    expectThrow([&] { (void)replaceLayoutMode(script, "s", " \t "); },
+                "layout-mut-trim: replaceLayoutMode rejects blank new");
+    expectThrow([&] { (void)toggleLayoutMode(script, " \t "); },
+                "layout-mut-trim: toggleLayoutMode rejects blank target");
+
+    // Leading/trailing ASCII whitespace is trimmed before token validation.
+    pp::require(setLayoutMode(script, "  panel_a  ", "  h  ") &&
+                    getLastLayoutRecord(script, "panel_a")->mode == "h",
+                "layout-mut-trim: setLayoutMode trims args");
+    pp::require(setLayoutScreenRef(script, "  panel_a  ", "  screens.scr:a2  ") &&
+                    getLastLayoutRecord(script, "panel_a")->screenRef == "screens.scr:a2",
+                "layout-mut-trim: setLayoutScreenRef trims args");
+    pp::require(copyLayoutRecord(script, "  panel_a  ", "  panel_c  ") &&
+                    getLastLayoutRecord(script, "panel_c")->screenRef == "screens.scr:a2",
+                "layout-mut-trim: copyLayoutRecord trims args");
+    pp::require(remapLayoutTarget(script, "  panel_c  ", "  panel_d  ") &&
+                    !getLastLayoutRecord(script, "panel_c").has_value() &&
+                    getLastLayoutRecord(script, "panel_d")->screenRef == "screens.scr:a2",
+                "layout-mut-trim: remapLayoutTarget trims args");
+    pp::require(swapLayoutTargets(script, "  panel_a  ", "  panel_b  ") &&
+                    getLastLayoutRecord(script, "panel_a")->screenRef == "screens.scr:b" &&
+                    getLastLayoutRecord(script, "panel_b")->screenRef == "screens.scr:a2",
+                "layout-mut-trim: swapLayoutTargets trims args");
+    pp::require(replaceLayoutScreenRef(script, "  screens.scr:b  ", "  screens.scr:b2  ") == 1u &&
+                    getLastLayoutRecord(script, "panel_a")->screenRef == "screens.scr:b2",
+                "layout-mut-trim: replaceLayoutScreenRef trims args");
+    pp::require(replaceLayoutMode(script, "  h  ", "  s  ") == 3u &&
+                    getLastLayoutRecord(script, "panel_a")->mode == "s",
+                "layout-mut-trim: replaceLayoutMode trims args");
+    pp::require(toggleLayoutMode(script, "  panel_a  ") &&
+                    getLastLayoutRecord(script, "panel_a")->mode == "h",
+                "layout-mut-trim: toggleLayoutMode trims target");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16974,6 +17042,7 @@ int main(int argc, char** argv) {
         testMenuControllerProfileBackupAndEpisodeMarkerTrimming();
         testMenuControllerRemainingInputTrimming();
         testSandboxBindHelperTrimming();
+        testSandboxLayoutMutatorTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
