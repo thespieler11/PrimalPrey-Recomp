@@ -1055,6 +1055,67 @@ public:
         return restoreHunterBackup(snapshotName, name, overwriteExisting);
     }
 
+    // Copies the currently active hunter profile on disk to a new name.
+    TransitionResult copyActiveHunter(std::string_view destName) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "copy_active_hunter", destName,
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return copyHunter(name, destName);
+    }
+
+    // Renames the currently active hunter profile on disk and updates the
+    // active in-memory name, pending delete target, and config.cfg last_hunter.
+    TransitionResult renameActiveHunter(std::string_view newName) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "rename_active_hunter", newName,
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return renameHunter(name, newName);
+    }
+
+    // Requests two-step delete confirmation for the currently active hunter profile.
+    TransitionResult requestDeleteActiveHunter() {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "delete_active_hunter", {},
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return requestDeleteHunter(name);
+    }
+
+    // Deletes an episode marker file (ep<d1><d2>.dat) for the currently active hunter.
+    TransitionResult deleteActiveHunterEpisodeMarker(int firstDigit, int secondDigit) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "delete_active_episode_marker", {},
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return deleteHunterEpisodeMarker(name, firstDigit, secondDigit);
+    }
+
+    // Clears all episode marker files (ep*.dat) for the currently active hunter.
+    TransitionResult clearActiveHunterEpisodeMarkers() {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "clear_active_episode_markers", {},
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return clearHunterEpisodeMarkers(name);
+    }
+
     // Builds a diff view model comparing the persisted on-disk active profile
     // against its in-memory state. Returns std::nullopt when no profile is active.
     std::optional<ScreenViewModel> buildActiveProfileUnsavedDiffViewModel(
@@ -4125,6 +4186,27 @@ public:
         }
         if (actionId == "restore_active_hunter_backup" && cur == ScreenId::ProfileSelect) {
             return restoreActiveHunterBackup(payload);
+        }
+        if (actionId == "copy_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return copyActiveHunter(payload);
+        }
+        if (actionId == "rename_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return renameActiveHunter(payload);
+        }
+        if (actionId == "delete_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return requestDeleteActiveHunter();
+        }
+        if (actionId == "delete_active_episode_marker" && cur == ScreenId::ProfileSelect) {
+            if (payload.size() != 2u ||
+                payload[0] < '0' || payload[0] > '9' ||
+                payload[1] < '0' || payload[1] > '9') {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<d1><d2>' payload for delete_active_episode_marker");
+            }
+            return deleteActiveHunterEpisodeMarker(payload[0] - '0', payload[1] - '0');
+        }
+        if (actionId == "clear_active_episode_markers" && cur == ScreenId::ProfileSelect) {
+            return clearActiveHunterEpisodeMarkers();
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);

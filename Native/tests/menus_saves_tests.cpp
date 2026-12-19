@@ -11451,6 +11451,108 @@ void testActiveSaveReloadAndBackupActions() {
                 "activeops: failures recorded in flow trace");
 }
 
+void testActiveHunterManagementActions() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("active_mgmt_actions");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog, nullptr, false);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.dispatchAction("profiles").ok &&
+                    ctrl.currentScreen() == ScreenId::ProfileSelect,
+                "activemgmt: enter ProfileSelect");
+
+    // Without an active profile, all active-hunter management helpers fail cleanly.
+    pp::require(!ctrl.copyActiveHunter("Clone").ok,
+                "activemgmt: copyActiveHunter fails with no active");
+    pp::require(!ctrl.renameActiveHunter("Renamed").ok,
+                "activemgmt: renameActiveHunter fails with no active");
+    pp::require(!ctrl.requestDeleteActiveHunter().ok,
+                "activemgmt: requestDeleteActiveHunter fails with no active");
+    pp::require(!ctrl.deleteActiveHunterEpisodeMarker(1, 2).ok,
+                "activemgmt: deleteActiveHunterEpisodeMarker fails with no active");
+    pp::require(!ctrl.clearActiveHunterEpisodeMarkers().ok,
+                "activemgmt: clearActiveHunterEpisodeMarkers fails with no active");
+    pp::require(!ctrl.dispatchAction("copy_active_hunter", "Clone").ok,
+                "activemgmt: dispatch copy_active_hunter fails with no active");
+    pp::require(!ctrl.dispatchAction("rename_active_hunter", "Renamed").ok,
+                "activemgmt: dispatch rename_active_hunter fails with no active");
+    pp::require(!ctrl.dispatchAction("delete_active_hunter").ok,
+                "activemgmt: dispatch delete_active_hunter fails with no active");
+    pp::require(!ctrl.dispatchAction("delete_active_episode_marker", "12").ok,
+                "activemgmt: dispatch delete_active_episode_marker fails with no active");
+    pp::require(!ctrl.dispatchAction("clear_active_episode_markers").ok,
+                "activemgmt: dispatch clear_active_episode_markers fails with no active");
+
+    // Create active hunter and seed two episode markers.
+    pp::require(ctrl.createHunter("Alpha", true).ok, "activemgmt: create Alpha");
+    pp::require(store.profileExists("Alpha"), "activemgmt: Alpha exists");
+    pp::EpisodeMarker ep12;
+    ep12.firstDigit = 1;
+    ep12.secondDigit = 2;
+    ep12.token = "ABCDE";
+    pp::EpisodeMarker ep21;
+    ep21.firstDigit = 2;
+    ep21.secondDigit = 1;
+    ep21.token = "FGHIJ";
+    store.saveEpisodeMarker("Alpha", ep12);
+    store.saveEpisodeMarker("Alpha", ep21);
+
+    // Copy active hunter via dispatchAction.
+    pp::require(ctrl.dispatchAction("copy_active_hunter", "AlphaCopy").ok,
+                "activemgmt: dispatch copy_active_hunter succeeds");
+    pp::require(store.profileExists("AlphaCopy"), "activemgmt: AlphaCopy created on disk");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "Alpha",
+                "activemgmt: active profile remains Alpha after copy");
+
+    // Rename active hunter via dispatchAction (updates disk, active name, and last_hunter).
+    pp::require(ctrl.dispatchAction("rename_active_hunter", "Bravo").ok,
+                "activemgmt: dispatch rename_active_hunter succeeds");
+    pp::require(!store.profileExists("Alpha") && store.profileExists("Bravo"),
+                "activemgmt: Alpha moved to Bravo on disk");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "Bravo",
+                "activemgmt: active profile name updated to Bravo");
+    pp::require(store.loadConfig().lastHunter() == "Bravo",
+                "activemgmt: config last_hunter updated to Bravo");
+
+    // Malformed payload rejected for delete_active_episode_marker.
+    pp::require(!ctrl.dispatchAction("delete_active_episode_marker", "1").ok,
+                "activemgmt: short payload rejected");
+    pp::require(!ctrl.dispatchAction("delete_active_episode_marker", "1a").ok,
+                "activemgmt: non-digit payload rejected");
+
+    // Delete single episode marker for active hunter.
+    pp::require(ctrl.dispatchAction("delete_active_episode_marker", "12").ok,
+                "activemgmt: delete_active_episode_marker 12 succeeds");
+    pp::require(!ctrl.deleteActiveHunterEpisodeMarker(1, 2).ok,
+                "activemgmt: deleting marker 12 again fails cleanly");
+
+    // Clear remaining episode markers for active hunter.
+    pp::require(ctrl.dispatchAction("clear_active_episode_markers").ok,
+                "activemgmt: clear_active_episode_markers succeeds");
+    pp::require(ctrl.lastStatusMessage().find("Cleared 1 episode marker") != std::string::npos,
+                "activemgmt: clear status reports 1 removed marker");
+
+    // Two-step delete confirmation for active hunter.
+    pp::require(ctrl.dispatchAction("delete_active_hunter").ok,
+                "activemgmt: delete_active_hunter requests confirmation");
+    pp::require(ctrl.isConfirmingDeleteHunter() &&
+                    ctrl.pendingDeleteHunter() == "Bravo",
+                "activemgmt: pending delete target is Bravo");
+    pp::require(ctrl.dispatchAction("confirm_delete").ok,
+                "activemgmt: confirm_delete removes Bravo");
+    pp::require(!store.profileExists("Bravo") && !ctrl.flow().activeProfile().has_value(),
+                "activemgmt: Bravo deleted and active profile cleared");
+    pp::require(store.loadConfig().lastHunter().empty(),
+                "activemgmt: config last_hunter cleared after delete");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11553,6 +11655,7 @@ int main(int argc, char** argv) {
         testActiveDiffAndBackupLoaders();
         testActiveUnsavedDiffAndLoadConfig();
         testActiveSaveReloadAndBackupActions();
+        testActiveHunterManagementActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
