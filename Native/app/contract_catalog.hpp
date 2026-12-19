@@ -97,14 +97,29 @@ inline std::string valueToString(const pp::sss::Value& v) {
     return {};
 }
 
+inline std::string_view trimAsciiWhitespaceView(std::string_view s) noexcept {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+inline std::string trimAsciiWhitespace(std::string_view s) {
+    return std::string(trimAsciiWhitespaceView(s));
+}
+
 inline std::int32_t parseInt32Token(const std::string& token, std::int32_t fallback = 0) noexcept {
-    if (token.empty()) {
+    const std::string trimmed = trimAsciiWhitespace(token);
+    if (trimmed.empty()) {
         return fallback;
     }
     errno = 0;
     char* end = nullptr;
-    const long long parsed = std::strtoll(token.c_str(), &end, 10);
-    if (end == token.c_str() || *end != '\0' || errno == ERANGE) {
+    const long long parsed = std::strtoll(trimmed.c_str(), &end, 10);
+    if (end == trimmed.c_str() || *end != '\0' || errno == ERANGE) {
         return fallback;
     }
     if (parsed < static_cast<long long>(std::numeric_limits<std::int32_t>::min()) ||
@@ -137,7 +152,7 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
     if (const auto* b = std::get_if<bool>(&v)) {
         return *b;
     }
-    const std::string lower = asciiLower(valueToString(v));
+    const std::string lower = asciiLower(trimAsciiWhitespace(valueToString(v)));
     if (lower == "yes" || lower == "true" || lower == "1") {
         return true;
     }
@@ -145,20 +160,6 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
         return false;
     }
     return fallback;
-}
-
-inline std::string_view trimAsciiWhitespaceView(std::string_view s) noexcept {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
-        s.remove_prefix(1);
-    }
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
-        s.remove_suffix(1);
-    }
-    return s;
-}
-
-inline std::string trimAsciiWhitespace(std::string_view s) {
-    return std::string(trimAsciiWhitespaceView(s));
 }
 
 inline bool asciiEqualsIgnoreCase(std::string_view a, std::string_view b) noexcept {

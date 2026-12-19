@@ -2,11 +2,13 @@
 
 #include "core/field_objectives.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -121,15 +123,26 @@ inline std::string formatElapsedTime(double seconds) {
     return std::string(buf);
 }
 
+inline std::string trimTrophyWhitespace(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return std::string(s);
+}
+
 inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
     TrophyCard card{};
-    card.missionId = summary.missionId;
-    card.missionName = summary.missionName.empty() ? summary.missionId : summary.missionName;
-    card.mapName = summary.mapName;
+    card.missionId = trimTrophyWhitespace(summary.missionId);
+    const std::string trimmedName = trimTrophyWhitespace(summary.missionName);
+    card.missionName = trimmedName.empty() ? card.missionId : trimmedName;
+    card.mapName = trimTrophyWhitespace(summary.mapName);
     card.status = summary.status;
     card.statusText = missionStatusLabel(summary.status);
     card.failureReasonText = missionFailureReasonLabel(summary.failureReason);
-    card.failureDetail = summary.failureDetail;
+    card.failureDetail = trimTrophyWhitespace(summary.failureDetail);
 
     card.earnedReward = summary.earnedReward;
     card.maxPossibleReward = summary.maxPossibleReward;
@@ -149,8 +162,9 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
 
     for (const auto& obj : summary.objectives) {
         TrophyObjectiveLine line{};
-        line.id = obj.id;
-        line.label = obj.label.empty() ? obj.id : obj.label;
+        line.id = trimTrophyWhitespace(obj.id);
+        const std::string trimmedLabel = trimTrophyWhitespace(obj.label);
+        line.label = trimmedLabel.empty() ? line.id : trimmedLabel;
         line.roleText = objectiveRoleLabel(obj.role);
         line.statusText = objectiveStatusLabel(obj.status);
         line.currentCount = obj.currentCount;
@@ -161,7 +175,7 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
 
     for (const auto& tally : summary.speciesTallies) {
         TrophySpeciesLine line{};
-        line.speciesTag = tally.speciesTag;
+        line.speciesTag = trimTrophyWhitespace(tally.speciesTag);
         line.totalTaken = tally.totalTaken;
         line.defeatedCount = tally.defeatedCount;
         line.sedatedCount = tally.sedatedCount;

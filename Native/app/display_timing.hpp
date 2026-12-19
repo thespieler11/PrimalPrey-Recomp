@@ -125,8 +125,8 @@ inline DisplayConfig sanitizeDisplayConfig(const DisplayConfig& in) noexcept {
 }
 
 inline float zoomedVerticalFovDegrees(float baseVerticalFovDeg, float zoomFactor) noexcept {
-    const float safeBase = (std::isfinite(baseVerticalFovDeg) && baseVerticalFovDeg >= 10.0f && baseVerticalFovDeg <= 130.0f)
-        ? baseVerticalFovDeg
+    const float safeBase = std::isfinite(baseVerticalFovDeg)
+        ? (baseVerticalFovDeg < 10.0f ? 10.0f : (baseVerticalFovDeg > 130.0f ? 130.0f : baseVerticalFovDeg))
         : 60.0f;
     const float safeZoom = (std::isfinite(zoomFactor) && zoomFactor > 1.0f) ? zoomFactor : 1.0f;
     const double baseRad = static_cast<double>(safeBase) * (kPi / 180.0);

@@ -2838,6 +2838,123 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         }
         std::remove(iniPath.c_str());
     }
+
+    // Corpus AppShellWin32Host + Win32WindowPump minimize/restore pointer clearing
+    // during active LiveHunt, live vsync toggle across 60/120/144/240 Hz, and clean
+    // PauseMenu -> Default preset -> TrophySummary shutdown persistence.
+    {
+        const std::string iniPath = "test_corpus_min_restore_default_shutdown.ini";
+        std::remove(iniPath.c_str());
+
+        {
+            AppSettings seeded{};
+            const auto hrc = buildShellSettingsPreset(ShellSettingsPreset::HighRefreshCompetitive);
+            seeded.display = hrc.display;
+            seeded.sensitivity = hrc.sensitivity;
+            seeded.display.vsync = true;
+            seeded.display.refreshHz = 144;
+            CHECK(saveAppSettingsFile(iniPath, seeded));
+        }
+
+        {
+            AppShellWin32Host host;
+            const std::string sssFile = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+            const std::string sssArg = "--sss=" + sssFile;
+            const std::string iniArg = "--settings=" + iniPath;
+            const char* argv[] = {
+                "app",
+                sssArg.c_str(),
+                iniArg.c_str(),
+                "--headless",
+            };
+            const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+            CHECK(host.startup(argc, const_cast<char**>(argv)).ok);
+            CHECK(!host.driver().controller().catalog().empty());
+            CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+            auto noopStep = [](double, const FrameInputSnapshot&) {};
+            // Consume the initial Loading -> LiveHunt input-release edge before testing minimize.
+            const auto entryRep = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+            CHECK(entryRep.session.controller.frame.inputReleased);
+
+            // LiveHunt: focus, hold key + mouse button, queue raw mouse delta & wheel, then minimize.
+            host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+            host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+            host.dispatchWindowMessage(win32_msg::kLButtonDown, 0, 0);
+            host.windowPump().accumulator().addWin32RawMouseCounts(30, -15);
+            host.dispatchWindowMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(60u << 16), 0);
+            const auto minRes = host.dispatchWindowMessage(
+                win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+            CHECK(minRes.minimized);
+            CHECK(host.isMinimized());
+            CHECK(host.windowPump().accumulator().wheelDeltaRemainder() == 0);
+
+            const auto minRep = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
+            CHECK(minRep.session.controller.stateAfter == AppState::LiveHunt);
+            CHECK(!minRep.session.controller.frame.inputReleased);
+            CHECK(!minRep.session.controller.frame.input.primaryFire);
+            CHECK(approxEq(minRep.session.controller.frame.input.lookYawDeltaRad, 0.0f, 1e-5f));
+            CHECK(approxEq(minRep.session.controller.frame.input.lookPitchDeltaRad, 0.0f, 1e-5f));
+
+            // Restore to 1920x1080 and exercise live vsync toggle + 60/120/144/240 Hz switching.
+            const std::intptr_t restoredSize = static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(1080u) << 16) | static_cast<std::uint32_t>(1920u));
+            const auto resRes = host.dispatchWindowMessage(
+                win32_window_msg::kSize, win32_window_msg::kSizeRestored, restoredSize);
+            CHECK(!resRes.minimized);
+            CHECK(!host.isMinimized());
+
+            for (int hz : kStandardRefreshRatesHz) {
+                DisplayConfig d = host.driver().controller().shell().display();
+                d.vsync = false;
+                d.refreshHz = hz;
+                host.driver().controller().shell().setDisplay(sanitizeDisplayConfig(d));
+                host.syncFrameLimiterFromDisplay();
+                CHECK(host.frameLimiter().isActive());
+                CHECK(host.frameLimiter().config().targetFps == hz);
+                const auto paceRep = host.stepFrame(1.0 / static_cast<double>(hz), 0.002, noopStep);
+                CHECK(paceRep.pace.active);
+                CHECK(approxEq(paceRep.pace.targetFrameSeconds, 1.0 / static_cast<double>(hz), 1e-6));
+            }
+
+            // PauseMenu -> open settings -> apply Default preset.
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().openSettings());
+            applySettingsPreset(host.driver().settingsModel(), ShellSettingsPreset::Default);
+            CHECK(host.applyWorkingSettings());
+            const DisplayConfig defDisp = host.driver().controller().shell().display();
+            CHECK(defDisp.vsync == true);
+            CHECK(defDisp.refreshHz == 60);
+            CHECK(!host.frameLimiter().isActive());
+            host.driver().controller().closeSettings();
+
+            // Resume -> TrophySummary -> clean shutdown persisting Default preset.
+            CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            pp::HuntSummary summary{};
+            summary.missionId = host.driver().controller().shell().router().selectedContract().contractId;
+            summary.missionName = host.driver().controller().shell().router().selectedContract().title;
+            summary.status = pp::MissionStatus::Succeeded;
+            CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+            CHECK(host.shutdown(true));
+            CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+        }
+
+        {
+            AppSettings reloaded{};
+            CHECK(loadAppSettingsFile(iniPath, reloaded).ok);
+            CHECK(reloaded.display.vsync == true);
+            CHECK(reloaded.display.refreshHz == 60);
+            CHECK(reloaded.display.mode == DisplayMode::BorderlessFullscreen);
+        }
+        std::remove(iniPath.c_str());
+    }
 }
 
 } // namespace
@@ -29938,6 +30055,82 @@ void testCliPresetAliasesEmptySettingsAndMinimizePointerClear() {
     }
 }
 
+void testCatalogTrophyWhitespaceFovAndRefreshToggle() {
+    using namespace pp::app;
+
+    // 1. contract_catalog whitespace trimming in parseInt32Token & valueToYesNo.
+    {
+        CHECK(detail::parseInt32Token("  1200\t", -1) == 1200);
+        CHECK(detail::parseInt32Token("  -42  ", 0) == -42);
+        CHECK(detail::parseInt32Token("   ", 7) == 7);
+        CHECK(detail::parseInt32Token(" 12x ", 9) == 9);
+        CHECK(detail::valueToYesNo(pp::sss::Value{std::string("  Yes\t")}, false) == true);
+        CHECK(detail::valueToYesNo(pp::sss::Value{std::string("  NO ")}, true) == false);
+        CHECK(detail::valueToYesNo(pp::sss::Value{std::string("   ")}, true) == true);
+    }
+
+    // 2. trophy_card trims whitespace-only fields and falls back cleanly.
+    {
+        pp::HuntSummary s{};
+        s.missionId = "  m_01  ";
+        s.missionName = "   ";
+        s.mapName = "  zone1.zon\t";
+        s.status = pp::MissionStatus::Failed;
+        s.failureReason = pp::MissionFailureReason::TimeExpired;
+        s.failureDetail = "   ";
+        decltype(s.objectives)::value_type obj{};
+        obj.id = "  obj1 ";
+        obj.label = "\t  ";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.status = pp::ObjectiveStatus::Failed;
+        s.objectives.push_back(obj);
+        pp::SpeciesTally tally{};
+        tally.speciesTag = "   ";
+        tally.totalTaken = 1;
+        s.speciesTallies.push_back(tally);
+
+        const TrophyCard card = buildTrophyCard(s);
+        CHECK(card.missionId == "m_01");
+        CHECK(card.missionName == "m_01");
+        CHECK(card.mapName == "zone1.zon");
+        CHECK(card.failureDetail.empty());
+        CHECK(card.objectives.size() == 1 && card.objectives[0].label == "obj1");
+        const std::string text = formatTrophyCardText(card);
+        CHECK(text.find("Detail:") == std::string::npos);
+        CHECK(text.find("Species: Unknown") != std::string::npos);
+    }
+
+    // 3. zoomedVerticalFovDegrees clamps finite extremes consistently with horizontalFovDegrees.
+    {
+        const float lowClamped = zoomedVerticalFovDegrees(2.0f, 1.0f);
+        const float highClamped = zoomedVerticalFovDegrees(170.0f, 1.0f);
+        const float nanFallback = zoomedVerticalFovDegrees(std::numeric_limits<float>::quiet_NaN(), 1.0f);
+        CHECK(approxEq(lowClamped, 10.0f, 1e-3f));
+        CHECK(approxEq(highClamped, 130.0f, 1e-3f));
+        CHECK(approxEq(nanFallback, 60.0f, 1e-3f));
+    }
+
+    // 4. Live FrameLimiter vsync toggle across 60/120/144/240 Hz.
+    {
+        FrameLimiter limiter;
+        for (int hz : kStandardRefreshRatesHz) {
+            DisplayConfig cfg{};
+            cfg.vsync = false;
+            cfg.refreshHz = hz;
+            limiter.configureFromDisplay(cfg, 0);
+            CHECK(limiter.isActive());
+            CHECK(limiter.config().targetFps == hz);
+            const auto d = limiter.evaluate(0.001);
+            CHECK(d.active && !d.overBudget);
+
+            cfg.vsync = true;
+            limiter.configureFromDisplay(cfg, 0);
+            CHECK(!limiter.isActive());
+            CHECK(limiter.config().targetFps == 0);
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -30252,6 +30445,7 @@ int main(int argc, char** argv) {
             testAppSettingsCliModeAliasesAndFocusEdgeAudit();
             testBridgeResumeHeldInputAndPromptDeviceAudit();
             testCliPresetAliasesEmptySettingsAndMinimizePointerClear();
+            testCatalogTrophyWhitespaceFovAndRefreshToggle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
