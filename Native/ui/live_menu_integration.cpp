@@ -1229,6 +1229,42 @@ std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const
     return std::string(id);
 }
 
+std::string LiveMenuIntegration::buildSettingsRowTooltip(std::string_view id) const {
+    if (id == "fov_slider") return "Adjust vertical field of view (60-120 deg).";
+    if (id == "toggle_autoreload") {
+        return workingSettings_.autoReloadEnabled
+            ? "Auto-reload enabled."
+            : "Auto-reload disabled.";
+    }
+    if (id == "toggle_hud") {
+        return workingSettings_.hudEnabled ? "In-hunt HUD enabled." : "In-hunt HUD hidden.";
+    }
+    if (id == "toggle_sound3d") {
+        return std::string(workingSettings_.sound3DEnabled ? kSet3DSoundOffTip : kSet3DSoundOnTip);
+    }
+    if (id == "toggle_music") {
+        return std::string(workingSettings_.soundMusicEnabled ? kSetMusicOffTip : kSetMusicOnTip);
+    }
+    if (id == "toggle_ambient") {
+        return std::string(workingSettings_.ambientAnimalsEnabled
+                               ? kSetAmbientAnimalsOffTip
+                               : kSetAmbientAnimalsOnTip);
+    }
+    if (id == "toggle_fastscopes") {
+        return workingSettings_.fastScopesEnabled
+            ? "Fast scope rendering enabled."
+            : "Fast scope rendering disabled.";
+    }
+    if (id == "toggle_interfacemusic") {
+        return workingSettings_.interfaceMusicEnabled
+            ? "Menu music enabled."
+            : "Menu music disabled.";
+    }
+    if (id == "apply_settings") return std::string(kSettingsApplyTip);
+    if (id == "back") return std::string(kSettingsCancelTip);
+    return {};
+}
+
 // ============================================================================
 // Concrete 2D UI Draw-List Emission
 // ============================================================================
@@ -1562,11 +1598,16 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
 
     int navIdx = 0;
     for (const auto& row : vm.rows) {
+        const bool focused = (nav_.selectedIndex() == navIdx);
+        const bool hovered = (hoveredIndex_ == navIdx);
         const UiRect r{px + 24.0f, ly, pw - 48.0f, 40.0f};
-        pushRect(dl, r, kItemBg, kPanelBorder, false, false, false, false, row.id, navIdx);
+        pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
+                 resolveItemBorder(focused, hovered, row.locked),
+                 focused, hovered, row.selected, row.locked, row.id, navIdx);
         pushText(dl, {r.x + 12.0f, r.y + 10.0f, r.w - 120.0f, 20.0f},
                  row.title + " - " + row.subtitle, kAccentGold, 13.0f, row.id, navIdx);
-        pushHitRegion(dl, r, row.id, navIdx, row.selectable);
+        pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
         ly += 46.0f;
         ++navIdx;
     }
@@ -1583,6 +1624,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 11.0f, r.w - 24.0f, 20.0f},
                  a.label, kTextPrimary, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 192.0f;
         ++navIdx;
     }
@@ -1781,6 +1823,9 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
                      buildSettingsRowText(items[i].id), kTextPrimary, 14.0f, items[i].id, idx);
             pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
         }
+        if (focused) {
+            dl.activeTooltip = buildSettingsRowTooltip(items[i].id);
+        }
     }
 }
 
@@ -1799,12 +1844,13 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     }
 
     const int baseIdx = static_cast<int>(vm.rows.size());
+    float bx = px + 24.0f;
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
         const int idx = baseIdx + static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
         const bool hovered = (hoveredIndex_ == idx);
-        const UiRect r{px + 24.0f, py + 300.0f, 160.0f, 40.0f};
+        const UiRect r{bx, py + 300.0f, 160.0f, 40.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, idx);
@@ -1812,6 +1858,7 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
                  a.label, kTextPrimary, 14.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
+        bx += 172.0f;
     }
 }
 
@@ -1829,14 +1876,26 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
         dl.creditsBadge = formatCreditsBadge(menu_.flow().activeProfile()->credits);
     }
 
+    auto emitTooltipOverlay = [&]() {
+        if (dl.activeTooltip.empty()) return;
+        const UiRect tipRect{24.0f, dl.viewportH - 57.0f,
+                             std::max(120.0f, dl.viewportW - 48.0f), 17.0f};
+        pushRect(dl, tipRect, UiColor{22, 28, 30, 232}, kPanelBorder,
+                 false, false, false, false, "active_tooltip");
+        pushText(dl, {tipRect.x + 8.0f, tipRect.y + 1.0f, tipRect.w - 16.0f, 15.0f},
+                 dl.activeTooltip, kAccentGold, 11.0f, "active_tooltip_text");
+    };
+
     if (pauseMenuOpen_) {
         dl.title = "Paused";
         emitPauseMenuPrimitives(dl);
+        emitTooltipOverlay();
         return dl;
     }
     if (settingsOpen_) {
         dl.title = "Settings";
         emitSettingsPrimitives(dl);
+        emitTooltipOverlay();
         return dl;
     }
 
@@ -1887,6 +1946,7 @@ UiDrawList LiveMenuIntegration::buildDrawList(float viewportW, float viewportH) 
             break;
     }
 
+    emitTooltipOverlay();
     return dl;
 }
 

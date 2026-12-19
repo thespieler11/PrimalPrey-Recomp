@@ -19169,8 +19169,10 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         LiveMenuInputEvent pauseEv;
         pauseEv.pause = true;
+        pp::require(live.isInLiveHunt(), "isInLiveHunt must be true before pause");
         const auto pauseRes = live.handleInput(pauseEv);
         pp::require(pauseRes.handled && live.isPauseMenuOpen(), "pause toggle must open PauseMenu");
+        pp::require(!live.isInLiveHunt(), "isInLiveHunt must be false while paused");
         pp::require(live.currentAppState() == pp::app::AppState::PauseMenu,
                     "AppShell router must be in PauseMenu");
         const UiDrawList pauseDl = live.buildDrawList(1280.0f, 720.0f);
@@ -19181,9 +19183,20 @@ void testLiveMenuEndToEndPlayableLoop() {
 
     pp::require(live.activateItem("settings").handled, "open settings from PauseMenu failed");
     pp::require(live.isSettingsOpen(), "settings overlay must be open");
+    pp::require(!live.isInLiveHunt(), "isInLiveHunt must be false while settings overlay is open");
     {
         const UiDrawList setDl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(setDl.settingsOpen, "Settings draw list must set settingsOpen");
+        pp::require(!setDl.activeTooltip.empty(),
+                    "Settings draw list must populate activeTooltip for focused row");
+        bool sawTooltipPrimitive = false;
+        for (const auto& p : setDl.primitives) {
+            if (p.itemId == "active_tooltip_text" && !p.text.empty()) {
+                sawTooltipPrimitive = true;
+            }
+        }
+        pp::require(sawTooltipPrimitive,
+                    "Settings draw list must emit active_tooltip_text overlay primitive");
         pp::require(setDl.countKind(UiPrimitiveKind::SliderBar) >= 1,
                     "Settings must emit FOV SliderBar primitive");
         const auto* sliderHit = setDl.findHitById("fov_slider");

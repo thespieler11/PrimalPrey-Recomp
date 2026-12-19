@@ -168,6 +168,11 @@ public:
 
     bool isPauseMenuOpen() const noexcept { return pauseMenuOpen_; }
     bool isSettingsOpen() const noexcept { return settingsOpen_; }
+    bool isInLiveHunt() const noexcept {
+        return !pauseMenuOpen_ && !settingsOpen_ &&
+               (menu_.currentScreen() == ScreenId::InHunt ||
+                shell_->router().state() == pp::app::AppState::LiveHunt);
+    }
     ScreenId currentScreen() const noexcept { return menu_.currentScreen(); }
     pp::app::AppState currentAppState() const noexcept { return shell_->router().state(); }
 
@@ -266,6 +271,7 @@ private:
     pp::app::ContractSelection makeContractSelection(const HuntLaunchDescriptor& desc) const;
     void syncRouterToScreen(ScreenId screen);
     std::string buildSettingsRowText(std::string_view id) const;
+    std::string buildSettingsRowTooltip(std::string_view id) const;
 
     void emitChrome(UiDrawList& dl,
                     std::string_view headerTitle,
