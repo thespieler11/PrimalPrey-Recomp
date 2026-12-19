@@ -126,7 +126,7 @@ public:
     bool formatSpriteInfo(std::string_view stem, std::string& outMessage) const;
     std::string formatSprites(std::string_view prefix = {}) const;
 
-    void reset() noexcept;
+    void reset();
 
     HudConfig& config() noexcept { return config_; }
     const HudConfig& config() const noexcept { return config_; }

@@ -161,7 +161,7 @@ public:
     std::string formatHelp() const;
 
     // Reset HUD state, sound runtime state, and session counters.
-    void reset() noexcept;
+    void reset();
 
     SoundRuntime& sound() noexcept { return sound_; }
     const SoundRuntime& sound() const noexcept { return sound_; }

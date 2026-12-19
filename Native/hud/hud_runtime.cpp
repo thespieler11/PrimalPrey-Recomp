@@ -861,7 +861,7 @@ std::string HudRuntime::formatSprites(std::string_view prefix) const {
     return oss.str();
 }
 
-void HudRuntime::reset() noexcept {
+void HudRuntime::reset() {
     config_ = HudConfig{};
     largeFont_ = BitmapFontAtlas::makeDefaultLarge();
     smallFont_ = BitmapFontAtlas::makeDefaultSmall();
@@ -869,6 +869,7 @@ void HudRuntime::reset() noexcept {
     screens_.reset();
     optics_.clearOptics();
     callBox_.reset();
+    callBox_.setTargets(makeDefaultCallBoxTargets());
     pendingEquipmentEvents_.clear();
     clHudDepth_ = 0.0f;
     showTsuKeyLegend_ = false;

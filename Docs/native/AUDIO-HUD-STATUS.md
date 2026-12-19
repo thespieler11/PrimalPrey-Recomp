@@ -3291,3 +3291,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2808`: Release x64 succeeded cleanly (`Exit=0`, `10.7s`).
   - Full CTest `2809`: `82/82` passed (`100%`, `21.46 sec`, `Exit=0`).
+
+## Turn 199 — Fix `updateDuck` Ramp at `duckLevel=1.0` and Restore CallBox Targets in `HudRuntime::reset`
+- **Changed**:
+  - `Native/audio/audio_bus.cpp`:
+    - Updated `AudioBusController::updateDuck()` to use `span = (duckLevel_ < 1.0f) ? (1.0 - duckLevel_) : 1.0` so raising `duckLevel_` to `1.0f` while `currentDuckGain_ < 1.0f` ramps smoothly over `duckReleaseSec_` instead of snapping immediately to `1.0f`.
+  - `Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`, `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`:
+    - Restored `callBox_.setTargets(makeDefaultCallBoxTargets())` inside `HudRuntime::reset()` (matching the constructor) so `callbox on`/`use` remain usable after reset; removed `noexcept` on `HudRuntime::reset()` and `AudioHudSession::reset()` accordingly.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `AudioBusController::updateDuck()` ramping when `duckLevel_` is raised to `1.0f` and `HudRuntime::reset()` restoring default callbox targets.
+- **Verification**:
+  - Build `2811`: Release x64 succeeded cleanly (`Exit=0`, `9.01s`). (Build `2810` failed due to unqualified `HudRuntime` in `testNonFiniteAndParseHardening()`, fixed before `2811`.)
+  - Full CTest `2812`: `82/82` passed (`100%`, `21.24 sec`, `Exit=0`).

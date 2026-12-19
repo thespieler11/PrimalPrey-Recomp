@@ -660,7 +660,7 @@ std::string AudioHudSession::formatStatus() const {
     return oss.str();
 }
 
-void AudioHudSession::reset() noexcept {
+void AudioHudSession::reset() {
     hud_.reset();
     sound_.reset();
     stats_ = AudioHudSessionStats{};

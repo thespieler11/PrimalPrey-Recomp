@@ -11280,6 +11280,38 @@ object HexDino
             }
         }
     }
+
+    // AudioBusController::updateDuck ramps smoothly instead of snapping when
+    // duckLevel is raised to 1.0f while currentDuckGain is < 1.0f.
+    {
+        AudioBusController bus;
+        bus.setDuckLevel(0.2f);
+        bus.setDuckRampTimes(0.1f, 0.4f);
+        bus.setDuckActive(true);
+        bus.updateDuck(0.1);
+        check(near(bus.currentDuckGain(), 0.2f, 1e-4f),
+              "AudioBusController::updateDuck reaches duckLevel after attack time");
+        bus.setDuckLevel(1.0f);
+        bus.updateDuck(0.1);
+        check(bus.currentDuckGain() > 0.2f && bus.currentDuckGain() < 1.0f,
+              "AudioBusController::updateDuck ramps smoothly when duckLevel raised to 1.0");
+        bus.updateDuck(0.4);
+        check(near(bus.currentDuckGain(), 1.0f, 1e-4f),
+              "AudioBusController::updateDuck completes ramp to 1.0");
+    }
+
+    // HudRuntime::reset restores default callbox targets (matching constructor).
+    {
+        pp::hud::HudRuntime rt;
+        const std::size_t initialTargets = rt.callBox().targets().size();
+        rt.reset();
+        std::string cbMsg;
+        check(initialTargets > 0 && rt.callBox().targets().size() == initialTargets &&
+                  rt.executeConsoleCommand("callbox on", &cbMsg) &&
+                  rt.executeConsoleCommand("callbox use", &cbMsg) &&
+                  rt.callBox().isCalling(),
+              "HudRuntime::reset restores default callbox targets and keeps callbox usable");
+    }
 }
 
 int main(int argc, char** argv) {

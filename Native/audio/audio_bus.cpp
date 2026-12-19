@@ -155,8 +155,8 @@ void AudioBusController::updateDuck(double dtSec) noexcept {
         currentDuckGain_ = target;
         return;
     }
-    const double delta =
-        (1.0 - static_cast<double>(duckLevel_)) * (dtSec / static_cast<double>(rampSec));
+    const double span = (duckLevel_ < 1.0f) ? (1.0 - static_cast<double>(duckLevel_)) : 1.0;
+    const double delta = span * (dtSec / static_cast<double>(rampSec));
     if (!std::isfinite(delta) || delta <= 0.0) {
         currentDuckGain_ = target;
         return;
