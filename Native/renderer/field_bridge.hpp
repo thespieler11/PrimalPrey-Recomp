@@ -1450,7 +1450,8 @@ public:
     }
 
     // Applies an explicit ProjectileSpec (e.g. RailProj, ShotgunProj, TrankRifleProj) to the
-    // active weapon configuration, updating payloadMode_ to match its damage type.
+    // active weapon configuration, layering matching SDW* constructor defaults from
+    // kOriginalWeaponSpecs (0x00462B70..0x004666B0) when available, and updating payloadMode_.
     bool setProjectile(const ProjectileSpec& spec, float damageRoll01 = 0.5f) noexcept {
         if (!runtime_.hasSession()) {
             return false;
@@ -1458,6 +1459,9 @@ public:
         FieldWeaponConfig nextCfg = runtime_.session().weaponConfig();
         if (!applyProjectileSpecToWeaponConfig(nextCfg, spec, damageRoll01)) {
             return false;
+        }
+        if (const OriginalWeaponSpec* origSpec = findOriginalWeaponSpecByProjectile(spec.id)) {
+            applyOriginalWeaponSpecToWeaponConfig(nextCfg, *origSpec);
         }
         if (!runtime_.setWeapon(nextCfg, false)) {
             return false;
@@ -1471,6 +1475,31 @@ public:
             ++stats_.payloadSwitches;
         }
         return true;
+    }
+
+    // Applies an OriginalWeaponSpec (by RTTI class name, internal name, or projectile name)
+    // to the active weapon configuration and optionally resets its runtime state from the
+    // original SDW* constructor defaults.
+    bool applyOriginalWeaponSpec(std::string_view key, bool resetState = true) noexcept {
+        if (!runtime_.hasSession()) {
+            return false;
+        }
+        const OriginalWeaponSpec* origSpec = findOriginalWeaponSpec(key);
+        if (origSpec == nullptr) {
+            origSpec = findOriginalWeaponSpecByProjectile(key);
+        }
+        if (origSpec == nullptr) {
+            return false;
+        }
+        FieldWeaponConfig nextCfg = runtime_.session().weaponConfig();
+        applyOriginalWeaponSpecToWeaponConfig(nextCfg, *origSpec);
+        FieldWeaponState nextState = resetState
+                                         ? makeFieldWeaponState(nextCfg)
+                                         : runtime_.session().weaponState();
+        if (resetState) {
+            applyOriginalWeaponSpecToWeaponState(nextState, *origSpec);
+        }
+        return runtime_.setWeapon(nextCfg, nextState);
     }
 
     bool togglePayloadMode() noexcept {

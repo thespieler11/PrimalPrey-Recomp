@@ -1524,6 +1524,10 @@ public:
         return session_.has_value() && session_->setWeapon(config, resetState);
     }
 
+    bool setWeapon(const FieldWeaponConfig& config, const FieldWeaponState& state) noexcept {
+        return session_.has_value() && session_->setWeapon(config, state);
+    }
+
     bool completeExtraction(bool failIfIncomplete = false) {
         if (!session_.has_value()) return false;
         const bool ok = session_->completeExtraction(failIfIncomplete);

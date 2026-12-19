@@ -1563,19 +1563,41 @@ object FoamProj:Projectile
             FR_REQUIRE(bridge.setProjectile(*projScript.findById("TrankRifleProj"), 0.5f));
             FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Sleep);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.sleepDose, 300.0, 1e-6);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().equipmentMode == 1);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().magazineCapacity == 3u);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().fireIntervalSeconds, 2.0, 1e-6);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().reloadDurationSeconds, 3.0, 1e-6);
 
             FR_REQUIRE(bridge.setProjectile(*projScript.findById("RailProj"), 0.5f));
             FR_REQUIRE(bridge.payloadMode() == pp::FieldWeaponPayloadMode::Damage);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 1500.0, 1e-6);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().equipmentMode == 0);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().chargeCost, 1.0, 1e-6);
 
             FR_REQUIRE(bridge.setProjectile(*projScript.findById("ShotgunProj"), 0.5f));
             FR_REQUIRE(bridge.runtime().session().weaponConfig().spreadShots == 5u);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().spreadAngleDeg, 3.0, 1e-6);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 70.0, 1e-6);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().equipmentMode == 1);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().magazineCapacity == 7u);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().fireIntervalSeconds, 0.75, 1e-6);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().reloadDurationSeconds, 0.45, 1e-6);
 
             FR_REQUIRE(bridge.setProjectile(*projScript.findById("FoamProj"), 0.5f));
             FR_REQUIRE(bridge.runtime().session().weaponConfig().payload.mode == pp::ShotEffectMode::Foam);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.foamDose, 2.5, 1e-6);
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().magazineCapacity == 10u);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().reloadDurationSeconds, 4.5, 1e-6);
+
+            // Direct applyOriginalWeaponSpec by class name, projectile name, and unknown key.
+            FR_REQUIRE(bridge.applyOriginalWeaponSpec("SDWRifle", true));
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().magazineCapacity == 5u);
+            FR_REQUIRE(bridge.runtime().session().weaponState().ammoInMagazine == 5u);
+            FR_REQUIRE(bridge.applyOriginalWeaponSpec("ShrinkProj", true));
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().equipmentMode == 0);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().chargeCost, 0.2, 1e-6);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponState().chargeValue, 1.0, 1e-6);
+            FR_REQUIRE(!bridge.applyOriginalWeaponSpec("NoSuchWeapon", true));
         }
     }
 
@@ -5021,6 +5043,9 @@ OBJECT TestDino:Dinosaur
                    tranqRSpec->fireInterval13c == 2.0f && tranqRSpec->reloadDuration140 == 3.0f &&
                    tranqRSpec->zoomFov19c == 30 && tranqRSpec->valueA0 == 5000);
         FR_REQUIRE(pp::findOriginalWeaponSpec("shotgun_nonexistent") == nullptr);
+        const pp::OriginalWeaponSpec* byProj = pp::findOriginalWeaponSpecByProjectile("railproj");
+        FR_REQUIRE(byProj != nullptr && byProj == railSpec);
+        FR_REQUIRE(pp::findOriginalWeaponSpecByProjectile("unknownproj") == nullptr);
 
         // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
         std::int32_t multiCount = 2;

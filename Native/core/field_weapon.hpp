@@ -480,6 +480,15 @@ inline const OriginalWeaponSpec* findOriginalWeaponSpec(std::string_view key) no
     return nullptr;
 }
 
+inline const OriginalWeaponSpec* findOriginalWeaponSpecByProjectile(std::string_view projectileName) noexcept {
+    for (const auto& spec : kOriginalWeaponSpecs) {
+        if (detail::hunt::iequalsAscii(projectileName, spec.projectileName)) {
+            return &spec;
+        }
+    }
+    return nullptr;
+}
+
 struct ScopedWeaponState {
     std::int16_t actorState = 0;   // [this+0x80]
     std::int32_t scopeLoaded = 0;  // [this+0x198]
@@ -1150,6 +1159,42 @@ inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
     config.projectileCanCollide = spec.canCollide;
     config.gunKind = fieldGunKindFromProjectileId(spec.id);
     return true;
+}
+
+// Applies verified SDW* constructor defaults (0x00462B70..0x004666B0) onto FieldWeaponConfig.
+// Leaves aimZoomMin/aimZoomMax untouched until base FOV conversion for zoomFov19c is verified,
+// and leaves fireIntervalSeconds/reloadDurationSeconds/magazineCapacity unchanged when the
+// subclass ctor writes 0 (inherited from SDWBase 0x0045E960 or unused in energy mode).
+inline void applyOriginalWeaponSpecToWeaponConfig(FieldWeaponConfig& config,
+                                                  const OriginalWeaponSpec& spec) noexcept {
+    config.equipmentMode = spec.fireMode174;
+    config.chargeCost = (std::isfinite(spec.minEnergy12c) && spec.minEnergy12c >= 0.0f)
+                            ? spec.minEnergy12c
+                            : 0.0f;
+    if (std::isfinite(spec.fireInterval13c) && spec.fireInterval13c > 0.0f) {
+        config.fireIntervalSeconds = spec.fireInterval13c;
+    }
+    if (std::isfinite(spec.reloadDuration140) && spec.reloadDuration140 > 0.0f) {
+        config.reloadDurationSeconds = spec.reloadDuration140;
+    }
+    if (spec.fireMode174 == kEquipmentModeDiscrete && spec.magSize170 > 0) {
+        config.magazineCapacity = static_cast<std::uint32_t>(spec.magSize170);
+    }
+    if (spec.projectileName != nullptr && spec.projectileName[0] != '\0') {
+        config.gunKind = fieldGunKindFromProjectileId(spec.projectileName);
+    }
+}
+
+// Applies verified SDW* constructor initial charge/ammo defaults onto FieldWeaponState.
+inline void applyOriginalWeaponSpecToWeaponState(FieldWeaponState& state,
+                                                 const OriginalWeaponSpec& spec) noexcept {
+    if (spec.fireMode174 == kEquipmentModeDiscrete) {
+        if (spec.magSize170 > 0) {
+            state.ammoInMagazine = static_cast<std::uint32_t>(spec.magSize170);
+        }
+    } else if (std::isfinite(spec.initEnergy138) && spec.initEnergy138 >= 0.0f) {
+        state.chargeValue = spec.initEnergy138;
+    }
 }
 
 // Validates all numeric and enum configuration invariants (fail-closed gate).

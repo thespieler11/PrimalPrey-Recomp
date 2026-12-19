@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `kOriginalWeaponSpecs` into `FieldBridge::setProjectile` / `applyOriginalWeaponSpec` and verify `SDWBase` ctor `0x0045E960`)
+- **Original binary evidence (`_local_disasm/helium_extra17.txt`, `helium_extra18.txt`, `helium_extra24.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDWBase::SDWBase()` (`0x0045E960`, `vt=0x005C20B4`) initializes animation/name strings (`"WeaponV"`, `"weapon"`, `"ready"`, `"raise"`, `"lower"`, `"use"`) and writes `[this+0xa0] = 0` at `0x0045EE95` (also `0` at `0x0043EFCB` in base class `0x0043EF50`).
+  - `[this+0xa0]` values across weapons and equipment match credit prices (`SDWRail=25000`, `SDWStasis=18000`, `SDWFoam=15000`, `SDWRifle=12000`, `SDWShrink=10000`, `SDWTranqR=5000`, `SDWElectro=3500`, `SDWSonic=2000`, `0x004419EB=6000`, `0x00442C96=8000`, `0x00443FB4=8000`). Direct consumer read of `[+0xa0]` remains pending.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: added `findOriginalWeaponSpecByProjectile()` (case-insensitive ASCII lookup), `applyOriginalWeaponSpecToWeaponConfig()` (applies verified `fireMode174`, `minEnergy12c`, `fireInterval13c`, `reloadDuration140`, `magSize170`, and `gunKind` without altering `aimZoomMin`/`aimZoomMax` pending base-FOV conversion), and `applyOriginalWeaponSpecToWeaponState()` (applies `magSize170` / `initEnergy138`).
+  - `Native/renderer/field_runtime.hpp`: added `FieldRuntime::setWeapon(const FieldWeaponConfig&, const FieldWeaponState&)` forwarding to `FieldSession::setWeapon`.
+  - `Native/renderer/field_bridge.hpp`: layered `findOriginalWeaponSpecByProjectile()` + `applyOriginalWeaponSpecToWeaponConfig()` inside `setProjectile()`, and added `applyOriginalWeaponSpec(std::string_view key, bool resetState = true)`.
+  - `Native/tests/field_runtime_tests.cpp`: extended `setProjectile` assertions for `TrankRifleProj`, `RailProj`, `ShotgunProj`, and `FoamProj` (`equipmentMode`, `chargeCost`, `magazineCapacity`, `fireIntervalSeconds`, `reloadDurationSeconds`), added `applyOriginalWeaponSpec` tests (`SDWRifle`, `ShrinkProj`, unknown key), and tested `findOriginalWeaponSpecByProjectile`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3249` (`x64 Release build`): `Exit=0`, `20.86s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`. (`3248` failed compile C2664 before adding `FieldRuntime::setWeapon` state overload.)
+  - `3250` (`x64 Release test`): `Exit=0`, `21.82s` (`21.26s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED` (waited ~6m on shared `unity-lock`).
+- **Not verified:** `Win32 Release` build/test not re-run this turn (header-only/portable changes verified on `x64 Release`); direct reader/consumer of `[this+0xa0]`; base-FOV conversion for `zoomFov19c`; exact runtime rounding/formula for `special == 4` ton payout; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SClientPhysics` gravity/slope/water limits.
+
 ## 2026-12-19 (Port mission pay formatter, rescue credit cost, star evaluator, and `kMaxStarMissionIndex` from original binary)
 - **Original binary evidence (`_local_disasm/helium_extra19.txt`..`helium_extra23.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `getWinTime()` (`0x004AC41D`) reads `[mission+0x7c]`; `getWinWeight()` (`0x004AC437`) reads `[mission+0x78]`; `getEpisode()` (`0x004AC556`) reads `[mission+0x10]`; `getMissionIndex()` (`0x004AC570`) reads `[mission+0x14]`.
