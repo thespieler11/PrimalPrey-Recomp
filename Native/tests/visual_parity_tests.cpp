@@ -7726,6 +7726,118 @@ void testZoneSessionEnvAndQueryHelpersSynthetic() {
           "evaluateSessionWeatherRender mirrors active rain streaks");
 }
 
+void testZoneSessionRebuildAndSequenceSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.weatherProfile = parseWeatherSss(R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+    set Element01 "WeatherElementSnow"
+}
+object WeatherElementRain
+{
+    set MapTagName "MapAllowRain"
+    set MinElements 20
+    set MaxElements 120
+    set MinAddRate 80
+    set FallRate 9.0
+    set IsWet 1
+    set IsSprite 0
+}
+object WeatherElementSnow
+{
+    set MapTagName "MapAllowSnow"
+    set MinElements 20
+    set MaxElements 100
+    set MinAddRate 60
+    set FallRate 1.2
+    set IsWet 0
+    set IsSprite 1
+}
+)");
+    pack.materials.loadFromSss("no_fog", "object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+    pack.materials.loadFromSss("alpha", "object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    pack.materials.loadFromSss("bark", "object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+    flags.allowSnow = true;
+    auto makeSession = [&]() {
+        return initializeZoneVisualSession(
+            pack, {}, flags, "rebuild_test", "day", 720, false, 16u);
+    };
+
+    ZoneVisualSession session = makeSession();
+
+    // 1. activeSessionWeatherName, isSessionClaimPortalVisible, resolveSessionOpticsOverlay.
+    check(activeSessionWeatherName(session) == "WeatherElementRain",
+          "activeSessionWeatherName reports rain");
+    check(selectSessionWeatherElement(session, true), "switch to snow");
+    check(activeSessionWeatherName(session) == "WeatherElementSnow",
+          "activeSessionWeatherName reports snow after switch");
+    check(selectSessionWeatherElement(session, false), "switch back to rain");
+
+    check(!isSessionClaimPortalVisible(session), "claim portal hidden initially");
+    activateSessionClaimPortal(session, "time portal");
+    check(isSessionClaimPortalVisible(session), "claim portal visible after activation");
+    completeSessionClaimPortalAnim(session);
+    (void)stepSessionClaimPortal(session); // WaitingToOpen -> Opening
+    check(isSessionClaimPortalVisible(session), "claim portal visible while opening");
+    completeSessionClaimPortalAnim(session);
+    (void)stepSessionClaimPortal(session); // Opening -> Claimed
+    check(!isSessionClaimPortalVisible(session), "claim portal hidden after claim complete");
+
+    check(!resolveSessionOpticsOverlay(session).has_value(),
+          "resolveSessionOpticsOverlay nullopt when inactive");
+    check(handleSessionEquipCommand(session, "usebinoculars", "1"), "enable binoculars");
+    check(!resolveSessionOpticsOverlay(session, 0.0f).has_value(),
+          "resolveSessionOpticsOverlay nullopt at 0 intensity");
+    const auto binocOptic = resolveSessionOpticsOverlay(session, 0.6f);
+    check(binocOptic.has_value() && binocOptic->active &&
+              binocOptic->kind == OpticsOverlayKind::Binoculars &&
+              approx(binocOptic->opacity01, 0.6f),
+          "resolveSessionOpticsOverlay returns active binoculars descriptor");
+
+    // 2. buildCurrentZoneVisualFrame matches last stepped frame without advancing state.
+    WindState wind{};
+    wind.setFromMph(90.0f, 12.0f);
+    setSessionWeatherIntensity(session, 0.5f);
+    emitSessionLensFlare(session, {0.0f, 0.0f, 0.0f}, 1.0f, 1.0f);
+    const VisualDrawSubmission stepped = stepZoneVisualFrame(
+        session, 0.1f, wind, {"bark"}, {}, 1.0f, nullptr, 0.0f, {0.0f, 0.0f, 0.0f}, 0.6f);
+    const float fxLifeAfterStep = session.transientFx.active().front().remainingLifeSec;
+    const float waterRippleAfterStep = session.rig.water.ripplePhaseRad;
+
+    const VisualDrawSubmission rebuilt = buildCurrentZoneVisualFrame(
+        session, wind, {"bark"}, {}, {0.0f, 0.0f, 0.0f}, 0.6f);
+    check(approx(session.transientFx.active().front().remainingLifeSec, fxLifeAfterStep),
+          "buildCurrentZoneVisualFrame does not advance transient FX life");
+    check(approx(session.rig.water.ripplePhaseRad, waterRippleAfterStep),
+          "buildCurrentZoneVisualFrame does not advance water ripple phase");
+    check(computeSubmissionDigest(stepped) == computeSubmissionDigest(rebuilt),
+          "buildCurrentZoneVisualFrame matches last stepped submission digest");
+
+    // 3. stepZoneVisualSequence determinism across two identical sessions.
+    ZoneVisualSession s1 = makeSession();
+    ZoneVisualSession s2 = makeSession();
+    setSessionWeatherIntensity(s1, 0.8f);
+    setSessionWeatherIntensity(s2, 0.8f);
+    VisualDrawSubmission last1{};
+    VisualDrawSubmission last2{};
+    const VisualSequenceDigest seq1 = stepZoneVisualSequence(
+        s1, 5u, 0.05f, wind, {"bark"}, {}, 1.0f, 10.0f, {0.0f, 0.0f, 0.0f}, 1.0f, 15.0f, &last1);
+    const VisualSequenceDigest seq2 = stepZoneVisualSequence(
+        s2, 5u, 0.05f, wind, {"bark"}, {}, 1.0f, 10.0f, {0.0f, 0.0f, 0.0f}, 1.0f, 15.0f, &last2);
+    check(seq1.frameCount == 5u && seq1.totalItems > 0u,
+          "stepZoneVisualSequence records all frames and draw items");
+    check(seq1.hash == seq2.hash && seq1.totalItems == seq2.totalItems,
+          "stepZoneVisualSequence produces deterministic rolling digest");
+    check(computeSubmissionDigest(last1) == computeSubmissionDigest(last2),
+          "stepZoneVisualSequence outLastSubmission matches across identical runs");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7840,6 +7952,7 @@ int main(int argc, char** argv) {
         testZoneSessionRuntimeHelpersSynthetic();
         testZoneSessionEventAndSummaryHelpersSynthetic();
         testZoneSessionEnvAndQueryHelpersSynthetic();
+        testZoneSessionRebuildAndSequenceSynthetic();
     }
 
     if (g_failures != 0) {
