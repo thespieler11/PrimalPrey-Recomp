@@ -2217,3 +2217,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 122)
 - Build `2572` (`Run-AudioHud.ps1 -Action build -Num 2572`): built Release x64 targets cleanly (`Exit=0`, `4.66s`).
 - Full CTest `2573` (no filter, 82 tests): `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).
+
+## Implemented (Turn 123)
+- `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`:
+  - Added pure helpers `computePlayerHurtFlashAlpha()` and `buildPlayerHurtFlashOverlay()` grounded in `SPlayer::vtable[37]` (`0x004B669C`, `kPlayerHurtFlashDuration = 1.125f` at `0x004B6762`, `RGBA = {1, 0, 0, 0.8}` at `0x004B6754..0x004B675D`) converting active hurt-flash timer state into normalized alpha `[0..flash.alpha]` and a full-screen `HudSpriteCommand` (`id="player_hurt_flash"`, `layer=50`, `AlphaBlend`).
+  - Added `hurtFlashAlpha`, `hasHurtFlashOverlay`, and `hurtFlashOverlay` fields to `AudioHudStepResult` and populated them in `AudioHudSession::step()` using `hud_.config().viewportWidth` / `viewportHeight`.
+  - Added `isPlayerHurtFlashActive()` and `playerHurtFlashAlpha()` accessors on `AudioHudSession` and reported `flashAlpha=` in `AudioHudSession::formatStatus()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` with unit tests for `computePlayerHurtFlashAlpha()` clamping/decay, `buildPlayerHurtFlashOverlay()` RGBA tint/dimensions (full, half, inactive), `AudioHudStepResult` hurt-flash overlay population/expiry/death clearing, and `formatStatus()` `flashAlpha=` output.
+
+## Verification (Turn 123)
+- Build `2574` (`Run-AudioHud.ps1 -Action build -Num 2574`): built Release x64 targets cleanly (`Exit=0`, `4.82s`).
+- Full CTest `2575` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`). (Note: initial `2575` attempt took over a stale lock from `pp-audio-hud`, which was cleanly released before re-running `2575`.)

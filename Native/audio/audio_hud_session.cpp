@@ -1,6 +1,8 @@
 #include "audio/audio_hud_session.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <sstream>
 
 namespace pp::audio {
@@ -42,7 +44,45 @@ float computeSfxAreaGain(const SoundRuntime& sound,
     return gain;
 }
 
+std::uint8_t floatToByte(float v) noexcept {
+    const float clamped = std::clamp(v, 0.0f, 1.0f);
+    return static_cast<std::uint8_t>(std::lround(clamped * 255.0f));
+}
+
 } // namespace
+
+float computePlayerHurtFlashAlpha(const PlayerHurtFlashParams& flash,
+                                  float remainingSec) noexcept {
+    if (remainingSec <= 0.0f || flash.durationOrScale <= 0.0f || flash.alpha <= 0.0f) {
+        return 0.0f;
+    }
+    const float t = std::clamp(remainingSec / flash.durationOrScale, 0.0f, 1.0f);
+    return std::clamp(flash.alpha * t, 0.0f, 1.0f);
+}
+
+pp::hud::HudSpriteCommand buildPlayerHurtFlashOverlay(const PlayerHurtFlashParams& flash,
+                                                      float remainingSec,
+                                                      float viewportWidth,
+                                                      float viewportHeight) {
+    pp::hud::HudSpriteCommand cmd{};
+    cmd.id = "player_hurt_flash";
+    cmd.rect = pp::hud::HudRect{
+        0.0f,
+        0.0f,
+        viewportWidth > 0.0f ? viewportWidth : 0.0f,
+        viewportHeight > 0.0f ? viewportHeight : 0.0f,
+    };
+    const float alpha = computePlayerHurtFlashAlpha(flash, remainingSec);
+    cmd.tint = pp::hud::HudColorRgba{
+        floatToByte(flash.r),
+        floatToByte(flash.g),
+        floatToByte(flash.b),
+        floatToByte(alpha),
+    };
+    cmd.blend = pp::hud::CrosshairBlendMode::AlphaBlend;
+    cmd.layer = 50;
+    return cmd;
+}
 
 bool AudioHudSession::loadCorpus(const std::filesystem::path& audioDir,
                                  const std::filesystem::path& scriptsDir,
@@ -199,6 +239,15 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     }
 
     out.hurtFlashRemainingSec = playerHurtFlashRemainingSec_;
+    out.hurtFlashAlpha = computePlayerHurtFlashAlpha(playerHurtFlash_, playerHurtFlashRemainingSec_);
+    if (out.hurtFlashAlpha > 0.0f) {
+        out.hasHurtFlashOverlay = true;
+        out.hurtFlashOverlay = buildPlayerHurtFlashOverlay(
+            playerHurtFlash_,
+            playerHurtFlashRemainingSec_,
+            hud_.config().viewportWidth,
+            hud_.config().viewportHeight);
+    }
     out.stunTimerSec = playerStunTimerSec_;
     out.itemUsedDialogKey = lastItemUsedDialogKey_;
     out.itemUsedDialogMs = lastItemUsedDialogMs_;
@@ -546,6 +595,7 @@ std::string AudioHudSession::formatStatus() const {
         << " mineArmed=" << (stasisMine_.handle != 0u ? 1 : 0)
         << " stun=" << playerStunTimerSec_
         << " flash=" << playerHurtFlashRemainingSec_
+        << " flashAlpha=" << playerHurtFlashAlpha()
         << " itemUsedMs=" << lastItemUsedDialogMs_ << "\n";
     oss << hud_.formatStatus() << "\n";
     oss << sound_.formatSoundStatus();

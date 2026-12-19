@@ -53,11 +53,23 @@ struct AudioHudStepResult {
     std::vector<CuePlayResult> soundEvents;
     std::vector<CuePlayResult> callBoxSoundEvents;
     float hurtFlashRemainingSec = 0.0f;
+    float hurtFlashAlpha = 0.0f;
+    bool hasHurtFlashOverlay = false;
+    pp::hud::HudSpriteCommand hurtFlashOverlay{};
     float stunTimerSec = 0.0f;
     const char* itemUsedDialogKey = nullptr;
     std::uint32_t itemUsedDialogMs = 0u;
     bool playerAlive = true;
 };
+
+// Pure helpers converting SPlayer::vtable[37] (0x004B669C) hurt flash state
+// into normalized alpha [0..flash.alpha] and a full-screen HUD tint overlay.
+float computePlayerHurtFlashAlpha(const PlayerHurtFlashParams& flash,
+                                  float remainingSec) noexcept;
+pp::hud::HudSpriteCommand buildPlayerHurtFlashOverlay(const PlayerHurtFlashParams& flash,
+                                                      float remainingSec,
+                                                      float viewportWidth,
+                                                      float viewportHeight);
 
 // Unified headless M5 Audio + HUD session coordinator tying together:
 //   - pp::hud::HudRuntime (reticle, compass/radar, fonts, screens, optics, callbox)
@@ -167,6 +179,10 @@ public:
     float playerStunTimerSec() const noexcept { return playerStunTimerSec_; }
     const PlayerHurtFlashParams& playerHurtFlash() const noexcept { return playerHurtFlash_; }
     float playerHurtFlashRemainingSec() const noexcept { return playerHurtFlashRemainingSec_; }
+    bool isPlayerHurtFlashActive() const noexcept { return playerHurtFlashRemainingSec_ > 0.0f; }
+    float playerHurtFlashAlpha() const noexcept {
+        return computePlayerHurtFlashAlpha(playerHurtFlash_, playerHurtFlashRemainingSec_);
+    }
     const pp::hud::PlayerCollisionToastPlan& lastCollisionToast() const noexcept {
         return lastCollisionToast_;
     }

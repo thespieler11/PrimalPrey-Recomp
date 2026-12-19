@@ -7879,17 +7879,64 @@ void testSessionDeployableLifecycle() {
               session.playerHurtFlashRemainingSec() > 0.0f &&
               session.playerStunTimerSec() > 0.0f,
           "lifecycle sets hurt flash, stun timers, and isPlayerHurt before external death check");
+    // Pure hurt-flash overlay helpers grounded in SPlayer::vtable[37] (0x004B669C).
+    {
+        PlayerHurtFlashParams fp{};
+        check(near(computePlayerHurtFlashAlpha(fp, 0.0f), 0.0f) &&
+                  near(computePlayerHurtFlashAlpha(fp, -1.0f), 0.0f) &&
+                  near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration), 0.8f) &&
+                  near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration * 0.5f), 0.4f) &&
+                  near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration * 2.0f), 0.8f),
+              "computePlayerHurtFlashAlpha clamps and decays linearly over 1.125s");
+
+        const auto fullOverlay = buildPlayerHurtFlashOverlay(
+            fp, kPlayerHurtFlashDuration, 1024.0f, 768.0f);
+        check(fullOverlay.id == "player_hurt_flash" &&
+                  fullOverlay.layer == 50 &&
+                  fullOverlay.blend == CrosshairBlendMode::AlphaBlend &&
+                  near(fullOverlay.rect.w, 1024.0f) &&
+                  near(fullOverlay.rect.h, 768.0f) &&
+                  fullOverlay.tint.r == 255 &&
+                  fullOverlay.tint.g == 0 &&
+                  fullOverlay.tint.b == 0 &&
+                  fullOverlay.tint.a == 204,
+              "buildPlayerHurtFlashOverlay produces full-screen red RGBA tint at full duration");
+
+        const auto halfOverlay = buildPlayerHurtFlashOverlay(
+            fp, kPlayerHurtFlashDuration * 0.5f, 800.0f, 600.0f);
+        check(halfOverlay.tint.a == 102 &&
+                  near(halfOverlay.rect.w, 800.0f) &&
+                  near(halfOverlay.rect.h, 600.0f),
+              "buildPlayerHurtFlashOverlay halves alpha at half duration");
+
+        const auto offOverlay = buildPlayerHurtFlashOverlay(fp, 0.0f, 800.0f, 600.0f);
+        check(offOverlay.tint.a == 0,
+              "buildPlayerHurtFlashOverlay produces transparent overlay when inactive");
+    }
+
     // Advance partially so flash stays active, then check expiry resets flash params.
     const auto flashTick = session.step(snap, 0.01);
     check(flashTick.hurtFlashRemainingSec > 0.0f &&
+              flashTick.hurtFlashAlpha > 0.0f &&
+              flashTick.hasHurtFlashOverlay &&
+              flashTick.hurtFlashOverlay.id == "player_hurt_flash" &&
+              flashTick.hurtFlashOverlay.tint.r == 255 &&
+              flashTick.hurtFlashOverlay.tint.a > 0 &&
+              session.isPlayerHurtFlashActive() &&
+              session.playerHurtFlashAlpha() > 0.0f &&
+              session.formatStatus().find("flashAlpha=") != std::string::npos &&
               flashTick.playerAlive &&
               session.playerHurtFlashRemainingSec() > 0.0f,
-          "lifecycle keeps hurt flash active before expiry");
+          "lifecycle keeps hurt flash overlay active before expiry");
     const auto flashExpire = session.step(snap, kPlayerHurtFlashDuration + 1.0f);
     check(flashExpire.hurtFlashRemainingSec == 0.0f &&
+              flashExpire.hurtFlashAlpha == 0.0f &&
+              !flashExpire.hasHurtFlashOverlay &&
+              !session.isPlayerHurtFlashActive() &&
+              session.playerHurtFlashAlpha() == 0.0f &&
               session.playerHurtFlashRemainingSec() == 0.0f &&
               session.playerHurtFlash().durationOrScale == kPlayerHurtFlashDuration,
-          "lifecycle resets hurt flash params on natural expiry");
+          "lifecycle resets hurt flash params and overlay on natural expiry");
     // Re-trigger hurt flash before checking external death clears it.
     session.applyPlayerProjectileHit(
         1.0f, false, 800.0f, kPlayerStunDamageType, true, 0, 1);
@@ -7897,6 +7944,10 @@ void testSessionDeployableLifecycle() {
     deadSnap.vitals.health = 0.0f;
     const auto extDeadStep = session.step(deadSnap, 0.01);
     check(extDeadStep.hurtFlashRemainingSec == 0.0f &&
+              extDeadStep.hurtFlashAlpha == 0.0f &&
+              !extDeadStep.hasHurtFlashOverlay &&
+              !session.isPlayerHurtFlashActive() &&
+              session.playerHurtFlashAlpha() == 0.0f &&
               extDeadStep.stunTimerSec == 0.0f &&
               extDeadStep.itemUsedDialogMs == 0u &&
               extDeadStep.itemUsedDialogKey == nullptr &&
@@ -7906,14 +7957,15 @@ void testSessionDeployableLifecycle() {
               session.playerStunTimerSec() == 0.0f &&
               session.lastItemUsedDialogMs() == 0u &&
               session.lastItemUsedDialogKey() == nullptr,
-          "lifecycle clears stun, hurt flash, and itemuseddialog on external death");
+          "lifecycle clears stun, hurt flash overlay, and itemuseddialog on external death");
 
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&
               session.stats().stasisMineBeeps == 0 &&
               session.stats().stasisMineDetonations == 0 &&
-              session.formatStatus().find("dead=0 hurt=0") != std::string::npos,
-          "lifecycle reset clears mine beep timer and detonation counters");
+              session.formatStatus().find("dead=0 hurt=0") != std::string::npos &&
+              session.formatStatus().find("flashAlpha=0") != std::string::npos,
+          "lifecycle reset clears mine beep timer, detonation counters, and flashAlpha");
 }
 
 int main(int argc, char** argv) {
