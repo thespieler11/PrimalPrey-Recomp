@@ -1525,7 +1525,9 @@ struct LiveGameApp {
         audioHudHook.setNightVisionActive(nightVisionActive);
 
         const bool has3dWeapon =
-            !binocularsActive && !weaponViewmodelScene.batches.empty() && swapChain.dsv() != nullptr;
+            stepper.phase() == GameLoopPhase::Playing &&
+            !binocularsActive && !weaponViewmodelScene.batches.empty() &&
+            swapChain.dsv() != nullptr;
         const bool aimingNow =
             visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
         if (has3dWeapon || binocularsActive) {
@@ -1683,7 +1685,7 @@ struct LiveGameApp {
                 }
 
                 // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
-                if (has3dWeapon && swapChain.height() > 0u) {
+                if (has3dWeapon && ctx.phase == GameLoopPhase::Playing && swapChain.height() > 0u) {
                     context->ClearDepthStencilView(swapChain.dsv(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
                     const bool aiming =
                         visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
