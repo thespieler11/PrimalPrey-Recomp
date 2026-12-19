@@ -7520,6 +7520,68 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!ctrl.dispatchAction("copy_bind", "r=").ok,
                 "dispatchAction copy_bind rejects empty destination");
 
+    // GameConfig::isCommandBound / replaceBindCommand unit tests.
+    {
+        pp::profile::GameConfig repCfg;
+        repCfg.setBind("f", "reload", "crouch");
+        repCfg.setBind("g", "crouch", "usethermal");
+        pp::require(!repCfg.isCommandBound(""), "isCommandBound false for empty command");
+        pp::require(!repCfg.isCommandBound("missing"), "isCommandBound false for unbound command");
+        pp::require(repCfg.isCommandBound("crouch"), "isCommandBound true for crouch");
+        pp::require(repCfg.replaceBindCommand("", "reload") == 0u,
+                    "replaceBindCommand empty oldCommand is no-op");
+        pp::require(repCfg.replaceBindCommand("crouch", "crouch") == 0u,
+                    "replaceBindCommand same command is no-op");
+        pp::require(repCfg.replaceBindCommand("missing", "showmission") == 0u,
+                    "replaceBindCommand missing command returns 0");
+        bool badNewCmd = false;
+        try {
+            (void)repCfg.replaceBindCommand("crouch", "bad\"cmd");
+        } catch (const std::exception&) {
+            badNewCmd = true;
+        }
+        pp::require(badNewCmd, "replaceBindCommand rejects quotes for quoted bind slot");
+        pp::require(repCfg.isCommandBound("crouch"),
+                    "failed replaceBindCommand did not mutate existing binds");
+        pp::require(repCfg.replaceBindCommand("crouch", "showmission") == 2u,
+                    "replaceBindCommand updates both primary and secondary slots");
+        pp::require(!repCfg.isCommandBound("crouch"),
+                    "old command no longer bound after replaceBindCommand");
+        pp::require(repCfg.isCommandBound("showmission"),
+                    "new command is bound after replaceBindCommand");
+        pp::require(repCfg.bindForKey("f")->secondaryCommand == "showmission",
+                    "f secondary command replaced");
+        pp::require(repCfg.bindForKey("g")->primaryCommand == "showmission",
+                    "g primary command replaced");
+    }
+
+    // MenuController::isControlCommandBound / replaceControlCommand / replace_bind_command.
+    pp::require(ctrl.isControlCommandBound("reload"),
+                "isControlCommandBound true for reload");
+    pp::require(!ctrl.isControlCommandBound("usenightvision"),
+                "isControlCommandBound false for unbound command");
+    pp::require(ctrl.dispatchAction("replace_bind_command", "reload=showmission").ok,
+                "dispatchAction replace_bind_command reload=showmission ok");
+    pp::require(!ctrl.isControlCommandBound("reload"),
+                "reload no longer bound after replace_bind_command");
+    pp::require(ctrl.isControlCommandBound("showmission"),
+                "showmission bound after replace_bind_command");
+    pp::require(ctrl.bindForKey("r")->primaryCommand == "showmission" &&
+                    ctrl.bindForKey("v")->primaryCommand == "showmission",
+                "both r and v updated to showmission");
+    pp::require(ctrl.replaceControlCommand("showmission", "reload").ok,
+                "replaceControlCommand restores reload");
+    pp::require(ctrl.replaceControlCommand("never_bound", "reload").ok,
+                "replaceControlCommand succeeds with zero updates for unbound command");
+    pp::require(!ctrl.replaceControlCommand(" ", "reload").ok,
+                "replaceControlCommand rejects whitespace old command");
+    pp::require(!ctrl.replaceControlCommand("reload", "").ok,
+                "replaceControlCommand rejects empty new command");
+    pp::require(!ctrl.dispatchAction("replace_bind_command", "missing_equals").ok,
+                "dispatchAction replace_bind_command rejects missing '='");
+    pp::require(!ctrl.dispatchAction("replace_bind_command", "reload=").ok,
+                "dispatchAction replace_bind_command rejects empty new command");
+
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
     pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");

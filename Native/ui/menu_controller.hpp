@@ -475,8 +475,6 @@ public:
         return buildSettingsView(loadSettings());
     }
 
-    // Builds the Controls/Keybind view model from authentic control labels
-    // (0x005FA0A8-0x005FA18C) and commands (0x005FA1B0-0x005FA274), populated
     // Loads active `bind` entries from sandbox config.cfg (empty on missing/corrupt config).
     std::vector<ActiveControlBind> activeControlBinds() const {
         std::vector<ActiveControlBind> active;
@@ -505,6 +503,11 @@ public:
             }
         }
         return keys;
+    }
+
+    // Returns true if any active `bind` entry references <command> as primary or secondary.
+    bool isControlCommandBound(std::string_view command) const {
+        return !boundKeysForCommand(command).empty();
     }
 
     // Returns the number of unique active `bind` entries in sandbox config.cfg.
@@ -632,6 +635,35 @@ public:
                           : ("Unbound " + std::string(command) + " (" +
                              std::to_string(changed) + " bind(s) updated)");
         recordTrace(cur, cur, "unbind_command", command, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Replaces all occurrences of <oldCommand> with <newCommand> across bind
+    // primary and secondary command slots in sandbox config.cfg.
+    TransitionResult replaceControlCommand(std::string_view oldCommand,
+                                           std::string_view newCommand) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldCommand) || !hasNonWhitespace(newCommand)) {
+            return failAndTrace(cur, cur, "replace_bind_command", oldCommand,
+                                "both old and new commands must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t replaced = 0;
+        try {
+            cfg = store_.loadConfig();
+            replaced = cfg.replaceBindCommand(oldCommand, newCommand);
+            if (replaced > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "replace_bind_command", oldCommand, ex.what());
+        }
+        lastStatus_ = replaced == 0
+                          ? ("No key binds found for " + std::string(oldCommand))
+                          : ("Replaced " + std::string(oldCommand) + " with " +
+                             std::string(newCommand) + " (" + std::to_string(replaced) +
+                             " slot(s) updated)");
+        recordTrace(cur, cur, "replace_bind_command", newCommand, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -949,6 +981,22 @@ public:
             }
             if (actionId == "unbind_command") {
                 return unbindControlCommand(payload);
+            }
+            if (actionId == "replace_bind_command") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldCmd>=<newCmd>' payload for replace_bind_command");
+                }
+                const std::string_view oldCmd = payload.substr(0, eq);
+                const std::string_view newCmd = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldCmd) || !hasNonWhitespace(newCmd)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldCmd>=<newCmd>' payload for replace_bind_command");
+                }
+                return replaceControlCommand(oldCmd, newCmd);
             }
             if (actionId == "copy_bind") {
                 const std::size_t eq = payload.find('=');

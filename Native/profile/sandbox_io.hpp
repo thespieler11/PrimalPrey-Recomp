@@ -727,6 +727,68 @@ inline std::vector<std::string> findBindKeysForCommand(const SaveScript& script,
     return keys;
 }
 
+// Returns true if any active (last-wins) bind record references <command>
+// as its primary or secondary command.
+inline bool isCommandBound(const SaveScript& script, std::string_view command) {
+    if (command.empty()) {
+        return false;
+    }
+    for (const auto& bind : listBindRecords(script)) {
+        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Replaces all occurrences of <oldCommand> with <newCommand> across bind
+// primary and secondary command slots. Returns the number of slots updated.
+// Validates <newCommand> before mutating entries so no partial update occurs.
+inline std::size_t replaceBindCommand(SaveScript& script,
+                                      std::string_view oldCommand,
+                                      std::string_view newCommand) {
+    if (oldCommand.empty()) {
+        return 0;
+    }
+    require(!newCommand.empty(), "bind replacement command must not be empty");
+    detail::validateNoLineBreakOrNull(newCommand,
+                                      "bind replacement command contains illegal character");
+    if (oldCommand == newCommand) {
+        return 0;
+    }
+    bool needsQuoteCheck = false;
+    for (const auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
+            continue;
+        }
+        if ((entry.args[1].text == oldCommand && entry.args[1].quoted) ||
+            (entry.args[2].text == oldCommand && entry.args[2].quoted)) {
+            needsQuoteCheck = true;
+            break;
+        }
+    }
+    if (needsQuoteCheck) {
+        for (unsigned char c : newCommand) {
+            require(c != '"', "bind replacement command must not contain quotes");
+        }
+    }
+    std::size_t replaced = 0;
+    for (auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::bind || entry.args.size() != 3u) {
+            continue;
+        }
+        if (entry.args[1].text == oldCommand) {
+            entry.args[1].text = std::string(newCommand);
+            ++replaced;
+        }
+        if (entry.args[2].text == oldCommand) {
+            entry.args[2].text = std::string(newCommand);
+            ++replaced;
+        }
+    }
+    return replaced;
+}
+
 // Moves the last-wins binding from <oldKey> to <newKey>.
 // Returns false if <oldKey> has no binding. If <oldKey> == <newKey> and exists,
 // returns true without modifying entries. Validates both key names.
@@ -1077,6 +1139,12 @@ struct GameConfig {
     }
     std::vector<std::string> keysForCommand(std::string_view command) const {
         return findBindKeysForCommand(script, command);
+    }
+    bool isCommandBound(std::string_view command) const {
+        return pp::profile::isCommandBound(script, command);
+    }
+    std::size_t replaceBindCommand(std::string_view oldCommand, std::string_view newCommand) {
+        return pp::profile::replaceBindCommand(script, oldCommand, newCommand);
     }
     std::size_t bindCount() const {
         return countBindRecords(script);
