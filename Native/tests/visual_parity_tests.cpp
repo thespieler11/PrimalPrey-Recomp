@@ -12106,6 +12106,79 @@ void testCelestialAndTodLightingDoublePromotionSynthetic() {
           "evaluateTimeOfDayLightingFromStockFog applies double rainDim to stock fog RGB");
 }
 
+void testWeatherParticleBoxAndFxStepDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. wrapSignedBoxDouble handles huge finite values cleanly inside [-box/2, box/2].
+    const double wrapped = detail::wrapSignedBoxDouble(1.0e12 + 3.5, 32.0);
+    check(std::isfinite(wrapped) && wrapped >= -16.0 && wrapped <= 16.0,
+          "wrapSignedBoxDouble stays finite and bounded inside half-box");
+    check(std::fabs(detail::wrapSignedBox(16.0f, 32.0f) - (-16.0f)) < 1e-6f,
+          "wrapSignedBox delegates cleanly to wrapSignedBoxDouble");
+
+    // 2. generateWeatherParticleBox keeps rain streaks finite and properly sloped
+    //    even with extreme fallRateMps * dropRange product (float overflow guard).
+    WeatherRenderDesc desc{};
+    desc.active = true;
+    desc.isSprite = false;
+    desc.activeParticles = 8;
+    desc.boxSizeMeters = 32.0f;
+    desc.fallRateMps = 1.0e20f;
+    desc.dropRange = 1.0e20f; // product overflows float, valid in double
+    desc.minLengthMeters = 0.5f;
+    desc.maxLengthMeters = 2.0f;
+    desc.driftXZ = {1000.25f, -500.75f};
+    desc.streakSlopeXZ = {0.5f, -0.25f};
+    desc.intensityRange = 10;
+    const std::array<float, 3> camPos{100.0f, 50.0f, -25.0f};
+    const auto particles = generateWeatherParticleBox(desc, camPos, 0x12345678u);
+    check(particles.size() == 8u, "generateWeatherParticleBox emits requested particle count");
+    bool allValid = true;
+    for (const auto& p : particles) {
+        if (!std::isfinite(p.headPos[0]) || !std::isfinite(p.headPos[1]) || !std::isfinite(p.headPos[2]) ||
+            !std::isfinite(p.tailPos[0]) || !std::isfinite(p.tailPos[1]) || !std::isfinite(p.tailPos[2]) ||
+            !std::isfinite(p.lengthMeters) || p.lengthMeters < 0.5f || p.lengthMeters > 2.0f) {
+            allValid = false;
+            break;
+        }
+        if (std::fabs(p.headPos[0] - camPos[0]) > 16.001f ||
+            std::fabs(p.headPos[1] - camPos[1]) > 16.001f ||
+            std::fabs(p.headPos[2] - camPos[2]) > 16.001f) {
+            allValid = false;
+            break;
+        }
+        const float expectedDx = -desc.streakSlopeXZ[0] * p.lengthMeters;
+        const float expectedDz = -desc.streakSlopeXZ[1] * p.lengthMeters;
+        if (std::fabs((p.tailPos[0] - p.headPos[0]) - expectedDx) > 1e-4f ||
+            std::fabs((p.tailPos[1] - p.headPos[1]) - p.lengthMeters) > 1e-4f ||
+            std::fabs((p.tailPos[2] - p.headPos[2]) - expectedDz) > 1e-4f) {
+            allValid = false;
+            break;
+        }
+    }
+    check(allValid, "generateWeatherParticleBox stays finite, bounded, and sloped under double promotion");
+
+    // 3. TransientFxQueue::step subtracts remainingLifeSec in double and compacts expired items.
+    TransientFxQueue q(8u);
+    TransientVisualFx shortFx{};
+    shortFx.kind = TransientFxKind::ImpactParticle;
+    shortFx.assetStem = "Dirt";
+    shortFx.remainingLifeSec = 0.25f;
+    shortFx.initialLifeSec = 0.25f;
+    TransientVisualFx longFx{};
+    longFx.kind = TransientFxKind::FootprintDecal;
+    longFx.assetStem = "footprint_trex";
+    longFx.remainingLifeSec = 10.0f;
+    longFx.initialLifeSec = 10.0f;
+    q.push(shortFx);
+    q.push(longFx);
+    const std::size_t expired = q.step(0.25f);
+    check(expired == 1u && q.size() == 1u &&
+              q.active().front().assetStem == "footprint_trex" &&
+              std::fabs(q.active().front().remainingLifeSec - 9.75f) < 1e-6f,
+          "TransientFxQueue::step subtracts lifetimes in double and compacts expired FX");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12261,6 +12334,7 @@ int main(int argc, char** argv) {
         testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic();
         testWaterAndWeaponAnimDoublePromotionSynthetic();
         testCelestialAndTodLightingDoublePromotionSynthetic();
+        testWeatherParticleBoxAndFxStepDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

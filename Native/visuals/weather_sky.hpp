@@ -881,23 +881,30 @@ inline float weatherHashUnitFloat(std::uint32_t seed, std::uint32_t index, std::
     return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
 }
 
+inline double wrapSignedBoxDouble(double value, double boxSize) noexcept {
+    if (!std::isfinite(value) || !std::isfinite(boxSize) || boxSize <= 0.0) {
+        return 0.0;
+    }
+    const double halfD = boxSize * 0.5;
+    double w = std::fmod(value + halfD, boxSize);
+    if (!std::isfinite(w)) {
+        return 0.0;
+    }
+    if (w < 0.0) {
+        w += boxSize;
+    }
+    if (w >= boxSize) {
+        w = 0.0;
+    }
+    return w - halfD;
+}
+
 inline float wrapSignedBox(float value, float boxSize) noexcept {
     if (!std::isfinite(value) || !std::isfinite(boxSize) || boxSize <= 0.0f) {
         return 0.0f;
     }
-    const double boxD = static_cast<double>(boxSize);
-    const double halfD = boxD * 0.5;
-    double w = std::fmod(static_cast<double>(value) + halfD, boxD);
-    if (!std::isfinite(w)) {
-        return 0.0f;
-    }
-    if (w < 0.0) {
-        w += boxD;
-    }
-    if (w >= boxD) {
-        w = 0.0;
-    }
-    return static_cast<float>(w - halfD);
+    return static_cast<float>(
+        wrapSignedBoxDouble(static_cast<double>(value), static_cast<double>(boxSize)));
 }
 
 inline std::uint8_t clampRgbDelta(std::uint8_t base, std::int32_t delta) noexcept {
@@ -928,45 +935,57 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
 
     const std::size_t count = static_cast<std::size_t>(desc.activeParticles);
     out.reserve(count);
-    const float minLen = nonNegFinite(desc.minLengthMeters);
-    const float maxLen = std::max(minLen, nonNegFinite(desc.maxLengthMeters));
-    const float box = desc.boxSizeMeters;
-    const float rawFallShift = nonNegFinite(desc.fallRateMps) * nonNegFinite(desc.dropRange);
-    const float fallShift = std::isfinite(rawFallShift) ? rawFallShift : 0.0f;
-    const float driftX = safeFinite(desc.driftXZ[0]);
-    const float driftZ = safeFinite(desc.driftXZ[1]);
-    const float slopeX = safeFinite(desc.streakSlopeXZ[0]);
-    const float slopeZ = safeFinite(desc.streakSlopeXZ[1]);
+    const double minLenD = static_cast<double>(nonNegFinite(desc.minLengthMeters));
+    const double maxLenD = std::max(minLenD, static_cast<double>(nonNegFinite(desc.maxLengthMeters)));
+    const double boxD = static_cast<double>(desc.boxSizeMeters);
+    const double rawFallShiftD = static_cast<double>(nonNegFinite(desc.fallRateMps)) *
+                                 static_cast<double>(nonNegFinite(desc.dropRange));
+    const double fallShiftD = std::isfinite(rawFallShiftD) ? rawFallShiftD : 0.0;
+    const double driftXD = static_cast<double>(safeFinite(desc.driftXZ[0]));
+    const double driftZD = static_cast<double>(safeFinite(desc.driftXZ[1]));
+    const double slopeXD = static_cast<double>(safeFinite(desc.streakSlopeXZ[0]));
+    const double slopeZD = static_cast<double>(safeFinite(desc.streakSlopeXZ[1]));
     const float spriteScale = nonNegFinite(desc.textureScale);
+    const double camXD = static_cast<double>(cameraPos[0]);
+    const double camYD = static_cast<double>(cameraPos[1]);
+    const double camZD = static_cast<double>(cameraPos[2]);
+    constexpr double kMaxFloatD = static_cast<double>(std::numeric_limits<float>::max());
 
     for (std::size_t i = 0; i < count; ++i) {
         const auto idx = static_cast<std::uint32_t>(i);
-        const float uX = detail::weatherHashUnitFloat(seed, idx, 1u);
-        const float uY = detail::weatherHashUnitFloat(seed, idx, 2u);
-        const float uZ = detail::weatherHashUnitFloat(seed, idx, 3u);
-        const float uLen = detail::weatherHashUnitFloat(seed, idx, 4u);
-        const float uInt = detail::weatherHashUnitFloat(seed, idx, 5u);
+        const double uXD = static_cast<double>(detail::weatherHashUnitFloat(seed, idx, 1u));
+        const double uYD = static_cast<double>(detail::weatherHashUnitFloat(seed, idx, 2u));
+        const double uZD = static_cast<double>(detail::weatherHashUnitFloat(seed, idx, 3u));
+        const double uLenD = static_cast<double>(detail::weatherHashUnitFloat(seed, idx, 4u));
+        const double uIntD = static_cast<double>(detail::weatherHashUnitFloat(seed, idx, 5u));
 
-        const float relX = detail::wrapSignedBox((uX - 0.5f) * box + driftX, box);
-        const float relY = detail::wrapSignedBox((uY - 0.5f) * box - fallShift * (0.5f + uLen), box);
-        const float relZ = detail::wrapSignedBox((uZ - 0.5f) * box + driftZ, box);
+        const double relXD = detail::wrapSignedBoxDouble((uXD - 0.5) * boxD + driftXD, boxD);
+        const double relYD =
+            detail::wrapSignedBoxDouble((uYD - 0.5) * boxD - fallShiftD * (0.5 + uLenD), boxD);
+        const double relZD = detail::wrapSignedBoxDouble((uZD - 0.5) * boxD + driftZD, boxD);
 
         WeatherParticleInstance inst{};
         inst.isSprite = desc.isSprite;
-        const auto safeAdd = [](float a, float b) noexcept {
-            const float sum = a + b;
-            return std::isfinite(sum) ? sum : a;
+        const auto safeAddD = [](double a, double b) noexcept {
+            constexpr double kLimit = static_cast<double>(std::numeric_limits<float>::max());
+            const double sum = a + b;
+            return (std::isfinite(sum) && std::fabs(sum) <= kLimit)
+                       ? static_cast<float>(sum)
+                       : static_cast<float>(a);
         };
+        const double headXD = camXD + relXD;
+        const double headYD = camYD + relYD;
+        const double headZD = camZD + relZD;
         inst.headPos = {
-            safeAdd(cameraPos[0], relX),
-            safeAdd(cameraPos[1], relY),
-            safeAdd(cameraPos[2], relZ),
+            safeAddD(camXD, relXD),
+            safeAddD(camYD, relYD),
+            safeAddD(camZD, relZD),
         };
 
         const std::int32_t range = std::max(0, desc.intensityRange);
         const std::int32_t delta = (range > 0)
             ? static_cast<std::int32_t>(std::lround(std::clamp(
-                  (static_cast<double>(uInt) * 2.0 - 1.0) * static_cast<double>(range),
+                  (uIntD * 2.0 - 1.0) * static_cast<double>(range),
                   -static_cast<double>(range),
                   static_cast<double>(range))))
             : 0;
@@ -988,15 +1007,16 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
             inst.lengthMeters = 0.0f;
             inst.spriteScale = spriteScale;
         } else {
-            const float rawLen = minLen + (maxLen - minLen) * uLen;
-            inst.lengthMeters = std::isfinite(rawLen) ? rawLen : minLen;
+            const double rawLenD = minLenD + (maxLenD - minLenD) * uLenD;
+            const double lenD = (std::isfinite(rawLenD) && rawLenD <= kMaxFloatD) ? rawLenD : minLenD;
+            inst.lengthMeters = static_cast<float>(lenD);
             inst.spriteScale = 0.0f;
-            const float dx = -slopeX * inst.lengthMeters;
-            const float dz = -slopeZ * inst.lengthMeters;
+            const double dxD = -slopeXD * lenD;
+            const double dzD = -slopeZD * lenD;
             inst.tailPos = {
-                std::isfinite(dx) ? safeAdd(inst.headPos[0], dx) : inst.headPos[0],
-                safeAdd(inst.headPos[1], inst.lengthMeters),
-                std::isfinite(dz) ? safeAdd(inst.headPos[2], dz) : inst.headPos[2],
+                std::isfinite(dxD) ? safeAddD(headXD, dxD) : inst.headPos[0],
+                safeAddD(headYD, lenD),
+                std::isfinite(dzD) ? safeAddD(headZD, dzD) : inst.headPos[2],
             };
         }
         out.push_back(inst);

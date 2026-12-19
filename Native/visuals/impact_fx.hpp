@@ -1280,7 +1280,10 @@ public:
         std::size_t writeIdx = 0u;
         for (std::size_t i = 0; i < active_.size(); ++i) {
             if (std::isfinite(active_[i].remainingLifeSec)) {
-                active_[i].remainingLifeSec -= dtSec;
+                const double nextLife =
+                    static_cast<double>(active_[i].remainingLifeSec) - static_cast<double>(dtSec);
+                active_[i].remainingLifeSec =
+                    (std::isfinite(nextLife) && nextLife > 0.0) ? static_cast<float>(nextLife) : 0.0f;
             } else {
                 active_[i].remainingLifeSec = 0.0f;
             }

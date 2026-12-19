@@ -71,13 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4661`: `Exit=0`, `Elapsed=7.1s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4662`: **81/81 passed (100%)** in `20.97s` (`Exit=0 Elapsed=21.04`).
-- Promoted `weather_sky.hpp` celestial draw and time-of-day lighting math to `double`:
-  - `buildCelestialObjectDraws`: computes precipitation clamp, `weatherFade`, `horizonFade`, and sun/moon opacity products in `double` before clamping/casting to `float`.
-  - `evaluateTimeOfDayLighting`: computes `sinEl`, `rainDim`, `flashBoost`, `warmth`, and clear/sun/ambient RGB channels in `double` before clamping/casting to `float`.
-  - `evaluateTimeOfDayLightingFromStockFog`: computes `rainDim`, `flashBoost`, and stock fog RGB blending in `double` before clamping/casting to `float`.
-  - `visual_parity_tests.cpp`: added `testCelestialAndTodLightingDoublePromotionSynthetic()`.
+- Build `4664`: `Exit=0`, `Elapsed=7.48s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4665`: **81/81 passed (100%)** in `20.53s` (`Exit=0 Elapsed=20.59`).
+- Promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`:
+  - `wrapSignedBoxDouble` / `wrapSignedBox`: performs signed box wrapping in `double`.
+  - `generateWeatherParticleBox`: computes `fallShift`, `relX/Y/Z`, `headPos`, `lengthMeters`, `dx/dz`, and `tailPos` in `double` with finite float overflow guards.
+  - `TransientFxQueue::step`: subtracts `remainingLifeSec` in `double` before clamping/casting back to `float`.
+  - `visual_parity_tests.cpp`: added `testWeatherParticleBoxAndFxStepDoublePromotionSynthetic()`.
 - Previous: Build `4659` / full CTest `4660` (**81/81 passed**, `20.47s`) — promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`.
 - Previous: Build `4655` / full CTest `4656` (**81/81 passed**, `21.67s`) — promoted `draw_batcher.hpp` flora phase & validator math to `double`, and sanitized wind in `zone_visuals.hpp`.
 - Previous: Build `4652` / full CTest `4653` (**81/81 passed**, `21.21s`) — promoted `WindState` and `evaluateCelestialArc` math to `double` in `weather_sky.hpp`.
