@@ -21243,6 +21243,131 @@ void testCatalogMultiBitMaskFiltersBriefingLimitAndTrophyCardFormatting() {
     CHECK(trophyText.find("Species: TRex (total=1, defeated=1, sedated=0, max=13450.5 lb)") != std::string::npos);
 }
 
+void testGameStateRouterStateChangedEdgeAndNonFiniteSanitization() {
+    using namespace pp::app;
+
+    GameStateRouter router;
+    // Initial steady step has stateChanged == false.
+    const RouterStepInfo initial = router.step(0.016);
+    CHECK(!initial.stateChanged);
+    CHECK(initial.state == AppState::MainMenu);
+    CHECK(approxEq(router.totalAppTimeSeconds(), 0.016, 1e-6));
+    CHECK(approxEq(router.timeInStateSeconds(), 0.016, 1e-6));
+
+    // Non-finite and negative dt values must not poison router clocks.
+    const double nanDt = std::numeric_limits<double>::quiet_NaN();
+    const double posInfDt = std::numeric_limits<double>::infinity();
+    const double negInfDt = -std::numeric_limits<double>::infinity();
+    router.step(nanDt);
+    router.step(posInfDt);
+    router.step(negInfDt);
+    router.step(-0.5);
+    CHECK(std::isfinite(router.totalAppTimeSeconds()));
+    CHECK(std::isfinite(router.timeInStateSeconds()));
+    CHECK(approxEq(router.totalAppTimeSeconds(), 0.016, 1e-6));
+    CHECK(approxEq(router.timeInStateSeconds(), 0.016, 1e-6));
+
+    // Transition sets stateChanged == true for exactly one step.
+    ContractSelection contract{};
+    contract.contractId = "edge_sanitization";
+    contract.title = "Edge Sanitization";
+    contract.zoneFile = "ZoneEdge.zon";
+    CHECK(router.selectContract(contract) == TransitionResult::Ok);
+    const RouterStepInfo afterSelect = router.step(0.01);
+    CHECK(afterSelect.stateChanged);
+    CHECK(afterSelect.state == AppState::ContractBriefing);
+    const RouterStepInfo steadyBrief = router.step(0.01);
+    CHECK(!steadyBrief.stateChanged);
+    CHECK(steadyBrief.state == AppState::ContractBriefing);
+
+    // Loading progress rejects NaN/Inf cleanly.
+    CHECK(router.startLoad() == TransitionResult::Ok);
+    router.setLoadProgress(0.45f);
+    CHECK(approxEq(router.loadProgress(), 0.45f, 1e-5f));
+    router.setLoadProgress(std::numeric_limits<float>::quiet_NaN());
+    CHECK(std::isfinite(router.loadProgress()));
+    CHECK(approxEq(router.loadProgress(), 0.0f, 1e-6f));
+    router.setLoadProgress(std::numeric_limits<float>::infinity());
+    CHECK(std::isfinite(router.loadProgress()));
+    CHECK(approxEq(router.loadProgress(), 0.0f, 1e-6f));
+    router.setLoadProgress(-std::numeric_limits<float>::infinity());
+    CHECK(std::isfinite(router.loadProgress()));
+    CHECK(approxEq(router.loadProgress(), 0.0f, 1e-6f));
+    router.setLoadProgress(1.5f);
+    CHECK(approxEq(router.loadProgress(), 1.0f, 1e-6f));
+
+    // reset() clears pending stateChanged so the next step starts clean.
+    router.reset();
+    const RouterStepInfo afterReset = router.step(0.01);
+    CHECK(!afterReset.stateChanged);
+    CHECK(afterReset.state == AppState::MainMenu);
+    CHECK(approxEq(router.totalAppTimeSeconds(), 0.01, 1e-6));
+}
+
+void testLoadingCoordinatorNonFiniteProgressAndAppShellNonFiniteDt() {
+    using namespace pp::app;
+
+    ShellController controller;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "load_nan_guard";
+    entry.selection.title = "Load NaN Guard";
+    entry.selection.zoneFile = "ZoneNaN.zon";
+    controller.setCatalog({entry});
+    CHECK(controller.selectCatalogContractByIndex(0));
+    CHECK(controller.activateMenuItemId("start_hunt"));
+    CHECK(controller.shell().router().state() == AppState::Loading);
+
+    LoadingCoordinator loader;
+    CHECK(loader.begin(controller));
+
+    // Non-finite stageFraction clamps to stage base (0.0 -> 0.40 for CatalogAssets).
+    CHECK(loader.setStageProgress(controller, LoadStage::CatalogAssets,
+                                  std::numeric_limits<float>::quiet_NaN(), "NaN test"));
+    CHECK(std::isfinite(loader.progress()));
+    CHECK(approxEq(loader.progress(), 0.40f, 1e-5f));
+    CHECK(approxEq(controller.shell().router().loadProgress(), 0.40f, 1e-5f));
+
+    CHECK(loader.setStageProgress(controller, LoadStage::SessionEntities,
+                                  -std::numeric_limits<float>::infinity()));
+    CHECK(std::isfinite(loader.progress()));
+    CHECK(approxEq(loader.progress(), 0.70f, 1e-5f));
+    CHECK(approxEq(controller.shell().router().loadProgress(), 0.70f, 1e-5f));
+
+    // +Inf is non-finite and clamps to 0.0 -> base of Finalize stage (0.90f).
+    CHECK(loader.setStageProgress(controller, LoadStage::Finalize,
+                                  std::numeric_limits<float>::infinity()));
+    CHECK(std::isfinite(loader.progress()));
+    CHECK(approxEq(loader.progress(), 0.90f, 1e-5f));
+    CHECK(approxEq(controller.shell().router().loadProgress(), 0.90f, 1e-5f));
+
+    CHECK(loader.complete(controller));
+    CHECK(controller.shell().router().state() == AppState::LiveHunt);
+
+    // AppShell::advanceFrame must keep router clocks and diagnostics finite on NaN/Inf/-Inf dt.
+    AppShell& shell = controller.shell();
+    shell.resetDiagnostics();
+    int stepCount = 0;
+    auto countStep = [&](double, const FrameInputSnapshot&) { ++stepCount; };
+    RawFrameInput focusedIn{};
+    focusedIn.focused = true;
+
+    const auto rNan = shell.advanceFrame(std::numeric_limits<double>::quiet_NaN(), focusedIn, countStep);
+    const auto rPosInf = shell.advanceFrame(std::numeric_limits<double>::infinity(), focusedIn, countStep);
+    const auto rNegInf = shell.advanceFrame(-std::numeric_limits<double>::infinity(), focusedIn, countStep);
+    CHECK(rNan.stepsExecuted == 0 && rPosInf.stepsExecuted == 0 && rNegInf.stepsExecuted == 0);
+    CHECK(stepCount == 0);
+    CHECK(std::isfinite(shell.router().totalAppTimeSeconds()));
+    CHECK(std::isfinite(shell.router().timeInStateSeconds()));
+    CHECK(std::isfinite(shell.diagnostics().averageClampedDtSeconds()));
+    CHECK(std::isfinite(shell.diagnostics().lastInterpolationAlpha));
+
+    const auto rOk = shell.advanceFrame(1.0 / 60.0, focusedIn, countStep);
+    CHECK(rOk.stepsExecuted == 1);
+    CHECK(stepCount == 1);
+    CHECK(std::isfinite(shell.router().totalAppTimeSeconds()));
+    CHECK(shell.router().totalAppTimeSeconds() > 0.0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -21463,6 +21588,8 @@ int main(int argc, char** argv) {
             testHudStatusPauseFooterAndWeaponBarReboundAspectClipAcrossDevices();
             testWin32WheelFlipCaptureChangedSysKeyKillFocusAndRawScaleClamp();
             testCatalogMultiBitMaskFiltersBriefingLimitAndTrophyCardFormatting();
+            testGameStateRouterStateChangedEdgeAndNonFiniteSanitization();
+            testLoadingCoordinatorNonFiniteProgressAndAppShellNonFiniteDt();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -2,6 +2,7 @@
 
 #include "app/shell_controller.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -124,7 +125,7 @@ public:
             return false;
         }
         float clamped = stageFraction;
-        if (clamped < 0.0f) clamped = 0.0f;
+        if (!std::isfinite(clamped) || clamped < 0.0f) clamped = 0.0f;
         if (clamped > 1.0f) clamped = 1.0f;
 
         const float base = loadStageBaseProgress(stage);

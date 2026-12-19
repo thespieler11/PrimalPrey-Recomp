@@ -2,6 +2,7 @@
 
 #include "core/field_objectives.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -193,7 +194,7 @@ public:
     }
 
     void setLoadProgress(float progress) noexcept {
-        if (progress < 0.0f) {
+        if (!std::isfinite(progress) || progress < 0.0f) {
             loadProgress_ = 0.0f;
         } else if (progress > 1.0f) {
             loadProgress_ = 1.0f;
@@ -342,12 +343,14 @@ public:
 
     RouterStepInfo step(double dtSeconds) noexcept {
         RouterStepInfo info{};
-        const double safeDt = (dtSeconds > 0.0) ? dtSeconds : 0.0;
+        const double safeDt = (std::isfinite(dtSeconds) && dtSeconds > 0.0) ? dtSeconds : 0.0;
         totalAppTimeSeconds_ += safeDt;
         timeInStateSeconds_ += safeDt;
         ticksInState_ += 1;
 
         info.state = state_;
+        info.stateChanged = pendingStateChanged_;
+        pendingStateChanged_ = false;
         info.shouldStepSim = shouldStepSimulation();
         info.releaseInputs = consumeInputRelease();
         return info;
@@ -357,6 +360,7 @@ public:
         state_ = AppState::MainMenu;
         focused_ = true;
         pendingInputRelease_ = false;
+        pendingStateChanged_ = false;
         timeInStateSeconds_ = 0.0;
         totalAppTimeSeconds_ = 0.0;
         ticksInState_ = 0;
@@ -375,6 +379,7 @@ private:
             return TransitionResult::InvalidTransition;
         }
         state_ = next;
+        pendingStateChanged_ = true;
         timeInStateSeconds_ = 0.0;
         ticksInState_ = 0;
         // Release held inputs whenever leaving live gameplay or entering a menu/exit state.
@@ -391,6 +396,7 @@ private:
     AppState state_ = AppState::MainMenu;
     bool focused_ = true;
     bool pendingInputRelease_ = false;
+    bool pendingStateChanged_ = false;
     double timeInStateSeconds_ = 0.0;
     double totalAppTimeSeconds_ = 0.0;
     std::uint64_t ticksInState_ = 0;
