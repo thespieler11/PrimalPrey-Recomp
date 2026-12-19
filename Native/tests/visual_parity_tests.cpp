@@ -6141,6 +6141,69 @@ void testDinoSpeciesSkinSwapAndStatsSynthetic() {
     check(getDinoField380(stats) == 17, "vtable[41] returns field380 (+0x380)");
 }
 
+void testDinoTickDamageAndCommandsSynthetic() {
+    using namespace pp::visuals;
+
+    // SDinosaur::vtable[24] (0x0044A9A7) 10 Hz update tick gate
+    DinoTickGateInput tick{};
+    tick.tickTimerSec = 0.08f;
+    tick.dtSec = 0.03f;
+    auto r = stepDinoTickGate(tick);
+    check(!r.shouldUpdate && std::fabs(r.nextTickTimerSec - 0.05f) < 1e-5f,
+          "dino tick gate skips while timer remains positive");
+
+    tick.dtSec = 0.08f;
+    tick.isActive = true;
+    tick.animSlot = 2;
+    tick.hasBrain = true;
+    tick.expireAtMs = 5000u;
+    tick.nowMs = 5001u;
+    r = stepDinoTickGate(tick);
+    check(r.shouldUpdate && r.shouldUpdateBrain && r.shouldExpire &&
+              std::fabs(r.nextTickTimerSec - kStockDinoTickIntervalSec) < 1e-5f,
+          "dino tick gate resets to 0.1s, updates brain, and flags expiry");
+
+    tick.animSlot = kStockDinoTerminalSlotA; // 11
+    r = stepDinoTickGate(tick);
+    check(!r.shouldUpdate && std::fabs(r.nextTickTimerSec - kStockDinoTickIntervalSec) < 1e-5f,
+          "dino tick gate skips terminal slot 11");
+
+    tick.animSlot = kStockDinoTerminalSlotB; // 12
+    r = stepDinoTickGate(tick);
+    check(!r.shouldUpdate, "dino tick gate skips terminal slot 12");
+
+    tick.animSlot = 2;
+    tick.isActive = false;
+    r = stepDinoTickGate(tick);
+    check(!r.shouldUpdate, "dino tick gate skips inactive dinosaur");
+
+    // SDinosaur::vtable[27] (0x0044B8E8) hit-damage scaling
+    DinoHitDamageInput dmg{};
+    auto d = computeDinoHitDamage(dmg);
+    check(!d.triggersBrainReact && std::fabs(d.finalDamage - kStockDinoFallbackDamage) < 1e-5f,
+          "dino hit damage defaults to 400.0f fallback when hit info absent");
+
+    dmg.hasHitInfo = true;
+    dmg.baseDamage = 2.0f;
+    dmg.hasBrain = true;
+    d = computeDinoHitDamage(dmg);
+    check(std::fabs(d.damageScale - 1.0f) < 1e-5f &&
+              std::fabs(d.finalDamage - 2.0f) < 1e-5f && d.triggersBrainReact,
+          "dino hit damage scales by 1.0f default and triggers brain react above 1.0f");
+
+    dmg.hasDamageScaleOverride = true;
+    dmg.damageScaleOverride = 0.5f;
+    d = computeDinoHitDamage(dmg);
+    check(std::fabs(d.finalDamage - 1.0f) < 1e-5f && !d.triggersBrainReact,
+          "dino hit damage does not trigger brain react at <= 1.0f threshold");
+
+    // SDinosaur::vtable[8] (0x0044DCA3) command strings
+    check(classifyDinoCommand(kStockDinoCmdKill) == DinoCommandKind::Kill &&
+              classifyDinoCommand(kStockDinoCmdBrandNewFunk) == DinoCommandKind::BrandNewFunk &&
+              classifyDinoCommand("other") == DinoCommandKind::Unknown,
+          "dino command classifier matches verified vtable[8] strings");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6234,6 +6297,7 @@ int main(int argc, char** argv) {
         testDinoAnimGateAndStepCursorSynthetic();
         testDinoVocalTimerAndLookTrackSynthetic();
         testDinoSpeciesSkinSwapAndStatsSynthetic();
+        testDinoTickDamageAndCommandsSynthetic();
     }
 
     if (g_failures != 0) {

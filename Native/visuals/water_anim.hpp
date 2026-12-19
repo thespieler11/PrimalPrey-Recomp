@@ -1118,6 +1118,107 @@ inline std::int32_t getDinoField380(const DinoInstanceStats& stats) noexcept {
     return stats.field380;
 }
 
+// Verified SDinosaur::vtable[24] (0x0044A9A7, vt=0x005C1EA4) 10 Hz update tick gate:
+// decrements timer ([this+0x1e8]) by dt; skips while timer > 0.0f (0x005C0F10),
+// then resets timer to 0.1f (0x3dcccccd), checks active flag (0x410aa0), skips
+// terminal anim slots 11 (0xb) / 12 (0xc) at [this+0x234], and flags expiry when
+// [this+0x37c] > 0 && nowMs > [this+0x37c].
+inline constexpr float kStockDinoTickIntervalSec = 0.1f; // 0x3dcccccd at 0x0044AA20
+inline constexpr std::int32_t kStockDinoTerminalSlotA = 11; // 0xb at 0x0044AA48
+inline constexpr std::int32_t kStockDinoTerminalSlotB = 12; // 0xc at 0x0044AA55
+
+struct DinoTickGateInput {
+    float tickTimerSec = 0.0f;      // [this+0x1e8]
+    float dtSec = 0.0f;             // [ebp+8]
+    bool isActive = true;           // 0x410aa0()
+    std::int32_t animSlot = 0;      // [this+0x234]
+    std::uint32_t expireAtMs = 0;   // [this+0x37c]
+    std::uint32_t nowMs = 0;        // timeGetTime() ([0x005C0084])
+    bool hasBrain = false;          // [this+0x1b0]
+};
+
+struct DinoTickGateResult {
+    float nextTickTimerSec = 0.0f;
+    bool shouldUpdate = false;
+    bool shouldExpire = false;      // call 0x44c680
+    bool shouldUpdateBrain = false; // call brain->update(dt) at 0x452819
+};
+
+inline DinoTickGateResult stepDinoTickGate(const DinoTickGateInput& in) noexcept {
+    DinoTickGateResult out{};
+    const float remaining = in.tickTimerSec - in.dtSec;
+    if (remaining > 0.0f) {
+        out.nextTickTimerSec = remaining;
+        return out;
+    }
+    out.nextTickTimerSec = kStockDinoTickIntervalSec;
+    if (!in.isActive ||
+        in.animSlot == kStockDinoTerminalSlotA ||
+        in.animSlot == kStockDinoTerminalSlotB) {
+        return out;
+    }
+    out.shouldUpdate = true;
+    out.shouldExpire = (in.expireAtMs > 0u && in.nowMs > in.expireAtMs);
+    out.shouldUpdateBrain = in.hasBrain;
+    return out;
+}
+
+// Verified SDinosaur::vtable[27] (0x0044B8E8, vt=0x005C1EA4) hit-damage scaling:
+// reads "DamageScale" (0x005F2C0C, default 1.0f = 0x3f800000), multiplies by
+// projectile baseDamage ([edx+0x18]), and uses 400.0f (0x43c80000) fallback before
+// hit resolution. Brain hit-reaction checks scaledDamage > 1.0f (0x005C0EE8).
+inline constexpr std::string_view kStockDinoDamageScaleKey = "DamageScale"; // 0x005F2C0C
+inline constexpr float kStockDinoFallbackDamage = 400.0f;                 // 0x43c80000 at 0x0044B90D
+inline constexpr float kStockDinoDefaultDamageScale = 1.0f;               // 0x3f800000 at 0x0044B933
+inline constexpr float kStockDinoHitReactDamageThreshold = 1.0f;          // 0x005C0EE8 xref 0x0044BA36
+
+struct DinoHitDamageInput {
+    bool hasHitInfo = false;
+    bool hasDamageScaleOverride = false;
+    float damageScaleOverride = kStockDinoDefaultDamageScale;
+    float baseDamage = 0.0f;
+    bool hasBrain = false;
+};
+
+struct DinoHitDamageResult {
+    float damageScale = kStockDinoDefaultDamageScale;
+    float finalDamage = kStockDinoFallbackDamage;
+    bool triggersBrainReact = false;
+};
+
+inline DinoHitDamageResult computeDinoHitDamage(const DinoHitDamageInput& in) noexcept {
+    DinoHitDamageResult out{};
+    if (!in.hasHitInfo) {
+        return out;
+    }
+    out.damageScale = in.hasDamageScaleOverride
+        ? in.damageScaleOverride
+        : kStockDinoDefaultDamageScale;
+    out.finalDamage = out.damageScale * in.baseDamage;
+    out.triggersBrainReact = in.hasBrain && (out.finalDamage > kStockDinoHitReactDamageThreshold);
+    return out;
+}
+
+// Verified SDinosaur::vtable[8] (0x0044DCA3, vt=0x005C1EA4) command strings.
+inline constexpr std::string_view kStockDinoCmdKill = "kill";                 // 0x005F2C54
+inline constexpr std::string_view kStockDinoCmdBrandNewFunk = "brandnewfunk"; // 0x005F2C5C
+
+enum class DinoCommandKind : std::uint8_t {
+    Unknown = 0,
+    Kill = 1,
+    BrandNewFunk = 2,
+};
+
+inline DinoCommandKind classifyDinoCommand(std::string_view cmd) noexcept {
+    if (cmd == kStockDinoCmdKill) {
+        return DinoCommandKind::Kill;
+    }
+    if (cmd == kStockDinoCmdBrandNewFunk) {
+        return DinoCommandKind::BrandNewFunk;
+    }
+    return DinoCommandKind::Unknown;
+}
+
 // Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
 // dinosaur .ssm models without altering the 9-state DinoAnimState enum:
 //   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)
