@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6061`: all targets compiled and linked cleanly (`Exit=0`, `10.51s`).
+- Full CTest run `6062`: **81/81 passed (100%)** (`21.35 sec`; `menus_saves_synthetic` `2.84 sec`).
+- Earlier runs: `6059` (build failed: test struct typos `HuntScript`/`MissionDef`/`ProjectilesScript`/`ProjectileDef`/`EquipmentDef`), `6060` (build failed: nonexistent `EquipmentUiMetadata::hasUiMetadata` in new test; removed before `6061`).
 - Build `6057`: all targets compiled and linked cleanly (`Exit=0`, `10.67s`).
 - Full CTest run `6058`: **81/81 passed (100%)** (`21.18 sec`; `menus_saves_synthetic` `2.83 sec`).
 - Earlier run: `6056` (build failed: `menus_saves_tests.cpp` referenced `pp::ui::detail::store_assets::trimAscii`; added `using ::pp::ui::trimAscii;` alias in `store_assets.hpp` before `6057`).

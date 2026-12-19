@@ -33,8 +33,7 @@ inline constexpr bool hasNonWhitespace(std::string_view s) noexcept {
 }
 
 inline std::optional<std::int32_t> parseInt32(std::string_view s) noexcept {
-    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
-    while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    s = trimAscii(s);
     if (s.empty()) return std::nullopt;
     std::size_t i = 0;
     bool negative = false;
@@ -245,18 +244,20 @@ struct CareerCatalog {
                 continue;
             }
             ContractEntry entry;
-            entry.objectName = m.objectName;
-            entry.displayName = hasNonWhitespace(m.displayName) ? m.displayName : m.objectName;
-            entry.mapName = m.mapName;
+            entry.objectName = std::string(trimAscii(m.objectName));
+            entry.displayName = hasNonWhitespace(m.displayName)
+                                    ? std::string(trimAscii(m.displayName))
+                                    : entry.objectName;
+            entry.mapName = std::string(trimAscii(m.mapName));
             entry.isRandom = m.isRandom;
             entry.isTrophyHunt = m.isTrophyHunt;
             entry.triggerCount = static_cast<int>(m.triggers.size());
 
             if (auto it = m.resolvedFields.find("desc"); it != m.resolvedFields.end()) {
-                entry.description = it->second;
+                entry.description = std::string(trimAscii(it->second));
             }
             if (auto it = m.resolvedFields.find("dinodesc"); it != m.resolvedFields.end()) {
-                entry.dinoDesc = it->second;
+                entry.dinoDesc = std::string(trimAscii(it->second));
             }
             if (m.resolvedFields.find("timeofday") != m.resolvedFields.end()) {
                 char buf[8]{};
@@ -282,10 +283,10 @@ struct CareerCatalog {
             entry.rewardCredits = static_cast<std::int32_t>(paySum);
 
             // Derive episode/sub-episode from MissionXY naming (e.g. Mission11 -> ep 1, sub 1).
-            if (m.objectName.size() >= 9 &&
-                detail::hunt::iequalsAscii(std::string_view(m.objectName).substr(0, 7), "Mission")) {
-                const char c1 = m.objectName[7];
-                const char c2 = m.objectName[8];
+            if (entry.objectName.size() >= 9 &&
+                detail::hunt::iequalsAscii(std::string_view(entry.objectName).substr(0, 7), "Mission")) {
+                const char c1 = entry.objectName[7];
+                const char c2 = entry.objectName[8];
                 if (c1 >= '1' && c1 <= '4') entry.requiredBaseEpisode = c1 - '0';
                 if (c2 >= '1' && c2 <= '3') entry.requiredSubEpisode = c2 - '0';
             }
@@ -299,34 +300,38 @@ struct CareerCatalog {
             }
             StoreItem item;
             item.kind = StoreItem::Kind::Weapon;
-            item.id = p.id;
-            item.displayName = hasNonWhitespace(p.ui.displayName) ? p.ui.displayName : p.id;
-            item.description = p.ui.description;
+            item.id = std::string(trimAscii(p.id));
+            item.displayName = hasNonWhitespace(p.ui.displayName)
+                                   ? std::string(trimAscii(p.ui.displayName))
+                                   : item.id;
+            item.description = std::string(trimAscii(p.ui.description));
             item.price = p.ui.price;
             item.uiRangeBar = p.ui.uiRangeBar;
             item.uiStunBar = p.ui.uiStunBar;
             item.uiAmmoBar = p.ui.uiAmmoBar;
             item.baseEpisode = static_cast<int>(p.ui.baseEpisode);
             item.subEpisode = static_cast<int>(p.ui.subEpisode);
-            item.ssmSource = p.ui.ssmSource;
-            item.ssmName = p.ui.ssmName;
+            item.ssmSource = std::string(trimAscii(p.ui.ssmSource));
+            item.ssmName = std::string(trimAscii(p.ui.ssmName));
             cat.weapons.push_back(std::move(item));
         }
 
         for (const auto& e : equip.items) {
             StoreItem item;
             item.kind = StoreItem::Kind::Equipment;
-            item.id = e.id;
-            item.displayName = hasNonWhitespace(e.ui.displayName) ? e.ui.displayName : e.id;
-            item.description = e.ui.description;
+            item.id = std::string(trimAscii(e.id));
+            item.displayName = hasNonWhitespace(e.ui.displayName)
+                                   ? std::string(trimAscii(e.ui.displayName))
+                                   : item.id;
+            item.description = std::string(trimAscii(e.ui.description));
             item.price = e.ui.price;
             item.uiRangeBar = e.ui.uiRangeBar;
             item.uiStunBar = e.ui.uiStunBar;
             item.uiAmmoBar = e.ui.uiAmmoBar;
             item.baseEpisode = static_cast<int>(e.ui.baseEpisode);
             item.subEpisode = static_cast<int>(e.ui.subEpisode);
-            item.ssmSource = e.ui.ssmSource;
-            item.ssmName = e.ui.ssmName;
+            item.ssmSource = std::string(trimAscii(e.ui.ssmSource));
+            item.ssmName = std::string(trimAscii(e.ui.ssmName));
             cat.equipment.push_back(std::move(item));
         }
 

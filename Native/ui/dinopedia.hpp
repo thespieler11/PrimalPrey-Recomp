@@ -317,7 +317,7 @@ public:
             DinopediaCard card;
             card.speciesName = rawObjs[i].name;
             card.parentGroup = rawObjs[i].parent;
-            card.description = getString(merged, "desc");
+            card.description = std::string(detail::dinopedia::trimAscii(getString(merged, "desc")));
             card.isCarnivore = getBool(merged, "carnivore") || resolved.carnivoreAncestor;
             card.walkSpeed = getDouble(merged, "walkspeed");
             card.runSpeed = getDouble(merged, "runspeed");

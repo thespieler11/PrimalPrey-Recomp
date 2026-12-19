@@ -15444,14 +15444,16 @@ void testDinopediaAsciiTrimming() {
     const DinopediaCatalog catalog = DinopediaCatalog::buildFromSss(sss);
     const auto* raptor = catalog.find(" \t raptor \t ");
     pp::require(raptor != nullptr &&
+                    raptor->description == "Fast pack hunter" &&
                     raptor->herdSizeMin == 2 && raptor->herdSizeMax == 5 &&
                     raptor->weightLbs.valid && raptor->weightLbs.minValue() == 100 &&
                     raptor->weightLbs.maxValue() == 160,
-                "dinopedia-trim: DinopediaCatalog should trim find() lookups and parse valid stats");
+                "dinopedia-trim: DinopediaCatalog should trim find() lookups/description and parse valid stats");
 
     const auto* compy = catalog.find("compy");
-    pp::require(compy != nullptr && compy->herdSizeMin == 0 && compy->herdSizeMax == 0,
-                "dinopedia-trim: leading-space herdsize string stays rejected");
+    pp::require(compy != nullptr && compy->description.empty() &&
+                    compy->herdSizeMin == 0 && compy->herdSizeMax == 0,
+                "dinopedia-trim: whitespace-only description trims empty and leading-space herdsize stays rejected");
 
     const auto vm = pp::ui::buildDinopediaView(catalog);
     pp::require(vm.rows.size() == 2u, "dinopedia-trim: expected 2 Dinopedia rows");
@@ -15896,6 +15898,59 @@ void testCareerFlowAsciiTrimming() {
                     flow.lastOutcome()->trophy->mapName == "Jungle" &&
                     flow.lastOutcome()->trophy->missionName == "Mission11",
                 "career-trim: lastOutcome trophy fields trimmed and blank sex defaulted");
+
+    pp::MissionScript missions;
+    pp::MissionSpec paddedMission;
+    paddedMission.objectName = "  Mission23  ";
+    paddedMission.displayName = "   \t ";
+    paddedMission.mapName = "  Swamp  ";
+    paddedMission.resolvedFields["desc"] = "  Track the target  ";
+    paddedMission.resolvedFields["dinodesc"] = "\tStego\r\n";
+    missions.missions.push_back(paddedMission);
+
+    pp::ProjectileScript projectiles;
+    pp::ProjectileSpec paddedWeapon;
+    paddedWeapon.id = "  rifle_2  ";
+    paddedWeapon.ui.hasUiMetadata = true;
+    paddedWeapon.ui.displayName = "  Heavy Rifle  ";
+    paddedWeapon.ui.description = "\tLong range\r\n";
+    paddedWeapon.ui.ssmSource = "  weapons/heavy.ssm  ";
+    paddedWeapon.ui.ssmName = "  heavy  ";
+    projectiles.projectiles.push_back(paddedWeapon);
+
+    pp::EquipmentScript equip;
+    pp::EquipmentSpec paddedEquip;
+    paddedEquip.id = "  lure_1  ";
+    paddedEquip.ui.displayName = "   \t ";
+    paddedEquip.ui.description = "  Draws prey  ";
+    paddedEquip.ui.ssmSource = "  equip/lure.ssm  ";
+    paddedEquip.ui.ssmName = "  lure  ";
+    equip.items.push_back(paddedEquip);
+
+    const CareerCatalog built = CareerCatalog::build(missions, projectiles, equip);
+    pp::require(built.contracts.size() == 1u &&
+                    built.contracts[0].objectName == "Mission23" &&
+                    built.contracts[0].displayName == "Mission23" &&
+                    built.contracts[0].mapName == "Swamp" &&
+                    built.contracts[0].description == "Track the target" &&
+                    built.contracts[0].dinoDesc == "Stego" &&
+                    built.contracts[0].requiredBaseEpisode == 2 &&
+                    built.contracts[0].requiredSubEpisode == 3,
+                "career-trim: CareerCatalog::build trims contract fields and derives episode from trimmed objectName");
+    pp::require(built.weapons.size() == 1u &&
+                    built.weapons[0].id == "rifle_2" &&
+                    built.weapons[0].displayName == "Heavy Rifle" &&
+                    built.weapons[0].description == "Long range" &&
+                    built.weapons[0].ssmSource == "weapons/heavy.ssm" &&
+                    built.weapons[0].ssmName == "heavy",
+                "career-trim: CareerCatalog::build trims weapon StoreItem fields");
+    pp::require(built.equipment.size() == 1u &&
+                    built.equipment[0].id == "lure_1" &&
+                    built.equipment[0].displayName == "lure_1" &&
+                    built.equipment[0].description == "Draws prey" &&
+                    built.equipment[0].ssmSource == "equip/lure.ssm" &&
+                    built.equipment[0].ssmName == "lure",
+                "career-trim: CareerCatalog::build trims equipment StoreItem fields and falls back blank displayName");
 }
 
 int main(int argc, char** argv) {
