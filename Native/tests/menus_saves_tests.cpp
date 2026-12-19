@@ -16043,6 +16043,106 @@ void testScreenViewModelLookupsAndBlankEntryGating() {
                 "layouts-blank: blank-only directives omit clear_layouts action");
 }
 
+void testSandboxScriptLookupTrimmingAndBlankGuards() {
+    using namespace pp::profile;
+
+    // 1) `set` helpers trim ASCII whitespace and reject blank keys/prefixes on removal.
+    pp::SaveScript setScript;
+    upsertSetRecord(setScript, "cl_hud", "1", false);
+    upsertSetInt(setScript, "cl_fov", 90, false);
+    upsertSetRecord(setScript, "snd_music", "1", false);
+
+    pp::require(getLastSetValue(setScript, "  cl_hud \t") == std::optional<std::string>("1"),
+                "sandbox-trim: getLastSetValue trims ASCII whitespace");
+    pp::require(!getLastSetValue(setScript, "").has_value() &&
+                    !getLastSetValue(setScript, "   \t\r\n").has_value(),
+                "sandbox-trim: getLastSetValue returns nullopt on blank keys");
+    pp::require(getLastSetInt(setScript, "\t cl_fov \r\n") == std::optional<std::int32_t>(90),
+                "sandbox-trim: getLastSetInt trims ASCII whitespace");
+    pp::require(!getLastSetInt(setScript, "   ").has_value(),
+                "sandbox-trim: getLastSetInt returns nullopt on blank keys");
+    pp::require(hasSetKey(setScript, "  snd_music  ") && !hasSetKey(setScript, "   "),
+                "sandbox-trim: hasSetKey trims and rejects blank keys");
+    pp::require(findSetKeysWithPrefix(setScript, "  cl_  ").size() == 2u &&
+                    countSetKeysWithPrefix(setScript, "\tcl_\n") == 2u,
+                "sandbox-trim: prefix lookup/count trim ASCII whitespace");
+    pp::require(findSetKeysWithPrefix(setScript, "   \t ").size() == 3u,
+                "sandbox-trim: whitespace-only prefix matches all active set keys");
+    pp::require(!removeSetRecord(setScript, "   \t") &&
+                    removeSetKeysWithPrefix(setScript, "   \r\n") == 0u,
+                "sandbox-trim: blank set removal queries are no-ops");
+    pp::require(removeSetRecord(setScript, "  snd_music  ") && !hasSetKey(setScript, "snd_music"),
+                "sandbox-trim: removeSetRecord trims ASCII whitespace");
+    pp::require(removeSetKeysWithPrefix(setScript, "  cl_ ") == 2u &&
+                    countSetRecords(setScript) == 0u,
+                "sandbox-trim: removeSetKeysWithPrefix trims ASCII whitespace");
+
+    // 2) `bind` helpers trim ASCII whitespace and reject blank keys/commands.
+    pp::SaveScript bindScript;
+    upsertBindRecord(bindScript, "w", "forward", "", true);
+    upsertBindRecord(bindScript, "r", "reload", "crouch", true);
+
+    pp::require(findBindRecords(bindScript, "  r \t").size() == 1u &&
+                    getLastBindRecord(bindScript, "  r  ").has_value() &&
+                    getLastBindRecord(bindScript, "  r  ")->primaryCommand == "reload",
+                "sandbox-trim: bind key lookup trims ASCII whitespace");
+    pp::require(findBindRecords(bindScript, "   \t ").empty() &&
+                    !getLastBindRecord(bindScript, "").has_value(),
+                "sandbox-trim: bind key lookup returns empty on blank queries");
+    pp::require(findBindKeysForCommand(bindScript, "  crouch  ") == std::vector<std::string>{"r"} &&
+                    isCommandBound(bindScript, "\t reload \r\n") &&
+                    countBindsForCommand(bindScript, "  forward ") == 1u,
+                "sandbox-trim: bind command queries trim ASCII whitespace");
+    pp::require(findBindKeysForCommand(bindScript, "   ").empty() &&
+                    !isCommandBound(bindScript, "   \t") &&
+                    countBindsForCommand(bindScript, "\r\n") == 0u,
+                "sandbox-trim: bind command queries reject blank input");
+    pp::require(!removeBindRecord(bindScript, "   ") &&
+                    removeBindsForCommand(bindScript, "  \t ") == 0u,
+                "sandbox-trim: blank bind removals are no-ops");
+    pp::require(removeBindsForCommand(bindScript, "  reload  ") == 1u &&
+                    getLastBindRecord(bindScript, "r")->primaryCommand == "crouch",
+                "sandbox-trim: removeBindsForCommand trims ASCII whitespace and promotes secondary");
+    pp::require(removeBindRecord(bindScript, "  w  ") && !getLastBindRecord(bindScript, "w").has_value(),
+                "sandbox-trim: removeBindRecord trims ASCII whitespace");
+
+    // 3) `layout` helpers trim ASCII whitespace and reject blank targets/modes/screenRefs.
+    pp::SaveScript layoutScript;
+    upsertLayoutRecord(layoutScript, "s", "main", "mainmenu.scr", false);
+    upsertLayoutRecord(layoutScript, "h", "credits", "screens.scr:credits", false);
+
+    pp::require(findLayoutRecords(layoutScript, "  main \t").size() == 1u &&
+                    getLastLayoutRecord(layoutScript, "  credits  ").has_value() &&
+                    hasLayoutTarget(layoutScript, "\t main \n"),
+                "sandbox-trim: layout target lookup trims ASCII whitespace");
+    pp::require(findLayoutRecords(layoutScript, "   ").empty() &&
+                    !hasLayoutTarget(layoutScript, "  \t\r\n"),
+                "sandbox-trim: layout target lookup rejects blank queries");
+    pp::require(findLayoutTargetsForMode(layoutScript, "  s  ") == std::vector<std::string>{"main"} &&
+                    findLayoutTargetsForScreenRef(layoutScript, "  screens.scr:credits ") ==
+                        std::vector<std::string>{"credits"} &&
+                    isScreenRefUsed(layoutScript, "  mainmenu.scr  ") &&
+                    countLayoutsForScreenRef(layoutScript, "\t mainmenu.scr ") == 1u &&
+                    countLayoutsForMode(layoutScript, "  h ") == 1u,
+                "sandbox-trim: layout mode/screenRef queries trim ASCII whitespace");
+    pp::require(findLayoutTargetsForMode(layoutScript, "   ").empty() &&
+                    findLayoutTargetsForScreenRef(layoutScript, "   ").empty() &&
+                    !isScreenRefUsed(layoutScript, "   ") &&
+                    countLayoutsForScreenRef(layoutScript, "   ") == 0u &&
+                    countLayoutsForMode(layoutScript, "   ") == 0u,
+                "sandbox-trim: layout mode/screenRef queries reject blank input");
+    pp::require(!removeLayoutRecord(layoutScript, "   ") &&
+                    removeLayoutsForMode(layoutScript, "   ") == 0u &&
+                    removeLayoutsForScreenRef(layoutScript, "   ") == 0u,
+                "sandbox-trim: blank layout removals are no-ops");
+    pp::require(removeLayoutsForMode(layoutScript, "  h  ") == 1u &&
+                    !hasLayoutTarget(layoutScript, "credits"),
+                "sandbox-trim: removeLayoutsForMode trims ASCII whitespace");
+    pp::require(removeLayoutsForScreenRef(layoutScript, "  mainmenu.scr  ") == 1u &&
+                    countLayoutRecords(layoutScript) == 0u,
+                "sandbox-trim: removeLayoutsForScreenRef trims ASCII whitespace");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16187,6 +16287,7 @@ int main(int argc, char** argv) {
         testDiffProfileStatesAsciiTrimming();
         testCareerFlowAsciiTrimming();
         testScreenViewModelLookupsAndBlankEntryGating();
+        testSandboxScriptLookupTrimmingAndBlankGuards();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

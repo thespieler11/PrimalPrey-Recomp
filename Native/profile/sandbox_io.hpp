@@ -555,7 +555,11 @@ inline void upsertSetInt(SaveScript& script, std::string_view key, std::int32_t 
 }
 
 inline std::optional<std::string> getLastSetValue(const SaveScript& script, std::string_view key) {
-    const auto matches = findSetRecords(script, key);
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    const auto matches = findSetRecords(script, trimmed);
     if (matches.empty()) {
         return std::nullopt;
     }
@@ -563,7 +567,11 @@ inline std::optional<std::string> getLastSetValue(const SaveScript& script, std:
 }
 
 inline std::optional<std::int32_t> getLastSetInt(const SaveScript& script, std::string_view key) {
-    const auto matches = findSetRecords(script, key);
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    const auto matches = findSetRecords(script, trimmed);
     if (matches.empty()) {
         return std::nullopt;
     }
@@ -606,7 +614,8 @@ inline bool hasSetKey(const SaveScript& script, std::string_view key) {
 // Removes all `set <key> <value>` entries matching <key> while preserving
 // `bind`, `layout`, and other `set` records. Returns true if any entry was removed.
 inline bool removeSetRecord(SaveScript& script, std::string_view key) {
-    if (key.empty()) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
         return false;
     }
     const std::size_t before = script.entries.size();
@@ -614,7 +623,7 @@ inline bool removeSetRecord(SaveScript& script, std::string_view key) {
         std::remove_if(script.entries.begin(), script.entries.end(),
                        [&](const ScriptEntry& e) {
                            return e.kind == ScriptKind::set && e.args.size() == 2u &&
-                                  e.args[0].text == key;
+                                  e.args[0].text == trimmed;
                        }),
         script.entries.end());
     return script.entries.size() != before;
@@ -673,9 +682,10 @@ inline bool copySetRecord(SaveScript& script,
 // last-wins semantics. Empty prefix returns all unique active `set` keys.
 inline std::vector<std::string> findSetKeysWithPrefix(const SaveScript& script,
                                                       std::string_view prefix) {
+    const std::string_view trimmed = detail::trimAscii(prefix);
     std::vector<std::string> keys;
     for (const auto& rec : listSetRecords(script)) {
-        if (prefix.empty() || rec.key.rfind(prefix, 0) == 0) {
+        if (trimmed.empty() || rec.key.rfind(trimmed, 0) == 0) {
             keys.push_back(rec.key);
         }
     }
@@ -693,15 +703,16 @@ inline std::size_t countSetKeysWithPrefix(const SaveScript& script,
 // (use removeAllSetRecords to clear all). Returns the number of entries removed.
 inline std::size_t removeSetKeysWithPrefix(SaveScript& script,
                                            std::string_view prefix) {
-    if (prefix.empty()) {
+    const std::string_view trimmed = detail::trimAscii(prefix);
+    if (trimmed.empty()) {
         return 0;
     }
     const std::size_t before = script.entries.size();
     script.entries.erase(
         std::remove_if(script.entries.begin(), script.entries.end(),
-                       [prefix](const ScriptEntry& e) {
+                       [trimmed](const ScriptEntry& e) {
                            return e.kind == ScriptKind::set && e.args.size() == 2u &&
-                                  e.args[0].text.rfind(prefix, 0) == 0;
+                                  e.args[0].text.rfind(trimmed, 0) == 0;
                        }),
         script.entries.end());
     return before - script.entries.size();
@@ -956,10 +967,14 @@ struct BindRecord {
 };
 
 inline std::vector<BindRecord> findBindRecords(const SaveScript& script, std::string_view key) {
+    const std::string_view trimmed = detail::trimAscii(key);
     std::vector<BindRecord> matches;
+    if (trimmed.empty()) {
+        return matches;
+    }
     for (const auto& entry : script.entries) {
         if (entry.kind == ScriptKind::bind && entry.args.size() == 3u &&
-            entry.args[0].text == key) {
+            entry.args[0].text == trimmed) {
             matches.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
         }
     }
@@ -1040,13 +1055,17 @@ inline void upsertBindRecord(SaveScript& script,
 }
 
 inline bool removeBindRecord(SaveScript& script, std::string_view key) {
+    const std::string_view trimmed = detail::trimAscii(key);
+    if (trimmed.empty()) {
+        return false;
+    }
     const std::size_t before = script.entries.size();
     script.entries.erase(
         std::remove_if(script.entries.begin(), script.entries.end(),
-                       [key](const ScriptEntry& entry) {
+                       [trimmed](const ScriptEntry& entry) {
                            return entry.kind == ScriptKind::bind &&
                                   entry.args.size() == 3u &&
-                                  entry.args[0].text == key;
+                                  entry.args[0].text == trimmed;
                        }),
         script.entries.end());
     return script.entries.size() != before;
@@ -1069,9 +1088,11 @@ inline std::size_t removeAllBindRecords(SaveScript& script) {
 // secondary command is promoted to primary. Entries left with both slots empty
 // are erased. Returns the number of bind entries modified or removed.
 inline std::size_t removeBindsForCommand(SaveScript& script, std::string_view command) {
-    if (command.empty()) {
+    const std::string_view trimmed = detail::trimAscii(command);
+    if (trimmed.empty()) {
         return 0;
     }
+    command = trimmed;
     std::size_t changed = 0;
     std::vector<ScriptEntry> kept;
     kept.reserve(script.entries.size());
@@ -1113,12 +1134,13 @@ inline std::size_t removeBindsForCommand(SaveScript& script, std::string_view co
 // last-wins semantics per key.
 inline std::vector<std::string> findBindKeysForCommand(const SaveScript& script,
                                                        std::string_view command) {
+    const std::string_view trimmed = detail::trimAscii(command);
     std::vector<std::string> keys;
-    if (command.empty()) {
+    if (trimmed.empty()) {
         return keys;
     }
     for (const auto& bind : listBindRecords(script)) {
-        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+        if (bind.primaryCommand == trimmed || bind.secondaryCommand == trimmed) {
             keys.push_back(bind.key);
         }
     }
@@ -1128,11 +1150,12 @@ inline std::vector<std::string> findBindKeysForCommand(const SaveScript& script,
 // Returns true if any active (last-wins) bind record references <command>
 // as its primary or secondary command.
 inline bool isCommandBound(const SaveScript& script, std::string_view command) {
-    if (command.empty()) {
+    const std::string_view trimmed = detail::trimAscii(command);
+    if (trimmed.empty()) {
         return false;
     }
     for (const auto& bind : listBindRecords(script)) {
-        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+        if (bind.primaryCommand == trimmed || bind.secondaryCommand == trimmed) {
             return true;
         }
     }
@@ -1142,12 +1165,13 @@ inline bool isCommandBound(const SaveScript& script, std::string_view command) {
 // Returns the number of active (last-wins) bind records that reference
 // <command> as their primary or secondary command.
 inline std::size_t countBindsForCommand(const SaveScript& script, std::string_view command) {
-    if (command.empty()) {
+    const std::string_view trimmed = detail::trimAscii(command);
+    if (trimmed.empty()) {
         return 0;
     }
     std::size_t count = 0;
     for (const auto& bind : listBindRecords(script)) {
-        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+        if (bind.primaryCommand == trimmed || bind.secondaryCommand == trimmed) {
             ++count;
         }
     }
@@ -1491,10 +1515,14 @@ struct LayoutRecord {
 
 inline std::vector<LayoutRecord> findLayoutRecords(const SaveScript& script,
                                                    std::string_view target) {
+    const std::string_view trimmed = detail::trimAscii(target);
     std::vector<LayoutRecord> matches;
+    if (trimmed.empty()) {
+        return matches;
+    }
     for (const auto& entry : script.entries) {
         if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
-            entry.args[1].text == target) {
+            entry.args[1].text == trimmed) {
             matches.push_back({entry.args[0].text, entry.args[1].text, entry.args[2].text});
         }
     }
@@ -1544,9 +1572,13 @@ inline bool hasLayoutTarget(const SaveScript& script, std::string_view target) {
 // Returns unique active layout targets whose last-wins record uses <mode>.
 inline std::vector<std::string> findLayoutTargetsForMode(const SaveScript& script,
                                                          std::string_view mode) {
+    const std::string_view trimmed = detail::trimAscii(mode);
     std::vector<std::string> result;
+    if (trimmed.empty()) {
+        return result;
+    }
     for (const auto& rec : listLayoutRecords(script)) {
-        if (rec.mode == mode) {
+        if (rec.mode == trimmed) {
             result.push_back(rec.target);
         }
     }
@@ -1556,9 +1588,13 @@ inline std::vector<std::string> findLayoutTargetsForMode(const SaveScript& scrip
 // Returns unique active layout targets whose last-wins record references <screenRef>.
 inline std::vector<std::string> findLayoutTargetsForScreenRef(const SaveScript& script,
                                                               std::string_view screenRef) {
+    const std::string_view trimmed = detail::trimAscii(screenRef);
     std::vector<std::string> result;
+    if (trimmed.empty()) {
+        return result;
+    }
     for (const auto& rec : listLayoutRecords(script)) {
-        if (rec.screenRef == screenRef) {
+        if (rec.screenRef == trimmed) {
             result.push_back(rec.target);
         }
     }
@@ -1617,13 +1653,17 @@ inline void upsertLayoutRecord(SaveScript& script,
 }
 
 inline bool removeLayoutRecord(SaveScript& script, std::string_view target) {
+    const std::string_view trimmed = detail::trimAscii(target);
+    if (trimmed.empty()) {
+        return false;
+    }
     const std::size_t before = script.entries.size();
     script.entries.erase(
         std::remove_if(script.entries.begin(), script.entries.end(),
-                       [target](const ScriptEntry& entry) {
+                       [trimmed](const ScriptEntry& entry) {
                            return entry.kind == ScriptKind::layout &&
                                   entry.args.size() == 3u &&
-                                  entry.args[1].text == target;
+                                  entry.args[1].text == trimmed;
                        }),
         script.entries.end());
     return script.entries.size() != before;
@@ -1813,11 +1853,12 @@ inline bool swapLayoutTargets(SaveScript& script,
 
 // Returns true if any active (last-wins) `layout` record references <screenRef>.
 inline bool isScreenRefUsed(const SaveScript& script, std::string_view screenRef) {
-    if (screenRef.empty()) {
+    const std::string_view trimmed = detail::trimAscii(screenRef);
+    if (trimmed.empty()) {
         return false;
     }
     for (const auto& rec : listLayoutRecords(script)) {
-        if (rec.screenRef == screenRef) {
+        if (rec.screenRef == trimmed) {
             return true;
         }
     }
@@ -1827,12 +1868,13 @@ inline bool isScreenRefUsed(const SaveScript& script, std::string_view screenRef
 // Returns the number of active (last-wins) `layout` records referencing <screenRef>.
 inline std::size_t countLayoutsForScreenRef(const SaveScript& script,
                                             std::string_view screenRef) {
-    if (screenRef.empty()) {
+    const std::string_view trimmed = detail::trimAscii(screenRef);
+    if (trimmed.empty()) {
         return 0;
     }
     std::size_t count = 0;
     for (const auto& rec : listLayoutRecords(script)) {
-        if (rec.screenRef == screenRef) {
+        if (rec.screenRef == trimmed) {
             ++count;
         }
     }
@@ -1842,12 +1884,13 @@ inline std::size_t countLayoutsForScreenRef(const SaveScript& script,
 // Returns the number of active (last-wins) `layout` records matching <mode>.
 inline std::size_t countLayoutsForMode(const SaveScript& script,
                                        std::string_view mode) {
-    if (mode.empty()) {
+    const std::string_view trimmed = detail::trimAscii(mode);
+    if (trimmed.empty()) {
         return 0;
     }
     std::size_t count = 0;
     for (const auto& rec : listLayoutRecords(script)) {
-        if (rec.mode == mode) {
+        if (rec.mode == trimmed) {
             ++count;
         }
     }
@@ -1940,13 +1983,17 @@ inline bool toggleLayoutMode(SaveScript& script, std::string_view target) {
 // `set`, `bind`, and comments.
 inline std::size_t removeLayoutsForMode(SaveScript& script,
                                         std::string_view mode) {
+    const std::string_view trimmed = detail::trimAscii(mode);
+    if (trimmed.empty()) {
+        return 0;
+    }
     const std::size_t before = script.entries.size();
     script.entries.erase(
         std::remove_if(script.entries.begin(), script.entries.end(),
-                       [mode](const ScriptEntry& entry) {
+                       [trimmed](const ScriptEntry& entry) {
                            return entry.kind == ScriptKind::layout &&
                                   entry.args.size() == 3u &&
-                                  entry.args[0].text == mode;
+                                  entry.args[0].text == trimmed;
                        }),
         script.entries.end());
     return before - script.entries.size();
@@ -1956,13 +2003,17 @@ inline std::size_t removeLayoutsForMode(SaveScript& script,
 // layouts, `set`, `bind`, and comments.
 inline std::size_t removeLayoutsForScreenRef(SaveScript& script,
                                              std::string_view screenRef) {
+    const std::string_view trimmed = detail::trimAscii(screenRef);
+    if (trimmed.empty()) {
+        return 0;
+    }
     const std::size_t before = script.entries.size();
     script.entries.erase(
         std::remove_if(script.entries.begin(), script.entries.end(),
-                       [screenRef](const ScriptEntry& entry) {
+                       [trimmed](const ScriptEntry& entry) {
                            return entry.kind == ScriptKind::layout &&
                                   entry.args.size() == 3u &&
-                                  entry.args[2].text == screenRef;
+                                  entry.args[2].text == trimmed;
                        }),
         script.entries.end());
     return before - script.entries.size();
