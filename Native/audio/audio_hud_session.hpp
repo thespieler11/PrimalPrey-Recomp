@@ -20,7 +20,21 @@ struct AudioHudSessionStats {
     std::size_t collisionToastsShown = 0;
     std::size_t playerMessagesRouted = 0;
     std::size_t equipFrameSteps = 0;
+    std::size_t deployablesDeployed = 0;
+    std::size_t deployablesReclaimed = 0;
+    std::size_t itemUsedDialogsShown = 0;
     std::size_t consoleCommands = 0;
+};
+
+struct DinoBaitDeployResult {
+    pp::hud::DinoBaitDeployPlan plan{};
+    int newCount = 0;
+};
+
+struct StasisMineDeployResult {
+    pp::hud::StasisMineDeployPlan plan{};
+    int newCount = 0;
+    std::vector<CuePlayResult> soundEvents;
 };
 
 struct AudioHudPlayerHitResult {
@@ -99,6 +113,16 @@ public:
                                                   bool loopEnabled,
                                                   int frameCount) noexcept;
 
+    // Stateful SDEDinoBait / SDEStasisMine deploy & Reclaimer vtable[2]/[4] callbacks.
+    DinoBaitDeployResult deployDinoBait(std::uintptr_t handle) noexcept;
+    StasisMineDeployResult deployStasisMine(
+        std::uintptr_t handle,
+        const pp::hud::AreaLimitations* areaLimitations = nullptr);
+    pp::hud::ReclaimResult reclaimDinoBait(std::uintptr_t targetHandle) noexcept;
+    pp::hud::ReclaimResult reclaimStasisMine() noexcept;
+    void resetDeployables(int baitCount = pp::hud::kDinoBaitMaxCount,
+                          int mineCount = 1) noexcept;
+
     // Route a console command to session diagnostics, SoundRuntime, or HudRuntime.
     // Supported session commands:
     //   "session [status|stats|audit|help|?|reset]"
@@ -130,6 +154,10 @@ public:
         return lastAttachmentPose_;
     }
     int playerEquipFrame() const noexcept { return playerEquipFrame_; }
+    const pp::hud::DinoBaitReclaimState& dinoBaitState() const noexcept { return dinoBait_; }
+    const pp::hud::StasisMineReclaimState& stasisMineState() const noexcept { return stasisMine_; }
+    const char* lastItemUsedDialogKey() const noexcept { return lastItemUsedDialogKey_; }
+    std::uint32_t lastItemUsedDialogMs() const noexcept { return lastItemUsedDialogMs_; }
 
 private:
     SoundRuntime sound_;
@@ -142,6 +170,10 @@ private:
     pp::hud::PlayerCollisionToastPlan lastCollisionToast_{};
     PlayerAttachmentPose lastAttachmentPose_{};
     int playerEquipFrame_ = 0;
+    pp::hud::DinoBaitReclaimState dinoBait_{pp::hud::kDinoBaitMaxCount, {}};
+    pp::hud::StasisMineReclaimState stasisMine_{1, 0u};
+    const char* lastItemUsedDialogKey_ = nullptr;
+    std::uint32_t lastItemUsedDialogMs_ = 0u;
 };
 
 } // namespace pp::audio

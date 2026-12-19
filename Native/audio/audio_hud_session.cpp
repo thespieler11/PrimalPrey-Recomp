@@ -239,6 +239,75 @@ PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIn
     return step;
 }
 
+DinoBaitDeployResult AudioHudSession::deployDinoBait(std::uintptr_t handle) noexcept {
+    DinoBaitDeployResult out{};
+    out.plan = pp::hud::planDinoBaitDeploy(dinoBait_.remainingCount);
+    if (out.plan.allowed) {
+        if (out.plan.slotIndex >= 0 &&
+            static_cast<std::size_t>(out.plan.slotIndex) < pp::hud::kDinoBaitSlotCount) {
+            dinoBait_.slots[static_cast<std::size_t>(out.plan.slotIndex)] = handle;
+        }
+        dinoBait_.remainingCount -= 1;
+        ++stats_.deployablesDeployed;
+    }
+    out.newCount = dinoBait_.remainingCount;
+    return out;
+}
+
+StasisMineDeployResult AudioHudSession::deployStasisMine(
+    std::uintptr_t handle,
+    const pp::hud::AreaLimitations* areaLimitations) {
+    StasisMineDeployResult out{};
+    out.plan = pp::hud::planStasisMineDeploy(stasisMine_.remainingCount);
+    if (out.plan.allowed) {
+        stasisMine_.remainingCount = out.plan.nextCount;
+        stasisMine_.handle = handle;
+        ++stats_.deployablesDeployed;
+        if (sound_.soundEnabled()) {
+            SpatialSoundParams params{};
+            params.position = sound_.listener().position;
+            params.baseGain = 0.9f * sound_.buses().effectiveGain(AudioBus::Sfx);
+            if (areaLimitations && areaLimitations->valid) {
+                const float pct = areaLimitations->soundPct;
+                const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+                params.baseGain *= clamped * 0.01f;
+            }
+            const CuePlayResult res = playCueAt(
+                sound_.backend(), sound_.bank(), sound_.cues(),
+                kWeaponCueStasisMine, sound_.listener(), params);
+            if (res.ok()) {
+                out.soundEvents.push_back(res);
+                ++stats_.dispatchedSoundEvents;
+            }
+        }
+    } else if (out.plan.showItemUsedDialog) {
+        lastItemUsedDialogKey_ = out.plan.dialogKey;
+        lastItemUsedDialogMs_ = out.plan.dialogDurationMs;
+        ++stats_.itemUsedDialogsShown;
+    }
+    out.newCount = stasisMine_.remainingCount;
+    return out;
+}
+
+pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHandle) noexcept {
+    const pp::hud::ReclaimResult res = pp::hud::reclaimDinoBait(dinoBait_, targetHandle);
+    ++stats_.deployablesReclaimed;
+    return res;
+}
+
+pp::hud::ReclaimResult AudioHudSession::reclaimStasisMine() noexcept {
+    const pp::hud::ReclaimResult res = pp::hud::reclaimStasisMine(stasisMine_);
+    ++stats_.deployablesReclaimed;
+    return res;
+}
+
+void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
+    dinoBait_ = pp::hud::DinoBaitReclaimState{baitCount, {}};
+    stasisMine_ = pp::hud::StasisMineReclaimState{mineCount, 0u};
+    lastItemUsedDialogKey_ = nullptr;
+    lastItemUsedDialogMs_ = 0u;
+}
+
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
     if (!tokens.empty() && toLowerAscii(tokens[0]) == "session") {
@@ -294,6 +363,9 @@ std::string AudioHudSession::formatStats() const {
         << " toasts=" << stats_.collisionToastsShown
         << " msgs=" << stats_.playerMessagesRouted
         << " eqSteps=" << stats_.equipFrameSteps
+        << " deployed=" << stats_.deployablesDeployed
+        << " reclaimed=" << stats_.deployablesReclaimed
+        << " itemUsed=" << stats_.itemUsedDialogsShown
         << " pstate=" << static_cast<int>(playerAnimState_)
         << " commands=" << stats_.consoleCommands
         << " hudUpdates=" << hud_.stats().updateCalls
@@ -345,6 +417,7 @@ void AudioHudSession::reset() noexcept {
     lastCollisionToast_ = pp::hud::PlayerCollisionToastPlan{};
     lastAttachmentPose_ = PlayerAttachmentPose{};
     playerEquipFrame_ = 0;
+    resetDeployables();
 }
 
 } // namespace pp::audio

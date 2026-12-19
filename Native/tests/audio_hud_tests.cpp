@@ -7600,6 +7600,87 @@ void testPlayerMessageAttachmentAndEquipFrame() {
           "session reset clears message/equip/attachment state");
 }
 
+void testSessionDeployablesAndReclaim() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    auto& rt = session.sound();
+    rt.bank().addClip(makeConstClip("ws-stasis-mine", 22050, 256, 1000));
+    rt.populateDefaultCues();
+
+    check(session.dinoBaitState().remainingCount == kDinoBaitMaxCount &&
+              session.stasisMineState().remainingCount == 1,
+          "session initializes deployable bait=3 and stasis mine=1");
+
+    const auto b1 = session.deployDinoBait(0x1111u);
+    const auto b2 = session.deployDinoBait(0x2222u);
+    const auto b3 = session.deployDinoBait(0x3333u);
+    check(b1.plan.allowed && b1.plan.slotIndex == 0 && b1.newCount == 2 &&
+              b2.plan.allowed && b2.plan.slotIndex == 1 && b2.newCount == 1 &&
+              b3.plan.allowed && b3.plan.slotIndex == 2 && b3.newCount == 0 &&
+              session.dinoBaitState().slots[0] == 0x1111u &&
+              session.dinoBaitState().slots[1] == 0x2222u &&
+              session.dinoBaitState().slots[2] == 0x3333u,
+          "session deploys 3 baits into slots 0..2 and decrements count");
+
+    const auto b4 = session.deployDinoBait(0x4444u);
+    check(!b4.plan.allowed && b4.newCount == 0 &&
+              session.stats().deployablesDeployed == 3,
+          "session rejects 4th bait deploy when count is 0");
+
+    const auto rBait = session.reclaimDinoBait(0x2222u);
+    check(rBait.returnValue == 1 && rBait.clearedSlot == 1 &&
+              rBait.clearedOffset == kDinoBaitSlotsOffset + 4u &&
+              rBait.newCount == 1 &&
+              session.dinoBaitState().slots[1] == 0u,
+          "session reclaims matching bait slot 1 and increments count");
+
+    const auto rMiss = session.reclaimDinoBait(0x9999u);
+    check(rMiss.returnValue == 1 && rMiss.clearedSlot == -1 &&
+              rMiss.newCount == 2,
+          "session reclaim of unmatched bait handle still increments count");
+
+    const auto m1 = session.deployStasisMine(0x5555u);
+    check(m1.plan.allowed && m1.newCount == 0 &&
+              session.stasisMineState().handle == 0x5555u &&
+              !m1.soundEvents.empty() && m1.soundEvents[0].ok(),
+          "session deploys stasis mine, stores handle, and plays cue");
+
+    const auto m2 = session.deployStasisMine(0x6666u);
+    check(!m2.plan.allowed && m2.plan.showItemUsedDialog &&
+              session.stats().itemUsedDialogsShown == 1 &&
+              session.lastItemUsedDialogKey() != nullptr &&
+              std::string_view(session.lastItemUsedDialogKey()) == kDeployableItemUsedDialog &&
+              session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs,
+          "session shows itemuseddialog when deploying empty stasis mine");
+
+    const auto rMine = session.reclaimStasisMine();
+    check(rMine.returnValue == 1 && rMine.clearedSlot == 0 &&
+              rMine.newCount == 1 &&
+              session.stasisMineState().handle == 0u &&
+              session.stats().deployablesDeployed == 4 &&
+              session.stats().deployablesReclaimed == 3,
+          "session reclaims stasis mine and clears handle");
+
+    const std::string stats = session.formatStats();
+    check(stats.find("deployed=4") != std::string::npos &&
+              stats.find("reclaimed=3") != std::string::npos &&
+              stats.find("itemUsed=1") != std::string::npos,
+          "session formatStats includes deployed, reclaimed, and itemUsed");
+
+    session.reset();
+    check(session.dinoBaitState().remainingCount == kDinoBaitMaxCount &&
+              session.stasisMineState().remainingCount == 1 &&
+              session.lastItemUsedDialogKey() == nullptr &&
+              session.lastItemUsedDialogMs() == 0u &&
+              session.stats().deployablesDeployed == 0 &&
+              session.stats().deployablesReclaimed == 0 &&
+              session.stats().itemUsedDialogsShown == 0,
+          "session reset restores deployable state and clears dialog counters");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -7649,6 +7730,7 @@ int main(int argc, char** argv) {
         testPlayerDamageHurtDeathParity();
         testPlayerPostureAndSessionReactions();
         testPlayerMessageAttachmentAndEquipFrame();
+        testSessionDeployablesAndReclaim();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

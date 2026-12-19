@@ -2067,3 +2067,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 111)
 - Build `2530` (`Run-AudioHud.ps1 -Action build -Num 2530`): built Release x64 targets cleanly (`Exit=0`, `6.19s`).
 - Full CTest `2531` (no filter, 82 tests): `82/82` passed (`100%`, `21.41 sec`, `Exit=0`).
+
+## Implemented (Turn 112)
+
+### 1. Wire Stateful Deployables & Reclaim Callbacks into `AudioHudSession` (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Embedded `pp::hud::DinoBaitReclaimState` (initialized to `kDinoBaitMaxCount = 3`) and `pp::hud::StasisMineReclaimState` (initialized to `1`) in `AudioHudSession`.
+- Added `deployDinoBait(handle)`, `deployStasisMine(handle, areaLimitations)`, `reclaimDinoBait(targetHandle)`, `reclaimStasisMine()`, and `resetDeployables(baitCount, mineCount)`.
+- `deployStasisMine()` plays `kWeaponCueStasisMine` (`ws-stasis-mine`) scaled by SFX bus and `AreaLimitations::soundPct` when allowed, and records `screens.scr:itemuseddialog` (`5000 ms`) when empty.
+- Added `deployablesDeployed`, `deployablesReclaimed`, `itemUsedDialogsShown` to `AudioHudSessionStats`, appended `deployed=`, `reclaimed=`, `itemUsed=` to `formatStats()`, and reset deployable state in `reset()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSessionDeployablesAndReclaim()` covering initial counts, deploying 3 baits into slots `0..2`, rejecting the 4th bait, reclaiming matching & unmatched bait handles, deploying a stasis mine with audio cue playback, empty-mine `itemuseddialog`, reclaiming the stasis mine, `formatStats()`, and `reset()`.
+
+## Verification (Turn 112)
+- Build `2534` (`Run-AudioHud.ps1 -Action build -Num 2534`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
+- Full CTest `2535` (no filter, 82 tests): `82/82` passed (`100%`, `20.40 sec`, `Exit=0`).
