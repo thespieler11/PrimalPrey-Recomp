@@ -1410,6 +1410,7 @@ struct VisualMaterialTags {
     std::string alphaOp = "SelectArg1";
     std::string alphaArg1 = "Texture";
     bool genRgbMip0 = false;
+    bool lockRgbMip0 = false;
     std::string externRgbMip0;
     std::string externAlphaMip0;
     std::string downFilter;
@@ -1471,8 +1472,8 @@ struct VisualMaterialTags {
         return 4;
     }
 
-    std::uint8_t zFuncCode() const noexcept {
-        const std::string low = detail::toLowerAscii(zFunc);
+    std::uint8_t compareFuncCode(std::string_view funcName, std::uint8_t defaultCode) const noexcept {
+        const std::string low = detail::toLowerAscii(funcName);
         if (low == "never") {
             return 0;
         }
@@ -1497,7 +1498,15 @@ struct VisualMaterialTags {
         if (low == "always") {
             return 7;
         }
-        return 3; // Default LessEqual
+        return defaultCode;
+    }
+
+    std::uint8_t zFuncCode() const noexcept {
+        return compareFuncCode(zFunc, 3); // Default LessEqual
+    }
+
+    std::uint8_t alphaFuncCode() const noexcept {
+        return compareFuncCode(alphaFunc, 4); // Default Greater
     }
 
     MaterialSortBucket sortBucket() const noexcept {
@@ -1572,6 +1581,17 @@ struct VisualMaterialTags {
         } else if (lowColorOp == "modulate") {
             ds.vertexColor = VertexColorMode::ModulateRgb;
         }
+
+        const AddressMode addr = usesClampAddress() ? AddressMode::Clamp : AddressMode::Wrap;
+        ds.addressU = addr;
+        ds.addressV = addr;
+
+        const std::string lowMagFilt = detail::toLowerAscii(tsMagFilt);
+        if (lowMagFilt == "point" || lowMagFilt == "nearest") {
+            ds.filter = FilterMode::Point;
+        } else {
+            ds.filter = FilterMode::Linear;
+        }
         return ds;
     }
 };
@@ -1633,6 +1653,8 @@ inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
                 tags.alphaArg1 = val;
             } else if (key == "genrgbmip-0") {
                 tags.genRgbMip0 = detail::parseYesNoToken(val, tags.genRgbMip0);
+            } else if (key == "lockrgbmip-0") {
+                tags.lockRgbMip0 = detail::parseYesNoToken(val, tags.lockRgbMip0);
             } else if (key == "externrgbmip-0") {
                 tags.externRgbMip0 = val;
             } else if (key == "externalphamip-0") {

@@ -81,6 +81,10 @@ struct DrawQueueItem {
     std::uint16_t materialId = 0;
     float cameraDistance = 0.0f;
     bool fogEnabled = true;
+    std::uint8_t blendModeCode = 0;
+    std::uint8_t alphaFuncCode = 4; // Greater
+    std::uint8_t zFuncCode = 3;     // LessEqual
+    bool lightEnabled = true;
 };
 
 struct DrawQueueRange {
@@ -92,29 +96,44 @@ struct DrawQueueRange {
 struct DrawStateDiff {
     bool passChanged = false;
     bool alphaChanged = false;
+    bool blendChanged = false;
     bool depthChanged = false;
     bool cullChanged = false;
+    bool addressChanged = false;
     bool fogChanged = false;
+    bool lightChanged = false;
     bool materialChanged = false;
 
     bool anyRenderStateChanged() const noexcept {
-        return alphaChanged || depthChanged || cullChanged || fogChanged;
+        return alphaChanged || blendChanged || depthChanged || cullChanged ||
+               addressChanged || fogChanged || lightChanged;
     }
 };
 
 inline DrawStateDiff initialDrawStateDiff() noexcept {
-    return DrawStateDiff{true, true, true, true, true, true};
+    return DrawStateDiff{true, true, true, true, true, true, true, true, true};
 }
 
 inline DrawStateDiff computeDrawStateDiff(const DrawQueueItem& prev,
                                           const DrawQueueItem& next) noexcept {
     DrawStateDiff diff{};
     diff.passChanged = next.pass != prev.pass;
-    diff.alphaChanged = next.drawState.alpha != prev.drawState.alpha;
-    diff.depthChanged = next.drawState.depth != prev.drawState.depth;
+    diff.alphaChanged = next.drawState.alpha != prev.drawState.alpha ||
+                        next.alphaFuncCode != prev.alphaFuncCode ||
+                        next.drawState.alphaReference != prev.drawState.alphaReference;
+    diff.blendChanged = next.blendModeCode != prev.blendModeCode;
+    diff.depthChanged = next.drawState.depth != prev.drawState.depth ||
+                        next.zFuncCode != prev.zFuncCode;
     diff.cullChanged = next.drawState.cull != prev.drawState.cull;
+    diff.addressChanged = next.drawState.addressU != prev.drawState.addressU ||
+                          next.drawState.addressV != prev.drawState.addressV ||
+                          next.drawState.filter != prev.drawState.filter;
     diff.fogChanged = next.fogEnabled != prev.fogEnabled;
-    diff.materialChanged = next.sortKey.value != prev.sortKey.value || diff.fogChanged;
+    diff.lightChanged = next.lightEnabled != prev.lightEnabled;
+    diff.materialChanged = next.sortKey.value != prev.sortKey.value ||
+                           diff.fogChanged || diff.lightChanged ||
+                           diff.blendChanged || diff.alphaChanged ||
+                           diff.depthChanged || diff.addressChanged;
     return diff;
 }
 
@@ -286,6 +305,12 @@ struct RenderDrawBatcher {
         item.sortKey = cache.computeSortKey(item.materialStem, materialId);
         item.drawState = cache.drawStateOrDefault(item.materialStem);
         item.fogEnabled = cache.isFogEnabled(item.materialStem);
+        if (const auto* entry = cache.find(item.materialStem)) {
+            item.blendModeCode = entry->tags.blendModeCode();
+            item.alphaFuncCode = entry->tags.alphaFuncCode();
+            item.zFuncCode = entry->tags.zFuncCode();
+            item.lightEnabled = entry->tags.lightEnabled;
+        }
         items.push_back(std::move(item));
     }
 
@@ -1357,6 +1382,10 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixString(qh, item.materialStem);
         detail::fnv1aMixFloatQ(qh, item.cameraDistance);
         detail::fnv1aMixU8(qh, item.fogEnabled ? 1u : 0u);
+        detail::fnv1aMixU8(qh, item.blendModeCode);
+        detail::fnv1aMixU8(qh, item.alphaFuncCode);
+        detail::fnv1aMixU8(qh, item.zFuncCode);
+        detail::fnv1aMixU8(qh, item.lightEnabled ? 1u : 0u);
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.alpha));
         detail::fnv1aMixFloatQ(qh, item.drawState.alphaReference);
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.depth));
@@ -1585,7 +1614,10 @@ struct SubmissionInvariantReport {
             static_cast<std::uint8_t>(item.drawState.addressV) >
                 static_cast<std::uint8_t>(AddressMode::Clamp) ||
             static_cast<std::uint8_t>(item.drawState.filter) >
-                static_cast<std::uint8_t>(FilterMode::Linear)) {
+                static_cast<std::uint8_t>(FilterMode::Linear) ||
+            item.blendModeCode > 4u ||
+            item.alphaFuncCode > 7u ||
+            item.zFuncCode > 7u) {
             report.record(SubmissionInvariantIssue::NonFiniteDrawItem, i);
         }
         if (i > 0u) {

@@ -9215,6 +9215,148 @@ void testCorpusRoutingNoFogParity(const std::filesystem::path& sssRoot,
     check(checkedTextures == 307u, "corpus routing noFog parity verified all 307 STXs");
 }
 
+void testMaterialTagDrawStatePropagationSynthetic() {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    cache.loadFromSss("bark",
+                      "Object Tags\n{\n"
+                      "    set GenRGBMIP-0 \"1\"\n"
+                      "    set LockRGBMIP-0 \"0\"\n"
+                      "    set ExternRGBMIP-0 \"metasequoia_bark.tga\"\n"
+                      "}\n");
+    cache.loadFromSss("crosshair",
+                      "Object Tags\n{\n"
+                      "    set TXT-TSAddress \"Clamp\"\n"
+                      "    set TXT-TSMagFilt \"Point\"\n"
+                      "    set TXT-RSAlphaBlend \"Yes\"\n"
+                      "    set TXT-RSAlphaTest \"Yes\"\n"
+                      "    set TXT-RSAlphaFunc \"Greater\"\n"
+                      "    set TXT-RSSrcBlend \"DstColor\"\n"
+                      "    set TXT-RSDstBlend \"SrcColor\"\n"
+                      "    set TXT-RSZTest \"Yes\"\n"
+                      "    set TXT-RSZWrite \"No\"\n"
+                      "    set TXT-RSZFunc \"LessEqual\"\n"
+                      "    set TXT-Light \"No\"\n"
+                      "}\n");
+    cache.loadFromSss("crosshair_add",
+                      "Object Tags\n{\n"
+                      "    set TXT-RSSrcBlend \"One\"\n"
+                      "    set TXT-RSDstBlend \"One\"\n"
+                      "    set TXT-RSAlphaBlend \"Yes\"\n"
+                      "    set TXT-RSZTest \"No\"\n"
+                      "    set TXT-RSZWrite \"No\"\n"
+                      "}\n");
+    cache.loadFromSss("tsu",
+                      "Object Tags\n{\n"
+                      "    set TXT-SortType \"Alpha\"\n"
+                      "    set TXT-RSAlphaBlend \"Yes\"\n"
+                      "    set TXT-RSAlphaTest \"Yes\"\n"
+                      "    set TXT-RSAlphaFunc \"NotEqual\"\n"
+                      "    set TXT-RSAlphaRef \"0\"\n"
+                      "    set TXT-RSSrcBlend \"SrcAlpha\"\n"
+                      "    set TXT-RSDstBlend \"InvSrcAlpha\"\n"
+                      "    set TXT-RSZWrite \"False\"\n"
+                      "    set TXT-RSZTest \"False\"\n"
+                      "}\n");
+
+    const auto* barkEntry = cache.find("bark");
+    check(barkEntry != nullptr && barkEntry->tags.genRgbMip0 && !barkEntry->tags.lockRgbMip0 &&
+              barkEntry->drawState.addressU == pp::AddressMode::Wrap &&
+              barkEntry->drawState.filter == pp::FilterMode::Linear,
+          "bark tags propagate mip lock and default Wrap/Linear draw state");
+
+    const auto* chEntry = cache.find("crosshair");
+    check(chEntry != nullptr &&
+              chEntry->drawState.addressU == pp::AddressMode::Clamp &&
+              chEntry->drawState.addressV == pp::AddressMode::Clamp &&
+              chEntry->drawState.filter == pp::FilterMode::Point &&
+              chEntry->tags.alphaFuncCode() == 4u &&
+              chEntry->tags.blendModeCode() == 3u &&
+              !chEntry->tags.lightEnabled,
+          "crosshair tags propagate Clamp/Point/Multiply/Greater/unlit");
+
+    RenderDrawBatcher batcher{};
+    batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "crosshair", 1u, 1u, 5.0f);
+    batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "tsu", 2u, 2u, 4.0f);
+    batcher.submit(VisualDrawPass::Overlay, cache, "crosshair_add", 3u, 3u, 1.0f);
+    batcher.sort();
+
+    check(batcher.items.size() == 3u, "material state propagation batcher has 3 items");
+    const DrawQueueItem& itemCh = batcher.items[0];
+    const DrawQueueItem& itemTsu = batcher.items[1];
+    const DrawQueueItem& itemAdd = batcher.items[2];
+    check(itemCh.blendModeCode == 3u && itemCh.alphaFuncCode == 4u && !itemCh.lightEnabled &&
+              itemCh.drawState.addressU == pp::AddressMode::Clamp,
+          "DrawQueueItem carries crosshair blend/alphaFunc/light/address");
+    check(itemTsu.blendModeCode == 1u && itemTsu.alphaFuncCode == 5u && itemTsu.lightEnabled &&
+              itemTsu.drawState.addressU == pp::AddressMode::Wrap,
+          "DrawQueueItem carries tsu SrcAlpha/NotEqual/lit/Wrap");
+    check(itemAdd.blendModeCode == 2u, "DrawQueueItem carries additive blend mode");
+
+    const DrawStateDiff diffChTsu = computeDrawStateDiff(itemCh, itemTsu);
+    check(diffChTsu.blendChanged && diffChTsu.alphaChanged &&
+              diffChTsu.addressChanged && diffChTsu.lightChanged &&
+              diffChTsu.anyRenderStateChanged(),
+          "computeDrawStateDiff detects blend/alphaFunc/address/light transitions");
+
+    VisualSubmissionDigest d0{};
+    VisualFrameState fs{};
+    const VisualDrawSubmission subA = finalizeVisualSubmission(fs, batcher);
+    d0 = computeSubmissionDigest(subA);
+    VisualDrawSubmission subB = subA;
+    subB.sortedItems[0].blendModeCode = 2u;
+    const SubmissionInvariantReport badReport = validateVisualSubmission(subB);
+    check(badReport.ok(), "valid blendModeCode=2 stays within enum bounds");
+    check(computeSubmissionDigest(subB).queueHash != d0.queueHash,
+          "computeSubmissionDigest hashes DrawQueueItem blendModeCode");
+    subB.sortedItems[0].alphaFuncCode = 99u;
+    check(!validateVisualSubmission(subB).ok(),
+          "validateVisualSubmission rejects out-of-range alphaFuncCode");
+}
+
+void testCorpusMaterialTagDrawStateParity(const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    const std::size_t loaded = loadStockMaterialCacheFromDirectory(sssRoot, cache, true);
+    check(loaded == kStockAllMaterialTagStems.size(),
+          "corpus material draw state parity loaded all 9 stock scripts");
+
+    const auto* ch = cache.find("crosshair");
+    const auto* chAdd = cache.find("crosshair_add");
+    const auto* chMul = cache.find("crosshair_multiply");
+    const auto* tsu = cache.find("tsu");
+    const auto* bark = cache.find("bark");
+    check(ch != nullptr && ch->drawState.addressU == pp::AddressMode::Clamp &&
+              ch->drawState.addressV == pp::AddressMode::Clamp &&
+              ch->tags.blendModeCode() == 3u && !ch->tags.lightEnabled &&
+              ch->tags.alphaFuncCode() == 4u && ch->tags.zFuncCode() == 3u,
+          "corpus crosshair.sss propagates Clamp/Multiply/Greater/LessEqual/unlit");
+    check(chAdd != nullptr && chAdd->tags.blendModeCode() == 2u && !chAdd->tags.zTest,
+          "corpus crosshair_add.sss propagates Additive/no-ZTest");
+    check(chMul != nullptr && chMul->tags.blendModeCode() == 3u && !chMul->tags.zTest,
+          "corpus crosshair_multiply.sss propagates Multiply/no-ZTest");
+    check(tsu != nullptr && tsu->tags.blendModeCode() == 1u &&
+              tsu->tags.alphaFuncCode() == 5u && !tsu->tags.zTest && !tsu->tags.zWrite,
+          "corpus tsu.sss propagates SrcAlpha/NotEqual/no-ZTest/no-ZWrite");
+    check(bark != nullptr && bark->tags.genRgbMip0 && !bark->tags.lockRgbMip0 &&
+              bark->tags.externRgbMip0 == "metasequoia_bark.tga",
+          "corpus bark.sss parses GenRGBMIP-0/LockRGBMIP-0/ExternRGBMIP-0");
+
+    RenderDrawBatcher batcher{};
+    for (std::size_t i = 0; i < kStockAllMaterialTagStems.size(); ++i) {
+        batcher.submitAuto(cache, kStockAllMaterialTagStems[i],
+                           static_cast<std::uint32_t>(i + 1u),
+                           static_cast<std::uint16_t>(i + 1u),
+                           static_cast<float>(i + 1u));
+    }
+    const VisualFrameState fs{};
+    const VisualDrawSubmission sub = finalizeVisualSubmission(fs, batcher);
+    check(validateVisualSubmission(sub).ok(),
+          "corpus 9-material draw submission passes invariant validation");
+}
+
 void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
                                         const std::filesystem::path& modelRoot,
                                         const std::filesystem::path& textureRoot) {
@@ -9545,6 +9687,7 @@ int main(int argc, char** argv) {
             testCorpusSurfaceFlora(textureRoot, modelRoot);
             testCorpusWeaponCrosshairAndTrophyRegistries(textureRoot, modelRoot);
             testCorpusRoutingNoFogParity(sssRoot, modelRoot, textureRoot);
+            testCorpusMaterialTagDrawStateParity(sssRoot);
             testCorpusDrawBatcherRoutingParity(sssRoot, modelRoot, textureRoot);
         }
         if (!textureRoot.empty()) {
@@ -9620,6 +9763,7 @@ int main(int argc, char** argv) {
         testNonFiniteStateSanitizationSynthetic();
         testFxEquipZoneSanitizationSynthetic();
         testFloraRoutingParitySynthetic();
+        testMaterialTagDrawStatePropagationSynthetic();
     }
 
     if (g_failures != 0) {
