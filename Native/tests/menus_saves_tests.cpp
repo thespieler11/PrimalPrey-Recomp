@@ -14621,6 +14621,62 @@ void testStrictAsciiIntAndCsvWhitespace() {
                 "ascii-int: herdsize accepts valid decimal pair");
 }
 
+void testTrophyViewUnknownFilterAndSessionBridgeBackfill() {
+    // buildTrophyRoomView should match blank/whitespace-only species when filtering by "Unknown".
+    pp::ui::TrophyRecord blankTrophy;
+    blankTrophy.species = "";
+    blankTrophy.sex = "male";
+    blankTrophy.weight = 1200;
+    blankTrophy.missionName = "   ";
+    blankTrophy.mapName = "\t ";
+
+    pp::ui::TrophyRecord wsTrophy;
+    wsTrophy.species = "   \t";
+    wsTrophy.sex = "female";
+    wsTrophy.weight = 800;
+    wsTrophy.missionName = "Hunt 2";
+
+    pp::ui::TrophyRecord rexTrophy;
+    rexTrophy.species = "TRex";
+    rexTrophy.sex = "male";
+    rexTrophy.weight = 9000;
+
+    const auto gallery = pp::ui::TrophyRoomGallery::build({blankTrophy, wsTrophy, rexTrophy});
+    pp::require(gallery.signs()[0].missionLabel.empty(),
+                "trophy-view: whitespace-only missionName and mapName yield empty missionLabel");
+
+    const auto unknownVm = pp::ui::buildTrophyRoomView(
+        gallery, pp::ui::TrophySortOrder::WeightDescending, "Unknown");
+    pp::require(unknownVm.rows.size() == 2u,
+                "trophy-view: Unknown filter matches empty and whitespace-only species");
+    pp::require(unknownVm.rows[0].title == "Unknown" && unknownVm.rows[0].value == "1200 lbs",
+                "trophy-view: Unknown filter respects WeightDescending sort");
+    pp::require(std::find(unknownVm.summaryLines.begin(), unknownVm.summaryLines.end(),
+                          "Showing: 2") != unknownVm.summaryLines.end(),
+                "trophy-view: summaryReports Showing: 2 for Unknown filter");
+
+    // formatAverageWeightLabel guards non-finite inputs safely.
+    pp::require(pp::ui::formatAverageWeightLabel(std::numeric_limits<double>::quiet_NaN()) == "0.0 lbs",
+                "trophy-view: formatAverageWeightLabel guards NaN");
+    pp::require(pp::ui::formatAverageWeightLabel(std::numeric_limits<double>::infinity()) == "0.0 lbs",
+                "trophy-view: formatAverageWeightLabel guards +Inf");
+    pp::require(pp::ui::formatAverageWeightLabel(-std::numeric_limits<double>::infinity()) == "0.0 lbs",
+                "trophy-view: formatAverageWeightLabel guards -Inf");
+
+    // CareerSessionBridge backfills blank/whitespace-only weaponId from equippedWeaponIds.
+    pp::ui::HuntBriefingData briefing;
+    briefing.hunterName = "Rex";
+    briefing.contractObjectName = "E1M1";
+    briefing.mapName = "zone01";
+    briefing.equippedWeaponId = "   ";
+    briefing.equippedWeaponIds = {"\t", "Rifle", "Pistol"};
+    const auto desc = pp::ui::CareerSessionBridge::buildDescriptor(briefing);
+    pp::require(desc.weaponId == "Rifle",
+                "session-bridge: blank weaponId backfilled from first non-whitespace equippedWeaponIds entry");
+    pp::require(desc.isValid(),
+                "session-bridge: backfilled descriptor is valid");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14748,6 +14804,7 @@ int main(int argc, char** argv) {
         testAsciiCaseAndDinopediaParentTrimming();
         testAsciiWhitespaceHelpers();
         testStrictAsciiIntAndCsvWhitespace();
+        testTrophyViewUnknownFilterAndSessionBridgeBackfill();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

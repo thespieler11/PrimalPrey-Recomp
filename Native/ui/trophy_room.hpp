@@ -3,7 +3,6 @@
 #include "ui/career_flow.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -92,7 +91,7 @@ struct TrophyWeightStats {
 };
 
 inline std::string formatAverageWeightLabel(double averageWeight) {
-    if (averageWeight <= 0.0) {
+    if (!std::isfinite(averageWeight) || averageWeight <= 0.0) {
         return "0.0 lbs";
     }
     const auto tenths = static_cast<std::int64_t>(std::llround(averageWeight * 10.0));
@@ -204,7 +203,9 @@ public:
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
             sign.sexLabel = !hasNonWhitespace(t.sex) ? "unknown" : t.sex;
-            sign.missionLabel = !hasNonWhitespace(t.missionName) ? t.mapName : t.missionName;
+            sign.missionLabel = hasNonWhitespace(t.missionName)
+                                    ? t.missionName
+                                    : (hasNonWhitespace(t.mapName) ? t.mapName : std::string{});
 
             if (t.weight == maxWeight[key] && !bestClaimed[key]) {
                 sign.isPersonalBestForSpecies = true;

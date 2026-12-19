@@ -54,6 +54,13 @@ public:
         desc.equippedWeaponIds = briefing.equippedWeaponIds;
         if (desc.equippedWeaponIds.empty() && hasNonWhitespace(desc.weaponId)) {
             desc.equippedWeaponIds.push_back(desc.weaponId);
+        } else if (!hasNonWhitespace(desc.weaponId)) {
+            for (const auto& wid : desc.equippedWeaponIds) {
+                if (hasNonWhitespace(wid)) {
+                    desc.weaponId = wid;
+                    break;
+                }
+            }
         }
         desc.equippedEquipmentIds = briefing.equippedEquipmentIds;
         desc.rewardCredits = briefing.rewardCredits;

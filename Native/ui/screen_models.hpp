@@ -910,11 +910,7 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
         vm.summaryLines.push_back("Filter: " + std::string(speciesFilter));
     }
 
-    const std::string filterKey = hasFilter ? toLowerKey(speciesFilter) : std::string{};
-    for (const auto* s : gallery.sortedSigns(sort)) {
-        if (!filterKey.empty() && toLowerKey(s->trophy.species) != filterKey) {
-            continue;
-        }
+    for (const auto* s : gallery.filteredSigns(sort, speciesFilter)) {
         ScreenRow row;
         row.id = s->actorName;
         row.title = hasNonWhitespace(s->trophy.species) ? s->trophy.species : "Unknown";
