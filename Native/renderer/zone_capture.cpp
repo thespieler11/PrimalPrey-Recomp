@@ -12692,8 +12692,10 @@ int main(int argc, char** argv) {
                     std::cout << "rail_trail_srvs_loaded=" << railTrailSrvsLoaded
                               << "/" << pp::kRailTrailFrameCount << "\n";
 
-                    // Bind blood-drop decal STX SRV (placeholder selection: first valid
-                    // "blood.stx" corpus entry until 0x004500F7 is added to _local_disasm/).
+                    // Bind blood-drop decal STX SRV (exe 0x004500F7..0x00450254 references
+                    // "Markings-Blood--24-0" via decal spawner 0x0046DF34; corpus selection
+                    // picks the first valid "blood.stx" until Dino.cat disambiguates
+                    // 0030-Blood.stx vs 0047-Blood.stx).
                     bool bloodDropSrvLoaded = false;
                     for (const StxCorpusEntry& stxEntry : corpus.entries) {
                         if (toLowerAscii(stxEntry.indexLabel) != "blood.stx") {
@@ -12717,7 +12719,8 @@ int main(int argc, char** argv) {
 
                     // Bind per-species and hunter footprint decal STX SRVs from the stock corpus
                     // (0034..0043-footprint_*.stx; Quetzalcoatlus is a flyer with no footprint).
-                    // Exact exe footprint decal spawner VA is not yet in _local_disasm/.
+                    // Exe 0x00450649..0x004506B2 formats "Overlays-footprint_%s--24-0" (0x005F2D5C)
+                    // and calls shared decal spawner 0x0046DF34.
                     std::size_t footprintSpeciesSrvsLoaded = 0u;
                     bool footprintHunterSrvLoaded = false;
                     bool footprintFallbackSrvLoaded = false;

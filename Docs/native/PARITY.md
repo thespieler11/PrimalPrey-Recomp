@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SDENightVision` item state into `FieldSession` and update decal spawner VA citations)
+- **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, `_local_disasm/helium_extra3.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`), `vtable[13]` (`0x0044291D..0x004429DD`), and `vtable[18]` (`0x004429DE..0x00442A57`): manages `[this+0x194]` (active byte) and `[this+0x198]` (effect handle, default `-1`).
+  - Blood-drop spawner `0x004500F7..0x00450254` references `"Markings-Blood--24-0"` via shared decal spawner `0x0046DF34`; footprint spawner `0x00450649..0x004506B2` formats `"Overlays-footprint_%s--24-0"` (`0x005F2D5C`) and calls `0x0046DF34`.
+  - Confirmed `SDinosaur` `TranqPoints` (`+0x39c`, `0x0044BF8D`), `StunDelayTime` (`+0x3a8`, `0x0044BDD4`, `0x0044D9E8`) formulas in `helium_extra13.txt` are already ported in `Native/core/shot_trace.hpp` and `Native/core/wildlife.hpp`.
+- **Changed:**
+  - `Native/core/field_session.hpp`: added `nightVisionItemState_` (`NightVisionItemState`, reset in `reset()`), exposed `nightVisionItemState()`, `toggleNightVisionItemState(int32_t)`, and `deactivateNightVisionItemState()`, and included `nightVisionItemState_.active` in `isNightVisionActive()` so `FieldSessionStepResult::nightVisionActive` reflects standalone `SDENightVision` toggles alongside `SPlayer::vtable[22]` binocs night-vision mode.
+  - `Native/renderer/zone_capture.cpp`: replaced stale comments claiming `0x004500F7` and the footprint decal spawner VA were absent from `_local_disasm/` with the verified `0x004500F7..0x00450254`, `0x00450649..0x004506B2`, and `0x0046DF34` citations.
+  - `Native/tests/field_runtime_tests.cpp`: extended section 74 to test `FieldSession::nightVisionItemState()`, toggle/activate/deactivate transitions, `stepOut.nightVisionActive`, handle preservation across `deactivateNightVisionItemState()`, idempotency, and `reset()`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3215` (`x64 Release build`): `Exit=0`, `26.65s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3216` (`x64 Release test`): `Exit=0`, `21.08s` (`21.00s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3217` (`Win32 Release build`): `Exit=0`, `9.68s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3218` (`Win32 Release test`): `Exit=0`, `1.05s` (`0.97s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live `SD3D6Parser::vtable[135]`/`[136]` post-process effect callback wiring in renderer; inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`, sandbox denied reading `Dino.cat` directly via Python); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Complete `SDENightVision` ctor and `vtable[13]` activate/deactivate dispatch from original binary)
 - **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/helium_extra3.txt`, `_local_disasm/helium_extra4.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`): initializes byte `[this+0x194] = 0` (inactive) and handle `[this+0x198] = -1` (`0xffffffff`).

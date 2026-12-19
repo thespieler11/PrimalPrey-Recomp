@@ -6397,6 +6397,35 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
         FR_REQUIRE(!session.isNightVisionActive());
 
+        // SDENightVision item state wired into FieldSession (0x00442860..0x00442A57).
+        FR_REQUIRE(!session.nightVisionItemState().active);
+        FR_REQUIRE(session.nightVisionItemState().effectHandle ==
+                   pp::kInvalidNightVisionEffectHandle);
+        FR_REQUIRE(!session.deactivateNightVisionItemState());
+
+        const auto sessionNvOn = session.toggleNightVisionItemState(17);
+        FR_REQUIRE(sessionNvOn.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(sessionNvOn.effectHandle == 17);
+        FR_REQUIRE(session.nightVisionItemState().active);
+        FR_REQUIRE(session.nightVisionItemState().effectHandle == 17);
+        FR_REQUIRE(session.isNightVisionActive());
+        stepOut = session.step(in, 0.016f, flatGround);
+        FR_REQUIRE(stepOut.nightVisionActive);
+
+        FR_REQUIRE(session.deactivateNightVisionItemState());
+        FR_REQUIRE(!session.nightVisionItemState().active);
+        FR_REQUIRE(session.nightVisionItemState().effectHandle == 17);
+        FR_REQUIRE(!session.isNightVisionActive());
+        FR_REQUIRE(!session.deactivateNightVisionItemState());
+
+        const auto sessionNvOn2 = session.toggleNightVisionItemState(23);
+        FR_REQUIRE(sessionNvOn2.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(sessionNvOn2.effectHandle == 23);
+        session.reset();
+        FR_REQUIRE(!session.nightVisionItemState().active);
+        FR_REQUIRE(session.nightVisionItemState().effectHandle ==
+                   pp::kInvalidNightVisionEffectHandle);
+
         // Reset restores initial opticsVisionMode == Off.
         session.setCrosshairAttachments(true, false);
         FR_REQUIRE(session.isNightVisionActive());

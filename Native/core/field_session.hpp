@@ -715,6 +715,7 @@ public:
         weaponState_ = makeFieldWeaponState(weaponConfig_);
         crosshairState_ = FieldCrosshairState{};
         deployableEquipment_ = DeployableEquipmentState{};
+        nightVisionItemState_ = NightVisionItemState{};
         weaponLoopSoundActive_ = false;
         weaponLoopSoundName_ = nullptr;
         railTrails_.clear();
@@ -799,7 +800,23 @@ public:
     std::uint32_t opticsVisionMode() const noexcept { return player_.opticsVisionMode; }
 
     bool isNightVisionActive() const noexcept {
-        return player_.opticsVisionMode == kPlayerOpticsModeNightVision;
+        return player_.opticsVisionMode == kPlayerOpticsModeNightVision ||
+               nightVisionItemState_.active;
+    }
+
+    // Exe parity: SDENightVision ctor (0x00442860..0x0044291C, vt=0x005C1C24),
+    // vtable[13] (0x0044291D..0x004429DD), and vtable[18] (0x004429DE..0x00442A57).
+    const NightVisionItemState& nightVisionItemState() const noexcept {
+        return nightVisionItemState_;
+    }
+
+    NightVisionToggleResult toggleNightVisionItemState(
+        std::int32_t activatedEffectHandle = kInvalidNightVisionEffectHandle) noexcept {
+        return toggleNightVisionItem(nightVisionItemState_, activatedEffectHandle);
+    }
+
+    bool deactivateNightVisionItemState() noexcept {
+        return deactivateNightVisionItem(nightVisionItemState_);
     }
 
     void setCrosshairBarInputs(std::int32_t styleFlagB8,
@@ -1811,6 +1828,7 @@ private:
     FieldWeaponState weaponState_{};
     FieldCrosshairState crosshairState_{};
     DeployableEquipmentState deployableEquipment_{};
+    NightVisionItemState nightVisionItemState_{};
     bool weaponLoopSoundActive_ = false;
     const char* weaponLoopSoundName_ = nullptr;
     std::vector<FieldRailTrailInstance> railTrails_;
