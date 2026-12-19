@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5579` (`Run-AppShell.ps1 -Action build -Num 5579`): `Exit=0`, `11.27s`.
-- Full CTest `5580` (`Run-AppShell.ps1 -Action test -Num 5580`): `Exit=0`, `81/81` tests passed (`100%`, `20.79s` elapsed / `20.72s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5587` (`Run-AppShell.ps1 -Action build -Num 5587`): `Exit=0`, `11.53s`.
+- Full CTest `5588` (`Run-AppShell.ps1 -Action test -Num 5588`): `Exit=0`, `81/81` tests passed (`100%`, `20.32s` elapsed / `20.26s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `WM_SIZE` (`kSizeMaximized` / `kSizeMinimized` / `kSizeRestored`) interleaved with `WM_DISPLAYCHANGE` and `WM_DPICHANGED` keeps `prevClientWidth`/`prevClientHeight` and `formatFrameDiagnostics(...)` consistent.
-2. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `applySettingsPreset(...)` -> `setAspectOverride(...)` / `setClipPlanes(...)` -> `resetWorkingToDefaults()` -> `revert()` -> `apply()` round-trips cleanly through INI serialization and `formatSettingsDiffCompact(...)`.
-3. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `HuntRestarted` cue ordering and bounded ring eviction when restarting from `PauseMenu` with dirty settings overlay open.
+1. Add a `win32_raw_input_reg.hpp` + `win32_input.hpp` test verifying `computeRawMouseFlags(...)` combinations with `WM_INPUT` delta clamping, `WM_MOUSEWHEEL` high-DPI accumulation across `WM_CAPTURECHANGED`, and `WM_SYSKEY*` modifier cleanup on `WM_KILLFOCUS`.
+2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatPauseSettingsFooter(...)` and `weaponSlotBarText` across `KeyboardMouse`, `Gamepad`, and `Auto` when `Pause`/`Cancel` share vs differ from default bindings and `settingsDirty` is toggled.
+3. Add a `frame_limiter.hpp` + `app_shell_win32_host.hpp` test verifying `budgetStats()` rolling 64-frame window wrap-around, `recentPercentileElapsedSeconds(0.95)`, and `formatWin32StateBudgetBreakdown(...)` across mixed `Loading` / `LiveHunt` / `PauseMenu` spikes at 144 Hz and 240 Hz.

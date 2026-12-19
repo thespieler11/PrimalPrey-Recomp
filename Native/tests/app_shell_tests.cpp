@@ -19789,6 +19789,263 @@ void testFieldSessionBridgeAlphaMonotonicityAndFocusLossRefreshSwitch() {
     }
 }
 
+void testWin32SizeMaxMinRestoreInterleavedDisplayAndDpi() {
+    using namespace pp::app;
+
+    auto packSize = [](std::uint32_t w, std::uint32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>((h << 16) | (w & 0xFFFFu));
+    };
+    auto packDpi = [](std::uint32_t dpiX, std::uint32_t dpiY) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((dpiY << 16) | (dpiX & 0xFFFFu));
+    };
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    const char* argv[] = {
+        "app_shell", "--width", "1280", "--height", "720", "--refresh", "120"
+    };
+    const auto startRes = host.startup(7, argv);
+    CHECK(startRes.ok);
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(!host.isMinimized());
+
+    // Maximize -> Minimize -> DisplayChange -> DPI change -> Restore before a single stepFrame.
+    const auto maxRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packSize(1920, 1080));
+    CHECK(maxRes.handled && maxRes.sizeChanged && !maxRes.minimized);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    const auto minRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+    CHECK(host.isMinimized());
+
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange, 32u, packSize(2560, 1440));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+
+    const auto restoreRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1600, 900));
+    CHECK(restoreRes.handled && restoreRes.sizeChanged && !restoreRes.minimized);
+    CHECK(!host.isMinimized());
+
+    const Win32HostFrameReport rep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+    CHECK(rep.displayResized);
+    // prevClientWidth/Height must reflect the initial 1280x720 before maximize, not clobbered by minimize 0x0.
+    CHECK(rep.prevClientWidth == 1280);
+    CHECK(rep.prevClientHeight == 720);
+    CHECK(rep.clientWidth == 1600);
+    CHECK(rep.clientHeight == 900);
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 2560);
+    CHECK(rep.displayChangeHeight == 1440);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.prevDpi == kWin32DefaultDpi);
+    CHECK(rep.dpiX == 144);
+    CHECK(rep.dpiY == 144);
+
+    const std::string diag = host.formatFrameDiagnostics(rep);
+    CHECK(diag.find("resized=1600x900(from 1280x720)") != std::string::npos);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+    CHECK(diag.find(formatDisplaySummaryLine(host.driver().controller().shell().display())) != std::string::npos);
+
+    // Subsequent minimize alone must preserve lastClientWidth/Height and keep prevClientWidth/Height clean.
+    const auto minOnly = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(minOnly.minimized);
+    CHECK(host.isMinimized());
+    const Win32HostFrameReport minRep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+    CHECK(!minRep.displayResized);
+    CHECK(minRep.clientWidth == 1600);
+    CHECK(minRep.clientHeight == 900);
+    CHECK(host.driver().controller().shell().display().width == 1600);
+    CHECK(host.driver().controller().shell().display().height == 900);
+}
+
+void testSettingsPresetAspectClipResetRevertApplyIniRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+
+    // Apply HighRefreshCompetitive preset, then tweak aspect override and clip planes.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    model.setAspectOverride(2.39f);
+    model.setClipPlanes(0.25f, 3500.0f);
+    CHECK(model.isDirty());
+
+    const std::string presetCompact = formatSettingsDiffCompact(model, 4);
+    CHECK(!presetCompact.empty());
+    CHECK(presetCompact.find("more)") != std::string::npos);
+    const std::string presetCountOnly = formatSettingsDiffCompact(model, 0);
+    CHECK(presetCountOnly.find("changes") != std::string::npos);
+
+    const std::string fullDiff = formatSettingsDiff(model);
+    CHECK(fullDiff.find("display.aspect_override:") != std::string::npos);
+    CHECK(fullDiff.find("display.near_clip:") != std::string::npos);
+    CHECK(fullDiff.find("display.far_clip:") != std::string::npos);
+
+    // resetWorkingToDefaults() moves working copy to defaults (still dirty vs? Wait: committed is default -> clean).
+    model.resetWorkingToDefaults();
+    CHECK(!model.isDirty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+
+    // Re-apply preset + aspect + clip planes, commit them via apply(), then test resetWorkingToDefaults() -> revert().
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    model.setAspectOverride(2.39f);
+    model.setClipPlanes(0.25f, 3500.0f);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(approxEq(shell.display().aspectOverride, 2.39f, 1e-4f));
+    CHECK(approxEq(shell.display().nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(shell.display().farClip, 3500.0f, 1e-3f));
+
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+    const std::string resetDiff = formatSettingsDiff(model);
+    CHECK(resetDiff.find("display.aspect_override:") != std::string::npos);
+    CHECK(resetDiff.find("display.near_clip:") != std::string::npos);
+    CHECK(resetDiff.find("display.far_clip:") != std::string::npos);
+
+    // revert() restores committed preset + aspect + clip planes cleanly.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 2.39f, 1e-4f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(model.working().display.farClip, 3500.0f, 1e-3f));
+
+    // Round-trip through INI serialization & parsing.
+    const std::string ini = serializeAppSettings(captureSettings(shell));
+    AppSettings parsed{};
+    CHECK(parseAppSettings(ini, parsed).ok);
+    CHECK(approxEq(parsed.display.aspectOverride, 2.39f, 1e-4f));
+    CHECK(approxEq(parsed.display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(parsed.display.farClip, 3500.0f, 1e-3f));
+    CHECK(parsed.display.refreshHz == 240);
+    CHECK(!parsed.display.vsync);
+    CHECK(approxEq(parsed.display.verticalFovDegrees, 90.0f, 1e-4f));
+    CHECK(!parsed.sensitivity.autoReload);
+
+    AppShell reloaded;
+    applySettings(reloaded, parsed);
+    SettingsMenuModel reloadedModel(reloaded);
+    CHECK(!reloadedModel.isDirty());
+    CHECK(appSettingsEquals(reloadedModel.committed(), model.committed()));
+}
+
+void testAudioCueHuntRestartedFromDirtyPauseSettingsAndRingEviction() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_restart_dirty";
+    entry.selection.title = "Dirty Pause Restart";
+    entry.selection.zoneFile = "dirty_restart.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    // Open settings overlay on PauseMenu and dirty working copy.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(88.0f);
+    driver.settingsModel().setInvertMouseY(true);
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.settingsModel().isDirty());
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Restart hunt directly from PauseMenu while settings overlay is open and dirty.
+    CHECK(driver.restartHunt("Restart from dirty pause"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(driver.loader().isActive());
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+
+    ShellSessionStepReport step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto restartCues = tracker.collectAndRecord(driver, step);
+
+    int closedIdx = -1;
+    int enterLoadIdx = -1;
+    int huntRestartedIdx = -1;
+    int stageAdvIdx = -1;
+    for (std::size_t i = 0; i < restartCues.size(); ++i) {
+        if (restartCues[i].id == ShellAudioCueId::SettingsClosed && closedIdx < 0) {
+            closedIdx = static_cast<int>(i);
+        } else if (restartCues[i].id == ShellAudioCueId::StateEnterLoading && enterLoadIdx < 0) {
+            enterLoadIdx = static_cast<int>(i);
+        } else if (restartCues[i].id == ShellAudioCueId::HuntRestarted && huntRestartedIdx < 0) {
+            huntRestartedIdx = static_cast<int>(i);
+            CHECK(restartCues[i].detail == "cue_restart_dirty");
+        } else if (restartCues[i].id == ShellAudioCueId::LoadStageAdvanced && stageAdvIdx < 0) {
+            stageAdvIdx = static_cast<int>(i);
+        }
+    }
+    CHECK(closedIdx >= 0);
+    CHECK(enterLoadIdx > closedIdx);
+    CHECK(huntRestartedIdx > enterLoadIdx);
+    CHECK(stageAdvIdx > huntRestartedIdx);
+
+    // Ring must be strictly bounded to 4 entries.
+    CHECK(tracker.history().size() <= 4);
+
+    // Complete load -> LiveHunt -> Pause -> open dirty settings -> restart again to trigger ring eviction.
+    CHECK(driver.completeLoad());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, step);
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history().back().id == ShellAudioCueId::LoadCompleted);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setRefreshHz(144);
+    CHECK(driver.settingsModel().isDirty());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto openCues = tracker.collectAndRecord(driver, step);
+    CHECK(openCues.size() >= 2);
+    CHECK(openCues[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(openCues[1].id == ShellAudioCueId::StateEnterPauseMenu);
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history().back().id == ShellAudioCueId::StateEnterPauseMenu);
+
+    CHECK(driver.restartHunt("Second dirty restart"));
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, step);
+
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsClosed);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::HuntRestarted);
+    CHECK(tracker.history()[3].id == ShellAudioCueId::LoadStageAdvanced);
+
+    const std::string formatted = formatShellAudioCueHistory(tracker.history());
+    CHECK(formatted.find("SettingsClosed -> StateEnterLoading(Loading) -> HuntRestarted(cue_restart_dirty)") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -19994,6 +20251,9 @@ int main(int argc, char** argv) {
             testWin32DisplayChangeDpiChangedClosePreservesSummaryAndScale();
             testCliPresetOverridesAndInvalidContractStartupSummary();
             testFieldSessionBridgeAlphaMonotonicityAndFocusLossRefreshSwitch();
+            testWin32SizeMaxMinRestoreInterleavedDisplayAndDpi();
+            testSettingsPresetAspectClipResetRevertApplyIniRoundTrip();
+            testAudioCueHuntRestartedFromDirtyPauseSettingsAndRingEviction();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
