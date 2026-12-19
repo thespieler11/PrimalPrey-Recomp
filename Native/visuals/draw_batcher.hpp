@@ -1417,6 +1417,8 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixFloatQ(qh, w.lightningFlash);
         detail::fnv1aMixU8(qh, w.lightningActive ? 1u : 0u);
         detail::fnv1aMixString(qh, w.lightningModelName);
+    } else {
+        detail::fnv1aMixU8(qh, 0u);
     }
 
     std::uint64_t ch = kFnvOffset;
@@ -1535,7 +1537,7 @@ struct SubmissionInvariantReport {
     std::size_t cursor = 0u;
     for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
         const DrawQueueRange& r = submission.passRanges[p];
-        if (visualDrawPassIndex(r.pass) != p) {
+        if (static_cast<std::size_t>(r.pass) != p) {
             report.record(SubmissionInvariantIssue::PassRangeMismatch, p);
             continue;
         }
@@ -1548,7 +1550,7 @@ struct SubmissionInvariantReport {
                 break;
             }
             for (std::size_t i = r.offset; i < r.offset + r.count; ++i) {
-                if (visualDrawPassIndex(submission.sortedItems[i].pass) != p) {
+                if (static_cast<std::size_t>(submission.sortedItems[i].pass) != p) {
                     report.record(SubmissionInvariantIssue::PassRangeMismatch, i);
                     break;
                 }
@@ -1562,7 +1564,7 @@ struct SubmissionInvariantReport {
 
     for (std::size_t i = 0; i < n; ++i) {
         const DrawQueueItem& item = submission.sortedItems[i];
-        if (visualDrawPassIndex(item.pass) >= kVisualDrawPassCount ||
+        if (static_cast<std::size_t>(item.pass) >= kVisualDrawPassCount ||
             !std::isfinite(item.cameraDistance) ||
             !std::isfinite(item.drawState.alphaReference) ||
             item.drawState.alphaReference < 0.0f ||

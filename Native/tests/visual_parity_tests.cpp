@@ -8534,6 +8534,28 @@ void testValidateVisualSubmissionSynthetic() {
         check(validateVisualSubmission(badWeatherActiveEmpty)
                   .has(SubmissionInvariantIssue::InvalidWeatherRender),
               "validator rejects active weatherRender with zero particles");
+
+        VisualDrawSubmission badRangePass = valid;
+        badRangePass.passRanges[1].pass = static_cast<VisualDrawPass>(99u);
+        check(validateVisualSubmission(badRangePass)
+                  .has(SubmissionInvariantIssue::PassRangeMismatch),
+              "validator rejects out-of-range passRanges[1].pass without clamping to WorldOpaque");
+
+        VisualDrawSubmission badItemPass = valid;
+        if (!badItemPass.sortedItems.empty()) {
+            badItemPass.sortedItems[0].pass = static_cast<VisualDrawPass>(99u);
+            const auto rp = validateVisualSubmission(badItemPass);
+            check(rp.has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range sortedItems[i].pass");
+        }
+
+        VisualDrawSubmission noWeatherRender = valid;
+        noWeatherRender.weatherRender.reset();
+        VisualDrawSubmission defaultWeatherRender = valid;
+        defaultWeatherRender.weatherRender = WeatherRenderDesc{};
+        check(!(computeSubmissionDigest(noWeatherRender) ==
+                computeSubmissionDigest(defaultWeatherRender)),
+              "computeSubmissionDigest distinguishes absent vs default weatherRender");
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {
