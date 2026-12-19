@@ -464,6 +464,26 @@ public:
             profile.equippedWeaponId = cleanWeaponIds.front();
         }
         profile.equippedWeaponIds = std::move(cleanWeaponIds);
+        auto trimStringSet = [](std::set<std::string>& values) {
+            std::set<std::string> clean;
+            for (const auto& v : values) {
+                const std::string_view trimmed = trimAscii(v);
+                if (!trimmed.empty()) {
+                    clean.emplace(trimmed);
+                }
+            }
+            values = std::move(clean);
+        };
+        trimStringSet(profile.ownedWeapons);
+        trimStringSet(profile.ownedEquipment);
+        trimStringSet(profile.equippedEquipmentIds);
+        trimStringSet(profile.completedMissions);
+        for (auto& t : profile.trophies) {
+            t.species = std::string(trimAscii(t.species));
+            t.sex = std::string(trimAscii(t.sex));
+            t.mapName = std::string(trimAscii(t.mapName));
+            t.missionName = std::string(trimAscii(t.missionName));
+        }
         activeProfile_ = std::move(profile);
         selectedContract_.reset();
         briefing_.reset();
@@ -484,9 +504,10 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const ContractEntry* entry = catalog.findContract(contractObjectName);
+        const std::string_view trimmed = trimAscii(contractObjectName);
+        const ContractEntry* entry = catalog.findContract(trimmed);
         if (!entry) {
-            return TransitionResult::fail("contract not found: " + std::string(contractObjectName));
+            return TransitionResult::fail("contract not found: " + std::string(trimmed));
         }
         if (enforceEpisodeGate &&
             !activeProfile_->unlockedEpisode.meets(entry->requiredBaseEpisode,
@@ -535,11 +556,12 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
+        const std::string_view trimmed = trimAscii(itemId);
         const StoreItem* item = (kind == StoreItem::Kind::Weapon)
-                                    ? catalog.findWeapon(itemId)
-                                    : catalog.findEquipment(itemId);
+                                    ? catalog.findWeapon(trimmed)
+                                    : catalog.findEquipment(trimmed);
         if (!item) {
-            return TransitionResult::fail("store item not found: " + std::string(itemId));
+            return TransitionResult::fail("store item not found: " + std::string(trimmed));
         }
         auto& owned = (kind == StoreItem::Kind::Weapon)
                           ? activeProfile_->ownedWeapons

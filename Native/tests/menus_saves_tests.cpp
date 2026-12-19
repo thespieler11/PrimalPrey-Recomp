@@ -15814,11 +15814,50 @@ void testCareerFlowAsciiTrimming() {
     CareerFlow flow;
     HunterProfileState hunter;
     hunter.name = "  Dakota  ";
-    hunter.ownedWeapons.insert("rifle_1");
+    hunter.ownedWeapons.insert("  rifle_1  ");
+    hunter.ownedWeapons.insert("   \t ");
+    hunter.ownedEquipment.insert("  scent_1  ");
+    hunter.equippedEquipmentIds.insert("  scent_1  ");
+    hunter.completedMissions.insert("  Mission00  ");
+    hunter.completedMissions.insert("\r\n");
+    hunter.trophies.push_back(TrophyRecord{"  Rex  ", "  male  ", 500, "  Canyon  ", "  Mission00  "});
     hunter.equippedWeaponId = "  rifle_1  ";
     pp::require(flow.selectProfile(hunter).ok, "career-trim: selectProfile succeeds");
     pp::require(flow.activeProfile()->name == "Dakota",
                 "career-trim: activeProfile name is trimmed");
+    pp::require(flow.activeProfile()->ownedWeapons.size() == 1u &&
+                    flow.activeProfile()->ownedWeapons.count("rifle_1") == 1u &&
+                    flow.activeProfile()->ownedEquipment.size() == 1u &&
+                    flow.activeProfile()->ownedEquipment.count("scent_1") == 1u &&
+                    flow.activeProfile()->equippedEquipmentIds.size() == 1u &&
+                    flow.activeProfile()->equippedEquipmentIds.count("scent_1") == 1u &&
+                    flow.activeProfile()->completedMissions.size() == 1u &&
+                    flow.activeProfile()->completedMissions.count("Mission00") == 1u &&
+                    flow.activeProfile()->trophies.size() == 1u &&
+                    flow.activeProfile()->trophies[0].species == "Rex" &&
+                    flow.activeProfile()->trophies[0].sex == "male" &&
+                    flow.activeProfile()->trophies[0].mapName == "Canyon" &&
+                    flow.activeProfile()->trophies[0].missionName == "Mission00",
+                "career-trim: selectProfile trims sets and trophy fields and drops blank set entries");
+
+    const auto missingContract = flow.selectContract(catalog, "  MissingContract  ");
+    pp::require(!missingContract.ok &&
+                    missingContract.error == "contract not found: MissingContract",
+                "career-trim: selectContract trims missing contract error");
+    const auto missingItem =
+        flow.purchaseItem(catalog, pp::ui::StoreItem::Kind::Weapon, "  MissingWeapon  ");
+    pp::require(!missingItem.ok && missingItem.error == "store item not found: MissingWeapon",
+                "career-trim: purchaseItem trims missing item error");
+
+    pp::ui::StoreItem paddedItem;
+    paddedItem.kind = pp::ui::StoreItem::Kind::Weapon;
+    paddedItem.id = "  rifle_1  ";
+    paddedItem.ssmSource = "  weapons/rifle.ssm  ";
+    paddedItem.ssmName = "  rifle  ";
+    const auto check = pp::ui::validateStoreItemAssets(paddedItem, {});
+    pp::require(check.itemId == "rifle_1" && check.ssmSource == "weapons/rifle.ssm" &&
+                    check.ssmName == "rifle",
+                "career-trim: validateStoreItemAssets trims stored item metadata");
 
     pp::require(flow.transitionTo(ScreenId::ContractSelect).ok,
                 "career-trim: enter ContractSelect");

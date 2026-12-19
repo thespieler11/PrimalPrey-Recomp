@@ -17,22 +17,10 @@ namespace pp::ui {
 
 namespace detail::store_assets {
 
-inline bool isSpaceAscii(unsigned char c) noexcept {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
-}
-
-inline std::string_view trimAscii(std::string_view raw) noexcept {
-    while (!raw.empty() && isSpaceAscii(static_cast<unsigned char>(raw.front()))) {
-        raw.remove_prefix(1);
-    }
-    while (!raw.empty() && isSpaceAscii(static_cast<unsigned char>(raw.back()))) {
-        raw.remove_suffix(1);
-    }
-    return raw;
-}
+using ::pp::ui::trimAscii;
 
 inline std::string normalizeAssetKey(std::string_view raw) {
-    raw = trimAscii(raw);
+    raw = ::pp::ui::trimAscii(raw);
     // Strip optional "ssm:" prefix if present.
     if (raw.size() >= 4) {
         const std::string_view pfx = raw.substr(0, 4);
@@ -41,7 +29,7 @@ inline std::string normalizeAssetKey(std::string_view raw) {
             (pfx[2] == 'm' || pfx[2] == 'M') &&
             pfx[3] == ':') {
             raw.remove_prefix(4);
-            raw = trimAscii(raw);
+            raw = ::pp::ui::trimAscii(raw);
         }
     }
     std::string out;
@@ -140,10 +128,10 @@ struct StoreAssetReport {
     }
 
     const StoreAssetCheck* find(std::string_view itemId) const noexcept {
-        const std::string_view trimmed = detail::store_assets::trimAscii(itemId);
+        const std::string_view trimmed = ::pp::ui::trimAscii(itemId);
         if (trimmed.empty()) return nullptr;
         for (const auto& c : checks) {
-            if (::pp::detail::hunt::iequalsAscii(detail::store_assets::trimAscii(c.itemId), trimmed)) {
+            if (::pp::detail::hunt::iequalsAscii(::pp::ui::trimAscii(c.itemId), trimmed)) {
                 return &c;
             }
         }
@@ -155,13 +143,13 @@ inline StoreAssetCheck validateStoreItemAssets(const StoreItem& item,
                                                const std::unordered_set<std::string>& index) {
     StoreAssetCheck check;
     check.kind = item.kind;
-    check.itemId = item.id;
-    check.ssmSource = item.ssmSource;
-    check.ssmName = item.ssmName;
-    check.hasReference = !detail::store_assets::normalizeAssetKey(item.ssmSource).empty() ||
-                         !detail::store_assets::normalizeAssetKey(item.ssmName).empty();
-    check.sourceFound = detail::store_assets::matchesIndex(index, item.ssmSource);
-    check.nameFound = detail::store_assets::matchesIndex(index, item.ssmName);
+    check.itemId = std::string(::pp::ui::trimAscii(item.id));
+    check.ssmSource = std::string(::pp::ui::trimAscii(item.ssmSource));
+    check.ssmName = std::string(::pp::ui::trimAscii(item.ssmName));
+    check.hasReference = !detail::store_assets::normalizeAssetKey(check.ssmSource).empty() ||
+                         !detail::store_assets::normalizeAssetKey(check.ssmName).empty();
+    check.sourceFound = detail::store_assets::matchesIndex(index, check.ssmSource);
+    check.nameFound = detail::store_assets::matchesIndex(index, check.ssmName);
     return check;
 }
 
