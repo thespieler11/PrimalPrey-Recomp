@@ -32099,6 +32099,113 @@ void testRunLiveGameHostWithWindowHeadless() {
     CHECK(!res.shutdownSummary.empty());
 }
 
+void testLiveSettingsDisplayChangeLoopHeadless() {
+    using namespace pp::app;
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.enableCursorClip = true;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+    CHECK(err.empty());
+
+    auto& driver = host.host().driver();
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "live_settings_display";
+    contract.selection.title = "Live Settings Display";
+    contract.selection.zoneFile = "flat.zon";
+    driver.controller().setCatalog({contract});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+
+    // Initial sync records the starting display config.
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == 1);
+    const std::size_t initialApplyCount = adapter.displayApplyCount();
+
+    // Advance MainMenu -> Loading -> LiveHunt via multi-frame loop.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    const double dt = 1.0 / 60.0;
+    RawFrameInput focusedIdle{};
+    focusedIdle.focused = true;
+    for (int i = 0; i < 3; ++i) {
+        CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+        const auto step = host.stepFrame(dt, 0.002, &focusedIdle);
+        CHECK(step.stateAfter == AppState::LiveHunt);
+        CHECK(step.cursorClipped);
+    }
+    CHECK(adapter.displayApplyCount() == initialApplyCount);
+
+    // Pause -> open Settings overlay -> dirty edits must NOT apply to adapter until applied.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    auto& model = driver.settingsModel();
+    model.setResolution(2560, 1440);
+    model.setRefreshHz(240);
+    model.setDisplayMode(DisplayMode::BorderlessFullscreen);
+    model.setVsync(false);
+    CHECK(model.isDirty());
+
+    // While dirty and unapplied, syncDisplayIfChanged remains a no-op and cursor is unclipped.
+    CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    const auto pauseDirtyStep = host.stepFrame(dt, 0.002, &focusedIdle);
+    CHECK(pauseDirtyStep.stateAfter == AppState::PauseMenu);
+    CHECK(!pauseDirtyStep.cursorClipped);
+    CHECK(adapter.displayApplyCount() == initialApplyCount);
+
+    // Apply settings -> next frame syncDisplayIfChanged pushes mode/res/refresh/vsync live.
+    CHECK(driver.applySettings());
+    CHECK(!model.isDirty());
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 1);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.lastAppliedWidth() == 2560);
+    CHECK(adapter.lastAppliedHeight() == 1440);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(!adapter.lastAppliedVsync());
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 240);
+    CHECK(!host.host().hostSession().frameLimiter.config().vsyncEnabled);
+
+    // Subsequent frame with no changes is a no-op.
+    CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 1);
+
+    // Toggling vsync alone still triggers syncDisplayIfChanged and updates FrameLimiter.
+    model.setVsync(true);
+    CHECK(model.isDirty());
+    CHECK(driver.applySettings());
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 2);
+    CHECK(adapter.lastAppliedVsync());
+    CHECK(host.host().hostSession().frameLimiter.config().vsyncEnabled);
+
+    // Close settings, resume LiveHunt, and confirm cursor clip and stepping resume cleanly.
+    // Stepping at 240 Hz (1/240 s) takes 4 frames to accumulate one 60 Hz fixed sim step.
+    driver.controller().closeSettings();
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    bool resumedFieldStepped = false;
+    for (int i = 0; i < 4; ++i) {
+        const auto resumed = host.stepFrame(1.0 / 240.0, 0.001, &focusedIdle);
+        CHECK(resumed.stateAfter == AppState::LiveHunt);
+        CHECK(resumed.cursorClipped);
+        resumedFieldStepped = resumedFieldStepped || resumed.fieldStepped;
+    }
+    CHECK(resumedFieldStepped);
+
+    adapter.destroy();
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(!host.isInitialized());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32423,6 +32530,7 @@ int main(int argc, char** argv) {
             testLiveAppHostEndToEnd();
             testWin32WindowAdapterHeadless();
             testRunLiveGameHostWithWindowHeadless();
+            testLiveSettingsDisplayChangeLoopHeadless();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

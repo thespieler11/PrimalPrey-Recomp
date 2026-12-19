@@ -57,6 +57,7 @@ public:
         lastAppliedWidth_ = clean.width;
         lastAppliedHeight_ = clean.height;
         lastAppliedRefreshHz_ = clean.refreshHz;
+        lastAppliedVsync_ = clean.vsync;
     }
 
     // Routes a portable or Win32 window message directly to the attached host,
@@ -107,6 +108,7 @@ public:
             lastAppliedWidth_ = clean.width;
             lastAppliedHeight_ = clean.height;
             lastAppliedRefreshHz_ = clean.refreshHz;
+            lastAppliedVsync_ = clean.vsync;
             hasAppliedDisplay_ = true;
             ++displayApplyCount_;
             if (attachedHost_ != nullptr) {
@@ -117,14 +119,15 @@ public:
         return ok;
     }
 
-    // Re-applies display settings only when mode, resolution, or refresh rate changed.
+    // Re-applies display settings only when mode, resolution, refresh rate, or vsync changed.
     bool syncDisplayIfChanged(const DisplayConfig& config, bool showWindow = false) noexcept {
         const DisplayConfig clean = sanitizeDisplayConfig(config);
         if (hasAppliedDisplay_ &&
             clean.mode == lastDisplayMode_ &&
             clean.width == lastAppliedWidth_ &&
             clean.height == lastAppliedHeight_ &&
-            clean.refreshHz == lastAppliedRefreshHz_) {
+            clean.refreshHz == lastAppliedRefreshHz_ &&
+            clean.vsync == lastAppliedVsync_) {
             return false;
         }
         return applyDisplayMode(clean, showWindow);
@@ -248,6 +251,7 @@ public:
     std::int32_t lastAppliedWidth() const noexcept { return lastAppliedWidth_; }
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
     std::int32_t lastAppliedRefreshHz() const noexcept { return lastAppliedRefreshHz_; }
+    bool lastAppliedVsync() const noexcept { return lastAppliedVsync_; }
     std::int32_t lastDpi() const noexcept { return lastDpi_; }
     std::size_t displayApplyCount() const noexcept { return displayApplyCount_; }
 
@@ -305,6 +309,7 @@ private:
     std::int32_t lastAppliedWidth_ = 1280;
     std::int32_t lastAppliedHeight_ = 720;
     std::int32_t lastAppliedRefreshHz_ = 60;
+    bool lastAppliedVsync_ = true;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;
