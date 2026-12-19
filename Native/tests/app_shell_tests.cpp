@@ -3115,6 +3115,179 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         std::filesystem::remove_all(tmpDir, ec);
     }
+
+    // Corpus: AppShellWin32Host + ZoneWalkSession / FieldSession bridge stepping
+    // across WM_KILLFOCUS, WM_SIZE minimize/restore, and PauseMenu -> LiveHunt
+    // resume with held inputs (W, R, Escape).
+    {
+        const std::string sssFile = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const std::string sssArg = "--sss=" + sssFile;
+        const char* argv[] = {
+            "app",
+            sssArg.c_str(),
+            "--headless",
+            "--refresh=120",
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+
+        AppShellWin32Host host;
+        CHECK(host.startup(argc, const_cast<char**>(argv)).ok);
+        CHECK(!host.driver().controller().catalog().empty());
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // Minimal flat SMAP zone for ZoneWalkSession.
+        std::vector<char> bytes;
+        auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+        auto pushU16 = [&](std::uint16_t v) {
+            pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+            pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto pushU32 = [&](std::uint32_t v) {
+            pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+            pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+        };
+        auto pushF32 = [&](float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            pushU32(bits);
+        };
+        auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+        auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+        pushRaw("SMAP", 4u);
+        pushU16(0x0202u);
+        pushU32(1u); pushU32(1u);
+        pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(14u); pushU32(0u);
+        const char psName[] = "PlayerStart";
+        pushU16(5u); pushU32(66u); pushU32(1u);
+        pushU16(11u); pushRaw(psName, 11u);
+        pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+        pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(29u);
+        pushU16(7u); pushU32(4u); pushU32(0u);
+        pushU16(10u); pushU32(4u); pushU32(0u);
+        pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+        pushU16(13u); pushU32(4u); pushU32(0u);
+        pushU16(15u); pushU32(4u); pushU16(0u);
+        pushU16(16u); pushU32(4u); pushU32(0u);
+        pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+        pushU16(20u); pushU32(1u); pushU8(0u);
+        pushU16(21u); pushU32(1u); pushU8(0u);
+        pushU16(22u); pushU32(0u); pushU32(0u);
+        pushU16(23u); pushU32(4u); pushU32(0u);
+        pushU8(2u);
+
+        pp::Reader reader(bytes);
+        pp::ZoneMap map(reader);
+        map.vertices = {
+            {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        };
+        pp::ZoneMap::Triangle t0{};
+        t0.code = 0x07u;
+        t0.vertices = {0u, 2u, 1u};
+        pp::ZoneMap::Triangle t1{};
+        t1.code = 0x07u;
+        t1.vertices = {0u, 3u, 2u};
+        map.triangles = {t0, t1};
+
+        pp::ZoneWalkSamplerOptions sOpts{};
+        sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+        pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+        pp::ZonePlayerStartInfo start{};
+        start.found = true;
+        start.x = 50.0f;
+        start.z = 50.0f;
+        start.yawRadians = 0.0f;
+        pp::ZoneWalkOptions wOpts{};
+        wOpts.sampler = sOpts;
+        wOpts.syncBoundsFromSampler = false;
+        pp::ZoneWalkSession zoneWalk(std::move(sampler), start, wOpts);
+
+        const ContractSelection& sel = host.driver().controller().shell().router().selectedContract();
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = sel.contractId;
+        sCfg.mission.missionName = sel.title;
+        sCfg.mission.mapName = sel.zoneFile;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "corpus_resume_obj";
+        obj.targetCount = 1u;
+        obj.reward = 500;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession fieldSession(sCfg);
+        CHECK(fieldSession.isValid());
+        AppShell& shell = host.driver().controller().shell();
+        Win32WindowPump& pump = host.windowPump();
+
+        // 1. LiveHunt movement with W held + relative mouse delta at 120 Hz.
+        pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.accumulator().addWin32RawMouseCounts(10, 0);
+        const auto moveRes = advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, fieldSession, 1.0 / 60.0, pump.consumeFrameInput());
+        CHECK(moveRes.walkedThisFrame && moveRes.steppedSessionThisFrame);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+
+        // 2. WM_KILLFOCUS drops focus and clears held keys/deltas.
+        pump.dispatchMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!pump.isFocused());
+        const auto blurRes = advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, fieldSession, 1.0 / 60.0, pump.consumeFrameInput());
+        CHECK(!blurRes.walkedThisFrame || blurRes.frame.inputReleased);
+        CHECK(blurRes.frame.inputReleased);
+
+        // 3. Refocus + WM_SIZE minimize clears pointer state while keeping held key.
+        pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(25, -10);
+        const auto minEvt = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(minEvt.minimized);
+        const RawFrameInput afterMin = pump.consumeFrameInput();
+        CHECK(afterMin.focused);
+        CHECK(afterMin.hasKey(AppKey::W));
+        CHECK(!afterMin.hasMouse(AppMouseBtn::Left));
+        CHECK(approxEq(afterMin.mouseDeltaX, 0.0f, 1e-6));
+        CHECK(approxEq(afterMin.mouseDeltaY, 0.0f, 1e-6));
+
+        // 4. Restore window and pause via Escape, then resume with R and W held.
+        const auto restoreEvt = pump.dispatchMessage(
+            win32_window_msg::kSize,
+            win32_window_msg::kSizeRestored,
+            static_cast<std::intptr_t>((720u << 16) | 1280u));
+        CHECK(!restoreEvt.minimized && restoreEvt.sizeChanged);
+        pump.dispatchMessage(win32_msg::kKeyDown, 0x1Bu, 0); // VK_ESCAPE
+        const auto pauseRes = advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, fieldSession, 1.0 / 60.0, pump.consumeFrameInput());
+        CHECK(shell.router().state() == AppState::PauseMenu);
+        CHECK(pauseRes.frame.inputReleased);
+
+        // Release Escape, hold R + W, then resume cleanly via router and sync.
+        pump.dispatchMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+        pump.dispatchMessage(win32_msg::kKeyDown, 'R', 0);
+        // First step in PauseMenu latches R as held.
+        (void)advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, fieldSession, 1.0 / 60.0, pump.consumeFrameInput());
+        // Resume via Escape press -> release? Instead resume via router directly to test
+        // held R suppression on PauseMenu -> LiveHunt.
+        CHECK(shell.router().resume() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        shell.controls().syncHeldFromRaw(pump.consumeFrameInput());
+        const auto resumeRes = advanceAppShellWithZoneWalkSession(
+            shell, zoneWalk, fieldSession, 1.0 / 60.0, pump.consumeFrameInput());
+        CHECK(shell.router().state() == AppState::LiveHunt);
+        CHECK(!resumeRes.frame.input.reloadPressed);
+        CHECK(resumeRes.frame.input.moveForward > 0.5f);
+
+        host.shutdown(false);
+    }
 }
 
 } // namespace
@@ -30482,6 +30655,94 @@ void testPresetSwitchCliTrimAndSettingsDiffFmt() {
     }
 }
 
+void testBridgeAndInputOverflowAndPumpCursorAnchor() {
+    using namespace pp::app;
+
+    // 1. toGroundWalkInput sanitizes non-finite inputs and division overflow.
+    {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        FrameInputSnapshot snap{};
+        snap.moveForward = nan;
+        snap.moveRight = -inf;
+        snap.lookYawDeltaRad = inf;
+        snap.lookPitchDeltaRad = nan;
+        const pp::GroundWalkInput walk = toGroundWalkInput(snap, 0.5f);
+        CHECK(approxEq(walk.forward, 0.0f, 1e-6));
+        CHECK(approxEq(walk.right, 0.0f, 1e-6));
+        CHECK(approxEq(walk.mouseX, 0.0f, 1e-6));
+        CHECK(approxEq(walk.mouseY, 0.0f, 1e-6));
+
+        // Division overflow: huge finite delta divided by tiny finite sensitivity.
+        snap.lookYawDeltaRad = std::numeric_limits<float>::max();
+        snap.lookPitchDeltaRad = -std::numeric_limits<float>::max();
+        const pp::GroundWalkInput ov = toGroundWalkInput(snap, 1e-5f);
+        CHECK(std::isfinite(ov.mouseX) && approxEq(ov.mouseX, 0.0f, 1e-6));
+        CHECK(std::isfinite(ov.mouseY) && approxEq(ov.mouseY, 0.0f, 1e-6));
+    }
+
+    // 2. ControlsState::update keeps extreme finite deltas finite and drops NaN/Inf.
+    {
+        ControlsState controls;
+        SensitivitySettings sens{};
+        sens.mouseYawDegPerCount = 2.0f;
+        sens.mousePitchDegPerCount = 2.0f;
+        controls.setSettings(sens);
+
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.mouseDeltaX = std::numeric_limits<float>::max();
+        raw.mouseDeltaY = -std::numeric_limits<float>::max();
+        const FrameInputSnapshot out = controls.update(raw, 1.0 / 60.0, true, 2.0f);
+        CHECK(std::isfinite(out.lookYawDeltaRad) && out.lookYawDeltaRad > 0.0f);
+        CHECK(std::isfinite(out.lookPitchDeltaRad) && out.lookPitchDeltaRad < 0.0f);
+
+        raw.mouseDeltaX = std::numeric_limits<float>::infinity();
+        raw.mouseDeltaY = std::numeric_limits<float>::quiet_NaN();
+        const FrameInputSnapshot nonFin = controls.update(raw, 1.0 / 60.0, true, 2.0f);
+        CHECK(std::isfinite(nonFin.lookYawDeltaRad) && approxEq(nonFin.lookYawDeltaRad, 0.0f, 1e-6));
+        CHECK(std::isfinite(nonFin.lookPitchDeltaRad) && approxEq(nonFin.lookPitchDeltaRad, 0.0f, 1e-6));
+    }
+
+    // 3. Win32InputAccumulator / Win32WindowPump wheel remainder, direction flip,
+    //    and maximize/restore cursor-anchor reset.
+    {
+        Win32WindowPump pump;
+        const auto packPt = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+        };
+        const auto packWheel = [](std::int16_t d) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(d)) << 16);
+        };
+
+        // Prime cursor anchor at (100, 100), maximize -> anchor reset so jump to (500, 400) yields 0 delta.
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packPt(100, 100));
+        const auto maxEvt = pump.dispatchMessage(
+            win32_window_msg::kSize,
+            win32_window_msg::kSizeMaximized,
+            packPt(1920, 1080));
+        CHECK(maxEvt.sizeChanged && !maxEvt.minimized);
+        pump.dispatchMessage(win32_msg::kMouseMove, 0, packPt(500, 400));
+        const RawFrameInput afterMax = pump.consumeFrameInput();
+        CHECK(approxEq(afterMax.mouseDeltaX, 0.0f, 1e-6));
+        CHECK(approxEq(afterMax.mouseDeltaY, 0.0f, 1e-6));
+
+        // High-DPI wheel fractional accumulation + remainder + direction flip.
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 60);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-50), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == -50);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-100), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == -30);
+        const RawFrameInput afterWheel = pump.consumeFrameInput();
+        CHECK(afterWheel.hasMouse(AppMouseBtn::WheelDown));
+        CHECK(!afterWheel.hasMouse(AppMouseBtn::WheelUp));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -30799,6 +31060,7 @@ int main(int argc, char** argv) {
             testCatalogTrophyWhitespaceFovAndRefreshToggle();
             testPromptHudWhitespaceAudioRetryAndRing();
             testPresetSwitchCliTrimAndSettingsDiffFmt();
+            testBridgeAndInputOverflowAndPumpCursorAnchor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

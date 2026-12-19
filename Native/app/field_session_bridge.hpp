@@ -37,8 +37,8 @@ struct FieldSessionBridgeResult {
 inline GroundWalkInput toGroundWalkInput(const FrameInputSnapshot& snap,
                                          float walkMouseSensitivity = 1.0f) noexcept {
     GroundWalkInput out{};
-    out.forward = snap.moveForward;
-    out.right = snap.moveRight;
+    out.forward = std::isfinite(snap.moveForward) ? snap.moveForward : 0.0f;
+    out.right = std::isfinite(snap.moveRight) ? snap.moveRight : 0.0f;
     out.crouch = snap.crouch;
     out.sprint = snap.sprint;
 
@@ -48,8 +48,14 @@ inline GroundWalkInput toGroundWalkInput(const FrameInputSnapshot& snap,
     const float safeSens = (std::isfinite(walkMouseSensitivity) && walkMouseSensitivity > 1e-6f)
         ? walkMouseSensitivity
         : 1.0f;
-    out.mouseX = snap.lookYawDeltaRad / safeSens;
-    out.mouseY = -snap.lookPitchDeltaRad / safeSens;
+    const float rawMouseX = std::isfinite(snap.lookYawDeltaRad)
+        ? (snap.lookYawDeltaRad / safeSens)
+        : 0.0f;
+    const float rawMouseY = std::isfinite(snap.lookPitchDeltaRad)
+        ? (-snap.lookPitchDeltaRad / safeSens)
+        : 0.0f;
+    out.mouseX = std::isfinite(rawMouseX) ? rawMouseX : 0.0f;
+    out.mouseY = std::isfinite(rawMouseY) ? rawMouseY : 0.0f;
     return out;
 }
 

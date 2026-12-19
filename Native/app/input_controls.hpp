@@ -536,8 +536,10 @@ public:
              static_cast<double>(stickLookY) * static_cast<double>(settings_.stickPitchDegPerSec) * safeDt) *
             zoomScale;
 
-        out.lookYawDeltaRad = static_cast<float>(yawDeg * kDegToRad);
-        out.lookPitchDeltaRad = static_cast<float>(pitchDeg * kDegToRad);
+        const float yawRad = static_cast<float>(yawDeg * kDegToRad);
+        const float pitchRad = static_cast<float>(pitchDeg * kDegToRad);
+        out.lookYawDeltaRad = std::isfinite(yawRad) ? yawRad : 0.0f;
+        out.lookPitchDeltaRad = std::isfinite(pitchRad) ? pitchRad : 0.0f;
         return out;
     }
 
