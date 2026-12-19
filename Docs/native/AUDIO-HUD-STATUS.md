@@ -1808,3 +1808,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 97)
 - Build `2490` (`Run-AudioHud.ps1 -Action build -Num 2490`): built Release x64 targets cleanly (`Exit=0`, `5.98s`).
 - Full CTest `2491` (no filter, 82 tests): `82/82` passed (`100%`, `21.61 sec`, `Exit=0`).
+
+
+## Implemented (Turn 98)
+
+### 1. Scoped Weapon Attachment Init Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDWRifle::vtable[1]` (`0x00464C6A..0x00464D8A`, `vt=0x005C22A8`) and `SDWTranqR::vtable[1]` (`0x0046689D..0x004669C2`, `vt=0x005C24A0`):
+  - Added `kScopeAttachmentObjectBytes = 0xA4u` (164 bytes), `kScopeAttachmentModelSource = "ModelFiles"` (`0x005F4100` / `0x005F4678`), `kScopeAttachmentModelClass = "Equipment"` (`0x005F40F4` / `0x005F466C`), `kScopeAttachmentModelName = "Scope"` (`0x005F40EC` / `0x005F4664`), and `kTranqRModelOffset3C = -4.0f` (`0xC0800000` at `0x004668EA`).
+  - Added `ScopeAttachmentInitResult` and `initScopedWeaponAttachment(baseInitOk, hasScope, modelFound, isTranqR)` modeling base-init early-out (`0x0045F1F0`), TranqR-only `-4.0f` offset write, `hasScope == 0` bypass, `0xA4`-byte allocation, `"ModelFiles"/"Equipment"/"Scope"` lookup, null-handle cleanup, and attachment success.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering base-init failure early-out, `SDWRifle` without `hasScope`, null `Scope` model lookup failure, and `SDWTranqR` attachment with `-4.0f` offset and `0xA4`-byte allocation.
+
+## Verification (Turn 98)
+- Build `2492` (`Run-AudioHud.ps1 -Action build -Num 2492`): built Release x64 targets cleanly (`Exit=0`, `5.85s`).
+- Full CTest `2493` (no filter, 82 tests): `82/82` passed (`100%`, `21.00 sec`, `Exit=0`).

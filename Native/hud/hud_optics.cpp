@@ -277,6 +277,39 @@ int computeEquipSharedVtable18() noexcept {
     return 0;
 }
 
+ScopeAttachmentInitResult initScopedWeaponAttachment(bool baseInitOk,
+                                                     bool hasScope,
+                                                     bool modelFound,
+                                                     bool isTranqR) noexcept {
+    // Mirrors SDWRifle::vtable[1] (0x00464C6A..0x00464D8A) and
+    // SDWTranqR::vtable[1] (0x0046689D..0x004669C2).
+    ScopeAttachmentInitResult result;
+    if (!baseInitOk) {
+        return result;
+    }
+    if (isTranqR) {
+        result.wroteTranqROffset3C = true;
+        result.tranqROffset3C = kTranqRModelOffset3C;
+    }
+    if (!hasScope) {
+        result.ok = true;
+        return result;
+    }
+    result.allocatedBytes = kScopeAttachmentObjectBytes;
+    result.modelSource = kScopeAttachmentModelSource;
+    result.modelClass = kScopeAttachmentModelClass;
+    result.modelName = kScopeAttachmentModelName;
+    if (!modelFound) {
+        // Mirrors [this + 0x194] = 0 and return 0 when model lookup fails.
+        result.ok = false;
+        result.attached = false;
+        return result;
+    }
+    result.ok = true;
+    result.attached = true;
+    return result;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

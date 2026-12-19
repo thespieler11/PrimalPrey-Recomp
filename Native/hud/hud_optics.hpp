@@ -264,6 +264,43 @@ struct WeaponScopeState {
     bool queryZoomed() const noexcept { return zoomed; }
 };
 
+// Scoped-weapon attachment init constants grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDWRifle::vtable[1]  (0x00464C6A..0x00464D8A, vt=0x005C22A8):
+//     0x00464C9E: calls base init 0x0045F1F0; returns 0 on failure.
+//     0x00464CB1: checks [this + 0x198] (hasScope); returns 1 without attaching if 0.
+//     0x00464CC4: allocates 0xA4-byte (164-byte) scope object into [this + 0x194].
+//     0x00464D10..0x00464D1A: looks up ("ModelFiles" 0x005F4100,
+//                             "Equipment" 0x005F40F4, "Scope" 0x005F40EC).
+//     0x00464D58..0x00464D6B: if model handle is null, clears [this + 0x194] = 0 and returns 0.
+// - SDWTranqR::vtable[1] (0x0046689D..0x004669C2, vt=0x005C24A0):
+//     0x004668D1: calls base init 0x0045F1F0; returns 0 on failure.
+//     0x004668EA: uniquely writes -4.0f (0xC0800000) to [[this + 0xe0] + 0x3c].
+//     0x004668F4..0x004669B0: identical hasScope / 0xA4 alloc /
+//                             ("ModelFiles" 0x005F4678, "Equipment" 0x005F466C,
+//                              "Scope" 0x005F4664) lookup / null-handle cleanup.
+inline constexpr std::size_t kScopeAttachmentObjectBytes = 0xA4u;
+inline constexpr const char* kScopeAttachmentModelSource = "ModelFiles";
+inline constexpr const char* kScopeAttachmentModelClass = "Equipment";
+inline constexpr const char* kScopeAttachmentModelName = "Scope";
+inline constexpr float kTranqRModelOffset3C = -4.0f; // 0xC0800000 @ 0x004668EA
+
+struct ScopeAttachmentInitResult {
+    bool ok = false;
+    bool attached = false;
+    std::size_t allocatedBytes = 0;
+    bool wroteTranqROffset3C = false;
+    float tranqROffset3C = 0.0f;
+    const char* modelSource = nullptr;
+    const char* modelClass = nullptr;
+    const char* modelName = nullptr;
+};
+
+ScopeAttachmentInitResult initScopedWeaponAttachment(bool baseInitOk,
+                                                     bool hasScope,
+                                                     bool modelFound,
+                                                     bool isTranqR) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

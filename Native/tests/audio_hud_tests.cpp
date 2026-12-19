@@ -2656,6 +2656,34 @@ void testHudOptics() {
                   computeEquipSharedVtable17() == 0 &&
                   computeEquipSharedVtable18() == 0,
               "shared equipment vtable[8]/[12]/[14]/[15..18] return exact parity values");
+
+        // SDWRifle::vtable[1] (0x00464C6A) and SDWTranqR::vtable[1] (0x0046689D)
+        // scope attachment initialization parity.
+        auto baseFail = initScopedWeaponAttachment(false, true, true, true);
+        check(!baseFail.ok && !baseFail.attached && !baseFail.wroteTranqROffset3C,
+              "initScopedWeaponAttachment returns early on base init failure");
+
+        auto noScopeRifle = initScopedWeaponAttachment(true, false, false, false);
+        check(noScopeRifle.ok && !noScopeRifle.attached && noScopeRifle.allocatedBytes == 0 &&
+                  !noScopeRifle.wroteTranqROffset3C,
+              "SDWRifle without hasScope succeeds without allocating scope object");
+
+        auto missingModel = initScopedWeaponAttachment(true, true, false, false);
+        check(!missingModel.ok && !missingModel.attached &&
+                  missingModel.allocatedBytes == kScopeAttachmentObjectBytes &&
+                  std::string_view(missingModel.modelSource) == "ModelFiles" &&
+                  std::string_view(missingModel.modelClass) == "Equipment" &&
+                  std::string_view(missingModel.modelName) == "Scope",
+              "scoped weapon attachment fails cleanly when Scope model lookup returns null");
+
+        auto tranqOk = initScopedWeaponAttachment(true, true, true, true);
+        check(tranqOk.ok && tranqOk.attached &&
+                  tranqOk.allocatedBytes == 0xA4u &&
+                  tranqOk.wroteTranqROffset3C && tranqOk.tranqROffset3C == -4.0f &&
+                  std::string_view(tranqOk.modelSource) == "ModelFiles" &&
+                  std::string_view(tranqOk.modelClass) == "Equipment" &&
+                  std::string_view(tranqOk.modelName) == "Scope",
+              "SDWTranqR scope attachment writes -4.0f offset and allocates 0xA4 bytes");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
