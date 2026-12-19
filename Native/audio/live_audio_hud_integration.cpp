@@ -55,10 +55,13 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         return std::string(kWeaponCueRifleFire);
     }
     if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
-        outCategory = (group.find("Splash") != std::string_view::npos)
+        const bool isSplash = (group.find("Splash") != std::string_view::npos);
+        outCategory = isSplash
                           ? AudioCueCategory::FootstepWater
                           : AudioCueCategory::FootstepDirt;
-        return name.empty() ? std::string(kPlayerCueFootDirt) : std::string(name);
+        return name.empty()
+                   ? std::string(isSplash ? kPlayerCueFootWater : kPlayerCueFootDirt)
+                   : std::string(name);
     }
     if (!name.empty()) {
         outCategory = AudioCueCategory::DinoVocal;

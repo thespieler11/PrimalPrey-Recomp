@@ -12222,6 +12222,7 @@ void testAudioHudGameLoopHook() {
     sr.bank().addClip(makeConstClip("ws-rifle-load", 22050, 256, 8000));
     sr.bank().addClip(makeConstClip("ws-railgun-loop", 22050, 256, 6000));
     sr.bank().addClip(makeConstClip("footstep_dirt_01", 22050, 256, 9000));
+    sr.bank().addClip(makeConstClip("footstep-water01", 22050, 256, 9500));
     sr.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 11000));
     sr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
     sr.bank().addClip(makeConstClip("thunder_01", 22050, 256, 14000));
@@ -12324,6 +12325,12 @@ void testAudioHudGameLoopHook() {
     railLoopStart.looping = true;
     tick.sim.audioCues.push_back(railLoopStart);
 
+    // Unnamed dinosaur splash footstep should route to water, not dirt.
+    pp::FieldAudioCueEvent dinoSplash{};
+    dinoSplash.soundGroup = "DinoSplashSounds";
+    dinoSplash.position = {6.0f, 0.0f, 14.0f};
+    tick.sim.audioCues.push_back(dinoSplash);
+
     pp::GameLoopFrameContext stepCtx = initCtx;
     stepCtx.viewportWidth = 1280u;
     stepCtx.viewportHeight = 720u;
@@ -12334,11 +12341,13 @@ void testAudioHudGameLoopHook() {
     check(hook.hasLastFrameResult(),
           "AudioHudGameLoopHook::onAfterStep produces a frame result");
     const auto& frame = hook.lastFrameResult();
-    check(frame.fieldSoundEvents.size() == 6u,
-          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, and raw weapon loop stem cues");
-    check(frame.fieldSoundEvents.back().stem == "ws-railgun-loop" &&
+    check(frame.fieldSoundEvents.size() == 7u,
+          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, unnamed FieldSession dino call, raw weapon loop stem, and dino splash cues");
+    check(frame.fieldSoundEvents[5].stem == "ws-railgun-loop" &&
               mixer.activeStemCount("ws-railgun-loop") == 1u,
           "Raw weapon loop WAV stem plays directly instead of falling back to WeaponFire");
+    check(frame.fieldSoundEvents[6].stem == "footstep-water01",
+          "Unnamed DinoSplashSounds cue routes to water footstep stem instead of dirt");
     check(frame.weatherLoopActive,
           "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
     check(frame.thunderPlayed,
