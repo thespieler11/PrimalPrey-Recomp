@@ -8988,6 +8988,224 @@ void testHighRefreshClockExtremeDtClampAndAlphaBounds() {
     }
 }
 
+void testWin32DisplayChangeThenInvalidZeroDpiPreservesScaling() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "120"};
+    const auto startRes = host.startup(
+        static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(startRes.ok && !startRes.exitEarly);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(approxEq(host.windowDpiScale(), 1.0, 1e-4));
+
+    auto packWH = [](std::int32_t w, std::int32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(w) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(h) & 0xFFFFu) << 16));
+    };
+    auto packDpi = [](std::int32_t dx, std::int32_t dy) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(dx) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(dy) & 0xFFFFu) << 16));
+    };
+
+    // Establish a valid non-default client size and DPI scale first.
+    const auto sizeRes = host.dispatchWindowMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1920, 1080));
+    CHECK(sizeRes.handled && sizeRes.sizeChanged && !sizeRes.minimized);
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged && dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5, 1e-4));
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto baseRep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+    CHECK(baseRep.displayResized);
+    CHECK(baseRep.clientWidth == 1920 && baseRep.clientHeight == 1080);
+    CHECK(baseRep.dpiChanged && baseRep.dpiX == 144 && baseRep.dpiY == 144);
+    CHECK(baseRep.prevDpi == kWin32DefaultDpi);
+
+    // Send WM_DISPLAYCHANGE followed by an invalid zero-DPI WM_DPICHANGED (wParam=0, lParam=0).
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange, 32, packWH(2560, 1440));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+    CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+
+    const auto badDpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged, 0, 0);
+    CHECK(badDpiRes.handled && badDpiRes.dpiChanged);
+    CHECK(badDpiRes.dpiX == 0 && badDpiRes.dpiY == 0);
+
+    // Valid DPI scale and client dimensions must remain intact.
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5, 1e-4));
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    const auto afterRep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+    CHECK(afterRep.displayChanged);
+    CHECK(afterRep.displayChangeWidth == 2560 && afterRep.displayChangeHeight == 1440);
+    CHECK(!afterRep.dpiChanged);
+    CHECK(!afterRep.displayResized);
+    CHECK(afterRep.clientWidth == 1920 && afterRep.clientHeight == 1080);
+
+    const std::string diag = host.formatFrameDiagnostics(afterRep);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=0") == std::string::npos);
+    CHECK(diag.find("1920x1080") != std::string::npos);
+    CHECK(!afterRep.shouldQuit);
+
+    CHECK(host.shutdown(false));
+    CHECK(!host.isInitialized());
+    CHECK(host.lastShutdownSummary().find("settings=skipped") != std::string::npos);
+}
+
+void testHudWeaponSlotBarReflectsReboundSlotsAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractSelection sel{};
+    sel.contractId = "slot_rebind_test";
+    sel.title = "Weapon Slot Rebind";
+    sel.zoneFile = "zones/slot_test.zon";
+    CHECK(driver.controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(driver.controller().shell().router().completeLoad() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    // Outside LiveHunt weaponSlotBarText should be empty; inside LiveHunt it should show 6 slots.
+    const ShellHudViewState defaultView =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(defaultView.state == AppState::LiveHunt);
+    CHECK(defaultView.weaponSlotHints.size() == 6);
+    CHECK(defaultView.weaponSlotBarText.find("[1]") != std::string::npos);
+    CHECK(defaultView.weaponSlotBarText.find("[6]") != std::string::npos);
+
+    // Rebind keyboard slots 1..3 and gamepad slots 1..2.
+    auto& bindings = driver.controller().shell().controls().bindings();
+    bindings.bindKey(AppAction::Slot1, AppKey::F, false);
+    bindings.bindKey(AppAction::Slot2, AppKey::Q, false);
+    bindings.bindKey(AppAction::Slot3, AppKey::R, false);
+    bindings.bindPad(AppAction::Slot1, AppPadBtn::DPadUp);
+    bindings.bindPad(AppAction::Slot2, AppPadBtn::DPadDown);
+    bindings.bindPad(AppAction::Slot3, AppPadBtn::None);
+
+    const ShellHudViewState kbView =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbView.weaponSlotHints.size() == 6);
+    CHECK(kbView.weaponSlotHints[0].preferredLabel == "F");
+    CHECK(kbView.weaponSlotHints[1].preferredLabel == "Q");
+    CHECK(kbView.weaponSlotHints[2].preferredLabel == "R");
+    CHECK(kbView.weaponSlotBarText.find("[F]") != std::string::npos);
+    CHECK(kbView.weaponSlotBarText.find("[Q]") != std::string::npos);
+    CHECK(kbView.weaponSlotBarText.find("[R]") != std::string::npos);
+    CHECK(kbView.weaponSlotBarText.find("[1]") == std::string::npos);
+
+    const std::string kbOverlay = formatShellHudOverlaySummary(kbView);
+    CHECK(kbOverlay.find(kbView.weaponSlotBarText) != std::string::npos);
+    const std::string kbStatus = formatShellHudStatusLine(kbView);
+    CHECK(kbStatus.find("state=LiveHunt") != std::string::npos);
+
+    const ShellHudViewState padView =
+        buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padView.weaponSlotHints.size() == 6);
+    CHECK(padView.weaponSlotHints[0].preferredLabel == "DPadUp");
+    CHECK(padView.weaponSlotHints[1].preferredLabel == "DPadDown");
+    // Slot3 has no pad binding, so Gamepad mode falls back to its rebound keyboard label ("R").
+    CHECK(padView.weaponSlotHints[2].preferredLabel == "R");
+    CHECK(padView.weaponSlotBarText.find("[DPadUp]") != std::string::npos);
+    CHECK(padView.weaponSlotBarText.find("[DPadDown]") != std::string::npos);
+    CHECK(padView.weaponSlotBarText.find("[R]") != std::string::npos);
+
+    const std::string padOverlay = formatShellHudOverlaySummary(padView);
+    CHECK(padOverlay.find(padView.weaponSlotBarText) != std::string::npos);
+}
+
+void testHeadlessShellRunnerFullLifecycleAndSettingsRoundTrip() {
+    using namespace pp::app;
+
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "headless_full_01";
+    contract.selection.title = "Full Lifecycle Check";
+    contract.selection.zoneFile = "zones/cretaceous_test.zon";
+    contract.selection.missionIndex = 3;
+
+    AppSettings initial{};
+    initial.display.width = 2560;
+    initial.display.height = 1440;
+    initial.display.refreshHz = 144;
+    initial.display.mode = DisplayMode::BorderlessFullscreen;
+    initial.display.vsync = false;
+    initial.display.verticalFovDegrees = 75.0f;
+    initial.sensitivity.mouseYawDegPerCount = 0.12f;
+    initial.sensitivity.mousePitchDegPerCount = 0.10f;
+    initial.sensitivity.invertMouseY = true;
+    initial.sensitivity.scopeZoomSensMultiplier = 0.45f;
+    ActionBindingTable defaultTable{};
+    defaultTable.bindKey(AppAction::Reload, AppKey::E, false);
+    initial.bindings = defaultTable.all();
+
+    pp::HuntSummary summary{};
+    summary.missionId = contract.selection.contractId;
+    summary.missionName = contract.selection.title;
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.earnedReward = 950;
+
+    HeadlessScenarioConfig cfg{};
+    cfg.frameDtSeconds = 1.0 / 120.0;
+    cfg.loadingFrames = 3;
+    cfg.prePauseHuntFrames = 10;
+    cfg.pauseFrames = 5;
+    cfg.postPauseHuntFrames = 10;
+
+    const HeadlessScenarioResult res =
+        runHeadlessShellScenario(contract, initial, summary, cfg);
+    CHECK(res.ok);
+    CHECK(res.error.empty());
+    CHECK(res.settingsRoundTripOk);
+    CHECK(res.sawPauseInputRelease);
+    CHECK(res.fixedStepsPrePause > 0);
+    CHECK(res.fixedStepsWhilePaused == 0);
+    CHECK(res.fixedStepsPostPause > 0);
+    CHECK(res.totalFixedSteps ==
+          static_cast<std::uint64_t>(res.fixedStepsPrePause + res.fixedStepsPostPause));
+    CHECK(res.finalState == AppState::TrophySummary);
+    CHECK(res.samplePaceDecision.active);
+    CHECK(!res.diagnosticsSummary.empty());
+
+    const std::vector<AppState> expectedStates = {
+        AppState::MainMenu,
+        AppState::ContractBriefing,
+        AppState::Loading,
+        AppState::LiveHunt,
+        AppState::PauseMenu,
+        AppState::LiveHunt,
+        AppState::TrophySummary,
+    };
+    CHECK(res.visitedStates == expectedStates);
+
+    // Verify serialized settings captured custom values and round-trip cleanly.
+    CHECK(res.serializedSettings.find("2560") != std::string::npos);
+    CHECK(res.serializedSettings.find("1440") != std::string::npos);
+    CHECK(res.serializedSettings.find("144") != std::string::npos);
+    CHECK(res.serializedSettings.find("cl_fov=75") != std::string::npos);
+
+    AppSettings reparsed{};
+    const AppSettingsParseResult pr = parseAppSettings(res.serializedSettings, reparsed);
+    CHECK(pr.ok && pr.malformedLines == 0);
+    CHECK(reparsed.display.width == 2560);
+    CHECK(reparsed.display.height == 1440);
+    CHECK(reparsed.display.refreshHz == 144);
+    CHECK(reparsed.display.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(!reparsed.display.vsync);
+    CHECK(approxEq(reparsed.display.verticalFovDegrees, 75.0, 1e-3));
+    CHECK(reparsed.sensitivity.invertMouseY);
+    CHECK(approxEq(reparsed.sensitivity.scopeZoomSensMultiplier, 0.45, 1e-3));
+    CHECK(reparsed.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::E);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -9070,6 +9288,9 @@ int main(int argc, char** argv) {
             testShellHostPresetFpsCapFovShutdownPersistAndSummary();
             testSettingsMenuRebindWithReportConflictsAndCompactDiff();
             testHighRefreshClockExtremeDtClampAndAlphaBounds();
+            testWin32DisplayChangeThenInvalidZeroDpiPreservesScaling();
+            testHudWeaponSlotBarReflectsReboundSlotsAcrossDevices();
+            testHeadlessShellRunnerFullLifecycleAndSettingsRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
