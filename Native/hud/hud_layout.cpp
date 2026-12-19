@@ -281,6 +281,7 @@ void CrosshairTargetProbe::reset() noexcept {
 }
 
 float normalizeAngleDeg(float deg) noexcept {
+    if (!std::isfinite(deg)) return 0.0f;
     float a = std::fmod(deg, 360.0f);
     if (a < 0.0f) a += 360.0f;
     return a;

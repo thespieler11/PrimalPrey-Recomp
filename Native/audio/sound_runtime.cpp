@@ -544,7 +544,7 @@ bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
     em.params.positional = true;
     em.params.minDistance = minDistance > 0.0f ? minDistance : 2.0f;
     em.params.maxDistance = maxDistance > em.params.minDistance ? maxDistance : 120.0f;
-    em.params.baseGain = std::clamp(baseGain, 0.0f, 1.0f);
+    em.params.baseGain = std::isfinite(baseGain) ? std::clamp(baseGain, 0.0f, 1.0f) : 0.0f;
     em.params.loop = loop;
     em.intervalSec = loop ? 0.0 : (intervalSec > 0.0 ? intervalSec : 0.0);
     em.active = true;
@@ -1631,7 +1631,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             params.position = Vec3{x, y, z};
             if (argCount >= 4) {
                 float g = 1.0f;
-                if (!parseFloatToken(rawTokens[startIdx + 4], g)) {
+                if (!parseFloatToken(rawTokens[startIdx + 4], g) || !std::isfinite(g)) {
                     return false;
                 }
                 params.baseGain = std::clamp(g, 0.0f, 1.0f);
@@ -1645,7 +1645,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
         } else if (argCount == 1) {
             float g = 1.0f;
-            if (!parseFloatToken(rawTokens[startIdx + 1], g)) {
+            if (!parseFloatToken(rawTokens[startIdx + 1], g) || !std::isfinite(g)) {
                 return false;
             }
             params.baseGain = std::clamp(g, 0.0f, 1.0f);

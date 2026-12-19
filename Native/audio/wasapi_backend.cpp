@@ -1,6 +1,7 @@
 #include "audio/wasapi_backend.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 #if defined(_WIN32) && defined(PP_AUDIO_ENABLE_WASAPI) && PP_AUDIO_ENABLE_WASAPI
@@ -27,6 +28,7 @@ bool isFloatMixFormat(const WAVEFORMATEX* fmt) noexcept {
 }
 
 std::int16_t floatToPcm16(float s) noexcept {
+    if (!std::isfinite(s)) return 0;
     const float clamped = std::clamp(s, -1.0f, 1.0f);
     return static_cast<std::int16_t>(clamped * 32767.0f);
 }

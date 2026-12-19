@@ -828,7 +828,7 @@ void OpticsState::setTargetTelemetry(bool hasTarget,
                                      float bearingDeg) {
     hasTarget_ = hasTarget;
     targetDinoName_ = hasTarget ? std::move(dinoName) : std::string{};
-    targetDistanceMeters_ = hasTarget
+    targetDistanceMeters_ = (hasTarget && std::isfinite(distanceMeters))
         ? std::clamp(distanceMeters, 0.0f, kBinocMaxRangeMeters)
         : 0.0f;
     targetBearingDeg_ = hasTarget ? normalizeAngleDeg(bearingDeg) : 0.0f;

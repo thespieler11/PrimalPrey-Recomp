@@ -333,6 +333,10 @@ void testHudReticleCompassAndLayout() {
     check(near(computeBearingDegrees(10.0f, 0.0f), 90.0f), "+X is East (90 deg)");
     check(near(computeBearingDegrees(0.0f, -10.0f), 180.0f), "-Z is South (180 deg)");
     check(near(computeBearingDegrees(-10.0f, 0.0f), 270.0f), "-X is West (270 deg)");
+    check(near(normalizeAngleDeg(std::numeric_limits<float>::quiet_NaN()), 0.0f) &&
+              near(normalizeAngleDeg(std::numeric_limits<float>::infinity()), 0.0f) &&
+              std::string(windDirectionCardinal(std::numeric_limits<float>::quiet_NaN())) == "N",
+          "normalizeAngleDeg and windDirectionCardinal handle non-finite angles safely");
 
     // Radar blip projection.
     RadarBlipInput northDino{"d1", CompassBlipKind::Dino, 0.0f, 50.0f};
@@ -1708,6 +1712,10 @@ object WeatherElementSnow:WeatherElement
     check(scaledAbs > 0.0f && scaledAbs < loudAbs * 0.5f,
           "WeatherAudioController::applyLoopGainScale attenuates mixed amplitude");
 
+    const float nanScaled = ctrl.applyLoopGainScale(std::numeric_limits<float>::quiet_NaN(), &mixer);
+    check(near(nanScaled, 0.0f) && near(ctrl.currentGainScale(), 0.0f),
+          "WeatherAudioController::applyLoopGainScale clamps NaN gainScale to 0");
+
     ctrl.stopLoop(mixer);
     check(ctrl.loopVoice() == kInvalidVoice && mixer.activeVoiceCount() == 0,
           "WeatherAudioController stopLoop clears voice");
@@ -2505,6 +2513,13 @@ void testHudOptics() {
         }
     }
     check(sawZoom && sawTarget && sawRange, "optics overlay emits zoom, target, and range/bearing");
+
+    OpticsState nanOptics;
+    nanOptics.setTargetTelemetry(true, "Raptor",
+                                 std::numeric_limits<float>::quiet_NaN(),
+                                 std::numeric_limits<float>::quiet_NaN());
+    check(near(nanOptics.targetDistanceMeters(), 0.0f) && near(nanOptics.targetBearingDeg(), 0.0f),
+          "OpticsState::setTargetTelemetry sanitizes NaN distance and bearing");
 
     // Toggle binoculars off via usebinoculars.
     check(optics.executeConsoleCommand("usebinoculars") &&

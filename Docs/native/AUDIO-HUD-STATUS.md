@@ -2281,3 +2281,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 127)
 - Build `2583` (`Run-AudioHud.ps1 -Action build -Num 2583`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
 - Full CTest `2584` (no filter, 82 tests): `82/82` passed (`100%`, `21.10 sec`, `Exit=0`).
+
+## Implemented (Turn 128)
+- `Native/hud/hud_layout.cpp`:
+  - Guarded `normalizeAngleDeg()` with `if (!std::isfinite(deg)) return 0.0f;` so non-finite angles no longer propagate `NaN` into `windDirectionCardinal()` (avoiding `static_cast<std::size_t>(NaN)` UB), bearing helpers, radar/compass UV offsets, or target telemetry.
+- `Native/hud/hud_optics.cpp`:
+  - Guarded `OpticsState::setTargetTelemetry()` with `std::isfinite(distanceMeters)` so non-finite distances clamp to `0.0f` instead of poisoning `targetDistanceMeters_`.
+- `Native/audio/weather_audio.cpp`:
+  - Made `WeatherAudioController::startLoop()` and `applyLoopGainScale()` NaN-safe on `gainScale` (`(gainScale > 0.0f) ? (gainScale >= 1.0f ? 1.0f : gainScale) : 0.0f`) so `NaN` maps to `0.0f`.
+- `Native/audio/wasapi_backend.cpp`:
+  - Guarded `floatToPcm16()` with `if (!std::isfinite(s)) return 0;` (and included `<cmath>`) to prevent `static_cast<std::int16_t>(NaN)` UB.
+- `Native/audio/sound_runtime.cpp`:
+  - Guarded `registerMapEmitter()` `baseGain` with `std::isfinite(baseGain)` and rejected non-finite gain tokens in the console `play` command handler.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added regression assertions for `normalizeAngleDeg(NaN/Inf)`, `windDirectionCardinal(NaN)`, `WeatherAudioController::applyLoopGainScale(NaN)`, and `OpticsState::setTargetTelemetry(..., NaN, NaN)`.
+
+## Verification (Turn 128)
+- Build `2585` (`Run-AudioHud.ps1 -Action build -Num 2585`): built Release x64 targets cleanly (`Exit=0`, `10.4s`).
+- Full CTest `2586` (no filter, 82 tests): `81/82` passed (`audio_hud_synthetic` failed because the new NaN telemetry check mutated the shared `optics` fixture before `applyToSnapshot`).
+- Fixed the test to use a local `OpticsState nanOptics;` instance.
+- Build `2587` (`Run-AudioHud.ps1 -Action build -Num 2587`): built Release x64 targets cleanly (`Exit=0`, `3.92s`).
+- Full CTest `2588` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).

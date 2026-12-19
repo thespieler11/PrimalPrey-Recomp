@@ -309,7 +309,9 @@ bool WeatherAudioController::setActiveElement(IAudioBackend& backend,
 
     currentLoopMillibels_ = computeWeatherLoopMillibels(*elem, elementCount);
     currentLoopGain_ = millibelsToLinear(currentLoopMillibels_);
-    currentGainScale_ = std::clamp(gainScale, 0.0f, 1.0f);
+    currentGainScale_ = (gainScale > 0.0f)
+        ? (gainScale >= 1.0f ? 1.0f : gainScale)
+        : 0.0f;
 
     SpatialSoundParams params{};
     params.positional = false;
@@ -357,7 +359,9 @@ float WeatherAudioController::updateElementCount(float elementCount,
 
 float WeatherAudioController::applyLoopGainScale(float gainScale,
                                                  IAudioBackend* backend) noexcept {
-    currentGainScale_ = std::clamp(gainScale, 0.0f, 1.0f);
+    currentGainScale_ = (gainScale > 0.0f)
+        ? (gainScale >= 1.0f ? 1.0f : gainScale)
+        : 0.0f;
     if (backend && loopVoice_ != kInvalidVoice) {
         SpatialSoundParams params{};
         params.positional = false;
