@@ -79,6 +79,7 @@ struct DisplayConfig {
 };
 
 inline std::string formatDisplaySummaryLine(const DisplayConfig& disp) {
+    const float safeFov = std::isfinite(disp.verticalFovDegrees) ? disp.verticalFovDegrees : 60.0f;
     char buf[128];
     std::snprintf(
         buf,
@@ -89,7 +90,7 @@ inline std::string formatDisplaySummaryLine(const DisplayConfig& disp) {
         disp.refreshHz,
         displayModeName(disp.mode),
         disp.vsync ? "on" : "off",
-        static_cast<double>(disp.verticalFovDegrees));
+        static_cast<double>(safeFov));
     return std::string(buf);
 }
 

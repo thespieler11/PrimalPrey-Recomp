@@ -3288,6 +3288,110 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         host.shutdown(false);
     }
+
+    // Corpus repeated Loading -> Failed -> ContractBriefing -> Loading -> LiveHunt
+    // -> TrophySummary -> Replay cycles with SettingsMenuModel + ShellAudioCueTracker ring.
+    if (!catalog.empty()) {
+        AppShellWin32Host host;
+        const std::string sssPath = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const std::string contractId = catalog.front().selection.contractId;
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssPath.c_str(),
+            "--contract", contractId.c_str(),
+            "--preset", "default"
+        };
+        const auto startRes = host.startup(7, argv);
+        CHECK(startRes.ok);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(6);
+        auto& driver = host.driver();
+        auto& controller = driver.controller();
+        auto& settings = driver.settingsModel();
+        auto& loader = driver.loader();
+        auto& router = controller.shell().router();
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Step once to prime tracker baseline.
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        // Cycle 1: ContractBriefing -> Loading -> Failed -> ContractBriefing.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+        CHECK(loader.fail(controller, "corpus_err_1"));
+        CHECK(router.state() == AppState::ContractBriefing);
+        CHECK(router.lastError() == "corpus_err_1");
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        // Verify LoadFailed cue was recorded with error payload.
+        bool sawFail1 = false;
+        for (const auto& ev : tracker.history()) {
+            if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "corpus_err_1") {
+                sawFail1 = true;
+            }
+        }
+        CHECK(sawFail1);
+
+        // Retry with a second failure, then complete cleanly.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+        CHECK(loader.fail(controller, "corpus_err_2"));
+        CHECK(router.state() == AppState::ContractBriefing);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        // Complete load to LiveHunt.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        CHECK(loader.setStageProgress(controller, LoadStage::ZoneGeometry, 1.0f, "zone ok"));
+        CHECK(loader.setStageProgress(controller, LoadStage::CatalogAssets, 1.0f, "catalog ok"));
+        CHECK(loader.setStageProgress(controller, LoadStage::SessionEntities, 1.0f, "entities ok"));
+        CHECK(loader.setStageProgress(controller, LoadStage::Finalize, 1.0f, "ready"));
+        CHECK(loader.complete(controller));
+        CHECK(router.state() == AppState::LiveHunt);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        // Open Pause -> Settings, modify FOV, apply, and verify live config updated.
+        CHECK(router.requestPause() == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        settings.setVerticalFovDegrees(78.0f);
+        CHECK(settings.isDirty());
+        CHECK(settings.apply(controller.shell()));
+        CHECK(approxEq(controller.shell().display().verticalFovDegrees, 78.0f, 1e-4));
+        controller.closeSettings();
+        CHECK(router.resume() == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+
+        // Complete hunt -> TrophySummary -> Replay (restart into Loading) -> Complete.
+        pp::HuntSummary summary{};
+        summary.missionId = contractId;
+        summary.missionName = catalog.front().selection.title;
+        summary.mapName = catalog.front().selection.zoneFile;
+        summary.status = pp::MissionStatus::Succeeded;
+        summary.earnedReward = 1200;
+        summary.elapsedSeconds = 95.0;
+        CHECK(router.completeHunt(summary) == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+        CHECK(router.state() == AppState::TrophySummary);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        CHECK(driver.activateMenuItemId("replay"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+        CHECK(loader.setStageProgress(controller, LoadStage::ZoneGeometry, 1.0f, "zone ok"));
+        CHECK(loader.complete(controller));
+        CHECK(router.state() == AppState::LiveHunt);
+        tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+        // Ring history never exceeds configured bound (6).
+        CHECK(tracker.history().size() <= 6u);
+        CHECK(tracker.history().size() > 0u);
+        host.shutdown(false);
+    }
 }
 
 } // namespace
@@ -30743,6 +30847,92 @@ void testBridgeAndInputOverflowAndPumpCursorAnchor() {
     }
 }
 
+void testDisplaySummaryAndFrameLimiterDynamicRefreshAudit() {
+    using namespace pp::app;
+
+    // 1. formatDisplaySummaryLine guards non-finite verticalFovDegrees with 60.0 fallback.
+    {
+        DisplayConfig disp{};
+        disp.width = 1920;
+        disp.height = 1080;
+        disp.refreshHz = 144;
+        disp.vsync = false;
+        disp.verticalFovDegrees = std::numeric_limits<float>::quiet_NaN();
+        const std::string nanLine = formatDisplaySummaryLine(disp);
+        CHECK(nanLine.find("fov=60.0") != std::string::npos);
+
+        disp.verticalFovDegrees = std::numeric_limits<float>::infinity();
+        const std::string infLine = formatDisplaySummaryLine(disp);
+        CHECK(infLine.find("fov=60.0") != std::string::npos);
+    }
+
+    // 2. FrameLimiter hybrid sleep/spin transitions across dynamic 60/120/144/240 Hz switches.
+    {
+        DisplayConfig disp{};
+        disp.vsync = false;
+        FrameLimiter limiter;
+        for (int hz : kStandardRefreshRatesHz) {
+            disp.refreshHz = hz;
+            limiter.configureFromDisplay(disp);
+            CHECK(limiter.isActive());
+            const double target = 1.0 / static_cast<double>(hz);
+            CHECK(approxEq(limiter.targetFrameSeconds(), target, 1e-9));
+
+            const FramePaceDecision fast = limiter.evaluate(0.0005);
+            CHECK(fast.active && !fast.overBudget);
+            CHECK(approxEq(fast.sleepSeconds + fast.spinSeconds, fast.remainingSeconds, 1e-9));
+
+            const FramePaceDecision slow = limiter.evaluate(target + 0.002);
+            CHECK(slow.active && slow.overBudget);
+            CHECK(approxEq(slow.sleepSeconds, 0.0, 1e-9));
+            CHECK(approxEq(slow.spinSeconds, 0.0, 1e-9));
+        }
+
+        // Vsync enabled disables software limiter even when fpsCapOverride > 0.
+        disp.vsync = true;
+        limiter.configureFromDisplay(disp, 120);
+        CHECK(!limiter.isActive());
+        CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / 120.0, 1e-9));
+    }
+
+    // 3. SimulationClock alpha stays in [0, 1) across 60/120/144/240 Hz frame deltas.
+    {
+        SimulationClock clock;
+        for (int hz : kStandardRefreshRatesHz) {
+            const double dt = 1.0 / static_cast<double>(hz);
+            const auto res = clock.advance(dt);
+            CHECK(res.interpolationAlpha >= 0.0 && res.interpolationAlpha < 1.0);
+        }
+    }
+
+    // 4. Multi-bit unknown mask decoding ignores unknown bits cleanly, and briefing/trophy
+    //    cards format extreme finite numeric fields without truncation.
+    {
+        const auto names = decodeOtherDinosMask(
+            dino_species_mask::kTRex | (1 << 22) | dino_species_mask::kGastonia);
+        CHECK(names.size() == 2u);
+        CHECK(names[0] == "Gastonia");
+        CHECK(names[1] == "TRex");
+
+        CHECK(formatBriefingTimeLimit(std::numeric_limits<std::int32_t>::max()) == "35791394:07");
+        CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+
+        pp::HuntSummary s{};
+        s.missionId = "  ext_01  ";
+        s.missionName = "   ";
+        s.status = pp::MissionStatus::Succeeded;
+        s.elapsedSeconds = 1e18;
+        s.hasTimeLimit = true;
+        s.timeLimitSeconds = std::numeric_limits<double>::infinity();
+        s.heaviestTargetWeight = 123456.5f;
+        const TrophyCard tc = buildTrophyCard(s);
+        CHECK(tc.missionName == "ext_01");
+        const std::string text = formatTrophyCardText(tc);
+        CHECK(text.find(" / ") == std::string::npos); // non-finite time limit omitted
+        CHECK(text.find("123456.5 lb") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -31061,6 +31251,7 @@ int main(int argc, char** argv) {
             testPromptHudWhitespaceAudioRetryAndRing();
             testPresetSwitchCliTrimAndSettingsDiffFmt();
             testBridgeAndInputOverflowAndPumpCursorAnchor();
+            testDisplaySummaryAndFrameLimiterDynamicRefreshAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
