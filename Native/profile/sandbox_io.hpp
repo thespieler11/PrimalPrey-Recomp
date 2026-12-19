@@ -1341,6 +1341,131 @@ inline bool swapLayoutTargets(SaveScript& script,
     return true;
 }
 
+// Returns true if any active (last-wins) `layout` record references <screenRef>.
+inline bool isScreenRefUsed(const SaveScript& script, std::string_view screenRef) {
+    if (screenRef.empty()) {
+        return false;
+    }
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (rec.screenRef == screenRef) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Returns the number of active (last-wins) `layout` records referencing <screenRef>.
+inline std::size_t countLayoutsForScreenRef(const SaveScript& script,
+                                            std::string_view screenRef) {
+    if (screenRef.empty()) {
+        return 0;
+    }
+    std::size_t count = 0;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (rec.screenRef == screenRef) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Returns the number of active (last-wins) `layout` records matching <mode>.
+inline std::size_t countLayoutsForMode(const SaveScript& script,
+                                       std::string_view mode) {
+    if (mode.empty()) {
+        return 0;
+    }
+    std::size_t count = 0;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (rec.mode == mode) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Replaces all occurrences of <oldScreenRef> with <newScreenRef> across
+// `layout` records, preserving mode and target. Validates <newScreenRef>.
+// Returns the number of entries updated.
+inline std::size_t replaceLayoutScreenRef(SaveScript& script,
+                                          std::string_view oldScreenRef,
+                                          std::string_view newScreenRef,
+                                          bool quoted = false) {
+    require(!oldScreenRef.empty(), "layout old screenRef must not be empty");
+    require(!newScreenRef.empty(), "layout new screenRef must not be empty");
+    detail::validateNoLineBreakOrNull(newScreenRef,
+                                      "layout screenRef contains illegal character");
+    if (quoted) {
+        for (unsigned char c : newScreenRef) {
+            require(c != '"', "layout screenRef contains illegal character");
+        }
+    } else {
+        for (unsigned char c : newScreenRef) {
+            require(c > 0x20u && c != 0x7Fu,
+                    "layout screenRef contains illegal character");
+        }
+    }
+    std::size_t updated = 0;
+    for (auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
+            entry.args[2].text == oldScreenRef) {
+            entry.args[2].text = std::string(newScreenRef);
+            entry.args[2].quoted = quoted;
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+// Replaces all occurrences of <oldMode> with <newMode> across `layout` records,
+// preserving target and screenRef. Validates <newMode>. Returns the number of
+// entries updated.
+inline std::size_t replaceLayoutMode(SaveScript& script,
+                                     std::string_view oldMode,
+                                     std::string_view newMode) {
+    require(!oldMode.empty(), "layout old mode must not be empty");
+    require(!newMode.empty(), "layout new mode must not be empty");
+    for (unsigned char c : newMode) {
+        require(c > 0x20u && c != 0x7Fu && c != '"',
+                "layout mode contains illegal character");
+    }
+    std::size_t updated = 0;
+    for (auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::layout && entry.args.size() == 3u &&
+            entry.args[0].text == oldMode) {
+            entry.args[0].text = std::string(newMode);
+            entry.args[0].quoted = false;
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+// Toggles the mode of the last-wins `layout` record for <target> between "s"
+// (show) and "h" (hide), mirroring paired show/hide directives in the original
+// binary (e.g. 0x005F108C / 0x005F10B8, 0x005FAFB4 / 0x005FAFE4).
+// Returns false if <target> has no layout record or its mode is neither "s" nor "h".
+inline bool toggleLayoutMode(SaveScript& script, std::string_view target) {
+    require(!target.empty(), "layout target must not be empty");
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == target) {
+            if (it->args[0].text == "s") {
+                it->args[0].text = "h";
+                it->args[0].quoted = false;
+                return true;
+            }
+            if (it->args[0].text == "h") {
+                it->args[0].text = "s";
+                it->args[0].quoted = false;
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
 // Removes all `layout` records matching <mode> while preserving other layouts,
 // `set`, `bind`, and comments.
 inline std::size_t removeLayoutsForMode(SaveScript& script,
@@ -1720,6 +1845,27 @@ struct GameConfig {
     }
     bool swapLayoutTargets(std::string_view targetA, std::string_view targetB) {
         return pp::profile::swapLayoutTargets(script, targetA, targetB);
+    }
+    bool isScreenRefUsed(std::string_view screenRef) const {
+        return pp::profile::isScreenRefUsed(script, screenRef);
+    }
+    std::size_t countLayoutsForScreenRef(std::string_view screenRef) const {
+        return pp::profile::countLayoutsForScreenRef(script, screenRef);
+    }
+    std::size_t countLayoutsForMode(std::string_view mode) const {
+        return pp::profile::countLayoutsForMode(script, mode);
+    }
+    std::size_t replaceLayoutScreenRef(std::string_view oldScreenRef,
+                                       std::string_view newScreenRef,
+                                       bool quoted = false) {
+        return pp::profile::replaceLayoutScreenRef(script, oldScreenRef, newScreenRef, quoted);
+    }
+    std::size_t replaceLayoutMode(std::string_view oldMode,
+                                  std::string_view newMode) {
+        return pp::profile::replaceLayoutMode(script, oldMode, newMode);
+    }
+    bool toggleLayoutMode(std::string_view target) {
+        return pp::profile::toggleLayoutMode(script, target);
     }
     bool removeLayout(std::string_view target) {
         return removeLayoutRecord(script, target);

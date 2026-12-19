@@ -8368,6 +8368,173 @@ void testLayoutRemapSwapAndViewModel() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testLayoutBulkOpsToggleAndModalMode() {
+    using namespace pp;
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. SaveScript free functions: query counts, replace, and toggle.
+    SaveScript s;
+    upsertSetRecord(s, "cl_hud", "1", false);
+    upsertBindRecord(s, "f", "+fire", "", false);
+    upsertLayoutRecord(s, "s", "screen:mainmenu", "mainmenu.scr", false);
+    upsertLayoutRecord(s, "s", "gameinfo", "screens.scr:missiondialog", false);
+    upsertLayoutRecord(s, "h", "hudweapon", "screens.scr:hudweapon", false);
+    upsertLayoutRecord(s, "sm", "dialog:entername", "screens.scr:GetHunterName", false);
+
+    require(isScreenRefUsed(s, "mainmenu.scr"), "isScreenRefUsed true for existing");
+    require(!isScreenRefUsed(s, "missing.scr"), "isScreenRefUsed false for missing");
+    require(!isScreenRefUsed(s, ""), "isScreenRefUsed false for empty");
+    require(countLayoutsForScreenRef(s, "screens.scr:missiondialog") == 1u,
+            "countLayoutsForScreenRef matches 1");
+    require(countLayoutsForScreenRef(s, "") == 0u,
+            "countLayoutsForScreenRef returns 0 for empty");
+    require(countLayoutsForMode(s, "s") == 2u, "countLayoutsForMode matches 2 's'");
+    require(countLayoutsForMode(s, "sm") == 1u, "countLayoutsForMode matches 1 'sm'");
+    require(countLayoutsForMode(s, "") == 0u, "countLayoutsForMode returns 0 for empty");
+
+    require(replaceLayoutScreenRef(s, "screens.scr:missiondialog", "screens.scr:windialog") == 1u,
+            "replaceLayoutScreenRef updates matching entry");
+    require(getLastLayoutRecord(s, "gameinfo").value().screenRef == "screens.scr:windialog",
+            "replaceLayoutScreenRef updated screenRef");
+    require(replaceLayoutScreenRef(s, "nonexistent.scr", "other.scr") == 0u,
+            "replaceLayoutScreenRef returns 0 when unmatched");
+
+    require(replaceLayoutMode(s, "s", "h") == 2u, "replaceLayoutMode updates 2 's' -> 'h'");
+    require(countLayoutsForMode(s, "s") == 0u, "zero 's' after replaceLayoutMode");
+    require(countLayoutsForMode(s, "h") == 3u, "three 'h' after replaceLayoutMode");
+    require(replaceLayoutMode(s, "z", "h") == 0u, "replaceLayoutMode returns 0 when unmatched");
+
+    // Toggle "h" -> "s" and back "s" -> "h"; "sm" is non-toggleable.
+    require(toggleLayoutMode(s, "gameinfo"), "toggleLayoutMode h -> s succeeds");
+    require(getLastLayoutRecord(s, "gameinfo").value().mode == "s", "gameinfo toggled to s");
+    require(toggleLayoutMode(s, "gameinfo"), "toggleLayoutMode s -> h succeeds");
+    require(getLastLayoutRecord(s, "gameinfo").value().mode == "h", "gameinfo toggled back to h");
+    require(!toggleLayoutMode(s, "dialog:entername"), "toggleLayoutMode rejects 'sm'");
+    require(!toggleLayoutMode(s, "missing_target"), "toggleLayoutMode false for missing target");
+
+    // Ensure set and bind were preserved untouched.
+    require(getLastSetValue(s, "cl_hud") == std::optional<std::string>("1"),
+            "set record preserved");
+    require(getLastBindRecord(s, "f").value().primaryCommand == "+fire",
+            "bind record preserved");
+
+    // Validation checks.
+    auto expectThrow = [](auto fn, const char* msg) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        require(threw, msg);
+    };
+    expectThrow([&]() { replaceLayoutScreenRef(s, "", "a.scr"); },
+                "replaceLayoutScreenRef rejects empty oldScreenRef");
+    expectThrow([&]() { replaceLayoutScreenRef(s, "a.scr", ""); },
+                "replaceLayoutScreenRef rejects empty newScreenRef");
+    expectThrow([&]() { replaceLayoutScreenRef(s, "a.scr", "bad ref"); },
+                "replaceLayoutScreenRef rejects space in unquoted newScreenRef");
+    expectThrow([&]() { replaceLayoutMode(s, "", "s"); },
+                "replaceLayoutMode rejects empty oldMode");
+    expectThrow([&]() { replaceLayoutMode(s, "s", "bad mode"); },
+                "replaceLayoutMode rejects space in newMode");
+    expectThrow([&]() { toggleLayoutMode(s, ""); },
+                "toggleLayoutMode rejects empty target");
+
+    // 2. GameConfig wrappers.
+    GameConfig cfg;
+    cfg.setLayout("s", "t1", "a.scr");
+    cfg.setLayout("s", "t2", "a.scr");
+    require(cfg.isScreenRefUsed("a.scr"), "GameConfig::isScreenRefUsed");
+    require(cfg.countLayoutsForScreenRef("a.scr") == 2u,
+            "GameConfig::countLayoutsForScreenRef");
+    require(cfg.countLayoutsForMode("s") == 2u, "GameConfig::countLayoutsForMode");
+    require(cfg.replaceLayoutScreenRef("a.scr", "b.scr") == 2u,
+            "GameConfig::replaceLayoutScreenRef");
+    require(cfg.replaceLayoutMode("s", "h") == 2u, "GameConfig::replaceLayoutMode");
+    require(cfg.toggleLayoutMode("t1"), "GameConfig::toggleLayoutMode");
+    require(cfg.layoutForTarget("t1").value().mode == "s", "GameConfig toggled t1 to s");
+
+    // 3. buildLayoutsView modal mode ("sm") label and selection state.
+    const ScreenViewModel modalVm = buildLayoutsView({
+        {"s", "screen:mainmenu", "mainmenu.scr"},
+        {"sm", "dialog:entername", "screens.scr:GetHunterName"},
+        {"h", "create_hunter", "screens.scr:confirmdeletehunter"},
+        {"x", "custom:panel", "custom.scr"},
+    });
+    require(modalVm.rows.size() == 4u, "modalVm has 4 rows");
+    require(modalVm.rows[1].subtitle == "Show (Modal)" && modalVm.rows[1].selected,
+            "sm mode row displays Show (Modal) and is selected");
+    require(modalVm.rows[3].subtitle == "Mode: x" && !modalVm.rows[3].selected,
+            "unknown mode row displays Mode: x and is not selected");
+
+    // 4. MenuController helpers, dispatchAction shortcuts, and ScreenFlowTrace.
+    const auto tmpDir = std::filesystem::temp_directory_path() /
+                        "pp_menus_saves_layout_bulk_toggle_test";
+    std::filesystem::remove_all(tmpDir);
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    require(ctrl.setLayoutDirective("s", "screen:mainmenu", "mainmenu.scr").ok,
+            "set mainmenu layout");
+    require(ctrl.setLayoutDirective("s", "gameinfo", "screens.scr:missiondialog").ok,
+            "set gameinfo layout");
+    require(ctrl.setLayoutDirective("sm", "dialog:entername", "screens.scr:GetHunterName").ok,
+            "set modal entername layout");
+
+    require(ctrl.isScreenRefUsed("mainmenu.scr"), "ctrl.isScreenRefUsed true");
+    require(!ctrl.isScreenRefUsed("   "), "ctrl.isScreenRefUsed false for whitespace");
+    require(ctrl.countLayoutsForScreenRef("screens.scr:missiondialog") == 1u,
+            "ctrl.countLayoutsForScreenRef == 1");
+    require(ctrl.countLayoutsForMode("s") == 2u, "ctrl.countLayoutsForMode('s') == 2");
+    require(ctrl.countLayoutsForMode("sm") == 1u, "ctrl.countLayoutsForMode('sm') == 1");
+
+    require(ctrl.dispatchAction("replace_layout_screen",
+                                "screens.scr:missiondialog=screens.scr:windialog").ok,
+            "dispatchAction replace_layout_screen succeeds");
+    require(!ctrl.dispatchAction("replace_layout_screen", "bad_payload").ok,
+            "dispatchAction replace_layout_screen rejects missing '='");
+    require(!ctrl.dispatchAction("replace_layout_screen", "a.scr= ").ok,
+            "dispatchAction replace_layout_screen rejects blank newRef");
+    require(ctrl.layoutForTarget("gameinfo").value().screenRef == "screens.scr:windialog",
+            "gameinfo screenRef updated via dispatchAction");
+
+    require(ctrl.dispatchAction("replace_layout_mode", "s=h").ok,
+            "dispatchAction replace_layout_mode succeeds");
+    require(!ctrl.dispatchAction("replace_layout_mode", "no_eq").ok,
+            "dispatchAction replace_layout_mode rejects missing '='");
+    require(ctrl.countLayoutsForMode("h") == 2u, "two layouts now in mode h");
+
+    require(ctrl.dispatchAction("toggle_layout_mode", "gameinfo").ok,
+            "dispatchAction toggle_layout_mode succeeds");
+    require(ctrl.layoutForTarget("gameinfo").value().mode == "s",
+            "gameinfo toggled back to s via dispatchAction");
+    require(!ctrl.dispatchAction("toggle_layout_mode", "dialog:entername").ok,
+            "dispatchAction toggle_layout_mode rejects sm mode");
+    require(!ctrl.dispatchAction("toggle_layout_mode", "   ").ok,
+            "dispatchAction toggle_layout_mode rejects whitespace target");
+
+    bool sawReplaceScreen = false;
+    bool sawReplaceMode = false;
+    bool sawToggle = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "replace_layout_screen" && entry.ok) {
+            sawReplaceScreen = true;
+        } else if (entry.actionId == "replace_layout_mode" && entry.ok) {
+            sawReplaceMode = true;
+        } else if (entry.actionId == "toggle_layout_mode" && entry.ok) {
+            sawToggle = true;
+        }
+    }
+    require(sawReplaceScreen && sawReplaceMode && sawToggle,
+            "trace recorded replace_layout_screen, replace_layout_mode, and toggle_layout_mode");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8447,6 +8614,7 @@ int main(int argc, char** argv) {
         testLayoutQueriesModeAndScreenRefRemoval();
         testLayoutScreenRefCopyAndModeRemoval();
         testLayoutRemapSwapAndViewModel();
+        testLayoutBulkOpsToggleAndModalMode();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

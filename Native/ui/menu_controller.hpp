@@ -1187,6 +1187,147 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns true if any active `layout` directive in sandbox config.cfg
+    // references <screenRef>.
+    bool isScreenRefUsed(std::string_view screenRef) const {
+        if (!hasNonWhitespace(screenRef)) {
+            return false;
+        }
+        try {
+            return store_.loadConfig().isScreenRefUsed(screenRef);
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    // Returns the count of active `layout` directives referencing <screenRef>.
+    std::size_t countLayoutsForScreenRef(std::string_view screenRef) const {
+        if (!hasNonWhitespace(screenRef)) {
+            return 0;
+        }
+        try {
+            return store_.loadConfig().countLayoutsForScreenRef(screenRef);
+        } catch (const std::exception&) {
+            return 0;
+        }
+    }
+
+    // Returns the count of active `layout` directives matching <mode>.
+    std::size_t countLayoutsForMode(std::string_view mode) const {
+        if (!hasNonWhitespace(mode)) {
+            return 0;
+        }
+        try {
+            return store_.loadConfig().countLayoutsForMode(mode);
+        } catch (const std::exception&) {
+            return 0;
+        }
+    }
+
+    // Replaces all occurrences of <oldScreenRef> with <newScreenRef> across
+    // `layout` directives in sandbox config.cfg.
+    TransitionResult replaceLayoutScreenRef(std::string_view oldScreenRef,
+                                            std::string_view newScreenRef) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldScreenRef)) {
+            return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+                                "layout old screenRef must not be empty");
+        }
+        if (!hasNonWhitespace(newScreenRef)) {
+            return failAndTrace(cur, cur, "replace_layout_screen", newScreenRef,
+                                "layout new screenRef must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t updated = 0;
+        try {
+            cfg = store_.loadConfig();
+            updated = cfg.replaceLayoutScreenRef(oldScreenRef, newScreenRef, false);
+            if (updated == 0) {
+                return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+                                    "no layouts found for screenRef: " +
+                                        std::string(oldScreenRef));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "replace_layout_screen", oldScreenRef,
+                                ex.what());
+        }
+        lastStatus_ = "Replaced " + std::to_string(updated) +
+                      " layout screenRef(s) " + std::string(oldScreenRef) +
+                      " -> " + std::string(newScreenRef);
+        recordTrace(cur, cur, "replace_layout_screen", newScreenRef, true,
+                    lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Replaces all occurrences of <oldMode> with <newMode> across `layout`
+    // directives in sandbox config.cfg.
+    TransitionResult replaceLayoutMode(std::string_view oldMode,
+                                       std::string_view newMode) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldMode)) {
+            return failAndTrace(cur, cur, "replace_layout_mode", oldMode,
+                                "layout old mode must not be empty");
+        }
+        if (!hasNonWhitespace(newMode)) {
+            return failAndTrace(cur, cur, "replace_layout_mode", newMode,
+                                "layout new mode must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t updated = 0;
+        try {
+            cfg = store_.loadConfig();
+            updated = cfg.replaceLayoutMode(oldMode, newMode);
+            if (updated == 0) {
+                return failAndTrace(cur, cur, "replace_layout_mode", oldMode,
+                                    "no layouts found for mode: " +
+                                        std::string(oldMode));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "replace_layout_mode", oldMode, ex.what());
+        }
+        lastStatus_ = "Replaced " + std::to_string(updated) +
+                      " layout mode(s) " + std::string(oldMode) + " -> " +
+                      std::string(newMode);
+        recordTrace(cur, cur, "replace_layout_mode", newMode, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Toggles the active `layout` mode for <target> between "s" (show) and "h"
+    // (hide) in sandbox config.cfg.
+    TransitionResult toggleLayoutMode(std::string_view target) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(target)) {
+            return failAndTrace(cur, cur, "toggle_layout_mode", target,
+                                "layout target must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::string newMode;
+        try {
+            cfg = store_.loadConfig();
+            const auto existing = cfg.layoutForTarget(target);
+            if (!existing.has_value()) {
+                return failAndTrace(cur, cur, "toggle_layout_mode", target,
+                                    "layout not found for target: " +
+                                        std::string(target));
+            }
+            if (!cfg.toggleLayoutMode(target)) {
+                return failAndTrace(cur, cur, "toggle_layout_mode", target,
+                                    "layout mode is not toggleable (expected 's' or 'h'): " +
+                                        existing->mode);
+            }
+            newMode = cfg.layoutForTarget(target)->mode;
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "toggle_layout_mode", target, ex.what());
+        }
+        lastStatus_ = "Toggled layout mode for " + std::string(target) + " to " +
+                      newMode;
+        recordTrace(cur, cur, "toggle_layout_mode", target, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Removes all `layout` directives matching <mode> from sandbox config.cfg.
     TransitionResult removeLayoutsForMode(std::string_view mode) {
         const ScreenId cur = flow_.currentScreen();
@@ -1674,6 +1815,41 @@ public:
                         "expected '<targetA>=<targetB>' payload for swap_layouts");
                 }
                 return swapLayoutTargets(targetA, targetB);
+            }
+            if (actionId == "replace_layout_screen") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldScreenRef>=<newScreenRef>' payload for replace_layout_screen");
+                }
+                const std::string_view oldRef = payload.substr(0, eq);
+                const std::string_view newRef = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldRef) || !hasNonWhitespace(newRef)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldScreenRef>=<newScreenRef>' payload for replace_layout_screen");
+                }
+                return replaceLayoutScreenRef(oldRef, newRef);
+            }
+            if (actionId == "replace_layout_mode") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldMode>=<newMode>' payload for replace_layout_mode");
+                }
+                const std::string_view oldMode = payload.substr(0, eq);
+                const std::string_view newMode = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldMode) || !hasNonWhitespace(newMode)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldMode>=<newMode>' payload for replace_layout_mode");
+                }
+                return replaceLayoutMode(oldMode, newMode);
+            }
+            if (actionId == "toggle_layout_mode") {
+                return toggleLayoutMode(payload);
             }
             if (actionId == "remove_layouts_for_mode") {
                 return removeLayoutsForMode(payload);

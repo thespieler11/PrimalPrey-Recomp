@@ -1297,7 +1297,7 @@ inline ScreenViewModel buildControlsView() {
 }
 
 struct ActiveLayoutDirective {
-    std::string mode;      // e.g. "s" (show) or "h" (hide)
+    std::string mode;      // e.g. "s" (show), "sm" (show modal), or "h" (hide)
     std::string target;    // e.g. "screen:mainmenu" or "gameinfo"
     std::string screenRef; // e.g. "mainmenu.scr" or "screens.scr:credits"
 };
@@ -1308,6 +1308,7 @@ struct ActiveLayoutDirective {
 //   0x005F0269  "layout s screen:mainmenu mainmenu.scr"
 //   0x005F04D4  "layout s screen:credit_screen screens.scr:credits"
 //   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+//   0x005F7888  "layout sm dialog:entername screens.scr:GetHunterName"
 inline ScreenViewModel buildLayoutsView(
     const std::vector<ActiveLayoutDirective>& activeLayouts) {
     ScreenViewModel vm;
@@ -1326,10 +1327,19 @@ inline ScreenViewModel buildLayoutsView(
         row.title = layout.target;
         row.value = layout.screenRef;
         row.badge = layout.mode;
-        row.subtitle = (layout.mode == "s")
-                           ? "Show"
-                           : ((layout.mode == "h") ? "Hide" : ("Mode: " + layout.mode));
-        row.selected = (layout.mode == "s");
+        if (layout.mode == "s") {
+            row.subtitle = "Show";
+            row.selected = true;
+        } else if (layout.mode == "sm") {
+            row.subtitle = "Show (Modal)";
+            row.selected = true;
+        } else if (layout.mode == "h") {
+            row.subtitle = "Hide";
+            row.selected = false;
+        } else {
+            row.subtitle = "Mode: " + layout.mode;
+            row.selected = false;
+        }
         vm.rows.push_back(std::move(row));
     }
 
