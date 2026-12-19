@@ -11899,6 +11899,55 @@ void testFieldNightVisionOverlayWarp(WarpHarness& harness) {
     BR_REQUIRE(dG > dR && dG > dB);
 }
 
+void testNightVisionSceneTintWarp(WarpHarness& harness) {
+    // SD3D6Parser::vtable[135]/[136] (0x005131F0..0x005132A0, vt=0x005C4AE4):
+    // night vision forces scene RGB tint to (0.0f, 1.0f, 0.0f) on submitted batches.
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    const Rgb8 kTintSampleRgb{{200u, 180u, 160u}};
+    const SyntheticSolidTexture sampleTex = createSolidRgba8Texture(
+        harness.device(), kTintSampleRgb, "CreateTexture2D/SRV(night vision scene tint)");
+    pp::DrawBatch batch{};
+    batch.texture = pp::TextureRef{1u, true, "synthetic_nv_tint"};
+    batch.world = pp::identityMatrix();
+    batch.viewProjection = pp::identityMatrix();
+    batch.state.depth = pp::DepthMode::Disabled;
+    batch.state.cull = pp::CullMode::None;
+    batch.state.alpha = pp::AlphaMode::Opaque;
+    batch.state.vertexColor = pp::VertexColorMode::Ignore;
+    batch.vertices = {
+        {{-1.f, -1.f, 0.5f}, 0.f, 1.f, {255u, 255u, 255u}, 255u},
+        {{-1.f,  1.f, 0.5f}, 0.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f,  1.f, 0.5f}, 1.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f, -1.f, 0.5f}, 1.f, 1.f, {255u, 255u, 255u}, 255u},
+    };
+    batch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+    BR_REQUIRE(!harness.renderer().nightVisionActive());
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, batch, sampleTex.srv.get())));
+    const Rgba8 pxNormal = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(std::abs(static_cast<int>(pxNormal[0]) - 200) <= 2);
+    BR_REQUIRE(std::abs(static_cast<int>(pxNormal[1]) - 180) <= 2);
+    BR_REQUIRE(std::abs(static_cast<int>(pxNormal[2]) - 160) <= 2);
+
+    harness.renderer().setNightVisionActive(true);
+    BR_REQUIRE(harness.renderer().nightVisionActive());
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, batch, sampleTex.srv.get())));
+    const Rgba8 pxNv = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(pxNv[0] == 0u);
+    BR_REQUIRE(std::abs(static_cast<int>(pxNv[1]) - 180) <= 2);
+    BR_REQUIRE(pxNv[2] == 0u);
+
+    harness.renderer().setNightVisionActive(false);
+    BR_REQUIRE(!harness.renderer().nightVisionActive());
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, batch, sampleTex.srv.get())));
+    const Rgba8 pxRestored = harness.readback().pixel(kWidth / 2u, kHeight / 2u);
+    BR_REQUIRE(pxRestored[0] == pxNormal[0] && pxRestored[1] == pxNormal[1] &&
+               pxRestored[2] == pxNormal[2]);
+}
+
 } // namespace
 
 int main() {
@@ -11974,6 +12023,7 @@ int main() {
         {"testFieldHudTextAndBannerWarp", &testFieldHudTextAndBannerWarp},
         {"testFieldRailTrailWarp", &testFieldRailTrailWarp},
         {"testFieldNightVisionOverlayWarp", &testFieldNightVisionOverlayWarp},
+        {"testNightVisionSceneTintWarp", &testNightVisionSceneTintWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},

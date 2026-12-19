@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SD3D6Parser` night-vision scene RGB tint `(0, 1, 0)` into D3D11 shaders & renderer)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SD3D6Parser::vtable[135]` (`0x005131F0..0x0051329C`, vt `0x005C4AE4`): sets `[this+0x472f9] = 1`, forces renderer tint `[this+0x268..0x270] = (0.0f, 1.0f, 0.0f)` (`0x00513281..0x00513291`), and adds a downward directional light (type `3`, dir `(0, -1, 0)`, range `500.0f`, RGB `(0.5f, 1.0f, 0.5f)`) via `vtable[0x1a8]`. `vtable[136]` (`0x005132A0`) clears `[this+0x472f9] = 0` and restores the saved tint.
+  - Also verified `SClientPhysics` water-depth / slowdown helper `0x0042B29F..0x0042B3CC` in `_local_disasm/helium_extra.txt` (matches existing `kClientPhysicsSpeedBase = 100.0f`, `kClientPhysicsSpeedMinRange = 50.0f`, `kClientPhysicsSpeedMaxRange = 70.0f` in `Native/core/ground_walk.hpp`).
+- **Changed:**
+  - `Native/renderer/scene_shaders.hpp`: added `kBatchFlagNightVision = 2u` in `BatchConstants::flags[3]` (zero ABI/size change; stays 176 bytes) and `applyNightVisionTint(float3 rgb)` called by `PSMain`, `PSBoundaryScene`, `PSWaterScene`, and `PSBoundaryWaterScene` to apply the exact `(0.0f, 1.0f, 0.0f)` tint channel mask.
+  - `Native/renderer/d3d11.hpp` / `Native/renderer/d3d11.cpp`: added `setNightVisionActive(bool)` / `nightVisionActive()` on `D3D11Renderer` and `ProductionD3D11Submitter` (reset in `D3D11Renderer::reset()`), setting `kBatchFlagNightVision` in `prepareBatchConstants`.
+  - `Native/tests/boundary_render_tests.cpp`: added WARP D3D11 pixel test `testNightVisionSceneTintWarp` verifying `(200, 180, 160)` -> `(0, 180, 0)` when active and exact restoration when disabled.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3056` (`x64 Release build`): `Exit=1` (test helper typo in `boundary_render_tests.cpp`; `PreyFieldRuntimeTests` and `PreyZoneCapture` built cleanly).
+  - `3057` (`x64 Release build`): `Exit=0`, `7.5s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3058` (`x64 Release test`): `Exit=8`, `78/79` (`boundary_render_synthetic` failed line 11926: missing `batch.texture.valid = true` in new test).
+  - `3059` (`x64 Release build`): `Exit=0`, `7.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3060` (`x64 Release test`): `Exit=0`, `20.79s` (`20.71s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3061` (`Win32 Release build`): `Exit=0`, `8.87s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3062` (`Win32 Release test`): `Exit=0`, `1s` (`0.93s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Directional light `(0.5f, 1.0f, 0.5f)` requires per-vertex normals in `VSInput` (not yet present); translucent overlay (`kNightVisionOverlayAlpha = 0.28f`) remains as fallback until `FieldBridge` / `zone_capture.cpp` switches to `setNightVisionActive(true)` end-to-end.
+
 ## 2026-12-19 (Port `SD3D6Parser` night-vision tint/light constants & `SDXSound3DBuffer` 3D defaults)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SDENightVision::vtable[13]` (`0x0044291D`, vt `0x005C1C24`) dispatches through `0x0047094F()->0x00408DB0()` (`[this+0x10]`) to `SD3D6Parser::vtable[135]` (`0x005131F0`, vt `0x005C4AE4`) to enable night vision and `vtable[136]` (`0x005132A0`) to disable it.

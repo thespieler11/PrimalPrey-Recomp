@@ -260,6 +260,16 @@ float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, 
     return rgb;
 }
 
+// SD3D6Parser::vtable[135] (0x005131F0..0x0051329C, vt=0x005C4AE4)
+// forces renderer RGB tint [this+0x268..0x270] to (0.0f, 1.0f, 0.0f) and adds a
+// downward directional light (0.5f, 1.0f, 0.5f) dir (0, -1, 0) range 500.0f via vtable[0x1a8].
+float3 applyNightVisionTint(float3 rgb) {
+    if ((gFlags.w & 2u) != 0u) {
+        return float3(0.0f, rgb.g, 0.0f);
+    }
+    return rgb;
+}
+
 PSInput VSMain(VSInput input) {
     PSInput output;
     float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
@@ -276,6 +286,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
+    outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
 
@@ -395,6 +406,7 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     }
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
+    outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
 )HLSL"
@@ -737,6 +749,7 @@ float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
     }
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
+    outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
 
@@ -771,6 +784,7 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
     }
     outColor.rgb = applyBoundaryTerrainFog(
         outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
+    outColor.rgb = applyNightVisionTint(outColor.rgb);
     return outColor;
 }
 
@@ -840,6 +854,9 @@ float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
 inline constexpr std::size_t kSceneShaderSourceLength = sizeof(kSceneShaderSource) - 1u;
 
 inline constexpr std::uint32_t kBatchFlagAdditiveBlend = 1u;
+// SD3D6Parser::vtable[135]/[136] (0x005131F0..0x005132A0, vt=0x005C4AE4)
+// scene RGB tint (0.0f, 1.0f, 0.0f) flag in BatchConstants::flags[3].
+inline constexpr std::uint32_t kBatchFlagNightVision = 2u;
 
 struct alignas(16) BatchConstants {
     Matrix world{};

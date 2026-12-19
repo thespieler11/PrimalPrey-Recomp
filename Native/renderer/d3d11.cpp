@@ -844,6 +844,7 @@ bool computeFallbackSkyHorizonY(const pp::SkyCameraBasis& basis,
 HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
                               const DrawBatch& batch,
                               BlendMode blendMode,
+                              bool nightVisionActive,
                               BatchConstants& outConstants,
                               BoundaryFogConstants& outBoundaryConstants,
                               std::vector<BoundaryEdgeGpu>& outBoundaryEdges,
@@ -1001,10 +1002,13 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
     outConstants.fogColor = {effectiveFog.color[0], effectiveFog.color[1], effectiveFog.color[2], 0.f};
     const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
                            batch.state.alpha == AlphaMode::AlphaTestAndBlend;
-    const std::uint32_t blendFlags =
+    std::uint32_t blendFlags =
         (blendMode == BlendMode::Additive && isBlendedAlphaMode(batch.state.alpha))
             ? kBatchFlagAdditiveBlend
             : 0u;
+    if (nightVisionActive) {
+        blendFlags |= kBatchFlagNightVision;
+    }
     outConstants.flags = {
         static_cast<std::uint32_t>(batch.state.colorOrder),
         static_cast<std::uint32_t>(batch.state.vertexColor),
@@ -1059,6 +1063,7 @@ void D3D11Renderer::reset() noexcept {
     skyboxIndexCapacityBytes_ = 0u;
     skyboxGeometryCache_ = SkyboxGeometryCacheKey{};
     boundaryEdgeCapacity_ = 0u;
+    nightVisionActive_ = false;
     uploadNanoseconds_ = 0u;
     uploadBytes_ = 0u;
     sortedIndicesScratch_.clear();
@@ -1764,7 +1769,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, blendMode, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, blendMode, nightVisionActive_, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2041,7 +2046,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, BlendMode::Standard, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, BlendMode::Standard, nightVisionActive_, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }

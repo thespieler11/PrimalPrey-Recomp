@@ -248,6 +248,12 @@ public:
     std::uint64_t uploadNanoseconds() const noexcept { return uploadNanoseconds_; }
     std::uint64_t uploadBytes() const noexcept { return uploadBytes_; }
 
+    // Ports SD3D6Parser::vtable[135]/[136] (0x005131F0..0x005132A0, vt=0x005C4AE4):
+    // applies the original binary (0.0f, 1.0f, 0.0f) night-vision scene RGB tint via
+    // kBatchFlagNightVision on submitted scene and water batches (mirroring [this+0x472f9]).
+    void setNightVisionActive(bool active) noexcept { nightVisionActive_ = active; }
+    bool nightVisionActive() const noexcept { return nightVisionActive_; }
+
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
     // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
     // required surfaces before upload. For non-commutative standard alpha-blended placed models
@@ -368,6 +374,7 @@ private:
     SkyboxGeometryCacheKey skyboxGeometryCache_{};
     std::size_t boundaryEdgeCapacity_ = 0u;
     bool uploadTimingEnabled_ = false;
+    bool nightVisionActive_ = false;
     std::uint64_t uploadNanoseconds_ = 0u;
     std::uint64_t uploadBytes_ = 0u;
     std::vector<TransparentTriangleSortEntry> transparentTriangleScratch_;
@@ -405,6 +412,9 @@ public:
     bool isInitialized() const noexcept { return renderer_.isInitialized(); }
     D3D_FEATURE_LEVEL featureLevel() const noexcept { return renderer_.featureLevel(); }
     const std::string& lastError() const noexcept;
+
+    void setNightVisionActive(bool active) noexcept { renderer_.setNightVisionActive(active); }
+    bool nightVisionActive() const noexcept { return renderer_.nightVisionActive(); }
 
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,
