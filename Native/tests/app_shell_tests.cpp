@@ -1,3 +1,4 @@
+#include "app/app_shell_game_loop_hooks.hpp"
 #include "app/live_app_host.hpp"
 #include "app/win32_window_adapter.hpp"
 #include "app/app_shell.hpp"
@@ -32309,6 +32310,194 @@ void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
     CHECK(shut.shutdownSummary.find("ExclusiveFullscreen") != std::string::npos);
 }
 
+static void testRawMouseSuppressesDuplicateMouseMoveDeltas() {
+    Win32InputAccumulator acc;
+    acc.setRawMousePreferred(true);
+    CHECK(acc.rawMousePreferred());
+
+    const auto packXY = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+    };
+
+    // WM_MOUSEMOVE must not add duplicate deltas while raw mouse is preferred.
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0, packXY(100, 100)));
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0, packXY(180, 140)));
+    acc.addWin32RawMouseCounts(12, -6); // +12 right, +6 up
+    const RawFrameInput raw = acc.consumeFrameInput();
+    CHECK(approxEq(raw.mouseDeltaX, 12.0f, 1e-5f));
+    CHECK(approxEq(raw.mouseDeltaY, 6.0f, 1e-5f));
+
+    // Disabling raw-mouse preference restores WM_MOUSEMOVE delta accumulation.
+    acc.setRawMousePreferred(false);
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0, packXY(185, 135)));
+    const RawFrameInput fallback = acc.consumeFrameInput();
+    CHECK(approxEq(fallback.mouseDeltaX, 5.0f, 1e-5f));
+    CHECK(approxEq(fallback.mouseDeltaY, 5.0f, 1e-5f));
+}
+
+static void testWin32WindowAdapterFullscreenBorderlessToggle() {
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = false;
+    cfg.cliArgs = {"PreyNative", "--width", "1280", "--height", "720", "--mode", "windowed"};
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.savedWindowedWidth() == 1280);
+    CHECK(adapter.savedWindowedHeight() == 720);
+
+    // Toggle to BorderlessFullscreen (and simulate OS resizing to 1920x1080).
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(host.host().driver().controller().shell().display().mode == DisplayMode::BorderlessFullscreen);
+    const auto packWH = [](int w, int h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(w) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(h) & 0xFFFFu) << 16));
+    };
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packWH(1920, 1080));
+    CHECK(host.host().driver().controller().shell().display().width == 1920);
+    CHECK(host.host().driver().controller().shell().display().height == 1080);
+
+    // Toggle back to Windowed: must restore saved 1280x720 instead of staying at 1920x1080.
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1280);
+    CHECK(adapter.lastAppliedHeight() == 720);
+    CHECK(host.host().driver().controller().shell().display().width == 1280);
+    CHECK(host.host().driver().controller().shell().display().height == 720);
+
+    adapter.destroy();
+    host.shutdown(false);
+}
+
+static void testAppShellGameLoopHooksGameplayAndPauseRelease() {
+    AppShellGameLoopHooksConfig hookCfg{};
+    hookCfg.display.mode = DisplayMode::Windowed;
+    hookCfg.display.width = 1280;
+    hookCfg.display.height = 720;
+    hookCfg.display.refreshHz = 120;
+    hookCfg.display.vsync = false;
+    hookCfg.enableCursorClip = true;
+    hookCfg.applyFramePacing = false;
+    AppShellGameLoopHooks hook(hookCfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280;
+    loopCfg.height = 720;
+    loopCfg.startInPlaying = true;
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(hook.frameLimiter().isActive());
+    CHECK(approxEq(static_cast<float>(hook.frameLimiter().targetFrameSeconds()), 1.0f / 120.0f, 1e-5f));
+
+    // Active gameplay: WASD + sprint + fire + aim + reload + raw mouse look.
+    RawFrameInput playIn{};
+    playIn.focused = true;
+    playIn.setKey(AppKey::W, true);
+    playIn.setKey(AppKey::D, true);
+    playIn.setKey(AppKey::LeftShift, true);
+    playIn.setKey(AppKey::R, true);
+    playIn.setMouse(AppMouseBtn::Left, true);
+    playIn.setMouse(AppMouseBtn::Right, true);
+    playIn.mouseDeltaX = 10.0f;
+    playIn.mouseDeltaY = 5.0f;
+    hook.setRawInputOverride(playIn);
+    hook.setPendingZoomDelta(1.0f);
+
+    FieldTickInput capturedPlay{};
+    auto noopRender = [](const GameLoopFrameContext&) {};
+    auto capturePresent = [](const GameLoopFrameContext&) {};
+    const auto ctxPlay = stepper.runFrame(
+        1.0 / 120.0,
+        capturedPlay,
+        true,
+        noopRender,
+        capturePresent);
+    CHECK(ctxPlay.phase == GameLoopPhase::Playing);
+    CHECK(hook.isCursorClipped());
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.lastSnapshot().moveRight > 0.5f);
+    CHECK(hook.lastSnapshot().sprint);
+    CHECK(hook.lastSnapshot().primaryFire);
+    CHECK(hook.lastSnapshot().secondaryAim);
+    CHECK(hook.lastSnapshot().reloadPressed);
+    CHECK(hook.lastSnapshot().lookYawDeltaRad > 0.0f);
+    CHECK(hook.lastSnapshot().lookPitchDeltaRad > 0.0f);
+    CHECK(hook.lastPaceDecision().active);
+
+    // Escape toggles Playing -> Paused and releases input + cursor clip.
+    RawFrameInput escIn{};
+    escIn.focused = true;
+    escIn.setKey(AppKey::W, true);
+    escIn.setKey(AppKey::Escape, true);
+    hook.setRawInputOverride(escIn);
+    const auto ctxPause = stepper.runFrame(1.0 / 120.0, FieldTickInput{}, true, noopRender, capturePresent);
+    CHECK(hook.paused());
+    CHECK(hook.consumePauseToggle());
+    CHECK(ctxPause.paused);
+    CHECK(ctxPause.phase == GameLoopPhase::Paused);
+    CHECK(!hook.isCursorClipped());
+    stepper.setPaused(hook.paused());
+
+    // Holding Escape does not flicker back to Playing.
+    stepper.runFrame(1.0 / 120.0, FieldTickInput{}, true, noopRender, capturePresent);
+    CHECK(hook.paused());
+    CHECK(!hook.consumePauseToggle());
+
+    // Releasing Escape and pressing again resumes cleanly.
+    RawFrameInput releaseEsc{};
+    releaseEsc.focused = true;
+    hook.setRawInputOverride(releaseEsc);
+    stepper.runFrame(1.0 / 120.0, FieldTickInput{}, true, noopRender, capturePresent);
+    CHECK(hook.paused());
+
+    RawFrameInput resumeEsc{};
+    resumeEsc.focused = true;
+    resumeEsc.setKey(AppKey::Escape, true);
+    hook.setRawInputOverride(resumeEsc);
+    const auto ctxResume = stepper.runFrame(1.0 / 120.0, FieldTickInput{}, true, noopRender, capturePresent);
+    CHECK(!hook.paused());
+    CHECK(hook.consumePauseToggle());
+    CHECK(ctxResume.phase == GameLoopPhase::Playing);
+    stepper.setPaused(hook.paused());
+
+    // Focus loss releases input and cursor clip cleanly.
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    unfocused.setKey(AppKey::W, true);
+    hook.setRawInputOverride(unfocused);
+    stepper.runFrame(1.0 / 120.0, FieldTickInput{}, false, noopRender, capturePresent);
+    CHECK(hook.lastSnapshot().released);
+    CHECK(!hook.isCursorClipped());
+
+    // Resize and DPI update cleanly.
+    const auto packU16Pair = [](int lo, int hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(lo) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(hi) & 0xFFFFu) << 16));
+    };
+    stepper.notifyResize(1920u, 1080u);
+    CHECK(hook.display().width == 1920);
+    CHECK(hook.display().height == 1080);
+    const auto dpiRes = hook.routeWindowMessage(
+        win32_window_msg::kDpiChanged, packU16Pair(144, 144), 0);
+    CHECK(dpiRes.dpiChanged);
+    CHECK(hook.dpi() == 144);
+    CHECK(approxEq(hook.dpiScale(), 1.5f, 1e-5f));
+
+    stepper.shutdown();
+    CHECK(!hook.isCursorClipped());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32635,6 +32824,9 @@ int main(int argc, char** argv) {
             testRunLiveGameHostWithWindowHeadless();
             testLiveSettingsDisplayChangeLoopHeadless();
             testWin32WindowAdapterDisplayDpiCoalescingAndShutdown();
+            testRawMouseSuppressesDuplicateMouseMoveDeltas();
+            testWin32WindowAdapterFullscreenBorderlessToggle();
+            testAppShellGameLoopHooksGameplayAndPauseRelease();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

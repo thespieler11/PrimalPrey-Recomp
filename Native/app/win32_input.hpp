@@ -188,7 +188,7 @@ public:
                 static_cast<std::uint32_t>(lParam) & 0xFFFFu);
             const std::int16_t y = static_cast<std::int16_t>(
                 (static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
-            if (hasLastCursor_) {
+            if (hasLastCursor_ && !rawMousePreferred_) {
                 const std::int32_t dx = static_cast<std::int32_t>(x) - static_cast<std::int32_t>(lastCursorX_);
                 // RawFrameInput expects +Y up; Win32 client coords are +Y down.
                 const std::int32_t dy = static_cast<std::int32_t>(lastCursorY_) - static_cast<std::int32_t>(y);
@@ -221,6 +221,15 @@ public:
     }
 
     float rawMouseScale() const noexcept { return rawMouseScale_; }
+
+    // When true (e.g. while raw WM_INPUT mouse is registered), WM_MOUSEMOVE still
+    // updates the cursor anchor but does not add duplicate relative deltas on top of
+    // hardware raw counts.
+    void setRawMousePreferred(bool preferred) noexcept {
+        rawMousePreferred_ = preferred;
+    }
+
+    bool rawMousePreferred() const noexcept { return rawMousePreferred_; }
 
     // Adds relative raw mouse counts (e.g. from WM_INPUT / GetRawInputData).
     // dx: +X right, dy: +Y up. Non-finite inputs or sums are ignored.
@@ -317,6 +326,7 @@ private:
     std::int16_t lastCursorX_ = 0;
     std::int16_t lastCursorY_ = 0;
     bool hasLastCursor_ = false;
+    bool rawMousePreferred_ = false;
 };
 
 } // namespace pp::app

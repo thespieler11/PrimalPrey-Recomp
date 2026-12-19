@@ -58,6 +58,10 @@ public:
         lastAppliedHeight_ = clean.height;
         lastAppliedRefreshHz_ = clean.refreshHz;
         lastAppliedVsync_ = clean.vsync;
+        if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+            savedWindowedWidth_ = clean.width;
+            savedWindowedHeight_ = clean.height;
+        }
     }
 
     // Routes a portable or Win32 window message directly to the attached host,
@@ -104,6 +108,10 @@ public:
         (void)showWindow;
 #endif
         if (ok) {
+            if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+                savedWindowedWidth_ = clean.width;
+                savedWindowedHeight_ = clean.height;
+            }
             lastDisplayMode_ = clean.mode;
             lastAppliedWidth_ = clean.width;
             lastAppliedHeight_ = clean.height;
@@ -117,6 +125,36 @@ public:
             }
         }
         return ok;
+    }
+
+    // Toggles cleanly between Windowed and BorderlessFullscreen, remembering
+    // the previous windowed client dimensions so returning to Windowed restores them.
+    bool toggleFullscreenBorderless(bool showWindow = false) noexcept {
+        DisplayConfig next{};
+        if (attachedHost_ != nullptr) {
+            next = sanitizeDisplayConfig(
+                attachedHost_->host().driver().controller().shell().display());
+        } else {
+            next.mode = lastDisplayMode_;
+            next.width = lastAppliedWidth_;
+            next.height = lastAppliedHeight_;
+            next.refreshHz = lastAppliedRefreshHz_;
+            next.vsync = lastAppliedVsync_;
+        }
+        if (next.mode == DisplayMode::Windowed) {
+            if (next.width > 0 && next.height > 0) {
+                savedWindowedWidth_ = next.width;
+                savedWindowedHeight_ = next.height;
+            }
+            next.mode = DisplayMode::BorderlessFullscreen;
+        } else {
+            next.mode = DisplayMode::Windowed;
+            if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
+                next.width = savedWindowedWidth_;
+                next.height = savedWindowedHeight_;
+            }
+        }
+        return applyDisplayMode(next, showWindow);
     }
 
     // Re-applies display settings only when mode, resolution, refresh rate, or vsync changed.
@@ -252,6 +290,8 @@ public:
     std::int32_t lastAppliedHeight() const noexcept { return lastAppliedHeight_; }
     std::int32_t lastAppliedRefreshHz() const noexcept { return lastAppliedRefreshHz_; }
     bool lastAppliedVsync() const noexcept { return lastAppliedVsync_; }
+    std::int32_t savedWindowedWidth() const noexcept { return savedWindowedWidth_; }
+    std::int32_t savedWindowedHeight() const noexcept { return savedWindowedHeight_; }
     std::int32_t lastDpi() const noexcept { return lastDpi_; }
     std::size_t displayApplyCount() const noexcept { return displayApplyCount_; }
 
@@ -275,6 +315,16 @@ private:
         auto* self = reinterpret_cast<Win32WindowAdapter*>(
             GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (self != nullptr) {
+            // Alt+Enter toggles Windowed <-> BorderlessFullscreen without firing menu Confirm.
+            if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0) {
+                const bool isRepeat =
+                    (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0;
+                if (!isRepeat) {
+                    self->toggleFullscreenBorderless(true);
+                }
+                return 0;
+            }
             const WindowPumpResult res = self->routeMessage(
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
@@ -310,6 +360,8 @@ private:
     std::int32_t lastAppliedHeight_ = 720;
     std::int32_t lastAppliedRefreshHz_ = 60;
     bool lastAppliedVsync_ = true;
+    std::int32_t savedWindowedWidth_ = 1280;
+    std::int32_t savedWindowedHeight_ = 720;
     std::int32_t lastDpi_ = kWin32DefaultDpi;
     std::size_t displayApplyCount_ = 0;
     bool hasAppliedDisplay_ = false;
