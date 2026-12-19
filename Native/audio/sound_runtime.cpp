@@ -393,7 +393,7 @@ CuePlayResult SoundRuntime::playEmitterSound(AmbientEmitter& emitter,
 void SoundRuntime::updateEmitters(double dtSec,
                                   IAudioBackend* liveTarget,
                                   std::vector<CuePlayResult>& outResults) {
-    const double stepSec = dtSec > 0.0 ? dtSec : 0.0;
+    const double stepSec = (std::isfinite(dtSec) && dtSec > 0.0) ? dtSec : 0.0;
     std::size_t activeCount = 0;
 
     for (auto& em : emitters_) {
@@ -483,6 +483,32 @@ bool SoundRuntime::addEmitter(AmbientEmitter emitter) {
     emitter.cooldownSec = 0.0;
     emitter.playCount = 0;
     emitter.lastGains = {};
+    if (!std::isfinite(emitter.params.position.x) ||
+        !std::isfinite(emitter.params.position.y) ||
+        !std::isfinite(emitter.params.position.z)) {
+        emitter.params.position = Vec3{0.0f, 0.0f, 0.0f};
+    }
+    emitter.params.minDistance =
+        (std::isfinite(emitter.params.minDistance) && emitter.params.minDistance > 0.0f)
+            ? emitter.params.minDistance
+            : 2.0f;
+    emitter.params.maxDistance =
+        (std::isfinite(emitter.params.maxDistance) &&
+         emitter.params.maxDistance > emitter.params.minDistance)
+            ? emitter.params.maxDistance
+            : std::max(120.0f, emitter.params.minDistance);
+    emitter.params.rolloffFactor =
+        (std::isfinite(emitter.params.rolloffFactor) && emitter.params.rolloffFactor > 0.0f)
+            ? emitter.params.rolloffFactor
+            : 1.0f;
+    emitter.params.baseGain = std::isfinite(emitter.params.baseGain)
+                                  ? std::clamp(emitter.params.baseGain, 0.0f, 1.0f)
+                                  : 0.0f;
+    emitter.intervalSec = emitter.params.loop
+                              ? 0.0
+                              : ((std::isfinite(emitter.intervalSec) && emitter.intervalSec > 0.0)
+                                     ? emitter.intervalSec
+                                     : 0.0);
 
     for (auto& existing : emitters_) {
         if (existing.id == emitter.id) {
@@ -577,11 +603,16 @@ bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
     em.cueOrStem = std::string(cueOrStem);
     em.params.position = position;
     em.params.positional = true;
-    em.params.minDistance = minDistance > 0.0f ? minDistance : 2.0f;
-    em.params.maxDistance = maxDistance > em.params.minDistance ? maxDistance : 120.0f;
+    em.params.minDistance =
+        (std::isfinite(minDistance) && minDistance > 0.0f) ? minDistance : 2.0f;
+    em.params.maxDistance =
+        (std::isfinite(maxDistance) && maxDistance > em.params.minDistance)
+            ? maxDistance
+            : std::max(120.0f, em.params.minDistance);
     em.params.baseGain = std::isfinite(baseGain) ? std::clamp(baseGain, 0.0f, 1.0f) : 0.0f;
     em.params.loop = loop;
-    em.intervalSec = loop ? 0.0 : (intervalSec > 0.0 ? intervalSec : 0.0);
+    em.intervalSec =
+        loop ? 0.0 : ((std::isfinite(intervalSec) && intervalSec > 0.0) ? intervalSec : 0.0);
     em.active = true;
     em.isAmbientAnimal = isAmbientAnimal;
     if (!addEmitter(std::move(em))) {
@@ -2554,6 +2585,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 4 && tokens[1] == "seek") {
             double seconds = 0.0;
             if (parseDoubleToken(tokens[3], seconds)) {
+                seconds = std::max(0.0, seconds);
                 if (tokens[2] == "all") {
                     const auto snapshots = backend_.activeVoiceSnapshots();
                     if (snapshots.empty()) {

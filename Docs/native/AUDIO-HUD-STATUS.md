@@ -2456,3 +2456,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 137)
 - Build `2633` (`Run-AudioHud.ps1 -Action build -Num 2633`): built Release x64 targets cleanly (`Exit=0`, `3.82s`). (Build `2630` failed due to test-only variable/parse typos; fixed in `2631`. Run `2632` hit `0xc0000409` in the new test due to INI syntax passed to `pp::sss::parse`; fixed to SSS syntax in `2633`.)
 - Full CTest `2634` (no filter, 82 tests): `82/82` passed (`100%`, `20.97 sec`, `Exit=0`).
+
+## Implemented (Turn 138)
+- `Native/audio/sound_runtime.cpp`:
+  - Hardened `SoundRuntime::updateEmitters()` to require `std::isfinite(dtSec)` before advancing emitter cooldowns so `+inf`/`NaN` cannot zero out cooldowns.
+  - Hardened `SoundRuntime::addEmitter()` and `SoundRuntime::registerMapSoundEmitter()` to sanitize non-finite `position`, `minDistance`, `maxDistance`, `rolloffFactor`, `baseGain`, and `intervalSec`, and to guarantee `maxDistance >= minDistance` when `minDistance > 120.0f`.
+  - Clamped `seconds` in the `sound seek` console command to `>= 0.0` so logged `pos=` output matches `SoftwareAudioMixer::setVoicePositionSec`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `addEmitter` non-finite sanitization, `registerMapSoundEmitter` inverted range handling (`200.0f`/`100.0f`), `update()` with `+inf`/`NaN` `dtSec`, and `sound seek all -5` reporting `pos=0.00s`.
+
+## Verification (Turn 138)
+- Build `2641` (`Run-AudioHud.ps1 -Action build -Num 2641`): built Release x64 targets cleanly (`Exit=0`, `3.97s`). (Build `2640` failed due to test-only `SoundRuntime` ctor arg and `qNaN` variable typo; fixed in `2641`.)
+- Full CTest `2642` (no filter, 82 tests): `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).

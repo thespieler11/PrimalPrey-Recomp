@@ -8541,6 +8541,64 @@ object TestDino
         check(dinos.size() == 1 && dinos[0].deathDropSoundDelaySec == 0.0f,
               "parseDinoAudio clamps negative DeathDropSoundDelay to 0");
     }
+
+    // SoundRuntime emitter sanitization and sound seek clamping.
+    {
+        SoftwareAudioMixer mixer(44100);
+        SoundRuntime rt(mixer);
+        AudioClip clip{};
+        clip.stem = "emit_test";
+        clip.sampleRate = 44100;
+        clip.pcm.assign(44100, 0.2f);
+        rt.bank().addClip(std::move(clip));
+
+        AmbientEmitter badEm{};
+        badEm.id = "bad_em";
+        badEm.cueOrStem = "emit_test";
+        badEm.params.position = Vec3{nanVal, 1.0f, posInf};
+        badEm.params.minDistance = posInf;
+        badEm.params.maxDistance = posInf;
+        badEm.params.rolloffFactor = nanVal;
+        badEm.params.baseGain = posInf;
+        badEm.intervalSec = posInf;
+        badEm.params.loop = false;
+        check(rt.addEmitter(badEm), "addEmitter accepts and sanitizes non-finite fields");
+        const AmbientEmitter* found = rt.findEmitter("bad_em");
+        check(found != nullptr &&
+                  found->params.position.x == 0.0f &&
+                  found->params.position.y == 0.0f &&
+                  found->params.position.z == 0.0f &&
+                  found->params.minDistance == 2.0f &&
+                  found->params.maxDistance == 120.0f &&
+                  found->params.rolloffFactor == 1.0f &&
+                  found->params.baseGain == 0.0f &&
+                  found->intervalSec == 0.0,
+              "addEmitter sanitizes non-finite position/range/rolloff/gain/interval");
+
+        check(rt.registerMapSoundEmitter("inv_em", "emit_test", Vec3{0.0f, 0.0f, 0.0f},
+                                         false, 200.0f, 100.0f, 5.0, 0.5f),
+              "registerMapSoundEmitter handles inverted min/max distance");
+        const AmbientEmitter* invFound = rt.findEmitter("inv_em");
+        check(invFound != nullptr &&
+                  invFound->params.minDistance == 200.0f &&
+                  invFound->params.maxDistance >= invFound->params.minDistance,
+              "registerMapSoundEmitter keeps maxDistance >= minDistance when minDistance > 120");
+
+        pp::hud::HudSnapshot snap{};
+        rt.update(snap, posInf);
+        rt.update(snap, nanVal);
+
+        SpatialSoundParams sp{};
+        sp.positional = false;
+        sp.baseGain = 0.5f;
+        sp.loop = true;
+        check(mixer.play(*rt.bank().findClip("emit_test"), sp) != kInvalidVoice,
+              "play emit_test for negative seek clamp check");
+        std::string msg;
+        check(rt.executeConsoleCommand("sound seek all -5", &msg) &&
+                  msg.find("pos=0.00s") != std::string::npos,
+              "sound seek all clamps negative seconds to pos=0.00s in output");
+    }
 }
 
 int main(int argc, char** argv) {
