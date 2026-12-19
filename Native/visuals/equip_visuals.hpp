@@ -643,6 +643,9 @@ struct ShrinkArcVisualState {
             arcActive = ((inputFlags & 1u) != 0u);
         }
         if (std::isfinite(dtSec) && dtSec > 0.0f) {
+            if (!std::isfinite(arcElapsedSec) || arcElapsedSec < 0.0f) {
+                arcElapsedSec = 0.0f;
+            }
             const float next = arcElapsedSec + dtSec;
             arcElapsedSec = std::isfinite(next) ? next : 0.0f;
         }
@@ -991,7 +994,7 @@ inline constexpr EquipDeployResult evaluateDinoBaitDeploy(std::int32_t remaining
 
 inline constexpr EquipDeployResult evaluateStasisMineDeploy(std::int32_t remainingCount) noexcept {
     EquipDeployResult out{};
-    if (remainingCount == 0) {
+    if (remainingCount <= 0) {
         out.remainingAfter = 0;
         out.showUsedDialog = true;
         out.dialogKey = kStockStasisMineUsedDialogKey;

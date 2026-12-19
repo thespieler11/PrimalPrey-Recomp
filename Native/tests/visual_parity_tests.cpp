@@ -11182,6 +11182,50 @@ void testDinoVocalTimerAndLookTrackSanitizationSynthetic() {
           "stepDinoLookTrackAngle stays finite when currentTrackDeg is FLT_MAX");
 }
 
+void testEquipDeployAndStepFrameCursorSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float nanF = std::numeric_limits<float>::quiet_NaN();
+
+    // 1. evaluateStasisMineDeploy clamps negative counts to 0 and shows used dialog.
+    const EquipDeployResult negRes = evaluateStasisMineDeploy(-5);
+    check(!negRes.deployed && negRes.showUsedDialog && negRes.remainingAfter == 0,
+          "evaluateStasisMineDeploy rejects negative count without decrementing");
+    const EquipDeployResult minRes =
+        evaluateStasisMineDeploy(std::numeric_limits<std::int32_t>::min());
+    check(!minRes.deployed && minRes.showUsedDialog && minRes.remainingAfter == 0,
+          "evaluateStasisMineDeploy avoids INT32_MIN underflow");
+
+    // 2. ShrinkArcVisualState::step sanitizes negative and NaN arcElapsedSec.
+    ShrinkArcVisualState arc{};
+    arc.weaponState = 2;
+    arc.inputFlags = 1u;
+    arc.arcElapsedSec = -5.0f;
+    arc.step(0.25f);
+    check(arc.arcActive && approx(arc.arcElapsedSec, 0.25f),
+          "ShrinkArcVisualState::step resets negative arcElapsedSec before advancing");
+
+    arc.arcElapsedSec = nanF;
+    arc.step(0.5f);
+    check(std::isfinite(arc.arcElapsedSec) && approx(arc.arcElapsedSec, 0.5f),
+          "ShrinkArcVisualState::step resets NaN arcElapsedSec before advancing");
+
+    // 3. evaluateStepFramesForCursor avoids signed int32 narrowing for frameIndex > INT32_MAX.
+    DinoAnimProfile profile{};
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Walk)] = "walk";
+    DinoStepFrameEvent sf{};
+    sf.animName = "walk";
+    sf.frameIndex = static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) + 1u;
+    sf.scalePct = 100.0f;
+    profile.stepFrames.push_back(sf);
+    DinoStepFrameCursor cursor{};
+    cursor.lastClipId = 1;
+    cursor.lastFrame = -1;
+    const auto events =
+        evaluateStepFramesForCursor(profile, DinoAnimState::Walk, 1, 10, cursor);
+    check(events.empty(),
+          "evaluateStepFramesForCursor does not wrap frameIndex > INT32_MAX into a false trigger");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11317,6 +11361,7 @@ int main(int argc, char** argv) {
         testDrawBatcherAndFloraAlphaSanitizationSynthetic();
         testWeatherStateAndThunderSanitizationSynthetic();
         testDinoVocalTimerAndLookTrackSanitizationSynthetic();
+        testEquipDeployAndStepFrameCursorSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

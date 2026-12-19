@@ -1015,8 +1015,9 @@ inline std::vector<DinoTriggeredEvent> evaluateStepFramesForCursor(
         if (sf.animName != activeClip) {
             continue;
         }
-        const std::int32_t frameIdx = static_cast<std::int32_t>(sf.frameIndex);
-        if (frameIdx > adv.prevFrame && frameIdx <= currentFrame) {
+        const std::int64_t frameIdx = static_cast<std::int64_t>(sf.frameIndex);
+        if (frameIdx > static_cast<std::int64_t>(adv.prevFrame) &&
+            frameIdx <= static_cast<std::int64_t>(currentFrame)) {
             out.push_back(DinoTriggeredEvent{
                 DinoTriggeredEvent::Kind::StepFrame,
                 state,
