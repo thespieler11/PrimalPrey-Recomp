@@ -2480,3 +2480,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 139)
 - Build `2648` (`Run-AudioHud.ps1 -Action build -Num 2648`): built Release x64 targets cleanly (`Exit=0`, `3.92s`). (Build `2643` fixed `pp::sss::parse` call; `2645` fixed `activeVoiceSnapshots().size()` check to query `mixer.voiceGain(emitVoice)`; `2647` fixed SSS block syntax.)
 - Full CTest `2649` (no filter, 82 tests): `82/82` passed (`100%`, `20.62 sec`, `Exit=0`).
+
+## Implemented (Turn 140)
+- `Native/hud/hud_optics.cpp`:
+  - Hardened `parseInt()` against signed integer overflow UB using `long long` accumulation and pre-multiply bounds checking against `INT_MIN` / `INT_MAX`.
+  - Clamped scaled float-to-int conversions in `computeEquipReadoutValue()` and `dispatchEquipAmmoReadout()` to `[INT_MIN, INT_MAX]` via `double` before casting to `int`.
+- `Native/audio/sound_runtime.cpp`:
+  - Added `parseUnsignedToken()` helper rejecting leading signs, non-digits, and values exceeding the target maximum.
+  - Updated `sound format <rate> <channels> <bits>` to use `parseUnsignedToken()` with `UINT32_MAX` / `UINT16_MAX` bounds so negative rates wrap-around and 16-bit channel/bit truncations are rejected.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `sound format` rejecting `-44100 2 16`, `44100 65536 16`, and `44100 2 70000` (while accepting `44100 2 16`), and `computeEquipReadoutValue` / `dispatchEquipAmmoReadout` clamping `+-1e20f` to `INT_MAX`/`INT_MIN`.
+
+## Verification (Turn 140)
+- Build `2650` (`Run-AudioHud.ps1 -Action build -Num 2650`): built Release x64 targets cleanly (`Exit=0`, `6.56s`).
+- Full CTest `2651` (no filter, 82 tests): `82/82` passed (`100%`, `20.04 sec`, `Exit=0`).

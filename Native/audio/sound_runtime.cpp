@@ -11,6 +11,7 @@
 #include <exception>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace pp::audio {
@@ -107,6 +108,28 @@ bool parseIntToken(std::string_view tok, int& outValue) noexcept {
     if (errno == 0 && end == str.c_str() + str.size() &&
         parsed >= INT_MIN && parsed <= INT_MAX) {
         outValue = static_cast<int>(parsed);
+        return true;
+    }
+    return false;
+}
+
+bool parseUnsignedToken(std::string_view tok, unsigned long long maxVal, unsigned long long& outValue) noexcept {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+        tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+        tok.remove_suffix(1);
+    }
+    if (tok.empty()) return false;
+    for (unsigned char c : tok) {
+        if (!std::isdigit(c)) return false;
+    }
+    const std::string str(tok);
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long parsed = std::strtoull(str.c_str(), &end, 10);
+    if (errno == 0 && end == str.c_str() + str.size() && parsed <= maxVal) {
+        outValue = parsed;
         return true;
     }
     return false;
@@ -1862,21 +1885,14 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return formatSoundFormatReport(backend_.outputSampleRate(), 2, 16, outMessage);
         }
         if (tokens.size() == 5 && tokens[1] == "format") {
-            try {
-                std::size_t c1 = 0, c2 = 0, c3 = 0;
-                const std::string rStr(tokens[2]);
-                const std::string chStr(tokens[3]);
-                const std::string bStr(tokens[4]);
-                const unsigned long r = std::stoul(rStr, &c1);
-                const unsigned long ch = std::stoul(chStr, &c2);
-                const unsigned long b = std::stoul(bStr, &c3);
-                if (c1 == rStr.size() && c2 == chStr.size() && c3 == bStr.size()) {
-                    return formatSoundFormatReport(static_cast<std::uint32_t>(r),
-                                                   static_cast<std::uint16_t>(ch),
-                                                   static_cast<std::uint16_t>(b),
-                                                   outMessage);
-                }
-            } catch (const std::exception&) {
+            unsigned long long r = 0, ch = 0, b = 0;
+            if (parseUnsignedToken(tokens[2], std::numeric_limits<std::uint32_t>::max(), r) &&
+                parseUnsignedToken(tokens[3], std::numeric_limits<std::uint16_t>::max(), ch) &&
+                parseUnsignedToken(tokens[4], std::numeric_limits<std::uint16_t>::max(), b)) {
+                return formatSoundFormatReport(static_cast<std::uint32_t>(r),
+                                               static_cast<std::uint16_t>(ch),
+                                               static_cast<std::uint16_t>(b),
+                                               outMessage);
             }
             return false;
         }

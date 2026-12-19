@@ -8623,6 +8623,26 @@ object TestDino
                   rainElem->minElements == 0 &&
                   rainElem->maxElements == std::numeric_limits<std::int32_t>::max(),
               "parseWeatherAudioConfig clamps minElements/maxElements to [0, INT32_MAX]");
+
+        // sound format rejects negative and >UINT16_MAX channel/bit values.
+        check(!rt.executeConsoleCommand("sound format -44100 2 16", &msg),
+              "sound format rejects negative sample rate");
+        check(!rt.executeConsoleCommand("sound format 44100 65536 16", &msg),
+              "sound format rejects channels > UINT16_MAX");
+        check(!rt.executeConsoleCommand("sound format 44100 2 70000", &msg),
+              "sound format rejects bits > UINT16_MAX");
+        check(rt.executeConsoleCommand("sound format 44100 2 16", &msg),
+              "sound format accepts valid 44100 2 16");
+
+        // hud_optics readout clamping on huge finite floats.
+        check(pp::hud::computeEquipReadoutValue(false, 0, 1e20f) == std::numeric_limits<int>::max(),
+              "computeEquipReadoutValue clamps +1e20f to INT_MAX");
+        check(pp::hud::computeEquipReadoutValue(false, 0, -1e20f) == std::numeric_limits<int>::min(),
+              "computeEquipReadoutValue clamps -1e20f to INT_MIN");
+        check(pp::hud::dispatchEquipAmmoReadout(false, 0, 1e20f) == std::numeric_limits<int>::max(),
+              "dispatchEquipAmmoReadout clamps +1e20f to INT_MAX");
+        check(pp::hud::dispatchEquipAmmoReadout(false, 0, -1e20f) == std::numeric_limits<int>::min(),
+              "dispatchEquipAmmoReadout clamps -1e20f to INT_MIN");
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -60,13 +61,17 @@ bool parseInt(std::string_view token, int& out) noexcept {
         i = 1;
     }
     if (i >= token.size()) return false;
-    int value = 0;
+    const long long limit = neg ? -static_cast<long long>(INT_MIN)
+                                : static_cast<long long>(INT_MAX);
+    long long value = 0;
     for (; i < token.size(); ++i) {
         unsigned char ch = static_cast<unsigned char>(token[i]);
         if (!std::isdigit(ch)) return false;
-        value = value * 10 + static_cast<int>(ch - '0');
+        const int digit = static_cast<int>(ch - '0');
+        if (value > (limit - digit) / 10) return false;
+        value = value * 10 + digit;
     }
-    out = neg ? -value : value;
+    out = static_cast<int>(neg ? -value : value);
     return true;
 }
 
@@ -105,7 +110,10 @@ int computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue) no
     if (!std::isfinite(chargeValue)) {
         return 0;
     }
-    return static_cast<int>(chargeValue * kEquipBaseReadoutScale);
+    const double scaled = static_cast<double>(chargeValue) * static_cast<double>(kEquipBaseReadoutScale);
+    if (scaled >= static_cast<double>(INT_MAX)) return INT_MAX;
+    if (scaled <= static_cast<double>(INT_MIN)) return INT_MIN;
+    return static_cast<int>(scaled);
 }
 
 int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept {
@@ -596,7 +604,10 @@ int dispatchEquipAmmoReadout(bool solidBar,
     if (!std::isfinite(currentEnergy)) {
         return 0;
     }
-    return static_cast<int>(currentEnergy * kEquipChargeReadoutScale);
+    const double scaled = static_cast<double>(currentEnergy) * static_cast<double>(kEquipChargeReadoutScale);
+    if (scaled >= static_cast<double>(INT_MAX)) return INT_MAX;
+    if (scaled <= static_cast<double>(INT_MIN)) return INT_MIN;
+    return static_cast<int>(scaled);
 }
 
 EquipVtable19Result dispatchEquipSharedVtable19(std::uint32_t flags,
