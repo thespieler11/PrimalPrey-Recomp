@@ -155,9 +155,12 @@ ReticleLayout computeReticleLayout(float viewportW,
     layout.mode = mode;
     layout.color = color;
 
-    const float cx = viewportW * 0.5f;
-    const float cy = viewportH * 0.5f;
-    const float spread = std::max(0.0f, spreadPixels);
+    const float safeW = (std::isfinite(viewportW) && viewportW > 0.0f) ? viewportW : 0.0f;
+    const float safeH = (std::isfinite(viewportH) && viewportH > 0.0f) ? viewportH : 0.0f;
+    const float cx = safeW * 0.5f;
+    const float cy = safeH * 0.5f;
+    const float spread =
+        (std::isfinite(spreadPixels) && spreadPixels > 0.0f) ? spreadPixels : 0.0f;
 
     HudColorRgba tint{255, 255, 255, 255};
     if (color == ReticleColor::Green) tint = {96, 255, 96, 255};
@@ -166,9 +169,9 @@ ReticleLayout computeReticleLayout(float viewportW,
     // Base reticle dimensions are provisional pending SDECrosshair draw parity.
     float size = 32.0f + spread * 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     if (mode == ReticleMode::Scope) {
-        size = std::min(viewportW, viewportH) * 0.72f;
+        size = std::min(safeW, safeH) * 0.72f;
     } else if (mode == ReticleMode::Binoculars) {
-        size = std::min(viewportW, viewportH) * 0.85f;
+        size = std::min(safeW, safeH) * 0.85f;
     } else if (mode == ReticleMode::Indicator) {
         size = 48.0f + spread * 2.0f;
     }
@@ -318,9 +321,11 @@ ProjectedBlip projectRadarBlip(float viewerX,
     out.id = input.id;
     out.kind = input.kind;
 
-    const float dx = input.worldX - viewerX;
-    const float dz = input.worldZ - viewerZ;
-    const float rawDist = std::sqrt(dx * dx + dz * dz);
+    const float rawDx = input.worldX - viewerX;
+    const float rawDz = input.worldZ - viewerZ;
+    const float dx = std::isfinite(rawDx) ? rawDx : 0.0f;
+    const float dz = std::isfinite(rawDz) ? rawDz : 0.0f;
+    const float rawDist = std::hypot(dx, dz);
     const float dist = std::isfinite(rawDist) ? rawDist : 0.0f;
     out.distance = dist;
     out.worldBearingDeg = computeBearingDegrees(dx, dz);
@@ -355,8 +360,10 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
     std::vector<HudSpriteCommand> out;
     const float d = (std::isfinite(disc.diameter) && disc.diameter > 1.0f) ? disc.diameter : 1.0f;
     const float r = d * 0.5f;
-    const float left = disc.centerX - r;
-    const float top = disc.centerY - r;
+    const float cx = std::isfinite(disc.centerX) ? disc.centerX : 0.0f;
+    const float cy = std::isfinite(disc.centerY) ? disc.centerY : 0.0f;
+    const float left = cx - r;
+    const float top = cy - r;
     const float usableR = r * 0.82f; // Keep blips inside the outer compass bezel.
 
     HudSpriteCommand bg;
@@ -394,11 +401,12 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
         out.push_back(std::move(beam));
     }
 
-    const float blipSize = (disc.blipSize > 1.0f) ? disc.blipSize : 10.0f;
+    const float blipSize =
+        (std::isfinite(disc.blipSize) && disc.blipSize > 1.0f) ? disc.blipSize : 10.0f;
     HudSpriteCommand player;
     player.id = "radar_blip_player";
     player.textureStem = blipSpriteStem(CompassBlipKind::Player);
-    player.rect = {disc.centerX - blipSize * 0.5f, disc.centerY - blipSize * 0.5f,
+    player.rect = {cx - blipSize * 0.5f, cy - blipSize * 0.5f,
                    blipSize, blipSize};
     player.layer = 4;
     out.push_back(std::move(player));
@@ -407,8 +415,8 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
         HudSpriteCommand b;
         b.id = "radar_blip_" + p.id;
         b.textureStem = blipSpriteStem(p.kind);
-        const float px = disc.centerX + p.radarX * usableR;
-        const float py = disc.centerY + p.radarY * usableR;
+        const float px = cx + p.radarX * usableR;
+        const float py = cy + p.radarY * usableR;
         b.rect = {px - blipSize * 0.5f, py - blipSize * 0.5f, blipSize, blipSize};
         b.layer = 3;
         out.push_back(std::move(b));
@@ -420,9 +428,13 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
 float BitmapFontMetrics::measureTextWidth(std::string_view text,
                                           float scale) const noexcept {
     if (text.empty()) return 0.0f;
-    const float s = (scale > 0.0f) ? scale : 1.0f;
-    if (text.size() == 1) return glyphWidth * s;
-    return (static_cast<float>(text.size() - 1) * advanceX + glyphWidth) * s;
+    const float s = (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
+    const float gw = std::isfinite(glyphWidth) ? glyphWidth : 0.0f;
+    const float ax = std::isfinite(advanceX) ? advanceX : 0.0f;
+    const float w = (text.size() == 1)
+                        ? gw * s
+                        : (static_cast<float>(text.size() - 1) * ax + gw) * s;
+    return std::isfinite(w) ? w : 0.0f;
 }
 
 std::vector<HudSpriteCommand> layoutNumericDigits(int value,
@@ -437,16 +449,20 @@ std::vector<HudSpriteCommand> layoutNumericDigits(int value,
     std::vector<HudSpriteCommand> out;
     out.reserve(s.size());
 
-    float curX = x;
+    float curX = std::isfinite(x) ? x : 0.0f;
+    const float safeY = std::isfinite(y) ? y : 0.0f;
+    const float safeW = (std::isfinite(digitW) && digitW >= 0.0f) ? digitW : 0.0f;
+    const float safeH = (std::isfinite(digitH) && digitH >= 0.0f) ? digitH : 0.0f;
+    const float safeSpacing = std::isfinite(spacing) ? spacing : 0.0f;
     for (std::size_t i = 0; i < s.size(); ++i) {
         const int d = s[i] - '0';
         HudSpriteCommand cmd;
         cmd.id = std::string(idPrefix) + "_" + std::to_string(i);
         cmd.textureStem = hudDigitSpriteStem(d);
-        cmd.rect = {curX, y, digitW, digitH};
+        cmd.rect = {curX, safeY, safeW, safeH};
         cmd.layer = 8;
         out.push_back(std::move(cmd));
-        curX += digitW + spacing;
+        curX += safeW + safeSpacing;
     }
     return out;
 }
@@ -455,9 +471,9 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                                          float viewportH,
                                          float margin) noexcept {
     HudScreenAnchors anchors{};
-    const float w = std::max(1.0f, viewportW);
-    const float h = std::max(1.0f, viewportH);
-    const float m = std::max(0.0f, margin);
+    const float w = (std::isfinite(viewportW) && viewportW > 1.0f) ? viewportW : 1.0f;
+    const float h = (std::isfinite(viewportH) && viewportH > 1.0f) ? viewportH : 1.0f;
+    const float m = (std::isfinite(margin) && margin > 0.0f) ? margin : 0.0f;
 
     // Exact pixel dimensions are provisional until screens.scr is parsed.
     const float weaponW = std::min(220.0f, w * 0.28f); // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -485,8 +501,14 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
 
 HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot) {
     HudLayout layout;
-    const float w = config.viewportWidth;
-    const float h = config.viewportHeight;
+    const float w =
+        (std::isfinite(config.viewportWidth) && config.viewportWidth > 0.0f)
+            ? config.viewportWidth
+            : 0.0f;
+    const float h =
+        (std::isfinite(config.viewportHeight) && config.viewportHeight > 0.0f)
+            ? config.viewportHeight
+            : 0.0f;
     const float margin = 16.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
 
     layout.anchors = computeHudScreenAnchors(w, h, margin);
@@ -503,7 +525,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     }
 
     // Optional SDECrosshair 10-segment bar (0x0044010A, bar_right_10..100).
-    if (snapshot.crosshairBarValue >= 0.0f) {
+    if (std::isfinite(snapshot.crosshairBarValue) && snapshot.crosshairBarValue >= 0.0f) {
         const auto segments = computeCrosshairBarSegments(
             snapshot.crosshairBarValue,
             snapshot.crosshairBarAlternatePalette);
@@ -594,12 +616,14 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     // Bottom-left vitals: health & stamina bars.
     const float barW = 140.0f;
     const float barH = 14.0f;
-    const float healthFrac = (snapshot.vitals.maxHealth > 0.0f)
-                                 ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
-                                 : 0.0f;
-    const float staminaFrac = (snapshot.vitals.maxStamina > 0.0f)
-                                  ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
-                                  : 0.0f;
+    const float healthFrac =
+        (std::isfinite(snapshot.vitals.maxHealth) && snapshot.vitals.maxHealth > 0.0f)
+            ? clampf(snapshot.vitals.health / snapshot.vitals.maxHealth, 0.0f, 1.0f)
+            : 0.0f;
+    const float staminaFrac =
+        (std::isfinite(snapshot.vitals.maxStamina) && snapshot.vitals.maxStamina > 0.0f)
+            ? clampf(snapshot.vitals.stamina / snapshot.vitals.maxStamina, 0.0f, 1.0f)
+            : 0.0f;
 
     HudSpriteCommand healthIcon;
     healthIcon.id = "hud_health_icon";
@@ -655,11 +679,15 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     // Wind indicator (cl_showwind).
     if (config.clShowWind) {
+        const float windSpeedMps =
+            (std::isfinite(snapshot.vitals.windSpeedMps) && snapshot.vitals.windSpeedMps > 0.0f)
+                ? snapshot.vitals.windSpeedMps
+                : 0.0f;
         char buf[64];
         std::snprintf(buf, sizeof(buf), "WIND %.0f DEG %.1f MPH (%.1f MPS)",
                       static_cast<double>(normalizeAngleDeg(snapshot.vitals.windDirDeg)),
-                      static_cast<double>(mpsToMph(snapshot.vitals.windSpeedMps)),
-                      static_cast<double>(snapshot.vitals.windSpeedMps));
+                      static_cast<double>(mpsToMph(windSpeedMps)),
+                      static_cast<double>(windSpeedMps));
         HudTextCommand windText;
         windText.id = "hud_wind";
         windText.text = buf;
@@ -803,11 +831,19 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         nameText.layer = 11;
         layout.texts.push_back(std::move(nameText));
 
+        const float safeDist = (std::isfinite(snapshot.binocTarget.distanceMeters) &&
+                                snapshot.binocTarget.distanceMeters > 0.0f)
+                                   ? snapshot.binocTarget.distanceMeters
+                                   : 0.0f;
+        const float safeZoom = (std::isfinite(snapshot.binocTarget.zoomFactor) &&
+                                snapshot.binocTarget.zoomFactor > 1.0f)
+                                   ? snapshot.binocTarget.zoomFactor
+                                   : 1.0f;
         char rbuf[96];
         std::snprintf(rbuf, sizeof(rbuf), "%.0fm  %.0f DEG  %.1fx",
-                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.distanceMeters)),
+                      static_cast<double>(safeDist),
                       static_cast<double>(normalizeAngleDeg(snapshot.binocTarget.bearingDeg)),
-                      static_cast<double>(std::max(1.0f, snapshot.binocTarget.zoomFactor)));
+                      static_cast<double>(safeZoom));
         HudTextCommand rangeText;
         rangeText.id = "hud_binoc_range";
         rangeText.text = rbuf;
@@ -920,7 +956,8 @@ const HudSpriteMeta* HudSpriteCatalog::find(std::string_view stem) const {
 
 bool HudSpriteCatalog::deriveDigitFontMetrics(BitmapFontMetrics& out,
                                               float displayScale) const noexcept {
-    const float scale = (displayScale > 0.0f) ? displayScale : 1.0f;
+    const float scale =
+        (std::isfinite(displayScale) && displayScale > 0.0f) ? displayScale : 1.0f;
     std::uint32_t maxW = 0;
     std::uint32_t maxH = 0;
     std::size_t found = 0;

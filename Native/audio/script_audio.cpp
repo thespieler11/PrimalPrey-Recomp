@@ -189,7 +189,7 @@ void applyDinoFields(DinoAudioEntry& entry, const pp::sss::Object& obj) {
         const std::string key = toLowerAscii(field.key);
         if (key == "deathdropsounddelay") {
             if (const auto v = fieldAsFloat(field)) {
-                entry.deathDropSoundDelaySec = *v;
+                entry.deathDropSoundDelaySec = (*v >= 0.0f) ? *v : 0.0f;
             }
         } else if (startsWithNoCase(key, "footsound")) {
             const std::string ref = fieldAsString(field);

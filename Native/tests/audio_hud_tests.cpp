@@ -8441,6 +8441,106 @@ void testNonFiniteAndParseHardening() {
         check(session.stats().stasisMineBeeps == beepsBefore,
               "AudioHudSession::step ignores +inf and float-overflowing dtSec for mine beep");
     }
+
+    // HUD layout non-finite and overflow hardening (hud_layout.cpp).
+    {
+        const auto ret = pp::hud::computeReticleLayout(
+            posInf, nanVal, pp::hud::ReticleMode::Default, pp::hud::ReticleColor::Neutral, posInf);
+        bool retFinite = !ret.sprites.empty();
+        for (const auto& s : ret.sprites) {
+            retFinite = retFinite && std::isfinite(s.rect.x) && std::isfinite(s.rect.y) &&
+                        std::isfinite(s.rect.w) && std::isfinite(s.rect.h);
+        }
+        check(retFinite, "computeReticleLayout produces finite rects for non-finite inputs");
+
+        pp::hud::RadarBlipInput farBlip{};
+        farBlip.id = "far";
+        farBlip.worldX = 1e20f;
+        farBlip.worldZ = 0.0f;
+        const auto projFar = pp::hud::projectRadarBlip(0.0f, 0.0f, 0.0f, 100.0f, 120.0f, farBlip);
+        check(std::isfinite(projFar.distance) && projFar.distance > 1e19f && projFar.clampedToEdge,
+              "projectRadarBlip uses hypot to avoid overflow on large finite coordinates");
+
+        pp::hud::RadarDiscConfig badDisc{};
+        badDisc.centerX = nanVal;
+        badDisc.centerY = posInf;
+        badDisc.diameter = posInf;
+        badDisc.blipSize = posInf;
+        const auto discSprites = pp::hud::computeRadarDiscLayout(badDisc, nanVal, {projFar});
+        bool discFinite = !discSprites.empty();
+        for (const auto& s : discSprites) {
+            discFinite = discFinite && std::isfinite(s.rect.x) && std::isfinite(s.rect.y) &&
+                         std::isfinite(s.rect.w) && std::isfinite(s.rect.h);
+        }
+        check(discFinite, "computeRadarDiscLayout produces finite rects for non-finite inputs");
+
+        pp::hud::BitmapFontMetrics fm{};
+        check(std::isfinite(fm.measureTextWidth("HUD", posInf)) &&
+                  fm.measureTextWidth("HUD", posInf) > 0.0f,
+              "BitmapFontMetrics::measureTextWidth falls back to scale 1 for +inf");
+
+        const auto digits = pp::hud::layoutNumericDigits(42, nanVal, posInf, posInf, -5.0f, posInf, "d");
+        bool digitsFinite = digits.size() == 2;
+        for (const auto& d : digits) {
+            digitsFinite = digitsFinite && std::isfinite(d.rect.x) && std::isfinite(d.rect.y) &&
+                           std::isfinite(d.rect.w) && std::isfinite(d.rect.h) && d.rect.h == 0.0f;
+        }
+        check(digitsFinite, "layoutNumericDigits sanitizes non-finite and negative geometry");
+
+        const auto anchors = pp::hud::computeHudScreenAnchors(posInf, nanVal, posInf);
+        check(std::isfinite(anchors.hudWeapon.x) && std::isfinite(anchors.hudCallbox.x) &&
+                  std::isfinite(anchors.hudTime.x) && std::isfinite(anchors.binocInfo.x),
+              "computeHudScreenAnchors produces finite rects for non-finite inputs");
+
+        pp::hud::HudConfig badCfg{};
+        badCfg.viewportWidth = posInf;
+        badCfg.viewportHeight = nanVal;
+        badCfg.clShowWind = true;
+        pp::hud::HudSnapshot badSnap{};
+        badSnap.crosshairBarValue = posInf;
+        badSnap.vitals.health = posInf;
+        badSnap.vitals.maxHealth = posInf;
+        badSnap.vitals.stamina = nanVal;
+        badSnap.vitals.maxStamina = posInf;
+        badSnap.vitals.windSpeedMps = posInf;
+        badSnap.binocTarget.active = true;
+        badSnap.binocTarget.distanceMeters = posInf;
+        badSnap.binocTarget.zoomFactor = posInf;
+        const auto layout = pp::hud::computeHudLayout(badCfg, badSnap);
+        check(layout.crosshairBar.empty(),
+              "computeHudLayout ignores non-finite crosshairBarValue");
+        bool textsValid = !layout.texts.empty();
+        for (const auto& t : layout.texts) {
+            textsValid = textsValid && std::isfinite(t.x) && std::isfinite(t.y) &&
+                         t.text.find("inf") == std::string::npos &&
+                         t.text.find("nan") == std::string::npos;
+        }
+        check(textsValid, "computeHudLayout emits finite text coords and avoids inf/nan strings");
+
+        pp::hud::HudSpriteCatalog cat;
+        pp::hud::HudSpriteMeta m{};
+        m.stem = "hud_icon_0";
+        m.width = 16;
+        m.height = 16;
+        cat.addEntry(m);
+        pp::hud::BitmapFontMetrics derived{};
+        check(cat.deriveDigitFontMetrics(derived, posInf) && derived.glyphWidth == 16.0f,
+              "HudSpriteCatalog::deriveDigitFontMetrics falls back to scale 1 for +inf");
+    }
+
+    // parseDinoAudio clamps negative DeathDropSoundDelay to 0.
+    {
+        const auto dinoDoc = pp::sss::parse(R"(
+object TestDino
+{
+    set DeathDropSoundDelay -2.5
+    set FootSound01 "[Dino:step01]"
+}
+)");
+        const auto dinos = pp::audio::parseDinoAudio(dinoDoc);
+        check(dinos.size() == 1 && dinos[0].deathDropSoundDelaySec == 0.0f,
+              "parseDinoAudio clamps negative DeathDropSoundDelay to 0");
+    }
 }
 
 int main(int argc, char** argv) {

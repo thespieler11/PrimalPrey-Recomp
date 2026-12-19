@@ -2441,3 +2441,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 136)
 - Build `2622` (`Run-AudioHud.ps1 -Action build -Num 2622`): built Release x64 targets cleanly (`Exit=0`, `3.92s`). (Builds `2620`–`2621` failed due to test-only variable names, `int16_t` PCM initializer, `AudioHudSession` ctor arg, and `SpatialGainResult` field names; fixed in `2622`.)
 - Full CTest `2623` (no filter, 82 tests): `82/82` passed (`100%`, `21.30 sec`, `Exit=0`).
+
+## Implemented (Turn 137)
+- `Native/hud/hud_layout.cpp`:
+  - Hardened `computeReticleLayout()` against non-finite `viewportW`, `viewportH`, and `spreadPixels`.
+  - Updated `projectRadarBlip()` to sanitize non-finite deltas and use `std::hypot(dx, dz)` so large finite coordinates (e.g., `1e20f`) do not overflow `dx * dx + dz * dz`.
+  - Sanitized `centerX`, `centerY`, and `blipSize` in `computeRadarDiscLayout()`, `scale`/`glyphWidth`/`advanceX` in `BitmapFontMetrics::measureTextWidth()`, geometry args in `layoutNumericDigits()`, viewport/margin in `computeHudScreenAnchors()`, and `displayScale` in `HudSpriteCatalog::deriveDigitFontMetrics()`.
+  - Hardened `computeHudLayout()` against non-finite `viewportWidth`, `viewportHeight`, `crosshairBarValue`, `vitals.maxHealth`/`maxStamina`/`windSpeedMps`, and `binocTarget.distanceMeters`/`zoomFactor`.
+- `Native/audio/script_audio.cpp`:
+  - Clamped negative `DeathDropSoundDelay` to `0.0f` in `applyDinoFields()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `computeReticleLayout`, `projectRadarBlip` (`1e20f` hypot), `computeRadarDiscLayout`, `BitmapFontMetrics::measureTextWidth`, `layoutNumericDigits`, `computeHudScreenAnchors`, `computeHudLayout`, `HudSpriteCatalog::deriveDigitFontMetrics`, and negative `DeathDropSoundDelay` in `parseDinoAudio`.
+
+## Verification (Turn 137)
+- Build `2633` (`Run-AudioHud.ps1 -Action build -Num 2633`): built Release x64 targets cleanly (`Exit=0`, `3.82s`). (Build `2630` failed due to test-only variable/parse typos; fixed in `2631`. Run `2632` hit `0xc0000409` in the new test due to INI syntax passed to `pp::sss::parse`; fixed to SSS syntax in `2633`.)
+- Full CTest `2634` (no filter, 82 tests): `82/82` passed (`100%`, `20.97 sec`, `Exit=0`).
