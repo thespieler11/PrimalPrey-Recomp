@@ -6992,6 +6992,77 @@ void testControlsViewAndMenuConfigCvars() {
                 "settings view: cl_lgunimage/cfg_sysprofile/game_projectiles updated");
 }
 
+void testMenuControllerControlsAndSettingsHelpers() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("ctrl_settings_helpers");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog cat;
+    MenuController ctrl(store, cat);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    // 1) buildControlsViewModel matches buildControlsView().
+    const auto controlsVm = ctrl.buildControlsViewModel();
+    pp::require(controlsVm.screenKey == "controls" && controlsVm.title == "Controls",
+                "buildControlsViewModel returns Controls screen view model");
+    pp::require(controlsVm.rows.size() == kDefaultControlBindings.size(),
+                "buildControlsViewModel contains all default control bindings");
+    pp::require(controlsVm.findRow("reload") != nullptr &&
+                    controlsVm.findRow("reload")->title == kControlReloadWeaponLabel,
+                "buildControlsViewModel includes authentic reload binding");
+
+    // 2) Seed config.cfg with last_hunter / last_mission and toggle boolean cvars.
+    SettingsSnapshot initial;
+    initial.lastHunter = "ToggleHunter";
+    initial.lastMission = "Mission11";
+    initial.hudEnabled = true;
+    initial.leftGunImage = false;
+    initial.gameProjectilesEnabled = true;
+    initial.fov = 75;
+    ctrl.saveSettings(initial);
+
+    pp::require(ctrl.toggleSetting("cl_hud").ok, "toggle cl_hud succeeds");
+    pp::require(ctrl.toggleSetting("cl_lgunimage").ok, "toggle cl_lgunimage succeeds");
+    pp::require(ctrl.toggleSetting("game_projectiles").ok, "toggle game_projectiles succeeds");
+
+    const SettingsSnapshot afterToggle = ctrl.loadSettings();
+    pp::require(!afterToggle.hudEnabled && afterToggle.leftGunImage &&
+                    !afterToggle.gameProjectilesEnabled,
+                "toggleSetting flips and persists boolean cvars");
+    pp::require(afterToggle.lastHunter == "ToggleHunter" &&
+                    afterToggle.lastMission == "Mission11" &&
+                    afterToggle.fov == 75,
+                "toggleSetting preserves unrelated config cvars");
+
+    // 3) Error paths: empty key, non-boolean integer cvar, unknown key.
+    pp::require(!ctrl.toggleSetting("").ok, "toggleSetting rejects empty key");
+    pp::require(!ctrl.toggleSetting("   ").ok, "toggleSetting rejects whitespace key");
+    pp::require(!ctrl.toggleSetting("cl_fov").ok, "toggleSetting rejects non-boolean cvar");
+    pp::require(!ctrl.toggleSetting("does_not_exist").ok, "toggleSetting rejects unknown key");
+    pp::require(trace.failureCount() == 4u, "toggleSetting records failed traces");
+
+    // 4) resetSettingsToDefaults(true) preserves last_hunter & last_mission.
+    pp::require(ctrl.resetSettingsToDefaults(true).ok,
+                "resetSettingsToDefaults(true) succeeds");
+    const SettingsSnapshot kept = ctrl.loadSettings();
+    pp::require(kept.hudEnabled && !kept.leftGunImage && kept.gameProjectilesEnabled &&
+                    kept.fov == 90,
+                "resetSettingsToDefaults(true) restores default settings");
+    pp::require(kept.lastHunter == "ToggleHunter" && kept.lastMission == "Mission11",
+                "resetSettingsToDefaults(true) preserves last_hunter and last_mission");
+
+    // 5) resetSettingsToDefaults(false) clears last_hunter & last_mission as well.
+    pp::require(ctrl.resetSettingsToDefaults(false).ok,
+                "resetSettingsToDefaults(false) succeeds");
+    const SettingsSnapshot cleared = ctrl.loadSettings();
+    pp::require(cleared.lastHunter.empty() && cleared.lastMission.empty() &&
+                    cleared.hudEnabled && cleared.fov == 90,
+                "resetSettingsToDefaults(false) clears last_hunter and last_mission");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -7063,6 +7134,7 @@ int main(int argc, char** argv) {
         testControlLabelsMissionLabelAndInspectSpeciesShortcut();
         testLoaderBackgroundKeysAndControlBindingCommands();
         testControlsViewAndMenuConfigCvars();
+        testMenuControllerControlsAndSettingsHelpers();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

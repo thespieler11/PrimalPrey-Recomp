@@ -473,6 +473,118 @@ public:
         return buildSettingsView(loadSettings());
     }
 
+    // Builds the read-only Controls/Keybind view model from authentic control
+    // labels (0x005FA0A8-0x005FA18C) and commands (0x005FA1B0-0x005FA274).
+    ScreenViewModel buildControlsViewModel() const {
+        return buildControlsView();
+    }
+
+    // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
+    TransitionResult toggleSetting(std::string_view cvarKey) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(cvarKey)) {
+            return failAndTrace(cur, cur, "toggle_setting", cvarKey,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "toggle_setting", cvarKey, ex.what());
+        }
+        SettingsSnapshot s = profile::toSettingsSnapshot(cfg);
+        bool newValue = false;
+        if (cvarKey == "cl_hud") {
+            s.hudEnabled = !s.hudEnabled;
+            newValue = s.hudEnabled;
+        } else if (cvarKey == "cl_ammostring") {
+            s.ammoStringEnabled = !s.ammoStringEnabled;
+            newValue = s.ammoStringEnabled;
+        } else if (cvarKey == "cl_showwind") {
+            s.showWindEnabled = !s.showWindEnabled;
+            newValue = s.showWindEnabled;
+        } else if (cvarKey == "game_autoreload") {
+            s.autoReloadEnabled = !s.autoReloadEnabled;
+            newValue = s.autoReloadEnabled;
+        } else if (cvarKey == "interfacemusic") {
+            s.interfaceMusicEnabled = !s.interfaceMusicEnabled;
+            newValue = s.interfaceMusicEnabled;
+        } else if (cvarKey == "quickexitmenu") {
+            s.quickExitMenuEnabled = !s.quickExitMenuEnabled;
+            newValue = s.quickExitMenuEnabled;
+        } else if (cvarKey == "snd_3denabled") {
+            s.sound3DEnabled = !s.sound3DEnabled;
+            newValue = s.sound3DEnabled;
+        } else if (cvarKey == "snd_music") {
+            s.soundMusicEnabled = !s.soundMusicEnabled;
+            newValue = s.soundMusicEnabled;
+        } else if (cvarKey == "ambient_animals") {
+            s.ambientAnimalsEnabled = !s.ambientAnimalsEnabled;
+            newValue = s.ambientAnimalsEnabled;
+        } else if (cvarKey == "gfx_fastscopes") {
+            s.fastScopesEnabled = !s.fastScopesEnabled;
+            newValue = s.fastScopesEnabled;
+        } else if (cvarKey == "snd_3dsoftware") {
+            s.sound3DSoftware = !s.sound3DSoftware;
+            newValue = s.sound3DSoftware;
+        } else if (cvarKey == "inp_aiming_nload") {
+            s.inputAimingNoLoad = !s.inputAimingNoLoad;
+            newValue = s.inputAimingNoLoad;
+        } else if (cvarKey == "inp_slope") {
+            s.inputSlopeEnabled = !s.inputSlopeEnabled;
+            newValue = s.inputSlopeEnabled;
+        } else if (cvarKey == "cl_lgunimage") {
+            s.leftGunImage = !s.leftGunImage;
+            newValue = s.leftGunImage;
+        } else if (cvarKey == "game_projectiles") {
+            s.gameProjectilesEnabled = !s.gameProjectilesEnabled;
+            newValue = s.gameProjectilesEnabled;
+        } else {
+            return failAndTrace(cur, cur, "toggle_setting", cvarKey,
+                                "unknown or non-boolean setting: " + std::string(cvarKey));
+        }
+        try {
+            profile::applySettingsSnapshot(cfg, s);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "toggle_setting", cvarKey, ex.what());
+        }
+        lastStatus_ = "Toggled " + std::string(cvarKey) + " to " + (newValue ? "On" : "Off");
+        recordTrace(cur, cur, "toggle_setting", cvarKey, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Resets SettingsSnapshot cvars in sandbox config.cfg back to defaults,
+    // optionally preserving last_hunter and last_mission.
+    TransitionResult resetSettingsToDefaults(bool preserveLastRefs = true) {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "reset_settings", {}, ex.what());
+        }
+        SettingsSnapshot defaults;
+        if (preserveLastRefs) {
+            defaults.lastHunter = cfg.lastHunter();
+            defaults.lastMission = cfg.lastMission();
+        }
+        try {
+            profile::applySettingsSnapshot(cfg, defaults);
+            if (!preserveLastRefs) {
+                cfg.setLastHunter({});
+                cfg.setLastMission({});
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "reset_settings", {}, ex.what());
+        }
+        lastStatus_ = preserveLastRefs ? "Reset settings to defaults (kept hunter/mission)"
+                                       : "Reset settings to defaults";
+        recordTrace(cur, cur, "reset_settings", {}, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     void saveSettings(const SettingsSnapshot& settings) {
         try {
             profile::GameConfig cfg = store_.loadConfig();
