@@ -8877,16 +8877,26 @@ void testAuthenticLayoutsCatalogAndControllerActions() {
     require(isAuthenticLayoutMode("sm"), "'sm' is an authentic layout mode");
     require(isAuthenticLayoutMode("h"), "'h' is an authentic layout mode");
     require(!isAuthenticLayoutMode("x"), "'x' is not an authentic layout mode");
+    require(isAuthenticLayoutMode("  s\t"), "isAuthenticLayoutMode trims ASCII whitespace");
+    require(isAuthenticLayoutMode("\rsm "), "isAuthenticLayoutMode trims modal mode");
+    require(!isAuthenticLayoutMode("   "), "isAuthenticLayoutMode rejects whitespace-only mode");
 
     require(formatLayoutModeLabel("s") == "Show", "formatLayoutModeLabel('s')");
     require(formatLayoutModeLabel("sm") == "Show (Modal)", "formatLayoutModeLabel('sm')");
     require(formatLayoutModeLabel("h") == "Hide", "formatLayoutModeLabel('h')");
+    require(formatLayoutModeLabel("  h\t") == "Hide", "formatLayoutModeLabel trims ASCII whitespace");
     require(formatLayoutModeLabel("custom") == "Mode: custom", "formatLayoutModeLabel('custom')");
+    require(formatLayoutModeLabel("  custom ") == "Mode: custom",
+            "formatLayoutModeLabel trims custom mode");
 
     const auto* mainEntry = findAuthenticLayout("screen:mainmenu");
     require(mainEntry != nullptr && mainEntry->mode == "s" &&
                 mainEntry->screenRef == "mainmenu.scr" && mainEntry->label == "Main Menu",
             "findAuthenticLayout finds screen:mainmenu");
+    require(findAuthenticLayout("  screen:mainmenu\t") == mainEntry,
+            "findAuthenticLayout trims ASCII whitespace");
+    require(findAuthenticLayout("   ") == nullptr,
+            "findAuthenticLayout returns nullptr for whitespace-only target");
     const auto* modalEntry = findAuthenticLayout("dialog:entername");
     require(modalEntry != nullptr && modalEntry->mode == "sm" &&
                 modalEntry->screenRef == "screens.scr:GetHunterName",
@@ -8895,6 +8905,8 @@ void testAuthenticLayoutsCatalogAndControllerActions() {
             "findAuthenticLayout returns nullptr for unknown target");
     require(isAuthenticLayoutTarget("screen:credit_screen"),
             "isAuthenticLayoutTarget returns true for screen:credit_screen");
+    require(isAuthenticLayoutTarget("  screen:credit_screen "),
+            "isAuthenticLayoutTarget trims ASCII whitespace");
     require(!isAuthenticLayoutTarget("unknown"),
             "isAuthenticLayoutTarget returns false for unknown target");
 
@@ -8902,6 +8914,10 @@ void testAuthenticLayoutsCatalogAndControllerActions() {
     require(byRef != nullptr && byRef->target == "screen:dinopedia_screen" &&
                 byRef->label == "Dinopedia",
             "findAuthenticLayoutByScreenRef finds dinopedia");
+    require(findAuthenticLayoutByScreenRef("  screens.scr:dinopedia\n") == byRef,
+            "findAuthenticLayoutByScreenRef trims ASCII whitespace");
+    require(findAuthenticLayoutByScreenRef("   ") == nullptr,
+            "findAuthenticLayoutByScreenRef returns nullptr for whitespace-only ref");
     require(findAuthenticLayoutByScreenRef("screens.scr:doesnotexist") == nullptr,
             "findAuthenticLayoutByScreenRef returns nullptr for unknown ref");
 
@@ -8937,6 +8953,15 @@ void testAuthenticLayoutsCatalogAndControllerActions() {
                 "buildLayoutsView marks hidden row as Hide and unselected");
         require(vmPopulated.rows[3].tooltip == "Dinopedia",
                 "buildLayoutsView falls back to screenRef lookup for authentic tooltip");
+
+        const auto vmSkippedBlank = buildLayoutsView({
+            {"s", "   ", "mainmenu.scr"},
+            {"s", "screen:mainmenu", "mainmenu.scr"},
+        });
+        require(vmSkippedBlank.rows.size() == 1u &&
+                    !vmSkippedBlank.summaryLines.empty() &&
+                    vmSkippedBlank.summaryLines[0] == "Active layout directives: 1",
+                "buildLayoutsView counts non-blank rows in Active layout directives summary");
     }
 
     // 3. MenuController seedAuthenticLayouts / restoreAuthenticLayout / dispatchAction
@@ -9215,8 +9240,20 @@ void testSetBulkOpsPrefixQueriesAndCvarsFilter() {
     // 3) Verified cvar catalog prefix/kind queries & filtered buildCvarsView.
     require(!findVerifiedCvarsByPrefix("snd_").empty(),
             "findVerifiedCvarsByPrefix finds snd_ cvars");
+    require(findVerifiedCvarsByPrefix("  snd_\t").size() ==
+                findVerifiedCvarsByPrefix("snd_").size(),
+            "findVerifiedCvarsByPrefix trims ASCII whitespace");
     require(findVerifiedCvarsByPrefix("").size() == kVerifiedCvars.size(),
             "empty prefix returns all verified cvars");
+    require(findVerifiedCvarsByPrefix("   ").size() == kVerifiedCvars.size(),
+            "whitespace-only prefix returns all verified cvars");
+    require(findVerifiedCvar("  cl_fov\t") != nullptr &&
+                findVerifiedCvar("  cl_fov\t")->key == "cl_fov",
+            "findVerifiedCvar trims ASCII whitespace");
+    require(findVerifiedCvar("   ") == nullptr,
+            "findVerifiedCvar returns nullptr for whitespace-only key");
+    require(isVerifiedCvar("  cl_hud "),
+            "isVerifiedCvar trims ASCII whitespace");
     require(countVerifiedCvarsByKind(CvarKind::Int) ==
                 findVerifiedCvarsByKind(CvarKind::Int).size() &&
                 countVerifiedCvarsByKind(CvarKind::Bool) > 0u &&

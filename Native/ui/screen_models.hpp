@@ -1361,25 +1361,31 @@ inline constexpr std::array<AuthenticLayoutEntry, 14> kAuthenticLayouts{{
 }};
 
 inline bool isAuthenticLayoutMode(std::string_view mode) noexcept {
-    return mode == "s" || mode == "sm" || mode == "h";
+    const std::string_view trimmed = trimAscii(mode);
+    return trimmed == "s" || trimmed == "sm" || trimmed == "h";
 }
 
 inline std::string formatLayoutModeLabel(std::string_view mode) {
-    if (mode == "s") {
+    const std::string_view trimmed = trimAscii(mode);
+    if (trimmed == "s") {
         return "Show";
     }
-    if (mode == "sm") {
+    if (trimmed == "sm") {
         return "Show (Modal)";
     }
-    if (mode == "h") {
+    if (trimmed == "h") {
         return "Hide";
     }
-    return "Mode: " + std::string(mode);
+    return "Mode: " + std::string(trimmed);
 }
 
 inline const AuthenticLayoutEntry* findAuthenticLayout(std::string_view target) noexcept {
+    const std::string_view trimmed = trimAscii(target);
+    if (trimmed.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : kAuthenticLayouts) {
-        if (entry.target == target) {
+        if (entry.target == trimmed) {
             return &entry;
         }
     }
@@ -1388,8 +1394,12 @@ inline const AuthenticLayoutEntry* findAuthenticLayout(std::string_view target) 
 
 inline const AuthenticLayoutEntry* findAuthenticLayoutByScreenRef(
     std::string_view screenRef) noexcept {
+    const std::string_view trimmed = trimAscii(screenRef);
+    if (trimmed.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : kAuthenticLayouts) {
-        if (entry.screenRef == screenRef) {
+        if (entry.screenRef == trimmed) {
             return &entry;
         }
     }
@@ -1448,7 +1458,7 @@ inline ScreenViewModel buildLayoutsView(
     }
 
     vm.summaryLines.push_back("Active layout directives: " +
-                              std::to_string(activeLayouts.size()));
+                              std::to_string(vm.rows.size()));
     if (!vm.rows.empty()) {
         vm.summaryLines.push_back("Shown: " + std::to_string(shownCount) +
                                   ", Hidden: " + std::to_string(hiddenCount));
@@ -1521,8 +1531,12 @@ inline constexpr std::array<VerifiedCvarEntry, 22> kVerifiedCvars{{
 }};
 
 inline const VerifiedCvarEntry* findVerifiedCvar(std::string_view key) noexcept {
+    const std::string_view trimmed = trimAscii(key);
+    if (trimmed.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : kVerifiedCvars) {
-        if (entry.key == key) {
+        if (entry.key == trimmed) {
             return &entry;
         }
     }
@@ -1534,9 +1548,10 @@ inline bool isVerifiedCvar(std::string_view key) noexcept {
 }
 
 inline std::vector<const VerifiedCvarEntry*> findVerifiedCvarsByPrefix(std::string_view prefix) {
+    const std::string_view trimmed = trimAscii(prefix);
     std::vector<const VerifiedCvarEntry*> out;
     for (const auto& entry : kVerifiedCvars) {
-        if (prefix.empty() || entry.key.rfind(prefix, 0) == 0) {
+        if (trimmed.empty() || entry.key.rfind(trimmed, 0) == 0) {
             out.push_back(&entry);
         }
     }
