@@ -15375,6 +15375,47 @@ void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
     pp::require(!emptyMergeName.ok && emptyMergeName.error == "backup name must not be empty" &&
                     resetTrace.entries().back().payload.empty(),
                 "mm-trim: merge_config_backup traces empty trimmed name");
+
+    // Empty/whitespace-only keys, targets, modes, and hunter names trace canonical "".
+    const auto expectEmptyTrace = [&](const pp::ui::TransitionResult& res, const char* label) {
+        pp::require(!res.ok && resetTrace.entries().back().payload.empty(), label);
+    };
+    expectEmptyTrace(ctrl.setSetting(" \t ", "1"), "mm-trim: setSetting empty key trace");
+    expectEmptyTrace(ctrl.removeSetting(" \t "), "mm-trim: removeSetting empty key trace");
+    expectEmptyTrace(ctrl.toggleSettingBool(" \t "), "mm-trim: toggleSettingBool empty key trace");
+    expectEmptyTrace(ctrl.resetSingleSetting(" \t "), "mm-trim: resetSingleSetting empty key trace");
+    expectEmptyTrace(ctrl.setControlBind(" \t ", "+attack"), "mm-trim: setControlBind empty key trace");
+    expectEmptyTrace(ctrl.removeControlBind(" \t "), "mm-trim: removeControlBind empty key trace");
+    expectEmptyTrace(ctrl.clearSecondaryControlBind(" \t "),
+                     "mm-trim: clearSecondaryControlBind empty key trace");
+    expectEmptyTrace(ctrl.setSecondaryControlBind(" \t ", "+alt"),
+                     "mm-trim: setSecondaryControlBind empty key trace");
+    expectEmptyTrace(ctrl.promoteSecondaryControlBind(" \t "),
+                     "mm-trim: promoteSecondaryControlBind empty key trace");
+    expectEmptyTrace(ctrl.setLayoutDirective("s", " \t ", "screens.scr:main"),
+                     "mm-trim: setLayoutDirective empty target trace");
+    expectEmptyTrace(ctrl.removeLayoutDirective(" \t "),
+                     "mm-trim: removeLayoutDirective empty target trace");
+    expectEmptyTrace(ctrl.setLayoutMode(" \t ", "h"),
+                     "mm-trim: setLayoutMode empty target trace");
+    expectEmptyTrace(ctrl.setLayoutScreenRef(" \t ", "screens.scr:main"),
+                     "mm-trim: setLayoutScreenRef empty target trace");
+    expectEmptyTrace(ctrl.replaceLayoutMode(" \t ", "h"),
+                     "mm-trim: replaceLayoutMode empty oldMode trace");
+    expectEmptyTrace(ctrl.replaceLayoutMode("s", " \t "),
+                     "mm-trim: replaceLayoutMode empty newMode trace");
+    expectEmptyTrace(ctrl.toggleLayoutMode(" \t "),
+                     "mm-trim: toggleLayoutMode empty target trace");
+    expectEmptyTrace(ctrl.restoreAuthenticLayout(" \t "),
+                     "mm-trim: restoreAuthenticLayout empty target trace");
+    expectEmptyTrace(ctrl.removeLayoutsForMode(" \t "),
+                     "mm-trim: removeLayoutsForMode empty mode trace");
+    expectEmptyTrace(ctrl.createHunter(" \t "), "mm-trim: createHunter empty name trace");
+    expectEmptyTrace(ctrl.selectHunter(" \t "), "mm-trim: selectHunter empty name trace");
+    expectEmptyTrace(ctrl.requestDeleteHunter(" \t "),
+                     "mm-trim: requestDeleteHunter empty name trace");
+    expectEmptyTrace(ctrl.copyHunter(" \t ", "Dst"), "mm-trim: copyHunter empty src trace");
+    expectEmptyTrace(ctrl.copyHunter("Src", " \t "), "mm-trim: copyHunter empty dst trace");
     ctrl.setFlowTrace(nullptr);
 }
 

@@ -1697,7 +1697,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedName = trimAscii(hunterName);
         if (trimmedName.empty()) {
-            return failAndTrace(cur, cur, "create", hunterName, "hunter name must not be empty");
+            return failAndTrace(cur, cur, "create", trimmedName, "hunter name must not be empty");
         }
         try {
             profile::SandboxRoot::validateComponent(trimmedName);
@@ -1732,7 +1732,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedName = trimAscii(hunterName);
         if (trimmedName.empty()) {
-            return failAndTrace(cur, cur, "select_profile", hunterName,
+            return failAndTrace(cur, cur, "select_profile", trimmedName,
                                 "hunter name must not be empty");
         }
         try {
@@ -1780,7 +1780,7 @@ public:
         } else {
             effectiveName = trimAscii(effectiveName);
             if (effectiveName.empty()) {
-                return failAndTrace(cur, cur, "delete", hunterName, "hunter name must not be empty");
+                return failAndTrace(cur, cur, "delete", effectiveName, "hunter name must not be empty");
             }
         }
         try {
@@ -1861,11 +1861,11 @@ public:
         const std::string_view trimmedSource = trimAscii(sourceName);
         const std::string_view trimmedDest = trimAscii(destName);
         if (trimmedSource.empty()) {
-            return failAndTrace(cur, cur, "copy_hunter", sourceName,
+            return failAndTrace(cur, cur, "copy_hunter", trimmedSource,
                                 "source hunter name must not be empty");
         }
         if (trimmedDest.empty()) {
-            return failAndTrace(cur, cur, "copy_hunter", destName,
+            return failAndTrace(cur, cur, "copy_hunter", trimmedDest,
                                 "destination hunter name must not be empty");
         }
         try {
@@ -3382,7 +3382,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "clear_secondary_bind", key,
+            return failAndTrace(cur, cur, "clear_secondary_bind", trimmedKey,
                                 "bind key must not be empty");
         }
         profile::GameConfig cfg;
@@ -3419,7 +3419,7 @@ public:
         const std::string_view trimmedKey = trimAscii(key);
         const std::string_view trimmedCmd = trimAscii(secondaryCommand);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "set_secondary_bind", key,
+            return failAndTrace(cur, cur, "set_secondary_bind", trimmedKey,
                                 "bind key must not be empty");
         }
         if (trimmedCmd.empty()) {
@@ -3450,7 +3450,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "promote_secondary_bind", key,
+            return failAndTrace(cur, cur, "promote_secondary_bind", trimmedKey,
                                 "bind key must not be empty");
         }
         profile::GameConfig cfg;
@@ -3557,7 +3557,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "remove_setting", key,
+            return failAndTrace(cur, cur, "remove_setting", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
@@ -4315,7 +4315,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "set_setting", key,
+            return failAndTrace(cur, cur, "set_setting", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
@@ -4468,7 +4468,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "toggle_setting", key,
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig cfg;
@@ -4512,7 +4512,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "reset_setting", key,
+            return failAndTrace(cur, cur, "reset_setting", trimmedKey,
                                 "setting key must not be empty");
         }
         profile::GameConfig defaultsCfg;
@@ -4549,7 +4549,7 @@ public:
         const std::string_view trimmedPrimary = trimAscii(primaryCommand);
         const std::string_view trimmedSecondary = trimAscii(secondaryCommand);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "set_bind", key, "bind key must not be empty");
+            return failAndTrace(cur, cur, "set_bind", trimmedKey, "bind key must not be empty");
         }
         if (trimmedPrimary.empty()) {
             return failAndTrace(cur, cur, "set_bind", trimmedKey,
@@ -4573,7 +4573,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedKey = trimAscii(key);
         if (trimmedKey.empty()) {
-            return failAndTrace(cur, cur, "remove_bind", key, "bind key must not be empty");
+            return failAndTrace(cur, cur, "remove_bind", trimmedKey, "bind key must not be empty");
         }
         profile::GameConfig cfg;
         bool removed = false;
@@ -4800,7 +4800,7 @@ public:
                                 "layout mode must not be empty");
         }
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "set_layout", target,
+            return failAndTrace(cur, cur, "set_layout", trimmedTarget,
                                 "layout target must not be empty");
         }
         if (trimmedScreenRef.empty()) {
@@ -4826,7 +4826,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedTarget = trimAscii(target);
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "remove_layout", target,
+            return failAndTrace(cur, cur, "remove_layout", trimmedTarget,
                                 "layout target must not be empty");
         }
         profile::GameConfig cfg;
@@ -4911,7 +4911,7 @@ public:
         const std::string_view trimmedTarget = trimAscii(target);
         const std::string_view trimmedMode = trimAscii(newMode);
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "set_layout_mode", target,
+            return failAndTrace(cur, cur, "set_layout_mode", trimmedTarget,
                                 "layout target must not be empty");
         }
         if (trimmedMode.empty()) {
@@ -4962,7 +4962,7 @@ public:
         const std::string_view trimmedTarget = trimAscii(target);
         const std::string_view trimmedScreenRef = trimAscii(newScreenRef);
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "set_layout_screen", target,
+            return failAndTrace(cur, cur, "set_layout_screen", trimmedTarget,
                                 "layout target must not be empty");
         }
         if (trimmedScreenRef.empty()) {
@@ -5173,11 +5173,11 @@ public:
         const std::string_view trimmedOld = trimAscii(oldMode);
         const std::string_view trimmedNew = trimAscii(newMode);
         if (trimmedOld.empty()) {
-            return failAndTrace(cur, cur, "replace_layout_mode", oldMode,
+            return failAndTrace(cur, cur, "replace_layout_mode", trimmedOld,
                                 "layout old mode must not be empty");
         }
         if (trimmedNew.empty()) {
-            return failAndTrace(cur, cur, "replace_layout_mode", newMode,
+            return failAndTrace(cur, cur, "replace_layout_mode", trimmedNew,
                                 "layout new mode must not be empty");
         }
         profile::GameConfig cfg;
@@ -5207,7 +5207,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedTarget = trimAscii(target);
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "toggle_layout_mode", target,
+            return failAndTrace(cur, cur, "toggle_layout_mode", trimmedTarget,
                                 "layout target must not be empty");
         }
         profile::GameConfig cfg;
@@ -5242,7 +5242,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedTarget = trimAscii(target);
         if (trimmedTarget.empty()) {
-            return failAndTrace(cur, cur, "restore_layout", target,
+            return failAndTrace(cur, cur, "restore_layout", trimmedTarget,
                                 "layout target must not be empty");
         }
         const AuthenticLayoutEntry* entry = findAuthenticLayout(trimmedTarget);
@@ -5291,7 +5291,7 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string_view trimmedMode = trimAscii(mode);
         if (trimmedMode.empty()) {
-            return failAndTrace(cur, cur, "remove_layouts_for_mode", mode,
+            return failAndTrace(cur, cur, "remove_layouts_for_mode", trimmedMode,
                                 "layout mode must not be empty");
         }
         profile::GameConfig cfg;
