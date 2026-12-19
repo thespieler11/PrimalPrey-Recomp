@@ -841,6 +841,12 @@ OBJECT NoTranq:Dinosaur
     set AttackTurnRate 90
     set DamageRange 3.0
     set StunDelayTime "05000:10000:05000:10000:05000:10000:05000:10000"
+    set MinBloodDropRate "00200:00400:00200:00400:00200:00400:00200:00400"
+    set MaxBloodDropRate "00600:01000:00600:01000:00600:01000:00600:01000"
+    set MinBloodDropTime "06000:07000:06000:07000:06000:07000:06000:07000"
+    set MaxBloodDropTime "10000:12000:10000:12000:10000:12000:10000:12000"
+    set BloodSize "00040:00080:00040:00080:00040:00080:00040:00080"
+    set FootPrintScale "00150:00150:00150:00150:00150:00150:00150:00150"
     set AttackDamage "00200:00300:00300:00400:00500:00750:00600:00800"
     set MinHearingRange "00070:00080:00070:00080:00050:00060:00050:00060"
     set MaxHearingRange "00080:00090:00080:00090:00080:00090:00080:00090"
@@ -876,9 +882,19 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE(uta->hasWalkSpeed && uta->hasRunSpeed && uta->hasWalkTurnRate &&
                    uta->hasRunTurnRate && uta->hasAttackTurnRate && uta->hasDamageRange);
         FR_REQUIRE(uta->stunDelayTimeMs.valid && uta->attackDamage.valid &&
+                   uta->minBloodDropRateMs.valid && uta->maxBloodDropRateMs.valid &&
+                   uta->minBloodDropTimeMs.valid && uta->maxBloodDropTimeMs.valid &&
+                   uta->bloodSize.valid && uta->footPrintScale.valid &&
                    uta->minHearingRange.valid && uta->maxHearingRange.valid &&
                    uta->minSightRange.valid && uta->maxSightRange.valid &&
                    uta->minScentRange.valid && uta->maxScentRange.valid);
+        FR_REQUIRE_NEAR(uta->minBloodDropRateMs.slots[0], 200.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->maxBloodDropRateMs.slots[1], 1000.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->minBloodDropTimeMs.slots[0], 6000.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->maxBloodDropTimeMs.slots[1], 12000.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->bloodSize.slots[0], 40.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->bloodSize.slots[1], 80.0, 1e-4);
+        FR_REQUIRE_NEAR(uta->footPrintScale.slots[0], 150.0, 1e-4);
         FR_REQUIRE_NEAR(uta->attackTurnRateDeg, 0.0, 1e-6);
 
         pp::HuntDinosaurSpawn s{};

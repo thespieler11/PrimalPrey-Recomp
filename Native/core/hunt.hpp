@@ -1017,6 +1017,12 @@ struct DinosaurSpec {
     DinosaurStatRange foamPoints{};          // Full 8-slot FoamPoints stat string from Dinosaurs.sss
     DinosaurStatRange shrinkPct{};           // Full 8-slot ShrinkPct stat string (%) from Dinosaurs.sss
     DinosaurStatRange stunDelayTimeMs{};     // Full 8-slot StunDelayTime stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange minBloodDropRateMs{};  // Full 8-slot MinBloodDropRate stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange maxBloodDropRateMs{};  // Full 8-slot MaxBloodDropRate stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange minBloodDropTimeMs{};  // Full 8-slot MinBloodDropTime stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange maxBloodDropTimeMs{};  // Full 8-slot MaxBloodDropTime stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange bloodSize{};           // Full 8-slot BloodSize stat string (100 = full size) from Dinosaurs.sss
+    DinosaurStatRange footPrintScale{};      // Full 8-slot FootPrintScale stat string (100 = full size) from Dinosaurs.sss
     DinosaurStatRange attackDamage{};        // Full 8-slot AttackDamage stat string from Dinosaurs.sss
     DinosaurStatRange fearPain{};            // Full 8-slot FearPain stat string from Dinosaurs.sss
     DinosaurStatRange angerPain{};           // Full 8-slot AngerPain stat string from Dinosaurs.sss
@@ -1311,6 +1317,12 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
                 dst = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
             }
         };
+        parseRangeField("minblooddroprate", spec.minBloodDropRateMs);
+        parseRangeField("maxblooddroprate", spec.maxBloodDropRateMs);
+        parseRangeField("minblooddroptime", spec.minBloodDropTimeMs);
+        parseRangeField("maxblooddroptime", spec.maxBloodDropTimeMs);
+        parseRangeField("bloodsize", spec.bloodSize);
+        parseRangeField("footprintscale", spec.footPrintScale);
         parseRangeField("fearanygun", spec.fearAnyGun);
         parseRangeField("feartranqpistol", spec.fearTranqPistol);
         parseRangeField("fearshotgun", spec.fearShotgun);

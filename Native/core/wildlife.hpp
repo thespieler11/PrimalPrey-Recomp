@@ -1114,7 +1114,10 @@ inline float resolveDinosaurMaxSpeed(const WildlifeSpeciesTuning& species,
     return computeDinosaurRunSpeed(true, runSpeed, scaleFactor, 1.0f);
 }
 
-// Matches SDinosaur::vtable[42] (0x0044F08A) vocal/call timer update.
+// Matches SDinosaur::vtable[42] (0x0044F08A) blood-drop / periodic timer update.
+// Note: disassembly shows [this+0x328] active, [this+0x32c] nextMs, [this+0x330] remainingMs,
+// [this+0x334] BloodSize, [this+0x338] MinBloodDropRate (ms), [this+0x33c] MaxBloodDropRate (ms),
+// and health-fraction scaling at 0x0044F168..0x0044F186. Symbol name retained for caller compatibility.
 inline DinosaurCallStepResult stepDinosaurCallTimer(DinosaurCallTimerState& state,
                                                     float dtSeconds,
                                                     float actorScale,

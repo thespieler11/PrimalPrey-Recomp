@@ -1,5 +1,26 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Bind `Dinosaurs.sss` blood-drop & footprint 8-slot stat ranges and clarify `SDinosaur::vtable[42]`)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
+  - `Dinosaurs.sss` base `Dinosaur` lines 91-95, 100 define six 8-slot `DinosaurStatRange` fields that were not yet parsed in `Native/core/hunt.hpp`:
+    - `MinBloodDropRate` (`"00200:00400:..."`, ms)
+    - `MaxBloodDropRate` (`"00600:01000:..."`, ms)
+    - `MinBloodDropTime` (`"06000:07000:..."`, ms)
+    - `MaxBloodDropTime` (`"10000:12000:..."`, ms)
+    - `BloodSize` (`"00040:00080:..."`, 100 = full size)
+    - `FootPrintScale` (`"00150:00150:..."`, 100 = full size)
+  - `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`): matches the blood-drop timer (`[this+0x328]` active, `[this+0x32c]` nextMs, `[this+0x330]` remainingMs, `[this+0x334]` `BloodSize`, `[this+0x338]` `MinBloodDropRate`, `[this+0x33c]` `MaxBloodDropRate`, with health-fraction scaling at `0x0044F168..0x0044F186`).
+- **Changed:**
+  - `Native/core/hunt.hpp`: added `minBloodDropRateMs`, `maxBloodDropRateMs`, `minBloodDropTimeMs`, `maxBloodDropTimeMs`, `bloodSize`, and `footPrintScale` (`DinosaurStatRange`) to `DinosaurSpec` and parsed them via `parseRangeField`.
+  - `Native/core/wildlife.hpp`: updated the `stepDinosaurCallTimer` comment to accurately document `SDinosaur::vtable[42]` (`0x0044F08A`) as the blood-drop/periodic timer while retaining the existing symbol name for caller compatibility.
+  - `Native/tests/field_runtime_tests.cpp`: added synthetic assertions verifying all 6 newly parsed 8-slot `Dinosaurs.sss` stat ranges.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3113` (`x64 Release build`): `Exit=0`, `21.67s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3114` (`x64 Release test`): `Exit=0`, `20.87s` (`20.79s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3115` (`Win32 Release build`): `Exit=0`, `10.12s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3116` (`Win32 Release test`): `Exit=0`, `1.27s` (`1.20s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Runtime blood-drop decal spawning (`0x004500F7`) and footprint rendering; `SDW*` per-weapon constructors (not yet in `_local_disasm/`); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Port equipment vtable[5/6/10/14] overrides and add `eitherTriggerOutcome` for `Missions.sss` `aliveFlag == 0`)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
   - `SDEStasisMine::vtable[6]` (`0x0044317F`, `vt=0x005C1C78`): returns signed int32 `[this+0x16c]` directly (remaining mine count).
