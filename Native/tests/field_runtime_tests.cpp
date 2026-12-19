@@ -6124,6 +6124,74 @@ OBJECT Quetzalcoatlus:Dinosaur
         const std::string log = oss.str();
         FR_REQUIRE(log.find("optics_vision_mode=0") != std::string::npos);
         FR_REQUIRE(log.find("night_vision=0") != std::string::npos);
+        FR_REQUIRE(log.find("night_vision_draws=0") != std::string::npos);
+    }
+
+    // 75. Night-vision overlay params helper and FieldBridge optics toggle mutators.
+    {
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+        const auto offParams = pp::d3d11::makeNightVisionOverlayParams(false, true);
+        FR_REQUIRE(offParams.enabled);
+        FR_REQUIRE_NEAR(offParams.alpha, 0.0f, 1e-6f);
+        const auto disabledParams = pp::d3d11::makeNightVisionOverlayParams(true, false);
+        FR_REQUIRE(!disabledParams.enabled);
+        FR_REQUIRE_NEAR(disabledParams.alpha, 0.0f, 1e-6f);
+        const auto activeParams = pp::d3d11::makeNightVisionOverlayParams(true, true);
+        FR_REQUIRE(activeParams.enabled);
+        FR_REQUIRE(pp::d3d11::isValidFieldScreenFlashParams(activeParams));
+        FR_REQUIRE_NEAR(activeParams.r, pp::d3d11::kNightVisionOverlayR, 1e-6f);
+        FR_REQUIRE_NEAR(activeParams.g, pp::d3d11::kNightVisionOverlayG, 1e-6f);
+        FR_REQUIRE_NEAR(activeParams.b, pp::d3d11::kNightVisionOverlayB, 1e-6f);
+        FR_REQUIRE_NEAR(activeParams.alpha, pp::d3d11::kNightVisionOverlayAlpha, 1e-6f);
+#endif
+
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+        pp::FieldBridgeConfig bCfg{};
+        bCfg.enableReticle = true;
+        bCfg.enableNightVisionOverlay = true;
+        bCfg.runtime.timeOfDayHourOverride = 22;
+        pp::FieldBridge bridge = pp::FieldBridge::create(
+            walkRuntime, emptyPlayback, emptyHunt, nullptr, nullptr, bCfg);
+        FR_REQUIRE(!bridge.isNightVisionActive());
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+        FR_REQUIRE_NEAR(bridge.currentNightVisionOverlayParams().alpha, 0.0f, 1e-6f);
+#endif
+
+        bridge.setHasNightVisionBinocs(true);
+        FR_REQUIRE(bridge.hasNightVisionBinocs());
+        FR_REQUIRE(!bridge.isNightVisionActive());
+
+        FR_REQUIRE(bridge.toggleBinoculars());
+        FR_REQUIRE(bridge.isNightVisionActive());
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+        FR_REQUIRE_NEAR(
+            bridge.currentNightVisionOverlayParams().alpha,
+            pp::d3d11::kNightVisionOverlayAlpha,
+            1e-6f);
+#endif
+
+        bridge.setNightVisionOverlayEnabled(false);
+        FR_REQUIRE(!bridge.nightVisionOverlayEnabled());
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+        FR_REQUIRE(!bridge.currentNightVisionOverlayParams().enabled);
+        FR_REQUIRE_NEAR(bridge.currentNightVisionOverlayParams().alpha, 0.0f, 1e-6f);
+#endif
+
+        bridge.setNightVisionOverlayEnabled(true);
+        std::ostringstream oss;
+        bridge.logSummary(oss, "nv-overlay");
+        const std::string log = oss.str();
+        FR_REQUIRE(log.find("optics_vision_mode=2") != std::string::npos);
+        FR_REQUIRE(log.find("night_vision=1") != std::string::npos);
+        FR_REQUIRE(log.find("night_vision_draws=0") != std::string::npos);
+
+        FR_REQUIRE(!bridge.toggleBinoculars());
+        FR_REQUIRE(!bridge.isNightVisionActive());
+        bridge.setBinocularsActive(true);
+        FR_REQUIRE(bridge.isNightVisionActive());
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

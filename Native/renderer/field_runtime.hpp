@@ -1287,6 +1287,29 @@ public:
         }
     }
 
+    // SPlayer::vtable[22] (0x004B3D1A) night-vision optics controls.
+    void setHasNightVisionBinocs(bool owned) noexcept {
+        config_.session.hasNightVisionBinocs = owned;
+        if (session_.has_value()) {
+            session_->setHasNightVisionBinocs(owned);
+        }
+    }
+
+    void setBinocularsActive(bool active) noexcept {
+        if (session_.has_value()) {
+            session_->setCrosshairAttachments(active, session_->crosshairState().scopeActive);
+        }
+    }
+
+    bool toggleBinoculars() noexcept {
+        if (!session_.has_value()) {
+            return false;
+        }
+        const bool next = !session_->crosshairState().binocActive;
+        session_->setCrosshairAttachments(next, session_->crosshairState().scopeActive);
+        return next;
+    }
+
     // Steps WalkRuntime (with zoom-scaled look) and FieldSession in one synchronized tick.
     FieldTickResult step(WalkRuntime& walkRuntime,
                          const FieldTickInput& input,

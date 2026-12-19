@@ -546,6 +546,26 @@ inline bool isValidFieldScreenFlashParams(const FieldScreenFlashParams& p) noexc
     return inUnit(p.r) && inUnit(p.g) && inUnit(p.b) && inUnit(p.alpha);
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — exact SDENightVision tint/alpha curve not yet
+// recovered from the original binary; SPlayer::vtable[22] (0x004B3D1A, vt=0x005C43A0) activates
+// optics vision mode 2 ([player+0x270]) when NightVisionBinocs are active during hour < 5.0f ||
+// hour > 18.0f.
+inline constexpr float kNightVisionOverlayR = 0.08f;
+inline constexpr float kNightVisionOverlayG = 0.85f;
+inline constexpr float kNightVisionOverlayB = 0.16f;
+inline constexpr float kNightVisionOverlayAlpha = 0.28f;
+
+inline FieldScreenFlashParams makeNightVisionOverlayParams(bool nightVisionActive,
+                                                           bool enabled = true) noexcept {
+    FieldScreenFlashParams out{};
+    out.enabled = enabled;
+    out.r = kNightVisionOverlayR;
+    out.g = kNightVisionOverlayG;
+    out.b = kNightVisionOverlayB;
+    out.alpha = (enabled && nightVisionActive) ? kNightVisionOverlayAlpha : 0.f;
+    return out;
+}
+
 // Lightweight decay tracker for full-screen color flashes.
 // Note: 0x0047094F / 0x00408DB0 callee decay curve is pending disassembly; linear fade over
 // durationSeconds (arg0) is used as a clean placeholder.

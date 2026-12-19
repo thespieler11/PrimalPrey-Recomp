@@ -103,6 +103,7 @@ struct FieldBridgeConfig {
     std::optional<ProjectileSpec> sleepProjectile;
     float projectileDamageRoll01 = 0.5f;
     bool enableReticle = true;
+    bool enableNightVisionOverlay = true; // Tints viewport when SPlayer::vtable[22] activates mode 2.
     bool enableHudStatus = false; // Enabled in interactive --walk mode; off in offscreen reticle readbacks.
     bool enableAudioDistanceCull = false; // Opt-in exe 0x004C59C0 / 0x004C5A0C > 400.0f spatialized sound cull.
     bool enableFootstepAudioCues = false; // Opt-in PlayerSounds footstep/quicksand slots 0..8 (0x004B0BB0..0x004B115E).
@@ -129,6 +130,7 @@ struct FieldBridgeStats {
     std::uint64_t offscreenReticleChangedPixels = 0u;
     std::uint64_t hurtFlashTriggers = 0u;
     std::uint64_t hurtFlashDrawCalls = 0u;
+    std::uint64_t nightVisionOverlayDrawCalls = 0u;
     std::uint64_t outOfBoundsMessageEvents = 0u;
     std::uint64_t outOfBoundsBannerDrawCalls = 0u;
     std::uint64_t hudStatusDrawCalls = 0u;
@@ -731,6 +733,52 @@ public:
         return hr;
     }
 
+    d3d11::FieldScreenFlashParams currentNightVisionOverlayParams() const noexcept {
+        return d3d11::makeNightVisionOverlayParams(
+            runtime_.session().isNightVisionActive(),
+            config_.enableReticle && config_.enableNightVisionOverlay);
+    }
+
+    template <class SubmitterT>
+    HRESULT drawNightVisionOverlay(SubmitterT& submitter,
+                                   const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!config_.enableReticle || !config_.enableNightVisionOverlay) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldScreenFlashParams params = currentNightVisionOverlayParams();
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawScreenFlash(submitter, target, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.nightVisionOverlayDrawCalls;
+        }
+        return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawNightVisionOverlay(SubmitterT& submitter,
+                                   ID3D11RenderTargetView* colorTarget) noexcept {
+        if (!config_.enableReticle || !config_.enableNightVisionOverlay) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldScreenFlashParams params = currentNightVisionOverlayParams();
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawScreenFlash(submitter, colorTarget, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.nightVisionOverlayDrawCalls;
+        }
+        return hr;
+    }
+
     d3d11::FieldScreenFlashParams currentHurtFlashParams() const noexcept {
         d3d11::FieldScreenFlashParams params = hurtFlashTimer_.params();
         params.enabled = config_.enableReticle && params.enabled;
@@ -988,6 +1036,8 @@ public:
                               const d3d11::OffscreenPassTarget& target) noexcept {
         HRESULT hr = drawRailTrails(submitter, target);
         if (FAILED(hr)) return hr;
+        hr = drawNightVisionOverlay(submitter, target);
+        if (FAILED(hr)) return hr;
         hr = drawHurtFlash(submitter, target);
         if (FAILED(hr)) return hr;
         hr = drawOutOfBoundsBanner(submitter, target);
@@ -1000,7 +1050,9 @@ public:
     template <class SubmitterT>
     HRESULT drawFieldOverlays(SubmitterT& submitter,
                               ID3D11RenderTargetView* colorTarget) noexcept {
-        HRESULT hr = drawHurtFlash(submitter, colorTarget);
+        HRESULT hr = drawNightVisionOverlay(submitter, colorTarget);
+        if (FAILED(hr)) return hr;
+        hr = drawHurtFlash(submitter, colorTarget);
         if (FAILED(hr)) return hr;
         hr = drawOutOfBoundsBanner(submitter, colorTarget);
         if (FAILED(hr)) return hr;
@@ -1546,6 +1598,28 @@ public:
     bool wildlifeFootstepAudioCuesEnabled() const noexcept {
         return runtime_.session().emitWildlifeFootstepAudioCues();
     }
+    void setNightVisionOverlayEnabled(bool enabled) noexcept {
+        config_.enableNightVisionOverlay = enabled;
+    }
+    bool nightVisionOverlayEnabled() const noexcept {
+        return config_.enableNightVisionOverlay;
+    }
+    void setHasNightVisionBinocs(bool owned) noexcept {
+        config_.runtime.session.hasNightVisionBinocs = owned;
+        runtime_.setHasNightVisionBinocs(owned);
+    }
+    bool hasNightVisionBinocs() const noexcept {
+        return runtime_.session().hasNightVisionBinocs();
+    }
+    void setBinocularsActive(bool active) noexcept {
+        runtime_.setBinocularsActive(active);
+    }
+    bool toggleBinoculars() noexcept {
+        return runtime_.toggleBinoculars();
+    }
+    bool isNightVisionActive() const noexcept {
+        return runtime_.session().isNightVisionActive();
+    }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
         WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);
@@ -1635,6 +1709,7 @@ public:
            << " player_downed=" << (ps.downed ? 1 : 0)
            << " optics_vision_mode=" << ps.opticsVisionMode
            << " night_vision=" << (runtime_.session().isNightVisionActive() ? 1 : 0)
+           << " night_vision_draws=" << stats_.nightVisionOverlayDrawCalls
            << " actors_moved=" << stats_.actorsMovedCount << "/" << visualActors_.size()
            << " max_actor_disp_xz=" << stats_.maxActorDisplacementXZ
            << " objectives_req=" << sum.completedRequiredObjectives << "/" << sum.requiredObjectives

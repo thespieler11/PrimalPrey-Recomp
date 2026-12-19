@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire night-vision overlay tint pass and optics toggle mutators into FieldReticle, FieldRuntime & FieldBridge)
+- **Changed:**
+  - `Native/renderer/field_reticle.hpp`:
+    - Added placeholder tint constants `kNightVisionOverlayR` (`0.08f`), `kNightVisionOverlayG` (`0.85f`), `kNightVisionOverlayB` (`0.16f`), `kNightVisionOverlayAlpha` (`0.28f`) marked `// PLACEHOLDER: pending PrimalPrey.exe parity` (exact `SDENightVision` tint/alpha curve not yet recovered).
+    - Added `makeNightVisionOverlayParams(bool nightVisionActive, bool enabled = true)` returning `FieldScreenFlashParams`.
+  - `Native/renderer/field_runtime.hpp`:
+    - Added `setHasNightVisionBinocs(bool)`, `setBinocularsActive(bool)`, and `toggleBinoculars()` forwarding to `FieldSession`.
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `FieldBridgeConfig::enableNightVisionOverlay` (`true`), `FieldBridgeStats::nightVisionOverlayDrawCalls` (`0`), `currentNightVisionOverlayParams()`, both `drawNightVisionOverlay(...)` overloads (invoked in both `drawFieldOverlays(...)` overloads before `drawHurtFlash` so hurt flashes draw on top), mutators (`setNightVisionOverlayEnabled`, `nightVisionOverlayEnabled`, `setHasNightVisionBinocs`, `hasNightVisionBinocs`, `setBinocularsActive`, `toggleBinoculars`, `isNightVisionActive`), and `night_vision_draws=` in `logSummary`.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added `night_vision_draws=0` assertion to block 74.
+    - Added block 75 testing `makeNightVisionOverlayParams` (active/inactive/disabled, guarded with `PP_FIELD_BRIDGE_HAS_D3D11`), `FieldBridge` optics toggle mutators across night-vision activation/deactivation, and `logSummary` output.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3011` (`x64 Release build`): `Exit=0`, `25s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3012` (`x64 Release test`): `Exit=0`, `20.17s` (`20.09s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3013` (`Win32 Release build`): `Exit=0`, `8.87s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3014` (`Win32 Release test`): `Exit=0`, `0.95s` (`0.89s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Hardware D3D11 night-vision overlay pixel capture, live CLI/keyboard optics toggle input wiring, and exact original `SDENightVision` tint/alpha curve.
+
 ## 2026-12-19 (Wire `SPlayer::vtable[22]` night-vision optics mode into FieldSession, FieldRuntime & FieldBridge)
 - **Changed:**
   - `Native/core/field_session.hpp`:
