@@ -12308,6 +12308,14 @@ void testAudioHudGameLoopHook() {
     dinoCue.position = {12.0f, 1.7f, 25.0f};
     tick.sim.audioCues.push_back(dinoCue);
 
+    // Real FieldSession::step() emits wildlife calls with null soundGroup/soundName.
+    pp::FieldAudioCueEvent unnamedDinoCall{};
+    unnamedDinoCall.actorId = 42u;
+    unnamedDinoCall.animalIndex = 1u;
+    unnamedDinoCall.position = {-8.0f, 1.5f, 18.0f};
+    unnamedDinoCall.pitchScale = 1.05f;
+    tick.sim.audioCues.push_back(unnamedDinoCall);
+
     pp::GameLoopFrameContext stepCtx = initCtx;
     stepCtx.viewportWidth = 1280u;
     stepCtx.viewportHeight = 720u;
@@ -12318,8 +12326,8 @@ void testAudioHudGameLoopHook() {
     check(hook.hasLastFrameResult(),
           "AudioHudGameLoopHook::onAfterStep produces a frame result");
     const auto& frame = hook.lastFrameResult();
-    check(frame.fieldSoundEvents.size() == 4u,
-          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, and dino vocal cues");
+    check(frame.fieldSoundEvents.size() == 5u,
+          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, named dino vocal, and unnamed FieldSession dino call cues");
     check(frame.weatherLoopActive,
           "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
     check(frame.thunderPlayed,

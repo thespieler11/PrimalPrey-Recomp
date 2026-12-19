@@ -64,6 +64,12 @@ inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
         outCategory = AudioCueCategory::DinoVocal;
         return std::string(name);
     }
+    if (group.empty() && name.empty()) {
+        // Real FieldSession::step() emits wildlife calls with null soundGroup/soundName
+        // (Native/core/field_session.hpp:1500-1507, matching AudioCueRouter::submitCue).
+        outCategory = AudioCueCategory::DinoVocal;
+        return {};
+    }
     outCategory = AudioCueCategory::Unknown;
     return {};
 }
@@ -491,7 +497,11 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
         }
         if (played.handle == kInvalidVoice && category != AudioCueCategory::Unknown) {
-            played = playCategoryAt(*activeBackend_, sr.bank(), category, 0u, listener, params);
+            const std::size_t variant =
+                (category == AudioCueCategory::DinoVocal)
+                    ? static_cast<std::size_t>(cue.animalIndex)
+                    : 0u;
+            played = playCategoryAt(*activeBackend_, sr.bank(), category, variant, listener, params);
         }
         if (played.handle != kInvalidVoice) {
             results.push_back(played);
