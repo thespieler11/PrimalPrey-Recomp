@@ -562,7 +562,12 @@ struct EvaluatedFloraInstance {
     bool floatingOnWater = false;
 
     float effectiveRenderYRaw() const noexcept {
-        return renderYRaw + waveBobOffsetRaw;
+        const double sum = static_cast<double>(renderYRaw) + static_cast<double>(waveBobOffsetRaw);
+        if (!std::isfinite(sum)) {
+            return 0.0f;
+        }
+        constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+        return static_cast<float>(std::clamp(sum, -kMaxF, kMaxF));
     }
 };
 
@@ -629,8 +634,13 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
 
     if (treatAsFloating) {
         WaterSurfaceState waterState{};
-        waterState.elevationRaw = frame.water.elevationRaw;
-        waterState.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
+        waterState.elevationRaw =
+            std::isfinite(frame.water.elevationRaw) ? frame.water.elevationRaw : 0.0f;
+        waterState.shorelineFoamWidthRaw =
+            (std::isfinite(frame.water.shorelineFoamWidthRaw) &&
+             frame.water.shorelineFoamWidthRaw > 0.0f)
+                ? frame.water.shorelineFoamWidthRaw
+                : 0.5f;
         waterState.ripplePhaseRad = safeRipplePhase;
         waterState.rippleAmplitude = safeRippleAmplitude;
         const FloatingFloraPlacement placement = evaluateFloatingWaterPlacement(
@@ -1957,8 +1967,11 @@ struct SubmissionInvariantReport {
             (f.visible && f.billboardAlpha <= 0.0f) ||
             (!f.floatingOnWater && f.waveBobOffsetRaw != 0.0f) ||
             (f.floatingOnWater &&
-             (std::fabs(f.waveBobOffsetRaw) > u.water.rippleAmplitude + 1e-5f ||
-              f.renderYRaw < u.water.elevationRaw + kVegetationFloatingWaterClearanceRaw - 1e-5f)) ||
+             (std::fabs(static_cast<double>(f.waveBobOffsetRaw)) >
+                  static_cast<double>(u.water.rippleAmplitude) + 1e-5 ||
+              static_cast<double>(f.renderYRaw) <
+                  static_cast<double>(u.water.elevationRaw) +
+                      static_cast<double>(kVegetationFloatingWaterClearanceRaw) - 1e-5)) ||
             (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater ||
                             f.waveBobOffsetRaw != 0.0f || f.windSwayOffset != 0.0f ||
                             f.shorelineFoam != 0.0f)) ||

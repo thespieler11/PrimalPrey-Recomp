@@ -71,12 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4630`: `Exit=0`, `Elapsed=7.39s` (`PreyVisualParityTests` rebuilt cleanly; `4629` failed on missing `using namespace pp::visuals;` in the new test function).
-- Full CTest `4631`: **81/81 passed (100%)** in `20.52s` (`Exit=0 Elapsed=20.59`).
-- Hardened weather particle endpoint and shoreline foam depth overflow handling:
-  - `weather_sky.hpp`: guarded `generateWeatherParticleBox` `headPos`/`tailPos` and `lengthMeters` arithmetic against float overflow on extreme finite `cameraPos`/`streakSlopeXZ`.
-  - `water_anim.hpp`: promoted `WaterSurfaceState::shorelineFoamFactor` depth subtraction and division to `double` so extreme opposite-sign elevations do not overflow to `inf` (matching `evaluateFloatingWaterPlacement`).
-  - `visual_parity_tests.cpp`: added `testWeatherParticlesAndShorelineOverflowSynthetic()`.
+- Build `4633`: `Exit=0`, `Elapsed=6.95s` (`PreyVisualParityTests` rebuilt cleanly; `4632` failed on missing `pp::` qualifier for `kVegetationSurfaceMaskWater`).
+- Full CTest `4634`: **81/81 passed (100%)** in `20.80s` (`Exit=0 Elapsed=20.87`).
+- Hardened flora water elevation and submission validator overflow handling in `draw_batcher.hpp`:
+  - `EvaluatedFloraInstance::effectiveRenderYRaw()`: promoted sum to `double` and saturated to `[-float::max(), +float::max()]` with non-finite fallback to `0.0f`.
+  - `evaluateAndSubmitFloraInstance`: sanitized non-finite `frame.water.elevationRaw` and non-positive/non-finite `frame.water.shorelineFoamWidthRaw` before constructing `WaterSurfaceState`.
+  - `validateVisualSubmission`: promoted floating-flora `waveBobOffsetRaw` and `renderYRaw` tolerance checks to `double` to prevent float overflow under extreme finite `elevationRaw`/`rippleAmplitude`.
+  - `visual_parity_tests.cpp`: added `testFloraWaterElevationOverflowSynthetic()`.
+- Previous: Build `4630` / full CTest `4631` (**81/81 passed**, `20.52s`) — hardened weather particle endpoints and shoreline foam depth overflow in `weather_sky.hpp` and `water_anim.hpp`.
 - Previous: Build `4627` / full CTest `4628` (**81/81 passed**, `20.74s`) — hardened wrap bounds and yaw sanitization in `zone_visuals.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`.
 - Previous: Build `4623` / full CTest `4624` (**81/81 passed**, `21.02s`) — hardened wrap-boundary math in `weather_sky.hpp` and `water_anim.hpp`.
 - Previous: Build `4621` / full CTest `4622` (**81/81 passed**, `20.88s`) — hardened `DinoAnimMachine::step`, `WeaponAnimMachine::step`, and `stepWeatherState`.

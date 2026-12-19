@@ -11576,6 +11576,70 @@ void testWeatherParticlesAndShorelineOverflowSynthetic() {
           "shorelineFoamFactor returns 0.0f for extreme opposite-sign dry ground");
 }
 
+void testFloraWaterElevationOverflowSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. EvaluatedFloraInstance::effectiveRenderYRaw() saturates instead of overflowing to inf.
+    const float maxF = std::numeric_limits<float>::max();
+    EvaluatedFloraInstance inst{};
+    inst.renderYRaw = maxF;
+    inst.waveBobOffsetRaw = maxF;
+    check(std::isfinite(inst.effectiveRenderYRaw()) && inst.effectiveRenderYRaw() == maxF,
+          "effectiveRenderYRaw saturates positive float overflow to max float");
+    inst.renderYRaw = -maxF;
+    inst.waveBobOffsetRaw = -maxF;
+    check(std::isfinite(inst.effectiveRenderYRaw()) && inst.effectiveRenderYRaw() == -maxF,
+          "effectiveRenderYRaw saturates negative float overflow to -max float");
+    inst.renderYRaw = std::numeric_limits<float>::quiet_NaN();
+    inst.waveBobOffsetRaw = 0.25f;
+    check(inst.effectiveRenderYRaw() == 0.0f,
+          "effectiveRenderYRaw returns 0.0f for non-finite inputs");
+
+    // 2. evaluateAndSubmitFloraInstance sanitizes non-finite water elevation/foam width.
+    VisualMaterialCache cache;
+    cache.setFromTags("alpha", VisualMaterialTags{});
+    RenderDrawBatcher batcher;
+    VisualFrameState frame{};
+    frame.water.elevationRaw = std::numeric_limits<float>::quiet_NaN();
+    frame.water.shorelineFoamWidthRaw = -1.0f;
+    frame.water.ripplePhaseRad = 0.5f;
+    frame.water.rippleAmplitude = 0.04f;
+    FloraInstanceDesc desc{};
+    desc.modelStem = "Lilly_pad.SSM";
+    desc.materialStem = "alpha";
+    desc.meshId = 7u;
+    desc.cameraDistanceRaw = 10.0f;
+    desc.groundYRaw = -1.0f;
+    desc.candidateWaterRaw = 0.0f;
+    desc.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    const EvaluatedFloraInstance ev = evaluateAndSubmitFloraInstance(batcher, frame, cache, desc);
+    check(ev.visible && ev.floatingOnWater &&
+              std::isfinite(ev.renderYRaw) && std::isfinite(ev.shorelineFoam) &&
+              std::isfinite(ev.effectiveRenderYRaw()),
+          "evaluateAndSubmitFloraInstance sanitizes non-finite water elevation and foam width");
+
+    // 3. validateVisualSubmission handles extreme finite water elevation/amplitude without overflow.
+    VisualFrameState extremeFrame{};
+    extremeFrame.water.elevationRaw = maxF;
+    extremeFrame.water.rippleAmplitude = maxF;
+    extremeFrame.water.shorelineFoamWidthRaw = 0.5f;
+    extremeFrame.sky.lighting = evaluateTimeOfDayLighting(720);
+    extremeFrame.sky.celestial = evaluateCelestialArc(720);
+    VisualDrawSubmission sub = buildFullSceneBatch(extremeFrame, cache, "sky", {}, {});
+    EvaluatedFloraInstance extremeFlora{};
+    extremeFlora.meshId = 99u;
+    extremeFlora.visible = true;
+    extremeFlora.floatingOnWater = true;
+    extremeFlora.billboardAlpha = 1.0f;
+    extremeFlora.renderYRaw = maxF;
+    extremeFlora.waveBobOffsetRaw = maxF;
+    extremeFlora.shorelineFoam = 0.0f;
+    sub.floraInstances.push_back(extremeFlora);
+    const SubmissionInvariantReport rep = validateVisualSubmission(sub);
+    check(!rep.has(SubmissionInvariantIssue::InvalidFloraInstance),
+          "validateVisualSubmission avoids float overflow on extreme finite flora elevation/bob");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11721,6 +11785,7 @@ int main(int argc, char** argv) {
         testWrapBoundaryDoublePromotionSynthetic();
         testSessionAndFxWrapBoundsSynthetic();
         testWeatherParticlesAndShorelineOverflowSynthetic();
+        testFloraWaterElevationOverflowSynthetic();
     }
 
     if (g_failures != 0) {
