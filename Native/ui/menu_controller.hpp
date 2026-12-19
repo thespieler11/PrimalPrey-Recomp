@@ -5767,7 +5767,7 @@ private:
             }
             row.value = sign->weightLabel;
             row.badge = std::to_string(b.stats.count) + "x";
-            row.previewAssetKey = sign->signAssetKey;
+            row.previewAssetKey = b.signAssetKey;
             vm.rows.push_back(std::move(row));
         }
         if (buckets.empty()) {
@@ -5826,7 +5826,7 @@ private:
                            " | " + sign->sexLabel;
             row.value = sign->weightLabel;
             row.badge = std::to_string(b.stats.count) + "x";
-            row.previewAssetKey = sign->signAssetKey;
+            row.previewAssetKey = b.signAssetKey;
             vm.rows.push_back(std::move(row));
         }
         if (buckets.empty()) {

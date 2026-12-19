@@ -13454,28 +13454,63 @@ void testTrophyRoomBucketSummariesAndUniqueLists() {
     const auto zones = gallery.zoneSummaries();
     pp::require(zones.size() == 3u &&
                     zones[0].key == "greenbasin" && zones[0].label == "GreenBasin" &&
+                    zones[0].signAssetKey == "ssm:trophy_sign_troodon" &&
                     zones[1].key == "redvalley" && zones[1].label == "RedValley" &&
+                    zones[1].signAssetKey == "ssm:trophy_sign_trex" &&
                     zones[1].stats.count == 2u && zones[1].stats.totalWeight == 22000 &&
-                    zones[2].key == "unknown" && zones[2].label == "Unknown",
+                    zones[2].key == "unknown" && zones[2].label == "Unknown" &&
+                    zones[2].signAssetKey == "ssm:trophy_sign_unknown",
                 "zoneSummaries buckets");
 
     const auto missions = gallery.missionSummaries();
     pp::require(missions.size() == 3u &&
                     missions[0].key == "bighunt" && missions[0].label == "BigHunt" &&
+                    missions[0].signAssetKey == "ssm:trophy_sign_trex" &&
                     missions[0].stats.count == 2u && missions[0].stats.totalWeight == 10200 &&
                     missions[1].key == "redvalley" && missions[1].label == "redvalley" &&
+                    missions[1].signAssetKey == "ssm:trophy_sign_trex" &&
                     missions[1].stats.count == 1u &&
-                    missions[2].key == "unknown" && missions[2].label == "Unknown",
+                    missions[2].key == "unknown" && missions[2].label == "Unknown" &&
+                    missions[2].signAssetKey == "ssm:trophy_sign_unknown",
                 "missionSummaries buckets");
 
     const auto sexes = gallery.sexSummaries();
     pp::require(sexes.size() == 3u &&
                     sexes[0].key == "female" && sexes[0].label == "Female" &&
+                    sexes[0].signAssetKey == "ssm:trophy_sign_unknown" &&
                     sexes[1].key == "male" && sexes[1].label == "Male" &&
+                    sexes[1].signAssetKey == "ssm:trophy_sign_trex" &&
                     sexes[1].stats.count == 2u && sexes[1].stats.totalWeight == 10200 &&
                     sexes[2].key == "unknown" && sexes[2].label == "unknown" &&
+                    sexes[2].signAssetKey == "ssm:trophy_sign_trex" &&
                     sexes[2].stats.count == 1u,
                 "sexSummaries buckets");
+
+    // findBucketByKey: whitespace/miss rejected, case-insensitive key/label match.
+    pp::require(TrophyRoomGallery::findBucketByKey(zones, "") == nullptr &&
+                    TrophyRoomGallery::findBucketByKey(zones, "   ") == nullptr &&
+                    TrophyRoomGallery::findBucketByKey(zones, "Missing") == nullptr,
+                "findBucketByKey guards");
+    const auto* redZone =
+        TrophyRoomGallery::findBucketByKey(zones, "REDVALLEY");
+    pp::require(redZone != nullptr && redZone->label == "RedValley" &&
+                    redZone->stats.count == 2u,
+                "findBucketByKey case-insensitive match");
+
+    // exportBucketSummaryText: empty vs populated output.
+    const std::string emptyExport =
+        TrophyRoomGallery::exportBucketSummaryText({}, "Zones");
+    pp::require(emptyExport == "Zones\nNone\n", "exportBucketSummaryText empty");
+    const std::string zoneExport =
+        TrophyRoomGallery::exportBucketSummaryText(zones, "Zones");
+    pp::require(zoneExport.find("Zones\n") == 0u &&
+                    zoneExport.find("RedValley | Count: 2 | Total: 22000 lbs | "
+                                    "Avg: 11000.0 lbs | Range: 10000-12000 lbs | "
+                                    "Best: trex 12000 lbs\n") != std::string::npos &&
+                    zoneExport.find("Unknown | Count: 1 | Total: 500 lbs | "
+                                    "Avg: 500.0 lbs | Range: 500-500 lbs | "
+                                    "Best: Unknown 500 lbs\n") != std::string::npos,
+                "exportBucketSummaryText populated");
 
     const auto uSp = gallery.uniqueSpecies();
     pp::require(uSp.size() == 3u && uSp[0] == "TRex" && uSp[1] == "Troodon" &&

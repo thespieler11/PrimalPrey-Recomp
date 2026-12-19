@@ -337,6 +337,48 @@ public:
         return extractBucketLabels(sexSummaries());
     }
 
+    static const TrophyBucketSummary* findBucketByKey(
+        const std::vector<TrophyBucketSummary>& buckets,
+        std::string_view query) noexcept {
+        if (!hasNonWhitespace(query)) return nullptr;
+        for (const auto& bucket : buckets) {
+            if (::pp::detail::hunt::iequalsAscii(bucket.key, query) ||
+                ::pp::detail::hunt::iequalsAscii(bucket.label, query)) {
+                return &bucket;
+            }
+        }
+        return nullptr;
+    }
+
+    static std::string exportBucketSummaryText(
+        const std::vector<TrophyBucketSummary>& buckets,
+        std::string_view heading = {}) {
+        std::string out;
+        if (hasNonWhitespace(heading)) {
+            out += std::string(heading) + "\n";
+        }
+        if (buckets.empty()) {
+            out += "None\n";
+            return out;
+        }
+        for (const auto& b : buckets) {
+            out += b.label + " | Count: " + std::to_string(b.stats.count) +
+                   " | Total: " + std::to_string(b.stats.totalWeight) +
+                   " lbs | Avg: " + formatAverageWeightLabel(b.stats.averageWeight) +
+                   " | Range: " + std::to_string(b.stats.minWeight) + "-" +
+                   std::to_string(b.stats.maxWeight) + " lbs";
+            if (b.heaviest) {
+                const std::string bestSpecies =
+                    hasNonWhitespace(b.heaviest->trophy.species)
+                        ? b.heaviest->trophy.species
+                        : std::string("Unknown");
+                out += " | Best: " + bestSpecies + " " + b.heaviest->weightLabel;
+            }
+            out += "\n";
+        }
+        return out;
+    }
+
     std::vector<const TrophyRoomSign*> signsForZone(
         std::string_view zone,
         TrophySortOrder order = TrophySortOrder::SlotIndex) const {
@@ -499,11 +541,14 @@ private:
             if (bucket.key.empty()) {
                 bucket.key = key;
                 bucket.label = std::string(display);
-                bucket.signAssetKey = "ssm:trophy_sign_" + key;
             }
             accumulateWeightStats(bucket.stats, sign.trophy.weight);
             if (!bucket.heaviest || sign.trophy.weight > bucket.heaviest->trophy.weight) {
                 bucket.heaviest = &sign;
+                const std::string spKey = hasNonWhitespace(sign.trophy.species)
+                                              ? toLowerKey(sign.trophy.species)
+                                              : std::string("unknown");
+                bucket.signAssetKey = "ssm:trophy_sign_" + spKey;
             }
             if (!bucket.lightest || sign.trophy.weight < bucket.lightest->trophy.weight) {
                 bucket.lightest = &sign;
