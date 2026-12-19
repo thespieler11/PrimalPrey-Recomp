@@ -32061,6 +32061,44 @@ void testWin32WindowAdapterHeadless() {
     CHECK(!host.isInitialized());
 }
 
+void testRunLiveGameHostWithWindowHeadless() {
+    using namespace pp::app;
+
+    std::size_t audioCalls = 0;
+    std::size_t renderCalls = 0;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.attachDefaultFlatField = true;
+    cfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+    cfg.targetRefreshHz = 144;
+    cfg.maxFrames = 5;
+    cfg.onAudioStep = [&](const pp::audio::AudioHudStepResult&,
+                          const std::vector<ShellAudioCueEvent>&) {
+        ++audioCalls;
+    };
+    cfg.onRenderFrame = [&](const LiveGameHostFrameResult&,
+                            const pp::visuals::VisualDrawSubmission*) {
+        ++renderCalls;
+    };
+
+    Win32WindowAdapterConfig winCfg{};
+    winCfg.title = L"Prey Native Headless Test";
+    winCfg.showWindow = false;
+    winCfg.enableDpiAwareness = false;
+
+    const LiveGameHostResult res = RunLiveGameHostWithWindow(cfg, winCfg);
+    CHECK(res.started);
+    CHECK(res.exitCode == 0);
+    CHECK(res.framesExecuted == 5);
+    CHECK(res.error.empty());
+    CHECK(audioCalls == 5);
+    CHECK(renderCalls == 5);
+    CHECK(!res.startupSummary.empty());
+    CHECK(!res.shutdownSummary.empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32384,6 +32422,7 @@ int main(int argc, char** argv) {
             testAppShellDiagnosticsLoadBeginAndHudAudioFallback();
             testLiveAppHostEndToEnd();
             testWin32WindowAdapterHeadless();
+            testRunLiveGameHostWithWindowHeadless();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

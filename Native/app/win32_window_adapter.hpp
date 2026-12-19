@@ -4,6 +4,8 @@
 #include "app/win32_display.hpp"
 #include "app/win32_window_pump.hpp"
 
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -308,5 +310,94 @@ private:
     bool hasAppliedDisplay_ = false;
     bool destroyed_ = false;
 };
+
+// Convenience entry point ready for Native/main.cpp to invoke directly.
+// Chooses headless attachHost(...) when config.headless is true, or real Win32
+// window creation/pumping via Win32WindowAdapter when !config.headless, and
+// automatically syncs live display-config changes from the Settings overlay to
+// the adapter and FrameLimiter each frame.
+inline LiveGameHostResult RunLiveGameHostWithWindow(
+    const LiveGameHostConfig& config,
+    const Win32WindowAdapterConfig& windowConfig = {}) {
+    LiveGameHost host;
+    std::string err;
+    if (!host.startup(config, &err)) {
+        LiveGameHostResult fail{};
+        fail.exitCode = 1;
+        fail.started = false;
+        fail.error = std::move(err);
+        return fail;
+    }
+
+    Win32WindowAdapter adapter;
+#ifdef _WIN32
+    if (config.headless) {
+        adapter.attachHost(host);
+    } else {
+        Win32WindowAdapterConfig effectiveWinCfg = windowConfig;
+        effectiveWinCfg.initialDisplay =
+            sanitizeDisplayConfig(host.host().driver().controller().shell().display());
+        if (!adapter.create(host, effectiveWinCfg, &err)) {
+            LiveGameHostResult fail = host.shutdown(false);
+            fail.exitCode = 1;
+            fail.started = false;
+            fail.error = std::move(err);
+            return fail;
+        }
+    }
+#else
+    (void)windowConfig;
+    adapter.attachHost(host);
+#endif
+
+    const std::size_t limit = config.maxFrames;
+    double prevWorkSeconds = 0.0;
+    auto prevFrameStart = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; limit == 0 || i < limit; ++i) {
+        const auto frameStart = std::chrono::steady_clock::now();
+        const DisplayConfig& activeDisplay =
+            host.host().driver().controller().shell().display();
+        double frameDt = activeDisplay.refreshHz > 0
+                             ? 1.0 / static_cast<double>(activeDisplay.refreshHz)
+                             : (1.0 / 60.0);
+        if (!config.headless && i > 0) {
+            const double measuredDt =
+                std::chrono::duration<double>(frameStart - prevFrameStart).count();
+            if (std::isfinite(measuredDt) && measuredDt > 0.0) {
+                frameDt = measuredDt;
+            }
+        }
+        prevFrameStart = frameStart;
+#ifdef _WIN32
+        if (!config.headless) {
+            adapter.pumpMessages();
+        }
+#endif
+        if (adapter.isDestroyed()) {
+            break;
+        }
+        adapter.syncDisplayIfChanged(
+            host.host().driver().controller().shell().display(),
+            !config.headless);
+        const LiveGameHostFrameResult step = host.stepFrame(frameDt, prevWorkSeconds);
+        const auto frameEnd = std::chrono::steady_clock::now();
+        const double workSeconds =
+            std::chrono::duration<double>(frameEnd - frameStart).count();
+        prevWorkSeconds = (std::isfinite(workSeconds) && workSeconds > 0.0) ? workSeconds : 0.0;
+#ifdef _WIN32
+        if (!config.headless) {
+            const FramePaceDecision pace =
+                host.host().hostSession().frameLimiter.evaluate(prevWorkSeconds);
+            AppShellWin32Host::paceFrame(pace);
+        }
+#endif
+        if (step.exitRequested || adapter.isDestroyed()) {
+            break;
+        }
+    }
+
+    adapter.destroy();
+    return host.shutdown(config.persistSettingsOnShutdown);
+}
 
 } // namespace pp::app
