@@ -9088,6 +9088,15 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badSlopeCross)
                       .has(SubmissionInvariantIssue::InvalidWeatherRender),
                   "validator rejects streakSlopeXZ not proportional to windVelocityXZ");
+
+            VisualDrawSubmission badSlopeCrossOverflow = badLineWeather;
+            badSlopeCrossOverflow.weatherRender->maxLengthMeters = 1.0f;
+            badSlopeCrossOverflow.weatherRender->fallRateMps = 9.0f;
+            badSlopeCrossOverflow.weatherRender->windVelocityXZ = {1e20f, 1e20f};
+            badSlopeCrossOverflow.weatherRender->streakSlopeXZ = {0.2e20f, 0.8e20f};
+            check(validateVisualSubmission(badSlopeCrossOverflow)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects non-proportional large-magnitude streakSlopeXZ without float32 overflow");
         }
 
         {
