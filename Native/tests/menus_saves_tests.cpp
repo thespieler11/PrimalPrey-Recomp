@@ -10718,6 +10718,119 @@ void testProfileBackupSummariesAndPairDiff() {
                 "pbsum ctrl: missing pair diff view model reports Error row");
 }
 
+void testConfigBackupSummariesAndPairDiff() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("cfg_backup_sum_pair_diff");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    const CareerCatalog emptyCat =
+        CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+    MenuController ctrl(store, emptyCat, nullptr, true);
+
+    // Invalid / missing snapshot names return nullopt without throwing.
+    pp::require(!ctrl.loadConfigBackupSummary("").has_value(), "cbsum: empty name -> nullopt");
+    pp::require(!ctrl.loadConfigBackupSummary("   ").has_value(), "cbsum: whitespace name -> nullopt");
+    pp::require(!ctrl.loadConfigBackupSummary("../escape").has_value(), "cbsum: traversal -> nullopt");
+    pp::require(!ctrl.loadConfigBackupSummary("missing").has_value(), "cbsum: missing -> nullopt");
+    pp::require(!ctrl.buildConfigBackupSummaryViewModel("missing").has_value(),
+                "cbsum: summary view model missing -> nullopt");
+
+    // Seed snap_a with comments, set, bind, and layout records.
+    GameConfig cfgA;
+    {
+        pp::ScriptEntry commentEntry;
+        commentEntry.kind = pp::ScriptKind::comment;
+        commentEntry.comment = "-- snapshot A";
+        cfgA.script.entries.push_back(std::move(commentEntry));
+    }
+    cfgA.setFov(90);
+    cfgA.setHudEnabled(true);
+    cfgA.setBind("W", "+forward");
+    cfgA.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+    store.saveConfig(cfgA);
+    pp::require(ctrl.backupConfig("snap_a").ok, "cbsum: save snap_a");
+
+    // Seed snap_b with modified set, added bind, and changed layout.
+    GameConfig cfgB = cfgA;
+    cfgB.setFov(105);
+    cfgB.setBind("SPACE", "+jump");
+    cfgB.setLayout("h", "screen:mainmenu", "credits.scr");
+    store.saveConfig(cfgB);
+    pp::require(ctrl.backupConfig("snap_b").ok, "cbsum: save snap_b");
+
+    // Copy snap_a to snap_a_copy for identical diff test.
+    pp::require(ctrl.copyConfigBackup("snap_a", "snap_a_copy").ok, "cbsum: copy snap_a");
+
+    // Create a corrupt (oversized) config backup directly in sandbox config_backups/.
+    const auto corruptPath = root.resolveNested({kConfigBackupsDirName, "corrupt_big.cfg"});
+    {
+        std::ofstream out(corruptPath, std::ios::binary | std::ios::trunc);
+        out << std::string(pp::kMaxSaveInputBytes + 1u, 'Z');
+    }
+
+    // loadConfigBackupSummary for valid and corrupt backups.
+    const auto sumA = ctrl.loadConfigBackupSummary("snap_a");
+    pp::require(sumA.has_value() && sumA->valid &&
+                    sumA->name == "snap_a" &&
+                    sumA->activeSettingCount == 2u &&
+                    sumA->activeBindCount == 1u &&
+                    sumA->activeLayoutCount == 1u &&
+                    sumA->commentCount == 1u,
+                "cbsum: snap_a summary counts match");
+
+    const auto sumCorrupt = ctrl.loadConfigBackupSummary("corrupt_big");
+    pp::require(sumCorrupt.has_value() && !sumCorrupt->valid &&
+                    !sumCorrupt->error.empty(),
+                "cbsum: corrupt backup summary reports valid=false with error");
+
+    // buildConfigBackupSummaryViewModel for valid and corrupt backups.
+    const auto vmA = ctrl.buildConfigBackupSummaryViewModel("snap_a");
+    pp::require(vmA.has_value() &&
+                    vmA->screenKey == "config_backup_summary" &&
+                    vmA->title == "snap_a" &&
+                    vmA->rows.size() == 4u &&
+                    vmA->rows[0].value == "2" &&
+                    vmA->rows[1].value == "1" &&
+                    vmA->rows[2].value == "1" &&
+                    vmA->rows[3].value == "1" &&
+                    vmA->findAction("back") != nullptr,
+                "cbsum: valid summary view model matches expected rows");
+
+    const auto vmCorrupt = ctrl.buildConfigBackupSummaryViewModel("corrupt_big");
+    pp::require(vmCorrupt.has_value() &&
+                    vmCorrupt->screenKey == "config_backup_summary" &&
+                    vmCorrupt->rows.size() == 1u &&
+                    vmCorrupt->rows[0].badge == "Corrupt" &&
+                    vmCorrupt->rows[0].locked,
+                "cbsum: corrupt summary view model renders locked Corrupt row");
+
+    // buildConfigBackupsDiffViewModel error/nullopt paths.
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel("", "snap_b").has_value(),
+                "cbsum diff: blank base -> nullopt");
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel("snap_a", "   ").has_value(),
+                "cbsum diff: whitespace other -> nullopt");
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel("../x", "snap_b").has_value(),
+                "cbsum diff: traversal base -> nullopt");
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel("snap_a", "missing").has_value(),
+                "cbsum diff: missing other -> nullopt");
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel("snap_a", "corrupt_big").has_value(),
+                "cbsum diff: corrupt other -> nullopt");
+
+    // Identical snapshots produce an empty/no-diff view model.
+    const auto sameVm = ctrl.buildConfigBackupsDiffViewModel("snap_a", "snap_a_copy");
+    pp::require(sameVm.has_value() && sameVm->rows.empty(),
+                "cbsum diff: identical snapshots produce no diff rows");
+
+    // Different snapshots report set, bind, and layout changes together.
+    const auto diffVm = ctrl.buildConfigBackupsDiffViewModel("snap_a", "snap_b");
+    pp::require(diffVm.has_value() &&
+                    diffVm->title == "Config Backup Differences: snap_a vs snap_b" &&
+                    diffVm->rows.size() == 3u,
+                "cbsum diff: differing snapshots report set, bind, and layout changes");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10813,6 +10926,7 @@ int main(int argc, char** argv) {
         testProfileBackupsAndControllerActions();
         testProfileBackupCopyRenameAndDiff();
         testProfileBackupSummariesAndPairDiff();
+        testConfigBackupSummariesAndPairDiff();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

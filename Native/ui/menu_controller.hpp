@@ -1606,6 +1606,47 @@ public:
     }
 
     // Builds a unified diff view model across `set`, `bind`, and `layout` records
+    // between two GameConfig values.
+    static ScreenViewModel formatConfigDiffViewModel(
+        const profile::GameConfig& base,
+        const profile::GameConfig& other,
+        std::string_view title = "Config Differences") {
+        std::vector<CvarDiffEntry> settingDiffs;
+        for (const auto& d : base.diffSettings(other)) {
+            settingDiffs.push_back({d.key, d.baseValue, d.otherValue});
+        }
+        std::vector<ControlBindDiffEntry> bindDiffs;
+        for (const auto& d : base.diffBinds(other)) {
+            ControlBindDiffEntry entry;
+            entry.key = d.key;
+            if (d.baseRecord.has_value()) {
+                entry.baseBind = ActiveControlBind{
+                    d.baseRecord->key, d.baseRecord->primaryCommand, d.baseRecord->secondaryCommand};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherBind = ActiveControlBind{
+                    d.otherRecord->key, d.otherRecord->primaryCommand, d.otherRecord->secondaryCommand};
+            }
+            bindDiffs.push_back(std::move(entry));
+        }
+        std::vector<LayoutDiffEntry> layoutDiffs;
+        for (const auto& d : base.diffLayouts(other)) {
+            LayoutDiffEntry entry;
+            entry.target = d.target;
+            if (d.baseRecord.has_value()) {
+                entry.baseLayout = ActiveLayoutDirective{
+                    d.baseRecord->mode, d.baseRecord->target, d.baseRecord->screenRef};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherLayout = ActiveLayoutDirective{
+                    d.otherRecord->mode, d.otherRecord->target, d.otherRecord->screenRef};
+            }
+            layoutDiffs.push_back(std::move(entry));
+        }
+        return buildConfigDiffSummaryView(settingDiffs, bindDiffs, layoutDiffs, title);
+    }
+
+    // Builds a unified diff view model across `set`, `bind`, and `layout` records
     // between sandbox config.cfg and <other>.
     ScreenViewModel buildConfigDiffViewModel(
         const profile::GameConfig& other,
@@ -1901,6 +1942,91 @@ public:
         return buildConfigBackupsView(items, title);
     }
 
+    // Loads summary counts for a single config backup snapshot inside config_backups/
+    // without throwing on missing, invalid, or corrupt backups.
+    // Returns std::nullopt when the backup name is empty/invalid or does not exist.
+    std::optional<ConfigBackupInfo> loadConfigBackupSummary(
+        std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            profile::SandboxRoot::validateComponent(snapshotName);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        ConfigBackupInfo info;
+        info.name = std::string(snapshotName);
+        try {
+            auto loaded = store_.loadConfigBackup(snapshotName);
+            if (!loaded.has_value()) {
+                return std::nullopt;
+            }
+            const auto sum = loaded->summary();
+            info.activeSettingCount = sum.activeSettingCount;
+            info.activeBindCount = sum.activeBindCount;
+            info.activeLayoutCount = sum.activeLayoutCount;
+            info.commentCount = sum.commentCount;
+            info.valid = true;
+        } catch (const std::exception& ex) {
+            info.valid = false;
+            info.error = ex.what();
+        }
+        return info;
+    }
+
+    // Builds a renderer-agnostic summary view model for a single config backup snapshot.
+    // Returns std::nullopt if the backup name is invalid or the backup does not exist.
+    std::optional<ScreenViewModel> buildConfigBackupSummaryViewModel(
+        std::string_view snapshotName) const {
+        const auto info = loadConfigBackupSummary(snapshotName);
+        if (!info.has_value()) {
+            return std::nullopt;
+        }
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::MainMenu;
+        vm.screenKey = "config_backup_summary";
+        vm.title = info->name;
+        vm.summaryLines.push_back("Backup: " + info->name + ".cfg");
+        if (info->valid) {
+            vm.summaryLines.push_back("Status: Valid");
+            auto addCountRow = [&](std::string id, std::string label, std::size_t count) {
+                ScreenRow row;
+                row.id = std::move(id);
+                row.title = std::move(label);
+                row.value = std::to_string(count);
+                vm.rows.push_back(std::move(row));
+            };
+            addCountRow("active_settings", "Active settings", info->activeSettingCount);
+            addCountRow("active_binds", "Active binds", info->activeBindCount);
+            addCountRow("active_layouts", "Active layouts", info->activeLayoutCount);
+            if (info->commentCount > 0u) {
+                addCountRow("comments", "Comments", info->commentCount);
+            }
+        } else {
+            const std::string err = hasNonWhitespace(info->error)
+                                        ? info->error
+                                        : std::string("Invalid config backup");
+            vm.summaryLines.push_back("Status: Corrupt");
+            ScreenRow errRow;
+            errRow.id = "error";
+            errRow.title = "Corrupt backup";
+            errRow.subtitle = err;
+            errRow.badge = "Corrupt";
+            errRow.locked = true;
+            errRow.lockReason = err;
+            vm.rows.push_back(std::move(errRow));
+        }
+        ScreenAction backAction;
+        backAction.id = "back";
+        backAction.label = "Back";
+        backAction.enabled = true;
+        backAction.targetScreen = ScreenId::MainMenu;
+        backAction.tooltip = std::string(kReturnToMainMenuTip);
+        vm.actions.push_back(std::move(backAction));
+        return vm;
+    }
+
     // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
     // Returns std::nullopt if the backup is missing, invalid, or unreadable.
     std::optional<ScreenViewModel> buildConfigBackupDiffViewModel(
@@ -1915,6 +2041,30 @@ public:
             }
             return buildConfigDiffViewModel(*backup,
                                             "Config Differences vs " + std::string(snapshotName));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds a unified diff view model comparing two saved config backup snapshots inside
+    // config_backups/ without throwing on missing, invalid, or corrupt snapshots.
+    // Returns std::nullopt if either snapshot name is invalid/missing or cannot be parsed.
+    std::optional<ScreenViewModel> buildConfigBackupsDiffViewModel(
+        std::string_view baseSnapshot,
+        std::string_view otherSnapshot) const {
+        if (!hasNonWhitespace(baseSnapshot) || !hasNonWhitespace(otherSnapshot)) {
+            return std::nullopt;
+        }
+        try {
+            auto base = store_.loadConfigBackup(baseSnapshot);
+            auto other = store_.loadConfigBackup(otherSnapshot);
+            if (!base.has_value() || !other.has_value()) {
+                return std::nullopt;
+            }
+            return formatConfigDiffViewModel(*base, *other,
+                                             "Config Backup Differences: " +
+                                                 std::string(baseSnapshot) + " vs " +
+                                                 std::string(otherSnapshot));
         } catch (const std::exception&) {
             return std::nullopt;
         }
