@@ -1077,4 +1077,111 @@ struct CallBoxVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Binoculars / Optics HUD & equip command constants
+// Grounded in original binary strings:
+//   - "usebinoculars"   (0x005EF608 / 0x005F74D8 / 0x005FA238 / 0x005FB1D0)
+//   - "usenightvision"  (0x005EF5EC / 0x005F74E8 / 0x005FA248 / 0x005FB11C)
+//   - "usethermal"      (0x005EF5FC / 0x005F74F8 / 0x005FA258 / 0x005FB15C)
+//   - "binoculardino"   (0x005EEAA0)
+//   - "layout h binocinfo"                          (0x005F16A4 / 0x005F1710)
+//   - "layout s binocinfo screens.scr:hiresbinoc"   (0x005F16B8)
+//   - "layout s binocinfo screens.scr:lowresbinoc"  (0x005F16E4)
+//   - "crosshair_binoculars"                        (0x005F1BA4)
+//   - "crosshair_scope"                             (0x005F1B74)
+//   - "crosshair_indicator"                         (0x005F1B2C)
+//   - "MiscTextures-thermal--24-0"                  (0x005FF810)
+//   - "TSUBlips-tsu_blip_dino--24-0"                (0x005F2534)
+//   - "set weapon TSU"                              (0x005F749C / 0x005FA1FC)
+//   - "set weapon callbox"                          (0x005F74AC / 0x005FA20C)
+//   - "set weapon StasisMine"                       (0x005F74C0 / 0x005FA220)
+// ---------------------------------------------------------------------------
+inline constexpr std::string_view kStockBinocUseCmd = "usebinoculars";
+inline constexpr std::string_view kStockBinocNightVisionCmd = "usenightvision";
+inline constexpr std::string_view kStockBinocThermalCmd = "usethermal";
+inline constexpr std::string_view kStockBinocDinoCvar = "binoculardino";
+inline constexpr std::string_view kStockBinocHideLayoutCmd = "layout h binocinfo";
+inline constexpr std::string_view kStockBinocHiResLayoutCmd = "layout s binocinfo screens.scr:hiresbinoc";
+inline constexpr std::string_view kStockBinocLowResLayoutCmd = "layout s binocinfo screens.scr:lowresbinoc";
+inline constexpr std::string_view kStockBinocCrosshairModel = "crosshair_binoculars";
+inline constexpr std::string_view kStockScopeCrosshairModel = "crosshair_scope";
+inline constexpr std::string_view kStockCrosshairIndicatorName = "crosshair_indicator";
+inline constexpr std::string_view kStockThermalTextureKey = "MiscTextures-thermal--24-0";
+inline constexpr std::string_view kStockTsuBlipDinoTextureKey = "TSUBlips-tsu_blip_dino--24-0";
+inline constexpr std::string_view kStockSetWeaponTsuCmd = "set weapon TSU";
+inline constexpr std::string_view kStockSetWeaponCallBoxCmd = "set weapon callbox";
+inline constexpr std::string_view kStockSetWeaponStasisMineCmd = "set weapon StasisMine";
+
+enum class BinocHudMode : std::uint8_t {
+    Hidden = 0,
+    LowRes = 1,
+    HiRes = 2,
+};
+
+struct BinocVisualState {
+    OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
+    bool hiResHud = true;
+    std::string targetDinoName{};
+
+    bool isActive() const noexcept {
+        return activeOptic != OpticsOverlayKind::None;
+    }
+
+    BinocHudMode hudMode() const noexcept {
+        if (!isActive()) {
+            return BinocHudMode::Hidden;
+        }
+        return hiResHud ? BinocHudMode::HiRes : BinocHudMode::LowRes;
+    }
+
+    std::string_view activeLayoutCmd() const noexcept {
+        switch (hudMode()) {
+            case BinocHudMode::Hidden: return kStockBinocHideLayoutCmd;
+            case BinocHudMode::LowRes: return kStockBinocLowResLayoutCmd;
+            case BinocHudMode::HiRes:  return kStockBinocHiResLayoutCmd;
+        }
+        return kStockBinocHideLayoutCmd;
+    }
+
+    std::string_view crosshairModel() const noexcept {
+        return isActive() ? kStockBinocCrosshairModel : std::string_view{};
+    }
+
+    std::string_view opticsTextureKey() const noexcept {
+        return (activeOptic == OpticsOverlayKind::ThermalOptics) ? kStockThermalTextureKey : std::string_view{};
+    }
+
+    void setTargetDino(std::string_view dinoName) {
+        targetDinoName.assign(dinoName.data(), dinoName.size());
+    }
+
+    // Handles "usebinoculars", "usenightvision", "usethermal" toggles.
+    // Returns 1 if the command changed optic state, 0 otherwise.
+    std::int32_t handleCommand(std::string_view cmd) noexcept {
+        const std::string low = detail::toLowerAscii(cmd);
+        OpticsOverlayKind requested = OpticsOverlayKind::None;
+        if (low == kStockBinocUseCmd) {
+            requested = OpticsOverlayKind::Binoculars;
+        } else if (low == kStockBinocNightVisionCmd) {
+            requested = OpticsOverlayKind::NightVision;
+        } else if (low == kStockBinocThermalCmd) {
+            requested = OpticsOverlayKind::ThermalOptics;
+        } else {
+            return 0;
+        }
+        activeOptic = (activeOptic == requested) ? OpticsOverlayKind::None : requested;
+        return 1;
+    }
+
+    void syncToCrosshair(CrosshairVisualState& crosshair) const noexcept {
+        crosshair.isBinoculars = isActive();
+    }
+
+    void reset() {
+        activeOptic = OpticsOverlayKind::None;
+        hiResHud = true;
+        targetDinoName.clear();
+    }
+};
+
 } // namespace pp::visuals

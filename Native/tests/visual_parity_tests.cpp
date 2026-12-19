@@ -6480,6 +6480,73 @@ void testCallBoxAndScopeCmdSynthetic() {
           "CallBox reset clears state");
 }
 
+void testBinocAndEquipCmdSynthetic() {
+    using namespace pp::visuals;
+
+    check(kStockBinocUseCmd == "usebinoculars", "usebinoculars command matches 0x005EF608");
+    check(kStockBinocNightVisionCmd == "usenightvision", "usenightvision command matches 0x005EF5EC");
+    check(kStockBinocThermalCmd == "usethermal", "usethermal command matches 0x005EF5FC");
+    check(kStockBinocDinoCvar == "binoculardino", "binoculardino cvar matches 0x005EEAA0");
+    check(kStockBinocHideLayoutCmd == "layout h binocinfo", "binocinfo hide layout matches 0x005F16A4");
+    check(kStockBinocHiResLayoutCmd == "layout s binocinfo screens.scr:hiresbinoc",
+          "binocinfo hi-res layout matches 0x005F16B8");
+    check(kStockBinocLowResLayoutCmd == "layout s binocinfo screens.scr:lowresbinoc",
+          "binocinfo low-res layout matches 0x005F16E4");
+    check(kStockBinocCrosshairModel == "crosshair_binoculars", "crosshair_binoculars matches 0x005F1BA4");
+    check(kStockScopeCrosshairModel == "crosshair_scope", "crosshair_scope matches 0x005F1B74");
+    check(kStockCrosshairIndicatorName == "crosshair_indicator", "crosshair_indicator matches 0x005F1B2C");
+    check(kStockThermalTextureKey == "MiscTextures-thermal--24-0", "thermal texture key matches 0x005FF810");
+    check(kStockTsuBlipDinoTextureKey == "TSUBlips-tsu_blip_dino--24-0", "TSU blip texture key matches 0x005F2534");
+    check(kStockSetWeaponTsuCmd == "set weapon TSU", "set weapon TSU matches 0x005F749C");
+    check(kStockSetWeaponCallBoxCmd == "set weapon callbox", "set weapon callbox matches 0x005F74AC");
+    check(kStockSetWeaponStasisMineCmd == "set weapon StasisMine", "set weapon StasisMine matches 0x005F74C0");
+
+    BinocVisualState binoc{};
+    CrosshairVisualState crosshair{};
+    check(!binoc.isActive() && binoc.hudMode() == BinocHudMode::Hidden &&
+              binoc.activeLayoutCmd() == kStockBinocHideLayoutCmd && binoc.crosshairModel().empty(),
+          "BinocVisualState starts hidden");
+
+    check(binoc.handleCommand("unknowncmd") == 0 && !binoc.isActive(),
+          "BinocVisualState ignores unknown commands");
+
+    check(binoc.handleCommand("usebinoculars") == 1 && binoc.activeOptic == OpticsOverlayKind::Binoculars &&
+              binoc.hudMode() == BinocHudMode::HiRes &&
+              binoc.activeLayoutCmd() == kStockBinocHiResLayoutCmd &&
+              binoc.crosshairModel() == kStockBinocCrosshairModel && binoc.opticsTextureKey().empty(),
+          "usebinoculars activates hi-res binoculars HUD");
+
+    binoc.hiResHud = false;
+    check(binoc.hudMode() == BinocHudMode::LowRes &&
+              binoc.activeLayoutCmd() == kStockBinocLowResLayoutCmd,
+          "low-res binoculars HUD selects lowresbinoc layout");
+
+    binoc.setTargetDino("TRex");
+    binoc.syncToCrosshair(crosshair);
+    check(binoc.targetDinoName == "TRex" && crosshair.isBinoculars,
+          "BinocVisualState syncs target dino and crosshair flag");
+
+    check(binoc.handleCommand("usethermal") == 1 && binoc.activeOptic == OpticsOverlayKind::ThermalOptics &&
+              binoc.opticsTextureKey() == kStockThermalTextureKey,
+          "usethermal switches optic to ThermalOptics and binds thermal texture key");
+
+    check(binoc.handleCommand("usenightvision") == 1 && binoc.activeOptic == OpticsOverlayKind::NightVision &&
+              binoc.opticsTextureKey().empty(),
+          "usenightvision switches optic to NightVision");
+
+    check(binoc.handleCommand("usenightvision") == 1 && !binoc.isActive() &&
+              binoc.hudMode() == BinocHudMode::Hidden,
+          "repeating active optic command toggles binoculars off");
+
+    binoc.syncToCrosshair(crosshair);
+    check(!crosshair.isBinoculars, "syncToCrosshair clears isBinoculars when hidden");
+
+    binoc.handleCommand("usebinoculars");
+    binoc.reset();
+    check(!binoc.isActive() && binoc.hiResHud && binoc.targetDinoName.empty(),
+          "BinocVisualState reset restores defaults");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6580,6 +6647,7 @@ int main(int argc, char** argv) {
         testEquipDeployParitySynthetic();
         testMaterialTagExtendedKeysSynthetic();
         testCallBoxAndScopeCmdSynthetic();
+        testBinocAndEquipCmdSynthetic();
     }
 
     if (g_failures != 0) {
