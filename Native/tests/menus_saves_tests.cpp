@@ -20107,6 +20107,70 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
     context->Unmap(cleanup.staging, 0u);
     pp::require(countNonBlackPixels(hookPx) > 5000u,
                 "MenusSavesGameLoopHook auto-render must produce visible non-black pixels");
+
+    auto verifyHookScreenRenders = [&](const char* label, ScreenId expectedScreen) {
+        const std::string tag = label;
+        pp::require(live.currentScreen() == expectedScreen,
+                    (tag + ": unexpected active screen").c_str());
+        context->ClearRenderTargetView(cleanup.rtv, clearBlack);
+        const std::uint64_t beforeFrames = autoHook.rasterFramesSubmitted();
+        autoHook.onRenderOverlay(hookCtx);
+        pp::require(autoHook.lastRasterDrawCallCount() == 1u &&
+                        autoHook.rasterFramesSubmitted() == beforeFrames + 1u &&
+                        autoHook.lastRasterError().empty(),
+                    (tag + ": must render in 1 D3D11 draw call without error").c_str());
+        context->CopyResource(cleanup.staging, cleanup.rt);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        pp::require(SUCCEEDED(context->Map(cleanup.staging, 0u, D3D11_MAP_READ, 0u, &m)),
+                    (tag + ": staging Map must succeed").c_str());
+        std::vector<std::uint8_t> px(
+            static_cast<std::size_t>(kW) * static_cast<std::size_t>(kH) * 4u, 0u);
+        for (std::size_t y = 0u; y < static_cast<std::size_t>(kH); ++y) {
+            std::memcpy(px.data() + y * static_cast<std::size_t>(kW) * 4u,
+                        static_cast<const std::uint8_t*>(m.pData) + y * m.RowPitch,
+                        static_cast<std::size_t>(kW) * 4u);
+        }
+        context->Unmap(cleanup.staging, 0u);
+        pp::require(countNonBlackPixels(px) > 5000u,
+                    (tag + ": must produce visible non-black pixels").c_str());
+    };
+
+    pp::require(live.createAndSelectProfile("WarpHunter"),
+                "WARP sweep: createAndSelectProfile must succeed");
+    pp::require(live.openContractSelect(), "WARP sweep: openContractSelect must succeed");
+    verifyHookScreenRenders("ContractSelect", ScreenId::ContractSelect);
+    pp::require(live.openLoadoutStore(), "WARP sweep: openLoadoutStore must succeed");
+    verifyHookScreenRenders("LoadoutStore", ScreenId::LoadoutStore);
+    pp::require(live.returnToMainMenu() && live.openTrophyRoom(),
+                "WARP sweep: openTrophyRoom must succeed");
+    verifyHookScreenRenders("TrophyRoom", ScreenId::TrophyRoom);
+
+    // Live hunt should suppress menu overlay draw calls; PauseMenu should render again.
+    pp::require(live.returnToMainMenu() && live.openContractSelect() &&
+                    live.selectContract("Mission11") &&
+                    live.openHuntBriefing(),
+                "WARP sweep: openHuntBriefing must succeed");
+    verifyHookScreenRenders("HuntBriefing", ScreenId::HuntBriefing);
+    pp::require(live.beginHuntLoad(), "WARP sweep: beginHuntLoad must succeed");
+    verifyHookScreenRenders("Loading", ScreenId::Loading);
+    pp::require(live.finishHuntLoad(), "WARP sweep: finishHuntLoad must succeed");
+    pp::require(live.isInLiveHunt(), "WARP sweep: must be in LiveHunt");
+    autoHook.onRenderOverlay(hookCtx);
+    pp::require(autoHook.lastRasterDrawCallCount() == 0u,
+                "WARP sweep: active InHunt must not render menu overlay");
+    pp::require(live.openPauseMenu(), "WARP sweep: openPauseMenu must succeed");
+    verifyHookScreenRenders("PauseMenu", ScreenId::InHunt);
+
+    // Finish hunt -> PostHuntSummary renders cleanly.
+    pp::require(live.resumeHunt(), "WARP sweep: resumeHunt must succeed");
+    pp::ui::PostHuntOutcome warpOut{};
+    warpOut.succeeded = true;
+    warpOut.missionObjectName = "Mission11";
+    warpOut.prizeMoney = 500;
+    pp::require(live.menu().completeHuntAndSave(warpOut, false).ok,
+                "WARP sweep: completeHuntAndSave must succeed");
+    verifyHookScreenRenders("PostHuntSummary", ScreenId::PostHuntSummary);
+
     autoHook.onShutdown();
     pp::require(!autoHook.isRasterizerInitialized(),
                 "MenusSavesGameLoopHook::onShutdown must release MenuD3D11Rasterizer");
