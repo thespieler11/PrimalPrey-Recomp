@@ -16629,6 +16629,150 @@ void testMenuControllerProfileBackupAndEpisodeMarkerTrimming() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuControllerRemainingInputTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_ctrl_remaining_trim";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot);
+
+    SandboxRoot root = SandboxRoot::fromPath(tempRoot);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    DinopediaCatalog dinopedia = DinopediaCatalog::buildFromSss(
+        "object Allosaurus\n"
+        "{\n"
+        "  set name \"Allosaurus\"\n"
+        "  set weight 2500\n"
+        "}\n");
+    MenuController ctrl(store, catalog, &dinopedia);
+
+    // Create hunter, add trophies, and save a backup snapshot.
+    pp::require(ctrl.createHunter("  HunterA  ", true).ok &&
+                    ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "HunterA" &&
+                    ctrl.lastStatusMessage() == "Created hunter HunterA",
+                "ctrl-rem-trim: createHunter trims hunterName");
+    {
+        auto& active = *ctrl.flow().activeProfile();
+        TrophyRecord t1;
+        t1.species = "Allosaurus";
+        t1.sex = "male";
+        t1.weight = 1200;
+        TrophyRecord t2;
+        t2.species = "Allosaurus";
+        t2.sex = "female";
+        t2.weight = 800;
+        active.trophies.push_back(t1);
+        active.trophies.push_back(t2);
+        pp::require(ctrl.saveActiveHunter().ok, "ctrl-rem-trim: saveActiveHunter");
+    }
+    pp::require(ctrl.backupHunter("HunterA", "snapA").ok, "ctrl-rem-trim: backupHunter");
+
+    // Trophy room inspection & species helpers trim all inputs.
+    const auto activeGallery = TrophyRoomGallery::build(ctrl.flow().activeProfile()->trophies);
+    const std::string actor0 = activeGallery.signs()[0].actorName;
+    const std::string actor1 = activeGallery.signs()[1].actorName;
+    pp::require(!ctrl.inspectHunterTrophyActor(" \t ", actor0).has_value() &&
+                    !ctrl.inspectHunterTrophyActor("HunterA", " \t ").has_value() &&
+                    ctrl.inspectHunterTrophyActor("  HunterA  ", "  " + actor0 + "  ").has_value(),
+                "ctrl-rem-trim: inspectHunterTrophyActor trims args");
+    pp::require(!ctrl.inspectProfileBackupTrophyActor(" \t ", actor0).has_value() &&
+                    !ctrl.inspectProfileBackupTrophyActor("snapA", " \t ").has_value() &&
+                    ctrl.inspectProfileBackupTrophyActor("  snapA  ", "  " + actor0 + "  ").has_value(),
+                "ctrl-rem-trim: inspectProfileBackupTrophyActor trims args");
+    pp::require(!ctrl.heaviestActiveTrophyForSpecies(" \t ").has_value() &&
+                    ctrl.heaviestActiveTrophyForSpecies("  Allosaurus  ").has_value() &&
+                    ctrl.heaviestActiveTrophyForSpecies("  Allosaurus  ")->actorName == actor0,
+                "ctrl-rem-trim: heaviestActiveTrophyForSpecies trims species");
+    pp::require(!ctrl.heaviestHunterTrophyForSpecies(" \t ", "Allosaurus").has_value() &&
+                    !ctrl.heaviestHunterTrophyForSpecies("HunterA", " \t ").has_value() &&
+                    ctrl.heaviestHunterTrophyForSpecies("  HunterA  ", "  Allosaurus  ").has_value(),
+                "ctrl-rem-trim: heaviestHunterTrophyForSpecies trims args");
+    pp::require(!ctrl.heaviestProfileBackupTrophyForSpecies(" \t ", "Allosaurus").has_value() &&
+                    !ctrl.heaviestProfileBackupTrophyForSpecies("snapA", " \t ").has_value() &&
+                    ctrl.heaviestProfileBackupTrophyForSpecies("  snapA  ", "  Allosaurus  ").has_value(),
+                "ctrl-rem-trim: heaviestProfileBackupTrophyForSpecies trims args");
+    pp::require(!ctrl.lightestActiveTrophyForSpecies(" \t ").has_value() &&
+                    ctrl.lightestActiveTrophyForSpecies("  Allosaurus  ").has_value() &&
+                    ctrl.lightestActiveTrophyForSpecies("  Allosaurus  ")->actorName == actor1,
+                "ctrl-rem-trim: lightestActiveTrophyForSpecies trims species");
+    pp::require(!ctrl.lightestHunterTrophyForSpecies(" \t ", "Allosaurus").has_value() &&
+                    !ctrl.lightestHunterTrophyForSpecies("HunterA", " \t ").has_value() &&
+                    ctrl.lightestHunterTrophyForSpecies("  HunterA  ", "  Allosaurus  ").has_value(),
+                "ctrl-rem-trim: lightestHunterTrophyForSpecies trims args");
+    pp::require(!ctrl.lightestProfileBackupTrophyForSpecies(" \t ", "Allosaurus").has_value() &&
+                    !ctrl.lightestProfileBackupTrophyForSpecies("snapA", " \t ").has_value() &&
+                    ctrl.lightestProfileBackupTrophyForSpecies("  snapA  ", "  Allosaurus  ").has_value(),
+                "ctrl-rem-trim: lightestProfileBackupTrophyForSpecies trims args");
+
+    // Dinopedia lookup trims species name.
+    pp::require(ctrl.inspectDinopediaSpecies(" \t ") == nullptr &&
+                    ctrl.inspectDinopediaSpecies("  Allosaurus  ") != nullptr,
+                "ctrl-rem-trim: inspectDinopediaSpecies trims speciesName");
+
+    // Profile selection, copy, rename, summary/state loaders, and delete request trim names.
+    pp::require(ctrl.selectHunter(" \tHunterA\t").ok &&
+                    ctrl.lastStatusMessage() == "Selected hunter HunterA",
+                "ctrl-rem-trim: selectHunter trims hunterName");
+    pp::require(ctrl.loadProfileSummary("  HunterA  ").has_value() &&
+                    ctrl.loadProfileState("  HunterA  ").has_value() &&
+                    ctrl.loadProfileBackupSummary("  snapA  ").has_value() &&
+                    ctrl.loadProfileBackupState("  snapA  ").has_value(),
+                "ctrl-rem-trim: profile summary/state loaders trim names");
+    pp::require(!ctrl.loadProfileSummary(" \t ").has_value() &&
+                    !ctrl.loadProfileState(" \t ").has_value() &&
+                    !ctrl.loadProfileBackupSummary(" \t ").has_value() &&
+                    !ctrl.loadProfileBackupState(" \t ").has_value(),
+                "ctrl-rem-trim: profile summary/state loaders reject blank names");
+    pp::require(ctrl.copyHunter("  HunterA  ", "  HunterB  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied hunter HunterA to HunterB" &&
+                    store.profileExists("HunterB"),
+                "ctrl-rem-trim: copyHunter trims args");
+    pp::require(ctrl.renameHunter("  HunterB  ", "  HunterC  ").ok &&
+                    ctrl.lastStatusMessage() == "Renamed hunter HunterB to HunterC" &&
+                    store.profileExists("HunterC"),
+                "ctrl-rem-trim: renameHunter trims args");
+    pp::require(!ctrl.requestDeleteHunter(" \t ").ok &&
+                    ctrl.requestDeleteHunter("  HunterC  ").ok &&
+                    ctrl.pendingDeleteHunter() == "HunterC",
+                "ctrl-rem-trim: requestDeleteHunter trims name and rejects whitespace-only");
+    ctrl.cancelDeleteHunter();
+
+    // Setting, bind, and layout lookup helpers trim keys/targets/modes/screenRefs.
+    pp::require(ctrl.setSetting("cl_fov", "95").ok &&
+                    ctrl.hasSettingKey("  cl_fov  ") &&
+                    !ctrl.hasSettingKey(" \t "),
+                "ctrl-rem-trim: hasSettingKey trims key");
+    pp::require(ctrl.setControlBind("SPACE", "+jump", "+alt").ok &&
+                    ctrl.bindForKey("  SPACE  ").has_value() &&
+                    ctrl.hasSecondaryControlBind("  SPACE  ") &&
+                    !ctrl.bindForKey(" \t ").has_value() &&
+                    !ctrl.hasSecondaryControlBind(" \t "),
+                "ctrl-rem-trim: bindForKey and hasSecondaryControlBind trim key");
+    pp::require(ctrl.setLayoutDirective("s", "screen:mainmenu", "mainmenu.scr").ok &&
+                    ctrl.layoutForTarget("  screen:mainmenu  ").has_value() &&
+                    ctrl.hasLayoutTarget("  screen:mainmenu  ") &&
+                    ctrl.layoutTargetsForMode("  s  ").size() == 1u &&
+                    ctrl.layoutTargetsForScreenRef("  mainmenu.scr  ").size() == 1u &&
+                    ctrl.isScreenRefUsed("  mainmenu.scr  ") &&
+                    ctrl.countLayoutsForScreenRef("  mainmenu.scr  ") == 1u &&
+                    ctrl.countLayoutsForMode("  s  ") == 1u &&
+                    !ctrl.layoutForTarget(" \t ").has_value() &&
+                    !ctrl.hasLayoutTarget(" \t ") &&
+                    ctrl.layoutTargetsForMode(" \t ").empty() &&
+                    ctrl.layoutTargetsForScreenRef(" \t ").empty() &&
+                    !ctrl.isScreenRefUsed(" \t ") &&
+                    ctrl.countLayoutsForScreenRef(" \t ") == 0u &&
+                    ctrl.countLayoutsForMode(" \t ") == 0u,
+                "ctrl-rem-trim: layout lookup helpers trim inputs");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16779,6 +16923,7 @@ int main(int argc, char** argv) {
         testMenuControllerLayoutMutatorTrimming();
         testMenuControllerConfigBackupAndPrefixTrimming();
         testMenuControllerProfileBackupAndEpisodeMarkerTrimming();
+        testMenuControllerRemainingInputTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

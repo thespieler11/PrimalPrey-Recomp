@@ -109,15 +109,17 @@ public:
     // the specified actor name, or std::nullopt if blank, missing, corrupt, or unmatched.
     std::optional<TrophyRoomInfoCard> inspectHunterTrophyActor(std::string_view hunterName,
                                                                std::string_view actorName) const {
-        if (!hasNonWhitespace(actorName)) {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedActor = trimAscii(actorName);
+        if (trimmedHunter.empty() || trimmedActor.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileState(hunterName);
+        const auto state = loadProfileState(trimmedHunter);
         if (!state.has_value()) {
             return std::nullopt;
         }
         const auto gallery = TrophyRoomGallery::build(state->trophies);
-        return gallery.buildInfoCardByActor(actorName);
+        return gallery.buildInfoCardByActor(trimmedActor);
     }
 
     // Loads a profile backup snapshot from disk and returns the Trophy Room info
@@ -125,15 +127,17 @@ public:
     std::optional<TrophyRoomInfoCard> inspectProfileBackupTrophyActor(
         std::string_view snapshotName,
         std::string_view actorName) const {
-        if (!hasNonWhitespace(actorName)) {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        const std::string_view trimmedActor = trimAscii(actorName);
+        if (trimmedSnapshot.empty() || trimmedActor.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileBackupState(snapshotName);
+        const auto state = loadProfileBackupState(trimmedSnapshot);
         if (!state.has_value()) {
             return std::nullopt;
         }
         const auto gallery = TrophyRoomGallery::build(state->trophies);
-        return gallery.buildInfoCardByActor(actorName);
+        return gallery.buildInfoCardByActor(trimmedActor);
     }
 
     // Builds a Trophy Room view model for the active in-memory profile without
@@ -518,10 +522,11 @@ public:
     // species is blank/whitespace, or no matching trophy exists.
     std::optional<TrophyRoomInfoCard> heaviestActiveTrophyForSpecies(
         std::string_view species) const {
-        if (!flow_.activeProfile().has_value() || !hasNonWhitespace(species)) {
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (!flow_.activeProfile().has_value() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        return heaviestTrophyForSpeciesIn(*flow_.activeProfile(), species);
+        return heaviestTrophyForSpeciesIn(*flow_.activeProfile(), trimmedSpecies);
     }
 
     // Returns the Trophy Room info card for the heaviest trophy of the given
@@ -529,14 +534,16 @@ public:
     std::optional<TrophyRoomInfoCard> heaviestHunterTrophyForSpecies(
         std::string_view hunterName,
         std::string_view species) const {
-        if (!hasNonWhitespace(species)) {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (trimmedHunter.empty() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileState(hunterName);
+        const auto state = loadProfileState(trimmedHunter);
         if (!state.has_value()) {
             return std::nullopt;
         }
-        return heaviestTrophyForSpeciesIn(*state, species);
+        return heaviestTrophyForSpeciesIn(*state, trimmedSpecies);
     }
 
     // Returns the Trophy Room info card for the heaviest trophy of the given
@@ -544,14 +551,16 @@ public:
     std::optional<TrophyRoomInfoCard> heaviestProfileBackupTrophyForSpecies(
         std::string_view snapshotName,
         std::string_view species) const {
-        if (!hasNonWhitespace(species)) {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (trimmedSnapshot.empty() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileBackupState(snapshotName);
+        const auto state = loadProfileBackupState(trimmedSnapshot);
         if (!state.has_value()) {
             return std::nullopt;
         }
-        return heaviestTrophyForSpeciesIn(*state, species);
+        return heaviestTrophyForSpeciesIn(*state, trimmedSpecies);
     }
 
     // Returns the Trophy Room info card for the lightest trophy of the given
@@ -559,10 +568,11 @@ public:
     // species is blank/whitespace, or no matching trophy exists.
     std::optional<TrophyRoomInfoCard> lightestActiveTrophyForSpecies(
         std::string_view species) const {
-        if (!flow_.activeProfile().has_value() || !hasNonWhitespace(species)) {
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (!flow_.activeProfile().has_value() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        return lightestTrophyForSpeciesIn(*flow_.activeProfile(), species);
+        return lightestTrophyForSpeciesIn(*flow_.activeProfile(), trimmedSpecies);
     }
 
     // Returns the Trophy Room info card for the lightest trophy of the given
@@ -570,14 +580,16 @@ public:
     std::optional<TrophyRoomInfoCard> lightestHunterTrophyForSpecies(
         std::string_view hunterName,
         std::string_view species) const {
-        if (!hasNonWhitespace(species)) {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (trimmedHunter.empty() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileState(hunterName);
+        const auto state = loadProfileState(trimmedHunter);
         if (!state.has_value()) {
             return std::nullopt;
         }
-        return lightestTrophyForSpeciesIn(*state, species);
+        return lightestTrophyForSpeciesIn(*state, trimmedSpecies);
     }
 
     // Returns the Trophy Room info card for the lightest trophy of the given
@@ -585,14 +597,16 @@ public:
     std::optional<TrophyRoomInfoCard> lightestProfileBackupTrophyForSpecies(
         std::string_view snapshotName,
         std::string_view species) const {
-        if (!hasNonWhitespace(species)) {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        const std::string_view trimmedSpecies = trimAscii(species);
+        if (trimmedSnapshot.empty() || trimmedSpecies.empty()) {
             return std::nullopt;
         }
-        const auto state = loadProfileBackupState(snapshotName);
+        const auto state = loadProfileBackupState(trimmedSnapshot);
         if (!state.has_value()) {
             return std::nullopt;
         }
-        return lightestTrophyForSpeciesIn(*state, species);
+        return lightestTrophyForSpeciesIn(*state, trimmedSpecies);
     }
 
     // Builds a most-recently-recorded Trophy Room view model (reverse slot order,
@@ -1667,10 +1681,11 @@ public:
     }
 
     const DinopediaCard* inspectDinopediaSpecies(std::string_view speciesName) const noexcept {
-        if (!dinopedia_ || !hasNonWhitespace(speciesName)) {
+        const std::string_view trimmed = trimAscii(speciesName);
+        if (!dinopedia_ || trimmed.empty()) {
             return nullptr;
         }
-        return dinopedia_->find(speciesName);
+        return dinopedia_->find(trimmed);
     }
 
     // Load last_hunter from config.cfg inside the sandbox, if present.
@@ -1680,72 +1695,76 @@ public:
 
     TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmedName = trimAscii(hunterName);
+        if (trimmedName.empty()) {
             return failAndTrace(cur, cur, "create", hunterName, "hunter name must not be empty");
         }
         try {
-            profile::SandboxRoot::validateComponent(hunterName);
+            profile::SandboxRoot::validateComponent(trimmedName);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "create", hunterName, ex.what());
+            return failAndTrace(cur, cur, "create", trimmedName, ex.what());
         }
 
         HunterProfileState state;
-        state.name = std::string(hunterName);
+        state.name = std::string(trimmedName);
         try {
             if (selectAndSave) {
                 profile::saveProfileState(store_, state, true);
                 const TransitionResult res = flow_.selectProfile(std::move(state));
                 if (!res.ok) {
-                    return failAndTrace(cur, flow_.currentScreen(), "create", hunterName, res.error);
+                    return failAndTrace(cur, flow_.currentScreen(), "create", trimmedName,
+                                        res.error);
                 }
-                lastStatus_ = "Created hunter " + std::string(hunterName);
-                recordTrace(cur, flow_.currentScreen(), "create", hunterName, true, lastStatus_);
+                lastStatus_ = "Created hunter " + std::string(trimmedName);
+                recordTrace(cur, flow_.currentScreen(), "create", trimmedName, true, lastStatus_);
                 return res;
             }
             profile::saveProfileState(store_, state, false);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, flow_.currentScreen(), "create", hunterName, ex.what());
+            return failAndTrace(cur, flow_.currentScreen(), "create", trimmedName, ex.what());
         }
-        lastStatus_ = "Created hunter " + std::string(hunterName);
-        recordTrace(cur, flow_.currentScreen(), "create", hunterName, true, lastStatus_);
+        lastStatus_ = "Created hunter " + std::string(trimmedName);
+        recordTrace(cur, flow_.currentScreen(), "create", trimmedName, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult selectHunter(std::string_view hunterName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmedName = trimAscii(hunterName);
+        if (trimmedName.empty()) {
             return failAndTrace(cur, cur, "select_profile", hunterName,
                                 "hunter name must not be empty");
         }
         try {
-            profile::SandboxRoot::validateComponent(hunterName);
+            profile::SandboxRoot::validateComponent(trimmedName);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "select_profile", hunterName, ex.what());
+            return failAndTrace(cur, cur, "select_profile", trimmedName, ex.what());
         }
         std::optional<HunterProfileState> loaded;
         try {
-            loaded = profile::loadProfileState(store_, hunterName);
+            loaded = profile::loadProfileState(store_, trimmedName);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "select_profile", hunterName, ex.what());
+            return failAndTrace(cur, cur, "select_profile", trimmedName, ex.what());
         }
         if (!loaded.has_value()) {
-            return failAndTrace(cur, cur, "select_profile", hunterName,
-                                "profile not found: " + std::string(hunterName));
+            return failAndTrace(cur, cur, "select_profile", trimmedName,
+                                "profile not found: " + std::string(trimmedName));
         }
         try {
             profile::GameConfig cfg = store_.loadConfig();
-            cfg.setLastHunter(hunterName);
+            cfg.setLastHunter(trimmedName);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "select_profile", hunterName, ex.what());
+            return failAndTrace(cur, cur, "select_profile", trimmedName, ex.what());
         }
         pendingDeleteHunter_.reset();
         const TransitionResult res = flow_.selectProfile(std::move(*loaded));
         if (!res.ok) {
-            return failAndTrace(cur, flow_.currentScreen(), "select_profile", hunterName, res.error);
+            return failAndTrace(cur, flow_.currentScreen(), "select_profile", trimmedName,
+                                res.error);
         }
-        lastStatus_ = "Selected hunter " + std::string(hunterName);
-        recordTrace(cur, flow_.currentScreen(), "select_profile", hunterName, true, lastStatus_);
+        lastStatus_ = "Selected hunter " + std::string(trimmedName);
+        recordTrace(cur, flow_.currentScreen(), "select_profile", trimmedName, true, lastStatus_);
         return res;
     }
 
@@ -1758,8 +1777,11 @@ public:
                 return failAndTrace(cur, cur, "delete", hunterName, "no hunter selected to delete");
             }
             effectiveName = flow_.activeProfile()->name;
-        } else if (!hasNonWhitespace(effectiveName)) {
-            return failAndTrace(cur, cur, "delete", hunterName, "hunter name must not be empty");
+        } else {
+            effectiveName = trimAscii(effectiveName);
+            if (effectiveName.empty()) {
+                return failAndTrace(cur, cur, "delete", hunterName, "hunter name must not be empty");
+            }
         }
         try {
             profile::SandboxRoot::validateComponent(effectiveName);
@@ -1836,32 +1858,35 @@ public:
     // source save artifacts. Updates hunter_name in the copied DinoPrefs.txt if present.
     TransitionResult copyHunter(std::string_view sourceName, std::string_view destName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(sourceName)) {
+        const std::string_view trimmedSource = trimAscii(sourceName);
+        const std::string_view trimmedDest = trimAscii(destName);
+        if (trimmedSource.empty()) {
             return failAndTrace(cur, cur, "copy_hunter", sourceName,
                                 "source hunter name must not be empty");
         }
-        if (!hasNonWhitespace(destName)) {
+        if (trimmedDest.empty()) {
             return failAndTrace(cur, cur, "copy_hunter", destName,
                                 "destination hunter name must not be empty");
         }
         try {
-            profile::SandboxRoot::validateComponent(sourceName);
-            profile::SandboxRoot::validateComponent(destName);
+            profile::SandboxRoot::validateComponent(trimmedSource);
+            profile::SandboxRoot::validateComponent(trimmedDest);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "copy_hunter", destName, ex.what());
+            return failAndTrace(cur, cur, "copy_hunter", trimmedDest, ex.what());
         }
         bool copied = false;
         try {
-            copied = store_.copyProfile(sourceName, destName);
+            copied = store_.copyProfile(trimmedSource, trimmedDest);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "copy_hunter", destName, ex.what());
+            return failAndTrace(cur, cur, "copy_hunter", trimmedDest, ex.what());
         }
         if (!copied) {
-            return failAndTrace(cur, cur, "copy_hunter", sourceName,
-                                "profile not found: " + std::string(sourceName));
+            return failAndTrace(cur, cur, "copy_hunter", trimmedSource,
+                                "profile not found: " + std::string(trimmedSource));
         }
-        lastStatus_ = "Copied hunter " + std::string(sourceName) + " to " + std::string(destName);
-        recordTrace(cur, cur, "copy_hunter", destName, true, lastStatus_);
+        lastStatus_ = "Copied hunter " + std::string(trimmedSource) + " to " +
+                      std::string(trimmedDest);
+        recordTrace(cur, cur, "copy_hunter", trimmedDest, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -1869,67 +1894,70 @@ public:
     // config.cfg last_hunter, pending delete confirmation, and active profile state if matched.
     TransitionResult renameHunter(std::string_view oldName, std::string_view newName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldName)) {
+        const std::string_view trimmedOld = trimAscii(oldName);
+        const std::string_view trimmedNew = trimAscii(newName);
+        if (trimmedOld.empty()) {
             return failAndTrace(cur, cur, "rename_hunter", oldName,
                                 "source hunter name must not be empty");
         }
-        if (!hasNonWhitespace(newName)) {
+        if (trimmedNew.empty()) {
             return failAndTrace(cur, cur, "rename_hunter", newName,
                                 "destination hunter name must not be empty");
         }
         try {
-            profile::SandboxRoot::validateComponent(oldName);
-            profile::SandboxRoot::validateComponent(newName);
+            profile::SandboxRoot::validateComponent(trimmedOld);
+            profile::SandboxRoot::validateComponent(trimmedNew);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+            return failAndTrace(cur, cur, "rename_hunter", trimmedNew, ex.what());
         }
 
         // Pre-load and pre-validate config.cfg before renaming the profile directory.
         std::optional<std::string> updatedConfigText;
         std::optional<std::filesystem::path> configPath;
-        if (oldName != newName) {
+        if (trimmedOld != trimmedNew) {
             try {
                 profile::GameConfig cfg = store_.loadConfig();
-                if (cfg.lastHunter() == oldName) {
-                    cfg.setLastHunter(newName);
+                if (cfg.lastHunter() == trimmedOld) {
+                    cfg.setLastHunter(trimmedNew);
                     updatedConfigText = profile::serializeSaveScript(cfg.script);
                     configPath = store_.root().resolveChild(profile::kConfigFileName);
                     profile::detail::requireWriteTargetNotDirectory(*configPath);
                 }
             } catch (const std::exception& ex) {
-                return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+                return failAndTrace(cur, cur, "rename_hunter", trimmedNew, ex.what());
             }
         }
 
         bool renamed = false;
         try {
-            renamed = store_.renameProfile(oldName, newName);
+            renamed = store_.renameProfile(trimmedOld, trimmedNew);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+            return failAndTrace(cur, cur, "rename_hunter", trimmedNew, ex.what());
         }
         if (!renamed) {
-            return failAndTrace(cur, cur, "rename_hunter", oldName,
-                                "profile not found: " + std::string(oldName));
+            return failAndTrace(cur, cur, "rename_hunter", trimmedOld,
+                                "profile not found: " + std::string(trimmedOld));
         }
 
-        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == oldName) {
-            flow_.activeProfile()->name = std::string(newName);
+        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == trimmedOld) {
+            flow_.activeProfile()->name = std::string(trimmedNew);
         }
-        if (pendingDeleteHunter_.has_value() && *pendingDeleteHunter_ == oldName) {
-            pendingDeleteHunter_ = std::string(newName);
+        if (pendingDeleteHunter_.has_value() && *pendingDeleteHunter_ == trimmedOld) {
+            pendingDeleteHunter_ = std::string(trimmedNew);
         }
         if (updatedConfigText.has_value()) {
             try {
                 store_.root().writeTextFileAtomic(*configPath, *updatedConfigText);
             } catch (const std::exception& ex) {
-                return failAndTrace(cur, cur, "rename_hunter", newName,
-                                    "renamed profile '" + std::string(oldName) + "' to '" +
-                                        std::string(newName) +
+                return failAndTrace(cur, cur, "rename_hunter", trimmedNew,
+                                    "renamed profile '" + std::string(trimmedOld) + "' to '" +
+                                        std::string(trimmedNew) +
                                         "', but failed to update config.cfg: " + ex.what());
             }
         }
-        lastStatus_ = "Renamed hunter " + std::string(oldName) + " to " + std::string(newName);
-        recordTrace(cur, cur, "rename_hunter", newName, true, lastStatus_);
+        lastStatus_ = "Renamed hunter " + std::string(trimmedOld) + " to " +
+                      std::string(trimmedNew);
+        recordTrace(cur, cur, "rename_hunter", trimmedNew, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -1956,11 +1984,12 @@ public:
     // Returns a summary for a single profile backup snapshot without throwing.
     std::optional<profile::ProfileSummary> loadProfileBackupSummary(
         std::string_view snapshotName) const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        if (trimmedSnapshot.empty()) {
             return std::nullopt;
         }
         try {
-            auto sum = profile::loadProfileBackupSummary(store_, snapshotName);
+            auto sum = profile::loadProfileBackupSummary(store_, trimmedSnapshot);
             if (!sum.exists) {
                 return std::nullopt;
             }
@@ -1974,11 +2003,12 @@ public:
     // Returns std::nullopt if the hunter name is empty/invalid or the profile does not exist.
     std::optional<profile::ProfileSummary> loadProfileSummary(
         std::string_view hunterName) const {
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        if (trimmedHunter.empty()) {
             return std::nullopt;
         }
         try {
-            auto sum = profile::loadProfileSummary(store_, hunterName);
+            auto sum = profile::loadProfileSummary(store_, trimmedHunter);
             if (!sum.exists) {
                 return std::nullopt;
             }
@@ -1992,11 +2022,12 @@ public:
     // Returns std::nullopt if the hunter name is empty/invalid, missing, or corrupt.
     std::optional<HunterProfileState> loadProfileState(
         std::string_view hunterName) const {
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        if (trimmedHunter.empty()) {
             return std::nullopt;
         }
         try {
-            return profile::loadProfileState(store_, hunterName);
+            return profile::loadProfileState(store_, trimmedHunter);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -2006,11 +2037,12 @@ public:
     // Returns std::nullopt if the snapshot name is empty/invalid, missing, or corrupt.
     std::optional<HunterProfileState> loadProfileBackupState(
         std::string_view snapshotName) const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        if (trimmedSnapshot.empty()) {
             return std::nullopt;
         }
         try {
-            return profile::loadProfileBackupState(store_, snapshotName);
+            return profile::loadProfileBackupState(store_, trimmedSnapshot);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -3348,10 +3380,11 @@ public:
 
     // Returns true if <key> has an active bind with a non-empty secondary command.
     bool hasSecondaryControlBind(std::string_view key) const {
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return false;
         }
-        const auto b = bindForKey(key);
+        const auto b = bindForKey(trimmedKey);
         return b.has_value() && hasNonWhitespace(b->secondaryCommand);
     }
 
@@ -3428,11 +3461,12 @@ public:
 
     // Returns the active `bind` entry for <key> from sandbox config.cfg (nullopt on missing/corrupt config).
     std::optional<ActiveControlBind> bindForKey(std::string_view key) const {
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return std::nullopt;
         }
         try {
-            const auto b = store_.loadConfig().bindForKey(key);
+            const auto b = store_.loadConfig().bindForKey(trimmedKey);
             if (!b.has_value()) {
                 return std::nullopt;
             }
@@ -3482,11 +3516,12 @@ public:
 
     // Returns true if sandbox config.cfg contains a `set` record for <key>.
     bool hasSettingKey(std::string_view key) const {
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return false;
         }
         try {
-            return store_.loadConfig().hasSettingKey(key);
+            return store_.loadConfig().hasSettingKey(trimmedKey);
         } catch (const std::exception&) {
             return false;
         }
@@ -4712,11 +4747,12 @@ public:
     // Returns the active (last-wins) `layout` directive for <target> from sandbox
     // config.cfg (nullopt on missing/corrupt config).
     std::optional<profile::LayoutRecord> layoutForTarget(std::string_view target) const {
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        if (trimmedTarget.empty()) {
             return std::nullopt;
         }
         try {
-            return store_.loadConfig().layoutForTarget(target);
+            return store_.loadConfig().layoutForTarget(trimmedTarget);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -4811,19 +4847,21 @@ public:
 
     // Returns true if sandbox config.cfg contains a `layout` directive for <target>.
     bool hasLayoutTarget(std::string_view target) const {
-        if (!hasNonWhitespace(target)) {
+        const std::string_view trimmedTarget = trimAscii(target);
+        if (trimmedTarget.empty()) {
             return false;
         }
-        return layoutForTarget(target).has_value();
+        return layoutForTarget(trimmedTarget).has_value();
     }
 
     // Returns unique active layout targets whose last-wins directive uses <mode>.
     std::vector<std::string> layoutTargetsForMode(std::string_view mode) const {
-        if (!hasNonWhitespace(mode)) {
+        const std::string_view trimmedMode = trimAscii(mode);
+        if (trimmedMode.empty()) {
             return {};
         }
         try {
-            return store_.loadConfig().targetsForLayoutMode(mode);
+            return store_.loadConfig().targetsForLayoutMode(trimmedMode);
         } catch (const std::exception&) {
             return {};
         }
@@ -4831,11 +4869,12 @@ public:
 
     // Returns unique active layout targets whose last-wins directive uses <screenRef>.
     std::vector<std::string> layoutTargetsForScreenRef(std::string_view screenRef) const {
-        if (!hasNonWhitespace(screenRef)) {
+        const std::string_view trimmedScreenRef = trimAscii(screenRef);
+        if (trimmedScreenRef.empty()) {
             return {};
         }
         try {
-            return store_.loadConfig().targetsForLayoutScreenRef(screenRef);
+            return store_.loadConfig().targetsForLayoutScreenRef(trimmedScreenRef);
         } catch (const std::exception&) {
             return {};
         }
@@ -5027,11 +5066,12 @@ public:
     // Returns true if any active `layout` directive in sandbox config.cfg
     // references <screenRef>.
     bool isScreenRefUsed(std::string_view screenRef) const {
-        if (!hasNonWhitespace(screenRef)) {
+        const std::string_view trimmedScreenRef = trimAscii(screenRef);
+        if (trimmedScreenRef.empty()) {
             return false;
         }
         try {
-            return store_.loadConfig().isScreenRefUsed(screenRef);
+            return store_.loadConfig().isScreenRefUsed(trimmedScreenRef);
         } catch (const std::exception&) {
             return false;
         }
@@ -5039,11 +5079,12 @@ public:
 
     // Returns the count of active `layout` directives referencing <screenRef>.
     std::size_t countLayoutsForScreenRef(std::string_view screenRef) const {
-        if (!hasNonWhitespace(screenRef)) {
+        const std::string_view trimmedScreenRef = trimAscii(screenRef);
+        if (trimmedScreenRef.empty()) {
             return 0;
         }
         try {
-            return store_.loadConfig().countLayoutsForScreenRef(screenRef);
+            return store_.loadConfig().countLayoutsForScreenRef(trimmedScreenRef);
         } catch (const std::exception&) {
             return 0;
         }
@@ -5051,11 +5092,12 @@ public:
 
     // Returns the count of active `layout` directives matching <mode>.
     std::size_t countLayoutsForMode(std::string_view mode) const {
-        if (!hasNonWhitespace(mode)) {
+        const std::string_view trimmedMode = trimAscii(mode);
+        if (trimmedMode.empty()) {
             return 0;
         }
         try {
-            return store_.loadConfig().countLayoutsForMode(mode);
+            return store_.loadConfig().countLayoutsForMode(trimmedMode);
         } catch (const std::exception&) {
             return 0;
         }
