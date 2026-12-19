@@ -143,6 +143,8 @@ public:
     const std::string& backendStatus() const noexcept { return backendStatus_; }
 
 private:
+    class BackendProxy;
+
     std::vector<CuePlayResult> dispatchFieldAudioCues(
         const std::vector<pp::FieldAudioCueEvent>& cues,
         const pp::FieldTickResult& tick,
@@ -153,6 +155,7 @@ private:
     std::unique_ptr<WasapiAudioBackend> ownedWasapi_;
     std::unique_ptr<SoftwareAudioMixer> ownedSoftware_;
     IAudioBackend* activeBackend_ = nullptr;
+    std::unique_ptr<BackendProxy> backendProxy_;
     std::unique_ptr<AudioHudSession> session_;
     LiveAudioHudStats stats_{};
     std::string backendStatus_;

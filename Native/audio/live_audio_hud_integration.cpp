@@ -170,6 +170,187 @@ ListenerState buildListenerFromZoneWalk(const pp::ZoneWalkFrame& walk) noexcept 
     return listener;
 }
 
+// Forwarding proxy keeping AudioHudSession / SoundRuntime transparently bound
+// to whichever IAudioBackend is currently active (e.g. seamlessly redirecting
+// all session, callbox, equipment, and damage audio to SoftwareAudioMixer if
+// WasapiAudioBackend::initialize() fails at runtime).
+class LiveAudioHudIntegration::BackendProxy final : public IAudioBackend {
+public:
+    explicit BackendProxy(IAudioBackend* target) noexcept : target_(target) {}
+
+    void setTarget(IAudioBackend* target) noexcept { target_ = target; }
+    IAudioBackend* target() const noexcept { return target_; }
+
+    std::uint32_t outputSampleRate() const noexcept override {
+        return target_ ? target_->outputSampleRate() : 44100u;
+    }
+    VoiceHandle play(const AudioClip& clip, const SpatialSoundParams& params) override {
+        return target_ ? target_->play(clip, params) : kInvalidVoice;
+    }
+    void stop(VoiceHandle handle) override {
+        if (target_) target_->stop(handle);
+    }
+    void stopAll() override {
+        if (target_) target_->stopAll();
+    }
+    bool isPlaying(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->isPlaying(handle) : false;
+    }
+    std::size_t activeVoiceCount() const noexcept override {
+        return target_ ? target_->activeVoiceCount() : 0u;
+    }
+    void setListener(const ListenerState& listener) noexcept override {
+        if (target_) target_->setListener(listener);
+    }
+    void setMasterGain(float gain) noexcept override {
+        if (target_) target_->setMasterGain(gain);
+    }
+    float masterGain() const noexcept override {
+        return target_ ? target_->masterGain() : 0.0f;
+    }
+    void setMuted(bool muted) noexcept override {
+        if (target_) target_->setMuted(muted);
+    }
+    bool isMuted() const noexcept override {
+        return target_ ? target_->isMuted() : false;
+    }
+    OutputMeterSnapshot outputMeter() const noexcept override {
+        return target_ ? target_->outputMeter() : OutputMeterSnapshot{};
+    }
+    void resetOutputMeter() noexcept override {
+        if (target_) target_->resetOutputMeter();
+    }
+    void setLimiterMode(OutputLimiterMode mode) noexcept override {
+        if (target_) target_->setLimiterMode(mode);
+    }
+    OutputLimiterMode limiterMode() const noexcept override {
+        return target_ ? target_->limiterMode() : OutputLimiterMode::HardClip;
+    }
+    void setOutputBalance(float balance) noexcept override {
+        if (target_) target_->setOutputBalance(balance);
+    }
+    float outputBalance() const noexcept override {
+        return target_ ? target_->outputBalance() : 0.0f;
+    }
+    void setOutputMono(bool mono) noexcept override {
+        if (target_) target_->setOutputMono(mono);
+    }
+    bool isOutputMono() const noexcept override {
+        return target_ ? target_->isOutputMono() : false;
+    }
+    bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override {
+        return target_ ? target_->updateVoiceParams(handle, params) : false;
+    }
+    bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override {
+        return target_ ? target_->setVoicePaused(handle, paused) : false;
+    }
+    bool isVoicePaused(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->isVoicePaused(handle) : false;
+    }
+    bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override {
+        return target_ ? target_->setVoicePlaybackRate(handle, rate) : false;
+    }
+    float voicePlaybackRate(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voicePlaybackRate(handle) : 0.0f;
+    }
+    bool setVoiceGain(VoiceHandle handle, float gain) noexcept override {
+        return target_ ? target_->setVoiceGain(handle, gain) : false;
+    }
+    float voiceGain(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voiceGain(handle) : 0.0f;
+    }
+    bool fadeVoiceGain(VoiceHandle handle, float targetGain, double durationSec, bool stopAtEnd) noexcept override {
+        return target_ ? target_->fadeVoiceGain(handle, targetGain, durationSec, stopAtEnd) : false;
+    }
+    bool isVoiceFading(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->isVoiceFading(handle) : false;
+    }
+    bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override {
+        return target_ ? target_->setVoiceLoop(handle, loop) : false;
+    }
+    bool isVoiceLooping(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->isVoiceLooping(handle) : false;
+    }
+    bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override {
+        return target_ ? target_->setVoicePosition(handle, position) : false;
+    }
+    Vec3 voicePosition(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voicePosition(handle) : Vec3{};
+    }
+    bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override {
+        return target_ ? target_->setVoicePositional(handle, positional) : false;
+    }
+    bool isVoicePositional(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->isVoicePositional(handle) : false;
+    }
+    std::size_t stopStem(std::string_view stem) override {
+        return target_ ? target_->stopStem(stem) : 0u;
+    }
+    std::size_t setStemPaused(std::string_view stem, bool paused) override {
+        return target_ ? target_->setStemPaused(stem, paused) : 0u;
+    }
+    std::size_t setAllVoicesPaused(bool paused) override {
+        return target_ ? target_->setAllVoicesPaused(paused) : 0u;
+    }
+    std::size_t activeStemCount(std::string_view stem) const override {
+        return target_ ? target_->activeStemCount(stem) : 0u;
+    }
+    std::size_t setStemGain(std::string_view stem, float gain) override {
+        return target_ ? target_->setStemGain(stem, gain) : 0u;
+    }
+    std::size_t setStemPlaybackRate(std::string_view stem, float rate) override {
+        return target_ ? target_->setStemPlaybackRate(stem, rate) : 0u;
+    }
+    std::size_t setStemLoop(std::string_view stem, bool loop) override {
+        return target_ ? target_->setStemLoop(stem, loop) : 0u;
+    }
+    std::size_t setStemPositional(std::string_view stem, bool positional) override {
+        return target_ ? target_->setStemPositional(stem, positional) : 0u;
+    }
+    std::size_t setStemPosition(std::string_view stem, const Vec3& position) override {
+        return target_ ? target_->setStemPosition(stem, position) : 0u;
+    }
+    std::size_t setStemRange(std::string_view stem, float minDistance, float maxDistance, float rolloffFactor) override {
+        return target_ ? target_->setStemRange(stem, minDistance, maxDistance, rolloffFactor) : 0u;
+    }
+    std::size_t setStemPositionSec(std::string_view stem, double seconds) override {
+        return target_ ? target_->setStemPositionSec(stem, seconds) : 0u;
+    }
+    std::size_t fadeStem(std::string_view stem, float targetGain, double durationSec, bool stopAtEnd) override {
+        return target_ ? target_->fadeStem(stem, targetGain, durationSec, stopAtEnd) : 0u;
+    }
+    std::size_t fadeAllVoices(float targetGain, double durationSec, bool stopAtEnd) override {
+        return target_ ? target_->fadeAllVoices(targetGain, durationSec, stopAtEnd) : 0u;
+    }
+    bool setVoiceRange(VoiceHandle handle, float minDistance, float maxDistance, float rolloffFactor) noexcept override {
+        return target_ ? target_->setVoiceRange(handle, minDistance, maxDistance, rolloffFactor) : false;
+    }
+    float voiceMinDistance(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voiceMinDistance(handle) : 0.0f;
+    }
+    float voiceMaxDistance(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voiceMaxDistance(handle) : 0.0f;
+    }
+    float voiceRolloffFactor(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voiceRolloffFactor(handle) : 0.0f;
+    }
+    bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override {
+        return target_ ? target_->setVoicePositionSec(handle, seconds) : false;
+    }
+    double voicePositionSec(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voicePositionSec(handle) : 0.0;
+    }
+    double voiceDurationSec(VoiceHandle handle) const noexcept override {
+        return target_ ? target_->voiceDurationSec(handle) : 0.0;
+    }
+    std::vector<VoiceSnapshot> activeVoiceSnapshots() const override {
+        return target_ ? target_->activeVoiceSnapshots() : std::vector<VoiceSnapshot>{};
+    }
+
+private:
+    IAudioBackend* target_ = nullptr;
+};
+
 LiveAudioHudIntegration::LiveAudioHudIntegration(LiveAudioHudConfig config)
     : config_(std::move(config)) {
     if (config_.useWasapiIfAvailable && WasapiAudioBackend::isCompiledIn()) {
@@ -186,7 +367,8 @@ LiveAudioHudIntegration::LiveAudioHudIntegration(LiveAudioHudConfig config)
             backendStatus_ = "software_mixer";
         }
     }
-    session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    backendProxy_ = std::make_unique<BackendProxy>(activeBackend_);
+    session_ = std::make_unique<AudioHudSession>(*backendProxy_);
     session_->sound().setAmbientSoundsEnabled(config_.enableAmbientLoop);
     session_->hud().config().viewportWidth = config_.viewportWidth;
     session_->hud().config().viewportHeight = config_.viewportHeight;
@@ -197,7 +379,8 @@ LiveAudioHudIntegration::LiveAudioHudIntegration(IAudioBackend& externalBackend,
     : config_(std::move(config)),
       activeBackend_(&externalBackend) {
     backendStatus_ = "external_backend";
-    session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    backendProxy_ = std::make_unique<BackendProxy>(activeBackend_);
+    session_ = std::make_unique<AudioHudSession>(*backendProxy_);
     session_->sound().setAmbientSoundsEnabled(config_.enableAmbientLoop);
     session_->hud().config().viewportWidth = config_.viewportWidth;
     session_->hud().config().viewportHeight = config_.viewportHeight;
@@ -222,12 +405,18 @@ bool LiveAudioHudIntegration::initializeOutput() {
     }
     if (ownedWasapi_->isInitialized()) {
         activeBackend_ = ownedWasapi_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
         stats_.wasapiInitialized = true;
         stats_.usingSoftwareFallback = false;
         return true;
     }
     if (ownedWasapi_->initialize()) {
         activeBackend_ = ownedWasapi_.get();
+        if (backendProxy_) {
+            backendProxy_->setTarget(activeBackend_);
+        }
         backendStatus_ = "wasapi_active";
         stats_.wasapiInitialized = true;
         stats_.usingSoftwareFallback = false;
@@ -239,6 +428,9 @@ bool LiveAudioHudIntegration::initializeOutput() {
         ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
     }
     activeBackend_ = ownedSoftware_.get();
+    if (backendProxy_) {
+        backendProxy_->setTarget(activeBackend_);
+    }
     backendStatus_ = ownedWasapi_->statusMessage() + " (software fallback active)";
     stats_.wasapiInitialized = false;
     stats_.usingSoftwareFallback = true;

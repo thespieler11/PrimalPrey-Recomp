@@ -11702,12 +11702,16 @@ void testLiveAudioHudIntegration() {
             makeToneClip("ws-rifle-fire", 440.0f, pp::audio::AudioCueCategory::WeaponFire));
         fbBridge.session().sound().cues().bind("ws-rifle-fire", "ws-rifle-fire");
         const auto rFb = fbBridge.updateFromFieldTick(tick2, actors, in1);
-        check(!rFb.fieldSoundEvents.empty() && fbBridge.backend().activeVoiceCount() >= 1u,
-              "live bridge software fallback still dispatches live FieldTick audio cues");
+        check(!rFb.fieldSoundEvents.empty() &&
+                  fbBridge.backend().activeVoiceCount() >= 1u &&
+                  fbBridge.session().sound().backend().activeVoiceCount() ==
+                      fbBridge.backend().activeVoiceCount(),
+              "live bridge software fallback routes both field cues and session backend to active mixer");
         fbBridge.reset();
         check(fbBridge.isSoftwareFallbackActive() &&
-                  fbBridge.stats().framesProcessed == 0u,
-              "live bridge reset preserves software fallback state while clearing frame stats");
+                  fbBridge.stats().framesProcessed == 0u &&
+                  fbBridge.session().sound().backend().activeVoiceCount() == 0u,
+              "live bridge reset preserves software fallback state while clearing voices and frame stats");
     }
 
     // Degenerate viewport fallback in buildHudOverlayDrawList.

@@ -3379,3 +3379,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 204)
 - Build `2874` (`Run-AudioHud.ps1 -Action build -Num 2874`): Release x64 succeeded cleanly (`Exit=0`, `10.27s`).
 - Full CTest `2875` (no filter, 88 tests): `88/88` passed (`100%`, `24.23 sec`, `Exit=0`).
+
+## Implemented (Turn 205 — BackendProxy Fix for Seamless WASAPI Fallback)
+- `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+  - Fixed a real integration bug where switching `activeBackend_` from `ownedWasapi_` to `ownedSoftware_` on `initializeOutput()` fallback left `AudioHudSession` / `SoundRuntime` holding a reference to the uninitialized `ownedWasapi_` instance.
+  - Added internal forwarding `LiveAudioHudIntegration::BackendProxy` (bound once into `AudioHudSession`) and updated `backendProxy_->setTarget(activeBackend_)` whenever `activeBackend_` changes in `initializeOutput()`, so callbox, equipment, pain/death, stasis-mine beep, weather, and `reset()` calls all route seamlessly to the live backend.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended the software-fallback check in `testLiveAudioHudIntegration()` to assert `session().sound().backend().activeVoiceCount() == backend().activeVoiceCount()` both during active fallback cue dispatch and after `reset()`.
+
+## Verification (Turn 205)
+- Build `2880` (`Run-AudioHud.ps1 -Action build -Num 2880`): Release x64 succeeded cleanly (`Exit=0`, `15.76s`).
+- Full CTest `2881` (no filter, 88 tests): `88/88` passed (`100%`, `23.10 sec`, `Exit=0`, `audio_hud_synthetic` 1.53s).
