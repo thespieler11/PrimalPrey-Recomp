@@ -8090,6 +8090,7 @@ void testValidateVisualSubmissionSynthetic() {
     WeatherRenderDesc weather{};
     weather.active = true;
     weather.activeParticles = 120;
+    weather.lightningFlash = 1.0f;
     weather.lightningActive = true;
     weather.streakSlopeXZ = {0.1f, -0.05f};
 
@@ -8188,6 +8189,44 @@ void testValidateVisualSubmissionSynthetic() {
         const auto r = validateVisualSubmission(bad);
         check(!r.ok() && r.has(SubmissionInvariantIssue::InvalidWeatherRender),
               "detects InvalidWeatherRender");
+
+        VisualDrawSubmission badBox = valid;
+        badBox.weatherRender->boxSizeMeters = -4.0f;
+        check(validateVisualSubmission(badBox).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects negative weatherRender.boxSizeMeters");
+
+        VisualDrawSubmission badLen = valid;
+        badLen.weatherRender->minLengthMeters = 2.0f;
+        badLen.weatherRender->maxLengthMeters = 1.0f;
+        check(validateVisualSubmission(badLen).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects inverted weatherRender min/max length");
+
+        VisualDrawSubmission badFlashFlag = valid;
+        badFlashFlag.weatherRender->lightningFlash = 0.0f;
+        badFlashFlag.weatherRender->lightningActive = true;
+        check(validateVisualSubmission(badFlashFlag).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects weatherRender lightningActive/lightningFlash mismatch");
+
+        VisualDrawSubmission badFlashRange = valid;
+        badFlashRange.weatherRender->lightningFlash = 1.5f;
+        check(validateVisualSubmission(badFlashRange).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects out-of-range weatherRender.lightningFlash");
+
+        const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
+        VisualDrawSubmission weatherDrift = valid;
+        weatherDrift.weatherRender->driftXZ[0] += 0.5f;
+        check(!(computeSubmissionDigest(weatherDrift) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.driftXZ drift");
+
+        VisualDrawSubmission weatherFall = valid;
+        weatherFall.weatherRender->fallRateMps += 2.0f;
+        check(!(computeSubmissionDigest(weatherFall) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.fallRateMps drift");
+
+        VisualDrawSubmission weatherFlash = valid;
+        weatherFlash.weatherRender->lightningFlash = 0.5f;
+        check(!(computeSubmissionDigest(weatherFlash) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.lightningFlash drift");
     }
     // 10. StateDiffStatsMismatch (global and per-pass)
     {
@@ -8262,6 +8301,34 @@ void testValidateVisualSubmissionSynthetic() {
         badLightningFlag.uniforms.weather.lightningActive = false;
         check(validateVisualSubmission(badLightningFlag).has(SubmissionInvariantIssue::NonFiniteUniform),
               "detects lightningActive/lightningFlash mismatch");
+
+        VisualDrawSubmission badAlphaRef = valid;
+        if (!badAlphaRef.sortedItems.empty()) {
+            badAlphaRef.sortedItems[0].drawState.alphaReference = 1.5f;
+            check(validateVisualSubmission(badAlphaRef).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects out-of-range item alphaReference");
+        }
+
+        VisualDrawSubmission badMinute = valid;
+        badMinute.uniforms.lighting.minuteOfDay = 1440;
+        check(validateVisualSubmission(badMinute).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects out-of-range minuteOfDay");
+
+        VisualDrawSubmission badDinoTime = valid;
+        badDinoTime.frame.anim.dinoNormalizedTime = 1.25f;
+        check(validateVisualSubmission(badDinoTime).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects out-of-range dinoNormalizedTime");
+
+        VisualDrawSubmission badWeaponTime = valid;
+        badWeaponTime.frame.anim.weaponNormalizedTime = -0.1f;
+        check(validateVisualSubmission(badWeaponTime).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative weaponNormalizedTime");
+
+        VisualDrawSubmission badFlashHigh = valid;
+        badFlashHigh.uniforms.weather.lightningFlash = 1.25f;
+        badFlashHigh.uniforms.weather.lightningActive = true;
+        check(validateVisualSubmission(badFlashHigh).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects lightningFlash > 1.0");
 
         // Digest sensitivity to WaterUniforms fields
         const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);

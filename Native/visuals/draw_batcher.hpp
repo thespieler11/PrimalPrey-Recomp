@@ -1368,10 +1368,21 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     if (submission.weatherRender.has_value()) {
         const auto& w = *submission.weatherRender;
         detail::fnv1aMixU8(qh, 1u);
+        detail::fnv1aMixU8(qh, w.active ? 1u : 0u);
         detail::fnv1aMixI32(qh, w.activeParticles);
         detail::fnv1aMixU8(qh, w.isSprite ? 1u : 0u);
+        detail::fnv1aMixFloatQ(qh, w.boxSizeMeters);
+        detail::fnv1aMixFloatQ(qh, w.fallRateMps);
+        detail::fnv1aMixFloatQ(qh, w.dropRange);
+        detail::fnv1aMixFloatQ(qh, w.textureScale);
+        detail::fnv1aMixFloatQ(qh, w.minLengthMeters);
+        detail::fnv1aMixFloatQ(qh, w.maxLengthMeters);
+        detail::fnv1aMixFloatQ(qh, w.driftXZ[0]);
+        detail::fnv1aMixFloatQ(qh, w.driftXZ[1]);
         detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[0]);
         detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[1]);
+        detail::fnv1aMixU8(qh, w.wetSurface ? 1u : 0u);
+        detail::fnv1aMixFloatQ(qh, w.lightningFlash);
         detail::fnv1aMixU8(qh, w.lightningActive ? 1u : 0u);
     }
 
@@ -1506,7 +1517,9 @@ struct SubmissionInvariantReport {
         const DrawQueueItem& item = submission.sortedItems[i];
         if (visualDrawPassIndex(item.pass) >= kVisualDrawPassCount ||
             !std::isfinite(item.cameraDistance) ||
-            !std::isfinite(item.drawState.alphaReference)) {
+            !std::isfinite(item.drawState.alphaReference) ||
+            item.drawState.alphaReference < 0.0f ||
+            item.drawState.alphaReference > 1.0f) {
             report.record(SubmissionInvariantIssue::NonFiniteDrawItem, i);
         }
         if (i > 0u) {
@@ -1539,6 +1552,8 @@ struct SubmissionInvariantReport {
         !allUnitColor3(u.fog.waterFogRgb) ||
         !allFinite3(u.lighting.sunDirection) ||
         !allFinite3(u.lighting.moonDirection) ||
+        u.lighting.minuteOfDay < 0 ||
+        u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
         u.lighting.daylightFactor < 0.0f || u.lighting.daylightFactor > 1.0f ||
         !allUnitColor3(u.lighting.sunColor) ||
@@ -1561,7 +1576,14 @@ struct SubmissionInvariantReport {
         u.weather.activeParticles < 0 ||
         !std::isfinite(u.weather.lightningFlash) ||
         u.weather.lightningFlash < 0.0f ||
-        u.weather.lightningActive != (u.weather.lightningFlash > 0.0f)) {
+        u.weather.lightningFlash > 1.0f ||
+        u.weather.lightningActive != (u.weather.lightningFlash > 0.0f) ||
+        !std::isfinite(submission.frame.anim.dinoNormalizedTime) ||
+        submission.frame.anim.dinoNormalizedTime < 0.0f ||
+        submission.frame.anim.dinoNormalizedTime > 1.0f ||
+        !std::isfinite(submission.frame.anim.weaponNormalizedTime) ||
+        submission.frame.anim.weaponNormalizedTime < 0.0f ||
+        submission.frame.anim.weaponNormalizedTime > 1.0f) {
         report.record(SubmissionInvariantIssue::NonFiniteUniform, 0u);
     }
 
@@ -1588,8 +1610,17 @@ struct SubmissionInvariantReport {
     if (submission.weatherRender.has_value()) {
         const WeatherRenderDesc& w = *submission.weatherRender;
         if (w.activeParticles < 0 ||
-            !std::isfinite(w.streakSlopeXZ[0]) ||
-            !std::isfinite(w.streakSlopeXZ[1])) {
+            !std::isfinite(w.boxSizeMeters) || w.boxSizeMeters < 0.0f ||
+            !std::isfinite(w.fallRateMps) || w.fallRateMps < 0.0f ||
+            !std::isfinite(w.dropRange) || w.dropRange < 0.0f ||
+            !std::isfinite(w.textureScale) || w.textureScale < 0.0f ||
+            !std::isfinite(w.minLengthMeters) || w.minLengthMeters < 0.0f ||
+            !std::isfinite(w.maxLengthMeters) || w.maxLengthMeters < w.minLengthMeters ||
+            !std::isfinite(w.driftXZ[0]) || !std::isfinite(w.driftXZ[1]) ||
+            !std::isfinite(w.windVelocityXZ[0]) || !std::isfinite(w.windVelocityXZ[1]) ||
+            !std::isfinite(w.streakSlopeXZ[0]) || !std::isfinite(w.streakSlopeXZ[1]) ||
+            !std::isfinite(w.lightningFlash) || w.lightningFlash < 0.0f || w.lightningFlash > 1.0f ||
+            w.lightningActive != (w.lightningFlash > 0.0f)) {
             report.record(SubmissionInvariantIssue::InvalidWeatherRender, 0u);
         }
     }
