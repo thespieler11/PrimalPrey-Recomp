@@ -457,7 +457,13 @@ struct CrosshairVisualState {
         }
         if (lowCmd == "setscopefov") {
             const std::string argStr(arg);
-            scopeFovDeg = static_cast<std::int32_t>(std::strtol(argStr.c_str(), nullptr, 10));
+            char* end = nullptr;
+            const long long parsed = std::strtoll(argStr.c_str(), &end, 10);
+            if (end && end != argStr.c_str()) {
+                constexpr long long kMinI32 = static_cast<long long>(std::numeric_limits<std::int32_t>::min());
+                constexpr long long kMaxI32 = static_cast<long long>(std::numeric_limits<std::int32_t>::max());
+                scopeFovDeg = static_cast<std::int32_t>(std::clamp<long long>(parsed, kMinI32, kMaxI32));
+            }
             return 0;
         }
         if (lowCmd == "setbinoc") {

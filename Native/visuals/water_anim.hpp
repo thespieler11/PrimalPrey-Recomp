@@ -546,13 +546,25 @@ inline bool parseStepFrameString(std::string_view slotKey,
     try {
         out.frameIndex = static_cast<std::uint32_t>(std::max(0, std::stoi(std::string(parts[1]))));
         if (count >= 3 && !parts[2].empty()) {
-            out.scalePct = std::stof(std::string(parts[2]));
+            const float parsed = std::stof(std::string(parts[2]));
+            if (!std::isfinite(parsed)) {
+                return false;
+            }
+            out.scalePct = parsed;
         }
         if (count >= 4 && !parts[3].empty()) {
-            out.orientationOffsetDeg = std::stof(std::string(parts[3]));
+            const float parsed = std::stof(std::string(parts[3]));
+            if (!std::isfinite(parsed)) {
+                return false;
+            }
+            out.orientationOffsetDeg = parsed;
         }
         if (count >= 5 && !parts[4].empty()) {
-            out.extraParam = std::stof(std::string(parts[4]));
+            const float parsed = std::stof(std::string(parts[4]));
+            if (!std::isfinite(parsed)) {
+                return false;
+            }
+            out.extraParam = parsed;
         }
     } catch (...) {
         return false;
@@ -579,11 +591,26 @@ inline void applyDinoProfileFields(const std::vector<sss::Field>& fields, DinoAn
         const std::string lowVal = toLowerAscii(val);
 
         if (key == "walkspeed") {
-            try { profile.walkSpeed = std::stof(val); } catch (...) {}
+            try {
+                const float parsed = std::stof(val);
+                if (std::isfinite(parsed)) {
+                    profile.walkSpeed = parsed;
+                }
+            } catch (...) {}
         } else if (key == "runspeed") {
-            try { profile.runSpeed = std::stof(val); } catch (...) {}
+            try {
+                const float parsed = std::stof(val);
+                if (std::isfinite(parsed)) {
+                    profile.runSpeed = parsed;
+                }
+            } catch (...) {}
         } else if (key == "deathdropsounddelay") {
-            try { profile.deathDropSoundDelaySec = std::max(0.0f, std::stof(val)); } catch (...) {}
+            try {
+                const float parsed = std::stof(val);
+                if (std::isfinite(parsed)) {
+                    profile.deathDropSoundDelaySec = std::max(0.0f, parsed);
+                }
+            } catch (...) {}
         } else if (key == "carnivore") {
             profile.carnivore = (lowVal == "true" || lowVal == "1" || lowVal == "yes");
         } else if (key == "animstand") {

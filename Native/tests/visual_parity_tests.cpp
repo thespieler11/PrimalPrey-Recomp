@@ -10545,6 +10545,109 @@ void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
     (void)textureRoot;
 }
 
+void testScriptParserAndCommandSanitizationSynthetic() {
+    using namespace pp::visuals;
+    using pp::sss::Value;
+    const double kNan = std::numeric_limits<double>::quiet_NaN();
+    const double kInf = std::numeric_limits<double>::infinity();
+
+    // weather_sky.hpp detail::valueToDouble / valueToInt32
+    check(approx(detail::valueToDouble(Value{kNan}, 3.5), 3.5),
+          "valueToDouble rejects NaN double");
+    check(approx(detail::valueToDouble(Value{kInf}, -2.0), -2.0),
+          "valueToDouble rejects Inf double");
+    check(approx(detail::valueToDouble(Value{std::string("nan")}, 7.0), 7.0),
+          "valueToDouble rejects nan string");
+    check(approx(detail::valueToDouble(Value{std::string("1e500")}, 9.0), 9.0),
+          "valueToDouble rejects overflowing string");
+    check(approx(detail::valueToDouble(Value{std::string("1.25")}, 0.0), 1.25),
+          "valueToDouble parses valid numeric string");
+
+    check(detail::valueToInt32(Value{kNan}, 42) == 42,
+          "valueToInt32 rejects NaN double");
+    check(detail::valueToInt32(Value{kInf}, 17) == 17,
+          "valueToInt32 rejects Inf double");
+    check(detail::valueToInt32(Value{1e30}, 0) == std::numeric_limits<std::int32_t>::max(),
+          "valueToInt32 clamps huge positive double to INT32_MAX");
+    check(detail::valueToInt32(Value{-1e30}, 0) == std::numeric_limits<std::int32_t>::min(),
+          "valueToInt32 clamps huge negative double to INT32_MIN");
+    check(detail::valueToInt32(Value{std::int64_t{1} << 40}, 0) ==
+              std::numeric_limits<std::int32_t>::max(),
+          "valueToInt32 clamps int64 overflow to INT32_MAX");
+    check(detail::valueToInt32(Value{-(std::int64_t{1} << 40)}, 0) ==
+              std::numeric_limits<std::int32_t>::min(),
+          "valueToInt32 clamps int64 underflow to INT32_MIN");
+    check(detail::valueToInt32(Value{std::string("999999999999")}, 0) ==
+              std::numeric_limits<std::int32_t>::max(),
+          "valueToInt32 clamps overflowing numeric string to INT32_MAX");
+
+    // parseThunderCue rejects non-finite or unparseable bounds.
+    check(!parseThunderCue("nan:1.0:[Weather:thunder01]").has_value(),
+          "parseThunderCue rejects NaN minPrecip");
+    check(!parseThunderCue("0.0:inf:[Weather:thunder01]").has_value(),
+          "parseThunderCue rejects Inf maxPrecip");
+    check(!parseThunderCue("bad:0.5:[Weather:thunder01]").has_value(),
+          "parseThunderCue rejects non-numeric minPrecip");
+
+    // parseWeatherSss preserves defaults for non-finite numeric strings.
+    const WeatherProfile wp = parseWeatherSss(
+        "object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "    set DragFactor \"nan\"\n"
+        "    set FallRate \"inf\"\n"
+        "    set BoxSize \"-inf\"\n"
+        "}\n"
+        "object Weather\n"
+        "{\n"
+        "    set Thunder00 \"nan:1.0:[Weather:thunder01]\"\n"
+        "}\n");
+    check(wp.elements.size() == 1u &&
+              std::isfinite(wp.elements[0].dragFactor) &&
+              std::isfinite(wp.elements[0].fallRate) &&
+              std::isfinite(wp.elements[0].boxSize) &&
+              wp.thunderCues.empty(),
+          "parseWeatherSss rejects non-finite numeric fields and thunder cues");
+
+    // water_anim.hpp step-frame & dino profile parser sanitization.
+    DinoStepFrameEvent sf{};
+    check(!detail::parseStepFrameString("StepFrame00", "walk:2:nan", sf),
+          "parseStepFrameString rejects NaN scalePct");
+    check(!detail::parseStepFrameString("StepFrame00", "walk:2:100:inf", sf),
+          "parseStepFrameString rejects Inf orientationOffsetDeg");
+    check(!detail::parseStepFrameString("StepFrame00", "walk:2:100:0:nan", sf),
+          "parseStepFrameString rejects NaN extraParam");
+    check(detail::parseStepFrameString("StepFrame00", "walk:3:125:15:0.5", sf) &&
+              sf.frameIndex == 3u && approx(sf.scalePct, 125.0f) &&
+              approx(sf.orientationOffsetDeg, 15.0f) && approx(sf.extraParam, 0.5f),
+          "parseStepFrameString parses valid entry");
+
+    const std::vector<DinoAnimProfile> profiles = parseDinosaursAnimProfilesSss(
+        "object TestRex:Dinosaur\n"
+        "{\n"
+        "    set WalkSpeed \"nan\"\n"
+        "    set RunSpeed \"inf\"\n"
+        "    set DeathDropSoundDelay \"nan\"\n"
+        "}\n");
+    check(profiles.size() == 1u &&
+              std::isfinite(profiles[0].walkSpeed) &&
+              std::isfinite(profiles[0].runSpeed) &&
+              std::isfinite(profiles[0].deathDropSoundDelaySec),
+          "parseDinosaursAnimProfilesSss rejects non-finite speeds and death drop delay");
+
+    // equip_visuals.hpp CrosshairVisualState setscopefov command sanitization.
+    CrosshairVisualState xhair{};
+    xhair.scopeFovDeg = 45;
+    xhair.handleCommand("setscopefov", "");
+    check(xhair.scopeFovDeg == 45, "setscopefov ignores empty arg");
+    xhair.handleCommand("setscopefov", "notanumber");
+    check(xhair.scopeFovDeg == 45, "setscopefov ignores non-numeric arg");
+    xhair.handleCommand("setscopefov", "999999999999");
+    check(xhair.scopeFovDeg == std::numeric_limits<std::int32_t>::max(),
+          "setscopefov clamps overflow to INT32_MAX");
+    xhair.handleCommand("setscopefov", "30");
+    check(xhair.scopeFovDeg == 30, "setscopefov parses valid integer arg");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -10671,6 +10774,7 @@ int main(int argc, char** argv) {
         testFxEquipZoneSanitizationSynthetic();
         testFloraRoutingParitySynthetic();
         testMaterialTagDrawStatePropagationSynthetic();
+        testScriptParserAndCommandSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

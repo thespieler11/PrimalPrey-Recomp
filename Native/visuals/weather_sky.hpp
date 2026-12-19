@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -98,7 +99,7 @@ inline std::string valueToString(const sss::Value& v) {
 
 inline double valueToDouble(const sss::Value& v, double fallback = 0.0) noexcept {
     if (const auto* d = std::get_if<double>(&v)) {
-        return *d;
+        return std::isfinite(*d) ? *d : fallback;
     }
     if (const auto* i = std::get_if<std::int64_t>(&v)) {
         return static_cast<double>(*i);
@@ -109,7 +110,7 @@ inline double valueToDouble(const sss::Value& v, double fallback = 0.0) noexcept
     if (const auto* s = std::get_if<std::string>(&v)) {
         char* end = nullptr;
         const double parsed = std::strtod(s->c_str(), &end);
-        if (end && end != s->c_str()) {
+        if (end && end != s->c_str() && std::isfinite(parsed)) {
             return parsed;
         }
     }
@@ -117,20 +118,32 @@ inline double valueToDouble(const sss::Value& v, double fallback = 0.0) noexcept
 }
 
 inline std::int32_t valueToInt32(const sss::Value& v, std::int32_t fallback = 0) noexcept {
+    constexpr std::int64_t kMinI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());
+    constexpr std::int64_t kMaxI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
     if (const auto* i = std::get_if<std::int64_t>(&v)) {
-        return static_cast<std::int32_t>(*i);
+        return static_cast<std::int32_t>(std::clamp(*i, kMinI32, kMaxI32));
     }
     if (const auto* d = std::get_if<double>(&v)) {
-        return static_cast<std::int32_t>(std::llround(*d));
+        if (!std::isfinite(*d)) {
+            return fallback;
+        }
+        const double rounded = std::round(*d);
+        if (rounded <= static_cast<double>(kMinI32)) {
+            return std::numeric_limits<std::int32_t>::min();
+        }
+        if (rounded >= static_cast<double>(kMaxI32)) {
+            return std::numeric_limits<std::int32_t>::max();
+        }
+        return static_cast<std::int32_t>(rounded);
     }
     if (const auto* b = std::get_if<bool>(&v)) {
         return *b ? 1 : 0;
     }
     if (const auto* s = std::get_if<std::string>(&v)) {
         char* end = nullptr;
-        const long parsed = std::strtol(s->c_str(), &end, 10);
+        const long long parsed = std::strtoll(s->c_str(), &end, 10);
         if (end && end != s->c_str()) {
-            return static_cast<std::int32_t>(parsed);
+            return static_cast<std::int32_t>(std::clamp<long long>(parsed, kMinI32, kMaxI32));
         }
     }
     return fallback;
@@ -412,9 +425,17 @@ inline std::optional<ThunderCue> parseThunderCue(std::string_view spec) {
     if (soundPart.size() >= 2 && soundPart.front() == '[' && soundPart.back() == ']') {
         soundPart = soundPart.substr(1, soundPart.size() - 2);
     }
+    char* minEnd = nullptr;
+    char* maxEnd = nullptr;
+    const double minD = std::strtod(minStr.c_str(), &minEnd);
+    const double maxD = std::strtod(maxStr.c_str(), &maxEnd);
+    if (!minEnd || minEnd == minStr.c_str() || !std::isfinite(minD) ||
+        !maxEnd || maxEnd == maxStr.c_str() || !std::isfinite(maxD)) {
+        return std::nullopt;
+    }
     ThunderCue cue{};
-    cue.minPrecip = std::clamp(static_cast<float>(std::strtod(minStr.c_str(), nullptr)), 0.0f, 1.0f);
-    cue.maxPrecip = std::clamp(static_cast<float>(std::strtod(maxStr.c_str(), nullptr)), 0.0f, 1.0f);
+    cue.minPrecip = std::clamp(static_cast<float>(minD), 0.0f, 1.0f);
+    cue.maxPrecip = std::clamp(static_cast<float>(maxD), 0.0f, 1.0f);
     if (cue.maxPrecip < cue.minPrecip) {
         std::swap(cue.minPrecip, cue.maxPrecip);
     }
