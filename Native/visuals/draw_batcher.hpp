@@ -1784,6 +1784,16 @@ struct SubmissionInvariantReport {
     const auto isZeroDir3 = [](const std::array<float, 3>& v) noexcept {
         return v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f;
     };
+    const auto isUnitDir3 = [](const std::array<float, 3>& v) noexcept {
+        const float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        return std::isfinite(lenSq) && std::fabs(lenSq - 1.0f) <= 1e-2f;
+    };
+    const auto isAntipodal3 = [](const std::array<float, 3>& a,
+                                 const std::array<float, 3>& b) noexcept {
+        return std::fabs(a[0] + b[0]) <= 1e-4f &&
+               std::fabs(a[1] + b[1]) <= 1e-4f &&
+               std::fabs(a[2] + b[2]) <= 1e-4f;
+    };
     constexpr float kMaxElevationRad = kPiF * 0.5f + 1e-4f;
     if (u.fog.packedRgb > 0x00FFFFFFu ||
         (u.fog.enabled && !u.fog.hasStockFog) ||
@@ -1802,13 +1812,19 @@ struct SubmissionInvariantReport {
         !allUnitColor3(u.fog.waterFogRgb) ||
         !allFinite3(u.lighting.sunDirection) ||
         isZeroDir3(u.lighting.sunDirection) ||
+        !isUnitDir3(u.lighting.sunDirection) ||
         !std::isfinite(u.lighting.sunElevationRad) ||
         std::fabs(u.lighting.sunElevationRad) > kMaxElevationRad ||
+        std::fabs(std::sin(u.lighting.sunElevationRad) - u.lighting.sunDirection[1]) > 1e-3f ||
         !std::isfinite(u.lighting.sunAzimuthRad) ||
         !allFinite3(u.lighting.moonDirection) ||
         isZeroDir3(u.lighting.moonDirection) ||
+        !isUnitDir3(u.lighting.moonDirection) ||
+        !isAntipodal3(u.lighting.sunDirection, u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.moonElevationRad) ||
         std::fabs(u.lighting.moonElevationRad) > kMaxElevationRad ||
+        std::fabs(u.lighting.moonElevationRad + u.lighting.sunElevationRad) > 1e-4f ||
+        std::fabs(std::sin(u.lighting.moonElevationRad) - u.lighting.moonDirection[1]) > 1e-3f ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
@@ -1899,10 +1915,18 @@ struct SubmissionInvariantReport {
             (c.type == CelestialObjectType::Moon &&
              (!eqF(c.elevationRad, u.lighting.moonElevationRad) ||
               !eqF3(c.direction, u.lighting.moonDirection)));
+        const bool validTextureStem =
+            (c.type == CelestialObjectType::Sun &&
+             (c.textureStem == kStockSunTextureStems[0] ||
+              c.textureStem == kStockSunTextureStems[1])) ||
+            (c.type == CelestialObjectType::Moon &&
+             (c.textureStem == kStockMoonTextureStems[0] ||
+              c.textureStem == kStockMoonTextureStems[1]));
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
             visibilityMismatch ||
             duplicateBody ||
             c.textureStem.empty() ||
+            !validTextureStem ||
             !allFinite3(c.direction) ||
             zeroDir ||
             !std::isfinite(c.elevationRad) ||

@@ -8945,6 +8945,40 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badCelElMismatch)
                       .has(SubmissionInvariantIssue::InvalidCelestialDraw),
                   "validator rejects Sun celestial draw mismatched with lighting.sunElevationRad");
+
+            VisualDrawSubmission badSunNonUnit = valid;
+            badSunNonUnit.uniforms.lighting.sunDirection = {0.0f, 2.0f, 0.0f};
+            check(validateVisualSubmission(badSunNonUnit)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects non-unit lighting.sunDirection");
+
+            VisualDrawSubmission badMoonNotAntipodal = valid;
+            badMoonNotAntipodal.uniforms.lighting.moonDirection =
+                valid.uniforms.lighting.sunDirection;
+            check(validateVisualSubmission(badMoonNotAntipodal)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects non-antipodal lighting.moonDirection");
+
+            VisualDrawSubmission badSunSinEl = valid;
+            badSunSinEl.uniforms.lighting.sunElevationRad = 0.0f;
+            badSunSinEl.uniforms.lighting.moonElevationRad = 0.0f;
+            check(validateVisualSubmission(badSunSinEl)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects lighting.sunElevationRad inconsistent with sunDirection.y");
+
+            VisualDrawSubmission badCelStem = valid;
+            badCelStem.uniforms.lighting.sunVisible = true;
+            badCelStem.frame.sky.celestial.sunVisible = true;
+            CelestialObjectDrawDesc wrongStemSun{};
+            wrongStemSun.type = CelestialObjectType::Sun;
+            wrongStemSun.textureStem = kStockMoonTextureStems[0];
+            wrongStemSun.direction = valid.uniforms.lighting.sunDirection;
+            wrongStemSun.elevationRad = valid.uniforms.lighting.sunElevationRad;
+            wrongStemSun.opacity = 1.0f;
+            badCelStem.celestialDraws = {wrongStemSun};
+            check(validateVisualSubmission(badCelStem)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects Sun celestial draw with Moon textureStem");
         }
 
         {
