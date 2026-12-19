@@ -1625,6 +1625,10 @@ struct LiveGameApp {
                 if (!placedModelScene.batches.empty()) {
                     for (PlacedModelBatch& pmb : placedModelScene.batches) {
                         pmb.batch.viewProjection = view.matrices.viewProjection;
+                        if (visualsHook.hasBinding()) {
+                            visualsHook.lastBinding().applyFogToBatch(
+                                pmb.batch, true, pmb.batch.fog.enabled);
+                        }
                     }
                     (void)d3d11::submitPlacedModelPass(
                         submitter,
