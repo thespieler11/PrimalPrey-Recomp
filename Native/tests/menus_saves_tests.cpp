@@ -17540,6 +17540,67 @@ static void testScreenModelsControlDiffAndStoreLockReasonParity() {
                 "ctrl-diff-parity: Changed falls back to baseBind label");
 }
 
+void testScreenModelsBlankBindsAndNulloptDiffParity() {
+    using namespace pp::ui;
+
+    // 1. buildControlsView with only whitespace-key binds leaves subtitles empty
+    //    and omits the "Active key binds:" summary line.
+    const std::vector<ActiveControlBind> blankBinds = {
+        {"   ", "reload", ""},
+        {"\t", "crouch", ""},
+    };
+    const ScreenViewModel controlsVm = buildControlsView(blankBinds);
+    pp::require(controlsVm.summaryLines.size() == 1u &&
+                    controlsVm.summaryLines[0] == "Bindings: " +
+                                                      std::to_string(kDefaultControlBindings.size()),
+                "blank-binds-parity: summary omits Active key binds when all keys blank");
+    const ScreenRow* reloadRow = controlsVm.findRow("reload");
+    pp::require(reloadRow != nullptr && reloadRow->subtitle.empty() && !reloadRow->selected,
+                "blank-binds-parity: reload row leaves subtitle empty when no active binds");
+    pp::require(controlsVm.findAction("clear_binds") == nullptr,
+                "blank-binds-parity: clear_binds action omitted when no active binds");
+
+    // 2. buildCvarsDiffView, buildControlsDiffView, buildLayoutsDiffView, and
+    //    buildConfigDiffSummaryView skip entries where both base and other are nullopt.
+    CvarDiffEntry emptyCvar;
+    emptyCvar.key = "cl_fov";
+    CvarDiffEntry addedCvar;
+    addedCvar.key = "cl_hud";
+    addedCvar.otherValue = "1";
+    const ScreenViewModel cvarDiffVm = buildCvarsDiffView({emptyCvar, addedCvar});
+    pp::require(cvarDiffVm.rows.size() == 1u && cvarDiffVm.findRow("cl_fov") == nullptr &&
+                    cvarDiffVm.findRow("cl_hud") != nullptr,
+                "nullopt-diff-parity: cvars diff skips both-nullopt entry");
+
+    ControlBindDiffEntry emptyBind;
+    emptyBind.key = "r";
+    ControlBindDiffEntry removedBind;
+    removedBind.key = "c";
+    removedBind.baseBind = ActiveControlBind{"c", "crouch", ""};
+    const ScreenViewModel bindDiffVm = buildControlsDiffView({emptyBind, removedBind});
+    pp::require(bindDiffVm.rows.size() == 1u && bindDiffVm.findRow("r") == nullptr &&
+                    bindDiffVm.findRow("c") != nullptr,
+                "nullopt-diff-parity: controls diff skips both-nullopt entry");
+
+    LayoutDiffEntry emptyLayout;
+    emptyLayout.target = "screen:mainmenu";
+    LayoutDiffEntry addedLayout;
+    addedLayout.target = "screen:credit_screen";
+    addedLayout.otherLayout = ActiveLayoutDirective{"s", "screen:credit_screen", "screens.scr:credits"};
+    const ScreenViewModel layoutDiffVm = buildLayoutsDiffView({emptyLayout, addedLayout});
+    pp::require(layoutDiffVm.rows.size() == 1u &&
+                    layoutDiffVm.findRow("screen:mainmenu") == nullptr &&
+                    layoutDiffVm.findRow("screen:credit_screen") != nullptr,
+                "nullopt-diff-parity: layouts diff skips both-nullopt entry");
+
+    const ScreenViewModel summaryVm = buildConfigDiffSummaryView(
+        {emptyCvar, addedCvar}, {emptyBind, removedBind}, {emptyLayout, addedLayout});
+    pp::require(summaryVm.rows.size() == 3u &&
+                    summaryVm.summaryLines[0] == "Total: 3" &&
+                    summaryVm.summaryLines[1] == "Settings: 1, Binds: 1, Layouts: 1",
+                "nullopt-diff-parity: summary diff excludes all both-nullopt entries");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17699,6 +17760,7 @@ int main(int argc, char** argv) {
         testScreenModelsProfileBriefingAndLayoutDiffParity();
         testScreenModelsIdTrimAndDiffFormatParity();
         testScreenModelsControlDiffAndStoreLockReasonParity();
+        testScreenModelsBlankBindsAndNulloptDiffParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

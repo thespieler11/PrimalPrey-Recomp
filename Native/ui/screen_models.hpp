@@ -1267,7 +1267,7 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         row.id = std::string(binding.command);
         row.title = std::string(binding.label);
         row.value = std::string(binding.command);
-        if (!activeBinds.empty()) {
+        if (activeBindCount > 0u) {
             std::string keys;
             for (const auto& b : activeBinds) {
                 const std::string_view key = trimAscii(b.key);
@@ -1746,6 +1746,9 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
         if (key.empty()) {
             continue;
         }
+        if (!diff.baseValue.has_value() && !diff.otherValue.has_value()) {
+            continue;
+        }
         ScreenRow row;
         row.id.assign(key);
         row.title.assign(key);
@@ -1827,6 +1830,9 @@ inline ScreenViewModel buildControlsDiffView(
     for (const auto& diff : diffs) {
         const std::string_view key = trimAscii(diff.key);
         if (key.empty()) {
+            continue;
+        }
+        if (!diff.baseBind.has_value() && !diff.otherBind.has_value()) {
             continue;
         }
         ScreenRow row;
@@ -1914,6 +1920,9 @@ inline ScreenViewModel buildLayoutsDiffView(
     for (const auto& diff : diffs) {
         const std::string_view target = trimAscii(diff.target);
         if (target.empty()) {
+            continue;
+        }
+        if (!diff.baseLayout.has_value() && !diff.otherLayout.has_value()) {
             continue;
         }
         ScreenRow row;
