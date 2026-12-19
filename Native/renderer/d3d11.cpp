@@ -1,6 +1,7 @@
 #include "renderer/d3d11.hpp"
 #include "renderer/scene_shaders.hpp"
 #include <d3dcompiler.h>
+#include <dxgi1_2.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -2982,6 +2983,452 @@ HRESULT ProductionD3D11Submitter::drawBoundarySkybox(const OffscreenPassTarget& 
         return checkHr;
     }
     return renderer_.drawBoundarySkybox(target, params);
+}
+
+HRESULT createD3D11Device(ComRef<ID3D11Device>& outDevice,
+                          ComRef<ID3D11DeviceContext>& outContext,
+                          D3D_FEATURE_LEVEL& outFeatureLevel,
+                          bool allowWarpFallback,
+                          std::string* outError) noexcept {
+    outDevice.reset();
+    outContext.reset();
+    outFeatureLevel = D3D_FEATURE_LEVEL_9_1;
+    if (outError) {
+        outError->clear();
+    }
+
+    const D3D_FEATURE_LEVEL levels[] = {
+        D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_0,
+    };
+    const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+
+    HRESULT hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_HARDWARE,
+        nullptr,
+        flags,
+        levels,
+        static_cast<UINT>(std::size(levels)),
+        D3D11_SDK_VERSION,
+        outDevice.put(),
+        &outFeatureLevel,
+        outContext.put());
+    if (SUCCEEDED(hr) && outDevice && outContext && outFeatureLevel >= D3D_FEATURE_LEVEL_11_0) {
+        return hr;
+    }
+
+    outDevice.reset();
+    outContext.reset();
+    outFeatureLevel = D3D_FEATURE_LEVEL_9_1;
+
+    if (!allowWarpFallback) {
+        if (outError) {
+            try {
+                *outError = "D3D11 hardware device creation failed (feature level 11_0+ required)";
+            } catch (...) {
+            }
+        }
+        return FAILED(hr) ? hr : DXGI_ERROR_UNSUPPORTED;
+    }
+
+    hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_WARP,
+        nullptr,
+        flags,
+        levels,
+        static_cast<UINT>(std::size(levels)),
+        D3D11_SDK_VERSION,
+        outDevice.put(),
+        &outFeatureLevel,
+        outContext.put());
+    if (FAILED(hr) || !outDevice || !outContext || outFeatureLevel < D3D_FEATURE_LEVEL_11_0) {
+        outDevice.reset();
+        outContext.reset();
+        outFeatureLevel = D3D_FEATURE_LEVEL_9_1;
+        if (outError) {
+            try {
+                *outError = "D3D11 hardware and WARP device creation failed (feature level 11_0+ required)";
+            } catch (...) {
+            }
+        }
+        return FAILED(hr) ? hr : DXGI_ERROR_UNSUPPORTED;
+    }
+    return hr;
+}
+
+SwapChainTarget::~SwapChainTarget() noexcept {
+    reset();
+}
+
+void SwapChainTarget::setError(const char* message) noexcept {
+    try {
+        lastError_ = message ? message : "";
+    } catch (...) {
+    }
+}
+
+void SwapChainTarget::updateViewport() noexcept {
+    viewport_.x = 0.0f;
+    viewport_.y = 0.0f;
+    viewport_.width = static_cast<float>(width_);
+    viewport_.height = static_cast<float>(height_);
+    viewport_.minDepth = 0.0f;
+    viewport_.maxDepth = 1.0f;
+}
+
+void SwapChainTarget::releaseSizeDependentViews() noexcept {
+    if (context_) {
+        context_->OMSetRenderTargets(0u, nullptr, nullptr);
+    }
+    dsv_.reset();
+    depthTexture_.reset();
+    rtv_.reset();
+    colorTexture_.reset();
+}
+
+void SwapChainTarget::reset() noexcept {
+    releaseSizeDependentViews();
+    swapChain_.reset();
+    context_.reset();
+    device_.reset();
+    initialized_ = false;
+    offscreen_ = false;
+    width_ = 0u;
+    height_ = 0u;
+    frameCount_ = 0u;
+    backBufferFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
+    depthFormat_ = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    viewport_ = Viewport{};
+    lastError_.clear();
+}
+
+HRESULT SwapChainTarget::createColorAndDepthViews() noexcept {
+    if (!device_ || width_ == 0u || height_ == 0u) {
+        setError("SwapChainTarget missing device or zero dimensions");
+        return E_INVALIDARG;
+    }
+
+    if (offscreen_) {
+        D3D11_TEXTURE2D_DESC colorDesc{};
+        colorDesc.Width = width_;
+        colorDesc.Height = height_;
+        colorDesc.MipLevels = 1u;
+        colorDesc.ArraySize = 1u;
+        colorDesc.Format = backBufferFormat_;
+        colorDesc.SampleDesc.Count = 1u;
+        colorDesc.SampleDesc.Quality = 0u;
+        colorDesc.Usage = D3D11_USAGE_DEFAULT;
+        colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        HRESULT hr = device_->CreateTexture2D(&colorDesc, nullptr, colorTexture_.put());
+        if (FAILED(hr) || !colorTexture_) {
+            setError("SwapChainTarget offscreen color texture creation failed");
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+    } else {
+        if (!swapChain_) {
+            setError("SwapChainTarget missing swap chain");
+            return E_UNEXPECTED;
+        }
+        HRESULT hr = swapChain_->GetBuffer(
+            0u, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(colorTexture_.put()));
+        if (FAILED(hr) || !colorTexture_) {
+            setError("SwapChainTarget GetBuffer(0) failed");
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+    }
+
+    HRESULT hr = device_->CreateRenderTargetView(colorTexture_.get(), nullptr, rtv_.put());
+    if (FAILED(hr) || !rtv_) {
+        setError("SwapChainTarget RTV creation failed");
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = width_;
+    depthDesc.Height = height_;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = depthFormat_;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.SampleDesc.Quality = 0u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    hr = device_->CreateTexture2D(&depthDesc, nullptr, depthTexture_.put());
+    if (FAILED(hr) || !depthTexture_) {
+        setError("SwapChainTarget depth texture creation failed");
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    hr = device_->CreateDepthStencilView(depthTexture_.get(), nullptr, dsv_.put());
+    if (FAILED(hr) || !dsv_) {
+        setError("SwapChainTarget DSV creation failed");
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    updateViewport();
+    return S_OK;
+}
+
+HRESULT SwapChainTarget::initialize(ID3D11Device* device,
+                                    ID3D11DeviceContext* immediateContext,
+                                    HWND hwnd,
+                                    UINT width,
+                                    UINT height,
+                                    DXGI_FORMAT backBufferFormat,
+                                    DXGI_FORMAT depthFormat) noexcept {
+    reset();
+    if (!device || !immediateContext || !hwnd || width == 0u || height == 0u) {
+        setError("SwapChainTarget::initialize invalid arguments");
+        return E_INVALIDARG;
+    }
+    if (!IsWindow(hwnd)) {
+        setError("SwapChainTarget::initialize invalid HWND");
+        return E_INVALIDARG;
+    }
+    if (immediateContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+        !belongsToDevice(immediateContext, device)) {
+        setError("SwapChainTarget::initialize requires matching immediate context");
+        return E_INVALIDARG;
+    }
+
+    device_ = ComRef<ID3D11Device>::fromBorrowed(device);
+    context_ = ComRef<ID3D11DeviceContext>::fromBorrowed(immediateContext);
+    offscreen_ = false;
+    width_ = width;
+    height_ = height;
+    backBufferFormat_ = backBufferFormat;
+    depthFormat_ = depthFormat;
+
+    ComRef<IDXGIDevice> dxgiDevice;
+    HRESULT hr = device->QueryInterface(
+        __uuidof(IDXGIDevice), reinterpret_cast<void**>(dxgiDevice.put()));
+    if (FAILED(hr) || !dxgiDevice) {
+        setError("SwapChainTarget QueryInterface(IDXGIDevice) failed");
+        reset();
+        return FAILED(hr) ? hr : E_NOINTERFACE;
+    }
+    ComRef<IDXGIAdapter> adapter;
+    hr = dxgiDevice->GetAdapter(adapter.put());
+    if (FAILED(hr) || !adapter) {
+        setError("SwapChainTarget GetAdapter failed");
+        reset();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    ComRef<IDXGIFactory> factory;
+    hr = adapter->GetParent(
+        __uuidof(IDXGIFactory), reinterpret_cast<void**>(factory.put()));
+    if (FAILED(hr) || !factory) {
+        setError("SwapChainTarget GetParent(IDXGIFactory) failed");
+        reset();
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+
+    ComRef<IDXGIFactory2> factory2;
+    if (SUCCEEDED(factory->QueryInterface(
+            __uuidof(IDXGIFactory2), reinterpret_cast<void**>(factory2.put()))) &&
+        factory2) {
+        DXGI_SWAP_CHAIN_DESC1 desc1{};
+        desc1.Width = width_;
+        desc1.Height = height_;
+        desc1.Format = backBufferFormat_;
+        desc1.SampleDesc.Count = 1u;
+        desc1.SampleDesc.Quality = 0u;
+        desc1.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc1.BufferCount = 2u;
+        desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc1.Scaling = DXGI_SCALING_STRETCH;
+        desc1.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+        ComRef<IDXGISwapChain1> swapChain1;
+        hr = factory2->CreateSwapChainForHwnd(
+            device, hwnd, &desc1, nullptr, nullptr, swapChain1.put());
+        if (FAILED(hr)) {
+            desc1.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+            hr = factory2->CreateSwapChainForHwnd(
+                device, hwnd, &desc1, nullptr, nullptr, swapChain1.put());
+        }
+        if (SUCCEEDED(hr) && swapChain1) {
+            swapChain1->QueryInterface(
+                __uuidof(IDXGISwapChain), reinterpret_cast<void**>(swapChain_.put()));
+        }
+    }
+
+    if (!swapChain_) {
+        DXGI_SWAP_CHAIN_DESC desc{};
+        desc.BufferDesc.Width = width_;
+        desc.BufferDesc.Height = height_;
+        desc.BufferDesc.Format = backBufferFormat_;
+        desc.SampleDesc.Count = 1u;
+        desc.SampleDesc.Quality = 0u;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2u;
+        desc.OutputWindow = hwnd;
+        desc.Windowed = TRUE;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        hr = factory->CreateSwapChain(device, &desc, swapChain_.put());
+        if (FAILED(hr) || !swapChain_) {
+            setError("SwapChainTarget CreateSwapChain failed");
+            reset();
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+    }
+
+    factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+
+    hr = createColorAndDepthViews();
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    initialized_ = true;
+    return S_OK;
+}
+
+HRESULT SwapChainTarget::initializeOffscreen(ID3D11Device* device,
+                                             ID3D11DeviceContext* immediateContext,
+                                             UINT width,
+                                             UINT height,
+                                             DXGI_FORMAT backBufferFormat,
+                                             DXGI_FORMAT depthFormat) noexcept {
+    reset();
+    if (!device || !immediateContext || width == 0u || height == 0u) {
+        setError("SwapChainTarget::initializeOffscreen invalid arguments");
+        return E_INVALIDARG;
+    }
+    if (immediateContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+        !belongsToDevice(immediateContext, device)) {
+        setError("SwapChainTarget::initializeOffscreen requires matching immediate context");
+        return E_INVALIDARG;
+    }
+
+    device_ = ComRef<ID3D11Device>::fromBorrowed(device);
+    context_ = ComRef<ID3D11DeviceContext>::fromBorrowed(immediateContext);
+    offscreen_ = true;
+    width_ = width;
+    height_ = height;
+    backBufferFormat_ = backBufferFormat;
+    depthFormat_ = depthFormat;
+
+    const HRESULT hr = createColorAndDepthViews();
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    initialized_ = true;
+    return S_OK;
+}
+
+HRESULT SwapChainTarget::resize(UINT width, UINT height) noexcept {
+    lastError_.clear();
+    if (!initialized_ || !device_ || !context_) {
+        setError("SwapChainTarget::resize called before initialize");
+        return E_UNEXPECTED;
+    }
+    if (width == 0u || height == 0u) {
+        // Minimized window: preserve existing valid buffers without crashing.
+        return S_FALSE;
+    }
+    if (width == width_ && height == height_ && rtv_ && dsv_) {
+        return S_OK;
+    }
+
+    const UINT prevWidth = width_;
+    const UINT prevHeight = height_;
+    releaseSizeDependentViews();
+
+    if (!offscreen_) {
+        const HRESULT hr = swapChain_->ResizeBuffers(0u, width, height, DXGI_FORMAT_UNKNOWN, 0u);
+        if (FAILED(hr)) {
+            setError("SwapChainTarget ResizeBuffers failed");
+            width_ = prevWidth;
+            height_ = prevHeight;
+            (void)createColorAndDepthViews();
+            return hr;
+        }
+    }
+
+    width_ = width;
+    height_ = height;
+    const HRESULT hr = createColorAndDepthViews();
+    if (FAILED(hr)) {
+        releaseSizeDependentViews();
+        initialized_ = false;
+        return hr;
+    }
+    return S_OK;
+}
+
+HRESULT SwapChainTarget::beginFrame(const std::array<float, 4>& clearColor,
+                                    float clearDepth,
+                                    std::uint8_t clearStencil) noexcept {
+    lastError_.clear();
+    if (!initialized_ || !context_ || !rtv_ || !dsv_) {
+        setError("SwapChainTarget::beginFrame called without valid target views");
+        return E_UNEXPECTED;
+    }
+
+    ID3D11RenderTargetView* rtv = rtv_.get();
+    context_->OMSetRenderTargets(1u, &rtv, dsv_.get());
+
+    D3D11_VIEWPORT vp{};
+    vp.TopLeftX = viewport_.x;
+    vp.TopLeftY = viewport_.y;
+    vp.Width = viewport_.width;
+    vp.Height = viewport_.height;
+    vp.MinDepth = viewport_.minDepth;
+    vp.MaxDepth = viewport_.maxDepth;
+    context_->RSSetViewports(1u, &vp);
+
+    context_->ClearRenderTargetView(rtv, clearColor.data());
+    context_->ClearDepthStencilView(
+        dsv_.get(),
+        D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
+        clearDepth,
+        clearStencil);
+    return S_OK;
+}
+
+HRESULT SwapChainTarget::present(UINT syncInterval, UINT flags) noexcept {
+    lastError_.clear();
+    if (!initialized_) {
+        setError("SwapChainTarget::present called before initialize");
+        return E_UNEXPECTED;
+    }
+    if (offscreen_) {
+        ++frameCount_;
+        return S_OK;
+    }
+    if (!swapChain_) {
+        setError("SwapChainTarget::present missing swap chain");
+        return E_UNEXPECTED;
+    }
+    const HRESULT hr = swapChain_->Present(syncInterval, flags);
+    if (SUCCEEDED(hr)) {
+        ++frameCount_;
+    } else {
+        setError("SwapChainTarget Present failed");
+    }
+    return hr;
+}
+
+OffscreenPassTarget SwapChainTarget::passTarget(
+    const pp::BoundaryFogPolicy* boundaryFog,
+    pp::BoundaryPoint2D cameraXZ,
+    BoundaryFogRangePolicy rangePolicy,
+    BoundaryFarClipGuard farClipGuard) const noexcept {
+    OffscreenPassTarget target{};
+    target.colorTarget = rtv_.get();
+    target.depthTarget = dsv_.get();
+    target.viewport = viewport_;
+    target.boundaryFog = boundaryFog;
+    target.cameraXZ = cameraXZ;
+    target.boundaryFogRangePolicy = rangePolicy;
+    target.farClipGuard = farClipGuard;
+    return target;
 }
 
 } // namespace d3d11

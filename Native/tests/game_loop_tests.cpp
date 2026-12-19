@@ -1,0 +1,497 @@
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include "core/boundary_fog.hpp"
+#include "core/scene.hpp"
+#include "renderer/field_runtime.hpp"
+#include "renderer/game_loop.hpp"
+#include "renderer/walk_runtime.hpp"
+
+#if defined(_WIN32) && defined(_WIN64)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d3d11.h>
+#ifdef DrawState
+#undef DrawState
+#endif
+#include "renderer/d3d11.hpp"
+#endif
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+void requireCond(bool cond, const char* expr, int line) {
+    if (!cond) {
+        std::ostringstream oss;
+        oss << "game_loop_tests failed at line " << line << ": " << expr;
+        throw std::runtime_error(oss.str());
+    }
+}
+
+#define GL_REQUIRE(cond) requireCond((cond), #cond, __LINE__)
+
+struct SmapBytes {
+    std::vector<char> data;
+    void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+    void u16(std::uint16_t v) {
+        u8(static_cast<std::uint8_t>(v & 0xFFu));
+        u8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    }
+    void u32(std::uint32_t v) {
+        u16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        u16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    }
+    void f32(float v) {
+        std::uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        u32(bits);
+    }
+    void raw(const char* p, std::size_t n) { data.insert(data.end(), p, p + n); }
+    void zeros(std::size_t n) { data.insert(data.end(), n, '\0'); }
+    void str(const char* s, std::size_t n) {
+        u16(static_cast<std::uint16_t>(n));
+        raw(s, n);
+    }
+};
+
+pp::ZoneMap makeSyntheticTerrainMap() {
+    SmapBytes b;
+    b.raw("SMAP", 4u);
+    b.u16(0x0202u);
+    b.u32(1u);
+    b.u32(1u);
+    b.f32(16.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.zeros(14u);
+    b.u32(0u);
+    b.u16(5u);
+    b.u32(66u);
+    b.u32(1u);
+    b.str("PlayerStart", 11u);
+    b.f32(40.0f);
+    b.f32(40.0f);
+    b.f32(1.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.zeros(29u);
+    b.u16(7u); b.u32(4u); b.u32(0u);
+    b.u16(10u); b.u32(4u); b.u32(0u);
+    b.u16(12u); b.u32(8u); b.u32(0u); b.u32(0u);
+    b.u16(13u); b.u32(4u); b.u32(0u);
+    b.u16(15u); b.u32(4u); b.u16(0u);
+    b.u16(16u); b.u32(4u); b.u32(0u);
+    b.u16(18u); b.u32(6u); b.u32(1u); b.u16(0u);
+    b.u16(20u); b.u32(1u); b.u8(0u);
+    b.u16(21u); b.u32(1u); b.u8(0u);
+    b.u16(22u); b.u32(0u); b.u32(0u);
+    b.u16(23u); b.u32(4u); b.u32(0u);
+    b.u8(2u);
+
+    pp::Reader reader(b.data);
+    pp::ZoneMap map(reader);
+    map.header.width = 12;
+    map.header.height = 12;
+    map.header.scale = 8.0f;
+    map.vertices.clear();
+    map.triangles.clear();
+    map.cells.assign(12u * 12u, {});
+    for (int z = 0; z < 12; ++z) {
+        for (int x = 0; x < 12; ++x) {
+            pp::ZoneMap::Vertex v{};
+            v.position = pp::Point{
+                static_cast<float>(x) * map.header.scale,
+                0.0f,
+                static_cast<float>(z) * map.header.scale,
+            };
+            map.vertices.push_back(v);
+        }
+    }
+    for (unsigned z = 0u; z < 11u; ++z) {
+        for (unsigned x = 0u; x < 11u; ++x) {
+            const unsigned i0 = z * 12u + x;
+            const unsigned i1 = i0 + 1u;
+            const unsigned i2 = i0 + 12u;
+            const unsigned i3 = i2 + 1u;
+            const unsigned t0 = static_cast<unsigned>(map.triangles.size());
+            pp::ZoneMap::Triangle tri0{};
+            tri0.code = 0x07u;
+            tri0.vertices = {i0, i2, i1};
+            map.triangles.push_back(tri0);
+            const unsigned t1 = static_cast<unsigned>(map.triangles.size());
+            pp::ZoneMap::Triangle tri1{};
+            tri1.code = 0x07u;
+            tri1.vertices = {i1, i2, i3};
+            map.triangles.push_back(tri1);
+            map.cells[z * 12u + x] = {t0, t1};
+        }
+    }
+    return map;
+}
+
+pp::BoundaryFogPolicy makeSyntheticBoundaryFog() {
+    const std::vector<pp::BoundaryPoint2D> poly{
+        {0.0f, 0.0f},
+        {88.0f, 0.0f},
+        {88.0f, 88.0f},
+        {0.0f, 88.0f},
+    };
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = {40.0f, 120.0f, 130.0f};
+    cfg.custom = {100.0f, 300.0f, 340.0f};
+    cfg.color = {0.5f, 0.65f, 0.85f};
+    cfg.blendWidth = 20.0f;
+    cfg.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
+    return pp::BoundaryFogPolicy(pp::BoundaryZonePolygon(poly), cfg, 15.0f);
+}
+
+struct RecordingHook final : pp::IGameLoopHooks {
+    RecordingHook(std::string t, std::vector<std::string>* l) : tag(std::move(t)), log(l) {}
+    std::string tag;
+    std::vector<std::string>* log = nullptr;
+    std::uint32_t lastResizeW = 0u;
+    std::uint32_t lastResizeH = 0u;
+    int initCount = 0;
+    int beforeStepCount = 0;
+    int afterStepCount = 0;
+    int renderWorldCount = 0;
+    int renderOverlayCount = 0;
+    int presentCount = 0;
+    int shutdownCount = 0;
+
+    bool onInit(const pp::GameLoopFrameContext&) override {
+        ++initCount;
+        if (log) log->push_back("init:" + tag);
+        return true;
+    }
+    void onResize(std::uint32_t w, std::uint32_t h) override {
+        lastResizeW = w;
+        lastResizeH = h;
+        if (log) log->push_back("resize:" + tag);
+    }
+    void onBeforeStep(pp::GameLoopFrameContext&, pp::FieldTickInput&) override {
+        ++beforeStepCount;
+        if (log) log->push_back("before:" + tag);
+    }
+    void onAfterStep(const pp::GameLoopFrameContext&) override {
+        ++afterStepCount;
+        if (log) log->push_back("after:" + tag);
+    }
+    void onRenderWorld(const pp::GameLoopFrameContext&) override {
+        ++renderWorldCount;
+        if (log) log->push_back("world:" + tag);
+    }
+    void onRenderOverlay(const pp::GameLoopFrameContext&) override {
+        ++renderOverlayCount;
+        if (log) log->push_back("overlay:" + tag);
+    }
+    void onPresent(const pp::GameLoopFrameContext&) override {
+        ++presentCount;
+        if (log) log->push_back("present:" + tag);
+    }
+    void onShutdown() override {
+        ++shutdownCount;
+        if (log) log->push_back("shutdown:" + tag);
+    }
+};
+
+void testCliParser() {
+    auto def = pp::parseGameLoopCli({});
+    GL_REQUIRE(def.mode == pp::GameLoopMode::Interactive);
+    GL_REQUIRE(def.width == 1280u && def.height == 720u);
+
+    auto ver = pp::parseGameLoopCli({L"--verify"});
+    GL_REQUIRE(ver.mode == pp::GameLoopMode::Verify);
+
+    auto smoke = pp::parseGameLoopCli({L"--smoke", L"--width", L"800", L"--height", L"600"});
+    GL_REQUIRE(smoke.mode == pp::GameLoopMode::Headless);
+    GL_REQUIRE(smoke.smoke);
+    GL_REQUIRE(smoke.headlessFrames >= 1u);
+    GL_REQUIRE(smoke.width == 800u && smoke.height == 600u);
+
+    auto hl = pp::parseGameLoopCli(
+        {L"--headless-frames", L"12", L"--zone", L"cretaceous24.zon", L"--no-warp"});
+    GL_REQUIRE(hl.mode == pp::GameLoopMode::Headless);
+    GL_REQUIRE(hl.headlessFrames == 12u);
+    GL_REQUIRE(hl.zoneName == L"cretaceous24.zon");
+    GL_REQUIRE(hl.noWarp);
+}
+
+void testHookOrderAndLiveStepper() {
+    const pp::ZoneMap map = makeSyntheticTerrainMap();
+    const pp::BoundaryFogPolicy fog = makeSyntheticBoundaryFog();
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {88.0f, 0.0f}, {88.0f, 88.0f}, {0.0f, 88.0f},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map, walkCfg);
+    pp::FieldRuntime fieldRuntime = pp::FieldRuntime::create(walkRuntime);
+
+    std::vector<std::string> log;
+    RecordingHook appShell{"W5", &log};
+    RecordingHook menusSaves{"W3", &log};
+    RecordingHook visuals{"W4", &log};
+    RecordingHook audioHud{"W2", &log};
+
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    stepper.hooks().menusSaves = &menusSaves;
+    stepper.hooks().visuals = &visuals;
+    stepper.hooks().audioHud = &audioHud;
+
+    pp::GameLoopConfig cfg{};
+    cfg.width = 640u;
+    cfg.height = 360u;
+    cfg.fixedDtSeconds = 1.0 / 60.0;
+    cfg.maxFrameDtSeconds = 0.10;
+    cfg.maxSubstepsPerFrame = 4u;
+
+    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog));
+    GL_REQUIRE(log.size() == 4u);
+    GL_REQUIRE(log[0] == "init:W5");
+    GL_REQUIRE(log[1] == "init:W3");
+    GL_REQUIRE(log[2] == "init:W4");
+    GL_REQUIRE(log[3] == "init:W2");
+
+    // Step 1/30s => exactly 2 fixed 60 Hz substeps.
+    log.clear();
+    int coreDrawCount = 0;
+    int presentCbCount = 0;
+    pp::FieldTickInput moveIn{};
+    moveIn.focused = true;
+    moveIn.walk.forward = true;
+    const auto ctx1 = stepper.runFrame(
+        1.0 / 30.0,
+        moveIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) { ++coreDrawCount; },
+        [&](const pp::GameLoopFrameContext&) { ++presentCbCount; });
+
+    GL_REQUIRE(ctx1.simStepsThisFrame == 2u);
+    GL_REQUIRE(coreDrawCount == 1);
+    GL_REQUIRE(presentCbCount == 1);
+    GL_REQUIRE(stepper.stats().simStepsTotal == 2u);
+    GL_REQUIRE(stepper.stats().framesRendered == 1u);
+    GL_REQUIRE(stepper.stats().presentCount == 1u);
+    GL_REQUIRE(appShell.renderWorldCount == 1 && audioHud.renderOverlayCount == 1);
+
+    // Pause freezes simulation steps while still rendering overlay & presenting.
+    stepper.setPaused(true);
+    const auto ctxPaused = stepper.runFrame(
+        0.05,
+        moveIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) { ++coreDrawCount; },
+        [&](const pp::GameLoopFrameContext&) { ++presentCbCount; });
+    GL_REQUIRE(ctxPaused.paused);
+    GL_REQUIRE(ctxPaused.simStepsThisFrame == 0u);
+    GL_REQUIRE(stepper.stats().simStepsTotal == 2u);
+    GL_REQUIRE(coreDrawCount == 2 && presentCbCount == 2);
+
+    // Resume and verify huge dt is clamped to maxSubstepsPerFrame (4).
+    stepper.setPaused(false);
+    const auto ctxClamped = stepper.runFrame(
+        5.0,
+        moveIn,
+        true,
+        [&](const pp::GameLoopFrameContext&) { ++coreDrawCount; },
+        [&](const pp::GameLoopFrameContext&) { ++presentCbCount; });
+    GL_REQUIRE(ctxClamped.simStepsThisFrame == 4u);
+    GL_REQUIRE(stepper.stats().simStepsTotal == 6u);
+
+    // Zero-size resize is ignored; valid resize updates all hooks.
+    stepper.notifyResize(0u, 0u);
+    GL_REQUIRE(stepper.stats().resizeCount == 0u);
+    stepper.notifyResize(800u, 600u);
+    GL_REQUIRE(stepper.stats().resizeCount == 1u);
+    GL_REQUIRE(appShell.lastResizeW == 800u && appShell.lastResizeH == 600u);
+    GL_REQUIRE(audioHud.lastResizeW == 800u && audioHud.lastResizeH == 600u);
+
+    // Shutdown runs in reverse slot order.
+    log.clear();
+    stepper.shutdown();
+    GL_REQUIRE(log.size() == 4u);
+    GL_REQUIRE(log[0] == "shutdown:W2");
+    GL_REQUIRE(log[1] == "shutdown:W4");
+    GL_REQUIRE(log[2] == "shutdown:W3");
+    GL_REQUIRE(log[3] == "shutdown:W5");
+}
+
+#if defined(_WIN32) && defined(_WIN64)
+void testSwapChainOffscreenAndFramePipeline() {
+    using namespace pp::d3d11;
+    ComRef<ID3D11Device> device;
+    ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_9_1;
+    std::string err;
+    GL_REQUIRE(SUCCEEDED(createD3D11Device(device, context, level, true, &err)));
+    GL_REQUIRE(level >= D3D_FEATURE_LEVEL_11_0);
+
+    SwapChainTarget target;
+    GL_REQUIRE(SUCCEEDED(target.initializeOffscreen(device.get(), context.get(), 320u, 240u)));
+    GL_REQUIRE(target.isInitialized() && target.isOffscreen());
+    GL_REQUIRE(target.width() == 320u && target.height() == 240u);
+    GL_REQUIRE(target.rtv() != nullptr && target.dsv() != nullptr);
+
+    ProductionD3D11Submitter submitter;
+    GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
+
+    const pp::ZoneMap map = makeSyntheticTerrainMap();
+    const pp::BoundaryFogPolicy fog = makeSyntheticBoundaryFog();
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {88.0f, 0.0f}, {88.0f, 88.0f}, {0.0f, 88.0f},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map, walkCfg);
+    pp::FieldRuntime fieldRuntime = pp::FieldRuntime::create(walkRuntime);
+
+    // 1x1 texture SRV for terrain submission.
+    const std::uint32_t texel = 0xFF447744u;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = 1u;
+    td.Height = 1u;
+    td.MipLevels = 1u;
+    td.ArraySize = 1u;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1u;
+    td.Usage = D3D11_USAGE_IMMUTABLE;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initData{&texel, sizeof(texel), 0u};
+    ComRef<ID3D11Texture2D> tex;
+    ComRef<ID3D11ShaderResourceView> srv;
+    GL_REQUIRE(SUCCEEDED(device->CreateTexture2D(&td, &initData, tex.put())));
+    GL_REQUIRE(SUCCEEDED(device->CreateShaderResourceView(tex.get(), nullptr, srv.put())));
+
+    pp::DrawBatch terrain{};
+    terrain.source = pp::BatchSourceKind::ZoneTerrain;
+    terrain.texture.bound = true;
+    terrain.texture.name = "synthetic_terrain";
+    terrain.world = pp::identityMatrix();
+    terrain.state.depth = pp::DepthMode::ReadWrite;
+    terrain.state.alpha = pp::AlphaMode::Opaque;
+    terrain.state.cull = pp::CullMode::None;
+    for (const pp::ZoneMap::Vertex& mv : map.vertices) {
+        pp::SceneVertex v{};
+        v.position = mv.position;
+        v.u = mv.position.x * 0.05f;
+        v.v = mv.position.z * 0.05f;
+        v.color = {255u, 255u, 255u};
+        v.alpha = 255u;
+        terrain.vertices.push_back(v);
+    }
+    for (const pp::ZoneMap::Triangle& tri : map.triangles) {
+        terrain.indices.push_back(tri.vertices[0]);
+        terrain.indices.push_back(tri.vertices[1]);
+        terrain.indices.push_back(tri.vertices[2]);
+    }
+
+    pp::GameLoopStepper stepper;
+    pp::GameLoopConfig cfg{};
+    cfg.width = 320u;
+    cfg.height = 240u;
+    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog));
+
+    const std::array<float, 4> clearColor{0.50f, 0.67f, 0.84f, 1.0f};
+    const std::array<float, 3> zenith{0.22f, 0.42f, 0.72f};
+
+    auto renderOnce = [&]() {
+        pp::FieldTickInput in{};
+        in.focused = true;
+        stepper.runFrame(
+            1.0 / 60.0,
+            in,
+            true,
+            [&](const pp::GameLoopFrameContext&) {
+                GL_REQUIRE(SUCCEEDED(target.beginFrame(clearColor)));
+                const pp::ZoneWalkFrame wf = walkRuntime.currentFrame();
+                const auto pt = target.passTarget(
+                    &fog,
+                    pp::BoundaryPoint2D{wf.cameraPose.eye.x, wf.cameraPose.eye.z},
+                    BoundaryFogRangePolicy::EnforceMandatoryClamp);
+                const HRESULT skyHr = submitter.drawBoundarySky(
+                    pt, zenith, wf.flyPose.pitch, 0.959931f);
+                if (FAILED(skyHr)) {
+                    std::cerr << "drawBoundarySky hr=0x" << std::hex << skyHr
+                              << " err=" << submitter.lastError() << "\n";
+                }
+                GL_REQUIRE(SUCCEEDED(skyHr));
+                const pp::WalkFrameView view = fieldRuntime.buildFrameView(
+                    wf, fog, target.width(), target.height(), 55.0, 1.0);
+                terrain.viewProjection = view.matrices.viewProjection;
+                const HRESULT batchHr = submitter.submitBatch(pt, terrain, srv.get());
+                if (FAILED(batchHr)) {
+                    std::cerr << "submitBatch hr=0x" << std::hex << batchHr
+                              << " err=" << submitter.lastError() << "\n";
+                }
+                GL_REQUIRE(SUCCEEDED(batchHr));
+            },
+            [&](const pp::GameLoopFrameContext&) {
+                GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));
+            },
+            device.get(),
+            context.get(),
+            target.rtv(),
+            target.dsv(),
+            &submitter);
+    };
+
+    renderOnce();
+    GL_REQUIRE(target.frameCount() == 1u);
+
+    // Resize to 640x360 and render again.
+    GL_REQUIRE(SUCCEEDED(target.resize(640u, 360u)));
+    stepper.notifyResize(640u, 360u);
+    GL_REQUIRE(target.width() == 640u && target.height() == 360u);
+    renderOnce();
+    GL_REQUIRE(target.frameCount() == 2u);
+
+    // Minimized 0x0 resize returns S_FALSE and preserves active 640x360 views.
+    GL_REQUIRE(target.resize(0u, 0u) == S_FALSE);
+    GL_REQUIRE(target.width() == 640u && target.height() == 360u);
+    GL_REQUIRE(target.rtv() != nullptr && target.dsv() != nullptr);
+
+    stepper.shutdown();
+    submitter.reset();
+    target.reset();
+    GL_REQUIRE(!target.isInitialized());
+}
+#endif
+
+} // namespace
+
+int main() {
+    try {
+        std::cout << "game_loop_tests: cli\n" << std::flush;
+        testCliParser();
+        std::cout << "game_loop_tests: hook_order\n" << std::flush;
+        testHookOrderAndLiveStepper();
+#if defined(_WIN32) && defined(_WIN64)
+        std::cout << "game_loop_tests: swap_chain\n" << std::flush;
+        testSwapChainOffscreenAndFramePipeline();
+#endif
+        std::cout << "game_loop_tests: ok\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "game_loop_tests exception: " << e.what() << "\n";
+        return 1;
+    }
+}

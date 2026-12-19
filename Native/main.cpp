@@ -1,178 +1,764 @@
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
+#include <shellapi.h>
+
+#ifdef DrawState
+#undef DrawState
+#endif
+
 #include "render.hpp"
+
+#if defined(_WIN64)
+#include "core/boundary_fog.hpp"
+#include "core/scene.hpp"
+#include "renderer/d3d11.hpp"
+#include "renderer/field_runtime.hpp"
+#include "renderer/game_loop.hpp"
+#include "renderer/walk_device.hpp"
+#include "renderer/walk_runtime.hpp"
+#endif
+
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <memory>
+#include <string>
+#include <vector>
+
 using namespace pp;
 using namespace std;
-using Clock=chrono::steady_clock;
-fs::path home;
-Canvas screen(1080,640);
-vector<fs::path> animals;
-unique_ptr<Model> current;
-unsigned selected=0,clip=0;
-float angle=.24f;
-bool paused=false,smoke=false;
-double elapsed=0;
-auto tick=Clock::now();
+using Clock = chrono::steady_clock;
 
-BITMAPINFO bitmap(){
+namespace {
+
+fs::path g_home;
+Canvas g_verifyScreen(1080, 640);
+
+BITMAPINFO makeVerifyBitmap() {
     BITMAPINFO info{};
-    auto& b=info.bmiHeader;
-    b.biSize=sizeof b;b.biWidth=screen.w;b.biHeight=-screen.h;b.biPlanes=1;b.biBitCount=32;
+    auto& b = info.bmiHeader;
+    b.biSize = sizeof b;
+    b.biWidth = g_verifyScreen.w;
+    b.biHeight = -g_verifyScreen.h;
+    b.biPlanes = 1;
+    b.biBitCount = 32;
     return info;
 }
-void snapshot(){
-    ofstream out("preview.bmp",ios::binary);
-    auto info=bitmap();
+
+void writeVerifySnapshot() {
+    ofstream out("preview.bmp", ios::binary);
+    auto info = makeVerifyBitmap();
     BITMAPFILEHEADER header{};
-    header.bfType=0x4d42;header.bfOffBits=sizeof header+sizeof info.bmiHeader;
-    header.bfSize=header.bfOffBits+4*screen.w*screen.h;
-    out.write((char*)&header,sizeof header);
-    out.write((char*)&info.bmiHeader,sizeof info.bmiHeader);
-    out.write((char*)screen.pixels.data(),screen.pixels.size()*4);
-    require(bool(out),"preview write failed");
+    header.bfType = 0x4d42;
+    header.bfOffBits = sizeof header + sizeof info.bmiHeader;
+    header.bfSize = header.bfOffBits + 4 * g_verifyScreen.w * g_verifyScreen.h;
+    out.write(reinterpret_cast<const char*>(&header), sizeof header);
+    out.write(reinterpret_cast<const char*>(&info.bmiHeader), sizeof info.bmiHeader);
+    out.write(reinterpret_cast<const char*>(g_verifyScreen.pixels.data()),
+              static_cast<std::streamsize>(g_verifyScreen.pixels.size() * 4));
+    require(bool(out), "preview write failed");
 }
-int verify(){
+
+// Preserved asset verification mode for CTest (installed_assets).
+int runVerify() {
     ofstream log("verification.txt");
-    int decoded=0,models=0,textures=0,maps=0,frames=0,clips=0,errors=0;
-    for(auto& file:fs::recursive_directory_iterator(home)){
-        auto path=file.path();
-        auto ext=path.extension().wstring();
-        try{
-            if(!_wcsicmp(ext.c_str(),L".ssm")){
-                Reader r(path);Model m(r);
-                if(path.parent_path().filename()=="animals"){
-                    pp::bind(m,path.parent_path());
-                    screen.draw(m,0,.1,angle);
+    int decoded = 0, models = 0, textures = 0, maps = 0, frames = 0, clips = 0, errors = 0;
+    for (auto& file : fs::recursive_directory_iterator(g_home)) {
+        auto path = file.path();
+        auto ext = path.extension().wstring();
+        try {
+            if (!_wcsicmp(ext.c_str(), L".ssm")) {
+                Reader r(path);
+                Model m(r);
+                if (path.parent_path().filename() == "animals") {
+                    pp::bind(m, path.parent_path());
+                    g_verifyScreen.draw(m, 0, .1, .24f);
                 }
-                ++models;frames+=int(m.frames.size());clips+=int(m.clips.size());
-                if(!_wcsicmp(path.stem().c_str(),L"t_rex")){
-                    log<<"T. rex: "<<m.frames.front().size()<<" vertices, "<<m.faces.size()<<" faces\n";
-                    for(auto& c:m.clips)log<<c.name<<" "<<c.keys.size()<<"\n";
-                    screen.draw(m,1,0,angle);
-                    auto first=screen.pixels;
-                    screen.draw(m,1,.145,angle);
-                    require(first!=screen.pixels,"static walk");
-                    require(count_if(screen.depth.begin(),screen.depth.end(),[](float z){return z>-1e29f;})>10000,"empty render");
-                    snapshot();
-                    r.bytes.resize(50);r.pos=0;
-                    try{Model bad(r);++errors;log<<"truncation accepted\n";}catch(const runtime_error&){}
+                ++models;
+                frames += int(m.frames.size());
+                clips += int(m.clips.size());
+                if (!_wcsicmp(path.stem().c_str(), L"t_rex")) {
+                    log << "T. rex: " << m.frames.front().size() << " vertices, "
+                        << m.faces.size() << " faces\n";
+                    for (auto& c : m.clips) {
+                        log << c.name << " " << c.keys.size() << "\n";
+                    }
+                    g_verifyScreen.draw(m, 1, 0, .24f);
+                    auto first = g_verifyScreen.pixels;
+                    g_verifyScreen.draw(m, 1, .145, .24f);
+                    require(first != g_verifyScreen.pixels, "static walk");
+                    require(count_if(g_verifyScreen.depth.begin(),
+                                     g_verifyScreen.depth.end(),
+                                     [](float z) { return z > -1e29f; }) > 10000,
+                            "empty render");
+                    writeVerifySnapshot();
+                    r.bytes.resize(50);
+                    r.pos = 0;
+                    try {
+                        Model bad(r);
+                        ++errors;
+                        log << "truncation accepted\n";
+                    } catch (const runtime_error&) {
+                    }
                 }
-            }else if(!_wcsicmp(ext.c_str(),L".stx")){
-                Reader r(path);if(texture(r).w)++decoded;++textures;
-            }else if(!_wcsicmp(ext.c_str(),L".zon")){
-                Reader r(path);Zone z(r);++maps;
-                log<<path.filename()<<" "<<z.width<<"x"<<z.height<<" scale "<<z.scale<<" tags "<<z.tags.size()
-                   <<" start "<<z.start.x<<" "<<z.start.y<<" "<<z.start.z<<"\n";
+            } else if (!_wcsicmp(ext.c_str(), L".stx")) {
+                Reader r(path);
+                if (texture(r).w) {
+                    ++decoded;
+                }
+                ++textures;
+            } else if (!_wcsicmp(ext.c_str(), L".zon")) {
+                Reader r(path);
+                Zone z(r);
+                ++maps;
+                log << path.filename() << " " << z.width << "x" << z.height
+                    << " scale " << z.scale << " tags " << z.tags.size()
+                    << " start " << z.start.x << " " << z.start.y << " " << z.start.z << "\n";
             }
-        }catch(const exception& e){++errors;log<<path.filename()<<" "<<e.what()<<"\n";}
+        } catch (const exception& e) {
+            ++errors;
+            log << path.filename() << " " << e.what() << "\n";
+        }
     }
-    log<<models<<" models, "<<frames<<" frames, "<<clips<<" clips, "<<textures<<" texture headers ("<<decoded<<" decoded), "<<maps<<" maps, "<<errors<<" errors\n";
-    return (!log||errors||models!=113||decoded!=307||textures!=307||maps!=3);
+    log << models << " models, " << frames << " frames, " << clips << " clips, "
+        << textures << " texture headers (" << decoded << " decoded), "
+        << maps << " maps, " << errors << " errors\n";
+    return (!log || errors || models != 113 || decoded != 307 || textures != 307 || maps != 3);
 }
-void loadAnimal(){
-    Reader r(animals.at(selected));current=make_unique<Model>(r);
-    pp::bind(*current,animals.at(selected).parent_path());
-    clip=0;elapsed=0;
-    for(unsigned i=0;i<current->clips.size();++i)if(current->clips[i].name=="walk")clip=i;
-    tick=Clock::now();
+
+std::vector<std::wstring> splitCommandLineArgs() {
+    std::vector<std::wstring> args;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        return args;
+    }
+    for (int i = 1; i < argc; ++i) {
+        args.emplace_back(argv[i]);
+    }
+    LocalFree(argv);
+    return args;
 }
-LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM key,LPARAM data){
-    try{
-        switch(msg){
-        case WM_DESTROY:PostQuitMessage(0);return 0;
-        case WM_ACTIVATEAPP:tick=Clock::now();return 0;
-        case WM_TIMER:{
-            if(smoke && key==2){DestroyWindow(hwnd);return 0;}
-            if(key!=1)return 0;
-            auto now=Clock::now();
-            if(!paused && GetForegroundWindow()==hwnd && !IsIconic(hwnd)){
-                const double dt=clamp(chrono::duration<double>(now-tick).count(),0.0,0.1);
-                elapsed=advanceClipTime(elapsed,dt,*current,clip);
-                InvalidateRect(hwnd,nullptr,FALSE);
+
+fs::path locateHomeDirectory(const std::wstring& overridePath) {
+    if (!overridePath.empty()) {
+        fs::path candidate(overridePath);
+        require(fs::is_directory(candidate), "Specified --home directory missing");
+        return candidate;
+    }
+    wchar_t path[32768];
+    GetModuleFileNameW(nullptr, path, 32768);
+    auto root = fs::path(path).parent_path();
+    while (!fs::exists(root / "Primal Prey" / "Home")) {
+        if (root == root.parent_path()) {
+            return {};
+        }
+        root = root.parent_path();
+    }
+    return root / "Primal Prey" / "Home";
+}
+
+#if defined(_WIN64)
+
+struct SmapBytes {
+    std::vector<char> data;
+    void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+    void u16(std::uint16_t v) {
+        u8(static_cast<std::uint8_t>(v & 0xFFu));
+        u8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    }
+    void u32(std::uint32_t v) {
+        u16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        u16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    }
+    void f32(float v) {
+        std::uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        u32(bits);
+    }
+    void raw(const char* p, std::size_t n) { data.insert(data.end(), p, p + n); }
+    void zeros(std::size_t n) { data.insert(data.end(), n, '\0'); }
+    void str(const char* s, std::size_t n) {
+        u16(static_cast<std::uint16_t>(n));
+        raw(s, n);
+    }
+};
+
+// Builds a minimal flat synthetic ZoneMap when launching without external zone files,
+// ensuring the live D3D11 game loop always boots cleanly.
+ZoneMap buildFallbackZoneMap() {
+    SmapBytes b;
+    b.raw("SMAP", 4u);
+    b.u16(0x0202u);
+    b.u32(1u);
+    b.u32(1u);
+    b.f32(16.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.zeros(14u);
+    b.u32(0u);
+    // Section 5: single PlayerStart actor
+    b.u16(5u);
+    b.u32(66u);
+    b.u32(1u);
+    b.str("PlayerStart", 11u);
+    b.f32(48.0f); // x
+    b.f32(48.0f); // z
+    b.f32(1.0f);  // y
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.zeros(29u);
+    // Empty sections 7,10,12,13,15,16,18,20,21,22,23
+    b.u16(7u); b.u32(4u); b.u32(0u);
+    b.u16(10u); b.u32(4u); b.u32(0u);
+    b.u16(12u); b.u32(8u); b.u32(0u); b.u32(0u);
+    b.u16(13u); b.u32(4u); b.u32(0u);
+    b.u16(15u); b.u32(4u); b.u16(0u);
+    b.u16(16u); b.u32(4u); b.u32(0u);
+    b.u16(18u); b.u32(6u); b.u32(1u); b.u16(0u);
+    b.u16(20u); b.u32(1u); b.u8(0u);
+    b.u16(21u); b.u32(1u); b.u8(0u);
+    b.u16(22u); b.u32(0u); b.u32(0u);
+    b.u16(23u); b.u32(4u); b.u32(0u);
+    b.u8(2u);
+
+    Reader reader(b.data);
+    ZoneMap map(reader);
+    map.header.width = 16;
+    map.header.height = 16;
+    map.header.scale = 8.0f;
+    map.vertices.clear();
+    map.triangles.clear();
+    map.cells.assign(16u * 16u, {});
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            const float fx = static_cast<float>(x) * map.header.scale;
+            const float fz = static_cast<float>(z) * map.header.scale;
+            const float fy = 0.5f * std::sin(fx * 0.08f) * std::cos(fz * 0.08f);
+            ZoneMap::Vertex v{};
+            v.position = Point{fx, fy, fz};
+            map.vertices.push_back(v);
+        }
+    }
+    for (unsigned z = 0u; z < 15u; ++z) {
+        for (unsigned x = 0u; x < 15u; ++x) {
+            const unsigned i0 = z * 16u + x;
+            const unsigned i1 = i0 + 1u;
+            const unsigned i2 = i0 + 16u;
+            const unsigned i3 = i2 + 1u;
+            const unsigned t0 = static_cast<unsigned>(map.triangles.size());
+            ZoneMap::Triangle tri0{};
+            tri0.code = 0x07u;
+            tri0.vertices = {i0, i2, i1};
+            map.triangles.push_back(tri0);
+            const unsigned t1 = static_cast<unsigned>(map.triangles.size());
+            ZoneMap::Triangle tri1{};
+            tri1.code = 0x07u;
+            tri1.vertices = {i1, i2, i3};
+            map.triangles.push_back(tri1);
+            map.cells[z * 16u + x] = {t0, t1};
+        }
+    }
+    return map;
+}
+
+std::vector<BoundaryPoint2D> buildMapBoundaryPolygon(const ZoneMap& map) {
+    float minX = 0.0f, maxX = 128.0f, minZ = 0.0f, maxZ = 128.0f;
+    if (!map.vertices.empty()) {
+        minX = maxX = map.vertices.front().position.x;
+        minZ = maxZ = map.vertices.front().position.z;
+        for (const ZoneMap::Vertex& v : map.vertices) {
+            minX = std::min(minX, v.position.x);
+            maxX = std::max(maxX, v.position.x);
+            minZ = std::min(minZ, v.position.z);
+            maxZ = std::max(maxZ, v.position.z);
+        }
+    }
+    return {
+        BoundaryPoint2D{minX, minZ},
+        BoundaryPoint2D{maxX, minZ},
+        BoundaryPoint2D{maxX, maxZ},
+        BoundaryPoint2D{minX, maxZ},
+    };
+}
+
+BoundaryViewFogConfig makeDefaultBoundaryFogConfig() {
+    BoundaryViewFogConfig cfg{};
+    cfg.original.fogStart = 45.0f;
+    cfg.original.fogEnd = 125.0f;
+    cfg.original.farClip = 140.0f;
+    cfg.custom.fogStart = 120.0f;
+    cfg.custom.fogEnd = 360.0f;
+    cfg.custom.farClip = 400.0f;
+    cfg.color = {0.52f, 0.68f, 0.84f};
+    cfg.blendWidth = 40.0f;
+    cfg.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
+    return cfg;
+}
+
+d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* device) noexcept {
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    if (!device) {
+        return srv;
+    }
+    // 2x2 subtle checker tint so ground movement reads clearly even without STEX files.
+    const std::uint32_t pixels[4] = {
+        0xFF3E6B38u, 0xFF477840u,
+        0xFF477840u, 0xFF3E6B38u,
+    };
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 2u;
+    desc.Height = 2u;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = pixels;
+    init.SysMemPitch = 2u * sizeof(std::uint32_t);
+
+    d3d11::ComRef<ID3D11Texture2D> tex;
+    if (FAILED(device->CreateTexture2D(&desc, &init, tex.put())) || !tex) {
+        return srv;
+    }
+    (void)device->CreateShaderResourceView(tex.get(), nullptr, srv.put());
+    return srv;
+}
+
+DrawBatch buildTerrainDrawBatch(const ZoneMap& map) {
+    DrawBatch batch{};
+    batch.source = BatchSourceKind::ZoneTerrain;
+    batch.texture.bound = true;
+    batch.texture.name = "fallback_terrain";
+    batch.world = identityMatrix();
+    batch.state.depth = DepthMode::ReadWrite;
+    batch.state.alpha = AlphaMode::Opaque;
+    batch.state.cull = CullMode::None;
+    batch.state.addressU = AddressMode::Wrap;
+    batch.state.addressV = AddressMode::Wrap;
+    batch.state.filter = FilterMode::Linear;
+    batch.vertices.reserve(map.vertices.size());
+    for (const ZoneMap::Vertex& mv : map.vertices) {
+        SceneVertex v{};
+        v.position = mv.position;
+        v.u = mv.position.x * 0.0625f;
+        v.v = mv.position.z * 0.0625f;
+        v.color = {255u, 255u, 255u};
+        v.alpha = 255u;
+        batch.vertices.push_back(v);
+    }
+    batch.indices.reserve(map.triangles.size() * 3u);
+    for (const ZoneMap::Triangle& tri : map.triangles) {
+        batch.indices.push_back(tri.vertices[0]);
+        batch.indices.push_back(tri.vertices[1]);
+        batch.indices.push_back(tri.vertices[2]);
+    }
+    return batch;
+}
+
+struct LiveGameApp {
+    GameLoopConfig config{};
+    d3d11::ComRef<ID3D11Device> device;
+    d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+    d3d11::SwapChainTarget swapChain;
+    d3d11::ProductionD3D11Submitter submitter;
+    d3d11::ComRef<ID3D11ShaderResourceView> fallbackTerrainSrv;
+
+    std::unique_ptr<ZoneMap> zoneMap;
+    std::optional<BoundaryFogPolicy> boundaryFog;
+    DrawBatch terrainBatch{};
+    WalkRuntime walkRuntime{};
+    FieldRuntime fieldRuntime{};
+    WalkDevice walkDevice{};
+    GameLoopStepper stepper{};
+    bool focused = true;
+    bool running = true;
+    bool headless = false;
+    Clock::time_point lastTime = Clock::now();
+    HWND hwnd = nullptr;
+
+    bool initWorld(const fs::path& homePath, const std::wstring& zoneName) {
+        bool loadedZone = false;
+        if (!homePath.empty()) {
+            const fs::path zonePath = homePath / "zones" / zoneName;
+            if (fs::is_regular_file(zonePath)) {
+                try {
+                    Reader r(zonePath);
+                    zoneMap = std::make_unique<ZoneMap>(r);
+                    loadedZone = !zoneMap->vertices.empty() && !zoneMap->triangles.empty();
+                } catch (...) {
+                    zoneMap.reset();
+                    loadedZone = false;
+                }
             }
-            tick=now;return 0;
+        }
+        if (!loadedZone) {
+            zoneMap = std::make_unique<ZoneMap>(buildFallbackZoneMap());
+        }
+
+        const auto poly = buildMapBoundaryPolygon(*zoneMap);
+        boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), 20.0f);
+
+        WalkRuntimeConfig walkCfg{};
+        walkCfg.session.sampler.explicitBoundaryPolygon = poly;
+        walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
+
+        FieldRuntimeConfig fieldCfg{};
+        fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
+
+        terrainBatch = buildTerrainDrawBatch(*zoneMap);
+        return true;
+    }
+
+    bool initGraphics(HWND targetHwnd, UINT width, UINT height, bool offscreen, bool allowWarp) {
+        if (FAILED(d3d11::createD3D11Device(
+                device, context, featureLevel, allowWarp, nullptr))) {
+            return false;
+        }
+        HRESULT hr = offscreen
+            ? swapChain.initializeOffscreen(device.get(), context.get(), width, height)
+            : swapChain.initialize(device.get(), context.get(), targetHwnd, width, height);
+        if (FAILED(hr)) {
+            return false;
+        }
+        hr = submitter.initialize(device.get(), context.get());
+        if (FAILED(hr)) {
+            return false;
+        }
+        fallbackTerrainSrv = createFallbackTerrainSrv(device.get());
+        if (!fallbackTerrainSrv) {
+            return false;
+        }
+
+        config.width = width;
+        config.height = height;
+        config.allowWarpFallback = allowWarp;
+        headless = offscreen;
+        hwnd = targetHwnd;
+
+        GameLoopFrameContext initCtx{};
+        initCtx.d3dDevice = device.get();
+        initCtx.d3dContext = context.get();
+        initCtx.backBufferRtv = swapChain.rtv();
+        initCtx.depthDsv = swapChain.dsv();
+        initCtx.rendererSubmitter = &submitter;
+
+        return stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
+    }
+
+    void handleResize(UINT width, UINT height) {
+        if (width == 0u || height == 0u || !swapChain.isInitialized()) {
+            return;
+        }
+        if (SUCCEEDED(swapChain.resize(width, height))) {
+            stepper.notifyResize(width, height);
+        }
+    }
+
+    void stepOneFrame(double rawDtSeconds) {
+        FieldTickInput tickInput{};
+        tickInput.focused = focused;
+
+        if (!headless && hwnd) {
+            const std::uint64_t nowMs = static_cast<std::uint64_t>(GetTickCount64());
+            WalkDeviceSample sample = walkDevice.pollFrame(
+                focused,
+                static_cast<float>(std::clamp(rawDtSeconds, 0.0, config.maxFrameDtSeconds)),
+                nowMs);
+            tickInput.walk = sample.input;
+            tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
+            tickInput.weapon.aimHeld = sample.actions.aimHeld;
+            tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
+            tickInput.weapon.zoomDelta = static_cast<float>(sample.actions.mouseWheelNotches);
+            tickInput.weapon.focused = focused;
+        }
+
+        stepper.runFrame(
+            rawDtSeconds,
+            tickInput,
+            focused,
+            [&](const GameLoopFrameContext& /*ctx*/) {
+                if (FAILED(swapChain.beginFrame(config.clearColor))) {
+                    return;
+                }
+                const ZoneWalkFrame wf = walkRuntime.currentFrame();
+                const BoundaryPoint2D camXZ{wf.cameraPose.eye.x, wf.cameraPose.eye.z};
+                const auto passTarget = swapChain.passTarget(
+                    boundaryFog ? &*boundaryFog : nullptr,
+                    camXZ,
+                    d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp);
+
+                // Mandatory sky & fog wall backdrop.
+                const double baseFovDeg = 55.0;
+                const double fovRad =
+                    fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
+                (void)submitter.drawBoundarySky(
+                    passTarget,
+                    config.skyZenithColor,
+                    wf.flyPose.pitch,
+                    static_cast<float>(fovRad));
+
+                // Live terrain submission using current FieldRuntime camera matrices.
+                const WalkFrameView view = fieldRuntime.buildFrameView(
+                    wf,
+                    *boundaryFog,
+                    swapChain.width(),
+                    swapChain.height(),
+                    baseFovDeg,
+                    1.0);
+                terrainBatch.viewProjection = view.matrices.viewProjection;
+                (void)submitter.submitBatch(passTarget, terrainBatch, fallbackTerrainSrv.get());
+            },
+            [&](const GameLoopFrameContext& /*ctx*/) {
+                (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
+            },
+            device.get(),
+            context.get(),
+            swapChain.rtv(),
+            swapChain.dsv(),
+            &submitter);
+    }
+
+    void shutdown() {
+        stepper.shutdown();
+        fallbackTerrainSrv.reset();
+        submitter.reset();
+        swapChain.reset();
+        context.reset();
+        device.reset();
+    }
+};
+
+LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_NCCREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return TRUE;
+        }
+        case WM_SIZE: {
+            if (app) {
+                app->handleResize(LOWORD(lParam), HIWORD(lParam));
+            }
+            return 0;
+        }
+        case WM_ACTIVATE: {
+            if (app) {
+                app->focused = (LOWORD(wParam) != WA_INACTIVE);
+                app->walkDevice.setFocus(app->focused);
+                if (app->focused) {
+                    app->walkDevice.setCursorEngaged(true);
+                }
+            }
+            return 0;
         }
         case WM_KEYDOWN:
-            if(key==VK_ESCAPE){DestroyWindow(hwnd);return 0;}
-            if(key==VK_SPACE){paused=!paused;tick=Clock::now();}
-            if(key==VK_LEFT||key==VK_RIGHT)angle+=key==VK_LEFT?-.14f:.14f;
-            if(key==VK_TAB && !current->clips.empty()){
-                clip=(clip+1)%current->clips.size();
-                elapsed=0;
-                tick=Clock::now();
+        case WM_KEYUP: {
+            if (app) {
+                const bool isDown = (msg == WM_KEYDOWN);
+                if (isDown && wParam == 'P') {
+                    app->stepper.setPaused(!app->stepper.isPaused());
+                    return 0;
+                }
+                const bool isExtended = (lParam & (1LL << 24)) != 0;
+                const std::uint16_t scan = static_cast<std::uint16_t>((lParam >> 16) & 0xFFu);
+                std::uint16_t riFlags = isDown ? 0u : static_cast<std::uint16_t>(RI_KEY_BREAK);
+                if (isExtended) {
+                    riFlags |= static_cast<std::uint16_t>(RI_KEY_E0);
+                }
+                const bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                const bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                const auto esc = app->walkDevice.onRawKeyboard(
+                    static_cast<std::uint16_t>(wParam), scan, riFlags, altDown, ctrlDown);
+                if (esc == WalkDeviceEscAction::CloseWindow) {
+                    app->running = false;
+                    PostQuitMessage(0);
+                }
             }
-            if(key==VK_UP||key==VK_DOWN){
-                selected=(selected+(key==VK_UP?animals.size()-1:1))%animals.size();
-                loadAnimal();
+            return 0;
+        }
+        case WM_INPUT: {
+            if (app) {
+                UINT size = 0u;
+                GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
+                if (size > 0u && size <= 256u) {
+                    std::uint8_t buf[256];
+                    if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, buf, &size, sizeof(RAWINPUTHEADER)) == size) {
+                        const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
+                        if (raw->header.dwType == RIM_TYPEMOUSE) {
+                            app->walkDevice.onRawMouse(raw->data.mouse, false);
+                        }
+                    }
+                }
             }
-            InvalidateRect(hwnd,nullptr,FALSE);return 0;
-        case WM_PAINT:{
-            screen.draw(*current,clip,elapsed,angle);
-            auto info=bitmap();RECT area;GetClientRect(hwnd,&area);
-            PAINTSTRUCT paint;auto dc=BeginPaint(hwnd,&paint);
-            FillRect(dc,&area,(HBRUSH)GetStockObject(BLACK_BRUSH));
-            double s=min(double(area.right)/screen.w,double(area.bottom)/screen.h);
-            int w=int(s*screen.w),h=int(s*screen.h);
-            StretchDIBits(dc,(area.right-w)/2,(area.bottom-h)/2,w,h,0,0,screen.w,screen.h,
-                          screen.pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
-            string label=animals[selected].stem().string()+"    /    "+
-                (current->clips.empty()?"static":current->clips[clip].name)+(paused?"    PAUSED":"");
-            SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(207,231,216));
-            SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
-            TextOutA(dc,22,18,label.c_str(),int(label.size()));
-            const char help[]="Up / Down   animal       Left / Right   rotate       Tab   clip       Space   pause       Esc   exit";
-            TextOutA(dc,22,area.bottom-32,help,sizeof(help)-1);
-            EndPaint(hwnd,&paint);return 0;
-        }}
-        return DefWindowProc(hwnd,msg,key,data);
-    }catch(const exception& e){MessageBoxA(hwnd,e.what(),"Asset error",MB_ICONERROR);PostQuitMessage(1);return 0;}
+            return 0;
+        }
+        case WM_DESTROY: {
+            if (app) {
+                app->running = false;
+            }
+            PostQuitMessage(0);
+            return 0;
+        }
+        default:
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
 }
-int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
-    bool test=wstring(args)==L"--verify";
-    try{
-        wchar_t path[32768];
-        const DWORD size = test ? GetEnvironmentVariableW(L"PREY_VERIFY_HOME", path, 32768) : 0;
-        if (size) {
-            require(size < 32768, "Verification path too long");
-            home = fs::path(path);
-            require(fs::is_directory(home), "Verification Home directory missing");
-            return verify();
+
+int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& cli) {
+    LiveGameApp app;
+    const fs::path homePath = locateHomeDirectory(cli.homeOverride);
+    if (!app.initWorld(homePath, cli.zoneName)) {
+        return 1;
+    }
+
+    const bool offscreen = (cli.mode == GameLoopMode::Headless);
+    if (offscreen) {
+        if (!app.initGraphics(nullptr, cli.width, cli.height, true, !cli.noWarp)) {
+            app.shutdown();
+            return 1;
         }
-        GetModuleFileNameW(nullptr,path,32768);
-        auto root=fs::path(path).parent_path();
-        while(!fs::exists(root/"Primal Prey"/"Home")){
-            require(root!=root.parent_path(),"Cannot locate installed Home directory");root=root.parent_path();
+        const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 1u;
+        for (std::uint32_t i = 0u; i < frameCount; ++i) {
+            app.stepOneFrame(app.config.fixedDtSeconds);
         }
-        home=root/"Primal Prey"/"Home";
-        if(test)return verify();
-        for(auto& file:fs::directory_iterator(home/"models"/"animals")){
-            auto p=file.path();
-            if(!_wcsicmp(p.extension().c_str(),L".ssm")&&p.stem().string().find("_troph")==string::npos)animals.push_back(p);
-        }
-        sort(animals.begin(),animals.end());
-        for(unsigned i=0;i<animals.size();++i)if(animals[i].stem()=="t_rex")selected=i;
-        loadAnimal();
-        WNDCLASS wc{};wc.hInstance=app;wc.lpszClassName=L"PreyNative";wc.lpfnWndProc=windowProc;
-        wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
-        require(RegisterClass(&wc)!=0,"window class");
-        auto win=CreateWindow(wc.lpszClassName,L"Primal Prey  /  Native model viewer",WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,CW_USEDEFAULT,1100,720,nullptr,nullptr,app,nullptr);
-        require(win!=nullptr,"window creation");
-        smoke=wstring(args)==L"--smoke";
-        ShowWindow(win,show);SetTimer(win,1,16,nullptr);
-        if(smoke){
-            if(!SetTimer(win,2,1200,nullptr))return 1;
-            for(auto key:{VK_TAB,VK_RIGHT,VK_DOWN,VK_UP}){
-                SendMessage(win,WM_KEYDOWN,key,0);UpdateWindow(win);
+        app.shutdown();
+        return 0;
+    }
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.hInstance = instance;
+    wc.lpszClassName = L"PreyNativeD3D11Window";
+    wc.lpfnWndProc = liveWindowProc;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    require(RegisterClassExW(&wc) != 0, "window class registration failed");
+
+    RECT rect{0, 0, static_cast<LONG>(cli.width), static_cast<LONG>(cli.height)};
+    AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND hwnd = CreateWindowExW(
+        0,
+        wc.lpszClassName,
+        app.config.windowTitle.c_str(),
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        nullptr,
+        nullptr,
+        instance,
+        &app);
+    require(hwnd != nullptr, "window creation failed");
+
+    if (!app.initGraphics(hwnd, cli.width, cli.height, false, !cli.noWarp)) {
+        DestroyWindow(hwnd);
+        app.shutdown();
+        return 1;
+    }
+
+    RAWINPUTDEVICE rid[1]{};
+    rid[0].usUsagePage = 0x01;
+    rid[0].usUsage = 0x02;
+    rid[0].dwFlags = 0u;
+    rid[0].hwndTarget = hwnd;
+    RegisterRawInputDevices(rid, 1u, sizeof(rid[0]));
+    app.walkDevice.setFocus(true);
+    app.walkDevice.setCursorEngaged(true);
+    ShowWindow(hwnd, showCmd);
+    UpdateWindow(hwnd);
+
+    app.lastTime = Clock::now();
+    MSG msg{};
+    while (app.running && !app.stepper.quitRequested()) {
+        while (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                app.running = false;
+                break;
             }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-        MSG msg{};
-        while(GetMessage(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessage(&msg);}
-        return int(msg.wParam);
-    }catch(const exception& e){
-        if(!test)MessageBoxA(nullptr,e.what(),"PreyNative",MB_ICONERROR);
+        if (!app.running || app.stepper.quitRequested()) {
+            break;
+        }
+        const auto now = Clock::now();
+        const double rawDt = chrono::duration<double>(now - app.lastTime).count();
+        app.lastTime = now;
+        app.stepOneFrame(rawDt);
+    }
+
+    app.shutdown();
+    return 0;
+}
+
+#endif // _WIN64
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd) {
+    const auto args = splitCommandLineArgs();
+#if defined(_WIN64)
+    const GameLoopCliOptions cli = parseGameLoopCli(args);
+    const bool isVerify = (cli.mode == GameLoopMode::Verify);
+#else
+    bool isVerify = false;
+    std::wstring homeOverride;
+    for (std::size_t i = 0u; i < args.size(); ++i) {
+        if (args[i] == L"--verify") {
+            isVerify = true;
+        } else if (args[i] == L"--home" && i + 1u < args.size()) {
+            homeOverride = args[++i];
+        }
+    }
+#endif
+
+    try {
+        if (isVerify) {
+            wchar_t envPath[32768];
+            const DWORD size = GetEnvironmentVariableW(L"PREY_VERIFY_HOME", envPath, 32768);
+            if (size) {
+                require(size < 32768, "Verification path too long");
+                g_home = fs::path(envPath);
+                require(fs::is_directory(g_home), "Verification Home directory missing");
+                return runVerify();
+            }
+            g_home = locateHomeDirectory({});
+            require(!g_home.empty(), "Cannot locate installed Home directory");
+            return runVerify();
+        }
+#if defined(_WIN64)
+        return runLiveGameLoop(instance, showCmd, cli);
+#else
+        (void)instance;
+        (void)showCmd;
+        (void)homeOverride;
+        MessageBoxA(nullptr,
+                    "Interactive D3D11 game loop requires the 64-bit build.",
+                    "PreyNative",
+                    MB_ICONINFORMATION);
+        return 0;
+#endif
+    } catch (const exception& e) {
+        if (!isVerify) {
+            MessageBoxA(nullptr, e.what(), "PreyNative", MB_ICONERROR);
+        }
         return 1;
     }
 }

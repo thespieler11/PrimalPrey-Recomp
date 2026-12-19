@@ -11,6 +11,7 @@
 #endif
 
 #include <d3d11.h>
+#include <dxgi.h>
 #include "core/scene.hpp"
 #include "core/boundary_fog.hpp"
 #include "renderer/sky_faces.hpp"
@@ -498,6 +499,107 @@ private:
 
     D3D11Renderer renderer_;
     std::string lastError_;
+};
+
+// Shared D3D11 device/context creation helper (feature level >= 11_0),
+// trying hardware first and optionally falling back to WARP software rasterizer.
+HRESULT createD3D11Device(ComRef<ID3D11Device>& outDevice,
+                          ComRef<ID3D11DeviceContext>& outContext,
+                          D3D_FEATURE_LEVEL& outFeatureLevel,
+                          bool allowWarpFallback = true,
+                          std::string* outError = nullptr) noexcept;
+
+// Owns a DXGI swap chain (or offscreen Texture2D target for headless tests),
+// back-buffer RTV, depth-stencil Texture2D/DSV, and viewport with resize handling.
+// Designed to feed OffscreenPassTarget directly into ProductionD3D11Submitter
+// or D3D11Renderer without altering their existing offscreen contracts.
+class SwapChainTarget {
+public:
+    SwapChainTarget() noexcept = default;
+    ~SwapChainTarget() noexcept;
+
+    SwapChainTarget(const SwapChainTarget&) = delete;
+    SwapChainTarget& operator=(const SwapChainTarget&) = delete;
+    SwapChainTarget(SwapChainTarget&&) = delete;
+    SwapChainTarget& operator=(SwapChainTarget&&) = delete;
+
+    // Creates a windowed DXGI swap chain bound to hwnd plus matching back-buffer RTV & DSV.
+    HRESULT initialize(ID3D11Device* device,
+                       ID3D11DeviceContext* immediateContext,
+                       HWND hwnd,
+                       UINT width,
+                       UINT height,
+                       DXGI_FORMAT backBufferFormat = DXGI_FORMAT_B8G8R8A8_UNORM,
+                       DXGI_FORMAT depthFormat = DXGI_FORMAT_D24_UNORM_S8_UINT) noexcept;
+
+    // Creates an offscreen color Texture2D + RTV + depth Texture2D + DSV supporting the
+    // exact same resize/beginFrame/passTarget/present lifecycle with no HWND or swap chain.
+    HRESULT initializeOffscreen(ID3D11Device* device,
+                                ID3D11DeviceContext* immediateContext,
+                                UINT width,
+                                UINT height,
+                                DXGI_FORMAT backBufferFormat = DXGI_FORMAT_B8G8R8A8_UNORM,
+                                DXGI_FORMAT depthFormat = DXGI_FORMAT_D24_UNORM_S8_UINT) noexcept;
+
+    // Resizes the swap chain (or offscreen target) and recreates RTV/DSV/viewport.
+    // Returns S_FALSE without mutating resources when width == 0 or height == 0 (minimized).
+    HRESULT resize(UINT width, UINT height) noexcept;
+
+    // Clears color/depth/stencil and binds RTV + DSV + viewport on the immediate context.
+    HRESULT beginFrame(const std::array<float, 4>& clearColor,
+                       float clearDepth = 1.0f,
+                       std::uint8_t clearStencil = 0u) noexcept;
+
+    // Presents the swap chain back buffer (no-op returning S_OK in offscreen mode).
+    HRESULT present(UINT syncInterval = 1u, UINT flags = 0u) noexcept;
+
+    // Releases all swap chain, target, view, and device references cleanly.
+    void reset() noexcept;
+
+    // Populates an OffscreenPassTarget pointing at this target's RTV/DSV/viewport.
+    OffscreenPassTarget passTarget(
+        const pp::BoundaryFogPolicy* boundaryFog = nullptr,
+        pp::BoundaryPoint2D cameraXZ = {},
+        BoundaryFogRangePolicy rangePolicy = BoundaryFogRangePolicy::EnforceMandatoryClamp,
+        BoundaryFarClipGuard farClipGuard = {}) const noexcept;
+
+    bool isInitialized() const noexcept { return initialized_; }
+    bool isOffscreen() const noexcept { return offscreen_; }
+    UINT width() const noexcept { return width_; }
+    UINT height() const noexcept { return height_; }
+    std::uint64_t frameCount() const noexcept { return frameCount_; }
+    DXGI_FORMAT backBufferFormat() const noexcept { return backBufferFormat_; }
+    DXGI_FORMAT depthFormat() const noexcept { return depthFormat_; }
+    Viewport viewport() const noexcept { return viewport_; }
+    IDXGISwapChain* swapChain() const noexcept { return swapChain_.get(); }
+    ID3D11Texture2D* colorTexture() const noexcept { return colorTexture_.get(); }
+    ID3D11RenderTargetView* rtv() const noexcept { return rtv_.get(); }
+    ID3D11DepthStencilView* dsv() const noexcept { return dsv_.get(); }
+    const std::string& lastError() const noexcept { return lastError_; }
+
+private:
+    HRESULT createColorAndDepthViews() noexcept;
+    void releaseSizeDependentViews() noexcept;
+    void setError(const char* message) noexcept;
+    void updateViewport() noexcept;
+
+    bool initialized_ = false;
+    bool offscreen_ = false;
+    UINT width_ = 0u;
+    UINT height_ = 0u;
+    std::uint64_t frameCount_ = 0u;
+    DXGI_FORMAT backBufferFormat_ = DXGI_FORMAT_B8G8R8A8_UNORM;
+    DXGI_FORMAT depthFormat_ = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    Viewport viewport_{};
+    std::string lastError_;
+
+    ComRef<ID3D11Device> device_;
+    ComRef<ID3D11DeviceContext> context_;
+    ComRef<IDXGISwapChain> swapChain_;
+    ComRef<ID3D11Texture2D> colorTexture_;
+    ComRef<ID3D11RenderTargetView> rtv_;
+    ComRef<ID3D11Texture2D> depthTexture_;
+    ComRef<ID3D11DepthStencilView> dsv_;
 };
 
 } // namespace d3d11
