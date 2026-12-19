@@ -212,26 +212,55 @@ inline bool shouldActivateNightVisionMode(float hour,
     return isNightVisionHour(hour) && opticsActive && currentVisionMode == kPlayerOpticsModeOff;
 }
 
-// Exe parity: SDENightVision::vtable[13] tail (0x00442984..0x004429DD, vt=0x005C1C24) and
+// Exe parity: SDENightVision ctor (0x00442860..0x0044291C, vt=0x005C1C24),
+// SDENightVision::vtable[13] (0x0044291D..0x004429DD), and
 // SDENightVision::vtable[18] (0x004429DE..0x00442A57):
-//   - Byte [this+0x194] tracks whether the night-vision item is currently active.
-//   - vtable[13] (use/toggle): invokes SD3D6Parser::vtable[136] (+0x220, 0x005132A0) via
-//     [this+0x198] -> 0x47094f -> 0x408db0, then flips [this+0x194] (0->1, nonzero->0).
+//   - Ctor initializes [this+0x194] = 0 (inactive) and [this+0x198] = -1 (0xffffffff).
+//   - vtable[13] (use/toggle): calls base SDEBinoc::vtable[13] (0x461e14), then:
+//       * if [this+0x194] == 0: calls SD3D6Parser::vtable[135] (+0x21c) and stores the
+//         returned handle into [this+0x198];
+//       * if [this+0x194] != 0: calls SD3D6Parser::vtable[136] (+0x220) with [this+0x198];
+//       * unconditionally flips [this+0x194] (0->1, nonzero->0).
 //   - vtable[18] (holster/deactivate): calls base 0x43bfc0, invokes SD3D6Parser::vtable[136]
-//     ONLY when [this+0x194] != 0, and clears [this+0x194] = 0.
-struct NightVisionItemState {
-    bool active = false; // [this+0x194]
+//     (+0x220) with [this+0x198] ONLY when [this+0x194] != 0, and clears [this+0x194] = 0
+//     (leaves [this+0x198] unchanged).
+inline constexpr std::int32_t kInvalidNightVisionEffectHandle = -1;
+
+enum class NightVisionToggleAction : std::uint8_t {
+    ActivateVtable135 = 0u,   // SD3D6Parser::vtable[135] (+0x21c) -> returns new handle
+    DeactivateVtable136 = 1u, // SD3D6Parser::vtable[136] (+0x220) -> takes stored handle
 };
 
-inline bool toggleNightVisionItem(NightVisionItemState& state) noexcept {
+struct NightVisionItemState {
+    bool active = false;                                           // [this+0x194]
+    std::int32_t effectHandle = kInvalidNightVisionEffectHandle;   // [this+0x198]
+};
+
+struct NightVisionToggleResult {
+    NightVisionToggleAction action = NightVisionToggleAction::ActivateVtable135;
+    std::int32_t effectHandle = kInvalidNightVisionEffectHandle;
+};
+
+inline NightVisionToggleResult toggleNightVisionItem(
+    NightVisionItemState& state,
+    std::int32_t activatedEffectHandle = kInvalidNightVisionEffectHandle) noexcept {
+    NightVisionToggleResult result{};
+    if (!state.active) {
+        state.effectHandle = activatedEffectHandle;
+        result.action = NightVisionToggleAction::ActivateVtable135;
+        result.effectHandle = activatedEffectHandle;
+    } else {
+        result.action = NightVisionToggleAction::DeactivateVtable136;
+        result.effectHandle = state.effectHandle;
+    }
     state.active = !state.active;
-    return true; // Always calls SD3D6Parser::vtable[136] (+0x220)
+    return result;
 }
 
 inline bool deactivateNightVisionItem(NightVisionItemState& state) noexcept {
     const bool wasActive = state.active;
     state.active = false;
-    return wasActive; // Calls SD3D6Parser::vtable[136] (+0x220) only if previously active
+    return wasActive; // Calls SD3D6Parser::vtable[136] (+0x220) with state.effectHandle only if previously active
 }
 
 } // namespace pp

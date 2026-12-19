@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Complete `SDENightVision` ctor and `vtable[13]` activate/deactivate dispatch from original binary)
+- **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/helium_extra3.txt`, `_local_disasm/helium_extra4.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision` ctor (`0x00442860..0x0044291C`, `vt=0x005C1C24`): initializes byte `[this+0x194] = 0` (inactive) and handle `[this+0x198] = -1` (`0xffffffff`).
+  - `SDENightVision::vtable[13]` (`0x0044291D..0x004429DD`): calls base `SDEBinoc::vtable[13]` (`0x461e14`), then:
+    - when `[this+0x194] == 0` (`0x00442953..0x00442982`), calls `SD3D6Parser::vtable[135]` (`+0x21c`) and stores the returned handle into `[this+0x198]`;
+    - when `[this+0x194] != 0` (`0x00442984..0x004429B3`), calls `SD3D6Parser::vtable[136]` (`+0x220`) passing `[this+0x198]`;
+    - flips byte `[this+0x194]` (`0 -> 1`, nonzero -> `0`).
+  - `SDENightVision::vtable[18]` (`0x004429DE..0x00442A57`): calls base `0x43bfc0`, invokes `SD3D6Parser::vtable[136]` (`+0x220`) with `[this+0x198]` only when `[this+0x194] != 0`, and clears `[this+0x194] = 0` while leaving `[this+0x198]` unchanged.
+  - `SDEDinoBait::vtable[13]` (`0x00441B00..0x00441D9D`): confirmed full spawn tail is present in `_local_disasm/helium_extra3.txt` and `helium_extra4.txt` (scatter `[0, 2.0f]`, terrain probe `Y=1000.0f`, yaw `[0, 360.0f]`, scale `1.0f`, model `"ModelFiles"/"Equipment"/"Bait"`).
+- **Changed:**
+  - `Native/core/equipment.hpp`: fixed `5ec6d22e`'s tail-only assumption by adding `kInvalidNightVisionEffectHandle = -1`, `NightVisionToggleAction`, `NightVisionToggleResult`, and `effectHandle` (`[this+0x198]`) to `NightVisionItemState`; `toggleNightVisionItem` now dispatches `ActivateVtable135` when inactive and `DeactivateVtable136` with the stored handle when active.
+  - `Native/core/field_weapon.hpp`: replaced stale `0x00441BA1 dump cutoff` comment on `SDEDinoBait::vtable[13]` with the verified `0x00441B00..0x00441D9D` citation.
+  - `Native/tests/field_runtime_tests.cpp`: updated assertions for `NightVisionItemState::effectHandle`, `ActivateVtable135`/`DeactivateVtable136` dispatch, handle preservation across `vtable[18]`, and idempotent deactivation.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3211` (`x64 Release build`): `Exit=0`, `25.74s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3212` (`x64 Release test`): `Exit=0`, `22.61s` (`22.54s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3213` (`Win32 Release build`): `Exit=0`, `9.71s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3214` (`Win32 Release test`): `Exit=0`, `1.06s` (`0.99s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Runtime wiring of `SDENightVision` `effectHandle` / `vtable[135]`/`[136]` into `FieldSession`; inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Implement `SDENightVision::vtable[13]` / `vtable[18]` item state toggle and deactivation from original binary)
 - **Original binary evidence (`_local_disasm/helium_extra11.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision::vtable[13]` tail (`0x00442984..0x004429DD`, `vt=0x005C1C24`): invokes `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) via `[this+0x198]` -> `0x47094f` -> `0x408db0`, then flips byte `[this+0x194]` (`0 -> 1`, nonzero -> `0`).

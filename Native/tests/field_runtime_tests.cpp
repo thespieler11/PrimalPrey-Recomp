@@ -6314,19 +6314,35 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, false, pp::kPlayerOpticsModeOff));
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, true, pp::kPlayerOpticsModeNightVision));
 
-        // SDENightVision::vtable[13] (0x00442984..0x004429DD) & vtable[18] (0x004429DE..0x00442A57).
+        // SDENightVision ctor (0x00442860..0x0044291C), vtable[13] (0x0044291D..0x004429DD)
+        // & vtable[18] (0x004429DE..0x00442A57).
         pp::NightVisionItemState nvItem{};
         FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(nvItem.effectHandle == pp::kInvalidNightVisionEffectHandle);
         FR_REQUIRE(!pp::deactivateNightVisionItem(nvItem)); // inactive -> no vtable[136] call
         FR_REQUIRE(!nvItem.active);
-        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // vtable[13] flips false -> true
+
+        const auto nvOn = pp::toggleNightVisionItem(nvItem, 42); // inactive -> vtable[135], stores handle 42
+        FR_REQUIRE(nvOn.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(nvOn.effectHandle == 42);
         FR_REQUIRE(nvItem.active);
-        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // vtable[13] flips true -> false
+        FR_REQUIRE(nvItem.effectHandle == 42);
+
+        const auto nvOff = pp::toggleNightVisionItem(nvItem, 99); // active -> vtable[136](42), ignores newHandle
+        FR_REQUIRE(nvOff.action == pp::NightVisionToggleAction::DeactivateVtable136);
+        FR_REQUIRE(nvOff.effectHandle == 42);
         FR_REQUIRE(!nvItem.active);
-        FR_REQUIRE(pp::toggleNightVisionItem(nvItem));      // active again
+        FR_REQUIRE(nvItem.effectHandle == 42);
+
+        const auto nvOn2 = pp::toggleNightVisionItem(nvItem, 7); // inactive -> vtable[135], stores handle 7
+        FR_REQUIRE(nvOn2.action == pp::NightVisionToggleAction::ActivateVtable135);
+        FR_REQUIRE(nvOn2.effectHandle == 7);
         FR_REQUIRE(nvItem.active);
-        FR_REQUIRE(pp::deactivateNightVisionItem(nvItem));  // active -> calls vtable[136] and clears
+        FR_REQUIRE(nvItem.effectHandle == 7);
+
+        FR_REQUIRE(pp::deactivateNightVisionItem(nvItem));  // active -> calls vtable[136](7) and clears active
         FR_REQUIRE(!nvItem.active);
+        FR_REQUIRE(nvItem.effectHandle == 7);               // vtable[18] leaves [this+0x198] unchanged
         FR_REQUIRE(!pp::deactivateNightVisionItem(nvItem)); // idempotent once cleared
     }
 

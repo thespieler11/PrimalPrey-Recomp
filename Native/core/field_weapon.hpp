@@ -496,9 +496,11 @@ inline bool reclaimSingleSlotEquipment(std::int32_t& countField16C,
 // SDEDinoBait::vtable[6] (0x00441EC8):
 //   - Actor allocation size = 0x1f8 bytes (0x00441A82), tag = "SDEDinoBait" (0x00441AC6).
 //   - When [this+0x16c] > 0, slot index = 3 - [this+0x16c] (0x00441AE0..0x00441AF4),
-//     written to [this + slot*4 + 0x194]. Note: [this+0x16c] decrement is past the
-//     0x00441BA1 dump cutoff; deployDinoBaitSlot mirrors the checked index rule and
-//     optionally decrements when requested by the caller.
+//     written to [this + slot*4 + 0x194]. Spawn tail continues in 0x00441B00..0x00441D9D
+//     (scatter [0, 2.0f], terrain probe Y=1000.0f, yaw [0, 360.0f], scale 1.0f,
+//     model "ModelFiles"/"Equipment"/"Bait").
+//   - deployDinoBaitSlot mirrors the checked index rule and optionally decrements
+//     when requested by the caller.
 //   - vtable[6] returns [this+0x16c] directly.
 inline constexpr std::uint32_t kDinoBaitActorStructSize = 0x1f8u;
 inline constexpr const char* kDinoBaitClassTag = "SDEDinoBait";
