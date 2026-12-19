@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire opt-in wildlife footstep audio cues into FieldRuntime & FieldBridge)
+- **Changed:**
+  - `Native/core/field_session.hpp`: added `FieldSessionConfig::emitWildlifeFootstepAudioCues` (default `false`), propagated it in `addAnimal` (`state.species.emitFootstepAudioCues || config_.emitWildlifeFootstepAudioCues`), and added `setEmitWildlifeFootstepAudioCues(bool)` / `emitWildlifeFootstepAudioCues()`.
+  - `Native/renderer/field_runtime.hpp`: added `FieldSpeciesTuningPolicy::emitFootstepAudioCues` (default `false`), copied it into `WildlifeSpeciesTuning` in `makeDefaultSpeciesTuning`, and added `setEmitWildlifeFootstepAudioCues(bool)`.
+  - `Native/renderer/field_bridge.hpp`: added `FieldBridgeStats::audioDinosaurFootstepCues`, wired `enableFootstepAudioCues` / `setFootstepAudioCuesEnabled` to enable both player and wildlife footstep cues (plus dedicated `setWildlifeFootstepAudioCuesEnabled` / `wildlifeFootstepAudioCuesEnabled`), copied `aStats.dinosaurFootstepCues`, and printed `audio_dino_footstep_cues=` in `logSummary`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 71 verifying default-off behavior, `enableFootstepAudioCues` propagation, dynamic mutators (`setFootstepAudioCuesEnabled` / `setWildlifeFootstepAudioCuesEnabled`), and `audio_dino_footstep_cues=0` in `logSummary`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2993` (`x64 Release build`): first invocation stalled >120s with no output files (cancelled; `unity-lock` reported `NOT_GAMING`); retry succeeded `Exit=0`, `19.59s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2994` (`x64 Release test`): `Exit=0`, `20.86s` (`20.79s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2995` (`Win32 Release build`): `Exit=0`, `9.07s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2996` (`Win32 Release test`): `Exit=0`, `1.04s` (`0.97s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live `--walk` / `--footstep-audio` CLI capture run and hardware XAudio2 output were not executed this turn.
+
 ## 2026-12-19 (Emit dinosaur FootSound/SplashSound cues from moving wildlife into FieldSession & AudioCueRouter)
 - **Changed:**
   - `Native/core/sound_refs.hpp`: added `kDinosaurFootSoundGroup` (`"DinoFootSounds"`) and `kDinosaurSplashSoundGroup` (`"DinoSplashSounds"`) for spatialized dinosaur footstep/splash audio cues (`SDinosaur` FootSound loader `0x0044A430..0x0044A5F7`, strings `0x005F2AC0..0x005F2B04`).

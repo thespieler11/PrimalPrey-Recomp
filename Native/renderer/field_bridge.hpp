@@ -140,6 +140,7 @@ struct FieldBridgeStats {
     std::uint64_t audioPlayerHurtCues = 0u;
     std::uint64_t audioPlayerDeathCues = 0u;
     std::uint64_t audioPlayerFootstepCues = 0u;
+    std::uint64_t audioDinosaurFootstepCues = 0u;
     std::uint64_t audioCuesCulledByDistance = 0u;
     std::uint64_t audioDinosaurCallCues = 0u;
     std::uint64_t audioWeaponLoopCues = 0u;
@@ -529,6 +530,12 @@ public:
         FieldRuntimeConfig runtimeCfg = config.runtime;
         runtimeCfg.session.player.emitFootstepAudioCues =
             runtimeCfg.session.player.emitFootstepAudioCues || config.enableFootstepAudioCues;
+        const bool enableDinoFootsteps =
+            runtimeCfg.session.emitWildlifeFootstepAudioCues ||
+            runtimeCfg.speciesTuning.emitFootstepAudioCues ||
+            config.enableFootstepAudioCues;
+        runtimeCfg.session.emitWildlifeFootstepAudioCues = enableDinoFootsteps;
+        runtimeCfg.speciesTuning.emitFootstepAudioCues = enableDinoFootsteps;
 
         FieldRuntime runtime = FieldRuntime::create(
             walkRuntime,
@@ -543,6 +550,8 @@ public:
         out.config_.enableFootstepAudioCues = runtimeCfg.session.player.emitFootstepAudioCues;
         out.config_.runtime.session.player.emitFootstepAudioCues =
             runtimeCfg.session.player.emitFootstepAudioCues;
+        out.config_.runtime.session.emitWildlifeFootstepAudioCues = enableDinoFootsteps;
+        out.config_.runtime.speciesTuning.emitFootstepAudioCues = enableDinoFootsteps;
         out.audioRouter_.setDistanceCullEnabled(config.enableAudioDistanceCull);
         out.runtime_ = std::move(runtime);
         out.payloadMode_ =
@@ -1521,10 +1530,21 @@ public:
     void setFootstepAudioCuesEnabled(bool enabled) noexcept {
         config_.enableFootstepAudioCues = enabled;
         config_.runtime.session.player.emitFootstepAudioCues = enabled;
+        config_.runtime.session.emitWildlifeFootstepAudioCues = enabled;
+        config_.runtime.speciesTuning.emitFootstepAudioCues = enabled;
         runtime_.setEmitFootstepAudioCues(enabled);
+        runtime_.setEmitWildlifeFootstepAudioCues(enabled);
     }
     bool footstepAudioCuesEnabled() const noexcept {
         return runtime_.session().config().player.emitFootstepAudioCues;
+    }
+    void setWildlifeFootstepAudioCuesEnabled(bool enabled) noexcept {
+        config_.runtime.session.emitWildlifeFootstepAudioCues = enabled;
+        config_.runtime.speciesTuning.emitFootstepAudioCues = enabled;
+        runtime_.setEmitWildlifeFootstepAudioCues(enabled);
+    }
+    bool wildlifeFootstepAudioCuesEnabled() const noexcept {
+        return runtime_.session().emitWildlifeFootstepAudioCues();
     }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
@@ -1637,6 +1657,7 @@ public:
            << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
            << " audio_footsteps_enabled=" << (footstepAudioCuesEnabled() ? 1 : 0)
            << " audio_footstep_cues=" << stats_.audioPlayerFootstepCues
+           << " audio_dino_footstep_cues=" << stats_.audioDinosaurFootstepCues
            << " audio_culled_by_distance=" << stats_.audioCuesCulledByDistance
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
@@ -1726,6 +1747,7 @@ private:
         stats_.audioPlayerHurtCues = aStats.playerHurtCues;
         stats_.audioPlayerDeathCues = aStats.playerDeathCues;
         stats_.audioPlayerFootstepCues = aStats.playerFootstepCues;
+        stats_.audioDinosaurFootstepCues = aStats.dinosaurFootstepCues;
         stats_.audioCuesCulledByDistance = aStats.cuesCulledByDistance;
         stats_.audioDinosaurCallCues = aStats.dinosaurCallCues;
         stats_.audioWeaponLoopCues = aStats.weaponLoopCues;

@@ -391,6 +391,7 @@ struct FieldSessionConfig {
     WildlifeMissionTuning wildlife{};
     FieldPlayerConfig player{};
     float maxDtSeconds = 0.1f;               // Per-tick dt cap (0 = uncapped; synced with wildlife)
+    bool emitWildlifeFootstepAudioCues = false; // Opt-in: emits DinoFootSounds/DinoSplashSounds cues for moving wildlife
     bool includeDefeatedInShotTrace = false; // Forwarded to makeWildlifeShotTarget
     bool freezeSimulationOnMissionEnd = true; // Stops simulation updates once Succeeded or Failed
     bool failOnTargetsExhausted = false;     // Opt-in: fails with TargetsExhausted if unwinnable
@@ -805,6 +806,8 @@ public:
 
         FieldAnimalState state{};
         state.species = spawn.species;
+        state.species.emitFootstepAudioCues =
+            state.species.emitFootstepAudioCues || config_.emitWildlifeFootstepAudioCues;
         state.agent = makeWildlifeAgent(
             assignedId,
             spawn.position,
@@ -907,6 +910,21 @@ public:
     // Opt-in toggle for PlayerSounds footstep/quicksand slots 0..8 (0x004B0BB0..0x004B115E).
     void setEmitFootstepAudioCues(bool enabled) noexcept {
         config_.player.emitFootstepAudioCues = enabled;
+    }
+
+    // Opt-in toggle for dinosaur FootSound/SplashSound cues (0x0044A430..0x0044A5F7).
+    void setEmitWildlifeFootstepAudioCues(bool enabled) noexcept {
+        config_.emitWildlifeFootstepAudioCues = enabled;
+        for (FieldAnimalState& animal : animals_) {
+            animal.species.emitFootstepAudioCues = enabled;
+        }
+        for (FieldAnimalSpawn& spawn : initialAnimals_) {
+            spawn.species.emitFootstepAudioCues = enabled;
+        }
+    }
+
+    bool emitWildlifeFootstepAudioCues() const noexcept {
+        return config_.emitWildlifeFootstepAudioCues;
     }
 
     // Aim/zoom helpers for walk runtime look scaling and camera projection.

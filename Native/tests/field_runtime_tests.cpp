@@ -5947,6 +5947,51 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(silentCues.empty());
     }
 
+    // 71) FieldBridge opt-in wildlife footstep audio cue wiring and summary counters.
+    {
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walk = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+
+        pp::FieldBridgeConfig defaultCfg{};
+        defaultCfg.enableReticle = false;
+        pp::FieldBridge defaultBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, defaultCfg);
+        FR_REQUIRE(!defaultBridge.wildlifeFootstepAudioCuesEnabled());
+        FR_REQUIRE(!defaultBridge.runtime().session().emitWildlifeFootstepAudioCues());
+        FR_REQUIRE(defaultBridge.stats().audioDinosaurFootstepCues == 0u);
+
+        {
+            std::ostringstream summaryOut;
+            defaultBridge.logSummary(summaryOut, "dino_off");
+            const std::string summary = summaryOut.str();
+            FR_REQUIRE(summary.find("audio_dino_footstep_cues=0") != std::string::npos);
+        }
+
+        // Top-level enableFootstepAudioCues enables both player and wildlife footsteps.
+        pp::FieldBridgeConfig enabledCfg{};
+        enabledCfg.enableReticle = false;
+        enabledCfg.enableFootstepAudioCues = true;
+        pp::FieldBridge enabledBridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, enabledCfg);
+        FR_REQUIRE(enabledBridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(enabledBridge.wildlifeFootstepAudioCuesEnabled());
+        FR_REQUIRE(enabledBridge.config().runtime.session.emitWildlifeFootstepAudioCues);
+        FR_REQUIRE(enabledBridge.config().runtime.speciesTuning.emitFootstepAudioCues);
+
+        // Dynamic toggle updates both player and wildlife flags on FieldBridge/FieldRuntime/FieldSession.
+        defaultBridge.setFootstepAudioCuesEnabled(true);
+        FR_REQUIRE(defaultBridge.wildlifeFootstepAudioCuesEnabled());
+        FR_REQUIRE(defaultBridge.runtime().session().emitWildlifeFootstepAudioCues());
+        defaultBridge.setWildlifeFootstepAudioCuesEnabled(false);
+        FR_REQUIRE(!defaultBridge.wildlifeFootstepAudioCuesEnabled());
+        FR_REQUIRE(defaultBridge.footstepAudioCuesEnabled());
+        defaultBridge.setFootstepAudioCuesEnabled(false);
+        FR_REQUIRE(!defaultBridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(!defaultBridge.wildlifeFootstepAudioCuesEnabled());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -147,6 +147,7 @@ struct FieldSpeciesTuningPolicy {
     float maxSlopeRadians = kDefaultGroundMaxSlopeRadians;
     float maxWaterDepth = kDefaultGroundMaxWaterDepth;
     bool scaleHealthFromDinosaurScript = true;
+    bool emitFootstepAudioCues = false; // Opt-in: emits DinoFootSounds/DinoSplashSounds cues (exe 0x0044A430..0x0044A5F7).
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell runtime policy defaults (occlusion/sight march params, incapacitated roll, freeze flags).
@@ -771,6 +772,7 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     namespace dfr = detail::field_runtime;
     WildlifeSpeciesTuning t{};
     t.speciesId = static_cast<std::uint32_t>(spawn.species);
+    t.emitFootstepAudioCues = policy.emitFootstepAudioCues;
 
     const double minH = dfr::maxVal(0.1, dfr::sanitizeNonNegativeD(policy.minHalfExtent));
     const double scale = (std::isfinite(spawn.scale) && spawn.scale > 0.0f)
@@ -1271,6 +1273,15 @@ public:
         config_.session.player.emitFootstepAudioCues = enabled;
         if (session_.has_value()) {
             session_->setEmitFootstepAudioCues(enabled);
+        }
+    }
+
+    // Opt-in toggle for dinosaur FootSound/SplashSound cues (0x0044A430..0x0044A5F7).
+    void setEmitWildlifeFootstepAudioCues(bool enabled) noexcept {
+        config_.speciesTuning.emitFootstepAudioCues = enabled;
+        config_.session.emitWildlifeFootstepAudioCues = enabled;
+        if (session_.has_value()) {
+            session_->setEmitWildlifeFootstepAudioCues(enabled);
         }
     }
 
