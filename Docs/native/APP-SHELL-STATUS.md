@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5324` (`Run-AppShell.ps1 -Action build -Num 5324`): `Exit=0`, `7.61s`.
-- Full CTest `5325` (`Run-AppShell.ps1 -Action test -Num 5325`): `Exit=0`, `81/81` tests passed (`100%`, `20.02s` elapsed / `19.96s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5334` (`Run-AppShell.ps1 -Action build -Num 5334`): `Exit=0`, `7.95s`.
+- Full CTest `5335` (`Run-AppShell.ps1 -Action test -Num 5335`): `Exit=0`, `81/81` tests passed (`100%`, `20.12s` elapsed / `20.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellController` + `MenuNavigator` test verifying mouse-hover focus override during `MainMenu` and `ContractBriefing` while keyboard/gamepad edges fire on the same frame.
-2. Add a `field_session_bridge` test verifying `toFieldWeaponInput` gates `trigger`, `zoomDelta`, and `focused` on `snap.released` during a multi-step 240 Hz frame transitioning into `PauseMenu`.
-3. Add a `Win32WindowPump` + `AppShellWin32Host` test covering `WM_CLOSE` and `WM_DESTROY` mid-`Loading` while `ShellAudioCueTracker` records exit cues and `shutdown(true)` persists settings cleanly.
+1. Add a `ShellController` + `MenuNavigator` test verifying `TrophySummary` and `PauseMenu` hover focus override with `Confirm`/`Cancel` edges and disabled-item skipping.
+2. Add a `ZoneWalkFieldBridgeResult` test verifying `advanceAppShellWithZoneWalkSession(...)` drops `look`/`reload`/`zoomDelta` on focus loss and `snap.released` across a multi-step 144 Hz frame.
+3. Add a `ShellHostSession` test verifying `initializeShellHost(...)` handles malformed `--settings` INI files gracefully while falling back to preset/CLI overrides and logging `startupSummary`.

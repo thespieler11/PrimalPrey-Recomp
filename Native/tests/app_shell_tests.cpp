@@ -7740,6 +7740,277 @@ void testShellHostPresetCliOverridesAndFrameLimiter() {
     }
 }
 
+void testShellControllerMouseHoverOverrideWithEdges() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Empty catalog: hovering disabled index 0 ("select_contract") must not steal focus.
+    {
+        ShellController ctrl;
+        CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+        CHECK(ctrl.menu().itemCount() >= 3);
+        CHECK(!ctrl.menu().items()[0].enabled);
+        const int beforeIdx = ctrl.menu().selectedIndex();
+        CHECK(beforeIdx == 1);
+        RawFrameInput raw{};
+        raw.focused = true;
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, raw, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rep.stateAfter == AppState::MainMenu);
+        CHECK(rep.activatedItemId.empty());
+        CHECK(ctrl.menu().selectedIndex() == beforeIdx);
+    }
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hover_override_hunt";
+    entry.selection.title = "Hover Override Hunt";
+    entry.selection.zoneFile = "ZoneHover.zon";
+
+    // MainMenu: hover index 1 ("settings") + Down edge moves focus from 1 -> 2 ("exit").
+    {
+        ShellController ctrl;
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        RawFrameInput down{};
+        down.focused = true;
+        down.setKey(AppKey::Down, true);
+        const auto rep1 = ctrl.advanceFrame(1.0 / 60.0, down, noop, 1.0f, 1.0f, 1, false);
+        CHECK(rep1.stateAfter == AppState::MainMenu);
+        CHECK(rep1.activatedItemId.empty());
+        CHECK(ctrl.menu().selectedIndex() == 2);
+
+        // Hover index 0 ("select_contract") + confirmClick while holding Down activates item 0
+        // immediately and transitions to ContractBriefing without moving to index 1.
+        RawFrameInput release{};
+        release.focused = true;
+        (void)ctrl.advanceFrame(1.0 / 60.0, release, noop);
+        const auto rep2 = ctrl.advanceFrame(1.0 / 60.0, down, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rep2.stateChanged);
+        CHECK(rep2.stateAfter == AppState::ContractBriefing);
+        CHECK(rep2.activatedItemId == "select_contract");
+    }
+
+    // ContractBriefing: hover index 1 ("back") + Confirm (Enter) activates "back" -> MainMenu.
+    {
+        ShellController ctrl;
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        RawFrameInput confirm{};
+        confirm.focused = true;
+        confirm.setKey(AppKey::Enter, true);
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, confirm, noop, 1.0f, 1.0f, 1, false);
+        CHECK(rep.stateChanged);
+        CHECK(rep.stateAfter == AppState::MainMenu);
+        CHECK(rep.activatedItemId == "back");
+    }
+
+    // ContractBriefing: Cancel (Escape) takes precedence over hover + confirmClick.
+    {
+        ShellController ctrl;
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+
+        RawFrameInput cancel{};
+        cancel.focused = true;
+        cancel.setKey(AppKey::Escape, true);
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, cancel, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rep.cancelled);
+        CHECK(rep.stateChanged);
+        CHECK(rep.stateAfter == AppState::MainMenu);
+        CHECK(rep.activatedItemId.empty());
+    }
+}
+
+void testFieldSessionBridgeReleasedGatesWeaponDuring240HzPause() {
+    using namespace pp::app;
+
+    // 1. Direct toFieldWeaponInput gating on released & focused.
+    {
+        FrameInputSnapshot active{};
+        active.primaryFire = true;
+        active.secondaryAim = true;
+        active.reloadPressed = true;
+        active.released = false;
+
+        const pp::FieldWeaponInput ok = toFieldWeaponInput(active, true, 0.75f);
+        CHECK(ok.fireHeld);
+        CHECK(ok.aimHeld);
+        CHECK(ok.reloadHeld);
+        CHECK(approxEq(ok.zoomDelta, 0.75f));
+        CHECK(ok.focused);
+
+        const pp::FieldWeaponInput unfocused = toFieldWeaponInput(active, false, 0.75f);
+        CHECK(!unfocused.fireHeld);
+        CHECK(!unfocused.aimHeld);
+        CHECK(!unfocused.reloadHeld);
+        CHECK(approxEq(unfocused.zoomDelta, 0.0f));
+        CHECK(!unfocused.focused);
+
+        FrameInputSnapshot releasedSnap = active;
+        releasedSnap.released = true;
+        const pp::FieldWeaponInput rel = toFieldWeaponInput(releasedSnap, true, 0.75f);
+        CHECK(!rel.fireHeld);
+        CHECK(!rel.aimHeld);
+        CHECK(!rel.reloadHeld);
+        CHECK(approxEq(rel.zoomDelta, 0.0f));
+        CHECK(!rel.focused);
+    }
+
+    // 2. Multi-step 240 Hz frame transitioning into PauseMenu gates trigger/zoomDelta/focused.
+    {
+        AppShell shell;
+        ClockConfig clk{};
+        clk.fixedStepSeconds = 1.0 / 240.0;
+        clk.maxFrameDtSeconds = 0.05;
+        clk.maxStepsPerFrame = 8;
+        shell.clock().setConfig(clk);
+
+        ContractSelection c{};
+        c.contractId = "bridge_240hz_pause";
+        c.title = "Bridge 240Hz Pause";
+        c.zoneFile = "Zone240.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        CHECK(shell.router().consumeInputRelease());
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = "bridge_240hz_pause";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 500;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+
+        pp::GroundWalkState walkState{};
+        pp::GroundWalkConfig walkCfg{};
+        auto flatGround = [](float, float) {
+            pp::GroundSample gs{};
+            gs.valid = true;
+            gs.groundY = 0.0f;
+            gs.hasNormal = true;
+            gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return gs;
+        };
+
+        // Frame 1: 4 fixed steps at 240 Hz (1/60s dt) while active and firing/aiming/reloading.
+        RawFrameInput activeIn{};
+        activeIn.focused = true;
+        activeIn.setMouse(AppMouseBtn::Left, true);
+        activeIn.setMouse(AppMouseBtn::Right, true);
+        activeIn.setKey(AppKey::R, true);
+        const auto activeRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, activeIn, flatGround, walkCfg, false, false, 0.5f);
+        CHECK(activeRes.frame.state == AppState::LiveHunt);
+        CHECK(activeRes.frame.stepsExecuted == 4);
+        CHECK(activeRes.steppedSessionThisFrame);
+        CHECK(!activeRes.frame.inputReleased);
+        CHECK(!activeRes.frame.input.released);
+
+        // Frame 2: press Pause (Escape) on the next 4-step 240 Hz frame while still holding fire/aim/reload.
+        RawFrameInput pauseIn = activeIn;
+        pauseIn.setKey(AppKey::Escape, true);
+        const auto pauseRes = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, pauseIn, flatGround, walkCfg, false, false, 0.5f);
+        CHECK(pauseRes.frame.state == AppState::PauseMenu);
+        CHECK(pauseRes.frame.inputReleased);
+        CHECK(pauseRes.frame.input.released);
+        CHECK(pauseRes.frame.stepsExecuted == 0);
+        CHECK(!pauseRes.walkedThisFrame);
+        CHECK(!pauseRes.steppedSessionThisFrame);
+
+        const pp::FieldWeaponInput gated = toFieldWeaponInput(pauseRes.frame.input, pauseIn.focused, 0.5f);
+        CHECK(!gated.fireHeld);
+        CHECK(!gated.aimHeld);
+        CHECK(!gated.reloadHeld);
+        CHECK(approxEq(gated.zoomDelta, 0.0f));
+        CHECK(!gated.focused);
+    }
+}
+
+void testWin32CloseAndDestroyMidLoadingWithAudioCuesAndPersist() {
+    using namespace pp::app;
+
+    auto runCase = [](std::uint32_t exitMsg, const char* iniName, float customFov) {
+        const auto tmpIni = std::filesystem::temp_directory_path() / iniName;
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+        const std::string iniArg = tmpIni.string();
+
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--refresh=120", "--no-vsync", "--settings", iniArg.c_str()};
+        const auto start = host.startup(5, argv);
+        CHECK(start.ok && !start.exitEarly);
+
+        DisplayConfig cfg = host.driver().controller().shell().display();
+        cfg.verticalFovDegrees = customFov;
+        host.driver().controller().shell().setDisplay(cfg);
+        host.driver().syncSettingsFromShell();
+
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "exit_mid_loading";
+        entry.selection.title = "Exit Mid Loading";
+        entry.selection.zoneFile = "ZoneExit.zon";
+        host.driver().controller().setCatalog({entry});
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(32);
+        tracker.reset(host.driver());
+
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto loadRep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        tracker.collectAndRecord(host.driver(), loadRep.session);
+        CHECK(host.driver().loader().stage() != LoadStage::Idle);
+
+        // Dispatch WM_CLOSE or WM_DESTROY mid-Loading.
+        const auto msgRes = host.dispatchWindowMessage(exitMsg, 0, 0);
+        CHECK(msgRes.handled);
+        CHECK(host.shouldQuit());
+        CHECK(host.driver().controller().shell().router().state() == AppState::Exiting);
+
+        const auto exitRep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        CHECK(exitRep.shouldQuit);
+        tracker.collectAndRecord(host.driver(), exitRep.session);
+
+        bool sawLoadingCue = false;
+        bool sawExitingCue = false;
+        for (const auto& ev : tracker.history()) {
+            if (ev.id == ShellAudioCueId::StateEnterLoading) {
+                sawLoadingCue = true;
+            } else if (ev.id == ShellAudioCueId::StateEnterExiting) {
+                sawExitingCue = true;
+            }
+        }
+        CHECK(sawLoadingCue);
+        CHECK(sawExitingCue);
+
+        // shutdown(true) persists settings cleanly.
+        CHECK(host.shutdown(true));
+        CHECK(host.lastShutdownSummary().find("shutdown settings=saved ") == 0);
+
+        AppSettings loaded{};
+        const auto loadRes = loadAppSettingsFile(tmpIni, loaded);
+        CHECK(loadRes.ok);
+        CHECK(approxEq(loaded.display.verticalFovDegrees, customFov));
+
+        std::filesystem::remove(tmpIni, ec);
+    };
+
+    runCase(win32_window_msg::kClose, "pp_app_shell_close_mid_load.ini", 81.5f);
+    runCase(win32_window_msg::kDestroy, "pp_app_shell_destroy_mid_load.ini", 87.0f);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -7807,6 +8078,9 @@ int main(int argc, char** argv) {
             testPauseSettingsFooterDeviceSwitchDistinctBindings();
             testWin32FocusLossCaptureChangedDuringLiveHunt();
             testShellHostPresetCliOverridesAndFrameLimiter();
+            testShellControllerMouseHoverOverrideWithEdges();
+            testFieldSessionBridgeReleasedGatesWeaponDuring240HzPause();
+            testWin32CloseAndDestroyMidLoadingWithAudioCuesAndPersist();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
