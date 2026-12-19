@@ -431,6 +431,23 @@ void testHudReticleCompassAndLayout() {
     check(sawHealth && sawScent && sawCompass && sawRadarBg && sawRadarPlayer &&
               sawCallboxBg && sawCallboxText && sawHudTime,
           "layout emits compass, radar disc, health, scent, callbox, and mission timer");
+    {
+        HudSnapshot nanSnap = snap;
+        nanSnap.missionTimeSeconds = std::numeric_limits<float>::quiet_NaN();
+        nanSnap.weapon.reloading = true;
+        nanSnap.weapon.reloadProgress = std::numeric_limits<float>::quiet_NaN();
+        const auto nanLayout = computeHudLayout(cfg, nanSnap);
+        bool sawZeroTime = false;
+        bool sawZeroReload = false;
+        for (const auto& tx : nanLayout.texts) {
+            if (tx.id == "hud_time" && tx.text == "00:00") sawZeroTime = true;
+            if (tx.id == "hud_ammo_text" && tx.text.find("RELOAD 0%") != std::string::npos) {
+                sawZeroReload = true;
+            }
+        }
+        check(sawZeroTime && sawZeroReload,
+              "layout clamps NaN missionTimeSeconds and reloadProgress safely");
+    }
 
     // SDECrosshair 10-segment bar model & showweapon rule.
     check(kSdeCrosshairModelScale == 16.0f, "SDECrosshair model scale == 16.0f");
@@ -1628,6 +1645,8 @@ object WeatherElementSnow:WeatherElement
         check(computeWeatherLoopMillibels(*rain, 120.0f) == -1000, "rain half elements == -1000 mB");
         check(computeWeatherLoopMillibels(*rain, 240.0f) == 0, "rain max elements == 0 mB");
         check(computeWeatherLoopMillibels(*rain, 500.0f) == 0, "rain over-max clamped to 0 mB");
+        check(computeWeatherLoopMillibels(*rain, std::numeric_limits<float>::quiet_NaN()) == -2000,
+              "rain NaN elements falls back to loopMinVolumeMb");
         check(near(computeWeatherLoopGain(*rain, 0.0f), millibelsToLinear(-2000), 1e-4f),
               "rain 0 gain matches millibelsToLinear(-2000)");
         check(near(computeWeatherLoopGain(*rain, 240.0f), 1.0f, 1e-4f),
@@ -7912,7 +7931,8 @@ void testSessionDeployableLifecycle() {
                   near(computePlayerHurtFlashAlpha(fp, -1.0f), 0.0f) &&
                   near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration), 0.8f) &&
                   near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration * 0.5f), 0.4f) &&
-                  near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration * 2.0f), 0.8f),
+                  near(computePlayerHurtFlashAlpha(fp, kPlayerHurtFlashDuration * 2.0f), 0.8f) &&
+                  near(computePlayerHurtFlashAlpha(fp, std::numeric_limits<float>::quiet_NaN()), 0.0f),
               "computePlayerHurtFlashAlpha clamps and decays linearly over 1.125s");
 
         const auto fullOverlay = buildPlayerHurtFlashOverlay(

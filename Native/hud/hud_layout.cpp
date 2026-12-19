@@ -18,7 +18,7 @@ constexpr float kDegToRad = kPi / 180.0f;
 constexpr float kRadToDeg = 180.0f / kPi;
 
 float clampf(float v, float lo, float hi) noexcept {
-    if (v < lo) return lo;
+    if (!(v > lo)) return lo;
     if (v > hi) return hi;
     return v;
 }
@@ -754,7 +754,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     // Mission timer widget anchored to screens.scr:hudtime (0x005F5418 / 0x005F563C).
     if (snapshot.showHudTime) {
-        const float clampedSec = std::max(0.0f, snapshot.missionTimeSeconds);
+        const float clampedSec =
+            (std::isfinite(snapshot.missionTimeSeconds) && snapshot.missionTimeSeconds > 0.0f)
+                ? std::min(snapshot.missionTimeSeconds, 359999.0f)
+                : 0.0f;
         const int totalSec = static_cast<int>(clampedSec);
         const int mins = totalSec / 60;
         const int secs = totalSec % 60;

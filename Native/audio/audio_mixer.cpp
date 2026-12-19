@@ -17,7 +17,7 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kHalfPi = 0.5f * kPi;
 
 float clampf(float v, float lo, float hi) noexcept {
-    if (v < lo) return lo;
+    if (!(v > lo)) return lo;
     if (v > hi) return hi;
     return v;
 }
@@ -1219,7 +1219,8 @@ void SoftwareAudioMixer::mixInt16(std::size_t frames,
     mixFloat(frames, tmp);
     outInterleaved.resize(tmp.size());
     for (std::size_t i = 0; i < tmp.size(); ++i) {
-        const float scaled = clampf(tmp[i], -1.0f, 1.0f) * 32767.0f;
+        const float sample = std::isnan(tmp[i]) ? 0.0f : clampf(tmp[i], -1.0f, 1.0f);
+        const float scaled = sample * 32767.0f;
         outInterleaved[i] = static_cast<std::int16_t>(std::lround(scaled));
     }
 }

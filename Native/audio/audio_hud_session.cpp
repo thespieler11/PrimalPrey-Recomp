@@ -38,14 +38,17 @@ float computeSfxAreaGain(const SoundRuntime& sound,
     float gain = baseScale * sound.buses().effectiveGain(AudioBus::Sfx);
     if (areaLimitations && areaLimitations->valid) {
         const float pct = areaLimitations->soundPct;
-        const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+        const float clamped = !(pct > 0.0f) ? 0.0f : (pct > 100.0f ? 100.0f : pct);
         gain *= clamped * 0.01f;
     }
     return gain;
 }
 
 std::uint8_t floatToByte(float v) noexcept {
-    const float clamped = std::clamp(v, 0.0f, 1.0f);
+    if (!(v > 0.0f)) {
+        return 0;
+    }
+    const float clamped = v > 1.0f ? 1.0f : v;
     return static_cast<std::uint8_t>(std::lround(clamped * 255.0f));
 }
 
@@ -53,7 +56,7 @@ std::uint8_t floatToByte(float v) noexcept {
 
 float computePlayerHurtFlashAlpha(const PlayerHurtFlashParams& flash,
                                   float remainingSec) noexcept {
-    if (remainingSec <= 0.0f || flash.durationOrScale <= 0.0f || flash.alpha <= 0.0f) {
+    if (!(remainingSec > 0.0f) || !(flash.durationOrScale > 0.0f) || !(flash.alpha > 0.0f)) {
         return 0.0f;
     }
     const float t = std::clamp(remainingSec / flash.durationOrScale, 0.0f, 1.0f);

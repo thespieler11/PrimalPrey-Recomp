@@ -268,6 +268,9 @@ std::int32_t computeWeatherLoopMillibels(const WeatherElementAudio& elem,
     if (elem.maxElements <= 0) {
         return kMinMillibels;
     }
+    if (!(elementCount > 0.0f)) {
+        return std::clamp(elem.loopMinVolumeMb, kMinMillibels, kMaxMillibels);
+    }
     const float t = std::clamp(elementCount / static_cast<float>(elem.maxElements), 0.0f, 1.0f);
     const float mb = static_cast<float>(elem.loopMinVolumeMb) * (1.0f - t);
     return std::clamp(static_cast<std::int32_t>(std::lround(mb)), kMinMillibels, kMaxMillibels);

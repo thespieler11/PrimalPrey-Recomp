@@ -48,7 +48,9 @@ std::string defaultTitleForSlot(ScreenLayoutSlot slot) {
 }
 
 std::string formatElapsedMmSs(float seconds) {
-    const int total = std::max(0, static_cast<int>(std::floor(seconds)));
+    const float safeSec =
+        (std::isfinite(seconds) && seconds > 0.0f) ? std::min(seconds, 359999.0f) : 0.0f;
+    const int total = static_cast<int>(std::floor(safeSec));
     const int mm = total / 60;
     const int ss = total % 60;
     char buf[32]{};

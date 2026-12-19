@@ -2261,3 +2261,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 126)
 - Build `2580` (`Run-AudioHud.ps1 -Action build -Num 2580`): built Release x64 targets cleanly (`Exit=0`, `6.17s`).
 - Full CTest `2581` (no filter, 82 tests): `82/82` passed (`100%`, `20.68 sec`, `Exit=0`).
+
+## Implemented (Turn 127)
+- `Native/audio/audio_hud_session.cpp`:
+  - Made `computeSfxAreaGain()`, `floatToByte()`, and `computePlayerHurtFlashAlpha()` NaN-safe so NaN inputs clamp to `0` instead of poisoning gains or triggering `std::lround(NaN)` UB.
+- `Native/audio/audio_mixer.cpp`:
+  - Made `clampf()` NaN-safe (`if (!(v > lo)) return lo;`) and guarded `SoftwareAudioMixer::mixInt16()` so NaN samples output silence (`0`) rather than full-scale `-32767` or `std::lround(NaN)` UB.
+- `Native/audio/weather_audio.cpp`:
+  - Made `computeWeatherLoopMillibels()` NaN-safe (`if (!(elementCount > 0.0f)) return std::clamp(elem.loopMinVolumeMb, kMinMillibels, kMaxMillibels);`).
+- `Native/audio/sound_runtime.cpp`:
+  - Removed redundant `std::lround()` around integer-returning `linearToMillibels(gains.attenuation)` in the spatial probe report.
+- `Native/hud/hud_layout.cpp`:
+  - Made `clampf()` NaN-safe and guarded `hud_time` `missionTimeSeconds` with `std::isfinite(...) && > 0.0f` capped at `359999.0f` before `static_cast<int>`.
+- `Native/hud/hud_screens.cpp`:
+  - Guarded `formatElapsedMmSs()` with `std::isfinite(seconds) && seconds > 0.0f` capped at `359999.0f` before `std::floor` + `static_cast<int>`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added NaN assertions for `computeHudLayout()` (`missionTimeSeconds` and `reloadProgress`), `computeWeatherLoopMillibels()`, and `computePlayerHurtFlashAlpha()`.
+
+## Verification (Turn 127)
+- Build `2583` (`Run-AudioHud.ps1 -Action build -Num 2583`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
+- Full CTest `2584` (no filter, 82 tests): `82/82` passed (`100%`, `21.10 sec`, `Exit=0`).

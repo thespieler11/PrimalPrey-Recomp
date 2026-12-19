@@ -1559,7 +1559,7 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
                               ? computeDinoSoundMillibels(distance,
                                                           params.minDistance,
                                                           params.maxDistance)
-                              : static_cast<int>(std::lround(linearToMillibels(gains.attenuation)));
+                              : static_cast<int>(linearToMillibels(gains.attenuation));
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
