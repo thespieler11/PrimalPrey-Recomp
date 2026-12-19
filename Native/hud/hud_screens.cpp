@@ -10,7 +10,7 @@ namespace pp::hud {
 
 namespace {
 
-constexpr std::array<ScreenSlotDescriptor, 11> kSlotTable = {{
+constexpr std::array<ScreenSlotDescriptor, 14> kSlotTable = {{
     {ScreenLayoutSlot::HudWeapon, "hudweapon", "screens.scr:hudweapon"},
     {ScreenLayoutSlot::HudCallbox, "hudcallbox", "screens.scr:hudcallbox"},
     {ScreenLayoutSlot::HudTime, "hud", "screens.scr:hudtime"},
@@ -22,6 +22,9 @@ constexpr std::array<ScreenSlotDescriptor, 11> kSlotTable = {{
     {ScreenLayoutSlot::WinDialog, "gameinfo", "screens.scr:windialog"},
     {ScreenLayoutSlot::TrophyDialog, "gameinfo", "screens.scr:trophydialog"},
     {ScreenLayoutSlot::DescribeDino, "gameinfo", "screens.scr:describedino"},
+    {ScreenLayoutSlot::PrizeDialog, "gameinfo", "screens.scr:prizedialog"},
+    {ScreenLayoutSlot::ItemUsedDialog, "hud", "screens.scr:itemuseddialog"},
+    {ScreenLayoutSlot::OutOfBounds, "hud", "screens.scr:outofbounds"},
 }};
 
 std::string defaultTitleForSlot(ScreenLayoutSlot slot) {
@@ -32,6 +35,9 @@ std::string defaultTitleForSlot(ScreenLayoutSlot slot) {
         case ScreenLayoutSlot::WinDialog: return "HUNT SUCCESSFUL";
         case ScreenLayoutSlot::TrophyDialog: return "TROPHY RECORDED";
         case ScreenLayoutSlot::DescribeDino: return "DINOPEDIA ENTRY";
+        case ScreenLayoutSlot::PrizeDialog: return "PRIZE TROPHY";
+        case ScreenLayoutSlot::ItemUsedDialog: return "ITEM USED";
+        case ScreenLayoutSlot::OutOfBounds: return "OUT OF BOUNDS";
         case ScreenLayoutSlot::BinocInfoHiRes:
         case ScreenLayoutSlot::BinocInfoLowRes: return "BINOCULARS";
         case ScreenLayoutSlot::HudWeapon: return "WEAPON";
@@ -476,6 +482,49 @@ void sortHudSpritesByLayer(std::vector<HudSpriteCommand>& sprites) {
                      [](const HudSpriteCommand& a, const HudSpriteCommand& b) {
                          return a.layer < b.layer;
                      });
+}
+
+PlayerCollisionToastPlan planPlayerCollisionToast(std::uint32_t collisionFlags,
+                                                  bool terrainOutOfBounds,
+                                                  bool outOfBoundsActive) noexcept {
+    // Mirrors SPlayer::vtable[26] (0x004B6AED..0x004B6C39, vt=0x005C43A0) exact priority chain.
+    PlayerCollisionToastPlan plan{};
+    if ((collisionFlags & kPlayerCollisionStaticActor) != 0u) {
+        plan.matchedFlag = kPlayerCollisionStaticActor;
+        plan.debugLabel = "Collided with static actor";
+        return plan;
+    }
+    if ((collisionFlags & kPlayerCollisionTreePixel) != 0u) {
+        plan.matchedFlag = kPlayerCollisionTreePixel;
+        plan.debugLabel = "Collided with a tree pixel";
+        return plan;
+    }
+    if ((collisionFlags & kPlayerCollisionTree) != 0u) {
+        plan.matchedFlag = kPlayerCollisionTree;
+        plan.debugLabel = "Collided with a tree";
+        return plan;
+    }
+    if ((collisionFlags & kPlayerCollisionTerrain) != 0u) {
+        plan.matchedFlag = kPlayerCollisionTerrain;
+        plan.debugLabel = "Collided with terrain";
+        if (terrainOutOfBounds && !outOfBoundsActive) {
+            plan.showOutOfBoundsToast = true;
+            plan.toastTarget = screenSlotTarget(ScreenLayoutSlot::OutOfBounds);
+            plan.toastDurationMs = kHudToastDefaultDurationMs;
+        }
+        return plan;
+    }
+    if ((collisionFlags & kPlayerCollisionWater) != 0u) {
+        plan.matchedFlag = kPlayerCollisionWater;
+        plan.debugLabel = "Collided with water";
+        return plan;
+    }
+    if ((collisionFlags & kPlayerCollisionOtherActor) != 0u) {
+        plan.matchedFlag = kPlayerCollisionOtherActor;
+        plan.debugLabel = "Collided with another actor";
+        return plan;
+    }
+    return plan;
 }
 
 } // namespace pp::hud

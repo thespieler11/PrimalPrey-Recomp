@@ -25,6 +25,9 @@ namespace pp::hud {
 // - WinDialog:             "layout s gameinfo screens.scr:windialog"               (0x005F1250, 0x005FC414)
 // - TrophyDialog:          "layout s/h gameinfo screens.scr:trophydialog"          (0x005F108C, 0x005F10B8)
 // - DescribeDino:          "layout s/h gameinfo screens.scr:describedino"          (0x005FB014, 0x005FB040, 0x005FB06C, 0x005FB3F8)
+// - PrizeDialog:           "gameinfo screens.scr:prizedialog"                      (0x005F5EA0, TrophyRoomMapBehavior::vtable[3] 0x00479A31)
+// - ItemUsedDialog:        "screens.scr:itemuseddialog"                            (0x005F21C0, SDEStasisMine::vtable[13] 0x00442D12, 5000 ms)
+// - OutOfBounds:           "screens.scr:outofbounds"                               (0x005FB3A0, SPlayer::vtable[26] 0x004B6BD5, 5000 ms)
 enum class ScreenLayoutSlot {
     HudWeapon = 0,
     HudCallbox,
@@ -37,7 +40,45 @@ enum class ScreenLayoutSlot {
     WinDialog,
     TrophyDialog,
     DescribeDino,
+    PrizeDialog,
+    ItemUsedDialog,
+    OutOfBounds,
 };
+
+// Shared toast dialog duration in ms (push 0x1388) used by both:
+// - SDEStasisMine::vtable[13] (0x00442D0D -> 0x473694, "screens.scr:itemuseddialog")
+// - SPlayer::vtable[26]       (0x004B6BD0 -> 0x473694, "screens.scr:outofbounds")
+inline constexpr std::uint32_t kHudToastDefaultDurationMs = 5000u;
+
+// Disassembly-grounded SPlayer::vtable[26] (0x004B6AED..0x004B6C39, vt=0x005C43A0)
+// collision bitmask flags & out-of-bounds HUD toast guard:
+// - 0x0010 -> "Collided with static actor"   (0x005FB338)
+// - 0x0002 -> "Collided with a tree pixel"   (0x005FB354)
+// - 0x0001 -> "Collided with a tree"         (0x005FB370)
+// - 0x0100 -> "Collided with terrain"        (0x005FB388); if byte [collision+0x8D] != 0
+//             and !outOfBoundsActive, displays "screens.scr:outofbounds" (0x005FB3A0)
+//             for 5000 ms (0x1388).
+// - 0x0400 -> "Collided with water"          (0x005FB3B8)
+// - 0x0020 -> "Collided with another actor"  (0x005FB3CC)
+inline constexpr std::uint32_t kPlayerCollisionStaticActor = 0x0010u;
+inline constexpr std::uint32_t kPlayerCollisionTreePixel   = 0x0002u;
+inline constexpr std::uint32_t kPlayerCollisionTree        = 0x0001u;
+inline constexpr std::uint32_t kPlayerCollisionTerrain     = 0x0100u;
+inline constexpr std::uint32_t kPlayerCollisionWater       = 0x0400u;
+inline constexpr std::uint32_t kPlayerCollisionOtherActor  = 0x0020u;
+inline constexpr std::size_t kPlayerCollisionOutOfBoundsOffset = 0x8Du;
+
+struct PlayerCollisionToastPlan {
+    std::uint32_t matchedFlag = 0;
+    const char* debugLabel = nullptr;
+    bool showOutOfBoundsToast = false;
+    const char* toastTarget = nullptr;
+    std::uint32_t toastDurationMs = 0;
+};
+
+PlayerCollisionToastPlan planPlayerCollisionToast(std::uint32_t collisionFlags,
+                                                  bool terrainOutOfBounds,
+                                                  bool outOfBoundsActive) noexcept;
 
 struct ScreenSlotDescriptor {
     ScreenLayoutSlot slot = ScreenLayoutSlot::HudWeapon;

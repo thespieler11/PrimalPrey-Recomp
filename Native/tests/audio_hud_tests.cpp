@@ -2279,6 +2279,45 @@ void testHudScreensAndDialogs() {
         formatLayoutCommand(ScreenCommandOp::Hide, ScreenLayoutSlot::BinocInfoHiRes);
     check(hideBinoc == "layout h binocinfo screens.scr:hiresbinoc",
           "formatLayoutCommand matches PrimalPrey.exe hiresbinoc string");
+    check(formatLayoutCommand(ScreenCommandOp::Show, ScreenLayoutSlot::PrizeDialog) ==
+              "layout s gameinfo screens.scr:prizedialog",
+          "formatLayoutCommand matches prizedialog (0x005F5EA0)");
+    check(std::string(screenSlotTarget(ScreenLayoutSlot::ItemUsedDialog)) ==
+              "screens.scr:itemuseddialog",
+          "ItemUsedDialog matches 0x005F21C0");
+    check(std::string(screenSlotTarget(ScreenLayoutSlot::OutOfBounds)) ==
+              "screens.scr:outofbounds",
+          "OutOfBounds matches 0x005FB3A0");
+    check(findScreenSlot("gameinfo", "screens.scr:prizedialog") == ScreenLayoutSlot::PrizeDialog,
+          "findScreenSlot resolves PrizeDialog");
+    check(findScreenSlot("hud", "screens.scr:outofbounds") == ScreenLayoutSlot::OutOfBounds,
+          "findScreenSlot resolves OutOfBounds");
+
+    // SPlayer::vtable[26] (0x004B6AED..0x004B6C39) collision priority & out-of-bounds toast.
+    const auto staticHit = planPlayerCollisionToast(
+        kPlayerCollisionStaticActor | kPlayerCollisionTerrain, true, false);
+    check(staticHit.matchedFlag == kPlayerCollisionStaticActor &&
+              std::string(staticHit.debugLabel) == "Collided with static actor" &&
+              !staticHit.showOutOfBoundsToast,
+          "static actor flag takes priority over terrain");
+    const auto oobShow = planPlayerCollisionToast(kPlayerCollisionTerrain, true, false);
+    check(oobShow.matchedFlag == kPlayerCollisionTerrain &&
+              oobShow.showOutOfBoundsToast &&
+              oobShow.toastDurationMs == kHudToastDefaultDurationMs &&
+              std::string(oobShow.toastTarget) == "screens.scr:outofbounds",
+          "terrain + OOB byte shows screens.scr:outofbounds for 5000 ms");
+    const auto oobSuppressed = planPlayerCollisionToast(kPlayerCollisionTerrain, true, true);
+    check(oobSuppressed.matchedFlag == kPlayerCollisionTerrain &&
+              !oobSuppressed.showOutOfBoundsToast,
+          "OOB toast suppressed when already active");
+    const auto waterHit = planPlayerCollisionToast(
+        kPlayerCollisionWater | kPlayerCollisionOtherActor, false, false);
+    check(waterHit.matchedFlag == kPlayerCollisionWater &&
+              std::string(waterHit.debugLabel) == "Collided with water",
+          "water flag takes priority over other actor");
+    const auto noHit = planPlayerCollisionToast(0u, false, false);
+    check(noHit.matchedFlag == 0u && noHit.debugLabel == nullptr && !noHit.showOutOfBoundsToast,
+          "zero collision flags produce empty toast plan");
 
     ScreenLayoutCommand parsed{};
     check(parseLayoutCommand("layout h binocinfo", parsed) &&

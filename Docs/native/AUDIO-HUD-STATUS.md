@@ -1960,3 +1960,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 105)
 - Build `2507` (`Run-AudioHud.ps1 -Action build -Num 2507`): built Release x64 targets cleanly (`Exit=0`, `6.19s`).
 - Full CTest `2508` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).
+
+
+## Implemented (Turn 106)
+
+### 1. Screen Layout Slots & `SPlayer::vtable[26]` Collision Toast Parity (`Native/hud/hud_screens.hpp`, `Native/hud/hud_screens.cpp`)
+- Added 3 missing `screens.scr` slots grounded in `_local_disasm/disasm_gameplay.txt`:
+  - `ScreenLayoutSlot::PrizeDialog`: `"gameinfo screens.scr:prizedialog"` (`0x005F5EA0`, `MapBehaviors::TrophyRoomMapBehavior::vtable[3]` `0x00479A31..0x00479A8C`).
+  - `ScreenLayoutSlot::ItemUsedDialog`: `"screens.scr:itemuseddialog"` (`0x005F21C0`, `SDEStasisMine::vtable[13]` `0x00442D12`, `5000 ms`).
+  - `ScreenLayoutSlot::OutOfBounds`: `"screens.scr:outofbounds"` (`0x005FB3A0`, `SPlayer::vtable[26]` `0x004B6BD5`, `5000 ms`).
+- Added `kHudToastDefaultDurationMs = 5000u` (`0x1388`, shared by `0x00442D0D` and `0x004B6BD0` calling `0x473694`).
+- Grounded `SPlayer::vtable[26]` (`0x004B6AED..0x004B6C39`, `vt=0x005C43A0`) collision bitmask priority and out-of-bounds HUD toast guard:
+  - `kPlayerCollisionStaticActor = 0x0010u`, `kPlayerCollisionTreePixel = 0x0002u`, `kPlayerCollisionTree = 0x0001u`, `kPlayerCollisionTerrain = 0x0100u`, `kPlayerCollisionWater = 0x0400u`, `kPlayerCollisionOtherActor = 0x0020u`, `kPlayerCollisionOutOfBoundsOffset = 0x8Du`.
+  - Added `PlayerCollisionToastPlan` and `planPlayerCollisionToast(collisionFlags, terrainOutOfBounds, outOfBoundsActive)`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `PrizeDialog`, `ItemUsedDialog`, `OutOfBounds` formatting/lookup and `planPlayerCollisionToast` priority order, `5000 ms` duration, and active-toast suppression.
+
+## Verification (Turn 106)
+- Build `2509` (`Run-AudioHud.ps1 -Action build -Num 2509`): built Release x64 targets cleanly (`Exit=0`, `12.18s`).
+- Full CTest `2510` (no filter, 82 tests): `82/82` passed (`100%`, `24.66 sec`, `Exit=0`).
