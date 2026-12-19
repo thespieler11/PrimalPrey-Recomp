@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5377` (`Run-AppShell.ps1 -Action build -Num 5377`): `Exit=0`, `9.34s`.
-- Full CTest `5378` (`Run-AppShell.ps1 -Action test -Num 5378`): `Exit=0`, `81/81` tests passed (`100%`, `20.57s` elapsed / `20.51s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5380` (`Run-AppShell.ps1 -Action build -Num 5380`): `Exit=0`, `9.32s`.
+- Full CTest `5381` (`Run-AppShell.ps1 -Action test -Num 5381`): `Exit=0`, `81/81` tests passed (`100%`, `21.18s` elapsed / `21.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellAudioCueTracker` test verifying state-entry cue deduping across steady `LiveHunt` frames and ring-buffer truncation after `clearHistory()`.
-2. Add a `SettingsMenuModel` + `AppSettings` test verifying conflict-free rebinding of weapon slots `1..6` round-trips through `serializeAppSettings`/`parseAppSettings`.
-3. Add a `ShellCliArgs` + `ShellHostSession` test verifying `--contract` with valid `--sss` selects the matching `ContractCatalogEntry` and rejects unknown contract IDs cleanly.
+1. Add a `Win32WindowPump` + `Win32InputAccumulator` test verifying `WM_SYSKEYDOWN`/`WM_SYSKEYUP` Alt-modified keys clear cleanly on `WM_KILLFOCUS` without leaving stuck keys.
+2. Add a `GameStateRouter` test verifying transition history records `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> TrophySummary -> MainMenu` with deterministic input-release flags.
+3. Add a `ShellHudViewState` + `PauseSnapshot` test verifying `settingsDiffSummary` clears immediately after `applySettings` and after `revert` during `PauseMenu`.

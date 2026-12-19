@@ -9885,6 +9885,247 @@ void testFrameLimiterBudgetBoundaryAndUncappedModes() {
     }
 }
 
+void testAudioCueLiveHuntSteadyDedupingAndClearHistoryTruncation() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry c{};
+    c.selection.contractId = "cue_dedupe_hunt";
+    c.selection.title = "Cue Dedupe Hunt";
+    c.selection.zoneFile = "dedupe.zon";
+    driver.controller().setCatalog({c});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(6);
+    tracker.reset(driver);
+    CHECK(tracker.maxHistory() == 6);
+    CHECK(tracker.history().empty());
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Transition MainMenu -> Loading -> LiveHunt.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    const auto sLoad = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto loadCues = tracker.collectAndRecord(driver, sLoad);
+    CHECK(!loadCues.empty());
+    CHECK(loadCues.front().id == ShellAudioCueId::StateEnterLoading);
+
+    CHECK(driver.completeLoad());
+    const auto sLive = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto liveCues = tracker.collectAndRecord(driver, sLive);
+    bool sawLiveEnter = false;
+    for (const auto& ev : liveCues) {
+        if (ev.id == ShellAudioCueId::StateEnterLiveHunt) {
+            sawLiveEnter = true;
+        }
+    }
+    CHECK(sawLiveEnter);
+    const std::size_t countAfterEnter = tracker.history().size();
+    CHECK(countAfterEnter > 0 && countAfterEnter <= 6);
+
+    // Steady LiveHunt frames must NOT emit duplicate StateEnterLiveHunt or any spurious cues.
+    for (int i = 0; i < 12; ++i) {
+        const auto sSteady = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto steadyCues = tracker.collectAndRecord(driver, sSteady);
+        CHECK(steadyCues.empty());
+        CHECK(tracker.history().size() == countAfterEnter);
+    }
+
+    // Generate enough pause/resume/settings transitions to exceed maxHistory=6.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+    CHECK(driver.controller().activateMenuItemId("settings"));
+    tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+    driver.controller().closeSettings();
+    tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop));
+
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    const auto sResumed = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto resumedCues = tracker.collectAndRecord(driver, sResumed);
+    CHECK(!resumedCues.empty());
+    CHECK(tracker.history().size() == 6);
+    CHECK(tracker.history().back().id == ShellAudioCueId::StateEnterLiveHunt);
+
+    // clearHistory() empties the ring while preserving maxHistory().
+    tracker.clearHistory();
+    CHECK(tracker.history().empty());
+    CHECK(tracker.maxHistory() == 6);
+
+    // Steady LiveHunt frame after clearHistory() stays empty (no re-emission).
+    const auto sPostClear = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(tracker.collectAndRecord(driver, sPostClear).empty());
+    CHECK(tracker.history().empty());
+
+    // Subsequent cues record cleanly and still truncate at maxHistory().
+    tracker.recordHistory({
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "1"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "2"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "3"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "4"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "5"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "6"},
+        ShellAudioCueEvent{ShellAudioCueId::MenuConfirm, AppState::PauseMenu, LoadStage::Idle, "7"},
+        ShellAudioCueEvent{ShellAudioCueId::SettingsApplied, AppState::PauseMenu, LoadStage::Idle, "8"},
+    });
+    CHECK(tracker.history().size() == 6);
+    CHECK(tracker.history().front().detail == "3");
+    CHECK(tracker.history().back().id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history().back().detail == "8");
+
+    // setMaxHistory(0) clears and disables recording.
+    tracker.setMaxHistory(0);
+    CHECK(tracker.maxHistory() == 0);
+    CHECK(tracker.history().empty());
+    tracker.recordHistory({
+        ShellAudioCueEvent{ShellAudioCueId::MenuConfirm, AppState::MainMenu, LoadStage::Idle, "drop"},
+    });
+    CHECK(tracker.history().empty());
+}
+
+void testSettingsMenuWeaponSlotRebindRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(model.actionRows().size() == kAppActionCount);
+
+    constexpr std::array<AppAction, 6> kSlots = {
+        AppAction::Slot1, AppAction::Slot2, AppAction::Slot3,
+        AppAction::Slot4, AppAction::Slot5, AppAction::Slot6,
+    };
+    constexpr std::array<AppKey, 6> kRotatedKeys = {
+        AppKey::Digit6, AppKey::Digit5, AppKey::Digit4,
+        AppKey::Digit3, AppKey::Digit2, AppKey::Digit1,
+    };
+
+    // Clear all 6 slot primary keys first so rotating Digit1..Digit6 is strictly conflict-free.
+    for (AppAction slot : kSlots) {
+        const auto clr = model.rebindKeyWithReport(slot, AppKey::None, false);
+        CHECK(clr.ok);
+        CHECK(!clr.hadConflict());
+    }
+    for (std::size_t i = 0; i < kSlots.size(); ++i) {
+        const auto res = model.rebindKeyWithReport(kSlots[i], kRotatedKeys[i], false);
+        CHECK(res.ok);
+        CHECK(!res.hadConflict());
+    }
+
+    CHECK(model.isDirty());
+    CHECK(collectSettingsDiff(model).size() == 6);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    // Round-trip through serializeAppSettings / parseAppSettings.
+    const AppSettings saved = captureSettings(shell);
+    const std::string ini = serializeAppSettings(saved);
+    AppSettings parsed{};
+    const auto parseRes = parseAppSettings(ini, parsed);
+    CHECK(parseRes.ok);
+    CHECK(appSettingsEquals(saved, parsed));
+
+    for (std::size_t i = 0; i < kSlots.size(); ++i) {
+        const auto idx = static_cast<std::size_t>(kSlots[i]);
+        CHECK(parsed.bindings[idx].primaryKey == kRotatedKeys[i]);
+        CHECK(parsed.bindings[idx].secondaryKey == AppKey::None);
+    }
+
+    // Apply parsed settings into a fresh shell and confirm live binding lookup matches.
+    AppShell reloadedShell;
+    applySettings(reloadedShell, parsed);
+    for (std::size_t i = 0; i < kSlots.size(); ++i) {
+        CHECK(reloadedShell.controls().bindings().get(kSlots[i]).primaryKey == kRotatedKeys[i]);
+    }
+}
+
+void testShellHostContractSelectionWithSssAndUnknownReject() {
+    using namespace pp::app;
+    namespace fs = std::filesystem;
+
+    const fs::path sssPath = fs::temp_directory_path() / "pp_app_shell_contract_select_test.sss";
+    std::error_code ec;
+    fs::remove(sssPath, ec);
+
+    {
+        std::ofstream out(sssPath, std::ios::binary | std::ios::trunc);
+        CHECK(out.is_open());
+        out << "object Mission\n"
+               "{\n"
+               "    set name \"Base Template\"\n"
+               "}\n"
+               "object RandomMission:Mission\n"
+               "{\n"
+               "    set name \"Random Template\"\n"
+               "}\n"
+               "object HuntAlpha:Mission\n"
+               "{\n"
+               "    set name \"Alpha Ridge\"\n"
+               "    set mapname \"alpha.zon\"\n"
+               "    set trigger1 \"Utahraptor 1500 M 0 2 0 600 0 0 0 1 0\"\n"
+               "}\n"
+               "object HuntBeta:Mission\n"
+               "{\n"
+               "    set name \"Beta Canyon\"\n"
+               "    set mapname \"beta.zon\"\n"
+               "    set trigger1 \"TRex 4200 F 1 1 0 900 0 0 4 2 7000\"\n"
+               "    set trophyhunt \"yes\"\n"
+               "}\n";
+    }
+
+    const std::string sssArg = std::string("--sss=") + sssPath.string();
+
+    // 1. --contract without --sss fails cleanly.
+    {
+        const char* argv[] = {"app_shell", "--contract", "HuntBeta", "--headless"};
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 4, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(!res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("--sss") != std::string::npos);
+        CHECK(!res.startupSummary.empty());
+    }
+
+    // 2. --sss + valid --contract selects the matching ContractCatalogEntry.
+    {
+        const char* argv[] = {"app_shell", sssArg.c_str(), "--contract", "HuntBeta", "--headless"};
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.loadedCatalog);
+        CHECK(res.selectedInitialContract);
+        CHECK(session.controller.catalog().size() == 2);
+        const auto& selected = session.controller.shell().router().selectedContract();
+        CHECK(selected.contractId == "HuntBeta");
+        CHECK(selected.title == "Beta Canyon");
+        CHECK(selected.zoneFile == "beta.zon");
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+        CHECK(shutdownShellHost(session, false));
+    }
+
+    // 3. --sss + unknown --contract rejects cleanly without selecting a contract.
+    {
+        const char* argv[] = {"app_shell", sssArg.c_str(), "--contract", "NoSuchContract", "--headless"};
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.loadedCatalog);
+        CHECK(!res.selectedInitialContract);
+        CHECK(res.message.find("NoSuchContract") != std::string::npos);
+        CHECK(session.controller.shell().router().selectedContract().contractId.empty());
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+    }
+
+    fs::remove(sssPath, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -9979,6 +10220,9 @@ int main(int argc, char** argv) {
             testWin32DisplayChangeDpiClosePersistsResolution();
             testMenuNavWrapAroundConsecutiveDisabledAndIdleSelection();
             testFrameLimiterBudgetBoundaryAndUncappedModes();
+            testAudioCueLiveHuntSteadyDedupingAndClearHistoryTruncation();
+            testSettingsMenuWeaponSlotRebindRoundTrip();
+            testShellHostContractSelectionWithSssAndUnknownReject();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
