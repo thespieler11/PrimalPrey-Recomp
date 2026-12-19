@@ -9,6 +9,7 @@
 #include "visuals/texture_routing.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
+#include "visuals/zone_visuals.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -5497,6 +5498,169 @@ void testCorpusTextureRouting(const std::filesystem::path& textureRoot) {
     check(waterSurfaces == 2u, "corpus texture routing classifies both water surface STXs");
 }
 
+void testZoneVisualsSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    pack.weatherProfile = parseWeatherSss(R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements "0"
+    set MaxElements "0"
+    set LoopMinVolume "-10000"
+    set HasThunder "0"
+    set IsWet "0"
+    set BoxSize "32"
+    set IsSprite "1"
+}
+object WeatherElementRain:WeatherElement
+{
+    set MapTagName "MapAllowRain"
+    set MinElements "80"
+    set MaxElements "240"
+    set FallRate "18.0"
+    set DragFactor "0.25"
+    set MinLength "0.4"
+    set MaxLength "1.2"
+    set LoopMinVolume "-2500"
+    set IsSprite "0"
+}
+)");
+    pack.missionsTod = parseMissionsTodTable(R"(
+object Mission01:Mission
+{
+    set name "Dawn Hunt"
+    set mapname "cretaceous13"
+    set timeofday "06:30"
+}
+)");
+    pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-SortType \"0\"\n}\n");
+    pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-SortType \"2\"\n}\n");
+    pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-SortType \"0\"\n}\n");
+    pack.materials.loadFromSss("todite", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-SortType \"1\"\n}\n");
+
+    const auto dawnFog = pp::parseStexFogTags(
+        pp::StockTagList{
+            {"FOG-ColorRGB", "247 215 255"},
+            {"FOG-WaterRGB", "19 17 35"},
+            {"FOG-RangeNear", "0"},
+            {"FOG-RangeFar", "1500"},
+        },
+        true);
+    pack.skyboxFogByStem.emplace_back("0064-dawn", dawnFog);
+
+    pp::StockTodSlotSpec slot0{};
+    slot0.slotIndex = 0;
+    slot0.backgroundFile = "dawn.stx";
+    slot0.skyboxStem = "dawn";
+    slot0.startMinute = 0;
+    slot0.endMinute = 1440;
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+
+    ZoneVisualSession s1 = initializeZoneVisualSession(
+        pack, {slot0}, flags, "synthetic.zon", "Mission01", 720, false, 32);
+    ZoneVisualSession s2 = initializeZoneVisualSession(
+        pack, {slot0}, flags, "synthetic.zon", "Mission01", 720, false, 32);
+
+    check(s1.report.todSlotCount == 1u, "zone visuals records TOD slot count");
+    check(s1.report.matchedSkyboxFogCount == 1u, "zone visuals matches archive-prefixed skybox fog");
+    check(s1.report.startMinuteFromMission, "zone visuals resolves start minute from mission");
+    check(s1.report.startMinuteOfDay == 390, "zone visuals parses 06:30 as minute 390");
+    check(s1.report.activeWeatherElementName == "WeatherElementRain", "zone visuals selects rain element");
+    check(s1.skyboxBaseName == "dawn", "zone visuals sets active skybox stem");
+    check(s1.report.initialWaterFogRgb.has_value() && (*s1.report.initialWaterFogRgb)[0] == 19,
+          "zone visuals primes water fog RGB");
+
+    s1.transientFx.spawnMuzzleFlash("rifle", {0.0f, 1.5f, 1.0f});
+    s2.transientFx.spawnMuzzleFlash("rifle", {0.0f, 1.5f, 1.0f});
+    s1.transientFx.spawnRailTrail({0.0f, 1.5f, 10.0f});
+    s2.transientFx.spawnRailTrail({0.0f, 1.5f, 10.0f});
+
+    WindState wind{};
+    wind.setFromMph(90.0f, 12.0f);
+
+    s1.rig.sky.weather.precipitation = 0.8f;
+    s2.rig.sky.weather.precipitation = 0.8f;
+
+    WeatherRenderDesc wr1{};
+    WeatherRenderDesc wr2{};
+    const VisualDrawSubmission sub1 = stepZoneVisualFrame(s1, 0.05f, wind, {"bark"}, {}, 1.0f, &wr1, 20.0f);
+    const VisualDrawSubmission sub2 = stepZoneVisualFrame(s2, 0.05f, wind, {"bark"}, {}, 1.0f, &wr2, 20.0f);
+    check(sub1.sortedItems.size() >= 7u, "zone visuals submission emits sky/cloud/water/fx items");
+    check(s1.currentMinuteOfDay == 391, "zone visuals advances minute of day");
+    check(wr1.activeParticles > 0, "zone visuals outputs active weather render desc");
+    const VisualSubmissionDigest d1 = computeSubmissionDigest(sub1);
+    const VisualSubmissionDigest d2 = computeSubmissionDigest(sub2);
+    check(d1.combinedHash == d2.combinedHash, "zone visuals step is bit-deterministic");
+}
+
+void testCorpusZoneVisuals(const std::filesystem::path& sssRoot,
+                           const std::filesystem::path& modelRoot,
+                           const std::filesystem::path& textureRoot,
+                           const std::filesystem::path& zoneRoot) {
+    using namespace pp::visuals;
+    const VisualAssetPack pack = loadVisualAssetPack(sssRoot, textureRoot, true);
+    check(pack.hasAllScripts(), "corpus zone visuals loads all 5 gameplay SSS scripts");
+    check(pack.materialScriptsLoaded == 9u, "corpus zone visuals loads all 9 material SSS scripts");
+    check(pack.skyboxFogCount == 8u, "corpus zone visuals loads all 8 skybox *_top.stx FOG tables");
+
+    const ZoneAssetAudit audit = auditAssetRouting(modelRoot, textureRoot);
+    check(audit.modelsTotal == 113u, "corpus audit counts all 113 SSM models");
+    check(audit.texturesTotal == 307u, "corpus audit counts all 307 STX textures");
+    check(audit.allKnown(), "corpus audit reports zero unknown SSM/STX assets");
+
+    const std::string firstMission =
+        pack.missionsTod.empty() ? std::string{} : pack.missionsTod.front().objectName;
+
+    std::size_t zonesLoaded = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(zoneRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext != ".zon") {
+            continue;
+        }
+        ZoneVisualSession session =
+            loadZoneVisualSessionFromFile(pack, entry.path(), firstMission, 720, false, 64);
+        check(session.report.todSlotCount == 5u, "corpus zone has 5 TOD slots");
+        check(session.report.matchedSkyboxFogCount == 5u, "corpus zone matches 5/5 skybox FOG tables");
+        check(session.report.materialCount >= 9u, "corpus zone inherits full material cache");
+
+        session.transientFx.spawnMuzzleFlash("railgun", {0.0f, 1.5f, 1.0f});
+        session.transientFx.spawnRailTrail({0.0f, 1.5f, 12.0f});
+
+        WindState wind{};
+        wind.setFromMph(45.0f, 10.0f);
+
+        std::size_t totalItems = 0;
+        for (int f = 0; f < 12; ++f) {
+            // 12 * 0.10s = 1.20s > 1.10s verified SRailTrail lifetime.
+            const VisualDrawSubmission sub =
+                stepZoneVisualFrame(session, 0.10f, wind, {"bark", "branches"}, {}, 1.0f, nullptr, 60.0f);
+            totalItems += sub.sortedItems.size();
+        }
+        check(totalItems > 0u, "corpus zone produces non-empty draw submissions");
+        check(session.transientFx.empty(), "corpus zone expires muzzle flash and 1.10s rail trail cleanly");
+        ++zonesLoaded;
+        std::cout << "  zone_visuals " << session.report.zoneName
+                  << ": tod=" << session.report.matchedSkyboxFogCount << "/" << session.report.todSlotCount
+                  << " rain=" << (session.report.weatherFlags.allowRain ? 1 : 0)
+                  << " snow=" << (session.report.weatherFlags.allowSnow ? 1 : 0)
+                  << " weather=" << (session.report.activeWeatherElementName.empty() ? "none" : session.report.activeWeatherElementName)
+                  << " sky=" << session.skyboxBaseName << "\n";
+    }
+    check(zonesLoaded == 3u, "corpus zone visuals exercises all 3 corpus .zon maps");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5556,6 +5720,7 @@ int main(int argc, char** argv) {
             testCorpusVisualSoak(sssRoot, modelRoot, textureRoot, zoneRoot);
             testCorpusWeatherRegimeSwitch(sssRoot, modelRoot, textureRoot, zoneRoot);
             testCorpusZoneWeatherFlags(sssRoot, zoneRoot);
+            testCorpusZoneVisuals(sssRoot, modelRoot, textureRoot, zoneRoot);
         }
     } else {
         testWindAndWeatherSynthetic();
@@ -5582,6 +5747,7 @@ int main(int argc, char** argv) {
         testWeaponCrosshairAndTrophyRegistriesSynthetic();
         testModelRoutingSynthetic();
         testTextureRoutingSynthetic();
+        testZoneVisualsSynthetic();
     }
 
     if (g_failures != 0) {
