@@ -132,6 +132,8 @@ inline void applySettingsPreset(SettingsMenuModel& model, ShellSettingsPreset pr
 
     model.setMouseSensitivity(target.sensitivity.mouseYawDegPerCount,
                               target.sensitivity.mousePitchDegPerCount);
+    model.setStickSensitivity(target.sensitivity.stickYawDegPerSec,
+                              target.sensitivity.stickPitchDegPerSec);
     model.setScopeZoomSensitivityMultiplier(target.sensitivity.scopeZoomSensMultiplier);
     model.setDeadzones(target.sensitivity.moveDeadzone, target.sensitivity.lookDeadzone);
     model.setToggleCrouch(target.sensitivity.toggleCrouch);

@@ -190,6 +190,12 @@ public:
         working_.sensitivity = sanitizeSensitivity(working_.sensitivity);
     }
 
+    void setStickSensitivity(float yawDegPerSec, float pitchDegPerSec) noexcept {
+        working_.sensitivity.stickYawDegPerSec = yawDegPerSec;
+        working_.sensitivity.stickPitchDegPerSec = pitchDegPerSec;
+        working_.sensitivity = sanitizeSensitivity(working_.sensitivity);
+    }
+
     void setScopeZoomSensitivityMultiplier(float mult) noexcept {
         working_.sensitivity.scopeZoomSensMultiplier = mult;
         working_.sensitivity = sanitizeSensitivity(working_.sensitivity);

@@ -2360,6 +2360,114 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(!ctrl.isSettingsOpen());
         CHECK(ctrl.shell().router().isExiting());
     }
+
+    // Corpus SettingsMenuModel + ShellSettingsPreset + ShellAudioCueTracker
+    // failed-load retry, preset apply, and contract reload flow.
+    {
+        auto hasCue = [](const std::vector<ShellAudioCueEvent>& list, ShellAudioCueId id) {
+            for (const auto& ev : list) {
+                if (ev.id == id) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        ShellSessionDriver driver;
+        driver.controller().setCatalog(catalog);
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(32);
+        tracker.reset(driver);
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterBriefing));
+
+        // Start load, then fail with error 1.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+
+        CHECK(driver.failLoad("Missing terrain chunk A"));
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::LoadFailed));
+        const auto failView1 = buildShellHudViewState(driver);
+        CHECK(formatShellHudOverlaySummary(failView1).find("Missing terrain chunk A") != std::string::npos);
+
+        // Retry load and fail with error 2 -> loader resets on re-entry, then emits LoadFailed with error 2.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+
+        CHECK(driver.failLoad("Corrupt zone entity B"));
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        bool sawError2 = false;
+        for (const auto& ev : cues) {
+            if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "Corrupt zone entity B") {
+                sawError2 = true;
+            }
+        }
+        CHECK(sawError2);
+
+        // Retry load to completion -> LiveHunt -> PauseMenu -> open settings -> apply preset -> restartHunt.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+        CHECK(hasCue(cues, ShellAudioCueId::LoadCompleted));
+
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::SettingsOpened));
+
+        applySettingsPreset(driver.settingsModel(), ShellSettingsPreset::ControllerCouch);
+        driver.settingsModel().setStickSensitivity(240.0f, 160.0f);
+        CHECK(driver.settingsModel().isDirty());
+        const auto dirtyPauseView = buildShellHudViewState(driver);
+        CHECK(!dirtyPauseView.pause.pendingSettingsDiff.empty());
+        CHECK(dirtyPauseView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(dirtyPauseView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+
+        CHECK(driver.applySettings());
+        CHECK(approxEq(driver.controller().shell().controls().settings().stickYawDegPerSec, 240.0f, 1e-4));
+        CHECK(approxEq(driver.controller().shell().controls().settings().stickPitchDegPerSec, 160.0f, 1e-4));
+        CHECK(driver.controller().shell().display().vsync);
+
+        // Restart active contract into Loading and confirm HuntRestarted reports live loadStage.
+        CHECK(driver.restartHunt("Reloading corpus contract"));
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collectAndRecord(driver, step);
+        bool sawRestart = false;
+        for (const auto& ev : cues) {
+            if (ev.id == ShellAudioCueId::HuntRestarted && ev.loadStage == LoadStage::ZoneGeometry) {
+                sawRestart = true;
+            }
+        }
+        CHECK(sawRestart);
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    }
 }
 
 } // namespace
@@ -28833,6 +28941,121 @@ void testExternalTransitionsCloseSettingsAndCardWhitespace() {
     }
 }
 
+void testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys() {
+    using namespace pp::app;
+    // 1) Non-finite / extreme stick sensitivity, deadzone, FOV, and clip-plane invariants.
+    {
+        SettingsMenuModel model;
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float pinf = std::numeric_limits<float>::infinity();
+
+        model.setStickSensitivity(qnan, 5000.0f);
+        CHECK(std::isfinite(model.working().sensitivity.stickYawDegPerSec));
+        CHECK(approxEq(model.working().sensitivity.stickYawDegPerSec, 15.0f, 1e-4));
+        CHECK(approxEq(model.working().sensitivity.stickPitchDegPerSec, 720.0f, 1e-4));
+
+        model.setStickSensitivity(-100.0f, pinf);
+        CHECK(approxEq(model.working().sensitivity.stickYawDegPerSec, 15.0f, 1e-4));
+        CHECK(approxEq(model.working().sensitivity.stickPitchDegPerSec, 15.0f, 1e-4));
+
+        model.setDeadzones(qnan, 5.0f);
+        CHECK(approxEq(model.working().sensitivity.moveDeadzone, 0.0f, 1e-4));
+        CHECK(approxEq(model.working().sensitivity.lookDeadzone, 0.75f, 1e-4));
+
+        model.setVerticalFovDegrees(qnan);
+        CHECK(approxEq(model.working().display.verticalFovDegrees, 60.0f, 1e-4));
+        model.setVerticalFovDegrees(200.0f);
+        CHECK(approxEq(model.working().display.verticalFovDegrees, 120.0f, 1e-4));
+        model.setClipPlanes(-5.0f, qnan);
+        CHECK(approxEq(model.working().display.nearClip, 0.01f, 1e-4));
+        CHECK(std::isfinite(model.working().display.farClip));
+        CHECK(model.working().display.farClip > model.working().display.nearClip + 1.0f);
+
+        // Diff reports stick sensitivity updates cleanly.
+        const std::string diff = formatSettingsDiff(model);
+        CHECK(diff.find("input.stick_yaw") != std::string::npos);
+        CHECK(diff.find("input.stick_pitch") != std::string::npos);
+
+        // Preset apply keeps sanitized values and survives INI round-trip.
+        applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+        model.setStickSensitivity(260.0f, 190.0f);
+        const std::string ini = serializeAppSettings(model.working());
+        AppSettings reloaded{};
+        const auto parsed = parseAppSettings(ini, reloaded);
+        CHECK(parsed.ok);
+        CHECK(parsed.malformedLines == 0);
+        CHECK(parsed.ignoredKeys == 0);
+        CHECK(approxEq(reloaded.sensitivity.stickYawDegPerSec, 260.0f, 1e-4));
+        CHECK(approxEq(reloaded.sensitivity.stickPitchDegPerSec, 190.0f, 1e-4));
+        CHECK(approxEq(reloaded.display.verticalFovDegrees, 90.0f, 1e-4));
+
+        // Non-finite strings in INI are rejected without corrupting existing values.
+        const std::string badIni =
+            "[sensitivity]\n"
+            "stickYawDegPerSec=nan\n"
+            "stickPitchDegPerSec=inf\n"
+            "moveDeadzone=-inf\n"
+            "[display]\n"
+            "cl_fov=nan\n"
+            "nearClip=inf\n"
+            "farClip=nan\n";
+        AppSettings kept = reloaded;
+        const auto badRes = parseAppSettings(badIni, kept);
+        CHECK(badRes.ok);
+        CHECK(badRes.ignoredKeys == 6);
+        CHECK(approxEq(kept.sensitivity.stickYawDegPerSec, 260.0f, 1e-4));
+        CHECK(approxEq(kept.sensitivity.stickPitchDegPerSec, 190.0f, 1e-4));
+        CHECK(approxEq(kept.display.verticalFovDegrees, 90.0f, 1e-4));
+    }
+
+    // 2) PauseMenu settings overlay formatting with shared, distinct, and unbound keys.
+    {
+        ShellSessionDriver driver;
+        ContractSelection sel{};
+        sel.contractId = "pause_fmt";
+        sel.title = "Pause Format Test";
+        sel.zoneFile = "zone_p.zon";
+        CHECK(driver.controller().shell().router().selectContract(sel) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+
+        // Shared Escape binding omits Pause (Suppressed).
+        auto sharedView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(sharedView.pauseToggleSuppressed);
+        CHECK(sharedView.pauseAndCancelShareBinding);
+        CHECK(sharedView.pauseSettingsFooterText == "[Esc] Close");
+
+        // Distinct gamepad binding shows Pause (Suppressed) on Gamepad.
+        auto& bindings = driver.controller().shell().controls().bindings();
+        bindings.bindKey(AppAction::Pause, AppKey::Tab);
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+        auto distinctPadView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(distinctPadView.pauseToggleSuppressed);
+        CHECK(!distinctPadView.pauseAndCancelShareBinding);
+        CHECK(distinctPadView.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+        CHECK(distinctPadView.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+
+        // Unbound Pause & Cancel show [Unbound] consistently plus Apply / Revert when dirty.
+        bindings.bindKey(AppAction::Pause, AppKey::None);
+        bindings.bindKey(AppAction::Cancel, AppKey::None);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::None);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::None);
+        driver.settingsModel().setStickSensitivity(210.0f, 140.0f);
+        auto unboundView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(unboundView.pauseSettingsFooterText.find("[Unbound] Close") != std::string::npos);
+        CHECK(unboundView.pauseSettingsFooterText.find("[Unbound] Pause (Suppressed)") != std::string::npos);
+        CHECK(unboundView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(unboundView.pause.pendingSettingsDiff.find("input.stick_yaw") != std::string::npos);
+        CHECK(formatShellHudOverlaySummary(unboundView).find("[Unbound] Close") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -29142,6 +29365,7 @@ int main(int argc, char** argv) {
             testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize();
             testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni();
             testExternalTransitionsCloseSettingsAndCardWhitespace();
+            testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

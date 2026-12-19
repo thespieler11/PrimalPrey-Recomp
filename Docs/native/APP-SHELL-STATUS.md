@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5850` (`Run-AppShell.ps1 -Action build -Num 5850`): `Exit=0`, `15.86s`.
-- Full CTest `5851` (`Run-AppShell.ps1 -Action test -Num 5851`): `Exit=0`, `81/81` tests passed (`100%`, `21.68s` elapsed / `21.61s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5864` (`Run-AppShell.ps1 -Action build -Num 5864`): `Exit=0`, `17.16s`.
+- Full CTest `5865` (`Run-AppShell.ps1 -Action test -Num 5865`): `Exit=0`, `81/81` tests passed (`100%`, `20.99s` elapsed / `20.92s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `settings_menu_model.hpp`, `shell_settings_presets.hpp`, and `app_settings.hpp` for non-finite/extreme stick sensitivity, deadzone, and FOV/clip-plane preset round-trip invariants.
-2. Audit `shell_hud_bridge.hpp`, `shell_input_prompt_hints.hpp`, and `shell_audio_cue_bridge.hpp` for consistent formatting across `PauseMenu` settings overlays with unbound/rebound keys.
-3. Add a focused corpus test exercising `SettingsMenuModel` + `ShellSettingsPreset` + `ShellAudioCueTracker` across a full `Missions.sss` contract reload and failed-load retry flow.
+1. Audit `field_session_bridge.hpp`, `display_timing.hpp`, and `frame_limiter.hpp` for dynamic refresh-rate changes during zoomed `LiveHunt` frames and non-finite `zoomFactor`/`externalZoomSensScale` recovery.
+2. Audit `win32_window_pump.hpp`, `win32_input.hpp`, and `app_shell_win32_host.hpp` for `WM_SIZE` minimize/restore paired with `WM_DPICHANGED` and `WM_KILLFOCUS` while in `Loading` or `PauseMenu` settings overlays.
+3. Add a focused corpus test exercising `AppShellWin32Host` + `SettingsMenuModel::setStickSensitivity` across CLI `--preset controller_couch` startup, INI reload, and `TrophySummary` exit shutdown.
