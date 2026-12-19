@@ -741,6 +741,59 @@ inline bool isCommandBound(const SaveScript& script, std::string_view command) {
     return false;
 }
 
+// Returns the number of active (last-wins) bind records that reference
+// <command> as their primary or secondary command.
+inline std::size_t countBindsForCommand(const SaveScript& script, std::string_view command) {
+    if (command.empty()) {
+        return 0;
+    }
+    std::size_t count = 0;
+    for (const auto& bind : listBindRecords(script)) {
+        if (bind.primaryCommand == command || bind.secondaryCommand == command) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Returns all unique non-empty commands referenced by active (last-wins) bind
+// records (primary or secondary), preserving first-seen order.
+inline std::vector<std::string> listBindCommands(const SaveScript& script) {
+    std::vector<std::string> commands;
+    auto pushUnique = [&commands](const std::string& cmd) {
+        if (cmd.empty()) {
+            return;
+        }
+        if (std::find(commands.begin(), commands.end(), cmd) == commands.end()) {
+            commands.push_back(cmd);
+        }
+    };
+    for (const auto& bind : listBindRecords(script)) {
+        pushUnique(bind.primaryCommand);
+        pushUnique(bind.secondaryCommand);
+    }
+    return commands;
+}
+
+// Clears the secondary command slot of the last-wins bind record for <key>.
+// Returns false if <key> has no binding or its secondary command is already empty.
+inline bool clearSecondaryBind(SaveScript& script, std::string_view key) {
+    if (key.empty()) {
+        return false;
+    }
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
+            it->args[0].text == key) {
+            if (it->args[2].text.empty()) {
+                return false;
+            }
+            it->args[2].text.clear();
+            return true;
+        }
+    }
+    return false;
+}
+
 // Replaces all occurrences of <oldCommand> with <newCommand> across bind
 // primary and secondary command slots. Returns the number of slots updated.
 // Validates <newCommand> before mutating entries so no partial update occurs.
@@ -1142,6 +1195,15 @@ struct GameConfig {
     }
     bool isCommandBound(std::string_view command) const {
         return pp::profile::isCommandBound(script, command);
+    }
+    std::size_t bindCountForCommand(std::string_view command) const {
+        return pp::profile::countBindsForCommand(script, command);
+    }
+    std::vector<std::string> bindCommands() const {
+        return pp::profile::listBindCommands(script);
+    }
+    bool clearSecondaryBind(std::string_view key) {
+        return pp::profile::clearSecondaryBind(script, key);
     }
     std::size_t replaceBindCommand(std::string_view oldCommand, std::string_view newCommand) {
         return pp::profile::replaceBindCommand(script, oldCommand, newCommand);

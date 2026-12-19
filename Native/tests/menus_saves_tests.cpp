@@ -7582,6 +7582,69 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!ctrl.dispatchAction("replace_bind_command", "reload=").ok,
                 "dispatchAction replace_bind_command rejects empty new command");
 
+    // countBindsForCommand / listBindCommands / clearSecondaryBind / custom rows in buildControlsView.
+    {
+        pp::profile::GameConfig extCfg;
+        extCfg.setBind("f", "reload", "custom_cam");
+        extCfg.setBind("g", "reload", "crouch");
+        extCfg.setBind("h", "custom_cam", "");
+        pp::require(extCfg.bindCountForCommand("") == 0u,
+                    "bindCountForCommand returns 0 for empty command");
+        pp::require(extCfg.bindCountForCommand("reload") == 2u,
+                    "bindCountForCommand counts reload across two keys");
+        pp::require(extCfg.bindCountForCommand("custom_cam") == 2u,
+                    "bindCountForCommand counts custom_cam across primary and secondary");
+        const auto cmds = extCfg.bindCommands();
+        pp::require(cmds.size() == 3u && cmds[0] == "reload" &&
+                        cmds[1] == "custom_cam" && cmds[2] == "crouch",
+                    "bindCommands returns unique commands in first-seen order");
+        pp::require(!extCfg.clearSecondaryBind(""), "clearSecondaryBind false for empty key");
+        pp::require(!extCfg.clearSecondaryBind("missing"),
+                    "clearSecondaryBind false for missing key");
+        pp::require(!extCfg.clearSecondaryBind("h"),
+                    "clearSecondaryBind false when secondary already empty");
+        pp::require(extCfg.clearSecondaryBind("f"),
+                    "clearSecondaryBind true when secondary exists");
+        pp::require(extCfg.bindForKey("f")->primaryCommand == "reload" &&
+                        extCfg.bindForKey("f")->secondaryCommand.empty(),
+                    "clearSecondaryBind preserves primary and clears secondary");
+    }
+
+    // MenuController::controlBindCountForCommand / boundControlCommands / clearSecondaryControlBind / custom Controls row.
+    pp::require(ctrl.setControlBind("k", "crouch", "custom_zoom").ok,
+                "setControlBind k with custom secondary ok");
+    pp::require(ctrl.controlBindCountForCommand("reload") == 2u,
+                "controlBindCountForCommand returns 2 for reload");
+    pp::require(ctrl.controlBindCountForCommand("custom_zoom") == 1u,
+                "controlBindCountForCommand returns 1 for custom_zoom");
+    {
+        const auto ctrlCmds = ctrl.boundControlCommands();
+        pp::require(std::find(ctrlCmds.begin(), ctrlCmds.end(), "custom_zoom") != ctrlCmds.end(),
+                    "boundControlCommands includes custom_zoom");
+        const auto vmWithCustom = ctrl.buildControlsViewModel();
+        bool foundCustomRow = false;
+        for (const auto& row : vmWithCustom.rows) {
+            if (row.id == "custom_zoom") {
+                foundCustomRow = true;
+                pp::require(row.selected && row.subtitle == "Custom bind: k",
+                            "custom bind surfaced in buildControlsViewModel");
+            }
+        }
+        pp::require(foundCustomRow, "buildControlsViewModel surfaces custom bind row");
+    }
+    pp::require(ctrl.dispatchAction("clear_secondary_bind", "k").ok,
+                "dispatchAction clear_secondary_bind k ok");
+    pp::require(ctrl.bindForKey("k")->primaryCommand == "crouch" &&
+                    ctrl.bindForKey("k")->secondaryCommand.empty(),
+                "clear_secondary_bind cleared secondary while keeping primary");
+    pp::require(ctrl.clearSecondaryControlBind("k").ok,
+                "clearSecondaryControlBind succeeds as no-op when already empty");
+    pp::require(ctrl.removeControlBind("k").ok, "removeControlBind k cleanup ok");
+    pp::require(!ctrl.clearSecondaryControlBind(" ").ok,
+                "clearSecondaryControlBind rejects whitespace key");
+    pp::require(!ctrl.dispatchAction("clear_secondary_bind", "").ok,
+                "dispatchAction clear_secondary_bind rejects empty key");
+
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
     pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");

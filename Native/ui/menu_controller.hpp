@@ -510,6 +510,54 @@ public:
         return !boundKeysForCommand(command).empty();
     }
 
+    // Returns the number of active `bind` entries referencing <command>.
+    std::size_t controlBindCountForCommand(std::string_view command) const {
+        return boundKeysForCommand(command).size();
+    }
+
+    // Returns all unique non-empty commands referenced by active `bind` entries
+    // in sandbox config.cfg (preserving first-seen order).
+    std::vector<std::string> boundControlCommands() const {
+        std::vector<std::string> commands;
+        auto pushUnique = [&commands](const std::string& cmd) {
+            if (!hasNonWhitespace(cmd)) {
+                return;
+            }
+            if (std::find(commands.begin(), commands.end(), cmd) == commands.end()) {
+                commands.push_back(cmd);
+            }
+        };
+        for (const auto& b : activeControlBinds()) {
+            pushUnique(b.primaryCommand);
+            pushUnique(b.secondaryCommand);
+        }
+        return commands;
+    }
+
+    // Clears the secondary command slot of the active bind for <key> in sandbox config.cfg.
+    TransitionResult clearSecondaryControlBind(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "clear_secondary_bind", key,
+                                "bind key must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool cleared = false;
+        try {
+            cfg = store_.loadConfig();
+            cleared = cfg.clearSecondaryBind(key);
+            if (cleared) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_secondary_bind", key, ex.what());
+        }
+        lastStatus_ = cleared ? ("Cleared secondary bind for " + std::string(key))
+                              : ("No secondary bind to clear for " + std::string(key));
+        recordTrace(cur, cur, "clear_secondary_bind", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Returns the number of unique active `bind` entries in sandbox config.cfg.
     std::size_t controlBindCount() const {
         return activeControlBinds().size();
@@ -975,6 +1023,9 @@ public:
             }
             if (actionId == "remove_bind") {
                 return removeControlBind(payload);
+            }
+            if (actionId == "clear_secondary_bind") {
+                return clearSecondaryControlBind(payload);
             }
             if (actionId == "clear_binds") {
                 return clearControlBinds();

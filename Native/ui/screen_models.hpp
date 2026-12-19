@@ -1238,6 +1238,50 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         vm.rows.push_back(std::move(row));
     }
 
+    // Surface any active config.cfg binds whose commands are not in kDefaultControlBindings
+    // so custom keybinds are never silently hidden from the UI.
+    std::vector<std::string> customCommands;
+    for (const auto& b : activeBinds) {
+        if (!hasNonWhitespace(b.key)) {
+            continue;
+        }
+        auto addIfCustom = [&](const std::string& cmd) {
+            if (!hasNonWhitespace(cmd)) {
+                return;
+            }
+            if (!findControlLabel(cmd).empty()) {
+                return;
+            }
+            if (std::find(customCommands.begin(), customCommands.end(), cmd) ==
+                customCommands.end()) {
+                customCommands.push_back(cmd);
+            }
+        };
+        addIfCustom(b.primaryCommand);
+        addIfCustom(b.secondaryCommand);
+    }
+    for (const auto& cmd : customCommands) {
+        std::string keys;
+        for (const auto& b : activeBinds) {
+            if (!hasNonWhitespace(b.key)) {
+                continue;
+            }
+            if (b.primaryCommand == cmd || b.secondaryCommand == cmd) {
+                if (!keys.empty()) {
+                    keys += ", ";
+                }
+                keys += b.key;
+            }
+        }
+        ScreenRow row;
+        row.id = cmd;
+        row.title = cmd;
+        row.value = cmd;
+        row.selected = true;
+        row.subtitle = "Custom bind: " + keys;
+        vm.rows.push_back(std::move(row));
+    }
+
     if (!activeBinds.empty()) {
         vm.actions.push_back({"clear_binds", "Clear All Binds", true, ScreenId::MainMenu, {},
                               "Remove all active key binds from config.cfg"});
