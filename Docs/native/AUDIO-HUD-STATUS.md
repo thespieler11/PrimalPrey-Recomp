@@ -2082,3 +2082,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 112)
 - Build `2534` (`Run-AudioHud.ps1 -Action build -Num 2534`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
 - Full CTest `2535` (no filter, 82 tests): `82/82` passed (`100%`, `20.40 sec`, `Exit=0`).
+
+## Implemented (Turn 113)
+
+### 1. Deployable Lifecycle in `AudioHudSession` (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added death-gating to `deployDinoBait()` and `deployStasisMine()` using `isPlayerDeadState(static_cast<int>(playerAnimState_))` so dead players cannot deploy items, emit cues, or open `itemuseddialog`.
+- Decayed `lastItemUsedDialogMs_` across `AudioHudSession::step(dtSec)`, clearing `lastItemUsedDialogKey_` once expired.
+- Added armed stasis mine periodic beep cue (`kWeaponCueMineBeep` / `"ws-mine-beep"`, VA `0x005F21A8`) ticked in `step()` with `kStasisMineBeepIntervalSec = 1.0f` (`// PLACEHOLDER: pending original binary parity`), reset on deploy/reclaim/detonate/reset.
+- Added `detonateStasisMine(position, areaLimitations)` which clears the armed handle and beep timer and plays `kWeaponCueMineExplosion` (`ws-mine-explosion`) scaled by SFX bus and `AreaLimitations::soundPct`.
+- Added `stasisMineBeeps` and `stasisMineDetonations` to `AudioHudSessionStats`, appended `mineBeeps=` and `mineDet=` to `formatStats()`, and added `stasisMineBeepTimerSec()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSessionDeployableLifecycle()` covering periodic `ws-mine-beep` emission across `step()`, `itemuseddialog` timer decay and clear, one-shot `detonateStasisMine()` (`ws-mine-explosion`), `formatStats()`, death-gating for bait and stasis mine deploys, and `reset()`.
+
+## Verification (Turn 113)
+- Build `2539` (`Run-AudioHud.ps1 -Action build -Num 2539`): built Release x64 targets cleanly (`Exit=0`, `3.76s`).
+- Full CTest `2540` (no filter, 82 tests): `82/82` passed (`100%`, `20.62 sec`, `Exit=0`).

@@ -11,6 +11,8 @@
 
 namespace pp::audio {
 
+inline constexpr float kStasisMineBeepIntervalSec = 1.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+
 struct AudioHudSessionStats {
     std::size_t stepCalls = 0;
     std::size_t forwardedCallBoxEvents = 0;
@@ -23,6 +25,8 @@ struct AudioHudSessionStats {
     std::size_t deployablesDeployed = 0;
     std::size_t deployablesReclaimed = 0;
     std::size_t itemUsedDialogsShown = 0;
+    std::size_t stasisMineBeeps = 0;
+    std::size_t stasisMineDetonations = 0;
     std::size_t consoleCommands = 0;
 };
 
@@ -120,6 +124,9 @@ public:
         const pp::hud::AreaLimitations* areaLimitations = nullptr);
     pp::hud::ReclaimResult reclaimDinoBait(std::uintptr_t targetHandle) noexcept;
     pp::hud::ReclaimResult reclaimStasisMine() noexcept;
+    std::vector<CuePlayResult> detonateStasisMine(
+        const Vec3& position,
+        const pp::hud::AreaLimitations* areaLimitations = nullptr);
     void resetDeployables(int baitCount = pp::hud::kDinoBaitMaxCount,
                           int mineCount = 1) noexcept;
 
@@ -156,6 +163,7 @@ public:
     int playerEquipFrame() const noexcept { return playerEquipFrame_; }
     const pp::hud::DinoBaitReclaimState& dinoBaitState() const noexcept { return dinoBait_; }
     const pp::hud::StasisMineReclaimState& stasisMineState() const noexcept { return stasisMine_; }
+    float stasisMineBeepTimerSec() const noexcept { return stasisMineBeepTimerSec_; }
     const char* lastItemUsedDialogKey() const noexcept { return lastItemUsedDialogKey_; }
     std::uint32_t lastItemUsedDialogMs() const noexcept { return lastItemUsedDialogMs_; }
 
@@ -172,6 +180,7 @@ private:
     int playerEquipFrame_ = 0;
     pp::hud::DinoBaitReclaimState dinoBait_{pp::hud::kDinoBaitMaxCount, {}};
     pp::hud::StasisMineReclaimState stasisMine_{1, 0u};
+    float stasisMineBeepTimerSec_ = 0.0f;
     const char* lastItemUsedDialogKey_ = nullptr;
     std::uint32_t lastItemUsedDialogMs_ = 0u;
 };

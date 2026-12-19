@@ -7681,6 +7681,92 @@ void testSessionDeployablesAndReclaim() {
           "session reset restores deployable state and clears dialog counters");
 }
 
+void testSessionDeployableLifecycle() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    auto& rt = session.sound();
+    rt.bank().addClip(makeConstClip("ws-stasis-mine", 22050, 256, 1000));
+    rt.bank().addClip(makeConstClip("ws-mine-beep", 22050, 256, 1200));
+    rt.bank().addClip(makeConstClip("ws-mine-explosion", 22050, 256, 1800));
+    rt.populateDefaultCues();
+
+    HudSnapshot snap{};
+    snap.vitals.health = 100.0f;
+
+    // 1. Armed stasis mine emits periodic ws-mine-beep cue across step().
+    const auto dep = session.deployStasisMine(0x7777u);
+    check(dep.plan.allowed && session.stasisMineState().handle == 0x7777u &&
+              session.stasisMineBeepTimerSec() == 0.0f,
+          "lifecycle deploys stasis mine and zeroes beep timer");
+
+    const auto s1 = session.step(snap, 0.6);
+    check(session.stats().stasisMineBeeps == 0 &&
+              s1.soundEvents.empty(),
+          "lifecycle does not beep before interval elapses");
+
+    const auto s2 = session.step(snap, 0.5);
+    check(session.stats().stasisMineBeeps == 1 &&
+              !s2.soundEvents.empty() && s2.soundEvents.back().ok(),
+          "lifecycle emits ws-mine-beep once interval elapses");
+
+    // 2. Empty deploy triggers itemuseddialog which decays across step().
+    const auto empty = session.deployStasisMine(0x8888u);
+    check(!empty.plan.allowed && empty.plan.showItemUsedDialog &&
+              session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs &&
+              session.lastItemUsedDialogKey() != nullptr,
+          "lifecycle opens itemuseddialog on empty mine deploy");
+
+    session.step(snap, 2.0);
+    check(session.lastItemUsedDialogMs() == 3000u &&
+              session.lastItemUsedDialogKey() != nullptr,
+          "lifecycle decays itemuseddialog timer by elapsed dt");
+
+    session.step(snap, 3.5);
+    check(session.lastItemUsedDialogMs() == 0u &&
+              session.lastItemUsedDialogKey() == nullptr,
+          "lifecycle clears itemuseddialog when timer expires");
+
+    // 3. Detonate clears handle/timer and plays ws-mine-explosion once.
+    const auto det1 = session.detonateStasisMine(Vec3{2.0f, 0.0f, 3.0f});
+    check(det1.size() == 1 && det1[0].ok() &&
+              session.stasisMineState().handle == 0u &&
+              session.stasisMineBeepTimerSec() == 0.0f &&
+              session.stats().stasisMineDetonations == 1,
+          "lifecycle detonates armed stasis mine and clears handle");
+
+    const auto det2 = session.detonateStasisMine(Vec3{2.0f, 0.0f, 3.0f});
+    check(det2.empty() && session.stats().stasisMineDetonations == 1,
+          "lifecycle ignores second detonate when no mine is armed");
+
+    const std::string stats = session.formatStats();
+    check(stats.find("mineBeeps=3") != std::string::npos &&
+              stats.find("mineDet=1") != std::string::npos,
+          "lifecycle formatStats includes mineBeeps and mineDet");
+
+    // 4. Dead player cannot deploy bait or stasis mine.
+    session.resetDeployables(2, 1);
+    session.applyPlayerProjectileHit(0.1f, false, 1000.0f, 0, true, 0, 0);
+    check(isPlayerDeadState(static_cast<int>(session.playerAnimState())),
+          "lifecycle transitions player to dead state");
+
+    const auto deadBait = session.deployDinoBait(0xAAAAu);
+    const auto deadMine = session.deployStasisMine(0xBBBBu);
+    check(!deadBait.plan.allowed && deadBait.newCount == 2 &&
+              !deadMine.plan.allowed && deadMine.newCount == 1 &&
+              deadMine.soundEvents.empty() &&
+              session.lastItemUsedDialogKey() == nullptr,
+          "lifecycle gates bait and stasis mine deploys when player is dead");
+
+    session.reset();
+    check(session.stasisMineBeepTimerSec() == 0.0f &&
+              session.stats().stasisMineBeeps == 0 &&
+              session.stats().stasisMineDetonations == 0,
+          "lifecycle reset clears mine beep timer and detonation counters");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -7731,6 +7817,7 @@ int main(int argc, char** argv) {
         testPlayerPostureAndSessionReactions();
         testPlayerMessageAttachmentAndEquipFrame();
         testSessionDeployablesAndReclaim();
+        testSessionDeployableLifecycle();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

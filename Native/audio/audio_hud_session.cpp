@@ -60,6 +60,15 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
             playerStunTimerSec_ =
                 playerStunTimerSec_ > dtF ? (playerStunTimerSec_ - dtF) : 0.0f;
         }
+        if (lastItemUsedDialogMs_ > 0u) {
+            const double dtMs = dtSec * 1000.0;
+            if (dtMs >= static_cast<double>(lastItemUsedDialogMs_)) {
+                lastItemUsedDialogMs_ = 0u;
+                lastItemUsedDialogKey_ = nullptr;
+            } else {
+                lastItemUsedDialogMs_ -= static_cast<std::uint32_t>(dtMs);
+            }
+        }
     }
 
     out.hudFrame = hud_.update(snapshot, dtSec, hudInputs);
@@ -88,6 +97,35 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
                     out.soundEvents.push_back(res);
                     ++stats_.dispatchedSoundEvents;
                     ++stats_.forwardedEquipmentEvents;
+                }
+            }
+        }
+    }
+
+    // Tick armed stasis mine periodic beep cue ("ws-mine-beep", VA 0x005F21A8).
+    if (stasisMine_.handle != 0u && snapshot.vitals.health > 0.0f && dtSec > 0.0) {
+        stasisMineBeepTimerSec_ += static_cast<float>(dtSec);
+        if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
+            stasisMineBeepTimerSec_ -= kStasisMineBeepIntervalSec;
+            if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
+                stasisMineBeepTimerSec_ = 0.0f;
+            }
+            if (sound_.soundEnabled()) {
+                SpatialSoundParams params{};
+                params.position = sound_.listener().position;
+                params.baseGain = 0.8f * sound_.buses().effectiveGain(AudioBus::Sfx);
+                if (snapshot.areaLimitations.valid) {
+                    const float pct = snapshot.areaLimitations.soundPct;
+                    const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+                    params.baseGain *= clamped * 0.01f;
+                }
+                const CuePlayResult res = playCueAt(
+                    sound_.backend(), sound_.bank(), sound_.cues(),
+                    kWeaponCueMineBeep, sound_.listener(), params);
+                if (res.ok()) {
+                    out.soundEvents.push_back(res);
+                    ++stats_.dispatchedSoundEvents;
+                    ++stats_.stasisMineBeeps;
                 }
             }
         }
@@ -241,6 +279,10 @@ PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIn
 
 DinoBaitDeployResult AudioHudSession::deployDinoBait(std::uintptr_t handle) noexcept {
     DinoBaitDeployResult out{};
+    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+        out.newCount = dinoBait_.remainingCount;
+        return out;
+    }
     out.plan = pp::hud::planDinoBaitDeploy(dinoBait_.remainingCount);
     if (out.plan.allowed) {
         if (out.plan.slotIndex >= 0 &&
@@ -258,10 +300,15 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
     std::uintptr_t handle,
     const pp::hud::AreaLimitations* areaLimitations) {
     StasisMineDeployResult out{};
+    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+        out.newCount = stasisMine_.remainingCount;
+        return out;
+    }
     out.plan = pp::hud::planStasisMineDeploy(stasisMine_.remainingCount);
     if (out.plan.allowed) {
         stasisMine_.remainingCount = out.plan.nextCount;
         stasisMine_.handle = handle;
+        stasisMineBeepTimerSec_ = 0.0f;
         ++stats_.deployablesDeployed;
         if (sound_.soundEnabled()) {
             SpatialSoundParams params{};
@@ -297,13 +344,45 @@ pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHan
 
 pp::hud::ReclaimResult AudioHudSession::reclaimStasisMine() noexcept {
     const pp::hud::ReclaimResult res = pp::hud::reclaimStasisMine(stasisMine_);
+    stasisMineBeepTimerSec_ = 0.0f;
     ++stats_.deployablesReclaimed;
     return res;
+}
+
+std::vector<CuePlayResult> AudioHudSession::detonateStasisMine(
+    const Vec3& position,
+    const pp::hud::AreaLimitations* areaLimitations) {
+    std::vector<CuePlayResult> events;
+    if (stasisMine_.handle == 0u) {
+        return events;
+    }
+    stasisMine_.handle = 0u;
+    stasisMineBeepTimerSec_ = 0.0f;
+    ++stats_.stasisMineDetonations;
+    if (sound_.soundEnabled()) {
+        SpatialSoundParams params{};
+        params.position = position;
+        params.baseGain = 1.0f * sound_.buses().effectiveGain(AudioBus::Sfx);
+        if (areaLimitations && areaLimitations->valid) {
+            const float pct = areaLimitations->soundPct;
+            const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+            params.baseGain *= clamped * 0.01f;
+        }
+        const CuePlayResult res = playCueAt(
+            sound_.backend(), sound_.bank(), sound_.cues(),
+            kWeaponCueMineExplosion, sound_.listener(), params);
+        if (res.ok()) {
+            events.push_back(res);
+            ++stats_.dispatchedSoundEvents;
+        }
+    }
+    return events;
 }
 
 void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
     dinoBait_ = pp::hud::DinoBaitReclaimState{baitCount, {}};
     stasisMine_ = pp::hud::StasisMineReclaimState{mineCount, 0u};
+    stasisMineBeepTimerSec_ = 0.0f;
     lastItemUsedDialogKey_ = nullptr;
     lastItemUsedDialogMs_ = 0u;
 }
@@ -366,6 +445,8 @@ std::string AudioHudSession::formatStats() const {
         << " deployed=" << stats_.deployablesDeployed
         << " reclaimed=" << stats_.deployablesReclaimed
         << " itemUsed=" << stats_.itemUsedDialogsShown
+        << " mineBeeps=" << stats_.stasisMineBeeps
+        << " mineDet=" << stats_.stasisMineDetonations
         << " pstate=" << static_cast<int>(playerAnimState_)
         << " commands=" << stats_.consoleCommands
         << " hudUpdates=" << hud_.stats().updateCalls
