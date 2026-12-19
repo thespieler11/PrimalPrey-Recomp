@@ -16890,6 +16890,114 @@ void testSandboxLayoutMutatorTrimming() {
                 "layout-mut-trim: toggleLayoutMode trims target");
 }
 
+void testSandboxNonLayoutMutatorTrimming() {
+    using namespace pp::profile;
+
+    auto expectThrow = [](auto&& fn, const char* msg) {
+        bool threw = false;
+        try {
+            fn();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        pp::require(threw, msg);
+    };
+
+    pp::SaveScript script;
+
+    // 1) Blank/whitespace-only arguments still throw.
+    expectThrow([&] { upsertSetRecord(script, "   ", "val"); },
+                "mut-trim: upsertSetRecord rejects blank key");
+    expectThrow([&] { upsertSetInt(script, "\t\n", 1); },
+                "mut-trim: upsertSetInt rejects blank key");
+    expectThrow([&] { copySetRecord(script, "   ", "dst"); },
+                "mut-trim: copySetRecord rejects blank srcKey");
+    expectThrow([&] { copySetRecord(script, "src", "  "); },
+                "mut-trim: copySetRecord rejects blank dstKey");
+    expectThrow([&] { renameSetRecord(script, "   ", "dst"); },
+                "mut-trim: renameSetRecord rejects blank oldKey");
+    expectThrow([&] { renameSetRecord(script, "src", "\t"); },
+                "mut-trim: renameSetRecord rejects blank newKey");
+    expectThrow([&] { swapSetRecords(script, "   ", "b"); },
+                "mut-trim: swapSetRecords rejects blank keyA");
+    expectThrow([&] { swapSetRecords(script, "a", "  "); },
+                "mut-trim: swapSetRecords rejects blank keyB");
+    expectThrow([&] { toggleSetBool(script, " \t "); },
+                "mut-trim: toggleSetBool rejects blank key");
+    expectThrow([&] { upsertBindRecord(script, "   ", "+fire"); },
+                "mut-trim: upsertBindRecord rejects blank key");
+    expectThrow([&] { remapBindKey(script, "   ", "f"); },
+                "mut-trim: remapBindKey rejects blank oldKey");
+    expectThrow([&] { remapBindKey(script, "e", "  "); },
+                "mut-trim: remapBindKey rejects blank newKey");
+    expectThrow([&] { copyBindKey(script, "   ", "f"); },
+                "mut-trim: copyBindKey rejects blank srcKey");
+    expectThrow([&] { copyBindKey(script, "e", "\t"); },
+                "mut-trim: copyBindKey rejects blank dstKey");
+    expectThrow([&] { swapBindKeys(script, "   ", "f"); },
+                "mut-trim: swapBindKeys rejects blank keyA");
+    expectThrow([&] { swapBindKeys(script, "e", "  "); },
+                "mut-trim: swapBindKeys rejects blank keyB");
+    expectThrow([&] { upsertLayoutRecord(script, "  ", "panel_a", "a.scr"); },
+                "mut-trim: upsertLayoutRecord rejects blank mode");
+    expectThrow([&] { upsertLayoutRecord(script, "s", "  ", "a.scr"); },
+                "mut-trim: upsertLayoutRecord rejects blank target");
+    expectThrow([&] { upsertLayoutRecord(script, "s", "panel_a", "  "); },
+                "mut-trim: upsertLayoutRecord rejects blank screenRef");
+
+    // 2) Set mutators trim ASCII whitespace and store trimmed keys.
+    upsertSetRecord(script, "  player_name  ", "Alice");
+    pp::require(getLastSetValue(script, "player_name") == "Alice",
+                "mut-trim: upsertSetRecord trims key");
+    upsertSetInt(script, "\tcl_fov\t", 95);
+    pp::require(getLastSetInt(script, "cl_fov") == 95,
+                "mut-trim: upsertSetInt trims key");
+    pp::require(copySetRecord(script, "  cl_fov ", "  cl_fov_copy  ") &&
+                    getLastSetInt(script, "cl_fov_copy") == 95,
+                "mut-trim: copySetRecord trims args");
+    pp::require(renameSetRecord(script, "  cl_fov_copy ", "\tcl_fov_alt ") &&
+                    !getLastSetValue(script, "cl_fov_copy").has_value() &&
+                    getLastSetInt(script, "cl_fov_alt") == 95,
+                "mut-trim: renameSetRecord trims args");
+    pp::require(swapSetRecords(script, "  player_name ", "  cl_fov_alt  ") &&
+                    getLastSetInt(script, "player_name") == 95 &&
+                    getLastSetValue(script, "cl_fov_alt") == "Alice",
+                "mut-trim: swapSetRecords trims args");
+    pp::require(toggleSetBool(script, "  cl_hud  ") &&
+                    getLastSetInt(script, "cl_hud") == 1,
+                "mut-trim: toggleSetBool trims key and enables");
+    pp::require(!toggleSetBool(script, "\tcl_hud\n") &&
+                    getLastSetInt(script, "cl_hud") == 0,
+                "mut-trim: toggleSetBool trims key and disables");
+
+    // 3) Bind mutators trim ASCII whitespace and store trimmed keys.
+    upsertBindRecord(script, "  space  ", "+jump", "+use");
+    pp::require(getLastBindRecord(script, "space").has_value() &&
+                    getLastBindRecord(script, "space")->primaryCommand == "+jump",
+                "mut-trim: upsertBindRecord trims key");
+    pp::require(copyBindKey(script, "  space ", "  e  ") &&
+                    getLastBindRecord(script, "e")->primaryCommand == "+jump",
+                "mut-trim: copyBindKey trims args");
+    pp::require(remapBindKey(script, "  e ", "\tf ") &&
+                    !getLastBindRecord(script, "e").has_value() &&
+                    getLastBindRecord(script, "f")->primaryCommand == "+jump",
+                "mut-trim: remapBindKey trims args");
+    upsertBindRecord(script, "g", "+fire");
+    pp::require(swapBindKeys(script, "  f ", "  g  ") &&
+                    getLastBindRecord(script, "f")->primaryCommand == "+fire" &&
+                    getLastBindRecord(script, "g")->primaryCommand == "+jump",
+                "mut-trim: swapBindKeys trims args");
+
+    // 4) upsertLayoutRecord trims mode, target, and screenRef.
+    upsertLayoutRecord(script, "  s  ", "\tscreen:mainmenu ", "  mainmenu.scr  ");
+    const auto layout = getLastLayoutRecord(script, "screen:mainmenu");
+    pp::require(layout.has_value() &&
+                    layout->mode == "s" &&
+                    layout->target == "screen:mainmenu" &&
+                    layout->screenRef == "mainmenu.scr",
+                "mut-trim: upsertLayoutRecord trims mode/target/screenRef");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17043,6 +17151,7 @@ int main(int argc, char** argv) {
         testMenuControllerRemainingInputTrimming();
         testSandboxBindHelperTrimming();
         testSandboxLayoutMutatorTrimming();
+        testSandboxNonLayoutMutatorTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

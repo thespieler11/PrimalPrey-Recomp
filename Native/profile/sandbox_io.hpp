@@ -522,13 +522,14 @@ inline std::string serializeSaveScript(const SaveScript& script) {
 }
 
 inline void upsertSetRecord(SaveScript& script, std::string_view key, std::string_view value, bool quoted = true) {
-    require(!key.empty(), "set key must not be empty");
-    for (unsigned char c : key) {
+    const std::string_view trimmedKey = detail::trimAscii(key);
+    require(!trimmedKey.empty(), "set key must not be empty");
+    for (unsigned char c : trimmedKey) {
         require(c > 0x20u && c != 0x7Fu, "set key must not contain whitespace or control characters");
     }
     // Update the last matching `set` entry to match last-wins semantics in getLastSetValue/getLastSetInt.
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
-        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == key) {
+        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == trimmedKey) {
             it->args[1].text = std::string(value);
             it->args[1].quoted = quoted;
             it->setInt.reset();
@@ -539,15 +540,16 @@ inline void upsertSetRecord(SaveScript& script, std::string_view key, std::strin
     e.kind = ScriptKind::set;
     e.line = script.entries.size() + 1u;
     e.command = "set";
-    e.args.push_back({std::string(key), false});
+    e.args.push_back({std::string(trimmedKey), false});
     e.args.push_back({std::string(value), quoted});
     script.entries.push_back(std::move(e));
 }
 
 inline void upsertSetInt(SaveScript& script, std::string_view key, std::int32_t value, bool quoted = false) {
-    upsertSetRecord(script, key, std::to_string(value), quoted);
+    const std::string_view trimmedKey = detail::trimAscii(key);
+    upsertSetRecord(script, trimmedKey, std::to_string(value), quoted);
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
-        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == key) {
+        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == trimmedKey) {
             it->setInt = value;
             break;
         }
@@ -648,28 +650,30 @@ inline std::size_t removeAllSetRecords(SaveScript& script) {
 inline bool copySetRecord(SaveScript& script,
                           std::string_view srcKey,
                           std::string_view dstKey) {
-    require(!srcKey.empty() && !dstKey.empty(), "set key must not be empty");
-    for (unsigned char c : srcKey) {
+    const std::string_view trimmedSrc = detail::trimAscii(srcKey);
+    const std::string_view trimmedDst = detail::trimAscii(dstKey);
+    require(!trimmedSrc.empty() && !trimmedDst.empty(), "set key must not be empty");
+    for (unsigned char c : trimmedSrc) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    for (unsigned char c : dstKey) {
+    for (unsigned char c : trimmedDst) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    const auto matches = findSetRecords(script, srcKey);
+    const auto matches = findSetRecords(script, trimmedSrc);
     if (matches.empty()) {
         return false;
     }
-    if (srcKey == dstKey) {
+    if (trimmedSrc == trimmedDst) {
         return true;
     }
     const SetRecord& src = matches.back();
-    upsertSetRecord(script, dstKey, src.value.text, src.value.quoted);
+    upsertSetRecord(script, trimmedDst, src.value.text, src.value.quoted);
     if (src.setInt.has_value()) {
         for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
             if (it->kind == ScriptKind::set && it->args.size() == 2u &&
-                it->args[0].text == dstKey) {
+                it->args[0].text == trimmedDst) {
                 it->setInt = src.setInt;
                 break;
             }
@@ -725,29 +729,31 @@ inline std::size_t removeSetKeysWithPrefix(SaveScript& script,
 inline bool renameSetRecord(SaveScript& script,
                             std::string_view oldKey,
                             std::string_view newKey) {
-    require(!oldKey.empty() && !newKey.empty(), "set key must not be empty");
-    for (unsigned char c : oldKey) {
+    const std::string_view trimmedOld = detail::trimAscii(oldKey);
+    const std::string_view trimmedNew = detail::trimAscii(newKey);
+    require(!trimmedOld.empty() && !trimmedNew.empty(), "set key must not be empty");
+    for (unsigned char c : trimmedOld) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    for (unsigned char c : newKey) {
+    for (unsigned char c : trimmedNew) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    const auto matches = findSetRecords(script, oldKey);
+    const auto matches = findSetRecords(script, trimmedOld);
     if (matches.empty()) {
         return false;
     }
-    if (oldKey == newKey) {
+    if (trimmedOld == trimmedNew) {
         return true;
     }
     const SetRecord src = matches.back();
-    removeSetRecord(script, oldKey);
-    upsertSetRecord(script, newKey, src.value.text, src.value.quoted);
+    removeSetRecord(script, trimmedOld);
+    upsertSetRecord(script, trimmedNew, src.value.text, src.value.quoted);
     if (src.setInt.has_value()) {
         for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
             if (it->kind == ScriptKind::set && it->args.size() == 2u &&
-                it->args[0].text == newKey) {
+                it->args[0].text == trimmedNew) {
                 it->setInt = src.setInt;
                 break;
             }
@@ -762,29 +768,31 @@ inline bool renameSetRecord(SaveScript& script,
 inline bool swapSetRecords(SaveScript& script,
                            std::string_view keyA,
                            std::string_view keyB) {
-    require(!keyA.empty() && !keyB.empty(), "set key must not be empty");
-    for (unsigned char c : keyA) {
+    const std::string_view trimmedA = detail::trimAscii(keyA);
+    const std::string_view trimmedB = detail::trimAscii(keyB);
+    require(!trimmedA.empty() && !trimmedB.empty(), "set key must not be empty");
+    for (unsigned char c : trimmedA) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    for (unsigned char c : keyB) {
+    for (unsigned char c : trimmedB) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    const auto matchesA = findSetRecords(script, keyA);
-    const auto matchesB = findSetRecords(script, keyB);
+    const auto matchesA = findSetRecords(script, trimmedA);
+    const auto matchesB = findSetRecords(script, trimmedB);
     if (matchesA.empty() && matchesB.empty()) {
         return false;
     }
-    if (keyA == keyB) {
+    if (trimmedA == trimmedB) {
         return true;
     }
     const std::optional<SetRecord> recA =
         matchesA.empty() ? std::nullopt : std::optional<SetRecord>(matchesA.back());
     const std::optional<SetRecord> recB =
         matchesB.empty() ? std::nullopt : std::optional<SetRecord>(matchesB.back());
-    removeSetRecord(script, keyA);
-    removeSetRecord(script, keyB);
+    removeSetRecord(script, trimmedA);
+    removeSetRecord(script, trimmedB);
     auto restore = [&script](std::string_view dstKey, const SetRecord& rec) {
         upsertSetRecord(script, dstKey, rec.value.text, rec.value.quoted);
         if (rec.setInt.has_value()) {
@@ -798,10 +806,10 @@ inline bool swapSetRecords(SaveScript& script,
         }
     };
     if (recB.has_value()) {
-        restore(keyA, *recB);
+        restore(trimmedA, *recB);
     }
     if (recA.has_value()) {
-        restore(keyB, *recA);
+        restore(trimmedB, *recA);
     }
     return true;
 }
@@ -809,14 +817,15 @@ inline bool swapSetRecords(SaveScript& script,
 // Toggles a boolean integer `set` record for <key>. If absent or 0, sets to 1;
 // otherwise sets to 0. Returns the resulting boolean value.
 inline bool toggleSetBool(SaveScript& script, std::string_view key) {
-    require(!key.empty(), "set key must not be empty");
-    for (unsigned char c : key) {
+    const std::string_view trimmedKey = detail::trimAscii(key);
+    require(!trimmedKey.empty(), "set key must not be empty");
+    for (unsigned char c : trimmedKey) {
         require(c > 0x20u && c != 0x7Fu,
                 "set key must not contain whitespace or control characters");
     }
-    const auto cur = getLastSetInt(script, key);
+    const auto cur = getLastSetInt(script, trimmedKey);
     const bool nextValue = (!cur.has_value() || *cur == 0);
-    upsertSetInt(script, key, nextValue ? 1 : 0, false);
+    upsertSetInt(script, trimmedKey, nextValue ? 1 : 0, false);
     return nextValue;
 }
 
@@ -1017,8 +1026,9 @@ inline void upsertBindRecord(SaveScript& script,
                              std::string_view primaryCommand,
                              std::string_view secondaryCommand = {},
                              bool quoted = true) {
-    require(!key.empty(), "bind key must not be empty");
-    for (unsigned char c : key) {
+    const std::string_view trimmedKey = detail::trimAscii(key);
+    require(!trimmedKey.empty(), "bind key must not be empty");
+    for (unsigned char c : trimmedKey) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
@@ -1036,7 +1046,7 @@ inline void upsertBindRecord(SaveScript& script,
     // Update the last matching `bind` entry to match last-wins semantics.
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
-            it->args[0].text == key) {
+            it->args[0].text == trimmedKey) {
             it->args[1].text = std::string(primaryCommand);
             it->args[1].quoted = quoted;
             it->args[2].text = std::string(secondaryCommand);
@@ -1048,7 +1058,7 @@ inline void upsertBindRecord(SaveScript& script,
     e.kind = ScriptKind::bind;
     e.line = script.entries.size() + 1u;
     e.command = "bind";
-    e.args.push_back({std::string(key), false});
+    e.args.push_back({std::string(trimmedKey), false});
     e.args.push_back({std::string(primaryCommand), quoted});
     e.args.push_back({std::string(secondaryCommand), quoted});
     script.entries.push_back(std::move(e));
@@ -1333,24 +1343,26 @@ inline std::size_t replaceBindCommand(SaveScript& script,
 inline bool remapBindKey(SaveScript& script,
                          std::string_view oldKey,
                          std::string_view newKey) {
-    require(!oldKey.empty() && !newKey.empty(), "bind key must not be empty");
-    for (unsigned char c : oldKey) {
+    const std::string_view trimmedOld = detail::trimAscii(oldKey);
+    const std::string_view trimmedNew = detail::trimAscii(newKey);
+    require(!trimmedOld.empty() && !trimmedNew.empty(), "bind key must not be empty");
+    for (unsigned char c : trimmedOld) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    for (unsigned char c : newKey) {
+    for (unsigned char c : trimmedNew) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    const auto existing = getLastBindRecord(script, oldKey);
+    const auto existing = getLastBindRecord(script, trimmedOld);
     if (!existing.has_value()) {
         return false;
     }
-    if (oldKey == newKey) {
+    if (trimmedOld == trimmedNew) {
         return true;
     }
-    removeBindRecord(script, oldKey);
-    upsertBindRecord(script, newKey, existing->primaryCommand, existing->secondaryCommand, true);
+    removeBindRecord(script, trimmedOld);
+    upsertBindRecord(script, trimmedNew, existing->primaryCommand, existing->secondaryCommand, true);
     return true;
 }
 
@@ -1374,23 +1386,25 @@ inline bool hasBindKey(const SaveScript& script, std::string_view key) {
 inline bool copyBindKey(SaveScript& script,
                         std::string_view srcKey,
                         std::string_view dstKey) {
-    require(!srcKey.empty() && !dstKey.empty(), "bind key must not be empty");
-    for (unsigned char c : srcKey) {
+    const std::string_view trimmedSrc = detail::trimAscii(srcKey);
+    const std::string_view trimmedDst = detail::trimAscii(dstKey);
+    require(!trimmedSrc.empty() && !trimmedDst.empty(), "bind key must not be empty");
+    for (unsigned char c : trimmedSrc) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    for (unsigned char c : dstKey) {
+    for (unsigned char c : trimmedDst) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    const auto existing = getLastBindRecord(script, srcKey);
+    const auto existing = getLastBindRecord(script, trimmedSrc);
     if (!existing.has_value()) {
         return false;
     }
-    if (srcKey == dstKey) {
+    if (trimmedSrc == trimmedDst) {
         return true;
     }
-    upsertBindRecord(script, dstKey, existing->primaryCommand, existing->secondaryCommand, true);
+    upsertBindRecord(script, trimmedDst, existing->primaryCommand, existing->secondaryCommand, true);
     return true;
 }
 
@@ -1401,30 +1415,32 @@ inline bool copyBindKey(SaveScript& script,
 inline bool swapBindKeys(SaveScript& script,
                          std::string_view keyA,
                          std::string_view keyB) {
-    require(!keyA.empty() && !keyB.empty(), "bind key must not be empty");
-    for (unsigned char c : keyA) {
+    const std::string_view trimmedA = detail::trimAscii(keyA);
+    const std::string_view trimmedB = detail::trimAscii(keyB);
+    require(!trimmedA.empty() && !trimmedB.empty(), "bind key must not be empty");
+    for (unsigned char c : trimmedA) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    for (unsigned char c : keyB) {
+    for (unsigned char c : trimmedB) {
         require(c > 0x20u && c != 0x7Fu,
                 "bind key must not contain whitespace or control characters");
     }
-    const auto bindA = getLastBindRecord(script, keyA);
-    const auto bindB = getLastBindRecord(script, keyB);
+    const auto bindA = getLastBindRecord(script, trimmedA);
+    const auto bindB = getLastBindRecord(script, trimmedB);
     if (!bindA.has_value() && !bindB.has_value()) {
         return false;
     }
-    if (keyA == keyB) {
+    if (trimmedA == trimmedB) {
         return true;
     }
-    removeBindRecord(script, keyA);
-    removeBindRecord(script, keyB);
+    removeBindRecord(script, trimmedA);
+    removeBindRecord(script, trimmedB);
     if (bindB.has_value()) {
-        upsertBindRecord(script, keyA, bindB->primaryCommand, bindB->secondaryCommand, true);
+        upsertBindRecord(script, trimmedA, bindB->primaryCommand, bindB->secondaryCommand, true);
     }
     if (bindA.has_value()) {
-        upsertBindRecord(script, keyB, bindA->primaryCommand, bindA->secondaryCommand, true);
+        upsertBindRecord(script, trimmedB, bindA->primaryCommand, bindA->secondaryCommand, true);
     }
     return true;
 }
@@ -1613,8 +1629,11 @@ inline void upsertLayoutRecord(SaveScript& script,
                                std::string_view target,
                                std::string_view screenRef,
                                bool quoted = false) {
-    require(!mode.empty(), "layout mode must not be empty");
-    for (unsigned char c : mode) {
+    const std::string_view trimmedMode = detail::trimAscii(mode);
+    const std::string_view trimmedTarget = detail::trimAscii(target);
+    const std::string_view trimmedScreenRef = detail::trimAscii(screenRef);
+    require(!trimmedMode.empty(), "layout mode must not be empty");
+    for (unsigned char c : trimmedMode) {
         require(c > 0x20u && c != 0x7Fu,
                 "layout mode must not contain whitespace or control characters");
     }
@@ -1631,20 +1650,20 @@ inline void upsertLayoutRecord(SaveScript& script,
             }
         }
     };
-    validateToken(target, "layout target must not be empty",
+    validateToken(trimmedTarget, "layout target must not be empty",
                   "layout target contains illegal character");
-    validateToken(screenRef, "layout screenRef must not be empty",
+    validateToken(trimmedScreenRef, "layout screenRef must not be empty",
                   "layout screenRef contains illegal character");
 
     // Update the last matching `layout` entry by target to match last-wins semantics.
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
-            it->args[1].text == target) {
-            it->args[0].text = std::string(mode);
+            it->args[1].text == trimmedTarget) {
+            it->args[0].text = std::string(trimmedMode);
             it->args[0].quoted = false;
-            it->args[1].text = std::string(target);
+            it->args[1].text = std::string(trimmedTarget);
             it->args[1].quoted = quoted;
-            it->args[2].text = std::string(screenRef);
+            it->args[2].text = std::string(trimmedScreenRef);
             it->args[2].quoted = quoted;
             return;
         }
@@ -1653,9 +1672,9 @@ inline void upsertLayoutRecord(SaveScript& script,
     e.kind = ScriptKind::layout;
     e.line = script.entries.size() + 1u;
     e.command = "layout";
-    e.args.push_back({std::string(mode), false});
-    e.args.push_back({std::string(target), quoted});
-    e.args.push_back({std::string(screenRef), quoted});
+    e.args.push_back({std::string(trimmedMode), false});
+    e.args.push_back({std::string(trimmedTarget), quoted});
+    e.args.push_back({std::string(trimmedScreenRef), quoted});
     script.entries.push_back(std::move(e));
 }
 
