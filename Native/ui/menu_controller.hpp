@@ -674,6 +674,76 @@ public:
         return buildLayoutsView(active);
     }
 
+    // Loads active `set <key> <value>` records from sandbox config.cfg (returns
+    // empty list on missing/corrupt/unreadable config.cfg).
+    std::vector<pp::SetRecord> activeSettings() const {
+        try {
+            return store_.loadConfig().settings();
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Returns the number of unique active `set` records in sandbox config.cfg.
+    std::size_t settingCount() const {
+        return activeSettings().size();
+    }
+
+    // Returns true if sandbox config.cfg contains a `set` record for <key>.
+    bool hasSettingKey(std::string_view key) const {
+        if (!hasNonWhitespace(key)) {
+            return false;
+        }
+        try {
+            return store_.loadConfig().hasSettingKey(key);
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    // Removes all `set` records matching <key> from sandbox config.cfg while
+    // preserving `bind`, `layout`, and other `set` records.
+    TransitionResult removeSetting(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "remove_setting", key,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool removed = false;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.removeSetting(key);
+            if (!removed) {
+                return failAndTrace(cur, cur, "remove_setting", key,
+                                    "setting not found: " + std::string(key));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remove_setting", key, ex.what());
+        }
+        lastStatus_ = "Removed setting " + std::string(key);
+        recordTrace(cur, cur, "remove_setting", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Builds the renderer-agnostic cvar view model hydrated with active `set`
+    // records from sandbox config.cfg (falls back to empty list on
+    // missing/corrupt/unreadable config.cfg).
+    ScreenViewModel buildCvarsViewModel() const {
+        std::vector<ActiveCvarSetting> active;
+        try {
+            const auto recs = store_.loadConfig().settings();
+            active.reserve(recs.size());
+            for (const auto& r : recs) {
+                active.push_back({r.key, r.value.text});
+            }
+        } catch (const std::exception&) {
+            active.clear();
+        }
+        return buildCvarsView(active);
+    }
+
     // Persists a `bind <key> "<primary>" "<secondary>"` record in sandbox config.cfg.
     TransitionResult setControlBind(std::string_view key,
                                     std::string_view primaryCommand,
@@ -1608,6 +1678,9 @@ public:
         if (cur == ScreenId::MainMenu) {
             if (actionId == "toggle_setting") {
                 return toggleSetting(payload);
+            }
+            if (actionId == "remove_setting") {
+                return removeSetting(payload);
             }
             if (actionId == "set_setting_int") {
                 const std::size_t eq = payload.find('=');

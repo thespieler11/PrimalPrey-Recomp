@@ -8676,6 +8676,146 @@ void testAuthenticLayoutsCatalogAndControllerActions() {
     std::filesystem::remove_all(tmpDir);
 }
 
+static void testSetRecordHelpersAndVerifiedCvarCatalog() {
+    using pp::require;
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. Catalog lookup helpers.
+    require(kVerifiedCvars.size() == 22u, "kVerifiedCvars has 22 verified cvars");
+    require(isVerifiedCvar("cl_fov") && isVerifiedCvar("last_hunter") &&
+                isVerifiedCvar("snd_3denabled") && isVerifiedCvar("cfg_sysprofile"),
+            "verified cvars recognized");
+    require(!isVerifiedCvar("not_a_real_cvar") && !isVerifiedCvar(""),
+            "unknown/empty cvars rejected");
+    const auto* fovEntry = findVerifiedCvar("cl_fov");
+    require(fovEntry != nullptr && fovEntry->kind == CvarKind::Int &&
+                fovEntry->label == "Field of View",
+            "findVerifiedCvar returns metadata for cl_fov");
+    require(cvarKindName(CvarKind::Bool) == "Bool" &&
+                cvarKindName(CvarKind::Int) == "Int" &&
+                cvarKindName(CvarKind::String) == "String",
+            "cvarKindName labels match");
+
+    // 2. SaveScript & GameConfig set record helpers (last-wins dedup + remove).
+    pp::SaveScript script;
+    upsertSetRecord(script, "last_hunter", "OldHunter", true);
+    upsertSetInt(script, "cl_fov", 75, false);
+    upsertSetRecord(script, "custom_cvar", "alpha", true);
+    upsertBindRecord(script, "space", "+jump", {}, true);
+    upsertLayoutRecord(script, "s", "screen:mainmenu", "mainmenu.scr", false);
+
+    // Append duplicate `set` entry directly to verify last-wins deduplication.
+    pp::ScriptEntry dup;
+    dup.kind = pp::ScriptKind::set;
+    dup.line = script.entries.size() + 1u;
+    dup.command = "set";
+    dup.args.push_back({"cl_fov", false});
+    dup.args.push_back({"90", false});
+    dup.setInt = 90;
+    script.entries.push_back(dup);
+
+    const auto listed = listSetRecords(script);
+    require(listed.size() == 3u, "listSetRecords deduplicates by key");
+    require(countSetRecords(script) == 3u, "countSetRecords matches unique keys");
+    require(hasSetKey(script, "cl_fov") && !hasSetKey(script, "missing_key"),
+            "hasSetKey reflects active keys");
+    auto fovIt = std::find_if(listed.begin(), listed.end(),
+                              [](const pp::SetRecord& r) { return r.key == "cl_fov"; });
+    require(fovIt != listed.end() && fovIt->value.text == "90" && fovIt->setInt == 90,
+            "listSetRecords keeps last-wins value for duplicate key");
+
+    require(!removeSetRecord(script, ""), "removeSetRecord rejects empty key");
+    require(!removeSetRecord(script, "nonexistent"), "removeSetRecord returns false when absent");
+    require(removeSetRecord(script, "cl_fov"), "removeSetRecord removes all duplicates of cl_fov");
+    require(!hasSetKey(script, "cl_fov") && countSetRecords(script) == 2u,
+            "removeSetRecord removed cl_fov cleanly");
+    require(hasBindKey(script, "space") && hasLayoutTarget(script, "screen:mainmenu"),
+            "removeSetRecord preserves bind and layout entries");
+
+    // GameConfig wrapper methods.
+    GameConfig cfg;
+    cfg.script = script;
+    require(cfg.settingCount() == 2u && cfg.hasSettingKey("custom_cvar") &&
+                cfg.settings().size() == 2u,
+            "GameConfig set query methods match SaveScript");
+    require(cfg.removeSetting("custom_cvar") && !cfg.hasSettingKey("custom_cvar") &&
+                cfg.settingCount() == 1u,
+            "GameConfig::removeSetting works");
+
+    // 3. buildCvarsView enrichment & summary counts.
+    const std::vector<ActiveCvarSetting> viewInputs{
+        {"cl_hud", "1"},
+        {"custom_flag", "yes"},
+        {"   ", "ignored"},
+    };
+    const ScreenViewModel vm = buildCvarsView(viewInputs);
+    require(vm.screenKey == "cvars" && vm.rows.size() == 2u,
+            "buildCvarsView skips whitespace keys");
+    require(vm.rows[0].badge == "Bool" && vm.rows[0].tooltip == "HUD Enabled" &&
+                vm.rows[0].selected,
+            "buildCvarsView enriches verified cvar row");
+    require(vm.rows[1].badge == "Custom" && !vm.rows[1].selected,
+            "buildCvarsView marks custom cvar row");
+    require(vm.summaryLines.size() == 2u &&
+                vm.summaryLines[0] == "Active cvars: 2" &&
+                vm.summaryLines[1] == "Verified: 1, Custom: 1",
+            "buildCvarsView summary counts match");
+    require(vm.findAction("reset_settings") != nullptr &&
+                vm.findAction("back") != nullptr,
+            "buildCvarsView exposes reset_settings and back actions");
+
+    // 4. MenuController helpers & dispatchAction("remove_setting").
+    const auto tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_cvars_test";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    GameConfig seed;
+    seed.setLastHunter("CvarTester");
+    seed.setFov(80);
+    upsertSetRecord(seed.script, "custom_x", "42", false);
+    seed.setBind("space", "+jump");
+    seed.setLayout("s", "screen:mainmenu", "mainmenu.scr", false);
+    store.saveConfig(seed);
+
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    require(ctrl.settingCount() == 3u && ctrl.hasSettingKey("cl_fov") &&
+                !ctrl.hasSettingKey("   "),
+            "MenuController settingCount/hasSettingKey match config.cfg");
+    const auto cvm = ctrl.buildCvarsViewModel();
+    require(cvm.rows.size() == 3u, "MenuController::buildCvarsViewModel returns active cvars");
+
+    require(!ctrl.removeSetting("   ").ok, "removeSetting rejects whitespace key");
+    require(!ctrl.removeSetting("missing_cvar").ok, "removeSetting fails for missing key");
+    require(ctrl.dispatchAction("remove_setting", "custom_x").ok,
+            "dispatchAction(remove_setting) removes custom_x");
+    require(!ctrl.hasSettingKey("custom_x") && ctrl.settingCount() == 2u,
+            "custom_x removed from sandbox config.cfg");
+    require(ctrl.removeSetting("cl_fov").ok && !ctrl.hasSettingKey("cl_fov"),
+            "removeSetting removes cl_fov");
+
+    const GameConfig after = store.loadConfig();
+    require(after.lastHunter() == "CvarTester" &&
+                after.bindForKey("space").has_value() &&
+                after.hasLayoutTarget("screen:mainmenu"),
+            "removeSetting preserves other set, bind, and layout records");
+
+    bool sawRemove = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "remove_setting" && entry.ok &&
+            entry.payload == "custom_x") {
+            sawRemove = true;
+        }
+    }
+    require(sawRemove, "trace recorded remove_setting action");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8757,6 +8897,7 @@ int main(int argc, char** argv) {
         testLayoutRemapSwapAndViewModel();
         testLayoutBulkOpsToggleAndModalMode();
         testAuthenticLayoutsCatalogAndControllerActions();
+        testSetRecordHelpersAndVerifiedCvarCatalog();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -551,6 +551,56 @@ inline std::optional<std::int32_t> getLastSetInt(const SaveScript& script, std::
     return matches.back().setInt;
 }
 
+// Returns unique active `set <key> <value>` records in last-seen order using
+// last-wins semantics (matching getLastSetValue/getLastSetInt and listBindRecords).
+inline std::vector<SetRecord> listSetRecords(const SaveScript& script) {
+    std::vector<SetRecord> out;
+    for (const auto& entry : script.entries) {
+        if (entry.kind != ScriptKind::set || entry.args.size() != 2u) {
+            continue;
+        }
+        const std::string& key = entry.args[0].text;
+        SetRecord rec;
+        rec.line = entry.line;
+        rec.key = key;
+        rec.value = entry.args[1];
+        rec.setInt = entry.setInt;
+        auto it = std::find_if(out.begin(), out.end(),
+                               [&](const SetRecord& r) { return r.key == key; });
+        if (it != out.end()) {
+            *it = std::move(rec);
+        } else {
+            out.push_back(std::move(rec));
+        }
+    }
+    return out;
+}
+
+inline std::size_t countSetRecords(const SaveScript& script) {
+    return listSetRecords(script).size();
+}
+
+inline bool hasSetKey(const SaveScript& script, std::string_view key) {
+    return getLastSetValue(script, key).has_value();
+}
+
+// Removes all `set <key> <value>` entries matching <key> while preserving
+// `bind`, `layout`, and other `set` records. Returns true if any entry was removed.
+inline bool removeSetRecord(SaveScript& script, std::string_view key) {
+    if (key.empty()) {
+        return false;
+    }
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [&](const ScriptEntry& e) {
+                           return e.kind == ScriptKind::set && e.args.size() == 2u &&
+                                  e.args[0].text == key;
+                       }),
+        script.entries.end());
+    return script.entries.size() != before;
+}
+
 struct BindRecord {
     std::string key;
     std::string primaryCommand;
@@ -1736,6 +1786,18 @@ struct GameConfig {
     }
     void setGameProjectilesEnabled(bool enabled) {
         upsertSetInt(script, "game_projectiles", enabled ? 1 : 0, false);
+    }
+    std::vector<SetRecord> settings() const {
+        return listSetRecords(script);
+    }
+    std::size_t settingCount() const {
+        return countSetRecords(script);
+    }
+    bool hasSettingKey(std::string_view key) const {
+        return hasSetKey(script, key);
+    }
+    bool removeSetting(std::string_view key) {
+        return removeSetRecord(script, key);
     }
     std::vector<BindRecord> binds() const {
         return listBindRecords(script);

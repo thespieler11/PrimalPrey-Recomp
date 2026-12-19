@@ -1436,4 +1436,122 @@ inline ScreenViewModel buildLayoutsView() {
     return buildLayoutsView(kEmptyLayouts);
 }
 
+enum class CvarKind {
+    Bool,
+    Int,
+    String,
+};
+
+inline std::string_view cvarKindName(CvarKind kind) noexcept {
+    switch (kind) {
+        case CvarKind::Bool:
+            return "Bool";
+        case CvarKind::Int:
+            return "Int";
+        case CvarKind::String:
+            return "String";
+    }
+    return "Unknown";
+}
+
+struct VerifiedCvarEntry {
+    std::string_view key;
+    CvarKind kind;
+    std::string_view label;
+};
+
+// Verified `config.cfg` cvars extracted from _local_disasm/strings_gameplay.txt.
+inline constexpr std::array<VerifiedCvarEntry, 22> kVerifiedCvars{{
+    {"last_hunter", CvarKind::String, "Last Hunter Profile"},             // 0x005F4EA0
+    {"last_mission", CvarKind::String, "Last Mission"},                   // 0x005F8950
+    {"cl_hud", CvarKind::Bool, "HUD Enabled"},                            // 0x005EECFC
+    {"cl_ammostring", CvarKind::Bool, "Ammo String"},                     // 0x005EED28
+    {"cl_huddepth", CvarKind::Int, "HUD Depth"},                          // 0x005EED4C
+    {"cl_showwind", CvarKind::Bool, "Show Wind Indicator"},               // 0x005EEE04
+    {"cl_scopeindex", CvarKind::Int, "Scope Index"},                      // 0x005EEE38
+    {"cl_fov", CvarKind::Int, "Field of View"},                           // 0x005EEE5C
+    {"cl_lgunimage", CvarKind::Bool, "Left-Hand Gun Image"},              // 0x005EEE24
+    {"game_autoreload", CvarKind::Bool, "Auto-Reload"},                   // 0x005EEBE8
+    {"game_projectiles", CvarKind::Bool, "Game Projectiles"},             // 0x005EEBC0
+    {"interfacemusic", CvarKind::Bool, "Interface Music"},                // 0x005F0508
+    {"quickexitmenu", CvarKind::Bool, "Quick Exit Menu"},                 // 0x005F57C4
+    {"snd_3denabled", CvarKind::Bool, "3D Sound Enabled"},                // 0x006023F8
+    {"snd_3dresolution", CvarKind::Int, "3D Sound Resolution"},           // 0x00602408
+    {"snd_3dsoftware", CvarKind::Bool, "3D Sound Software Mixing"},       // 0x0060241C
+    {"snd_music", CvarKind::Bool, "In-Game Music"},                       // 0x00602470
+    {"ambient_animals", CvarKind::Bool, "Ambient Animals"},               // 0x005F4EAC
+    {"gfx_fastscopes", CvarKind::Bool, "Fast Scopes"},                    // 0x0060024C
+    {"inp_aiming_nload", CvarKind::Bool, "Aiming Without Reload"},        // 0x006095B4
+    {"inp_slope", CvarKind::Bool, "Slope Input"},                         // 0x00609680
+    {"cfg_sysprofile", CvarKind::Int, "System Profile"},                  // 0x0060005C
+}};
+
+inline const VerifiedCvarEntry* findVerifiedCvar(std::string_view key) noexcept {
+    for (const auto& entry : kVerifiedCvars) {
+        if (entry.key == key) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+inline bool isVerifiedCvar(std::string_view key) noexcept {
+    return findVerifiedCvar(key) != nullptr;
+}
+
+struct ActiveCvarSetting {
+    std::string key;
+    std::string value;
+};
+
+// Renderer-agnostic cvar view model built from active config.cfg `set` records.
+inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "cvars";
+    vm.title = "Config Variables";
+
+    std::size_t verifiedCount = 0u;
+    std::size_t customCount = 0u;
+    for (const auto& setting : activeSettings) {
+        if (!hasNonWhitespace(setting.key)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = setting.key;
+        row.title = setting.key;
+        row.value = setting.value;
+        if (const VerifiedCvarEntry* known = findVerifiedCvar(setting.key)) {
+            row.badge = std::string(cvarKindName(known->kind));
+            row.subtitle = "Verified";
+            row.tooltip = std::string(known->label);
+            row.selected = true;
+            ++verifiedCount;
+        } else {
+            row.badge = "Custom";
+            row.subtitle = "Unverified / custom cvar";
+            row.selected = false;
+            ++customCount;
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Active cvars: " + std::to_string(vm.rows.size()));
+    if (!vm.rows.empty()) {
+        vm.summaryLines.push_back("Verified: " + std::to_string(verifiedCount) +
+                                  ", Custom: " + std::to_string(customCount));
+    }
+
+    vm.actions.push_back({"reset_settings", "Reset Defaults", true, ScreenId::MainMenu, {},
+                          "Reset verified config.cfg cvars to default values"});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
+inline ScreenViewModel buildCvarsView() {
+    static const std::vector<ActiveCvarSetting> kEmptySettings;
+    return buildCvarsView(kEmptySettings);
+}
+
 } // namespace pp::ui
