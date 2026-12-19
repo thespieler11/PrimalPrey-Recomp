@@ -1831,26 +1831,49 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         return playCueById(rawTokens[startIdx], params, outMessage).ok();
     };
 
-    if (tokens.size() == 1 && tokens[0] == "show") {
+    if (tokens[0] == "show") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: show";
+            return false;
+        }
         if (outMessage) *outMessage = formatSoundStatus();
         return true;
     }
-    if (tokens.size() == 1 && tokens[0] == "showemitter") {
+    if (tokens[0] == "showemitter") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: showemitter";
+            return false;
+        }
         if (outMessage) *outMessage = formatSoundEmitters();
         return true;
     }
-    if (tokens.size() == 1 && tokens[0] == kCmdStopSound) {
-        stopAllSounds(outMessage);
-        return true;
-    }
-    if (tokens.size() == 2 && tokens[0] == kCmdStopSound) {
-        return parseHandleAndStop(tokens[1]);
+    if (tokens[0] == kCmdStopSound) {
+        if (tokens.size() == 1) {
+            stopAllSounds(outMessage);
+            return true;
+        }
+        if (tokens.size() == 2) {
+            return parseHandleAndStop(tokens[1]);
+        }
+        if (outMessage) *outMessage = "Usage: stopsound [id]";
+        return false;
     }
     if (tokens[0] == "playsound") {
         return parseAndPlay(1);
     }
 
     if (tokens[0] == "mapsound" || tokens[0] == "mapsoundloop") {
+        static constexpr const char* kMapSoundUsage =
+            "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]";
+        static constexpr const char* kMapSoundLoopUsage =
+            "Usage: mapsoundloop <id> <cue|stem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]";
+        const char* usage = (tokens[0] == "mapsoundloop") ? kMapSoundLoopUsage : kMapSoundUsage;
+        if (tokens.size() > 10 || command.find('\n') != std::string_view::npos) {
+            if (outMessage) {
+                *outMessage = usage;
+            }
+            return false;
+        }
         std::vector<std::string> logs;
         std::vector<std::string> errs;
         const std::size_t count = loadMapSoundEmitters(command, &logs, &errs);
@@ -1860,8 +1883,12 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if (outMessage && !errs.empty()) {
-            *outMessage = std::move(errs.front());
+        if (outMessage) {
+            if (!errs.empty()) {
+                *outMessage = std::move(errs.front());
+            } else {
+                *outMessage = usage;
+            }
         }
         return false;
     }
@@ -1882,7 +1909,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         return removed;
     }
-    if (tokens.size() == 1 && tokens[0] == "mapsoundclear") {
+    if (tokens[0] == "mapsoundclear") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: mapsoundclear";
+            return false;
+        }
         const std::size_t prev = emitters_.size();
         clearEmitters();
         if (outMessage) {
@@ -1915,7 +1946,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         return found;
     }
-    if (tokens.size() == 1 && tokens[0] == "mapsoundcheck") {
+    if (tokens[0] == "mapsoundcheck") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: mapsoundcheck";
+            return false;
+        }
         const EmitterAuditReport audit = auditEmitters();
         if (outMessage) {
             std::ostringstream ss;
@@ -1929,7 +1964,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         return true;
     }
 
-    if (tokens.size() == 1 && (tokens[0] == "soundlist" || tokens[0] == "soundbank")) {
+    if (tokens[0] == "soundlist" || tokens[0] == "soundbank") {
+        if (tokens.size() != 1) {
+            if (outMessage) *outMessage = "Usage: " + std::string(tokens[0]);
+            return false;
+        }
         if (outMessage) *outMessage = formatSoundBankStatus();
         return true;
     }
@@ -3293,6 +3332,12 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         if (tokens.size() >= 2 && tokens[1] == "play") {
             return parseAndPlay(2);
+        }
+        if (tokens.size() >= 3) {
+            if (outMessage) {
+                *outMessage = "Unknown sound subcommand: " + tokens[1] + " (try: sound help)";
+            }
+            return false;
         }
     }
 

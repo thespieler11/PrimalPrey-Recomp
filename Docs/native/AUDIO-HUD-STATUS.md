@@ -2889,3 +2889,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Build `2724`: failed (`C2661` in new test — `SoundRuntime` takes 1 arg `backend`).
   - Build `2725`: Release x64 succeeded cleanly (`Exit=0`, `5.6s`).
   - Full CTest `2726`: `82/82` passed (`100%`, `20.70 sec`, `Exit=0`).
+
+## Turn 169 — Top-Level Sound Command & `mapsound` Hardening
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - Added explicit excess-arity `Usage:` checks for top-level `show`, `showemitter`, `stopsound`, `mapsoundclear`, `mapsoundcheck`, `soundlist`, and `soundbank` so malformed calls no longer fall through to `AudioBusController::executeCommand`.
+    - Hardened `mapsound` / `mapsoundloop` console dispatch to reject `> 10` tokens and multi-line command strings with explicit `Usage:` messages, and guaranteed `outMessage` is populated whenever returning `false`.
+    - Added an explicit `Unknown sound subcommand: <subcmd> (try: sound help)` return for unknown multi-token `sound` commands (`tokens.size() >= 3`).
+  - `Native/tests/audio_hud_tests.cpp`: Added 11 regression assertions covering excess arity on top-level sound commands, `mapsound`/`mapsoundloop` excess arity and multi-line rejection, and unknown multi-token `sound` subcommand messaging.
+- **Verification**:
+  - Build `2727`: Release x64 succeeded cleanly (`Exit=0`, `8.13s`).
+  - Full CTest `2728`: `82/82` passed (`100%`, `21.40 sec`, `Exit=0`).

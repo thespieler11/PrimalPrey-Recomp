@@ -10087,6 +10087,39 @@ object HexDino
                 check(!rt.executeConsoleCommand("sound cull3d on extra", &msg) &&
                           msg == "Usage: sound cull3d [on|off|toggle]",
                       "sound cull3d rejects excess arity");
+                check(!rt.executeConsoleCommand("show extra", &msg) &&
+                          msg == "Usage: show",
+                      "show rejects excess arity");
+                check(!rt.executeConsoleCommand("showemitter extra", &msg) &&
+                          msg == "Usage: showemitter",
+                      "showemitter rejects excess arity");
+                check(!rt.executeConsoleCommand("stopsound 1 2", &msg) &&
+                          msg == "Usage: stopsound [id]",
+                      "stopsound rejects excess arity");
+                check(!rt.executeConsoleCommand("mapsoundclear extra", &msg) &&
+                          msg == "Usage: mapsoundclear",
+                      "mapsoundclear rejects excess arity");
+                check(!rt.executeConsoleCommand("mapsoundcheck extra", &msg) &&
+                          msg == "Usage: mapsoundcheck",
+                      "mapsoundcheck rejects excess arity");
+                check(!rt.executeConsoleCommand("soundlist extra", &msg) &&
+                          msg == "Usage: soundlist",
+                      "soundlist rejects excess arity");
+                check(!rt.executeConsoleCommand("soundbank extra", &msg) &&
+                          msg == "Usage: soundbank",
+                      "soundbank rejects excess arity");
+                check(!rt.executeConsoleCommand("mapsound id cue 0 0 0 1 2 3 4 extra", &msg) &&
+                          msg == "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]",
+                      "mapsound rejects excess arity");
+                check(!rt.executeConsoleCommand("mapsoundloop id cue 0 0 0 1 2 3 4 extra", &msg) &&
+                          msg == "Usage: mapsoundloop <id> <cue|stem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]",
+                      "mapsoundloop rejects excess arity");
+                check(!rt.executeConsoleCommand("mapsound a cue 0 0 0\nmapsound b cue 1 1 1", &msg) &&
+                          msg == "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]",
+                      "mapsound rejects multi-line console command");
+                check(!rt.executeConsoleCommand("sound boguscmd extra", &msg) &&
+                          msg == "Unknown sound subcommand: boguscmd (try: sound help)",
+                      "sound rejects unknown multi-token subcommand with message");
             }
         }
     }
