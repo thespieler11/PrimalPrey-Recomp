@@ -3437,3 +3437,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 209)
 - Build `2915` (`Run-AudioHud.ps1 -Action build -Num 2915`): Release x64 succeeded cleanly (`Exit=0`, `14.74s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2916` (no filter, 88 tests): `88/88` passed (`100%`, `22.88 sec`, `Exit=0`, `audio_hud_synthetic` 3.17s).
+
+## Implemented (Turn 210 - Multi-Line Text Quad Sizing Parity in `buildHudOverlayDrawList`)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Fixed `buildHudOverlayDrawList()` to size `HudTextCommand` quads by `maxCols * fallbackTextCharWidth` by `lineCount * fallbackTextHeight` (splitting on `'\n'` and stripping trailing `'\r'`), matching `HudD3D11Overlay::drawImpl()` multi-line glyph wrapping so multi-line callbox/HUD labels do not stretch horizontally or squash vertically.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `"Line 1\r\nLongerLine"` produces a quad sized `80x28` (`10 cols x 2 lines` at `8x14`).
+
+## Verification (Turn 210)
+- Build `2917` (`Run-AudioHud.ps1 -Action build -Num 2917`): Release x64 succeeded cleanly (`Exit=0`, `13.85s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2918` (no filter, 88 tests): `88/88` passed (`100%`, `24.97 sec`, `Exit=0`, `audio_hud_synthetic` 3.14s).

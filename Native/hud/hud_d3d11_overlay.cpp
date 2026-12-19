@@ -237,11 +237,31 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             const float lineH = (options.fallbackTextHeight > 0.0f)
                                     ? options.fallbackTextHeight
                                     : 14.0f;
+            // Measure max line length and line count (splitting on '\n', stripping '\r')
+            // so multi-line labels match HudD3D11Overlay glyph wrapping without distortion.
+            std::size_t maxCols = 0u;
+            std::size_t lineCount = 0u;
+            std::size_t lineStart = 0u;
+            const std::size_t totalLen = txt.text.size();
+            for (std::size_t i = 0u; i <= totalLen; ++i) {
+                if (i == totalLen || txt.text[i] == '\n') {
+                    std::size_t lineEnd = i;
+                    if (lineEnd > lineStart && txt.text[lineEnd - 1u] == '\r') {
+                        --lineEnd;
+                    }
+                    maxCols = std::max(maxCols, lineEnd - lineStart);
+                    ++lineCount;
+                    lineStart = i + 1u;
+                }
+            }
+            if (maxCols == 0u || lineCount == 0u) {
+                continue;
+            }
             HudOverlayQuad q{};
             q.x = txt.x;
             q.y = txt.y;
-            q.width = static_cast<float>(txt.text.size()) * charW;
-            q.height = lineH;
+            q.width = static_cast<float>(maxCols) * charW;
+            q.height = static_cast<float>(lineCount) * lineH;
             q.layer = txt.layer;
             q.blendMode = CrosshairBlendMode::AlphaBlend;
             q.category = (txt.id.find("ammo") != std::string::npos)

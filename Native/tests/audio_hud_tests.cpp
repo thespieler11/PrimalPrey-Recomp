@@ -12071,6 +12071,24 @@ void testHudD3D11OverlayWarp() {
                   std::fabs(txq.color.b - (64.0f / 255.0f)) < 1e-3f &&
                   std::fabs(txq.color.a - (128.0f / 255.0f)) < 1e-3f,
               "buildHudOverlayDrawList normalizes text uint8_t color RGBA");
+
+        // Multi-line text quads must size width to max line length and height to line count.
+        pp::hud::HudFrameOutput multiFrame{};
+        pp::hud::HudTextCommand mtx{};
+        mtx.id = "hud_callbox_text";
+        mtx.text = "Line 1\r\nLongerLine";
+        mtx.x = 12.0f;
+        mtx.y = 24.0f;
+        mtx.layer = 3;
+        multiFrame.mergedTexts.push_back(mtx);
+        pp::hud::HudOverlayBuildOptions bopts{};
+        bopts.fallbackTextCharWidth = 8.0f;
+        bopts.fallbackTextHeight = 14.0f;
+        const auto multiList = pp::hud::buildHudOverlayDrawList(multiFrame, 1024.0f, 768.0f, false, 0.0f, nullptr, bopts);
+        check(multiList.quads.size() == 1u &&
+                  std::fabs(multiList.quads[0].width - 80.0f) < 1e-3f &&
+                  std::fabs(multiList.quads[0].height - 28.0f) < 1e-3f,
+              "buildHudOverlayDrawList sizes multi-line text quads by maxCols x lineCount");
     }
 
     context->ClearRenderTargetView(rtv.get(), clearBlack);
