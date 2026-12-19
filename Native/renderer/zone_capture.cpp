@@ -12715,6 +12715,30 @@ int main(int argc, char** argv) {
                     }
                     std::cout << "blood_drop_srv_loaded=" << (bloodDropSrvLoaded ? 1 : 0) << "\n";
 
+                    // Bind footprint decal STX SRV (placeholder selection: first valid
+                    // "footprint_*.stx" corpus entry until per-species mapping VA is added to _local_disasm/).
+                    bool footprintSrvLoaded = false;
+                    for (const StxCorpusEntry& stxEntry : corpus.entries) {
+                        const std::string lowerLabel = toLowerAscii(stxEntry.indexLabel);
+                        if (lowerLabel.rfind("footprint_", 0u) != 0u) {
+                            continue;
+                        }
+                        try {
+                            pp::Reader stxReader(stxEntry.filePath);
+                            const pp::StexTexture stex(stxReader);
+                            UploadedStxGpu uploaded =
+                                uploadParsedStxGpu(device.get(), stex, false);
+                            if (uploaded.ok && uploaded.srv &&
+                                fieldBridge->setFootprintDecalSrv(std::move(uploaded.srv))) {
+                                footprintSrvLoaded = true;
+                                break;
+                            }
+                        } catch (const std::exception&) {
+                            // Try next matching entry if any.
+                        }
+                    }
+                    std::cout << "footprint_srv_loaded=" << (footprintSrvLoaded ? 1 : 0) << "\n";
+
                     if (opts.walkSeconds.has_value()) {
                         const pp::FieldTickResult finalTick =
                             fieldBridge->runDeterministicForward(*walkRuntime, *opts.walkSeconds);
@@ -13411,6 +13435,12 @@ int main(int argc, char** argv) {
                             logFlyErrorOnce("fieldBridge.submitBloodDropDecals", frameHr);
                             return;
                         }
+                        frameHr = fieldBridge->submitFootprintDecals(
+                            renderer, frameTarget, frameViewFog.fog);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("fieldBridge.submitFootprintDecals", frameHr);
+                            return;
+                        }
                     }
 
                     if (hasAlphaBlendModels) {
@@ -13937,6 +13967,16 @@ int main(int argc, char** argv) {
             hr = fieldBridge->submitBloodDropDecals(renderer, passTarget, decalFog);
             if (FAILED(hr)) {
                 std::cerr << "fieldBridge.submitBloodDropDecals failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
+                return 3;
+            }
+            hr = fieldBridge->submitFootprintDecals(renderer, passTarget, decalFog);
+            if (FAILED(hr)) {
+                std::cerr << "fieldBridge.submitFootprintDecals failed (HRESULT 0x"
                           << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
                 if (!renderer.lastError().empty()) {
                     std::cerr << " " << renderer.lastError();

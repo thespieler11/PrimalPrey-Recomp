@@ -22,6 +22,7 @@
 #include "core/field_weapon.hpp"
 #include "core/scene.hpp"
 #include "renderer/blood_drop_decals.hpp"
+#include "renderer/footprint_decals.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_reticle.hpp"
 #include "renderer/fly_window.hpp"
@@ -12087,6 +12088,146 @@ void testBloodDropDecalBatchWarp(WarpHarness& harness) {
     BR_REQUIRE(redHidden == 0u);
 }
 
+void testFootprintDecalBatchBuilder() {
+    pp::DrawBatch batch{};
+    pp::FootprintDecalBatchOptions opts{};
+    opts.texture = pp::TextureRef{8u, true, "synthetic_footprint"};
+    opts.baseHalfExtent = 0.5f;
+    opts.yOffset = 0.025f;
+
+    // Empty input returns false and clears output.
+    std::vector<pp::FieldFootprintEvent> emptyPrints;
+    BR_REQUIRE(!pp::buildFootprintDecalBatch(emptyPrints, opts, batch));
+    BR_REQUIRE(batch.vertices.empty() && batch.indices.empty());
+
+    // Invalid (non-finite / non-positive scale) prints are skipped; valid prints emit quads.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<pp::FieldFootprintEvent> prints;
+    prints.push_back(pp::FieldFootprintEvent{1u, 0u, pp::Point{nan, 0.f, 0.f}, 0.f, 1.0f, false});
+    prints.push_back(pp::FieldFootprintEvent{2u, 0u, pp::Point{0.f, 0.f, 0.f}, nan, 1.0f, false});
+    prints.push_back(pp::FieldFootprintEvent{3u, 0u, pp::Point{0.f, 0.f, 0.f}, 0.f, 0.0f, false});
+    // Right foot at yaw=0.
+    prints.push_back(pp::FieldFootprintEvent{4u, 1u, pp::Point{1.f, 2.f, 3.f}, 0.f, 0.8f, false});
+    // Left foot at yaw=pi/2 (mirrors U horizontally).
+    constexpr float kHalfPi = 1.57079632679f;
+    prints.push_back(pp::FieldFootprintEvent{5u, 1u, pp::Point{0.f, 0.f, 0.f}, kHalfPi, 1.0f, true});
+
+    BR_REQUIRE(pp::buildFootprintDecalBatch(prints, opts, batch));
+    BR_REQUIRE(batch.vertices.size() == 8u);
+    BR_REQUIRE(batch.indices.size() == 12u);
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::ReadOnly);
+    BR_REQUIRE(batch.state.alpha == pp::AlphaMode::AlphaBlend);
+    BR_REQUIRE(batch.state.vertexColor == pp::VertexColorMode::ModulateRgba);
+    BR_REQUIRE(batch.texture.id == 8u && batch.texture.bound);
+
+    // Quad 0 (yaw=0, half=0.4, right foot): U is 0 -> 1.
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.x - 0.6f) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.y - 2.025f) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.z - 2.6f) < 1e-5f);
+    BR_REQUIRE(batch.vertices[0].u == 0.f && batch.vertices[1].u == 1.f);
+
+    // Quad 1 (yaw=pi/2, left foot): U mirrored 1 -> 0.
+    BR_REQUIRE(batch.vertices[4].u == 1.f && batch.vertices[5].u == 0.f);
+
+    // Disabled depth test propagates to DepthMode::Disabled.
+    opts.enableDepthTest = false;
+    BR_REQUIRE(pp::buildFootprintDecalBatch(prints, opts, batch));
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
+}
+
+void testFootprintDecalBatchWarp(WarpHarness& harness) {
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    const SyntheticSolidTexture whiteTex = createSolidRgba8Texture(
+        harness.device(), Rgb8{{255u, 255u, 255u}}, "CreateTexture2D/SRV(footprint white)");
+    const SyntheticSolidTexture groundTex = createSolidRgba8Texture(
+        harness.device(), Rgb8{{40u, 140u, 40u}}, "CreateTexture2D/SRV(footprint ground)");
+
+    const pp::Matrix topDownVp{{
+        {1.f, 0.f, 0.f, 0.f},
+        {0.f, 0.f, -0.25f, 0.f},
+        {0.f, 1.f, 0.f, 0.f},
+        {0.f, 0.f, 0.5f, 1.f},
+    }};
+
+    pp::DrawBatch ground{};
+    ground.texture = pp::TextureRef{1u, true, "synthetic_ground"};
+    ground.world = pp::identityMatrix();
+    ground.viewProjection = topDownVp;
+    ground.state.depth = pp::DepthMode::ReadWrite;
+    ground.state.cull = pp::CullMode::None;
+    ground.state.alpha = pp::AlphaMode::Opaque;
+    ground.state.vertexColor = pp::VertexColorMode::Ignore;
+    ground.vertices = {
+        {{-1.f, 0.f, -1.f}, 0.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f, 0.f, -1.f}, 1.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f, 0.f,  1.f}, 1.f, 1.f, {255u, 255u, 255u}, 255u},
+        {{-1.f, 0.f,  1.f}, 0.f, 1.f, {255u, 255u, 255u}, 255u},
+    };
+    ground.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+    auto countBluePrintPixels = [](const FrameReadback& frame, std::size_t& outCorner) {
+        std::size_t count = 0u;
+        outCorner = 0u;
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8 px = frame.pixel(x, y);
+                if (px[2] > px[1] + 40 && px[2] > px[0] + 40) {
+                    ++count;
+                    if (x < 16u && y < 16u) ++outCorner;
+                }
+            }
+        }
+        return count;
+    };
+
+    pp::FootprintDecalBatchOptions opts{};
+    opts.texture = pp::TextureRef{2u, true, "synthetic_footprint"};
+    opts.viewProjection = topDownVp;
+    opts.baseHalfExtent = 0.4f;
+    opts.yOffset = 0.025f;
+    opts.color = {20u, 40u, 210u};
+    opts.alpha = 230u;
+    opts.enableDepthTest = true;
+
+    // 1. Small footprint (scale = 0.5).
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch smallBatch{};
+    const std::vector<pp::FieldFootprintEvent> smallPrints{
+        pp::FieldFootprintEvent{100u, 0u, pp::Point{0.f, 0.f, 0.f}, 0.f, 0.5f, false}};
+    BR_REQUIRE(pp::buildFootprintDecalBatch(smallPrints, opts, smallBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, smallBatch, whiteTex.srv.get())));
+    std::size_t cornerSmall = 0u;
+    const std::size_t blueSmall = countBluePrintPixels(harness.readback(), cornerSmall);
+    BR_REQUIRE(blueSmall >= 500u);
+    BR_REQUIRE(cornerSmall == 0u);
+
+    // 2. Large footprint (scale = 1.0) covers strictly more pixels than scale = 0.5.
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch largeBatch{};
+    const std::vector<pp::FieldFootprintEvent> largePrints{
+        pp::FieldFootprintEvent{100u, 0u, pp::Point{0.f, 0.f, 0.f}, 0.5f, 1.0f, true}};
+    BR_REQUIRE(pp::buildFootprintDecalBatch(largePrints, opts, largeBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, largeBatch, whiteTex.srv.get())));
+    std::size_t cornerLarge = 0u;
+    const std::size_t blueLarge = countBluePrintPixels(harness.readback(), cornerLarge);
+    BR_REQUIRE(blueLarge > blueSmall * 3u);
+    BR_REQUIRE(cornerLarge == 0u);
+
+    // 3. Footprint beneath ground (y = -0.5) is rejected by ReadOnly depth test.
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch hiddenBatch{};
+    const std::vector<pp::FieldFootprintEvent> hiddenPrints{
+        pp::FieldFootprintEvent{100u, 0u, pp::Point{0.f, -0.5f, 0.f}, 0.f, 1.0f, false}};
+    BR_REQUIRE(pp::buildFootprintDecalBatch(hiddenPrints, opts, hiddenBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, hiddenBatch, whiteTex.srv.get())));
+    std::size_t cornerHidden = 0u;
+    const std::size_t blueHidden = countBluePrintPixels(harness.readback(), cornerHidden);
+    BR_REQUIRE(blueHidden == 0u);
+}
+
 } // namespace
 
 int main() {
@@ -12164,6 +12305,7 @@ int main() {
         {"testFieldNightVisionOverlayWarp", &testFieldNightVisionOverlayWarp},
         {"testNightVisionSceneTintWarp", &testNightVisionSceneTintWarp},
         {"testBloodDropDecalBatchWarp", &testBloodDropDecalBatchWarp},
+        {"testFootprintDecalBatchWarp", &testFootprintDecalBatchWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
@@ -12172,6 +12314,7 @@ int main() {
         {"testFieldHudTextBatchAndGlyphs", &testFieldHudTextBatchAndGlyphs},
         {"testFieldRailTrailBatch", &testFieldRailTrailBatch},
         {"testBloodDropDecalBatchBuilder", &testBloodDropDecalBatchBuilder},
+        {"testFootprintDecalBatchBuilder", &testFootprintDecalBatchBuilder},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);

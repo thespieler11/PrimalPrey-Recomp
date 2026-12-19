@@ -6900,6 +6900,69 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(rtBlood.stats().bloodDropsEmitted == 0u);
     }
 
+    // Verify FieldSession::step and FieldRuntime emit/buffer dry footprint decals
+    // driven by Dinosaurs.sss FootPrintScale (100 = full size).
+    {
+        const pp::ZoneMap fpMap = buildSyntheticOutdoorZone();
+        pp::WalkRuntime fpWalk = pp::WalkRuntime::create(fpMap);
+        FR_REQUIRE(fpWalk.mutableSession().placeAtPlayerStart() == pp::GroundRejectReason::None);
+        const pp::Point fpStartFoot = fpWalk.currentFrame().footPosition;
+
+        pp::FieldRuntimeConfig rtFpCfg{};
+        rtFpCfg.maxFootprintDecals = 2u;
+        rtFpCfg.session.player.chargeContactDamage = 0.0f;
+
+        pp::FieldLoadedActor loadedFp{};
+        loadedFp.huntSpawnIndex = 0u;
+        loadedFp.spawn.actorName = "trex_fp";
+        loadedFp.spawn.speciesName = "T-Rex";
+        loadedFp.spawn.species = pp::DinosaurSpecies::TRex;
+        loadedFp.spawn.x = fpStartFoot.x;
+        loadedFp.spawn.y = fpStartFoot.y;
+        loadedFp.spawn.z = fpStartFoot.z + 8.0f;
+        loadedFp.spawn.hasResolvedGround = true;
+        loadedFp.spawn.groundY = fpStartFoot.y;
+        loadedFp.speciesOverride = pp::WildlifeSpeciesTuning{};
+        loadedFp.speciesOverride->maxHealth = 200.0f;
+        loadedFp.speciesOverride->wanderSpeed = 5.0f;
+        loadedFp.speciesOverride->footstepStrideMeters = 0.25f;
+        loadedFp.speciesOverride->footPrintScale = 120.0f;
+        loadedFp.speciesOverride->emitFootstepAudioCues = true;
+        loadedFp.speciesOverride->footSounds = {"step0.wav", "step1.wav"};
+        loadedFp.speciesOverride->canFlee = false;
+        loadedFp.speciesOverride->canCharge = false;
+        loadedFp.speciesOverride->aggression = 0.0f;
+        loadedFp.speciesOverride->idleMinSeconds = 0.0f;
+        loadedFp.speciesOverride->idleMaxSeconds = 0.0f;
+        loadedFp.speciesOverride->wanderMinSeconds = 5.0f;
+        loadedFp.speciesOverride->wanderMaxSeconds = 5.0f;
+        const std::vector<pp::FieldLoadedActor> loadedFpActors{loadedFp};
+
+        pp::FieldRuntime rtFp =
+            pp::FieldRuntime::create(fpWalk, nullptr, nullptr, nullptr, rtFpCfg, &loadedFpActors);
+        FR_REQUIRE(rtFp.actors().size() == 1u);
+        FR_REQUIRE(rtFp.footprintDecals().empty());
+
+        pp::FieldTickInput fpIn{};
+        fpIn.focused = true;
+        for (int t = 0; t < 20; ++t) {
+            (void)rtFp.step(fpWalk, fpIn, 0.1f);
+        }
+        FR_REQUIRE(rtFp.stats().footprintsEmitted >= 3u);
+        FR_REQUIRE(rtFp.footprintDecals().size() == 2u);
+        for (const auto& fp : rtFp.footprintDecals()) {
+            FR_REQUIRE(std::fabs(fp.scale - 1.2f) < 1e-4f);
+            FR_REQUIRE(std::isfinite(fp.yawRad));
+        }
+        const std::uint64_t fpEmittedBeforeClear = rtFp.stats().footprintsEmitted;
+        rtFp.clearFootprintDecals();
+        FR_REQUIRE(rtFp.footprintDecals().empty());
+        FR_REQUIRE(rtFp.stats().footprintsEmitted == fpEmittedBeforeClear);
+        rtFp.reset(&fpWalk.sampler(), &fpWalk.currentFrame());
+        FR_REQUIRE(rtFp.footprintDecals().empty());
+        FR_REQUIRE(rtFp.stats().footprintsEmitted == 0u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

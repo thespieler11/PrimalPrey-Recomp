@@ -506,6 +506,18 @@ struct FieldBloodDropEvent {
     float scale = 0.0f;
 };
 
+// Ground footprint decal event emitted by FieldSession::step on dry dinosaur footsteps
+// using Dinosaurs.sss FootPrintScale (100 = full size).
+// Exact exe footprint decal spawner VA is not yet in _local_disasm/.
+struct FieldFootprintEvent {
+    ActorId actorId = kInvalidActorId;
+    std::size_t animalIndex = 0u;
+    Point position{0.0f, 0.0f, 0.0f};
+    float yawRad = 0.0f;
+    float scale = 0.0f;
+    bool leftFoot = false;
+};
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -547,6 +559,7 @@ struct FieldSessionStepResult {
     std::vector<FieldAnimalStepInfo> animalSteps;
     std::vector<FieldAudioCueEvent> audioCues;
     std::vector<FieldBloodDropEvent> bloodDrops;
+    std::vector<FieldFootprintEvent> footprints;
 };
 
 struct FieldNoWorldOcclusion {
@@ -1465,6 +1478,23 @@ public:
                     footCue.soundName = pool[wStep.footstepSlot].c_str();
                     footCue.soundSlot = wStep.footstepSlot;
                     result.audioCues.push_back(footCue);
+                }
+                if (!wStep.footstepIsSplash) {
+                    const float actorScale =
+                        static_cast<float>(wildlifeShrinkSpeedFactor(animal.agent.vitals));
+                    const float rawFootScale = animal.species.footPrintScale;
+                    if (std::isfinite(actorScale) && actorScale > 0.0f &&
+                        std::isfinite(rawFootScale) && rawFootScale > 0.0f) {
+                        FieldFootprintEvent fp{};
+                        fp.actorId = animal.agent.id;
+                        fp.animalIndex = i;
+                        fp.position = animal.agent.position;
+                        fp.yawRad = animal.agent.yaw;
+                        // PLACEHOLDER: pending PrimalPrey.exe parity (FootPrintScale 100 = full size normalization).
+                        fp.scale = actorScale * (rawFootScale * 0.01f);
+                        fp.leftFoot = (wStep.footstepSlot & 1u) != 0u;
+                        result.footprints.push_back(fp);
+                    }
                 }
             }
 

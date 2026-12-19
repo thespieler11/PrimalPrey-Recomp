@@ -1,5 +1,26 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Add footprint event/decal pipeline driven by `Dinosaurs.sss` `FootPrintScale`)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\stx`, `Dinosaurs.sss`):**
+  - Stock corpus includes 10 footprint textures (`footprint_gastonia.stx`, `footprint_hunter.stx`, `footprint_iguanadon.stx`, `footprint_lambeosaurus.stx`, `footprint_raptor.stx`, `footprint_styrachosaurus.stx`, `footprint_trex.stx`, `footprint_triceratops.stx`, `footprint_troodon.stx`, `footprint_utahraptor.stx`).
+  - `Dinosaurs.sss` `FootPrintScale` is already bound into `WildlifeSpeciesTuning::footPrintScale` (`100` = full size).
+- **Changed:**
+  - `Native/core/field_session.hpp`: added `FieldFootprintEvent` (`actorId`, `animalIndex`, `position`, `yawRad`, `scale`, `leftFoot`), added `FieldSessionStepResult::footprints`, and emitted dry footprint events (skipped when `footstepIsSplash`) scaled by `actorScale * (footPrintScale * 0.01f)` (marked `PLACEHOLDER` pending exact exe footprint decal spawner VA).
+  - `Native/renderer/footprint_decals.hpp` (new portable header): added `FootprintDecalBatchOptions` (`yOffset`, `baseHalfExtent`, `color`, `alpha` marked `PLACEHOLDER`) and `buildFootprintDecalBatch(...)` emitting one yaw-oriented, `ReadOnly`-depth (or `Disabled`), `AlphaBlend`, `ModulateRgba` quad per valid footprint event, mirroring U horizontally for `leftFoot`.
+  - `Native/renderer/field_runtime.hpp`: added `maxFootprintDecals = 256u` (`PLACEHOLDER`), `footprintsEmitted`, `footprintDecals_`, `recordFootprints`, `footprintDecals()`, `clearFootprintDecals()`, and `buildFootprintDecalBatch`; cleared on `reset()`.
+  - `Native/renderer/field_bridge.hpp`: added `footprintDecalDrawCalls`, `footprintDecalsSubmitted`, `setFootprintDecalSrv`, `clearFootprintDecalSrv`, `hasFootprintDecalSrv`, `footprintDecalSrv_`, `footprintBatchScratch_`, `submitFootprintDecals(...)`, and `footprint_draws`/`footprint_decals`/`footprint_srv` logging in `logStart`.
+  - `Native/renderer/zone_capture.cpp`: loaded the first valid `"footprint_*"` corpus entry via `uploadParsedStxGpu` (`PLACEHOLDER` pending exact per-species mapping VA), bound it via `fieldBridge->setFootprintDecalSrv(...)`, logged `footprint_srv_loaded=1/0`, and invoked `fieldBridge->submitFootprintDecals(...)` right after `submitBloodDropDecals(...)` in both `--fly`/`--walk` and offscreen capture passes.
+  - `Native/tests/field_runtime_tests.cpp`: added synthetic `FieldRuntime` footprint emission, `FootPrintScale` (`120` -> `1.2`), cap enforcement, `clearFootprintDecals()`, and `reset()` test.
+  - `Native/tests/boundary_render_tests.cpp`: added CPU test `testFootprintDecalBatchBuilder` (empty/invalid skip, yaw/UV mirroring, `DepthMode`) and WARP D3D11 test `testFootprintDecalBatchWarp` (scale coverage & `ReadOnly` depth rejection).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3149` (`x64 Release build`): failed (new `field_runtime_tests.cpp` test used wrong `WalkRuntime`/`FieldRuntime::create` API).
+  - `3150` (`x64 Release build`): failed (missing `#include "renderer/footprint_decals.hpp"` in `boundary_render_tests.cpp` and non-existent `HuntDinosaurSpawn::yawDegrees`).
+  - `3151` (`x64 Release build`): `Exit=0`, `11.61s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3152` (`x64 Release test`): `Exit=0`, `21.15s` (`21.08s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3153` (`Win32 Release build`): `Exit=0`, `9.47s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3154` (`Win32 Release test`): `Exit=0`, `1.01s` (`0.94s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture showing live blood-drop and footprint decals; exact exe footprint decal spawner VA, per-species texture mapping, pool cap, lift offset, quad radius, and tint/alpha; `0x004500F7` exact blood-drop texture variant/pool/geometry; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Wire `FieldRuntime::buildBloodDropDecalBatch` into `FieldBridge` and `zone_capture`)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\stx`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).

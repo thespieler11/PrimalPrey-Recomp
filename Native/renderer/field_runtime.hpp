@@ -21,6 +21,7 @@
 #include "input/input.hpp"
 #include "input/walk_input.hpp"
 #include "renderer/blood_drop_decals.hpp"
+#include "renderer/footprint_decals.hpp"
 #include "renderer/walk_runtime.hpp"
 
 #ifdef DrawState
@@ -179,6 +180,8 @@ struct FieldRuntimeConfig {
 
     // PLACEHOLDER: pending PrimalPrey.exe decal pool cap (0x004500F7 not in _local_disasm).
     std::size_t maxBloodDropDecals = 256u;
+    // PLACEHOLDER: pending PrimalPrey.exe parity (footprint decal pool cap).
+    std::size_t maxFootprintDecals = 256u;
 
     std::uint32_t fallbackRngSeed = 1u;
     int fallbackTimeOfDayHour = 12;
@@ -293,6 +296,7 @@ struct FieldRuntimeStats {
     std::uint64_t actorsSedated = 0u;
     std::uint64_t chargeContacts = 0u;
     std::uint64_t bloodDropsEmitted = 0u;
+    std::uint64_t footprintsEmitted = 0u;
     double totalPlayerDamageTaken = 0.0;
 };
 
@@ -1290,6 +1294,7 @@ public:
         session_->reset();
         stats_ = FieldRuntimeStats{};
         bloodDropDecals_.clear();
+        footprintDecals_.clear();
         hasLastPlayerFoot_ = false;
         lastPlayerFoot_ = Point{0.0f, 0.0f, 0.0f};
         initializePlacementAndSync(walkSampler, initialWalkFrame);
@@ -1439,6 +1444,7 @@ public:
         FieldSessionStepResult simStep = session_->step(sessionIn, dtSeconds, walkSampler, occ, los);
         syncActorsFromSession(&walkSampler, &simStep);
         recordBloodDrops(simStep);
+        recordFootprints(simStep);
         recordStepStats(simStep);
         refreshMissionSnapshot();
 
@@ -1560,6 +1566,11 @@ public:
     void clearBloodDropDecals() noexcept { bloodDropDecals_.clear(); }
     bool buildBloodDropDecalBatch(const BloodDropDecalBatchOptions& options, DrawBatch& out) const {
         return pp::buildBloodDropDecalBatch(bloodDropDecals_, options, out);
+    }
+    const std::vector<FieldFootprintEvent>& footprintDecals() const noexcept { return footprintDecals_; }
+    void clearFootprintDecals() noexcept { footprintDecals_.clear(); }
+    bool buildFootprintDecalBatch(const FootprintDecalBatchOptions& options, DrawBatch& out) const {
+        return pp::buildFootprintDecalBatch(footprintDecals_, options, out);
     }
     const std::vector<std::string>& missionAdapterWarnings() const noexcept { return adapterWarnings_; }
     HuntSummary summary() const { return session_.has_value() ? session_->summary() : HuntSummary{}; }
@@ -1751,6 +1762,18 @@ private:
         }
     }
 
+    void recordFootprints(const FieldSessionStepResult& step) {
+        if (step.footprints.empty()) return;
+        for (const FieldFootprintEvent& fp : step.footprints) {
+            ++stats_.footprintsEmitted;
+            if (config_.maxFootprintDecals == 0u) continue;
+            if (footprintDecals_.size() >= config_.maxFootprintDecals) {
+                footprintDecals_.erase(footprintDecals_.begin());
+            }
+            footprintDecals_.push_back(fp);
+        }
+    }
+
     void recordStepStats(const FieldSessionStepResult& step) noexcept {
         if (!step.simulationFrozen) ++stats_.ticksExecuted;
         stats_.elapsedSeconds = step.elapsedSeconds;
@@ -1827,6 +1850,7 @@ private:
     std::vector<std::string> adapterWarnings_;
     std::vector<FieldActorSyncState> actors_;
     std::vector<FieldBloodDropEvent> bloodDropDecals_;
+    std::vector<FieldFootprintEvent> footprintDecals_;
     FieldMissionSnapshot missionSnapshot_{};
     FieldRuntimeStats stats_{};
     bool hasLastPlayerFoot_ = false;

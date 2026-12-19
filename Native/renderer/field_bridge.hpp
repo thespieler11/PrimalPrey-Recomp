@@ -138,6 +138,8 @@ struct FieldBridgeStats {
     std::uint64_t railTrailSegmentsSubmitted = 0u;
     std::uint64_t bloodDropDecalDrawCalls = 0u;
     std::uint64_t bloodDropDecalsSubmitted = 0u;
+    std::uint64_t footprintDecalDrawCalls = 0u;
+    std::uint64_t footprintDecalsSubmitted = 0u;
     std::uint64_t audioCuesDispatched = 0u;
     std::uint64_t audioLoopsStarted = 0u;
     std::uint64_t audioLoopsStopped = 0u;
@@ -719,6 +721,22 @@ public:
         return static_cast<bool>(bloodDropDecalSrv_);
     }
 
+    bool setFootprintDecalSrv(d3d11::ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (!srv) {
+            return false;
+        }
+        footprintDecalSrv_ = std::move(srv);
+        return true;
+    }
+
+    void clearFootprintDecalSrv() noexcept {
+        footprintDecalSrv_.reset();
+    }
+
+    bool hasFootprintDecalSrv() const noexcept {
+        return static_cast<bool>(footprintDecalSrv_);
+    }
+
     // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
     d3d11::FieldReticleParams currentReticleParams() const noexcept {
         namespace fb = detail::field_bridge;
@@ -1075,6 +1093,39 @@ public:
                 ++stats_.bloodDropDecalDrawCalls;
                 stats_.bloodDropDecalsSubmitted +=
                     static_cast<std::uint64_t>(bloodDropBatchScratch_.indices.size() / 6u);
+            }
+            return hr;
+        } catch (...) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    // Submits accumulated FieldRuntime footprint decals (Dinosaurs.sss FootPrintScale)
+    // as a single alpha-blended, read-only-depth DrawBatch when a decal SRV is bound.
+    template <class SubmitterT>
+    HRESULT submitFootprintDecals(SubmitterT& submitter,
+                                  const d3d11::OffscreenPassTarget& target,
+                                  const FogParams& fog = {},
+                                  const FootprintDecalBatchOptions* overrides = nullptr) noexcept {
+        if (!hasFrameCamera_ || !footprintDecalSrv_ || runtime_.footprintDecals().empty()) {
+            return S_OK;
+        }
+        try {
+            FootprintDecalBatchOptions opts =
+                overrides ? *overrides : FootprintDecalBatchOptions{};
+            opts.viewProjection = lastViewProjection_;
+            opts.fog = fog;
+            opts.enableDepthTest = (target.depthTarget != nullptr);
+            opts.texture.bound = true;
+            if (!runtime_.buildFootprintDecalBatch(opts, footprintBatchScratch_)) {
+                return S_OK;
+            }
+            const HRESULT hr =
+                submitter.submitBatch(target, footprintBatchScratch_, footprintDecalSrv_.get());
+            if (SUCCEEDED(hr)) {
+                ++stats_.footprintDecalDrawCalls;
+                stats_.footprintDecalsSubmitted +=
+                    static_cast<std::uint64_t>(footprintBatchScratch_.indices.size() / 6u);
             }
             return hr;
         } catch (...) {
@@ -1823,6 +1874,13 @@ public:
 #else
            << " blood_drop_srv=0"
 #endif
+           << " footprint_draws=" << stats_.footprintDecalDrawCalls
+           << " footprint_decals=" << stats_.footprintDecalsSubmitted
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+           << " footprint_srv=" << (hasFootprintDecalSrv() ? 1 : 0)
+#else
+           << " footprint_srv=0"
+#endif
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
            << " audio_footsteps_enabled=" << (footstepAudioCuesEnabled() ? 1 : 0)
@@ -2065,6 +2123,8 @@ private:
     std::vector<d3d11::FieldRailTrailSegment> railTrailScratch_;
     d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv_;
     DrawBatch bloodDropBatchScratch_{};
+    d3d11::ComRef<ID3D11ShaderResourceView> footprintDecalSrv_;
+    DrawBatch footprintBatchScratch_{};
     d3d11::FieldReticleHitTimer hitTimer_{};
     d3d11::FieldScreenFlashTimer hurtFlashTimer_{};
     d3d11::FieldOutOfBoundsBannerTimer outOfBoundsBannerTimer_{};
