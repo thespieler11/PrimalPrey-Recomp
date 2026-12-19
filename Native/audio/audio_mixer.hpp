@@ -197,6 +197,13 @@ struct OutputMeterSnapshot {
     std::uint64_t clippedSamples = 0;
 };
 
+enum class OutputLimiterMode {
+    HardClip = 0, // Clamp samples strictly to [-1.0f, 1.0f]
+    SoftClip = 1, // Smooth tanh saturation into [-1.0f, 1.0f]
+};
+
+const char* outputLimiterModeName(OutputLimiterMode mode) noexcept;
+
 struct VoiceSnapshot {
     VoiceHandle handle = kInvalidVoice;
     std::string stem;
@@ -238,6 +245,11 @@ public:
     // Peak/RMS/clipping telemetry accumulated over mixed output blocks.
     virtual OutputMeterSnapshot outputMeter() const noexcept { return {}; }
     virtual void resetOutputMeter() noexcept {}
+    // Final output stage limiter mode (hard clamp vs smooth tanh soft clip).
+    virtual void setLimiterMode(OutputLimiterMode /*mode*/) noexcept {}
+    virtual OutputLimiterMode limiterMode() const noexcept {
+        return OutputLimiterMode::HardClip;
+    }
     // Update spatial/gain parameters on a live voice. Returns true if the
     // backend supports live updates and the handle is currently active.
     virtual bool updateVoiceParams(VoiceHandle /*handle*/,
@@ -428,12 +440,15 @@ public:
     float masterGain() const noexcept override { return masterGain_; }
     void setMuted(bool muted) noexcept override { muted_ = muted; }
     bool isMuted() const noexcept override { return muted_; }
+    void setLimiterMode(OutputLimiterMode mode) noexcept override { limiterMode_ = mode; }
+    OutputLimiterMode limiterMode() const noexcept override { return limiterMode_; }
 
 private:
     std::uint32_t sampleRate_ = 44100;
     ListenerState listener_{};
     float masterGain_ = 1.0f;
     bool muted_ = false;
+    OutputLimiterMode limiterMode_ = OutputLimiterMode::HardClip;
 };
 
 // Deterministic headless stereo software mixer supporting linear resampling,
@@ -458,6 +473,8 @@ public:
     bool isMuted() const noexcept override { return muted_; }
     OutputMeterSnapshot outputMeter() const noexcept override { return meter_; }
     void resetOutputMeter() noexcept override { meter_ = {}; }
+    void setLimiterMode(OutputLimiterMode mode) noexcept override { limiterMode_ = mode; }
+    OutputLimiterMode limiterMode() const noexcept override { return limiterMode_; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
@@ -539,6 +556,7 @@ private:
     ListenerState listener_{};
     float masterGain_ = 1.0f;
     bool muted_ = false;
+    OutputLimiterMode limiterMode_ = OutputLimiterMode::HardClip;
     OutputMeterSnapshot meter_{};
     VoiceHandle nextHandle_ = 1;
     std::array<Voice, kMaxVoices> voices_{};

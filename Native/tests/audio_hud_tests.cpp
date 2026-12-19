@@ -6255,6 +6255,98 @@ static void testOutputMetering() {
           "sound help documents METER");
 }
 
+static void testOutputLimiter() {
+    check(std::string(pp::audio::outputLimiterModeName(pp::audio::OutputLimiterMode::HardClip)) == "hard",
+          "outputLimiterModeName(HardClip) is hard");
+    check(std::string(pp::audio::outputLimiterModeName(pp::audio::OutputLimiterMode::SoftClip)) == "soft",
+          "outputLimiterModeName(SoftClip) is soft");
+
+    pp::audio::NullAudioBackend nullBackend;
+    check(nullBackend.limiterMode() == pp::audio::OutputLimiterMode::HardClip,
+          "NullAudioBackend defaults to HardClip");
+    nullBackend.setLimiterMode(pp::audio::OutputLimiterMode::SoftClip);
+    check(nullBackend.limiterMode() == pp::audio::OutputLimiterMode::SoftClip,
+          "NullAudioBackend stores SoftClip");
+
+    pp::audio::WasapiAudioBackend wasapi;
+    check(wasapi.limiterMode() == pp::audio::OutputLimiterMode::HardClip,
+          "WasapiAudioBackend defaults to HardClip");
+    wasapi.setLimiterMode(pp::audio::OutputLimiterMode::SoftClip);
+    check(wasapi.limiterMode() == pp::audio::OutputLimiterMode::SoftClip,
+          "WasapiAudioBackend forwards limiter mode");
+
+    pp::audio::AudioClip clip;
+    clip.stem = "limiter_tone";
+    clip.sampleRate = 44100;
+    clip.pcm.assign(128, 32767); // ~1.0f DC
+
+    // HardClip vs SoftClip on overdriven signal (masterGain = 2.0 -> pre-limit ~1.414f per channel)
+    pp::audio::SoftwareAudioMixer hardMixer(44100);
+    hardMixer.setMasterGain(2.0f);
+    pp::audio::SpatialSoundParams params{};
+    params.positional = false;
+    params.baseGain = 1.0f;
+    params.loop = true;
+    hardMixer.play(clip, params);
+    std::vector<float> hardOut;
+    hardMixer.mixFloat(16, hardOut);
+    check(hardOut[0] == 1.0f && hardOut[1] == 1.0f,
+          "HardClip clamps overdriven signal strictly to 1.0f");
+    check(hardMixer.outputMeter().clippedSamples == 32,
+          "HardClip records all pre-limit overdriven samples");
+
+    pp::audio::SoftwareAudioMixer softMixer(44100);
+    softMixer.setLimiterMode(pp::audio::OutputLimiterMode::SoftClip);
+    softMixer.setMasterGain(2.0f);
+    softMixer.play(clip, params);
+    std::vector<float> softOut;
+    softMixer.mixFloat(16, softOut);
+    const float expectedSoft = std::tanh(hardMixer.masterGain() * (32767.0f / 32768.0f));
+    check(softOut[0] < 1.0f && softOut[0] > 0.9f &&
+              std::fabs(softOut[0] - expectedSoft) < 0.01f,
+          "SoftClip applies smooth tanh saturation strictly below 1.0f");
+    check(softMixer.outputMeter().clippedSamples == 32,
+          "SoftClip still counts pre-limit overdriven samples");
+    check(softMixer.outputMeter().peakLeft < 1.0f,
+          "SoftClip peak remains strictly below 1.0f");
+
+    // Silent block yields exact 0.0f under SoftClip
+    softMixer.stopAll();
+    softMixer.mixFloat(8, softOut);
+    check(softOut[0] == 0.0f && softOut[1] == 0.0f,
+          "SoftClip preserves exact silence");
+
+    // SoundRuntime console commands
+    pp::audio::SoftwareAudioMixer cmdMixer(44100);
+    pp::audio::SoundRuntime runtime(cmdMixer);
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound limiter", &msg), "sound limiter query succeeds");
+    check(msg == "Output limiter: hard", "sound limiter default reports hard");
+    check(runtime.executeConsoleCommand("sound limiter soft", &msg), "sound limiter soft succeeds");
+    check(msg == "Output limiter: soft" &&
+              cmdMixer.limiterMode() == pp::audio::OutputLimiterMode::SoftClip,
+          "sound limiter soft switches mixer to SoftClip");
+    check(runtime.executeConsoleCommand("sound limiter toggle", &msg), "sound limiter toggle succeeds");
+    check(msg == "Output limiter: hard" &&
+              cmdMixer.limiterMode() == pp::audio::OutputLimiterMode::HardClip,
+          "sound limiter toggle flips back to HardClip");
+    check(runtime.executeConsoleCommand("sound limiter tanh", &msg), "sound limiter tanh alias succeeds");
+    check(cmdMixer.limiterMode() == pp::audio::OutputLimiterMode::SoftClip,
+          "sound limiter tanh sets SoftClip");
+    check(runtime.executeConsoleCommand("sound limiter clip", &msg), "sound limiter clip alias succeeds");
+    check(cmdMixer.limiterMode() == pp::audio::OutputLimiterMode::HardClip,
+          "sound limiter clip sets HardClip");
+    check(!runtime.executeConsoleCommand("sound limiter bogus", &msg),
+          "sound limiter invalid arg returns false");
+    check(msg.find("Usage: sound limiter") != std::string::npos,
+          "sound limiter invalid arg prints usage");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds for limiter");
+    check(msg.find("LIMITER [hard|soft|clip|tanh|toggle]") != std::string::npos,
+          "sound help documents LIMITER");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6298,6 +6390,7 @@ int main(int argc, char** argv) {
         testSoundAllTargetSymmetry();
         testOutputMuteAndMasterGain();
         testOutputMetering();
+        testOutputLimiter();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

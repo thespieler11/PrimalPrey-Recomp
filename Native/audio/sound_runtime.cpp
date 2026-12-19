@@ -1044,7 +1044,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " INFO <id|all|stem> - Shows detailed playback state for playing sound(s)\n"
        << " MUTE [on|off|toggle] - Toggles or sets non-destructive output mute\n"
        << " MASTER [gain] - Queries or sets master output gain [0.0..4.0]\n"
-       << " METER [reset] - Shows or resets output peak/RMS/clip telemetry";
+       << " METER [reset] - Shows or resets output peak/RMS/clip telemetry\n"
+       << " LIMITER [hard|soft|clip|tanh|toggle] - Shows or sets output limiter mode";
     return ss.str();
 }
 
@@ -2690,6 +2691,31 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                    << " frames=" << m.mixedFrames
                    << " clipped=" << m.clippedSamples;
                 *outMessage = ss.str();
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "limiter") {
+            if (tokens.size() == 3) {
+                const std::string_view arg = tokens[2];
+                if (arg == "hard" || arg == "clip") {
+                    backend_.setLimiterMode(OutputLimiterMode::HardClip);
+                } else if (arg == "soft" || arg == "tanh") {
+                    backend_.setLimiterMode(OutputLimiterMode::SoftClip);
+                } else if (arg == "toggle") {
+                    const auto next = (backend_.limiterMode() == OutputLimiterMode::SoftClip)
+                                          ? OutputLimiterMode::HardClip
+                                          : OutputLimiterMode::SoftClip;
+                    backend_.setLimiterMode(next);
+                } else {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound limiter [hard|soft|clip|tanh|toggle]";
+                    }
+                    return false;
+                }
+            }
+            if (outMessage) {
+                *outMessage = std::string("Output limiter: ") +
+                              outputLimiterModeName(backend_.limiterMode());
             }
             return true;
         }

@@ -59,6 +59,8 @@ public:
     bool isMuted() const noexcept override;
     OutputMeterSnapshot outputMeter() const noexcept override;
     void resetOutputMeter() noexcept override;
+    void setLimiterMode(OutputLimiterMode mode) noexcept override;
+    OutputLimiterMode limiterMode() const noexcept override;
     bool updateVoiceParams(VoiceHandle handle,
                            const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;

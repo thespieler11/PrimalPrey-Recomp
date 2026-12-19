@@ -1552,3 +1552,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 82)
 - Build `2451` (`Run-AudioHud.ps1 -Action build -Num 2451`): built Release x64 targets cleanly (`Exit=0`, `3.64s`).
 - Full CTest `2452` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+
+
+## Implemented (Turn 83)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added `OutputLimiterMode` (`HardClip`, `SoftClip`), `outputLimiterModeName()`, and virtual `IAudioBackend::setLimiterMode(OutputLimiterMode)` / `limiterMode() const` with default no-op / `HardClip` implementations.
+- Implemented mode storage on `NullAudioBackend` and `SoftwareAudioMixer` (`mixFloat()` applies strict `[-1.0f, 1.0f]` clamping for `HardClip` and smooth `std::tanh` saturation clamped to `[-1.0f, 1.0f]` for `SoftClip`, while still counting pre-limit overdriven samples in `clippedSamples`).
+- Forwarded `setLimiterMode()` / `limiterMode()` on `WasapiAudioBackend` under `mixerMutex_`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND LIMITER [hard|soft|clip|tanh|toggle]` console command (no-arg reports current mode; `hard`/`clip` selects `HardClip`, `soft`/`tanh` selects `SoftClip`, `toggle` flips modes; invalid tokens return usage error).
+- Updated `formatSoundHelp()` to document `LIMITER [hard|soft|clip|tanh|toggle]`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testOutputLimiter()` covering `outputLimiterModeName()`, `NullAudioBackend`, `WasapiAudioBackend` forwarding, `SoftwareAudioMixer` `HardClip` vs `SoftClip` saturation/peak/overdrive telemetry/silence preservation, `SoundRuntime` `sound limiter` command handling and validation, and `sound help` documentation.
+
+## Verification (Turn 83)
+- Build `2453` (`Run-AudioHud.ps1 -Action build -Num 2453`): built Release x64 targets cleanly (`Exit=0`, `12.28s`).
+- CTest `2454`: `81/82` passed; fixed non-positional expected reference value in `testOutputLimiter()`.
+- Rebuild `2455` (`Run-AudioHud.ps1 -Action build -Num 2455`): built Release x64 targets cleanly (`Exit=0`, `3.61s`).
+- Full CTest `2456` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).

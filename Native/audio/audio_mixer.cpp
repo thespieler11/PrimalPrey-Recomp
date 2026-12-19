@@ -60,6 +60,14 @@ const char* audioCueCategoryName(AudioCueCategory category) noexcept {
     }
 }
 
+const char* outputLimiterModeName(OutputLimiterMode mode) noexcept {
+    switch (mode) {
+    case OutputLimiterMode::SoftClip: return "soft";
+    case OutputLimiterMode::HardClip:
+    default:                          return "hard";
+    }
+}
+
 AudioCueCategory classifyWavStem(std::string_view wavName) {
     const std::string s = normalizeWavStem(wavName);
     if (s.empty()) return AudioCueCategory::Unknown;
@@ -1135,8 +1143,13 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
         float& r = outInterleaved[i * 2 + 1];
         if (std::fabs(l) > 1.0f) ++meter_.clippedSamples;
         if (std::fabs(r) > 1.0f) ++meter_.clippedSamples;
-        l = clampf(l, -1.0f, 1.0f);
-        r = clampf(r, -1.0f, 1.0f);
+        if (limiterMode_ == OutputLimiterMode::SoftClip) {
+            l = clampf(std::tanh(l), -1.0f, 1.0f);
+            r = clampf(std::tanh(r), -1.0f, 1.0f);
+        } else {
+            l = clampf(l, -1.0f, 1.0f);
+            r = clampf(r, -1.0f, 1.0f);
+        }
         const float absL = std::fabs(l);
         const float absR = std::fabs(r);
         if (absL > meter_.peakLeft) meter_.peakLeft = absL;
