@@ -1,5 +1,22 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Parse `Dinosaurs.sss` `FootSound00..03` / `SplashSound00..01` into `DinosaurSpec` & `WildlifeSpeciesTuning`)
+- **Changed:**
+  - `Native/core/sound_refs.cpp`: removed duplicate `#include <algorithm>`.
+  - `Native/core/hunt.hpp`:
+    - Added `DinosaurSpec::footSounds` (`std::array<std::string, kOriginalSoundMaxDinoFootSounds>`, exe `0x0044A430..0x0044A5F7`, `0x0044A4B6: cmp [ebp-0x18], 4`) and `DinosaurSpec::splashSounds` (`std::array<std::string, 2>`), plus `resolveFootSounds()` / `resolveSplashSounds()` filtering empty and `"none"` entries (e.g., `Quetzalcoatlus`).
+    - Populated `footSounds` / `splashSounds` from `"footsound00".."footsound03"` and `"splashsound00".."splashsound01"` in `parseDinosaurScript`.
+  - `Native/core/wildlife.hpp`: added `#include <string>` and `footSounds` / `splashSounds` vectors on `WildlifeSpeciesTuning`.
+  - `Native/renderer/field_runtime.hpp`: copied `spec->resolveFootSounds()` and `spec->resolveSplashSounds()` into `WildlifeSpeciesTuning` in `makeDefaultSpeciesTuning`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 69 verifying `Triceratops` (`FootSound00..03` capped at 4 ignoring `FootSound04`, `SplashSound00..01`), `Quetzalcoatlus` (`"none"` filtered to empty), and transfer through `makeDefaultSpeciesTuning`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2981` (`x64 Release build`): failed on missing `#include <string>` in `wildlife.hpp` (fixed immediately).
+  - `2982` (`x64 Release build`): `Exit=0`, `19.71s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2983` (`x64 Release test`): `Exit=0`, `22.17s` (`22.10s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2984` (`Win32 Release build`): `Exit=0`, `11.84s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2985` (`Win32 Release test`): cancelled after 120s pre-lock stall (no output files written).
+  - `2986` (`Win32 Release test`): `Exit=0`, `2.37s` (`2.30s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+
 ## 2026-12-19 (Centralize `kOriginalSoundMaxDinoFootSounds` / `computeAudioDistance`; add `collectDinoFootSoundReferences`)
 - **Changed:**
   - `Native/core/sound_refs.hpp` & `Native/core/sound_refs.cpp`:
@@ -13,6 +30,8 @@
 - **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
   - `2977` (`x64 Release build`): `Exit=0`, `22.46s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
   - `2978` (`x64 Release test`): `Exit=0`, `22.31s` (`22.25s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2979` (`Win32 Release build`): `Exit=0`, `11.83s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2980` (`Win32 Release test`): `Exit=0`, `3.44s` (`3.36s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
 
 ## 2026-12-19 (Align default `AudioSpatialParams::maxDistance` with `kSoundCullDistance` `400.0f`; add `computeVoiceSpatialGain` and `clampDinoFootSoundCount`)
 - **Changed:**

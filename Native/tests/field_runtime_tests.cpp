@@ -5765,6 +5765,68 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(capped[3].key == "FootSound03");
     }
 
+    // 69. Dinosaurs.sss FootSound00..03 (capped at 4, exe 0x0044A4B6) & SplashSound00..01
+    //     parsing + transfer into WildlifeSpeciesTuning.
+    {
+        const std::string_view kSoundDinoSss = R"(
+OBJECT Dinosaur
+{
+    set FootSound00 "As-footstep-small01"
+    set FootSound01 "As-footstep-small02"
+    set SplashSound00 "As-footstep-small-water01"
+    set SplashSound01 "As-footstep-small-water02"
+}
+OBJECT Triceratops:Dinosaur
+{
+    set FootSound00 "As-footstep-big01"
+    set FootSound01 "As-footstep-big02"
+    set FootSound02 "As-footstep-big03"
+    set FootSound03 "As-footstep-big04"
+    set FootSound04 "As-footstep-ignored05"
+    set SplashSound00 "As-footstep-big-water01"
+    set SplashSound01 "As-footstep-big-water02"
+}
+OBJECT Quetzalcoatlus:Dinosaur
+{
+    set FootSound00 "none"
+    set FootSound01 "none"
+    set SplashSound00 "none"
+    set SplashSound01 "none"
+}
+)";
+        const pp::DinosaurScript parsed = pp::parseDinosaurScript(kSoundDinoSss);
+        const pp::DinosaurSpec* trike = parsed.findByName("Triceratops");
+        const pp::DinosaurSpec* quetz = parsed.findByName("Quetzalcoatlus");
+        FR_REQUIRE(trike != nullptr && quetz != nullptr);
+
+        const std::vector<std::string> trikeFeet = trike->resolveFootSounds();
+        FR_REQUIRE(trikeFeet.size() == pp::kOriginalSoundMaxDinoFootSounds);
+        FR_REQUIRE(trikeFeet[0] == "As-footstep-big01");
+        FR_REQUIRE(trikeFeet[3] == "As-footstep-big04");
+        const std::vector<std::string> trikeSplash = trike->resolveSplashSounds();
+        FR_REQUIRE(trikeSplash.size() == 2u);
+        FR_REQUIRE(trikeSplash[0] == "As-footstep-big-water01");
+        FR_REQUIRE(trikeSplash[1] == "As-footstep-big-water02");
+
+        FR_REQUIRE(quetz->resolveFootSounds().empty());
+        FR_REQUIRE(quetz->resolveSplashSounds().empty());
+
+        pp::HuntDinosaurSpawn spawn{};
+        spawn.species = pp::DinosaurSpecies::Triceratops;
+        spawn.speciesName = "Triceratops";
+        const pp::WildlifeSpeciesTuning tuning =
+            pp::makeDefaultSpeciesTuning(spawn, trike, nullptr, 12);
+        FR_REQUIRE(tuning.footSounds.size() == pp::kOriginalSoundMaxDinoFootSounds);
+        FR_REQUIRE(tuning.footSounds[0] == "As-footstep-big01");
+        FR_REQUIRE(tuning.splashSounds.size() == 2u);
+        FR_REQUIRE(tuning.splashSounds[1] == "As-footstep-big-water02");
+
+        const pp::WildlifeSpeciesTuning silentTuning =
+            pp::makeDefaultSpeciesTuning(spawn, quetz, nullptr, 12);
+        FR_REQUIRE(silentTuning.footSounds.empty());
+        FR_REQUIRE(silentTuning.splashSounds.empty());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -2,6 +2,7 @@
 
 #include "core/catalog.hpp"
 #include "core/dino_placements.hpp"
+#include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "core/zone.hpp"
 
@@ -989,6 +990,10 @@ struct DinosaurSpec {
     std::array<std::string, 3> femaleSkins{};  // FemaleSkin00..02
     std::array<std::string, 3> corpseSkins{};  // CorpseSkin00..02
     std::array<std::string, 3> holoSkins{};    // HoloSkin00..02
+    // SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6: cmp [ebp-0x18], 4):
+    // FootSound00..03 capped at kOriginalSoundMaxDinoFootSounds (4).
+    std::array<std::string, kOriginalSoundMaxDinoFootSounds> footSounds{};
+    std::array<std::string, 2> splashSounds{}; // SplashSound00..01 from Dinosaurs.sss
     std::string standAnim;                     // Animstand
     std::map<std::string, std::string> resolvedFields;
 
@@ -1004,6 +1009,30 @@ struct DinosaurSpec {
 
     std::vector<HuntSkinOverride> resolveHoloSkinOverrides() const {
         return resolveSkinOverrides(holoSkins);
+    }
+
+    // Returns non-empty, non-"none" FootSound00..03 names in slot order (max 4).
+    std::vector<std::string> resolveFootSounds() const {
+        std::vector<std::string> out;
+        out.reserve(kOriginalSoundMaxDinoFootSounds);
+        for (const auto& name : footSounds) {
+            if (!detail::hunt::isNoneOrEmpty(name)) {
+                out.push_back(name);
+            }
+        }
+        return out;
+    }
+
+    // Returns non-empty, non-"none" SplashSound00..01 names in slot order.
+    std::vector<std::string> resolveSplashSounds() const {
+        std::vector<std::string> out;
+        out.reserve(splashSounds.size());
+        for (const auto& name : splashSounds) {
+            if (!detail::hunt::isNoneOrEmpty(name)) {
+                out.push_back(name);
+            }
+        }
+        return out;
     }
 
 private:
@@ -1310,6 +1339,20 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
             }
             if (const auto it = obj.fieldsLower.find(kHoloSkinKeys[i]); it != obj.fieldsLower.end()) {
                 spec.holoSkins[i] = detail::hunt::sssValueToString(it->second);
+            }
+        }
+        constexpr std::array<const char*, kOriginalSoundMaxDinoFootSounds> kFootSoundKeys = {
+            "footsound00", "footsound01", "footsound02", "footsound03"};
+        for (std::size_t i = 0u; i < kOriginalSoundMaxDinoFootSounds; ++i) {
+            if (const auto it = obj.fieldsLower.find(kFootSoundKeys[i]); it != obj.fieldsLower.end()) {
+                spec.footSounds[i] = detail::hunt::sssValueToString(it->second);
+            }
+        }
+        constexpr std::array<const char*, 2> kSplashSoundKeys = {
+            "splashsound00", "splashsound01"};
+        for (std::size_t i = 0u; i < kSplashSoundKeys.size(); ++i) {
+            if (const auto it = obj.fieldsLower.find(kSplashSoundKeys[i]); it != obj.fieldsLower.end()) {
+                spec.splashSounds[i] = detail::hunt::sssValueToString(it->second);
             }
         }
         if (const auto it = obj.fieldsLower.find("animstand"); it != obj.fieldsLower.end()) {

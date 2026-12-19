@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -331,6 +332,9 @@ struct WildlifeSpeciesTuning {
     std::int32_t killAnimType = 0;         // SPlayer::vtable[40] (0x004B6173) killer type via 0x450900 (0, 1, or 2)
     float deathDropSoundDelay = 0.0f;      // Dinosaurs.sss DeathDropSoundDelay (seconds)
     float treeColDistance = 6.0f;          // Dinosaurs.sss TreeColDistance (meters; Dinosaur base line 27 = 6.0)
+    // SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6): FootSound00..03 (max 4) & SplashSound00..01.
+    std::vector<std::string> footSounds{};
+    std::vector<std::string> splashSounds{};
     bool immuneToDamage = false;
     bool immuneToSleep = false;
 

@@ -1,7 +1,6 @@
 #include "core/sound_refs.hpp"
 #include <algorithm>
 #include <locale>
-#include <algorithm>
 #include <set>
 #include <sstream>
 

@@ -916,6 +916,8 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
             spec->deathDropSoundDelay >= 0.0f) {
             t.deathDropSoundDelay = spec->deathDropSoundDelay;
         }
+        t.footSounds = spec->resolveFootSounds();
+        t.splashSounds = spec->resolveSplashSounds();
         if (spec->hasTreeColDistance && std::isfinite(spec->treeColDistance) && spec->treeColDistance >= 0.0f) {
             t.treeColDistance = spec->treeColDistance;
         }
