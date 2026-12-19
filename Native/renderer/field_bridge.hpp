@@ -137,6 +137,7 @@ struct FieldBridgeStats {
     std::uint64_t audioLoopsStopped = 0u;
     std::uint64_t audioPlayerHurtCues = 0u;
     std::uint64_t audioPlayerDeathCues = 0u;
+    std::uint64_t audioPlayerFootstepCues = 0u;
     std::uint64_t audioDinosaurCallCues = 0u;
     std::uint64_t audioWeaponLoopCues = 0u;
     std::uint64_t audioWavDurationHits = 0u;
@@ -1694,6 +1695,7 @@ private:
         stats_.audioLoopsStopped = aStats.loopsStopped;
         stats_.audioPlayerHurtCues = aStats.playerHurtCues;
         stats_.audioPlayerDeathCues = aStats.playerDeathCues;
+        stats_.audioPlayerFootstepCues = aStats.playerFootstepCues;
         stats_.audioDinosaurCallCues = aStats.dinosaurCallCues;
         stats_.audioWeaponLoopCues = aStats.weaponLoopCues;
         stats_.audioWavDurationHits = aStats.wavDurationHits;

@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire walk-frame water/dry footstep surface classification into `FieldRuntime` & `FieldBridgeStats`)
+- **Added / Wired:**
+  - `Native/core/sound_refs.hpp`:
+    - Added `classifyPlayerFootstepSurface(bool hasWater, float waterDepth)` mapping `hasWater && waterDepth > 0.0f` to `PlayerFootstepSurface::Water` (slots `2..3`, `"footstep-water01/02"`) and everything else (including zero/negative/NaN depth) to `PlayerFootstepSurface::Default` (slots `0..1`, `"footstep01/02"`). Mud (`4..5`), Stone (`6..7`), and Quicksand (`8`) surface-material classification remain pending exe parity.
+  - `Native/core/field_session.hpp`:
+    - Added optional `PlayerFootstepSurface footstepSurface = PlayerFootstepSurface::Default` parameter to `makeFieldPlayerPose(Point, const CameraPose&, GroundStance, bool, Point, PlayerFootstepSurface)`.
+  - `Native/renderer/field_runtime.hpp`:
+    - Wired `classifyPlayerFootstepSurface(walkFrame.hasWater, walkFrame.waterDepth)` into `FieldRuntime::stepWithWalkFrame`.
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `FieldBridgeStats::audioPlayerFootstepCues` populated from `audioRouter_.stats().playerFootstepCues`.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Added block 62 verifying `classifyPlayerFootstepSurface` edge cases (dry, zero/negative/NaN water depth, positive water depth), `makeFieldPlayerPose` carrying `footstepSurface`, and `FieldRuntime::stepWithWalkFrame` emitting `"footstep01"` (slot `0`) on dry ground and `"footstep-water02"` (slot `3`) in water when `emitFootstepAudioCues = true`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2949` (`x64 Release build`): `Exit=1`, `20.5s` (caught wrong `FieldRuntime::create` signature and `FieldObjectiveSpec` field names in new block 62; fixed to use `buildSyntheticOutdoorZone()` + `WalkRuntime` + `ObjectiveRole::Required`).
+  - `2950` (`x64 Release build`): `Exit=0`, `9.8s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2951` (`x64 Release test`): `Exit=0`, `21.21s`, archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2952` (`Win32 Release build`): `Exit=0`, `11.47s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2953` (`Win32 Release test`): `Exit=0`, `3.48s`, archive manifest verified, **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** `Mud`/`Stone`/`Quicksand` terrain-material classification for `PlayerFootstepSurface`, `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `PlayerSounds` footsteps `0..7` and quicksand `8` slot mapping into `sound_refs`, `AudioCueRouter`, and opt-in `FieldSession`)
 - **Added / Wired:**
   - `Native/core/sound_refs.hpp`:

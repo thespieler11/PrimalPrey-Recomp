@@ -5473,6 +5473,78 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(router.stats().playerDeathCues == 0u);
     }
 
+    // 62) Walk-frame water/dry surface classification wired into makeFieldPlayerPose & FieldRuntime::stepWithWalkFrame.
+    {
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(false, 0.0f) == pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(false, 1.5f) == pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(true, 0.0f) == pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(true, -0.25f) == pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(true, std::numeric_limits<float>::quiet_NaN()) ==
+                   pp::PlayerFootstepSurface::Default);
+        FR_REQUIRE(pp::classifyPlayerFootstepSurface(true, 0.4f) == pp::PlayerFootstepSurface::Water);
+
+        pp::CameraPose cam{};
+        cam.eye = pp::Point{0.0f, 1.7f, 0.0f};
+        cam.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        const pp::FieldPlayerPose dryPose = pp::makeFieldPlayerPose(
+            pp::Point{0.0f, 0.0f, 0.0f}, cam, pp::GroundStance::Standing, false,
+            pp::Point{0.0f, 0.0f, 0.0f}, pp::classifyPlayerFootstepSurface(false, 0.0f));
+        FR_REQUIRE(dryPose.footstepSurface == pp::PlayerFootstepSurface::Default);
+        const pp::FieldPlayerPose wetPose = pp::makeFieldPlayerPose(
+            pp::Point{0.0f, 0.0f, 0.0f}, cam, pp::GroundStance::Standing, false,
+            pp::Point{0.0f, 0.0f, 0.0f}, pp::classifyPlayerFootstepSurface(true, 0.35f));
+        FR_REQUIRE(wetPose.footstepSurface == pp::PlayerFootstepSurface::Water);
+
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map);
+        pp::FieldRuntimeConfig rtCfg{};
+        rtCfg.session.player.emitFootstepAudioCues = true;
+        rtCfg.session.player.footstepStrideMeters = 1.0f;
+        rtCfg.session.mission.missionId = "footstep_walk_frame";
+        rtCfg.session.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        rtCfg.session.mission.objectives = {obj};
+        rtCfg.missionOverride = rtCfg.session.mission;
+        pp::FieldRuntime runtime =
+            pp::FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, rtCfg);
+
+        pp::AudioCueRouter router;
+        auto stepWalk = [&](float z, bool hasWater, float waterDepth) {
+            pp::ZoneWalkFrame wf{};
+            wf.walk.step.clampedDtSeconds = 0.05f;
+            wf.footPosition = pp::Point{0.0f, 0.0f, z};
+            wf.cameraPose.eye = pp::Point{0.0f, 1.7f, z};
+            wf.cameraPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            wf.hasWater = hasWater;
+            wf.waterDepth = waterDepth;
+            const auto tick = runtime.stepWithWalkFrame(
+                wf, pp::GroundStance::Standing, walkRuntime.session().sampler(), {}, 0.05f);
+            for (const auto& cue : tick.sim.audioCues) {
+                (void)router.submitCue(cue);
+            }
+            return tick;
+        };
+
+        // Initial pose establishes prevPose -> no cue.
+        FR_REQUIRE(stepWalk(0.0f, false, 0.0f).sim.audioCues.empty());
+
+        // Dry travel 1.0m -> slot 0 ("footstep01").
+        const auto dryTick = stepWalk(1.0f, false, 0.0f);
+        FR_REQUIRE(dryTick.sim.audioCues.size() == 1u);
+        FR_REQUIRE(dryTick.sim.audioCues[0].soundSlot == 0u);
+        FR_REQUIRE(std::string_view(dryTick.sim.audioCues[0].soundName) == "footstep01");
+
+        // Wet travel 1.0m (alternate=true) -> slot 3 ("footstep-water02").
+        const auto wetTick = stepWalk(2.0f, true, 0.25f);
+        FR_REQUIRE(wetTick.sim.audioCues.size() == 1u);
+        FR_REQUIRE(wetTick.sim.audioCues[0].soundSlot == 3u);
+        FR_REQUIRE(std::string_view(wetTick.sim.audioCues[0].soundName) == "footstep-water02");
+        FR_REQUIRE(router.stats().playerFootstepCues == 2u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

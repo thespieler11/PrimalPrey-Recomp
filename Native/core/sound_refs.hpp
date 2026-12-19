@@ -236,4 +236,15 @@ inline constexpr std::string_view resolvePlayerFootstepSoundName(PlayerFootstepS
     return resolvePlayerSoundName(selectPlayerFootstepSoundSlot(surface, alternate));
 }
 
+// Minimal surface classification from walk terrain/water state.
+// Maps positive water depth to Water (slots 2..3) and everything else to Default (slots 0..1).
+// Mud (4..5), Stone (6..7), and Quicksand (8) material classification remain pending exe parity.
+inline constexpr PlayerFootstepSurface classifyPlayerFootstepSurface(bool hasWater,
+                                                                     float waterDepth) noexcept {
+    if (hasWater && waterDepth > 0.0f) {
+        return PlayerFootstepSurface::Water;
+    }
+    return PlayerFootstepSurface::Default;
+}
+
 } // namespace pp

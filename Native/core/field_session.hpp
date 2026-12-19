@@ -558,7 +558,9 @@ inline FieldPlayerPose makeFieldPlayerPose(Point footPosition,
                                            const CameraPose& cameraPose,
                                            GroundStance stance = GroundStance::Standing,
                                            bool hasExplicitVelocity = false,
-                                           Point velocity = Point{0.0f, 0.0f, 0.0f}) noexcept {
+                                           Point velocity = Point{0.0f, 0.0f, 0.0f},
+                                           PlayerFootstepSurface footstepSurface =
+                                               PlayerFootstepSurface::Default) noexcept {
     FieldPlayerPose pose{};
     pose.present = true;
     pose.footPosition = footPosition;
@@ -567,6 +569,7 @@ inline FieldPlayerPose makeFieldPlayerPose(Point footPosition,
     pose.hasExplicitVelocity = hasExplicitVelocity;
     pose.velocity = velocity;
     pose.stance = stance;
+    pose.footstepSurface = footstepSurface;
     return pose;
 }
 

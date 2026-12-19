@@ -1335,7 +1335,8 @@ public:
 
         FieldSessionInput sessionIn{};
         sessionIn.player = makeFieldPlayerPose(
-            walkFrame.footPosition, walkFrame.cameraPose, stance, hasVel, playerVel);
+            walkFrame.footPosition, walkFrame.cameraPose, stance, hasVel, playerVel,
+            classifyPlayerFootstepSurface(walkFrame.hasWater, walkFrame.waterDepth));
         sessionIn.weapon = input.weapon;
         sessionIn.weapon.focused = input.focused && input.weapon.focused;
         sessionIn.hasRayOverride = input.hasRayOverride;
