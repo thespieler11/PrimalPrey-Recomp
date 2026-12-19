@@ -19543,13 +19543,15 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(reloaded.selectProfile("RaptorHunter"), "reloaded reselect RaptorHunter failed");
         pp::require(reloaded.openTrophyRoom(), "reloaded openTrophyRoom failed");
         const UiDrawList preTrophy = reloaded.buildDrawList(640.0f, 480.0f);
-        if (!preTrophy.hitRegions.empty() && preTrophy.hitRegions[0].itemId.rfind("trophy", 0) == 0) {
+        pp::require(!preTrophy.hitRegions.empty() && preTrophy.hitRegions[0].itemId.rfind("Trophy-", 0) == 0,
+                    "TrophyRoom must expose at least one Trophy-* plaque hit region");
+        {
             pp::ui::LiveMenuInputEvent clickTrophy;
             clickTrophy.hasMousePos = true;
             clickTrophy.mouseClick = true;
             clickTrophy.mouseX = preTrophy.hitRegions[0].rect.x + 8.0f;
             clickTrophy.mouseY = preTrophy.hitRegions[0].rect.y + 8.0f;
-            reloaded.handleInput(clickTrophy);
+            reloaded.handleInput(clickTrophy, 640.0f, 480.0f);
         }
         const UiDrawList narrowTrophy = reloaded.buildDrawList(640.0f, 480.0f);
         const UiDrawPrimitive* trophyDetail = nullptr;
@@ -19559,26 +19561,28 @@ void testLiveMenuEndToEndPlayableLoop() {
                 break;
             }
         }
-        if (trophyDetail != nullptr) {
-            pp::require(trophyDetail->rect.y + trophyDetail->rect.h <= 384.0f,
-                        "TrophyRoom detail panel must fit above action buttons at 640x480");
-            for (const auto& h : narrowTrophy.hitRegions) {
-                if (h.itemId.rfind("trophy", 0) == 0) {
-                    pp::require(h.rect.x + h.rect.w <= trophyDetail->rect.x,
-                                "TrophyRoom plaque must not overlap detail panel at 640x480");
-                }
+        pp::require(trophyDetail != nullptr,
+                    "Clicking Trophy-* plaque must open trophy_detail at 640x480");
+        pp::require(trophyDetail->rect.y + trophyDetail->rect.h <= 384.0f,
+                    "TrophyRoom detail panel must fit above action buttons at 640x480");
+        for (const auto& h : narrowTrophy.hitRegions) {
+            if (h.itemId.rfind("Trophy-", 0) == 0) {
+                pp::require(h.rect.x + h.rect.w <= trophyDetail->rect.x,
+                            "TrophyRoom plaque must not overlap detail panel at 640x480");
             }
         }
 
         pp::require(reloaded.openDinopedia(), "reloaded openDinopedia failed");
         const UiDrawList preDino = reloaded.buildDrawList(640.0f, 480.0f);
-        if (!preDino.hitRegions.empty()) {
+        pp::require(!preDino.hitRegions.empty(),
+                    "Dinopedia must expose at least one card hit region");
+        {
             pp::ui::LiveMenuInputEvent clickDino;
             clickDino.hasMousePos = true;
             clickDino.mouseClick = true;
             clickDino.mouseX = preDino.hitRegions[0].rect.x + 8.0f;
             clickDino.mouseY = preDino.hitRegions[0].rect.y + 8.0f;
-            reloaded.handleInput(clickDino);
+            reloaded.handleInput(clickDino, 640.0f, 480.0f);
         }
         const UiDrawList narrowDino = reloaded.buildDrawList(640.0f, 480.0f);
         const UiDrawPrimitive* dinoDetail = nullptr;
@@ -19588,14 +19592,14 @@ void testLiveMenuEndToEndPlayableLoop() {
                 break;
             }
         }
-        if (dinoDetail != nullptr) {
-            pp::require(dinoDetail->rect.y + dinoDetail->rect.h <= 384.0f,
-                        "Dinopedia detail panel must fit above action buttons at 640x480");
-            for (const auto& h : narrowDino.hitRegions) {
-                if (h.rect.y < 360.0f) {
-                    pp::require(h.rect.x + h.rect.w <= dinoDetail->rect.x,
-                                "Dinopedia card must not overlap detail panel at 640x480");
-                }
+        pp::require(dinoDetail != nullptr,
+                    "Clicking Dinopedia card must open dino_detail at 640x480");
+        pp::require(dinoDetail->rect.y + dinoDetail->rect.h <= 384.0f,
+                    "Dinopedia detail panel must fit above action buttons at 640x480");
+        for (const auto& h : narrowDino.hitRegions) {
+            if (h.rect.y < 360.0f) {
+                pp::require(h.rect.x + h.rect.w <= dinoDetail->rect.x,
+                            "Dinopedia card must not overlap detail panel at 640x480");
             }
         }
     }
