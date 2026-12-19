@@ -15640,6 +15640,272 @@ void testFrameLimiterModesAndBudgetStatsPercentileReset() {
     }
 }
 
+void testWin32DpiDisplayMinimizeDuringPauseSettingsOverlay() {
+    using namespace pp::app;
+
+    auto packSize = [](std::int32_t w, std::int32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(w) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(h) & 0xFFFFu) << 16));
+    };
+    auto packDpi = [](std::int32_t x, std::int32_t y) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+    };
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pause_dpi_display";
+    entry.selection.title = "Pause DPI Display";
+    entry.selection.zoneFile = "flat.z";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+
+    // Open settings overlay in PauseMenu and stage dirty edits.
+    CHECK(host.driver().activateMenuItemId("settings"));
+    host.driver().settingsModel().syncFromShell(host.driver().controller().shell());
+    host.driver().settingsModel().setVerticalFovDegrees(82.0f);
+    host.driver().settingsModel().setMouseSensitivity(0.14f, 0.12f);
+    CHECK(host.driver().controller().isSettingsOpen());
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(host.windowPump().isFocused());
+
+    // Initial size -> 1280x720.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1280, 720));
+    const auto rInit = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(rInit.displayResized && rInit.clientWidth == 1280 && rInit.clientHeight == 720);
+    CHECK(!host.isMinimized());
+
+    // WM_DPICHANGED (144 = 150%) + WM_DISPLAYCHANGE (2560x1440) during open dirty PauseMenu overlay.
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packSize(2560, 1440));
+    const auto rDpiDisp = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(rDpiDisp.dpiChanged && rDpiDisp.dpiX == 144 && rDpiDisp.dpiY == 144);
+    CHECK(rDpiDisp.displayChanged && rDpiDisp.displayChangeWidth == 2560 && rDpiDisp.displayChangeHeight == 1440);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5, 1e-4));
+    CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(host.driver().controller().isSettingsOpen());
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(approxEq(host.driver().settingsModel().working().display.verticalFovDegrees, 82.0, 1e-4));
+    CHECK(approxEq(host.driver().settingsModel().working().sensitivity.mouseYawDegPerCount, 0.14, 1e-4));
+    CHECK(host.windowPump().isFocused());
+
+    // Minimize -> focus/dirty edits preserved, minimized=true, client dimensions not clobbered.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    const auto rMin = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(host.isMinimized());
+    CHECK(!rMin.displayResized);
+    CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(host.driver().controller().isSettingsOpen());
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(host.windowPump().isFocused());
+
+    // Restore to 1920x1080 -> prevClientSize reflects pre-minimize 1280x720, dirty edits intact.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1920, 1080));
+    const auto rRest = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(!host.isMinimized());
+    CHECK(rRest.displayResized);
+    CHECK(rRest.prevClientWidth == 1280 && rRest.prevClientHeight == 720);
+    CHECK(rRest.clientWidth == 1920 && rRest.clientHeight == 1080);
+    CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(host.driver().controller().isSettingsOpen());
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(approxEq(host.driver().settingsModel().working().display.verticalFovDegrees, 82.0, 1e-4));
+    CHECK(approxEq(host.driver().settingsModel().working().sensitivity.mouseYawDegPerCount, 0.14, 1e-4));
+    CHECK(host.windowPump().isFocused());
+}
+
+void testHudViewStateAndStatusLineAcrossAllStatesAndDevices() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_all_states";
+    entry.selection.title = "Hud All States";
+    entry.selection.zoneFile = "flat.z";
+    driver.controller().setCatalog({entry});
+
+    auto checkBothDevices = [&](AppState expectedState, const char* expectedTag) {
+        const auto kb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        const auto pad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(kb.state == expectedState);
+        CHECK(pad.state == expectedState);
+        CHECK(std::string(kb.layoutTag) == expectedTag);
+        CHECK(kb.promptDevice == PromptDeviceFamily::KeyboardMouse);
+        CHECK(pad.promptDevice == PromptDeviceFamily::Gamepad);
+
+        const std::string kbStatus = formatShellHudStatusLine(kb);
+        const std::string padStatus = formatShellHudStatusLine(pad);
+        CHECK(kbStatus.find(std::string("state=") + appStateName(expectedState)) != std::string::npos);
+        CHECK(kbStatus.find(std::string("tag=") + expectedTag) != std::string::npos);
+        CHECK(padStatus.find(std::string("state=") + appStateName(expectedState)) != std::string::npos);
+
+        if (expectedState == AppState::LiveHunt) {
+            CHECK(!kb.weaponSlotHints.empty());
+            CHECK(!pad.weaponSlotHints.empty());
+            CHECK(!kb.weaponSlotBarText.empty());
+            CHECK(!pad.weaponSlotBarText.empty());
+        } else {
+            CHECK(kb.weaponSlotHints.empty());
+            CHECK(pad.weaponSlotHints.empty());
+        }
+        return std::pair<ShellHudViewState, ShellHudViewState>{kb, pad};
+    };
+
+    // MainMenu
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::MainMenu, "screen:mainmenu");
+        CHECK(!kb.promptHints.empty());
+        CHECK(!pad.promptHints.empty());
+        CHECK(kb.promptBarText != pad.promptBarText);
+    }
+
+    // ContractBriefing
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::ContractBriefing, "gameinfo:missiondialog");
+        CHECK(kb.hasActiveBriefing && pad.hasActiveBriefing);
+        CHECK(kb.briefing.title == "Hud All States");
+        CHECK(kb.promptBarText != pad.promptBarText);
+    }
+
+    // Loading
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.beginLoad());
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::Loading, "screen:loading_screen");
+        CHECK(kb.promptHints.empty());
+        CHECK(pad.promptHints.empty());
+    }
+
+    // LiveHunt
+    CHECK(driver.completeLoad());
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::LiveHunt, "hud:live");
+        CHECK(kb.promptBarText != pad.promptBarText);
+        CHECK(kb.weaponSlotHints.size() == 6u);
+        CHECK(pad.weaponSlotHints.size() == 6u);
+    }
+
+    // PauseMenu
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::PauseMenu, "menu:pause");
+        CHECK(kb.hasActivePause && pad.hasActivePause);
+        CHECK(kb.promptBarText != pad.promptBarText);
+    }
+
+    // TrophySummary
+    pp::HuntSummary summary{};
+    summary.missionId = "hud_all_states";
+    summary.missionName = "Hud All States";
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    {
+        const auto [kb, pad] = checkBothDevices(AppState::TrophySummary, "gameinfo:trophydialog");
+        CHECK(kb.hasActiveTrophy && pad.hasActiveTrophy);
+        CHECK(kb.trophy.missionName == "Hud All States");
+        CHECK(kb.promptBarText != pad.promptBarText);
+    }
+}
+
+void testSettingsMalformedPartialIniAndAllBindingsRoundTrip() {
+    using namespace pp::app;
+
+    // 1. Malformed/partial INI keeps safe defaults for missing/corrupt keys
+    //    while still applying valid keys.
+    const std::string partialIni =
+        "# comment line\n"
+        "garbage_without_equals\n"
+        "[display]\n"
+        "width=1920\n"
+        "height=not_a_number\n"
+        "refreshHz=9999\n"
+        "cl_fov=77.5\n"
+        "[sensitivity]\n"
+        "mouseYawDegPerCount=nan\n"
+        "invertMouseY=true\n"
+        "[bindings]\n"
+        "PrimaryFire=F,None,Left,RT\n"
+        "Reload=BadFormatHere\n";
+
+    AppSettings parsed{};
+    const auto parseRes = parseAppSettings(partialIni, parsed);
+    CHECK(parseRes.malformedLines == 1u);
+    CHECK(parseRes.appliedKeys >= 4u);
+    CHECK(parseRes.ignoredKeys >= 2u);
+    const AppSettings defaults{};
+    // Valid keys applied.
+    CHECK(parsed.display.width == 1920);
+    CHECK(approxEq(parsed.display.verticalFovDegrees, 77.5, 1e-4));
+    CHECK(parsed.sensitivity.invertMouseY);
+    const auto pfIdx = static_cast<std::size_t>(AppAction::PrimaryFire);
+    const auto rlIdx = static_cast<std::size_t>(AppAction::Reload);
+    CHECK(parsed.bindings[pfIdx].primaryKey == AppKey::F);
+    CHECK(parsed.bindings[pfIdx].mouse == AppMouseBtn::Left);
+    CHECK(parsed.bindings[pfIdx].pad == AppPadBtn::RT);
+    // Missing/corrupt keys stay at safe defaults or clamped bounds.
+    CHECK(parsed.display.height == defaults.display.height);
+    CHECK(parsed.display.refreshHz <= 1000 && parsed.display.refreshHz >= 30);
+    CHECK(approxEq(parsed.sensitivity.mouseYawDegPerCount, defaults.sensitivity.mouseYawDegPerCount, 1e-4));
+    CHECK(parsed.bindings[rlIdx].primaryKey == defaults.bindings[rlIdx].primaryKey);
+    CHECK(parsed.display.mode == defaults.display.mode);
+
+    // 2. Round-trip all 23 action bindings verbatim through serialize/parse and SettingsMenuModel.
+    AppSettings custom{};
+    for (std::size_t i = 0; i < custom.bindings.size(); ++i) {
+        ActionBinding b{};
+        b.action = static_cast<AppAction>(i);
+        b.primaryKey = static_cast<AppKey>((i % 26u) + 1u); // A..Z
+        b.secondaryKey = (i % 2u == 0u) ? AppKey::None : AppKey::Space;
+        b.mouse = (i == static_cast<std::size_t>(AppAction::PrimaryFire))
+            ? AppMouseBtn::Left
+            : ((i == static_cast<std::size_t>(AppAction::SecondaryAim)) ? AppMouseBtn::Right : AppMouseBtn::None);
+        b.pad = (i % 3u == 0u) ? AppPadBtn::South : AppPadBtn::East;
+        custom.bindings[i] = b;
+    }
+
+    const std::string serialized = serializeAppSettings(custom);
+    AppSettings reloaded{};
+    const auto reloadRes = parseAppSettings(serialized, reloaded);
+    CHECK(reloadRes.malformedLines == 0u);
+    CHECK(reloadRes.ignoredKeys == 0u);
+    for (std::size_t i = 0; i < custom.bindings.size(); ++i) {
+        const auto& a = custom.bindings[i];
+        const auto& b = reloaded.bindings[i];
+        CHECK(a.primaryKey == b.primaryKey);
+        CHECK(a.secondaryKey == b.secondaryKey);
+        CHECK(a.mouse == b.mouse);
+        CHECK(a.pad == b.pad);
+    }
+
+    AppShell shell;
+    applySettings(shell, reloaded);
+    SettingsMenuModel model;
+    model.syncFromShell(shell);
+    CHECK(!model.isDirty());
+    CHECK(!model.apply(shell));
+    for (std::size_t i = 0; i < custom.bindings.size(); ++i) {
+        const auto action = static_cast<AppAction>(i);
+        const auto& a = custom.bindings[i];
+        const auto& b = shell.controls().bindings().get(action);
+        CHECK(a.primaryKey == b.primaryKey);
+        CHECK(a.secondaryKey == b.secondaryKey);
+        CHECK(a.mouse == b.mouse);
+        CHECK(a.pad == b.pad);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -15800,6 +16066,9 @@ int main(int argc, char** argv) {
             testCliPresetFpsCapFovPrecedenceAndFailedParseNonMutation();
             testRouterExitingTerminalRejectionAndMenuNavFocusLoss();
             testFrameLimiterModesAndBudgetStatsPercentileReset();
+            testWin32DpiDisplayMinimizeDuringPauseSettingsOverlay();
+            testHudViewStateAndStatusLineAcrossAllStatesAndDevices();
+            testSettingsMalformedPartialIniAndAllBindingsRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5486` (`Run-AppShell.ps1 -Action build -Num 5486`): `Exit=0`, `10.69s`.
-- Full CTest `5487` (`Run-AppShell.ps1 -Action test -Num 5487`): `Exit=0`, `81/81` tests passed (`100%`, `20.86s` elapsed / `20.79s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5496` (`Run-AppShell.ps1 -Action build -Num 5496`): `Exit=0`, `10.5s`.
+- Full CTest `5497` (`Run-AppShell.ps1 -Action test -Num 5497`): `Exit=0`, `81/81` tests passed (`100%`, `20.94s` elapsed / `20.88s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DPICHANGED` + `WM_DISPLAYCHANGE` + `WM_SIZE` minimize/restore sequences during an open `PauseMenu` settings overlay preserve dirty edits and focus state.
-2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `buildShellHudViewState` and `formatShellHudStatusLine` across `MainMenu`, `ContractBriefing`, `Loading`, `LiveHunt`, `PauseMenu`, and `TrophySummary` with controller vs keyboard prompt families.
-3. Add a `app_settings.hpp` + `settings_menu_model.hpp` test verifying malformed/partial INI files keep safe defaults for missing keys while still applying valid keys and round-tripping all 23 action bindings verbatim.
+1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_CLOSE` and `WM_DESTROY` during an active `PauseMenu` settings overlay preserve clean shutdown summaries and persist settings only when explicitly requested.
+2. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `failLoad()` followed by retry and `completeLoad()` produces exact cue ordering with bounded ring rollover.
+3. Add a `field_session_bridge.hpp` + `input_controls.hpp` test verifying `crouch`/`sprint` override, `invertMouseY`, and `scopeZoomSensMultiplier` stay deterministic across pause/resume at 120 Hz and 240 Hz.
