@@ -505,13 +505,14 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     if (hasLast) {
         vm.summaryLines.push_back("Last hunter: " + std::string(lastTrimmed));
     }
-    vm.summaryLines.push_back("Profiles: " + std::to_string(profileNames.size()));
-
     for (const auto& name : profileNames) {
         const std::string_view nameTrimmed = trimAscii(name);
+        if (nameTrimmed.empty()) {
+            continue;
+        }
         ScreenRow row;
-        row.id = name;
-        row.title = name;
+        row.id.assign(nameTrimmed);
+        row.title.assign(nameTrimmed);
         row.selected = (hasActive && nameTrimmed == activeTrimmed);
         if (row.selected) {
             row.badge = "Active";
@@ -520,6 +521,7 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
         }
         vm.rows.push_back(std::move(row));
     }
+    vm.summaryLines.push_back("Profiles: " + std::to_string(vm.rows.size()));
 
     vm.actions.push_back({"create", "Create Hunter", true, std::nullopt, {},
                           std::string(kProfileCreateTip)});
@@ -771,7 +773,11 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
         }
     }
     for (const auto& eq : b->equippedEquipmentIds) {
-        vm.rows.push_back({eq, eq, "Equipment", "Equipped", {}, false, true, false, {}});
+        const std::string_view eqTrimmed = trimAscii(eq);
+        if (!eqTrimmed.empty()) {
+            const std::string eqs(eqTrimmed);
+            vm.rows.push_back({eqs, eqs, "Equipment", "Equipped", {}, false, true, false, {}});
+        }
     }
 
     vm.actions.push_back({"launch", "Launch Hunt", true, ScreenId::Loading, {},
@@ -1925,6 +1931,18 @@ inline ScreenViewModel buildLayoutsDiffView(
         if (const AuthenticLayoutEntry* known = findAuthenticLayout(target)) {
             row.tooltip = std::string(known->label);
             row.selected = true;
+        } else if (diff.otherLayout.has_value()) {
+            if (const AuthenticLayoutEntry* byRef =
+                    findAuthenticLayoutByScreenRef(diff.otherLayout->screenRef)) {
+                row.tooltip = std::string(byRef->label);
+                row.selected = true;
+            }
+        } else if (diff.baseLayout.has_value()) {
+            if (const AuthenticLayoutEntry* byRef =
+                    findAuthenticLayoutByScreenRef(diff.baseLayout->screenRef)) {
+                row.tooltip = std::string(byRef->label);
+                row.selected = true;
+            }
         }
         vm.rows.push_back(std::move(row));
     }

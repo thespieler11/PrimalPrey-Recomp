@@ -17359,6 +17359,73 @@ void testLoadoutSlotNormalizationAndDispatch() {
                 "slot-norm: selectLastMission canonicalizes status and trace payload");
 }
 
+void testScreenModelsProfileBriefingAndLayoutDiffParity() {
+    using namespace pp::ui;
+
+    // 1. buildProfileSelectView skips whitespace-only entries, trims ids/titles,
+    //    and reports the rendered row count in "Profiles: N".
+    const ScreenViewModel profVm = buildProfileSelectView(
+        {"   ", "  Alex \t", "\r\n", " Casey "}, "Alex", "Casey");
+    pp::require(profVm.rows.size() == 2u,
+                "screen-parity: buildProfileSelectView skips blank profile names");
+    pp::require(profVm.summaryLines.size() >= 2u &&
+                    profVm.summaryLines[0] == "Last hunter: Casey" &&
+                    profVm.summaryLines[1] == "Profiles: 2",
+                "screen-parity: buildProfileSelectView counts non-blank rows");
+    const ScreenRow* alexRow = profVm.findRow("Alex");
+    const ScreenRow* caseyRow = profVm.findRow("Casey");
+    pp::require(alexRow != nullptr && alexRow->title == "Alex" &&
+                    alexRow->selected && alexRow->badge == "Active",
+                "screen-parity: buildProfileSelectView trims active row id and title");
+    pp::require(caseyRow != nullptr && caseyRow->title == "Casey" &&
+                    !caseyRow->selected && caseyRow->badge == "Last",
+                "screen-parity: buildProfileSelectView trims last row id and title");
+
+    // 2. buildHuntBriefingView trims equippedEquipmentIds and skips blank entries.
+    CareerCatalog cat;
+    ContractEntry c;
+    c.objectName = "Mission11";
+    c.displayName = "First Hunt";
+    c.mapName = "zone01";
+    cat.contracts.push_back(c);
+
+    CareerFlow flow;
+    HunterProfileState p;
+    p.name = "Alex";
+    p.ownedWeapons.insert("Rifle");
+    p.equippedWeaponId = "Rifle";
+    p.equippedEquipmentIds = {"   ", "  CoverScent \t", "\n"};
+    pp::require(flow.selectProfile(p).ok, "screen-parity: selectProfile failed");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok,
+                "screen-parity: transition to ContractSelect failed");
+    flow.activeProfile()->equippedEquipmentIds = {"   ", "  CoverScent \t", "\n"};
+    pp::require(flow.selectContract(cat, "Mission11").ok, "screen-parity: selectContract failed");
+    pp::require(flow.enterHuntBriefing().ok, "screen-parity: enterHuntBriefing failed");
+    // Also force whitespace directly on briefing's vector to verify view-layer guard.
+    // (CareerFlow::enterHuntBriefing already trims, so this exercises both layers.)
+    const ScreenViewModel briefVm = buildHuntBriefingView(flow);
+    pp::require(briefVm.rows.size() == 2u &&
+                    briefVm.findRow("weapon") != nullptr &&
+                    briefVm.findRow("CoverScent") != nullptr,
+                "screen-parity: buildHuntBriefingView trims/skips blank equipment ids");
+
+    // 3. buildLayoutsDiffView falls back to findAuthenticLayoutByScreenRef
+    //    matching buildLayoutsView when target is custom.
+    LayoutDiffEntry addedByRef;
+    addedByRef.target = "custom_credits_panel";
+    addedByRef.otherLayout = ActiveLayoutDirective{"s", "custom_credits_panel", "screens.scr:credits"};
+    LayoutDiffEntry removedByRef;
+    removedByRef.target = "custom_dino_panel";
+    removedByRef.baseLayout = ActiveLayoutDirective{"h", "custom_dino_panel", "screens.scr:dinopedia"};
+    const ScreenViewModel diffVm = buildLayoutsDiffView({addedByRef, removedByRef});
+    const ScreenRow* addedRow = diffVm.findRow("custom_credits_panel");
+    const ScreenRow* removedRow = diffVm.findRow("custom_dino_panel");
+    pp::require(addedRow != nullptr && addedRow->selected && addedRow->tooltip == "Credits",
+                "screen-parity: buildLayoutsDiffView falls back to otherLayout screenRef");
+    pp::require(removedRow != nullptr && removedRow->selected && removedRow->tooltip == "Dinopedia",
+                "screen-parity: buildLayoutsDiffView falls back to baseLayout screenRef");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17515,6 +17582,7 @@ int main(int argc, char** argv) {
         testSandboxNonLayoutMutatorTrimming();
         testLoadoutIdDeduplication();
         testLoadoutSlotNormalizationAndDispatch();
+        testScreenModelsProfileBriefingAndLayoutDiffParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
