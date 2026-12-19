@@ -11918,6 +11918,188 @@ void testFieldSessionBridgeWeaponGatingPauseFocusLoss240Hz() {
     CHECK(resumedStepped);
 }
 
+void testSettingsMenuNonFiniteAndOutOfRangeSanitization() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    // Non-finite values sanitize to lower bounds immediately in working copy.
+    model.setMouseSensitivity(nan, inf);
+    CHECK(std::isfinite(model.working().sensitivity.mouseYawDegPerCount));
+    CHECK(std::isfinite(model.working().sensitivity.mousePitchDegPerCount));
+    CHECK(approxEq(model.working().sensitivity.mouseYawDegPerCount, 0.005f, 1e-6));
+    CHECK(approxEq(model.working().sensitivity.mousePitchDegPerCount, 0.005f, 1e-6));
+
+    // Out-of-range finite values clamp to [0.005, 2.0].
+    model.setMouseSensitivity(-10.0f, 50.0f);
+    CHECK(approxEq(model.working().sensitivity.mouseYawDegPerCount, 0.005f, 1e-6));
+    CHECK(approxEq(model.working().sensitivity.mousePitchDegPerCount, 2.0f, 1e-6));
+
+    // Scope zoom sensitivity multiplier clamps to [0.05, 1.0], non-finite -> 0.05.
+    model.setScopeZoomSensitivityMultiplier(nan);
+    CHECK(approxEq(model.working().sensitivity.scopeZoomSensMultiplier, 0.05f, 1e-6));
+    model.setScopeZoomSensitivityMultiplier(inf);
+    CHECK(approxEq(model.working().sensitivity.scopeZoomSensMultiplier, 0.05f, 1e-6));
+    model.setScopeZoomSensitivityMultiplier(-5.0f);
+    CHECK(approxEq(model.working().sensitivity.scopeZoomSensMultiplier, 0.05f, 1e-6));
+    model.setScopeZoomSensitivityMultiplier(9.0f);
+    CHECK(approxEq(model.working().sensitivity.scopeZoomSensMultiplier, 1.0f, 1e-6));
+
+    // Deadzones clamp to [0.0, 0.75], non-finite -> 0.0.
+    model.setDeadzones(-0.5f, 2.0f);
+    CHECK(approxEq(model.working().sensitivity.moveDeadzone, 0.0f, 1e-6));
+    CHECK(approxEq(model.working().sensitivity.lookDeadzone, 0.75f, 1e-6));
+    model.setDeadzones(nan, inf);
+    CHECK(approxEq(model.working().sensitivity.moveDeadzone, 0.0f, 1e-6));
+    CHECK(approxEq(model.working().sensitivity.lookDeadzone, 0.0f, 1e-6));
+
+    // Set final distinct clamped values, verify apply() and INI serialization round-trip.
+    model.setMouseSensitivity(-1.0f, 99.0f);
+    model.setScopeZoomSensitivityMultiplier(5.0f);
+    model.setDeadzones(-0.25f, 1.5f);
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    const auto& appliedSens = shell.controls().settings();
+    CHECK(approxEq(appliedSens.mouseYawDegPerCount, 0.005f, 1e-6));
+    CHECK(approxEq(appliedSens.mousePitchDegPerCount, 2.0f, 1e-6));
+    CHECK(approxEq(appliedSens.scopeZoomSensMultiplier, 1.0f, 1e-6));
+    CHECK(approxEq(appliedSens.moveDeadzone, 0.0f, 1e-6));
+    CHECK(approxEq(appliedSens.lookDeadzone, 0.75f, 1e-6));
+
+    const std::string ini = serializeAppSettings(captureSettings(shell));
+    CHECK(ini.find("nan") == std::string::npos);
+    CHECK(ini.find("NaN") == std::string::npos);
+    CHECK(ini.find("inf") == std::string::npos);
+
+    AppSettings reloaded{};
+    const auto parseRes = parseAppSettings(ini, reloaded);
+    CHECK(parseRes.ok);
+    CHECK(approxEq(reloaded.sensitivity.mouseYawDegPerCount, 0.005f, 1e-6));
+    CHECK(approxEq(reloaded.sensitivity.mousePitchDegPerCount, 2.0f, 1e-6));
+    CHECK(approxEq(reloaded.sensitivity.scopeZoomSensMultiplier, 1.0f, 1e-6));
+    CHECK(approxEq(reloaded.sensitivity.moveDeadzone, 0.0f, 1e-6));
+    CHECK(approxEq(reloaded.sensitivity.lookDeadzone, 0.75f, 1e-6));
+}
+
+void testShellSessionDriverCaptureChangedDuringPauseSettings() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cap_pause_m1";
+    entry.selection.title = "Capture Changed Pause";
+    entry.selection.zoneFile = "cap.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+
+    // Make dirty edits (FOV + keyboard rebind) before simulating a slider drag.
+    driver.settingsModel().setVerticalFovDegrees(81.0f);
+    CHECK(driver.settingsModel().rebindKey(AppAction::Reload, AppKey::F, false));
+    CHECK(driver.settingsModel().isDirty());
+
+    Win32WindowPump pump;
+    pump.dispatchMessage(win32_msg::kSetFocus, 0, 0);
+    pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+    pump.dispatchMessage(win32_msg::kLButtonDown, 1, (static_cast<std::intptr_t>(200) << 16) | 300);
+    pump.dispatchMessage(win32_msg::kMouseMove, 1, (static_cast<std::intptr_t>(205) << 16) | 340);
+
+    // Capture loss during drag clears pointer state but preserves focus & keyboard state.
+    const auto capRes = pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0);
+    CHECK(capRes.handled);
+    CHECK(pump.isFocused());
+
+    const RawFrameInput raw = pump.consumeFrameInput();
+    CHECK(raw.focused);
+    CHECK(raw.hasKey(AppKey::W));
+    CHECK(!raw.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(raw.mouseDeltaX, 0.0f, 1e-6));
+    CHECK(approxEq(raw.mouseDeltaY, 0.0f, 1e-6));
+
+    // Stepping the session driver keeps PauseMenu, settings overlay, dirty flag, and edits intact.
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto step = driver.advanceFrame(1.0 / 60.0, raw, noop);
+    CHECK(step.controller.stateAfter == AppState::PauseMenu);
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 81.0f, 1e-4));
+    CHECK(driver.settingsModel().working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::F);
+}
+
+void testFrameLimiterAndBudgetStatsWindowWrapAroundMixedHz() {
+    using namespace pp::app;
+
+    FrameLimiter limiter;
+    DisplayConfig disp60{};
+    disp60.refreshHz = 60;
+    disp60.vsync = false;
+    limiter.configureFromDisplay(disp60, 0);
+    CHECK(limiter.isActive());
+    CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / 60.0, 1e-6));
+
+    Win32FrameBudgetStats stats{};
+
+    // Fill initial 64-frame window at 60 Hz with a single 50 ms spike at frame 0.
+    stats.record(limiter.evaluate(0.050), AppState::LiveHunt);
+    for (std::size_t i = 1; i < Win32FrameBudgetStats::kRecentWindowSize; ++i) {
+        stats.record(limiter.evaluate(0.010), AppState::LiveHunt);
+    }
+    CHECK(stats.totalFrames == 64);
+    CHECK(stats.pacedFrames == 64);
+    CHECK(stats.overBudgetFrames == 1);
+    CHECK(stats.recentCount == Win32FrameBudgetStats::kRecentWindowSize);
+    CHECK(approxEq(stats.maxElapsedSeconds, 0.050, 1e-6));
+    CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.050, 1e-6));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.010, 1e-6));
+
+    // Switch to 240 Hz (target ~4.167 ms) and push 64 frames to wrap past the 50 ms spike.
+    // Frames 0..59 = 0.0025 s (under budget), frames 60..63 = 0.0080 s (over budget).
+    DisplayConfig disp240 = disp60;
+    disp240.refreshHz = 240;
+    limiter.configureFromDisplay(disp240, 0);
+    CHECK(limiter.isActive());
+    CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / 240.0, 1e-6));
+
+    for (std::size_t i = 0; i < Win32FrameBudgetStats::kRecentWindowSize; ++i) {
+        const double elapsed = (i >= 60) ? 0.008 : 0.0025;
+        stats.record(limiter.evaluate(elapsed), AppState::LiveHunt);
+    }
+    CHECK(stats.totalFrames == 128);
+    CHECK(stats.pacedFrames == 128);
+    CHECK(stats.overBudgetFrames == 5);
+    CHECK(stats.recentCount == Win32FrameBudgetStats::kRecentWindowSize);
+
+    // Rolling window no longer contains the 50 ms spike; lifetime max still retains it.
+    CHECK(approxEq(stats.maxElapsedSeconds, 0.050, 1e-6));
+    CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.008, 1e-6));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.008, 1e-6));
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.50), 0.0025, 1e-6));
+
+    const std::string summary = formatWin32FrameBudgetStats(stats);
+    CHECK(summary.find("budget=5/128") != std::string::npos);
+    CHECK(summary.find("p95=8.00ms") != std::string::npos);
+
+    stats.reset();
+    CHECK(stats.totalFrames == 0);
+    CHECK(stats.recentCount == 0);
+    CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.0, 1e-9));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -12036,6 +12218,9 @@ int main(int argc, char** argv) {
             testShellHostInvalidContractAndSssPopulateStartupSummary();
             testWin32DpiChangedExtremeClampingAcrossMinimizeRestore();
             testFieldSessionBridgeWeaponGatingPauseFocusLoss240Hz();
+            testSettingsMenuNonFiniteAndOutOfRangeSanitization();
+            testShellSessionDriverCaptureChangedDuringPauseSettings();
+            testFrameLimiterAndBudgetStatsWindowWrapAroundMixedHz();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5413` (`Run-AppShell.ps1 -Action build -Num 5413`): `Exit=0`, `9.37s`.
-- Full CTest `5414` (`Run-AppShell.ps1 -Action test -Num 5414`): `Exit=0`, `81/81` tests passed (`100%`, `20.35s` elapsed / `20.28s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5415` (`Run-AppShell.ps1 -Action build -Num 5415`): `Exit=0`, `9.85s`.
+- Full CTest `5416` (`Run-AppShell.ps1 -Action test -Num 5416`): `Exit=0`, `81/81` tests passed (`100%`, `22.18s` elapsed / `22.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `SettingsMenuModel` + `AppSettings` test verifying extreme non-finite/out-of-range sensitivity and deadzone edits sanitize cleanly before `apply()` and INI serialization.
-2. Add a `ShellSessionDriver` + `Win32WindowPump` test verifying `WM_CAPTURECHANGED` during `PauseMenu` settings drag preserves focus, keyboard bindings, and dirty settings state.
-3. Add a `FrameLimiter` + `Win32FrameBudgetStats` test verifying 64-frame rolling window wrap-around computes accurate `worstRecentElapsedSeconds()` and `p95` across mixed `60/240 Hz` transitions.
+1. Add a `ShellHostSession` + `AppSettings` test verifying `DisplayConfig::aspectOverride` negative/NaN/Inf/positive clamping round-trips cleanly through `SettingsMenuModel`, `ShellHostSession`, and INI serialization.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` followed by `WM_SIZE` minimize/restore preserves active `LiveHunt` focus-release semantics and emits accurate `formatFrameDiagnostics(...)`.
+3. Add a `ShellAudioCueTracker` + `ShellController` test verifying `PauseMenu` settings open -> distinct `Pause`/`Cancel` suppression -> `Close` cue ordering without duplicate idle cues.
