@@ -1146,6 +1146,85 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
             CHECK(hostSoak.shutdown(false));
         }
 
+        // Corpus-backed TrophySummary -> replay/restart_hunt -> LiveHunt cycle with >64-frame
+        // rolling budget window rollover (verifying spike eviction & per-state counters).
+        {
+            AppShellWin32Host hostRoll;
+            const std::string iniRoll = tmpIni.string();
+            const char* argv[] = {
+                "app_shell_corpus_rollover",
+                "--sss", sssArg.c_str(),
+                "--settings", iniRoll.c_str(),
+                "--refresh", "120",
+                "--no-vsync",
+            };
+            const auto start = hostRoll.startup(8, argv);
+            CHECK(start.ok && !start.exitEarly);
+            CHECK(hostRoll.driver().controller().selectCatalogContractByIndex(0));
+            CHECK(hostRoll.driver().controller().shell().router().state() == AppState::ContractBriefing);
+            CHECK(hostRoll.driver().activateMenuItemId("start_hunt"));
+            CHECK(hostRoll.driver().controller().shell().router().state() == AppState::Loading);
+            CHECK(hostRoll.driver().completeLoad());
+            hostRoll.resetBudgetStats();
+
+            const double frameDt = 1.0 / 120.0;
+            const double normalWork = 0.003;
+            const double earlySpike = 0.025; // >1/120s, will be evicted once >64 newer frames run
+            auto noop = [](double, const FrameInputSnapshot&) {};
+
+            // Frame 0: early over-budget spike in LiveHunt.
+            const auto spikeRep = hostRoll.stepFrame(frameDt, earlySpike, noop);
+            CHECK(spikeRep.pace.overBudget);
+            CHECK(spikeRep.session.controller.stateAfter == AppState::LiveHunt);
+
+            // 9 more normal LiveHunt frames.
+            for (int f = 0; f < 9; ++f) {
+                const auto r = hostRoll.stepFrame(frameDt, normalWork, noop);
+                CHECK(!r.pace.overBudget);
+                CHECK(r.session.controller.stateAfter == AppState::LiveHunt);
+            }
+
+            // Complete hunt -> TrophySummary and step 5 frames there.
+            pp::HuntSummary summary{};
+            summary.status = pp::MissionStatus::Succeeded;
+            CHECK(hostRoll.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+            hostRoll.driver().controller().syncAfterExternalTransition();
+            for (int f = 0; f < 5; ++f) {
+                const auto r = hostRoll.stepFrame(frameDt, normalWork, noop);
+                CHECK(r.session.controller.stateAfter == AppState::TrophySummary);
+            }
+
+            // Restart hunt from TrophySummary via "replay" menu item -> Loading -> LiveHunt.
+            CHECK(hostRoll.driver().activateMenuItemId("replay"));
+            CHECK(hostRoll.driver().controller().shell().router().state() == AppState::Loading);
+            const auto loadRep = hostRoll.stepFrame(frameDt, normalWork, noop);
+            CHECK(loadRep.session.controller.stateAfter == AppState::Loading);
+            CHECK(hostRoll.driver().completeLoad());
+            CHECK(hostRoll.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+            // Run 60 more normal LiveHunt frames (total = 10 + 5 + 1 + 60 = 76 > 64).
+            for (int f = 0; f < 60; ++f) {
+                const auto r = hostRoll.stepFrame(frameDt, normalWork, noop);
+                CHECK(!r.pace.overBudget);
+                CHECK(r.session.controller.stateAfter == AppState::LiveHunt);
+            }
+
+            const auto& stats = hostRoll.budgetStats();
+            CHECK(stats.totalFrames == 76);
+            CHECK(stats.pacedFrames == 76);
+            CHECK(stats.overBudgetFrames == 1);
+            CHECK(stats.recentCount == Win32FrameBudgetStats::kRecentWindowSize);
+            CHECK(approxEq(stats.maxElapsedSeconds, earlySpike, 1e-6));
+            // Early spike at frame 0 was evicted by 75 newer normal frames.
+            CHECK(approxEq(stats.worstRecentElapsedSeconds(), normalWork, 1e-6));
+            CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), normalWork, 1e-6));
+            CHECK(stats.stateStats(AppState::LiveHunt).pacedFrames == 70);
+            CHECK(stats.stateStats(AppState::LiveHunt).overBudgetFrames == 1);
+            CHECK(stats.stateStats(AppState::TrophySummary).pacedFrames == 5);
+            CHECK(stats.stateStats(AppState::Loading).pacedFrames == 1);
+            CHECK(hostRoll.shutdown(false));
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 }
@@ -1410,6 +1489,7 @@ void testAppShellFieldSessionBridge() {
     CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().consumeInputRelease());
 
     pp::FieldSessionConfig sCfg{};
     sCfg.mission.missionId = "bridge_hunt";
@@ -1830,6 +1910,7 @@ void testZoneWalkFieldSessionBridge() {
     CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().consumeInputRelease());
 
     pp::FieldSessionConfig sCfg{};
     sCfg.mission.missionId = "zw_bridge";
@@ -6019,6 +6100,129 @@ void testDpiChangedAndDisplayChangePump() {
 #endif
 }
 
+void testWin32RawMouseScaleAndFirstFrameAfterLoad() {
+    using namespace pp::app;
+
+    // 1. Win32InputAccumulator raw mouse scale clamping, non-finite guarding, and +Y inversion.
+    {
+        Win32InputAccumulator acc;
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f, 1e-6f));
+
+        // Clamp bounds & non-finite reset.
+        acc.setRawMouseScale(0.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05f, 1e-6f));
+        acc.setRawMouseScale(-5.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05f, 1e-6f));
+        acc.setRawMouseScale(99.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 10.0f, 1e-6f));
+        acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f, 1e-6f));
+        acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f, 1e-6f));
+
+        // Valid scale + RAWMOUSE (+Y down -> +Y up) + NaN/Inf rejection.
+        acc.setRawMouseScale(0.5f);
+        acc.addWin32RawMouseCounts(20, -10);
+        acc.addRawMouseDelta(std::numeric_limits<float>::quiet_NaN(),
+                             std::numeric_limits<float>::infinity());
+        const RawFrameInput out = acc.consumeFrameInput();
+        CHECK(approxEq(out.mouseDeltaX, 10.0f, 1e-5f));
+        CHECK(approxEq(out.mouseDeltaY, 5.0f, 1e-5f));
+        const RawFrameInput cleared = acc.consumeFrameInput();
+        CHECK(approxEq(cleared.mouseDeltaX, 0.0f, 1e-6f));
+        CHECK(approxEq(cleared.mouseDeltaY, 0.0f, 1e-6f));
+    }
+
+    // 2. dpiScaleFactor parity with bounds & queryWindowDpi default.
+    {
+        CHECK(approxEq(dpiScaleFactor(0), 1.0f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(-96), 1.0f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(24), 0.5f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(96), 1.0f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(144), 1.5f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(192), 2.0f, 1e-6f));
+        CHECK(approxEq(dpiScaleFactor(960), 4.0f, 1e-6f));
+#ifdef _WIN32
+        CHECK(approxEq(dpiScaleFactor(queryWindowDpi(nullptr)), 1.0f, 1e-6f));
+#endif
+    }
+
+    // 3. First-frame-after-load semantics:
+    //    - When at least one frame steps in Loading, the startLoad() release flag is consumed,
+    //      so the very first LiveHunt frame accepts intentional movement/look/fire/zoom.
+    //    - When completeLoad() is called immediately without stepping Loading, the pending
+    //      release flag guards that first frame and drops look/weapon/zoom deltas.
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "first_frame";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    sCfg.mission.objectives.push_back(obj);
+
+    pp::app::ContractSelection c{};
+    c.contractId = "first_frame";
+    c.title = "First Frame";
+    c.zoneFile = "first.zon";
+
+    {
+        pp::app::AppShell shell;
+        pp::GroundWalkState walk{};
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+        CHECK(shell.router().selectContract(c) == pp::app::TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == pp::app::TransitionResult::Ok);
+
+        // Step once during Loading to consume the startLoad() release flag.
+        pp::app::RawFrameInput idle{};
+        pp::app::advanceAppShellWithFieldSession(shell, walk, session, 1.0 / 60.0, idle, flatSampler);
+        CHECK(shell.router().completeLoad() == pp::app::TransitionResult::Ok);
+
+        pp::app::RawFrameInput firstLive{};
+        firstLive.focused = true;
+        firstLive.setKey(pp::app::AppKey::W, true);
+        firstLive.mouseDeltaX = 16.0f;
+        const auto res = pp::app::advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, firstLive, flatSampler);
+        CHECK(res.frame.state == pp::app::AppState::LiveHunt);
+        CHECK(!res.frame.inputReleased);
+        CHECK(res.walkedThisFrame);
+        CHECK(walk.z > 0.0f || walk.x != 0.0f || walk.yaw != 0.0f);
+        CHECK(std::fabs(walk.yaw) > 1e-5f);
+    }
+
+    {
+        pp::app::AppShell shell;
+        pp::GroundWalkState walk{};
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+        CHECK(shell.router().selectContract(c) == pp::app::TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == pp::app::TransitionResult::Ok);
+        // No frame stepped during Loading -> startLoad() release flag is still pending.
+        CHECK(shell.router().completeLoad() == pp::app::TransitionResult::Ok);
+
+        pp::app::RawFrameInput firstLive{};
+        firstLive.focused = true;
+        firstLive.setKey(pp::app::AppKey::W, true);
+        firstLive.setMouse(pp::app::AppMouseBtn::Left, true);
+        firstLive.mouseDeltaX = 32.0f;
+        const auto res = pp::app::advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, firstLive, flatSampler,
+            pp::GroundWalkConfig{}, false, false, 1.5f);
+        CHECK(res.frame.state == pp::app::AppState::LiveHunt);
+        CHECK(res.frame.inputReleased);
+        CHECK(approxEq(walk.yaw, 0.0f, 1e-6f));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -6067,6 +6271,7 @@ int main(int argc, char** argv) {
             testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering();
             testMultiMonitorDpiBridgeReleaseAndRefreshSoak();
             testDpiChangedAndDisplayChangePump();
+            testWin32RawMouseScaleAndFirstFrameAfterLoad();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -2,6 +2,7 @@
 
 #include "app/input_controls.hpp"
 
+#include <cmath>
 #include <cstdint>
 
 #ifdef _WIN32
@@ -203,11 +204,31 @@ public:
         }
     }
 
+    // Sets optional multiplier applied to raw relative mouse deltas (clamped to [0.05, 10.0]).
+    // Non-finite values reset to 1.0f. Default is 1.0f (unscaled hardware counts).
+    void setRawMouseScale(float scale) noexcept {
+        if (!std::isfinite(scale)) {
+            rawMouseScale_ = 1.0f;
+        } else if (scale < 0.05f) {
+            rawMouseScale_ = 0.05f;
+        } else if (scale > 10.0f) {
+            rawMouseScale_ = 10.0f;
+        } else {
+            rawMouseScale_ = scale;
+        }
+    }
+
+    float rawMouseScale() const noexcept { return rawMouseScale_; }
+
     // Adds relative raw mouse counts (e.g. from WM_INPUT / GetRawInputData).
-    // dx: +X right, dy: +Y up.
+    // dx: +X right, dy: +Y up. Non-finite inputs are ignored.
     void addRawMouseDelta(float dx, float dy) noexcept {
-        state_.mouseDeltaX += dx;
-        state_.mouseDeltaY += dy;
+        if (std::isfinite(dx)) {
+            state_.mouseDeltaX += dx * rawMouseScale_;
+        }
+        if (std::isfinite(dy)) {
+            state_.mouseDeltaY += dy * rawMouseScale_;
+        }
     }
 
     // Portable helper converting Windows RAWMOUSE relative counts (lLastX +X right,
@@ -282,6 +303,7 @@ public:
 
 private:
     RawFrameInput state_{};
+    float rawMouseScale_ = 1.0f;
     std::int32_t wheelDeltaAccum_ = 0;
     std::int16_t lastCursorX_ = 0;
     std::int16_t lastCursorY_ = 0;
