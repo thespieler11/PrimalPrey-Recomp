@@ -10852,6 +10852,87 @@ void testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic() {
           "stepZoneVisualFrame clears non-finite todRemainderMinutes even on zero dt");
 }
 
+void testWeatherBatchDistAndRigWindSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+
+    // 1. buildWeatherDrawBatch guards NaN, Inf, and negative camera distances
+    VisualMaterialCache cache{};
+    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
+
+    WeatherRenderDesc weather{};
+    weather.active = true;
+    weather.activeParticles = 120;
+    weather.lightningActive = true;
+
+    RenderDrawBatcher batcher{};
+    std::uint32_t nextMeshId = 10u;
+    const std::size_t added =
+        buildWeatherDrawBatch(batcher, cache, weather, nextMeshId, qnan, -50.0f);
+    check(added == 2u, "buildWeatherDrawBatch emits both rain and lightning items");
+    batcher.sort();
+    check(batcher.items.size() == 2u, "weather batch has 2 sorted items");
+    // Back-to-front WorldAlphaBlend: default lightning (250.0f) precedes default particles (4.0f)
+    check(approx(batcher.items[0].cameraDistance, 250.0f),
+          "buildWeatherDrawBatch falls back negative lightning distance to 250.0f");
+    check(approx(batcher.items[1].cameraDistance, 4.0f),
+          "buildWeatherDrawBatch falls back NaN particle distance to 4.0f");
+
+    RenderDrawBatcher infBatcher{};
+    nextMeshId = 20u;
+    buildWeatherDrawBatch(infBatcher, cache, weather, nextMeshId, pinf, qnan);
+    infBatcher.sort();
+    check(approx(infBatcher.items[0].cameraDistance, 250.0f),
+          "buildWeatherDrawBatch falls back NaN lightning distance to 250.0f");
+    check(approx(infBatcher.items[1].cameraDistance, 4.0f),
+          "buildWeatherDrawBatch falls back Inf particle distance to 4.0f");
+
+    // 2. WindState::sanitized() and SkyTodRig::update sanitize raw non-finite/negative wind
+    WindState badWind{};
+    badWind.directionDeg = qnan;
+    badWind.speedMph = -10.0f;
+    badWind.speedMps = pinf;
+    const WindState cleaned = badWind.sanitized();
+    check(approx(cleaned.directionDeg, 0.0f), "WindState::sanitized clears NaN directionDeg");
+    check(approx(cleaned.speedMph, 0.0f), "WindState::sanitized clamps negative speedMph");
+    check(approx(cleaned.speedMps, 0.0f), "WindState::sanitized clears Inf speedMps");
+
+    VisualRig rig{};
+    rig.materials = cache;
+    const VisualFrameState& frame = rig.step(720, 0.5f, badWind);
+    check(approx(rig.sky.weather.wind.directionDeg, 0.0f) &&
+              approx(rig.sky.weather.wind.speedMph, 0.0f) &&
+              approx(rig.sky.weather.wind.speedMps, 0.0f),
+          "SkyTodRig::update sanitizes weather.wind");
+    check(std::isfinite(frame.sky.cloudUvOffsetU) && std::isfinite(frame.sky.cloudUvOffsetV),
+          "SkyTodRig::update keeps cloud UV offsets finite with bad wind");
+
+    // 3. stepAndSubmitSceneWithFlora and stepAndSubmitFullScene forward sanitized wind speed
+    FloraInstanceDesc flora{};
+    flora.modelStem = "araucaria.SSM";
+    flora.materialStem = "alpha";
+    flora.cameraDistanceRaw = 10.0f;
+    flora.groundYRaw = 2.0f;
+
+    const VisualDrawSubmission floraSub = stepAndSubmitSceneWithFlora(
+        rig, 720, 0.1f, badWind, "day", {}, {flora});
+    check(floraSub.floraInstances.size() == 1u &&
+              std::isfinite(floraSub.floraInstances[0].windSwayOffset) &&
+              approx(floraSub.floraInstances[0].windSwayOffset, 0.0f),
+          "stepAndSubmitSceneWithFlora forwards sanitized wind speed to flora sway");
+
+    const VisualDrawSubmission fullSub = stepAndSubmitFullScene(
+        rig, 720, 0.1f, badWind, "day", {}, {flora});
+    check(fullSub.floraInstances.size() == 1u &&
+              std::isfinite(fullSub.floraInstances[0].windSwayOffset) &&
+              approx(fullSub.floraInstances[0].windSwayOffset, 0.0f),
+          "stepAndSubmitFullScene forwards sanitized wind speed to flora sway");
+    check(validateVisualSubmission(fullSub).ok(),
+          "stepAndSubmitFullScene with sanitized bad wind passes invariants");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -10982,6 +11063,7 @@ int main(int argc, char** argv) {
         testWeatherRoundingAndDigestOverflowSynthetic();
         testWindCloudWaterAndAnimSanitizationSynthetic();
         testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic();
+        testWeatherBatchDistAndRigWindSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

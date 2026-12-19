@@ -1017,7 +1017,8 @@ inline VisualDrawSubmission stepAndSubmitSceneWithFlora(
     float dinoSpeedScale = 1.0f) {
     const VisualFrameState& frame = rig.step(minuteOfDay, dtSec, wind, dinoSpeedScale);
     return buildSceneBatchWithFlora(frame, rig.materials, skyboxBaseName,
-                                    extraMaterialStems, floraInstances, wind.speedMps);
+                                    extraMaterialStems, floraInstances,
+                                    rig.sky.weather.wind.speedMps);
 }
 
 // Invokes callback(const DrawQueueItem& item, const DrawStateDiff& diff) for
@@ -1045,15 +1046,23 @@ inline std::size_t buildWeatherDrawBatch(RenderDrawBatcher& batcher,
                                          std::uint32_t& nextMeshId,
                                          float particleCameraDistance = 4.0f,
                                          float lightningCameraDistance = 250.0f) {
+    const float safeParticleDist =
+        (std::isfinite(particleCameraDistance) && particleCameraDistance >= 0.0f)
+            ? particleCameraDistance
+            : 4.0f;
+    const float safeLightningDist =
+        (std::isfinite(lightningCameraDistance) && lightningCameraDistance >= 0.0f)
+            ? lightningCameraDistance
+            : 250.0f;
     std::size_t submitted = 0;
     if (weather.active && weather.activeParticles > 0) {
         batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
-                       nextMeshId++, 300u, particleCameraDistance);
+                       nextMeshId++, 300u, safeParticleDist);
         ++submitted;
     }
     if (weather.lightningActive) {
         batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
-                       nextMeshId++, 301u, lightningCameraDistance);
+                       nextMeshId++, 301u, safeLightningDist);
         ++submitted;
     }
     return submitted;
@@ -1306,7 +1315,8 @@ inline VisualDrawSubmission stepAndSubmitFullScene(
         *outWeatherRender = weatherRender;
     }
     return buildFullSceneBatch(frame, rig.materials, skyboxBaseName,
-                               extraMaterialStems, floraInstances, &weatherRender, wind.speedMps);
+                               extraMaterialStems, floraInstances, &weatherRender,
+                               rig.sky.weather.wind.speedMps);
 }
 
 // ---------------------------------------------------------------------------

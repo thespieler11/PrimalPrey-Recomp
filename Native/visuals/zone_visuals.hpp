@@ -235,17 +235,7 @@ inline std::string resolveSkyboxStemFromFrame(const SkyTodRig& sky,
 }
 
 [[nodiscard]] inline WindState sanitizeWindState(const WindState& wind) noexcept {
-    WindState out = wind;
-    if (!std::isfinite(out.directionDeg)) {
-        out.directionDeg = 0.0f;
-    }
-    if (!std::isfinite(out.speedMph) || out.speedMph < 0.0f) {
-        out.speedMph = 0.0f;
-    }
-    if (!std::isfinite(out.speedMps) || out.speedMps < 0.0f) {
-        out.speedMps = 0.0f;
-    }
-    return out;
+    return wind.sanitized();
 }
 
 inline std::pair<std::int32_t, bool> resolveMissionMinuteOrFallback(

@@ -229,6 +229,20 @@ struct WindState {
             : std::numeric_limits<float>::max();
     }
 
+    [[nodiscard]] WindState sanitized() const noexcept {
+        WindState out = *this;
+        if (!std::isfinite(out.directionDeg)) {
+            out.directionDeg = 0.0f;
+        }
+        if (!std::isfinite(out.speedMph) || out.speedMph < 0.0f) {
+            out.speedMph = 0.0f;
+        }
+        if (!std::isfinite(out.speedMps) || out.speedMps < 0.0f) {
+            out.speedMps = 0.0f;
+        }
+        return out;
+    }
+
     // Horizontal wind velocity (x, z) in meters/second.
     std::array<float, 2> velocityXZ() const noexcept {
         if (!std::isfinite(directionDeg) || !std::isfinite(speedMps)) {
@@ -1394,9 +1408,10 @@ struct SkyTodRig {
     const SkyTodFrame& update(std::int32_t minuteOfDay,
                               float dtSec,
                               const WindState& wind) {
-        weather.wind = wind;
+        const WindState safeWind = wind.sanitized();
+        weather.wind = safeWind;
         stepWeatherState(weather, activeWeatherSpec, dtSec);
-        clouds.step(wind, dtSec);
+        clouds.step(safeWind, dtSec);
 
         const SkyboxTodEvaluationResult eval = evaluateSkyboxTod(
             entries,
