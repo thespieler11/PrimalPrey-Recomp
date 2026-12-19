@@ -1402,11 +1402,13 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU8(fh, u.weather.wetSurface ? 1u : 0u);
     detail::fnv1aMixU8(fh, u.weather.lightningActive ? 1u : 0u);
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.dinoState));
+    detail::fnv1aMixString(fh, submission.frame.anim.dinoKey);
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoNormalizedTime);
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoBlendWeight);
     detail::fnv1aMixU8(fh, submission.frame.anim.dinoTerminalDeath ? 1u : 0u);
     detail::fnv1aMixU64(fh, static_cast<std::uint64_t>(submission.frame.anim.dinoTriggeredCountThisStep));
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.weaponState));
+    detail::fnv1aMixString(fh, submission.frame.anim.weaponKey);
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.weaponNormalizedTime);
     detail::fnv1aMixU8(fh, submission.frame.anim.weaponBusy ? 1u : 0u);
     detail::fnv1aMixU8(fh, submission.frame.anim.weaponLowered ? 1u : 0u);
@@ -1779,6 +1781,9 @@ struct SubmissionInvariantReport {
                std::isfinite(v[1]) && v[1] >= 0.0f && v[1] <= 1.0f &&
                std::isfinite(v[2]) && v[2] >= 0.0f && v[2] <= 1.0f;
     };
+    const auto isZeroDir3 = [](const std::array<float, 3>& v) noexcept {
+        return v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f;
+    };
     if (u.fog.packedRgb > 0x00FFFFFFu ||
         (u.fog.enabled && !u.fog.hasStockFog) ||
         !std::isfinite(u.fog.start) ||
@@ -1795,9 +1800,11 @@ struct SubmissionInvariantReport {
         !allUnitColor3(u.fog.colorRgb) ||
         !allUnitColor3(u.fog.waterFogRgb) ||
         !allFinite3(u.lighting.sunDirection) ||
+        isZeroDir3(u.lighting.sunDirection) ||
         !std::isfinite(u.lighting.sunElevationRad) ||
         !std::isfinite(u.lighting.sunAzimuthRad) ||
         !allFinite3(u.lighting.moonDirection) ||
+        isZeroDir3(u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.moonElevationRad) ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
@@ -1835,10 +1842,12 @@ struct SubmissionInvariantReport {
         submission.frame.anim.dinoBlendWeight > 1.0f ||
         static_cast<std::uint8_t>(submission.frame.anim.dinoState) >
             static_cast<std::uint8_t>(DinoAnimState::Death) ||
+        (submission.frame.anim.dinoKey != dinoAnimKey(submission.frame.anim.dinoState)) ||
         (submission.frame.anim.dinoTerminalDeath &&
          submission.frame.anim.dinoState != DinoAnimState::Death) ||
         static_cast<std::uint8_t>(submission.frame.anim.weaponState) >
             static_cast<std::uint8_t>(WeaponAnimState::Lower) ||
+        (submission.frame.anim.weaponKey != weaponAnimKey(submission.frame.anim.weaponState)) ||
         (submission.frame.anim.weaponBusy !=
          (submission.frame.anim.weaponState != WeaponAnimState::Idle &&
           !submission.frame.anim.weaponLowered)) ||
@@ -1864,15 +1873,25 @@ struct SubmissionInvariantReport {
         }
     }
 
+    std::size_t sunCount = 0u;
+    std::size_t moonCount = 0u;
     for (std::size_t i = 0; i < submission.celestialDraws.size(); ++i) {
         const CelestialObjectDrawDesc& c = submission.celestialDraws[i];
+        if (c.type == CelestialObjectType::Sun) {
+            ++sunCount;
+        } else if (c.type == CelestialObjectType::Moon) {
+            ++moonCount;
+        }
         const bool visibilityMismatch =
             (c.type == CelestialObjectType::Sun && !u.lighting.sunVisible) ||
             (c.type == CelestialObjectType::Moon && !u.lighting.moonVisible);
-        const bool zeroDir = allFinite3(c.direction) &&
-            c.direction[0] == 0.0f && c.direction[1] == 0.0f && c.direction[2] == 0.0f;
+        const bool duplicateBody =
+            (c.type == CelestialObjectType::Sun && sunCount > 1u) ||
+            (c.type == CelestialObjectType::Moon && moonCount > 1u);
+        const bool zeroDir = allFinite3(c.direction) && isZeroDir3(c.direction);
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
             visibilityMismatch ||
+            duplicateBody ||
             c.textureStem.empty() ||
             !allFinite3(c.direction) ||
             zeroDir ||

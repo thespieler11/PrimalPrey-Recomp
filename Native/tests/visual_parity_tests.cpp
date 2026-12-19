@@ -8853,6 +8853,54 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badWeaponLoweredBusy)
                       .has(SubmissionInvariantIssue::NonFiniteUniform),
                   "validator rejects weaponBusy when weaponLowered is true");
+
+            VisualDrawSubmission badDinoKey = valid;
+            badDinoKey.frame.anim.dinoKey = "Animrun";
+            if (badDinoKey.frame.anim.dinoState == DinoAnimState::Run) {
+                badDinoKey.frame.anim.dinoKey = "Animwalk";
+            }
+            check(validateVisualSubmission(badDinoKey)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects mismatched anim.dinoKey");
+            check(!(computeSubmissionDigest(valid) == computeSubmissionDigest(badDinoKey)),
+                  "computeSubmissionDigest includes anim.dinoKey");
+
+            VisualDrawSubmission badWeaponKey = valid;
+            badWeaponKey.frame.anim.weaponKey = "Anim_Fire";
+            if (badWeaponKey.frame.anim.weaponState == WeaponAnimState::Fire) {
+                badWeaponKey.frame.anim.weaponKey = "Anim_Load";
+            }
+            check(validateVisualSubmission(badWeaponKey)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects mismatched anim.weaponKey");
+            check(!(computeSubmissionDigest(valid) == computeSubmissionDigest(badWeaponKey)),
+                  "computeSubmissionDigest includes anim.weaponKey");
+
+            VisualDrawSubmission badSunDir = valid;
+            badSunDir.uniforms.lighting.sunDirection = {0.0f, 0.0f, 0.0f};
+            check(validateVisualSubmission(badSunDir)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects zero lighting.sunDirection");
+
+            VisualDrawSubmission badMoonDir = valid;
+            badMoonDir.uniforms.lighting.moonDirection = {0.0f, 0.0f, 0.0f};
+            check(validateVisualSubmission(badMoonDir)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects zero lighting.moonDirection");
+
+            VisualDrawSubmission dupCelestial = valid;
+            dupCelestial.uniforms.lighting.sunVisible = true;
+            dupCelestial.frame.sky.celestial.sunVisible = true;
+            CelestialObjectDrawDesc sunA{};
+            sunA.type = CelestialObjectType::Sun;
+            sunA.textureStem = "0172-Sun";
+            sunA.direction = {0.0f, 1.0f, 0.0f};
+            sunA.elevationRad = 1.0f;
+            sunA.opacity = 1.0f;
+            dupCelestial.celestialDraws = {sunA, sunA};
+            check(validateVisualSubmission(dupCelestial)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects duplicate Sun celestialDraws");
         }
 
         {
