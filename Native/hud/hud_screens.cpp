@@ -441,9 +441,16 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
     }};
 
     TsuKeyLegendLayout out{};
+    const float safeX = std::isfinite(config.x) ? config.x : 0.0f;
+    const float safeY = std::isfinite(config.y) ? config.y : 0.0f;
+    const float safeW = (std::isfinite(config.width) && config.width >= 0.0f) ? config.width : 0.0f;
+    const float safeRowH =
+        (std::isfinite(config.rowHeight) && config.rowHeight >= 0.0f) ? config.rowHeight : 0.0f;
+    const float safeIconSize =
+        (std::isfinite(config.iconSize) && config.iconSize >= 0.0f) ? config.iconSize : 0.0f;
     const float pad = 6.0f;
-    const float height = pad * 2.0f + config.rowHeight * static_cast<float>(kEntries.size());
-    out.bounds = {config.x, config.y, config.width, height};
+    const float height = pad * 2.0f + safeRowH * static_cast<float>(kEntries.size());
+    out.bounds = {safeX, safeY, safeW, height};
 
     out.sprites.push_back({
         "tsu_key_bg",
@@ -459,12 +466,12 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
 
     for (std::size_t i = 0; i < kEntries.size(); ++i) {
         const auto& e = kEntries[i];
-        const float rowY = config.y + pad + config.rowHeight * static_cast<float>(i);
-        const float iconY = rowY + (config.rowHeight - config.iconSize) * 0.5f;
+        const float rowY = safeY + pad + safeRowH * static_cast<float>(i);
+        const float iconY = rowY + (safeRowH - safeIconSize) * 0.5f;
         out.sprites.push_back({
             std::string(e.id) + "_icon",
             blipSpriteStem(e.kind),
-            {config.x + pad, iconY, config.iconSize, config.iconSize},
+            {safeX + pad, iconY, safeIconSize, safeIconSize},
             {255, 255, 255, 255},
             CrosshairBlendMode::AlphaBlend,
             0.0f,
@@ -475,7 +482,7 @@ TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
         out.texts.push_back({
             std::string(e.id) + "_label",
             e.label,
-            config.x + pad + config.iconSize + 8.0f,
+            safeX + pad + safeIconSize + 8.0f,
             rowY + 2.0f,
             0.9f,
             {220, 232, 216, 255},

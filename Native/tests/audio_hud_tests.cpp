@@ -8719,6 +8719,58 @@ object HexDino
         check(hexDinos.size() == 1 && near(hexDinos[0].deathDropSoundDelaySec, 0.0f),
               "parseDinoAudio rejects hex float DeathDropSoundDelay string");
     }
+
+    // BitmapFontAtlas::populateDigitsFromCatalog rejects non-positive/non-finite scale.
+    {
+        using namespace pp::hud;
+        HudSpriteCatalog synthCatalog;
+        for (int d = 0; d <= 9; ++d) {
+            synthCatalog.addEntry({"hud_icon_" + std::to_string(d), "", 64, 64, 1, true});
+        }
+        BitmapFontAtlas atlas = BitmapFontAtlas::makeDefaultLarge();
+        const float origLineHeight = atlas.lineHeight(1.0f);
+        check(atlas.populateDigitsFromCatalog(synthCatalog, 0.0f) == 0,
+              "populateDigitsFromCatalog rejects zero scale");
+        check(atlas.populateDigitsFromCatalog(synthCatalog, -0.5f) == 0,
+              "populateDigitsFromCatalog rejects negative scale");
+        check(atlas.populateDigitsFromCatalog(synthCatalog, nanVal) == 0,
+              "populateDigitsFromCatalog rejects NaN scale");
+        check(near(atlas.lineHeight(1.0f), origLineHeight),
+              "populateDigitsFromCatalog preserves fallback metrics on rejected scale");
+    }
+
+    // computeTsuKeyLegend sanitizes non-finite and negative geometry.
+    {
+        using namespace pp::hud;
+        TsuKeyLegendConfig badCfg{};
+        badCfg.x = nanVal;
+        badCfg.y = posInf;
+        badCfg.width = -40.0f;
+        badCfg.rowHeight = nanVal;
+        badCfg.iconSize = -8.0f;
+        const auto legend = computeTsuKeyLegend(badCfg);
+        check(std::isfinite(legend.bounds.x) && std::isfinite(legend.bounds.y) &&
+                  legend.bounds.x == 0.0f && legend.bounds.y == 0.0f &&
+                  legend.bounds.w == 0.0f && std::isfinite(legend.bounds.h) &&
+                  legend.bounds.h >= 0.0f,
+              "computeTsuKeyLegend sanitizes non-finite/negative config bounds");
+        bool allSpritesFinite = true;
+        for (const auto& sp : legend.sprites) {
+            if (!std::isfinite(sp.rect.x) || !std::isfinite(sp.rect.y) ||
+                !std::isfinite(sp.rect.w) || !std::isfinite(sp.rect.h) ||
+                sp.rect.w < 0.0f || sp.rect.h < 0.0f) {
+                allSpritesFinite = false;
+            }
+        }
+        check(allSpritesFinite, "computeTsuKeyLegend emits only finite non-negative sprites");
+        bool allTextsFinite = true;
+        for (const auto& t : legend.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) {
+                allTextsFinite = false;
+            }
+        }
+        check(allTextsFinite, "computeTsuKeyLegend emits only finite text coordinates");
+    }
 }
 
 int main(int argc, char** argv) {

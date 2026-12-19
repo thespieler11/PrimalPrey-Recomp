@@ -2546,3 +2546,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 144)
 - Build `2661` (`Run-AudioHud.ps1 -Action build -Num 2661`): built Release x64 targets cleanly (`Exit=0`, `4.69s`).
 - Full CTest `2662` (no filter, 82 tests): `82/82` passed (`100%`, `20.98 sec`, `Exit=0`).
+
+## Implemented (Turn 145)
+- `Native/hud/hud_font.cpp`:
+  - Guarded `BitmapFontAtlas::populateDigitsFromCatalog()` to return `0` immediately when `displayScale` is non-positive or non-finite, preventing zero-sized digit glyphs and clobbered fallback font metrics.
+- `Native/hud/hud_screens.cpp`:
+  - Sanitized `config.x`, `config.y`, `config.width`, `config.rowHeight`, and `config.iconSize` in `computeTsuKeyLegend()` to finite values (and non-negative for dimensions) so invalid inputs cannot emit NaN/Inf/negative bounds, sprites, or text coordinates.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks verifying `populateDigitsFromCatalog()` rejects `0.0f`, `-0.5f`, and `NaN` while preserving fallback line height, and `computeTsuKeyLegend()` produces finite non-negative bounds/sprites/texts on `NaN`/`Inf`/negative inputs.
+
+## Verification (Turn 145)
+- Build `2664` (`Run-AudioHud.ps1 -Action build -Num 2664`): built Release x64 targets cleanly (`Exit=0`, `3.91s`). (Initial build `2663` failed on missing `using namespace pp::hud;`, `addEntry`, and `near` helper in the new test blocks; fixed before `2664`.)
+- Full CTest `2665` (no filter, 82 tests): `82/82` passed (`100%`, `20.59 sec`, `Exit=0`).

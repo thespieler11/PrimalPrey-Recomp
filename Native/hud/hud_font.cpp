@@ -287,6 +287,7 @@ TextBoxLayout BitmapFontAtlas::layoutSpriteTextBox(std::string_view text,
 std::size_t BitmapFontAtlas::populateDigitsFromCatalog(const HudSpriteCatalog& catalog,
                                                        float displayScale) {
     const float s = safeScale(displayScale);
+    if (s <= 0.0f) return 0;
     std::size_t loaded = 0;
     float maxW = 0.0f;
     float maxH = 0.0f;
