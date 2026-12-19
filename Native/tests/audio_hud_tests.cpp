@@ -8846,6 +8846,59 @@ object HexDino
         check(allCbTextsFinite,
               "CallBoxState::buildLayout emits finite text coordinates on bad font metrics");
     }
+
+    // OpticsState::buildOverlayLayout must sanitize non-finite lineSpacing (+Inf/NaN/neg).
+    {
+        pp::hud::OpticsState optics;
+        optics.setBinoc(true, false);
+        optics.setTargetTelemetry(true, "Raptor", 42.0f, 90.0f);
+        pp::hud::BitmapFontMetrics infFont;
+        infFont.lineSpacing = std::numeric_limits<float>::infinity();
+        const auto overlayInf = optics.buildOverlayLayout(1024.0f, 768.0f, infFont);
+        check(overlayInf.texts.size() == 3,
+              "buildOverlayLayout emits 3 telemetry lines with target");
+        bool allOpticsFinite = true;
+        for (const auto& t : overlayInf.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) {
+                allOpticsFinite = false;
+            }
+        }
+        check(allOpticsFinite,
+              "buildOverlayLayout emits finite text coordinates when lineSpacing is +Inf");
+        check(std::fabs((overlayInf.texts[1].y - overlayInf.texts[0].y) - 14.0f) < 1e-4f,
+              "buildOverlayLayout falls back to 14.0f lineStep when lineSpacing is +Inf");
+
+        pp::hud::BitmapFontMetrics nanFont;
+        nanFont.lineSpacing = std::numeric_limits<float>::quiet_NaN();
+        const auto overlayNan = optics.buildOverlayLayout(1024.0f, 768.0f, nanFont);
+        check(overlayNan.texts.size() == 3 && std::isfinite(overlayNan.texts[2].y) &&
+                  std::fabs((overlayNan.texts[2].y - overlayNan.texts[1].y) - 14.0f) < 1e-4f,
+              "buildOverlayLayout falls back to 14.0f lineStep when lineSpacing is NaN");
+    }
+
+    // buildGameInfoPanel must remain finite under bad font metrics, elapsedSeconds, and trophyWeightKg.
+    {
+        pp::hud::HudDialogContent content;
+        content.title = "TEST";
+        content.bodyLines = {"Alpha beta gamma delta"};
+        content.showStats = true;
+        content.elapsedSeconds = std::numeric_limits<float>::quiet_NaN();
+        content.trophyWeightKg = std::numeric_limits<float>::infinity();
+        content.font.glyphWidth = -5.0f;
+        content.font.advanceX = std::numeric_limits<float>::quiet_NaN();
+        content.font.lineSpacing = std::numeric_limits<float>::infinity();
+        const auto panel = pp::hud::buildGameInfoPanel(
+            1024.0f, 768.0f, pp::hud::ScreenLayoutSlot::MissionDialog, content);
+        bool allFinite = std::isfinite(panel.bounds.x) && std::isfinite(panel.bounds.y) &&
+                         std::isfinite(panel.bounds.w) && std::isfinite(panel.bounds.h);
+        for (const auto& t : panel.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) {
+                allFinite = false;
+            }
+        }
+        check(allFinite,
+              "buildGameInfoPanel emits finite bounds and text coords on bad metrics/stats");
+    }
 }
 
 int main(int argc, char** argv) {

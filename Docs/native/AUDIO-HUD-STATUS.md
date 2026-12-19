@@ -2571,3 +2571,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 146)
 - Build `2666` (`Run-AudioHud.ps1 -Action build -Num 2666`): built Release x64 targets cleanly (`Exit=0`, `5.65s`).
 - Full CTest `2667` (no filter, 82 tests): `82/82` passed (`100%`, `20.65 sec`, `Exit=0`).
+
+## Implemented (Turn 147)
+- `Native/hud/hud_optics.cpp`:
+  - Sanitized `font.lineSpacing` with `std::isfinite` and `> 0.0f` in `OpticsState::buildOverlayLayout()` before clamping to `14.0f`, preventing `+Inf` line spacing from poisoning subsequent overlay text `y` coordinates.
+- `Native/hud/hud_runtime.cpp`:
+  - Guarded `HudRuntime::update()` to check `!std::isfinite(content.font.glyphWidth) || content.font.glyphWidth <= 0.0f` before falling back to `smallFont_.fallbackMetrics()`, and checked `std::isfinite(inputs.dialogElapsedSeconds)` before overriding `content.elapsedSeconds`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `OpticsState::buildOverlayLayout()` (`+Inf`/`NaN` `lineSpacing` falling back to `14.0f`) and `buildGameInfoPanel()` (finite bounds and text coordinates on negative `glyphWidth`, `NaN` `advanceX`, `+Inf` `lineSpacing`, `NaN` `elapsedSeconds`, and `+Inf` `trophyWeightKg`).
+
+## Verification (Turn 147)
+- Build `2668` (`Run-AudioHud.ps1 -Action build -Num 2668`): built Release x64 targets cleanly (`Exit=0`, `5.47s`).
+- Full CTest `2669` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).

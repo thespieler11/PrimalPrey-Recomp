@@ -202,10 +202,10 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
     // Optional gameinfo modal/panel dialog.
     if (inputs.showGameInfoDialog) {
         HudDialogContent content = inputs.dialogContent;
-        if (content.font.glyphWidth <= 0.0f) {
+        if (!std::isfinite(content.font.glyphWidth) || content.font.glyphWidth <= 0.0f) {
             content.font = smallFont_.fallbackMetrics();
         }
-        if (inputs.dialogElapsedSeconds > 0.0f) {
+        if (std::isfinite(inputs.dialogElapsedSeconds) && inputs.dialogElapsedSeconds > 0.0f) {
             content.elapsedSeconds = inputs.dialogElapsedSeconds;
         }
         out.dialogPanel = buildGameInfoPanel(config_.viewportWidth,

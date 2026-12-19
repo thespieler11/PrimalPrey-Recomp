@@ -1033,7 +1033,11 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
 
     // Telemetry lines anchored in binocinfo region.
     // Exact line spacing/padding pending PrimalPrey.exe parity.
-    const float lineStep = std::max(14.0f, font.lineSpacing); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float safeLineSpacing =
+        (std::isfinite(font.lineSpacing) && font.lineSpacing > 0.0f)
+            ? font.lineSpacing
+            : 14.0f;
+    const float lineStep = std::max(14.0f, safeLineSpacing); // PLACEHOLDER: pending PrimalPrey.exe parity
     const float tx = out.anchorRect.x + 8.0f;
     float ty = out.anchorRect.y + 6.0f;
     const HudColorRgba textColor = isNightVisionActive()
