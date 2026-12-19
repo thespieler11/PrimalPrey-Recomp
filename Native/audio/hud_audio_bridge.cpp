@@ -1,6 +1,7 @@
 #include "audio/hud_audio_bridge.hpp"
 
 #include <cmath>
+#include <limits>
 
 namespace pp::audio {
 
@@ -869,18 +870,36 @@ PlayerAttachmentPose computePlayerAttachmentPose(const Vec3& basePosition,
                                                  const Vec3& attachRotationRad,
                                                  float height,
                                                  float scale) noexcept {
+    auto clampDoubleToFloat = [](double v) noexcept -> float {
+        constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+        if (!std::isfinite(v)) {
+            return 0.0f;
+        }
+        if (v > kMaxF) {
+            return std::numeric_limits<float>::max();
+        }
+        if (v < -kMaxF) {
+            return -std::numeric_limits<float>::max();
+        }
+        return static_cast<float>(v);
+    };
+
     PlayerAttachmentPose pose;
     // SPlayer::vtable[11] (0x004B52CB..0x004B5324)
-    pose.worldPosition.x = basePosition.x + attachOffset.x;
-    pose.worldPosition.y = basePosition.y + attachOffset.y + (height * scale);
-    pose.worldPosition.z = basePosition.z + attachOffset.z;
+    pose.worldPosition.x = clampDoubleToFloat(
+        static_cast<double>(basePosition.x) + static_cast<double>(attachOffset.x));
+    pose.worldPosition.y = clampDoubleToFloat(
+        static_cast<double>(basePosition.y) + static_cast<double>(attachOffset.y) +
+        (static_cast<double>(height) * static_cast<double>(scale)));
+    pose.worldPosition.z = clampDoubleToFloat(
+        static_cast<double>(basePosition.z) + static_cast<double>(attachOffset.z));
     // SPlayer::vtable[12] (0x004B53F2..0x004B5448), qword ptr [0x5c4458]
-    pose.rotationDeg.x =
-        baseRotationDeg.x + static_cast<float>(static_cast<double>(attachRotationRad.x) * kPlayerRadToDeg);
-    pose.rotationDeg.y =
-        baseRotationDeg.y + static_cast<float>(static_cast<double>(attachRotationRad.y) * kPlayerRadToDeg);
-    pose.rotationDeg.z =
-        baseRotationDeg.z + static_cast<float>(static_cast<double>(attachRotationRad.z) * kPlayerRadToDeg);
+    pose.rotationDeg.x = clampDoubleToFloat(
+        static_cast<double>(baseRotationDeg.x) + (static_cast<double>(attachRotationRad.x) * kPlayerRadToDeg));
+    pose.rotationDeg.y = clampDoubleToFloat(
+        static_cast<double>(baseRotationDeg.y) + (static_cast<double>(attachRotationRad.y) * kPlayerRadToDeg));
+    pose.rotationDeg.z = clampDoubleToFloat(
+        static_cast<double>(baseRotationDeg.z) + (static_cast<double>(attachRotationRad.z) * kPlayerRadToDeg));
     return pose;
 }
 

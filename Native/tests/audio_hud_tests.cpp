@@ -10789,6 +10789,38 @@ object HexDino
                                   });
                     check(spFinite,
                           "ScheduledSoundQueue sanitizeSpatialParams stays finite under FLT_MAX minDistance");
+
+                    const pp::audio::PlayerAttachmentPose extPose =
+                        pp::audio::computePlayerAttachmentPose(
+                            pp::audio::Vec3{maxF, maxF, -maxF},
+                            pp::audio::Vec3{maxF, -maxF, 0.0f},
+                            pp::audio::Vec3{maxF, maxF, -maxF},
+                            pp::audio::Vec3{maxF, -maxF, maxF},
+                            maxF,
+                            maxF);
+                    check(std::isfinite(extPose.worldPosition.x) &&
+                              std::isfinite(extPose.worldPosition.y) &&
+                              std::isfinite(extPose.worldPosition.z) &&
+                              std::isfinite(extPose.rotationDeg.x) &&
+                              std::isfinite(extPose.rotationDeg.y) &&
+                              std::isfinite(extPose.rotationDeg.z),
+                          "computePlayerAttachmentPose stays finite under FLT_MAX inputs");
+
+                    pp::audio::SoftwareAudioMixer extMixer(44100);
+                    pp::audio::AudioHudSession extSess(extMixer);
+                    extSess.sound().bank().addClip(makeConstClip("ws-mine-beep", 22050, 256, 1200));
+                    extSess.sound().populateDefaultCues();
+                    extSess.applyPlayerProjectileHit(1.0f, false, 10.0f, 3, false, 0, 0);
+                    extSess.deployStasisMine(0xBEEFu);
+                    pp::hud::HudSnapshot extSnap{};
+                    extSnap.vitals.health = 0.8f;
+                    const auto extStep = extSess.step(extSnap, 1e300);
+                    check(extStep.hurtFlashRemainingSec == 0.0f &&
+                              extStep.stunTimerSec == 0.0f &&
+                              extStep.itemUsedDialogMs == 0u &&
+                              extSess.stasisMineBeepTimerSec() == 0.0f &&
+                              extSess.stats().stasisMineBeeps == 0,
+                          "AudioHudSession step clamps extreme double dt without overflow");
                 }
             }
         }

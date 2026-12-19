@@ -3116,3 +3116,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2771`: Release x64 succeeded cleanly (`Exit=0`, `7.16s`).
   - Full CTest `2772`: `82/82` passed (`100%`, `20.80 sec`, `Exit=0`).
+
+## Turn 185 — Extreme-Float Audit of `audio_hud_session.cpp`, `hud_audio_bridge.cpp`, and `hud_runtime.cpp`
+- **Changed**:
+  - `Native/audio/audio_hud_session.cpp`:
+    - Added `<limits>` and computed `playerHurtFlashRemainingSec_` and `playerStunTimerSec_` decrements in `double` to avoid `double`-to-`float` cast UB when `dtSec > FLT_MAX`.
+    - Guarded the stasis mine beep `dtSec` cast with `dtSec <= FLT_MAX` (avoiding UB while preserving the existing contract and `1.1f` precision).
+  - `Native/audio/hud_audio_bridge.cpp`:
+    - Added `<limits>` and clamped `computePlayerAttachmentPose()` world position and rotation arithmetic in `double` to `[-FLT_MAX, FLT_MAX]` (converting non-finite results to `0.0f`) to avoid `double`-to-`float` cast UB and overflow.
+  - `Native/hud/hud_runtime.cpp`:
+    - Audited and confirmed clean (`parseFloatToken`, `HudRuntime::update`, `formatStatus`, `formatCvars`, `formatAnchors`, `formatFonts`, and `formatEquipment` already guard non-finite values and overflow).
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `computePlayerAttachmentPose()` under `FLT_MAX` inputs and `AudioHudSession::step()` with `dtSec = 1e300` (clears hurt flash, stun timer, and item-used dialog while keeping the stasis mine beep suppressed per contract).
+- **Verification**:
+  - Build `2776`: Release x64 succeeded cleanly (`Exit=0`, `7.99s`).
+  - Full CTest `2777`: `82/82` passed (`100%`, `21.67 sec`, `Exit=0`).

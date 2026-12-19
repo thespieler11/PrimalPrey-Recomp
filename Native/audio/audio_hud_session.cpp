@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <sstream>
 
 namespace pp::audio {
@@ -122,17 +123,16 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     ++stats_.stepCalls;
 
     if (std::isfinite(dtSec) && dtSec > 0.0) {
-        const float dtF = static_cast<float>(dtSec);
         if (playerHurtFlashRemainingSec_ > 0.0f) {
-            playerHurtFlashRemainingSec_ =
-                playerHurtFlashRemainingSec_ > dtF ? (playerHurtFlashRemainingSec_ - dtF) : 0.0f;
+            const double rem = static_cast<double>(playerHurtFlashRemainingSec_) - dtSec;
+            playerHurtFlashRemainingSec_ = rem > 0.0 ? static_cast<float>(rem) : 0.0f;
             if (playerHurtFlashRemainingSec_ == 0.0f) {
                 playerHurtFlash_ = PlayerHurtFlashParams{};
             }
         }
         if (playerStunTimerSec_ > 0.0f) {
-            playerStunTimerSec_ =
-                playerStunTimerSec_ > dtF ? (playerStunTimerSec_ - dtF) : 0.0f;
+            const double rem = static_cast<double>(playerStunTimerSec_) - dtSec;
+            playerStunTimerSec_ = rem > 0.0 ? static_cast<float>(rem) : 0.0f;
         }
         if (lastItemUsedDialogMs_ > 0u) {
             itemUsedDialogAccumMs_ += dtSec * 1000.0;
@@ -212,11 +212,10 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
 
     // Tick armed stasis mine periodic beep cue ("ws-mine-beep", VA 0x005F21A8)
     // emitted from the mine's deployed 3D world position.
-    if (stasisMine_.handle != 0u && playerAlive && std::isfinite(dtSec) && dtSec > 0.0) {
+    if (stasisMine_.handle != 0u && playerAlive && std::isfinite(dtSec) && dtSec > 0.0 &&
+        dtSec <= static_cast<double>(std::numeric_limits<float>::max())) {
         const float dtF = static_cast<float>(dtSec);
-        if (std::isfinite(dtF)) {
-            stasisMineBeepTimerSec_ += dtF;
-        }
+        stasisMineBeepTimerSec_ += dtF;
         if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
             stasisMineBeepTimerSec_ -= kStasisMineBeepIntervalSec;
             if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
