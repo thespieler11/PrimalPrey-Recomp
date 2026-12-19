@@ -7284,6 +7284,93 @@ static void testZoneSessionEnvironmentAndSkinHelpersSynthetic() {
           "resolveSessionDinoSkinStem is null-safe when dinoProfiles detached");
 }
 
+static void testZoneSessionMissionEquipPortalHelpersSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    for (const char* stem : {"no_fog", "alpha", "bark", "branches", "todite"}) {
+        pack.materials.setFromTags(stem, VisualMaterialTags{});
+    }
+    pack.missionsTod = parseMissionsTodTable(
+        "object MissionDawn:Mission\n"
+        "{\n"
+        "  set name \"Dawn Hunt\"\n"
+        "  set timeofday \"06:15\"\n"
+        "}\n"
+        "object MissionDusk:Mission\n"
+        "{\n"
+        "  set name \"Dusk Hunt\"\n"
+        "  set timeofday \"18:45\"\n"
+        "}\n");
+
+    ZoneWeatherFlags flags{};
+    ZoneVisualSession session =
+        initializeZoneVisualSession(pack, {}, flags, "helper_zone", "", 720);
+    check(session.missionsTod == &pack.missionsTod,
+          "initializeZoneVisualSession binds missionsTod pointer");
+
+    // 1. applySessionMissionTod matches mission case-insensitively and updates report.
+    check(applySessionMissionTod(session, "missiondawn") &&
+              session.currentMinuteOfDay == 6 * 60 + 15 &&
+              session.report.startMinuteOfDay == 6 * 60 + 15 &&
+              session.report.startMinuteFromMission,
+          "applySessionMissionTod applies matched Missions.sss TOD entry");
+
+    // 2. Unknown mission falls back with wrapping and clears startMinuteFromMission.
+    check(!applySessionMissionTod(session, "NoSuchMission", -30) &&
+              session.currentMinuteOfDay == 1410 &&
+              session.report.startMinuteOfDay == 1410 &&
+              !session.report.startMinuteFromMission,
+          "applySessionMissionTod wraps fallback when mission not found");
+
+    // 3. Null-safe when missionsTod pointer is detached.
+    session.missionsTod = nullptr;
+    check(!applySessionMissionTod(session, "MissionDusk", 1500) &&
+              session.currentMinuteOfDay == 60 &&
+              !session.report.startMinuteFromMission,
+          "applySessionMissionTod is null-safe when missionsTod is detached");
+    session.missionsTod = &pack.missionsTod;
+
+    // 4. handleSessionEquipCommand routes through EquipVisualRig.
+    check(handleSessionEquipCommand(session, "usecallbox", "TRex") == 1 &&
+              session.equip.callBox.beamVisible &&
+              session.equip.callBox.selectedDinoName == "TRex",
+          "handleSessionEquipCommand activates CallBox beam");
+    check(handleSessionEquipCommand(session, "set weapon TSU") == 1 &&
+              session.equip.tsu.active &&
+              !session.equip.callBox.beamVisible,
+          "handleSessionEquipCommand switches cleanly from CallBox to TSU");
+
+    // 5. Claim portal lifecycle helpers mirror SClaimPortal::vtable[24] (0x00425727).
+    check(!session.claimPortalPresent &&
+              !stepSessionClaimPortal(session).playCommand.issued,
+          "stepSessionClaimPortal is a no-op when portal not present");
+    activateSessionClaimPortal(session, "time portal");
+    check(session.claimPortalPresent &&
+              session.claimPortal.phase == ClaimPortalPhase::WaitingToOpen &&
+              session.claimPortal.modelStem == "time portal",
+          "activateSessionClaimPortal resets and shows portal");
+
+    const ClaimPortalStepResult openRes = stepSessionClaimPortal(session);
+    check(openRes.playCommand.issued &&
+              openRes.playCommand.flags == 0x10u &&
+              !openRes.shouldFinalizeClaim &&
+              session.claimPortal.phase == ClaimPortalPhase::Opening &&
+              session.claimPortalPresent,
+          "stepSessionClaimPortal issues opening anim command");
+
+    const ClaimPortalStepResult waitRes = stepSessionClaimPortal(session);
+    check(!waitRes.playCommand.issued && !waitRes.shouldFinalizeClaim &&
+              session.claimPortal.phase == ClaimPortalPhase::Opening,
+          "stepSessionClaimPortal waits while opening anim plays");
+
+    completeSessionClaimPortalAnim(session);
+    const ClaimPortalStepResult claimRes = stepSessionClaimPortal(session);
+    check(claimRes.shouldFinalizeClaim &&
+              session.claimPortal.phase == ClaimPortalPhase::Claimed &&
+              !session.claimPortalPresent,
+          "stepSessionClaimPortal finalizes and retires portal after anim completion");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7393,6 +7480,7 @@ int main(int argc, char** argv) {
         testZoneSessionThunderAndReflectionSynthetic();
         testZoneSessionDinoProfileAndParticlesSynthetic();
         testZoneSessionEnvironmentAndSkinHelpersSynthetic();
+        testZoneSessionMissionEquipPortalHelpersSynthetic();
     }
 
     if (g_failures != 0) {

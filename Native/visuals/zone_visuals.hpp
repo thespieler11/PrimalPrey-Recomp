@@ -202,6 +202,7 @@ struct ZoneVisualSession {
     const WeatherProfile* weatherProfile = nullptr;
     const ProjectilesVisualTable* projectiles = nullptr;
     const std::vector<DinoAnimProfile>* dinoProfiles = nullptr;
+    const std::vector<MissionTodEntry>* missionsTod = nullptr;
     std::string skyboxBaseName = "sky";
     std::int32_t currentMinuteOfDay = 720;
     ZoneVisualReport report{};
@@ -243,6 +244,7 @@ inline ZoneVisualSession initializeZoneVisualSession(
     session.weatherProfile = &pack.weatherProfile;
     session.projectiles = &pack.projectiles;
     session.dinoProfiles = &pack.dinoProfiles;
+    session.missionsTod = &pack.missionsTod;
     session.rig.materials = pack.materials;
     session.transientFx = TransientFxQueue(transientFxCapacity);
 
@@ -576,6 +578,74 @@ inline void emitSessionLensFlare(ZoneVisualSession& session,
         }
     }
     return std::string(resolveDinoSkinTextureStem(speciesName, variant, part));
+}
+
+// Applies a Missions.sss time-of-day entry to session (null-safe on
+// session.missionsTod), updates session.report start metadata, and refreshes
+// the skybox stem / initial water fog RGB with a zero-dt evaluation.
+// Returns true when missionObjectName matched an entry in session.missionsTod.
+inline bool applySessionMissionTod(ZoneVisualSession& session,
+                                   std::string_view missionObjectName,
+                                   std::int32_t fallbackMinuteOfDay = 720) {
+    const std::int32_t wrappedFallback =
+        ((fallbackMinuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
+    std::int32_t targetMinute = wrappedFallback;
+    bool matched = false;
+    if (!missionObjectName.empty() && session.missionsTod && !session.missionsTod->empty()) {
+        if (findMissionTodByObjectName(*session.missionsTod, missionObjectName) != nullptr) {
+            targetMinute = resolveMissionStartMinuteOfDay(
+                *session.missionsTod, missionObjectName, wrappedFallback);
+            matched = true;
+        }
+    }
+    session.currentMinuteOfDay = targetMinute;
+    session.report.startMinuteOfDay = targetMinute;
+    session.report.startMinuteFromMission = matched;
+
+    const WindState calmWind{};
+    const VisualFrameState& frame =
+        session.rig.step(targetMinute, 0.0f, calmWind, 1.0f);
+    session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
+        session.rig.sky, frame.sky, session.skyboxBaseName);
+    session.report.activeSkyboxStem = session.skyboxBaseName;
+    session.report.initialWaterFogRgb = frame.sky.waterFogRgb;
+    return matched;
+}
+
+// Dispatches an equipment command string through session.equip (all 9/9
+// Equip.sss visual controllers, preserving mutual-exclusivity and crosshair sync).
+inline std::int32_t handleSessionEquipCommand(ZoneVisualSession& session,
+                                              std::string_view cmd,
+                                              std::string_view arg = {}) {
+    return session.equip.handleCommand(cmd, arg);
+}
+
+// Activates a claim portal actor on the session (SClaimPortal, vt=0x005C15A8),
+// resetting it to WaitingToOpen with the requested model stem.
+inline void activateSessionClaimPortal(ZoneVisualSession& session,
+                                       std::string_view modelStem = "time portal") noexcept {
+    session.claimPortal.reset();
+    session.claimPortal.modelStem = modelStem;
+    session.claimPortalPresent = true;
+}
+
+// Marks the session claim portal's opening animation as completed so the next
+// stepSessionClaimPortal() call finalizes and retires it (0x00425727).
+inline void completeSessionClaimPortalAnim(ZoneVisualSession& session) noexcept {
+    session.claimPortal.notifyAnimCompleted();
+}
+
+// Advances the session claim portal state machine (SClaimPortal::vtable[24]
+// at 0x00425727) and clears claimPortalPresent once finalized.
+inline ClaimPortalStepResult stepSessionClaimPortal(ZoneVisualSession& session) noexcept {
+    if (!session.claimPortalPresent) {
+        return {};
+    }
+    const ClaimPortalStepResult res = session.claimPortal.step();
+    if (res.shouldFinalizeClaim) {
+        session.claimPortalPresent = false;
+    }
+    return res;
 }
 
 // Clears transient FX, resets equipment visual controllers, and clears any
