@@ -22298,6 +22298,121 @@ void testPauseQuickDeltaClampingAndPresetRoundTrip() {
     }
 }
 
+void testWin32DisplayExtremeTargetsAndDpiOverflow() {
+    using namespace pp::app;
+
+    // scalePxForDpi clamps extreme inputs instead of overflowing signed int.
+    CHECK(scalePxForDpi(std::numeric_limits<int>::max(), 384) == std::numeric_limits<int>::max());
+    CHECK(scalePxForDpi(std::numeric_limits<int>::min(), 384) == std::numeric_limits<int>::min());
+    CHECK(scalePxForDpi(100, 0) == 100);
+    CHECK(scalePxForDpi(100, -96) == 100);
+
+    // chooseClosestDisplayMode handles extreme INT_MIN/INT_MAX targets without overflow.
+    const std::vector<DisplayModeDesc> modes{
+        {0, 720, 60, 32},
+        {1280, 0, 60, 32},
+        {1280, 720, 0, 32},
+        {1280, 720, 60, 8},
+        {1920, 1080, 60, 32},
+        {1920, 1080, 144, 16},
+        {1920, 1080, 144, 32},
+        {2560, 1440, 240, 32},
+    };
+    const auto deduped = dedupeDisplayModes(modes);
+    CHECK(deduped.size() == 3);
+    CHECK(deduped[1].width == 1920 && deduped[1].height == 1080 &&
+          deduped[1].refreshHz == 144 && deduped[1].bitsPerPixel == 32);
+
+    DisplayModeDesc best{};
+    CHECK(chooseClosestDisplayMode(deduped, std::numeric_limits<int>::max(), std::numeric_limits<int>::max(),
+                                   std::numeric_limits<int>::max(), best));
+    CHECK(best.width == 2560 && best.height == 1440 && best.refreshHz == 240);
+    CHECK(chooseClosestDisplayMode(deduped, std::numeric_limits<int>::min(), std::numeric_limits<int>::min(),
+                                   std::numeric_limits<int>::min(), best));
+    CHECK(best.width == 1920 && best.height == 1080 && best.refreshHz == 60);
+
+    // computeRawMouseFlags(false, ...) always returns RIDEV_REMOVE regardless of options.
+    RawMouseRegistrationOptions allOpts{};
+    allOpts.disableLegacyMouseMessages = true;
+    allOpts.captureMouse = true;
+    allOpts.inputSink = true;
+    CHECK(computeRawMouseFlags(false, allOpts) == win32_raw_input::kFlagRemove);
+    const std::uint32_t enabledFlags = computeRawMouseFlags(true, allOpts);
+    CHECK((enabledFlags & win32_raw_input::kFlagNoLegacy) != 0u);
+    CHECK((enabledFlags & win32_raw_input::kFlagCaptureMouse) != 0u);
+    CHECK((enabledFlags & win32_raw_input::kFlagInputSink) != 0u);
+}
+
+void testAppSettingsEmptySectionUnknownSectionAndDuplicates() {
+    using namespace pp::app;
+
+    AppSettings settings{};
+    settings.display.width = 1600;
+    settings.display.height = 900;
+    settings.display.refreshHz = 120;
+
+    const std::string ini =
+        "[]\n"
+        "version=99\n"
+        "[unknown_section]\n"
+        "width=640\n"
+        "[display]\n"
+        "width=1920\n"
+        "width=nope\n"
+        "width=999999999999999999999999\n"
+        "cl_fov=1e309\n"
+        "width=2560\n"
+        "[display\n";
+
+    const AppSettingsParseResult res = parseAppSettings(ini, settings);
+    CHECK(res.ok);
+    CHECK(res.malformedLines == 2); // "[]" and "[display"
+    CHECK(res.appliedKeys == 2);    // width=1920 and width=2560
+    CHECK(res.ignoredKeys == 5);    // version under [], unknown width, nope, overflow width, inf fov
+    CHECK(settings.version == kAppSettingsVersion);
+    CHECK(settings.display.width == 2560);
+    CHECK(settings.display.height == 900);
+    CHECK(settings.display.refreshHz == 120);
+}
+
+void testMenuNavAllDisabledAndShellControllerEmptyCatalog() {
+    using namespace pp::app;
+
+    // MenuNavigator with all items disabled.
+    MenuNavigator nav({
+        {"a", "A", false},
+        {"b", "B", false},
+        {"c", "C", false},
+    });
+    CHECK(nav.selectedIndex() == -1);
+    CHECK(nav.selectedItem() == nullptr);
+    CHECK(!nav.moveNext());
+    CHECK(!nav.movePrev());
+    MenuNavInput confirm{};
+    confirm.confirmPressed = true;
+    const MenuNavResult res = nav.step(confirm);
+    CHECK(!res.activated());
+    CHECK(res.selectedIndex == -1);
+
+    // Re-enabling one item selects it automatically.
+    CHECK(nav.setItemEnabled(1, true));
+    CHECK(nav.selectedIndex() == 1);
+    CHECK(nav.selectedItem() && nav.selectedItem()->id == "b");
+
+    // ShellController with empty catalog and invalid cross-state activations.
+    ShellController ctrl;
+    CHECK(ctrl.catalog().empty());
+    CHECK(ctrl.browsedContract() == nullptr);
+    CHECK(!ctrl.browseContractNext());
+    CHECK(!ctrl.browseContractPrev());
+    CHECK(!ctrl.activateMenuItemId("select_contract"));
+    CHECK(!ctrl.activateMenuItemId("start_hunt"));
+    CHECK(!ctrl.activateMenuItemId("resume"));
+    CHECK(!ctrl.activateMenuItemId("back"));
+    CHECK(ctrl.menu().itemCount() > 0 && !ctrl.menu().items()[0].enabled);
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22536,6 +22651,9 @@ int main(int argc, char** argv) {
             testWin32InputOverflowWheelAndDuplicateKillFocus();
             testHudEmptyStateNonFiniteAndAudioCueRingBatch();
             testPauseQuickDeltaClampingAndPresetRoundTrip();
+            testWin32DisplayExtremeTargetsAndDpiOverflow();
+            testAppSettingsEmptySectionUnknownSectionAndDuplicates();
+            testMenuNavAllDisabledAndShellControllerEmptyCatalog();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

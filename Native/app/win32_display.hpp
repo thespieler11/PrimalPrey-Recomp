@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #ifdef _WIN32
@@ -60,7 +61,12 @@ inline float dpiScaleFactor(int dpi) noexcept {
 }
 
 inline int scalePxForDpi(int px, int dpi) noexcept {
-    return static_cast<int>(std::lround(static_cast<double>(px) * static_cast<double>(dpiScaleFactor(dpi))));
+    const double scaled = std::round(static_cast<double>(px) * static_cast<double>(dpiScaleFactor(dpi)));
+    const double lo = static_cast<double>(std::numeric_limits<int>::min());
+    const double hi = static_cast<double>(std::numeric_limits<int>::max());
+    if (scaled <= lo) return std::numeric_limits<int>::min();
+    if (scaled >= hi) return std::numeric_limits<int>::max();
+    return static_cast<int>(scaled);
 }
 
 inline RectPx computeWindowRect(const DisplayConfig& config,
@@ -123,18 +129,18 @@ inline bool chooseClosestDisplayMode(const std::vector<DisplayModeDesc>& modes,
                                      int targetRefreshHz,
                                      DisplayModeDesc& outBest) noexcept {
     bool found = false;
-    std::int64_t bestResDist = 0;
-    std::int64_t bestRefreshDist = 0;
+    double bestResDist = 0.0;
+    double bestRefreshDist = 0.0;
 
     for (const auto& m : modes) {
         if (m.width <= 0 || m.height <= 0 || m.refreshHz <= 0 || m.bitsPerPixel < 16) {
             continue;
         }
-        const std::int64_t dw = static_cast<std::int64_t>(m.width) - targetWidth;
-        const std::int64_t dh = static_cast<std::int64_t>(m.height) - targetHeight;
-        const std::int64_t dr = static_cast<std::int64_t>(m.refreshHz) - targetRefreshHz;
-        const std::int64_t resDist = dw * dw + dh * dh;
-        const std::int64_t refreshDist = dr * dr;
+        const double dw = static_cast<double>(m.width) - static_cast<double>(targetWidth);
+        const double dh = static_cast<double>(m.height) - static_cast<double>(targetHeight);
+        const double dr = static_cast<double>(m.refreshHz) - static_cast<double>(targetRefreshHz);
+        const double resDist = dw * dw + dh * dh;
+        const double refreshDist = dr * dr;
         const bool isBetter =
             !found ||
             resDist < bestResDist ||

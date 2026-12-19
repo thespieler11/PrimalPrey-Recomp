@@ -394,7 +394,13 @@ inline AppSettingsParseResult parseAppSettings(std::string_view text, AppSetting
             continue;
         }
         if (line.front() == '[' && line.back() == ']') {
-            section = settings_detail::toLower(settings_detail::trim(line.substr(1, line.size() - 2)));
+            std::string sec = settings_detail::toLower(settings_detail::trim(line.substr(1, line.size() - 2)));
+            if (sec.empty()) {
+                ++res.malformedLines;
+                section = "<invalid>";
+            } else {
+                section = std::move(sec);
+            }
             continue;
         }
 
