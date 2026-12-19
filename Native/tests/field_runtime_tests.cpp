@@ -4738,6 +4738,71 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(singleSlot == 0u);
     }
 
+    // 51. SDEDinoBait/SDEStasisMine deploy+reclaim, SDWShrink release, and SDECrosshair bar frames.
+    {
+        // SDEDinoBait::vtable[13] (0x00441A17): actor size 0x1f8, slot index = 3 - count.
+        FR_REQUIRE(pp::kDinoBaitActorStructSize == 0x1f8u);
+        FR_REQUIRE(std::string(pp::kDinoBaitClassTag) == "SDEDinoBait");
+        FR_REQUIRE(pp::dinoBaitSlotIndexForRemainingCount(3) == 0);
+        FR_REQUIRE(pp::dinoBaitSlotIndexForRemainingCount(2) == 1);
+        FR_REQUIRE(pp::dinoBaitSlotIndexForRemainingCount(1) == 2);
+        FR_REQUIRE(pp::dinoBaitSlotIndexForRemainingCount(0) == -1);
+        FR_REQUIRE(pp::dinoBaitSlotIndexForRemainingCount(4) == -1);
+
+        std::int32_t baitCount = 3;
+        std::array<std::uintptr_t, pp::kReclaimerMultiSlotCount> baitSlots{0u, 0u, 0u};
+        const auto d0 = pp::deployDinoBaitSlot(baitCount, baitSlots, 0x101u);
+        FR_REQUIRE(d0.deployed && d0.slotIndex == 0 && baitCount == 2 && baitSlots[0] == 0x101u);
+        const auto d1 = pp::deployDinoBaitSlot(baitCount, baitSlots, 0x102u);
+        FR_REQUIRE(d1.deployed && d1.slotIndex == 1 && baitCount == 1 && baitSlots[1] == 0x102u);
+        const auto d2 = pp::deployDinoBaitSlot(baitCount, baitSlots, 0x103u);
+        FR_REQUIRE(d2.deployed && d2.slotIndex == 2 && baitCount == 0 && baitSlots[2] == 0x103u);
+        const auto dEmpty = pp::deployDinoBaitSlot(baitCount, baitSlots, 0x104u);
+        FR_REQUIRE(!dEmpty.deployed && dEmpty.slotIndex == -1 && baitCount == 0);
+        // Round-trip reclaim with Reclaimer::vtable[2] (0x004B75A0).
+        FR_REQUIRE(pp::reclaimMultiSlotEquipment(baitCount, baitSlots, 0x102u));
+        FR_REQUIRE(baitCount == 1 && baitSlots[0] == 0x101u && baitSlots[1] == 0u &&
+                   baitSlots[2] == 0x103u);
+
+        // SDEStasisMine::vtable[13] (0x00442CC4): actor size 0x200, empty triggers dialog.
+        FR_REQUIRE(pp::kStasisMineActorStructSize == 0x200u);
+        std::int32_t mineCount = 1;
+        std::uintptr_t mineSlot = 0u;
+        const auto m0 = pp::deployStasisMineSlot(mineCount, mineSlot, 0x201u);
+        FR_REQUIRE(m0.deployed && !m0.showItemUsedDialog && mineCount == 0 && mineSlot == 0x201u);
+        const auto mEmpty = pp::deployStasisMineSlot(mineCount, mineSlot, 0x202u);
+        FR_REQUIRE(!mEmpty.deployed && mEmpty.showItemUsedDialog &&
+                   std::string(mEmpty.messageKey) == pp::kStasisMineEmptyMessageKey &&
+                   mEmpty.messageDurationMs == 5000u && mineSlot == 0x201u);
+        // Round-trip reclaim with Reclaimer::vtable[4] (0x004B7670).
+        FR_REQUIRE(pp::reclaimSingleSlotEquipment(mineCount, mineSlot));
+        FR_REQUIRE(mineCount == 1 && mineSlot == 0u);
+
+        // SDWShrink::vtable[15]/[16] (0x00465B1F / 0x00465E87).
+        FR_REQUIRE(pp::kShrinkProjectileStructSize == 0x1f0u);
+        FR_REQUIRE(std::string(pp::kShrinkProjectileModelSection) == "ModelFiles");
+        const auto relIdle = pp::planShrinkWeaponRelease(false);
+        FR_REQUIRE(relIdle.stopSoundF8 && !relIdle.stopAnim && relIdle.callBaseRelease);
+        const auto relPlay = pp::planShrinkWeaponRelease(true);
+        FR_REQUIRE(relPlay.stopSoundF8 && relPlay.stopAnim && relPlay.callBaseRelease);
+
+        // SDECrosshair::vtable[4] (0x0044010A..0x0044021F): frame index priority & alt style +3.
+        FR_REQUIRE(std::string(pp::kCrosshairBarRight10Key) == "bar_right_10");
+        FR_REQUIRE(std::string(pp::kCrosshairBarRight20Key) == "bar_right_20");
+        const auto barDef = pp::selectCrosshairBarFrames(0, 0, 1);
+        FR_REQUIRE(barDef.frameA == 0 && barDef.frameB == 1 && barDef.frameC == 2 &&
+                   barDef.selectedFrame == 1);
+        const auto barLow = pp::selectCrosshairBarFrames(0, 0, 0);
+        FR_REQUIRE(barLow.selectedFrame == 2);
+        const auto barPriorityA = pp::selectCrosshairBarFrames(0, 1, 0);
+        FR_REQUIRE(barPriorityA.selectedFrame == 0);
+        const auto barAlt = pp::selectCrosshairBarFrames(1, 0, 0);
+        FR_REQUIRE(barAlt.frameA == 3 && barAlt.frameB == 4 && barAlt.frameC == 5 &&
+                   barAlt.selectedFrame == 5);
+        const auto barAltA = pp::selectCrosshairBarFrames(1, 2, 1);
+        FR_REQUIRE(barAltA.selectedFrame == 3);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Port `SDEDinoBait`/`SDEStasisMine` deploy, `SDWShrink` vtable[15]/[16], and `SDECrosshair` vtable[4] bar frame selector)
+- **Added:**
+  - `Native/core/field_weapon.hpp`:
+    - `SDEDinoBait::vtable[13]` (`0x00441A17..0x00441B1B`, `vt=0x005C1B94`) & `vtable[6]` (`0x00441EC8`): `kDinoBaitActorStructSize = 0x1f8u`, `kDinoBaitClassTag = "SDEDinoBait"`, `dinoBaitSlotIndexForRemainingCount` (`3 - [this+0x16c]`), `DinoBaitDeployResult`, and `deployDinoBaitSlot`.
+    - `SDEStasisMine::vtable[13]` (`0x00442CC4..0x00442E30`, `vt=0x005C1C78`): `kStasisMineActorStructSize = 0x200u`, `StasisMineDeployResult`, and `deployStasisMineSlot` (shows `"screens.scr:itemuseddialog"` for `5000 ms` when `[this+0x16c] == 0`, else decrements and stores active slot `[this+0x194]`).
+    - `SDWShrink::vtable[15]` (`0x00465B1F..0x00465C7E`, `vt=0x005C2350`) & `vtable[16]` (`0x00465E87..0x00465EE2`): `kShrinkProjectileStructSize = 0x1f0u`, `kShrinkProjectileModelSection = "ModelFiles"`, `ShrinkReleaseActions`, and `planShrinkWeaponRelease` (stop sound `[this+0xf8]`, stop anim iff playing, call base release).
+    - `SDECrosshair::vtable[4]` (`0x0044010A..0x0044021F`, `vt=0x005C1B30`): `kCrosshairBarStyleAltOffset = 3`, `kCrosshairBarRight10Key = "bar_right_10"`, `kCrosshairBarRight20Key = "bar_right_20"`, `CrosshairBarFrames`, and `selectCrosshairBarFrames` (`{0,1,2}` or `{3,4,5}` when `[this+0xb8]==1`; priority `[+0xa4]>0` -> `frameA`, `[+0xbc]<=0` -> `frameC`, else `frameB`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 51 covering `SDEDinoBait` deploy + `Reclaimer::vtable[2]` round-trip, `SDEStasisMine` deploy/empty dialog + `Reclaimer::vtable[4]` round-trip, `SDWShrink` release plan, and `SDECrosshair` bar frame priority/style shift.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2899` (`x64 Release build`, `Exit=1`, `3.8s`): caught declaration-order error (`shouldShowItemUsedDialog` before definition); switched to direct `countField16C == 0` matching `0x00442D04`.
+  - `2900` (`x64 Release build`, `Exit=0`, `24.86s`, `NOT_GAMING`, `idle=1303.11`, `ACQUIRED` -> `RELEASED`).
+  - `2901` (`x64 Release test`, `Exit=0`, `20.41s`, archive manifest verified, `NOT_GAMING`, `idle=1303.64`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2902` (`Win32 Release build`, `Exit=0`, `8.97s`, `NOT_GAMING`, `idle=1304.09`, `ACQUIRED` -> `RELEASED`).
+  - `2903` (`Win32 Release test`, `Exit=0`, `1.02s`, archive manifest verified, `NOT_GAMING`, `idle=1304.38`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** `SDEDinoBait::vtable[13]` tail past `0x00441BA1` (decrement placement & spawn physics), full `"usescope"` tail past `0x463F9B`/`0x465168`/`0x466DAB`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port scoped weapon `vtable[2]` command dispatch, `SDWTranqR::vtable[1]` offset, and `Reclaimer::vtable[2]`/`[4]`)
 - **Added:**
   - `Native/core/field_weapon.hpp`:

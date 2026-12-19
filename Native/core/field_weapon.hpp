@@ -376,6 +376,124 @@ inline bool reclaimSingleSlotEquipment(std::int32_t& countField16C,
     return true;
 }
 
+// PrimalPrey.exe SDEDinoBait::vtable[13] (0x00441A17..0x00441B1B, vt=0x005C1B94) &
+// SDEDinoBait::vtable[6] (0x00441EC8):
+//   - Actor allocation size = 0x1f8 bytes (0x00441A82), tag = "SDEDinoBait" (0x00441AC6).
+//   - When [this+0x16c] > 0, slot index = 3 - [this+0x16c] (0x00441AE0..0x00441AF4),
+//     written to [this + slot*4 + 0x194]. Note: [this+0x16c] decrement is past the
+//     0x00441BA1 dump cutoff; deployDinoBaitSlot mirrors the checked index rule and
+//     optionally decrements when requested by the caller.
+//   - vtable[6] returns [this+0x16c] directly.
+inline constexpr std::uint32_t kDinoBaitActorStructSize = 0x1f8u;
+inline constexpr const char* kDinoBaitClassTag = "SDEDinoBait";
+
+inline constexpr std::int32_t dinoBaitSlotIndexForRemainingCount(std::int32_t remainingCount) noexcept {
+    if (remainingCount <= 0 || remainingCount > static_cast<std::int32_t>(kDinoBaitMaxCount)) {
+        return -1;
+    }
+    return static_cast<std::int32_t>(kDinoBaitMaxCount) - remainingCount;
+}
+
+struct DinoBaitDeployResult {
+    bool deployed = false;
+    std::int32_t slotIndex = -1;
+};
+
+inline DinoBaitDeployResult deployDinoBaitSlot(
+    std::int32_t& countField16C,
+    std::array<std::uintptr_t, kReclaimerMultiSlotCount>& activeSlots,
+    std::uintptr_t spawnedInstance,
+    bool decrementRemaining = true) noexcept {
+    const std::int32_t slot = dinoBaitSlotIndexForRemainingCount(countField16C);
+    if (slot < 0) {
+        return DinoBaitDeployResult{false, -1};
+    }
+    activeSlots[static_cast<std::size_t>(slot)] = spawnedInstance;
+    if (decrementRemaining) {
+        countField16C -= 1;
+    }
+    return DinoBaitDeployResult{true, slot};
+}
+
+// PrimalPrey.exe SDEStasisMine::vtable[13] (0x00442CC4..0x00442E30, vt=0x005C1C78):
+//   - When [this+0x16c] == 0: displays "screens.scr:itemuseddialog" for 5000 ms (0x1388)
+//     and returns 0.
+//   - Otherwise decrements [this+0x16c] by 1, allocates 0x200-byte mine actor (0x00442D79),
+//     and stores pointer at [this+0x194] (0x00442DC0).
+inline constexpr std::uint32_t kStasisMineActorStructSize = 0x200u;
+
+struct StasisMineDeployResult {
+    bool deployed = false;
+    bool showItemUsedDialog = false;
+    const char* messageKey = nullptr;
+    std::uint32_t messageDurationMs = 0u;
+};
+
+inline StasisMineDeployResult deployStasisMineSlot(std::int32_t& countField16C,
+                                                   std::uintptr_t& activeSlot,
+                                                   std::uintptr_t spawnedInstance) noexcept {
+    if (countField16C <= 0) {
+        return StasisMineDeployResult{false,
+                                      countField16C == 0,
+                                      kStasisMineEmptyMessageKey,
+                                      kStasisMineEmptyMessageDurationMs};
+    }
+    countField16C -= 1;
+    activeSlot = spawnedInstance;
+    return StasisMineDeployResult{true, false, nullptr, 0u};
+}
+
+// PrimalPrey.exe SDWShrink::vtable[15] (0x00465B1F..0x00465C7E, vt=0x005C2350) &
+// SDWShrink::vtable[16] (0x00465E87..0x00465EE2):
+//   - vtable[15] allocates 0x1f0-byte projectile (0x00465B59), copies owner [this+0x84]
+//     to [proj+0x1b4] (0x00465BB5..0x00465BC1), and loads model under "ModelFiles".
+//   - vtable[16] stops sound [this+0xf8], stops animation iff 0x518750 returns 1,
+//     then calls base release (0x43bf80).
+inline constexpr std::uint32_t kShrinkProjectileStructSize = 0x1f0u;
+inline constexpr const char* kShrinkProjectileModelSection = "ModelFiles";
+
+struct ShrinkReleaseActions {
+    bool stopSoundF8 = true;
+    bool stopAnim = false;
+    bool callBaseRelease = true;
+};
+
+inline constexpr ShrinkReleaseActions planShrinkWeaponRelease(bool animIsPlaying) noexcept {
+    return ShrinkReleaseActions{true, animIsPlaying, true};
+}
+
+// PrimalPrey.exe SDECrosshair::vtable[4] (0x0044010A..0x0044021F, vt=0x005C1B30):
+//   - Base bar frame indices {0, 1, 2}; shifted by +3 to {3, 4, 5} when [this+0xb8] == 1.
+//   - Applies "bar_right_10" frame in order: default frameB, override with frameC if
+//     [this+0xbc] <= 0, override with frameA if [this+0xa4] > 0.
+inline constexpr std::int16_t kCrosshairBarStyleAltOffset = 3;
+inline constexpr const char* kCrosshairBarRight10Key = "bar_right_10";
+inline constexpr const char* kCrosshairBarRight20Key = "bar_right_20";
+
+struct CrosshairBarFrames {
+    std::int16_t frameA = 0;
+    std::int16_t frameB = 1;
+    std::int16_t frameC = 2;
+    std::int16_t selectedFrame = 1;
+};
+
+inline constexpr CrosshairBarFrames selectCrosshairBarFrames(std::int32_t styleFlagB8,
+                                                             std::int32_t valueA4,
+                                                             std::int32_t valueBC) noexcept {
+    const std::int16_t offset = (styleFlagB8 == 1) ? kCrosshairBarStyleAltOffset : 0;
+    const std::int16_t frameA = static_cast<std::int16_t>(0 + offset);
+    const std::int16_t frameB = static_cast<std::int16_t>(1 + offset);
+    const std::int16_t frameC = static_cast<std::int16_t>(2 + offset);
+    std::int16_t selected = frameB;
+    if (valueBC <= 0) {
+        selected = frameC;
+    }
+    if (valueA4 > 0) {
+        selected = frameA;
+    }
+    return CrosshairBarFrames{frameA, frameB, frameC, selected};
+}
+
 struct FieldRailTrailStepResult {
     bool frameChanged = false;
     bool expired = false;
