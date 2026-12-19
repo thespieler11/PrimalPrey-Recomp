@@ -557,7 +557,7 @@ public:
         auto& owned = (kind == StoreItem::Kind::Weapon)
                           ? activeProfile_->ownedWeapons
                           : activeProfile_->ownedEquipment;
-        if (owned.count(item->id) > 0) {
+        if (findSetCaseInsensitive(owned, item->id) != owned.end()) {
             return TransitionResult::success(); // already owned
         }
         if (!activeProfile_->unlockedEpisode.meets(item->baseEpisode, item->subEpisode)) {
@@ -580,21 +580,24 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(trimAscii(weaponId));
-        if (activeProfile_->ownedWeapons.count(key) == 0) {
-            return TransitionResult::fail("weapon not owned: " + key);
+        const std::string_view key = trimAscii(weaponId);
+        const auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, key);
+        if (ownedIt == activeProfile_->ownedWeapons.end()) {
+            return TransitionResult::fail("weapon not owned: " + std::string(key));
         }
+        const std::string canonicalKey(trimAscii(*ownedIt));
         normalizeEquippedWeaponSlots(*activeProfile_);
         auto& slots = activeProfile_->equippedWeaponIds;
-        auto it = std::find(slots.begin(), slots.end(), key);
+        auto it = findVectorCaseInsensitive(slots, canonicalKey);
         if (it != slots.end()) {
+            *it = canonicalKey;
             std::swap(slots.front(), *it);
         } else if (slots.empty()) {
-            slots.push_back(key);
+            slots.push_back(canonicalKey);
         } else {
-            slots.front() = key;
+            slots.front() = canonicalKey;
         }
-        activeProfile_->equippedWeaponId = key;
+        activeProfile_->equippedWeaponId = canonicalKey;
         return TransitionResult::success();
     }
 
@@ -602,27 +605,34 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(trimAscii(weaponId));
+        const std::string_view key = trimAscii(weaponId);
         normalizeEquippedWeaponSlots(*activeProfile_);
         auto& slots = activeProfile_->equippedWeaponIds;
         if (equipped) {
-            if (activeProfile_->ownedWeapons.count(key) == 0) {
-                return TransitionResult::fail("weapon not owned: " + key);
+            const auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedWeapons, key);
+            if (ownedIt == activeProfile_->ownedWeapons.end()) {
+                return TransitionResult::fail("weapon not owned: " + std::string(key));
             }
-            if (std::find(slots.begin(), slots.end(), key) == slots.end()) {
+            const std::string canonicalKey(trimAscii(*ownedIt));
+            if (findVectorCaseInsensitive(slots, canonicalKey) == slots.end()) {
                 if (slots.size() >= kMaxLoadoutWeapons) {
                     return TransitionResult::fail(
                         "cannot equip more than " + std::to_string(kMaxLoadoutWeapons) +
                         " weapons");
                 }
-                slots.push_back(key);
+                slots.push_back(canonicalKey);
             }
             if (!hasNonWhitespace(activeProfile_->equippedWeaponId)) {
                 activeProfile_->equippedWeaponId = slots.front();
             }
         } else {
-            slots.erase(std::remove(slots.begin(), slots.end(), key), slots.end());
-            if (trimAscii(activeProfile_->equippedWeaponId) == key) {
+            slots.erase(
+                std::remove_if(slots.begin(), slots.end(),
+                               [key](std::string_view w) noexcept {
+                                   return detail::hunt::iequalsAscii(trimAscii(w), key);
+                               }),
+                slots.end());
+            if (detail::hunt::iequalsAscii(trimAscii(activeProfile_->equippedWeaponId), key)) {
                 activeProfile_->equippedWeaponId = slots.empty() ? std::string{} : slots.front();
             }
         }
@@ -633,20 +643,31 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(trimAscii(equipmentId));
+        const std::string_view key = trimAscii(equipmentId);
         if (equipped) {
-            if (activeProfile_->ownedEquipment.count(key) == 0) {
-                return TransitionResult::fail("equipment not owned: " + key);
+            const auto ownedIt = findSetCaseInsensitive(activeProfile_->ownedEquipment, key);
+            if (ownedIt == activeProfile_->ownedEquipment.end()) {
+                return TransitionResult::fail("equipment not owned: " + std::string(key));
             }
-            if (activeProfile_->equippedEquipmentIds.count(key) == 0 &&
-                activeProfile_->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
-                return TransitionResult::fail(
-                    "cannot equip more than " + std::to_string(kMaxLoadoutEquipment) +
-                    " equipment items");
+            const std::string canonicalKey(trimAscii(*ownedIt));
+            if (findSetCaseInsensitive(activeProfile_->equippedEquipmentIds, canonicalKey) ==
+                activeProfile_->equippedEquipmentIds.end()) {
+                if (activeProfile_->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
+                    return TransitionResult::fail(
+                        "cannot equip more than " + std::to_string(kMaxLoadoutEquipment) +
+                        " equipment items");
+                }
+                activeProfile_->equippedEquipmentIds.insert(canonicalKey);
             }
-            activeProfile_->equippedEquipmentIds.insert(key);
         } else {
-            activeProfile_->equippedEquipmentIds.erase(key);
+            for (auto it = activeProfile_->equippedEquipmentIds.begin();
+                 it != activeProfile_->equippedEquipmentIds.end();) {
+                if (detail::hunt::iequalsAscii(trimAscii(*it), key)) {
+                    it = activeProfile_->equippedEquipmentIds.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         }
         return TransitionResult::success();
     }
@@ -672,9 +693,7 @@ public:
         b.equippedWeaponIds.reserve(activeProfile_->equippedWeaponIds.size() + 1u);
         for (const auto& wid : activeProfile_->equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty() &&
-                std::find(b.equippedWeaponIds.begin(), b.equippedWeaponIds.end(), trimmed) ==
-                    b.equippedWeaponIds.end()) {
+            if (!trimmed.empty() && !containsVectorCaseInsensitive(b.equippedWeaponIds, trimmed)) {
                 b.equippedWeaponIds.emplace_back(trimmed);
             }
         }
@@ -733,14 +752,58 @@ public:
     }
 
 private:
+    static std::set<std::string>::const_iterator findSetCaseInsensitive(
+        const std::set<std::string>& values,
+        std::string_view key) noexcept {
+        const std::string_view target = trimAscii(key);
+        if (target.empty()) {
+            return values.end();
+        }
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (detail::hunt::iequalsAscii(trimAscii(*it), target)) {
+                return it;
+            }
+        }
+        return values.end();
+    }
+
+    static std::vector<std::string>::iterator findVectorCaseInsensitive(
+        std::vector<std::string>& values,
+        std::string_view key) noexcept {
+        const std::string_view target = trimAscii(key);
+        if (target.empty()) {
+            return values.end();
+        }
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            if (detail::hunt::iequalsAscii(trimAscii(*it), target)) {
+                return it;
+            }
+        }
+        return values.end();
+    }
+
+    static bool containsVectorCaseInsensitive(
+        const std::vector<std::string>& values,
+        std::string_view key) noexcept {
+        const std::string_view target = trimAscii(key);
+        if (target.empty()) {
+            return false;
+        }
+        for (const auto& v : values) {
+            if (detail::hunt::iequalsAscii(trimAscii(v), target)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void normalizeEquippedWeaponSlots(HunterProfileState& profile) {
         profile.equippedWeaponId = std::string(trimAscii(profile.equippedWeaponId));
         std::vector<std::string> cleanWeaponIds;
         cleanWeaponIds.reserve(profile.equippedWeaponIds.size() + 1u);
         for (const auto& wid : profile.equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
-            if (!trimmed.empty() &&
-                std::find(cleanWeaponIds.begin(), cleanWeaponIds.end(), trimmed) == cleanWeaponIds.end()) {
+            if (!trimmed.empty() && !containsVectorCaseInsensitive(cleanWeaponIds, trimmed)) {
                 cleanWeaponIds.emplace_back(trimmed);
             }
         }

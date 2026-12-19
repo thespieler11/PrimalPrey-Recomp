@@ -18582,6 +18582,113 @@ object TRICERATOPS:Herbivore
                 "dinopedia dedup: carnivore filter deduplicates trimmed species");
 }
 
+void testCareerFlowCaseInsensitiveMutations() {
+    using namespace pp::ui;
+
+    CareerCatalog cat;
+    cat.contracts.push_back(ContractEntry{
+        "Mission11", "Hunt 1", "", "", "Zone1", "08:00", 100, 300, 500, false, false, 1, 1, 1
+    });
+    cat.weapons.push_back(StoreItem{
+        StoreItem::Kind::Weapon, "TrankProj", "Trank Rifle", "", 200, 5, 5, 5, 1, 1, "", ""
+    });
+    cat.weapons.push_back(StoreItem{
+        StoreItem::Kind::Weapon, "DartGun", "Dart Gun", "", 250, 5, 5, 5, 1, 1, "", ""
+    });
+    cat.weapons.push_back(StoreItem{
+        StoreItem::Kind::Weapon, "Rifle", "Rifle", "", 300, 5, 5, 5, 1, 1, "", ""
+    });
+    cat.equipment.push_back(StoreItem{
+        StoreItem::Kind::Equipment, "CoverScent", "Cover Scent", "", 100, 0, 0, 0, 1, 1, "", ""
+    });
+    cat.equipment.push_back(StoreItem{
+        StoreItem::Kind::Equipment, "Sonar", "Sonar", "", 100, 0, 0, 0, 1, 1, "", ""
+    });
+    cat.equipment.push_back(StoreItem{
+        StoreItem::Kind::Equipment, "Radar", "Radar", "", 100, 0, 0, 0, 1, 1, "", ""
+    });
+    cat.equipment.push_back(StoreItem{
+        StoreItem::Kind::Equipment, "Call", "Call", "", 100, 0, 0, 0, 1, 1, "", ""
+    });
+
+    HunterProfileState p;
+    p.name = "CaseHunter";
+    p.credits = 1000;
+    p.unlockedEpisode = EpisodeRank{1, 1};
+    p.ownedWeapons = {"trankproj", "DARTGUN", "Rifle"};
+    p.ownedEquipment = {"coverscent", "SONAR", "radar", "Call"};
+    p.equippedWeaponId = "  TRANKPROJ ";
+    p.equippedWeaponIds = {"trankproj", "TRANKPROJ", "dartgun"};
+    p.equippedEquipmentIds = {"coverscent", "sonar"};
+
+    CareerFlow flow;
+    pp::require(flow.selectProfile(p).ok, "ci-mut: selectProfile ok");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 2u,
+                "ci-mut: selectProfile deduplicates case-only weapon slot duplicates");
+
+    // purchaseItem must not double-charge for already-owned items differing only in case.
+    pp::require(flow.purchaseItem(cat, StoreItem::Kind::Weapon, "  TRANKPROJ ").ok,
+                "ci-mut: purchaseItem already-owned weapon ok");
+    pp::require(flow.activeProfile()->credits == 1000 &&
+                    flow.activeProfile()->ownedWeapons.size() == 3u,
+                "ci-mut: purchaseItem did not double-charge or duplicate weapon");
+
+    pp::require(flow.purchaseItem(cat, StoreItem::Kind::Equipment, "  COVERSCENT ").ok,
+                "ci-mut: purchaseItem already-owned equipment ok");
+    pp::require(flow.activeProfile()->credits == 1000 &&
+                    flow.activeProfile()->ownedEquipment.size() == 4u,
+                "ci-mut: purchaseItem did not double-charge or duplicate equipment");
+
+    // equipWeapon matches owned weapon case-insensitively and swaps existing slot.
+    pp::require(flow.equipWeapon("  DartGun ").ok, "ci-mut: equipWeapon swaps mixed-case slot");
+    pp::require(flow.activeProfile()->equippedWeaponId == "DARTGUN" &&
+                    flow.activeProfile()->equippedWeaponIds.size() == 2u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "DARTGUN",
+                "ci-mut: equipWeapon preserves canonical owned key and slot order");
+
+    // equipWeaponSlot is idempotent across case and enforces kMaxLoadoutWeapons.
+    pp::require(flow.equipWeaponSlot("  trankproj ", true).ok,
+                "ci-mut: equipWeaponSlot re-equip existing weapon ok");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 2u,
+                "ci-mut: equipWeaponSlot did not duplicate weapon");
+    pp::require(!flow.equipWeaponSlot("rifle", true).ok,
+                "ci-mut: equipWeaponSlot rejects 3rd weapon");
+
+    // equipWeaponSlot unequip removes case-insensitively and updates primary slot.
+    pp::require(flow.equipWeaponSlot("  dartgun ", false).ok,
+                "ci-mut: equipWeaponSlot unequip mixed-case primary ok");
+    pp::require(flow.activeProfile()->equippedWeaponIds.size() == 1u &&
+                    flow.activeProfile()->equippedWeaponId == "trankproj",
+                "ci-mut: equipWeaponSlot unequip promotes remaining slot");
+
+    // equipEquipment is idempotent across case and enforces kMaxLoadoutEquipment.
+    pp::require(flow.equipEquipment("  COVERscent ", true).ok,
+                "ci-mut: equipEquipment re-equip existing item ok");
+    pp::require(flow.activeProfile()->equippedEquipmentIds.size() == 2u,
+                "ci-mut: equipEquipment did not duplicate item");
+    pp::require(flow.equipEquipment("  RADAR ", true).ok,
+                "ci-mut: equipEquipment equips 3rd item");
+    pp::require(flow.activeProfile()->equippedEquipmentIds.size() == 3u,
+                "ci-mut: equipEquipment count is 3");
+    pp::require(!flow.equipEquipment("call", true).ok,
+                "ci-mut: equipEquipment rejects 4th item");
+    pp::require(flow.equipEquipment("  SoNaR ", false).ok,
+                "ci-mut: equipEquipment unequips mixed-case item");
+    pp::require(flow.activeProfile()->equippedEquipmentIds.size() == 2u,
+                "ci-mut: equipEquipment count drops to 2");
+
+    // enterHuntBriefing deduplicates case-only weapon slot duplicates.
+    flow.activeProfile()->equippedWeaponIds.push_back("TRANKPROJ");
+    pp::require(flow.selectContract(cat, "mission11", true).ok,
+                "ci-mut: selectContract ok");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok,
+                "ci-mut: transitionTo ContractSelect ok");
+    pp::require(flow.enterHuntBriefing().ok, "ci-mut: enterHuntBriefing ok");
+    pp::require(flow.currentBriefing()->equippedWeaponIds.size() == 1u &&
+                    flow.currentBriefing()->equippedWeaponIds[0] == "trankproj",
+                "ci-mut: enterHuntBriefing deduplicated case-only weapon slot");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18758,6 +18865,7 @@ int main(int argc, char** argv) {
         testMenuControllerTrophyViewModelTitleTrimming();
         testScreenModelsContractAndStoreDedup();
         testScreenModelsDinopediaDedup();
+        testCareerFlowCaseInsensitiveMutations();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
