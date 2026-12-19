@@ -11020,6 +11020,109 @@ void testConfigSummaryAndToggleSettingBoolAction() {
                 "cfgsum: corrupt live config renders locked Corrupt config row");
 }
 
+void testProfileSummaryLoadersAndActiveSummary() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("profile_summary_loaders");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // 1) No active profile and invalid/missing loadProfileSummary / loadProfileBackupState.
+    pp::require(!ctrl.buildActiveProfileSummaryViewModel().has_value(),
+                "profsum: no active profile returns nullopt");
+    pp::require(!ctrl.loadProfileSummary("").has_value(),
+                "profsum: empty name returns nullopt");
+    pp::require(!ctrl.loadProfileSummary("   ").has_value(),
+                "profsum: whitespace name returns nullopt");
+    pp::require(!ctrl.loadProfileSummary("../escape").has_value(),
+                "profsum: invalid component returns nullopt");
+    pp::require(!ctrl.loadProfileSummary("MissingHunter").has_value(),
+                "profsum: missing profile returns nullopt");
+    pp::require(!ctrl.loadProfileBackupState("").has_value(),
+                "profsum: empty backup name returns nullopt");
+    pp::require(!ctrl.loadProfileBackupState("   ").has_value(),
+                "profsum: whitespace backup name returns nullopt");
+    pp::require(!ctrl.loadProfileBackupState("missing_snap").has_value(),
+                "profsum: missing backup returns nullopt");
+
+    // 2) Create a hunter, save an episode marker, and create a backup snapshot.
+    pp::require(ctrl.createHunter("Rex", true).ok, "profsum: create Rex");
+    ctrl.flow().activeProfile()->credits = 420;
+    ctrl.flow().activeProfile()->totalEarned = 900;
+    ctrl.flow().activeProfile()->equippedWeaponId = "rifle";
+    saveProfileStateAndEpisodeProgress(store, *ctrl.flow().activeProfile(), "ABCDE");
+    pp::require(ctrl.backupHunter("Rex", "snap_rex").ok, "profsum: backup Rex");
+
+    // 3) loadProfileSummary matches buildProfileSummaryViewModel and active summary.
+    const auto rexSum = ctrl.loadProfileSummary("Rex");
+    pp::require(rexSum.has_value() && rexSum->valid && rexSum->exists &&
+                    rexSum->credits == 420 && rexSum->totalEarned == 900 &&
+                    rexSum->episodeMarkerCount == 1u &&
+                    rexSum->equippedWeaponId == "rifle",
+                "profsum: loadProfileSummary returns disk counts and weapon");
+    const auto rexVm = ctrl.buildProfileSummaryViewModel("Rex");
+    const auto activeVm = ctrl.buildActiveProfileSummaryViewModel();
+    pp::require(rexVm.has_value() && activeVm.has_value() &&
+                    rexVm->title == "Rex" && activeVm->title == "Rex" &&
+                    activeVm->creditsBadge == formatCreditsBadge(420) &&
+                    activeVm->findRow("DinoPrefs.txt") != nullptr &&
+                    activeVm->findRow("DinoPrefs.txt")->value == "Present",
+                "profsum: active summary uses disk summary when present");
+
+    // 4) loadProfileBackupState loads full state from backup snapshot.
+    const auto snapState = ctrl.loadProfileBackupState("snap_rex");
+    pp::require(snapState.has_value() && snapState->name == "Rex" &&
+                    snapState->credits == 420 && snapState->totalEarned == 900 &&
+                    snapState->equippedWeaponId == "rifle",
+                "profsum: loadProfileBackupState returns saved HunterProfileState");
+
+    // 5) Shared row formatting via buildProfileSummariesViewModel / buildProfileBackupSummariesViewModel.
+    const auto listVm = ctrl.buildProfileSummariesViewModel();
+    pp::require(listVm.rows.size() == 1u && listVm.rows[0].badge == "Active" &&
+                    listVm.rows[0].value == "OK",
+                "profsum: profile summaries row carries Active badge and OK value");
+    const auto backupListVm = ctrl.buildProfileBackupSummariesViewModel();
+    pp::require(backupListVm.rows.size() == 1u && backupListVm.rows[0].badge == "Backup" &&
+                    backupListVm.rows[0].value == "OK",
+                "profsum: backup summaries row carries Backup badge and OK value");
+
+    // 6) In-memory fallback when active profile is not on disk.
+    HunterProfileState memOnly;
+    memOnly.name = "MemOnly";
+    memOnly.credits = 150;
+    memOnly.totalEarned = 300;
+    memOnly.equippedWeaponId = "bow";
+    pp::require(ctrl.flow().selectProfile(std::move(memOnly)).ok,
+                "profsum: select in-memory-only profile");
+    const auto memVm = ctrl.buildActiveProfileSummaryViewModel();
+    pp::require(memVm.has_value() && memVm->title == "MemOnly" &&
+                    memVm->creditsBadge == formatCreditsBadge(150) &&
+                    memVm->findRow("DinoPrefs.txt") != nullptr &&
+                    memVm->findRow("DinoPrefs.txt")->value == "Missing",
+                "profsum: active summary falls back to in-memory state when missing on disk");
+
+    // 7) Corrupt DinoPrefs.txt in backup produces nullopt from loadProfileBackupState
+    //    and non-throwing Corrupt row in backup summaries.
+    {
+        const auto badPrefs =
+            root.resolveNested({kProfileBackupsDirName, "snap_rex", kDinoPrefsFileName});
+        std::ofstream out(badPrefs, std::ios::binary | std::ios::trunc);
+        const std::string filler(pp::kMaxSaveInputBytes + 64u, 'x');
+        out.write(filler.data(), static_cast<std::streamsize>(filler.size()));
+    }
+    pp::require(!ctrl.loadProfileBackupState("snap_rex").has_value(),
+                "profsum: corrupt backup returns nullopt from loadProfileBackupState");
+    const auto badBackupListVm = ctrl.buildProfileBackupSummariesViewModel();
+    pp::require(badBackupListVm.rows.size() == 1u &&
+                    badBackupListVm.rows[0].badge == "Corrupt" &&
+                    badBackupListVm.summaryLines.size() == 2u &&
+                    badBackupListVm.summaryLines[1] == "Corrupt: 1",
+                "profsum: corrupt backup row flagged via shared formatProfileSummaryRow");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11118,6 +11221,7 @@ int main(int argc, char** argv) {
         testConfigBackupSummariesAndPairDiff();
         testConfigBackupListSummariesAndDefaultsDiff();
         testConfigSummaryAndToggleSettingBoolAction();
+        testProfileSummaryLoadersAndActiveSummary();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

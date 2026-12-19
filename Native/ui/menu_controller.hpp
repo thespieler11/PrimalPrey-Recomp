@@ -406,6 +406,38 @@ public:
         }
     }
 
+    // Returns a summary for a single hunter profile without throwing.
+    // Returns std::nullopt if the hunter name is empty/invalid or the profile does not exist.
+    std::optional<profile::ProfileSummary> loadProfileSummary(
+        std::string_view hunterName) const {
+        if (!hasNonWhitespace(hunterName)) {
+            return std::nullopt;
+        }
+        try {
+            auto sum = profile::loadProfileSummary(store_, hunterName);
+            if (!sum.exists) {
+                return std::nullopt;
+            }
+            return sum;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Loads the full HunterProfileState from a profile backup snapshot without throwing.
+    // Returns std::nullopt if the snapshot name is empty/invalid, missing, or corrupt.
+    std::optional<HunterProfileState> loadProfileBackupState(
+        std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            return profile::loadProfileBackupState(store_, snapshotName);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
     // Builds a renderer-agnostic summary view model for a single profile backup snapshot.
     std::optional<ScreenViewModel> buildProfileBackupSummaryViewModel(
         std::string_view snapshotName) const {
@@ -420,18 +452,35 @@ public:
     // Returns std::nullopt if the hunter name is empty/invalid or the profile does not exist.
     std::optional<ScreenViewModel> buildProfileSummaryViewModel(
         std::string_view hunterName) const {
-        if (!hasNonWhitespace(hunterName)) {
+        const auto sum = loadProfileSummary(hunterName);
+        if (!sum.has_value()) {
             return std::nullopt;
+        }
+        return formatProfileSummaryViewModel(*sum, "profile_summary");
+    }
+
+    // Builds a renderer-agnostic summary view model for the currently active hunter.
+    // Returns std::nullopt when no profile is active. Uses the on-disk summary when
+    // available (preserving file/marker presence) and otherwise falls back to the
+    // in-memory active profile state.
+    std::optional<ScreenViewModel> buildActiveProfileSummaryViewModel() const {
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return std::nullopt;
+        }
+        if (auto diskSum = loadProfileSummary(active->name); diskSum.has_value()) {
+            return formatProfileSummaryViewModel(*diskSum, "profile_summary");
         }
         profile::ProfileSummary sum;
-        try {
-            sum = profile::loadProfileSummary(store_, hunterName);
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
-        if (!sum.exists) {
-            return std::nullopt;
-        }
+        sum.name = active->name;
+        sum.exists = true;
+        sum.valid = true;
+        sum.credits = profile::detail::clampToInt32(active->credits);
+        sum.totalEarned = profile::detail::clampToInt32(active->totalEarned);
+        sum.unlockedEpisode = active->unlockedEpisode;
+        sum.trophyCount = active->trophies.size();
+        sum.completedMissionCount = active->completedMissions.size();
+        sum.equippedWeaponId = active->equippedWeaponId;
         return formatProfileSummaryViewModel(sum, "profile_summary");
     }
 
@@ -482,6 +531,30 @@ public:
         return vm;
     }
 
+    static ScreenRow formatProfileSummaryRow(const profile::ProfileSummary& sum,
+                                             std::string_view badge,
+                                             std::size_t& corruptCount) {
+        ScreenRow row;
+        row.id = sum.name;
+        row.title = sum.name;
+        if (!sum.valid) {
+            ++corruptCount;
+            row.subtitle = "Corrupt: " + sum.error;
+            row.badge = "Corrupt";
+        } else {
+            row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
+                           "M" + std::to_string(sum.unlockedEpisode.subEpisode) +
+                           " | " + formatCreditsBadge(sum.credits) +
+                           " | Trophies: " + std::to_string(sum.trophyCount) +
+                           " | Markers: " + std::to_string(sum.episodeMarkerCount);
+            if (!badge.empty()) {
+                row.badge = std::string(badge);
+            }
+        }
+        row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
+        return row;
+    }
+
     // Builds a renderer-agnostic view model listing all sandbox profiles and their
     // career summary badges. Individual corrupt profiles are flagged without throwing.
     ScreenViewModel buildProfileSummariesViewModel(
@@ -504,27 +577,13 @@ public:
         std::size_t corruptCount = 0;
         vm.rows.reserve(summaries.size());
         for (const auto& sum : summaries) {
-            ScreenRow row;
-            row.id = sum.name;
-            row.title = sum.name;
-            if (!sum.valid) {
-                ++corruptCount;
-                row.subtitle = "Corrupt: " + sum.error;
-                row.badge = "Corrupt";
-            } else {
-                row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
-                               "M" + std::to_string(sum.unlockedEpisode.subEpisode) +
-                               " | " + formatCreditsBadge(sum.credits) +
-                               " | Trophies: " + std::to_string(sum.trophyCount) +
-                               " | Markers: " + std::to_string(sum.episodeMarkerCount);
-                if (sum.name == activeName) {
-                    row.badge = "Active";
-                } else if (sum.name == lastHunter) {
-                    row.badge = "Last";
-                }
+            std::string_view badge;
+            if (sum.name == activeName) {
+                badge = "Active";
+            } else if (sum.name == lastHunter) {
+                badge = "Last";
             }
-            row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
-            vm.rows.push_back(std::move(row));
+            vm.rows.push_back(formatProfileSummaryRow(sum, badge, corruptCount));
         }
 
         vm.summaryLines.push_back("Profiles: " + std::to_string(summaries.size()));
@@ -795,23 +854,7 @@ public:
         std::size_t corruptCount = 0;
         vm.rows.reserve(summaries.size());
         for (const auto& sum : summaries) {
-            ScreenRow row;
-            row.id = sum.name;
-            row.title = sum.name;
-            if (!sum.valid) {
-                ++corruptCount;
-                row.subtitle = "Corrupt: " + sum.error;
-                row.badge = "Corrupt";
-            } else {
-                row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
-                               "M" + std::to_string(sum.unlockedEpisode.subEpisode) +
-                               " | " + formatCreditsBadge(sum.credits) +
-                               " | Trophies: " + std::to_string(sum.trophyCount) +
-                               " | Markers: " + std::to_string(sum.episodeMarkerCount);
-                row.badge = "Backup";
-            }
-            row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
-            vm.rows.push_back(std::move(row));
+            vm.rows.push_back(formatProfileSummaryRow(sum, "Backup", corruptCount));
         }
 
         vm.summaryLines.push_back("Backups: " + std::to_string(summaries.size()));
