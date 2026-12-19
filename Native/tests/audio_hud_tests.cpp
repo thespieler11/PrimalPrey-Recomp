@@ -9621,6 +9621,45 @@ object HexDino
             check(!rt.executeConsoleCommand("sound seek all bogus", &cmdMsg) &&
                       cmdMsg.find("Usage: sound seek") == 0,
                   "sound seek rejects non-numeric seconds with usage message");
+
+            // playsound / sound play / mapsoundremove / mapsoundactive / sound format /
+            // sound probe / sound error usage-error symmetry.
+            check(!rt.executeConsoleCommand("playsound", &cmdMsg) &&
+                      cmdMsg.find("Usage: PLAY") == 0,
+                  "playsound with no args returns usage message");
+            check(!rt.executeConsoleCommand("sound play", &cmdMsg) &&
+                      cmdMsg.find("Usage: PLAY") == 0,
+                  "sound play with no cue returns usage message");
+            check(!rt.executeConsoleCommand("sound play reset_test_clip nan 0 0", &cmdMsg) &&
+                      cmdMsg.find("Usage: PLAY") == 0,
+                  "sound play rejects non-finite coordinates with usage message");
+            check(!rt.executeConsoleCommand("sound play reset_test_clip inf", &cmdMsg) &&
+                      cmdMsg.find("Usage: PLAY") == 0,
+                  "sound play rejects non-finite gain with usage message");
+            check(!rt.executeConsoleCommand("sound play reset_test_clip 0 0 0 0.5 maybe", &cmdMsg) &&
+                      cmdMsg.find("Usage: PLAY") == 0,
+                  "sound play rejects invalid loop flag with usage message");
+            check(!rt.executeConsoleCommand("mapsoundremove", &cmdMsg) &&
+                      cmdMsg.find("Usage: mapsoundremove") == 0,
+                  "mapsoundremove with missing id returns usage message");
+            check(!rt.executeConsoleCommand("mapsoundactive stem_stop_em", &cmdMsg) &&
+                      cmdMsg.find("Usage: mapsoundactive") == 0,
+                  "mapsoundactive with missing bool returns usage message");
+            check(!rt.executeConsoleCommand("mapsoundactive stem_stop_em maybe", &cmdMsg) &&
+                      cmdMsg.find("Usage: mapsoundactive") == 0,
+                  "mapsoundactive rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("sound format -44100 2 16", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound format") == 0,
+                  "sound format rejects negative sample rate with usage message");
+            check(!rt.executeConsoleCommand("sound probe reset_test_clip nan", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound probe") == 0,
+                  "sound probe rejects non-finite distance with usage message");
+            check(!rt.executeConsoleCommand("sound probe reset_test_clip 10 inf", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound probe") == 0,
+                  "sound probe rejects non-finite panX with usage message");
+            check(!rt.executeConsoleCommand("sound error notanint", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound error") == 0,
+                  "sound error rejects non-integer code with usage message");
         }
     }
 }

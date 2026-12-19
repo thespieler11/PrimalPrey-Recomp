@@ -2805,3 +2805,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 162)
 - Build `2704` (`Run-AudioHud.ps1 -Action build -Num 2704`): built Release x64 targets cleanly (`Exit=0`, `7s`).
 - Full CTest `2705` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+## Implemented (Turn 163)
+- `Native/audio/sound_runtime.cpp`:
+  - Audited `playsound` / `sound play`, `mapsoundremove` / `mapsounddel`, `mapsoundactive`, `sound format`, `sound probe`, and `sound error` console commands for usage-message symmetry on invalid arity, numeric, or boolean arguments.
+  - Updated `parseAndPlay()` to emit `Usage: PLAY <cue|stem> [x y z] [gain] [loop]` on missing cue/stem, invalid/non-finite coordinates, invalid/non-finite gain, or invalid loop token, and allowed `sound play` with `< 3` tokens to enter `parseAndPlay(2)` instead of falling through to `buses_.executeCommand()`.
+  - Added early-return usage messages for `mapsoundremove` (`Usage: mapsoundremove <id>`), `mapsoundactive` (`Usage: mapsoundactive <id> <0|1|on|off>`), `sound format` (`Usage: sound format [rate channels bits]`), `sound probe` (`Usage: sound probe <stem> <dist> [panX]`), and `sound error` (`Usage: sound error [code]`).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks asserting usage messages for all 6 command families on invalid arity, non-finite numeric, or invalid boolean arguments.
+
+## Verification (Turn 163)
+- Build `2706` (`Run-AudioHud.ps1 -Action build -Num 2706`): built Release x64 targets cleanly (`Exit=0`, `7.17s`).
+- Full CTest `2707` (no filter, 82 tests): `82/82` passed (`100%`, `21.25 sec`, `Exit=0`).

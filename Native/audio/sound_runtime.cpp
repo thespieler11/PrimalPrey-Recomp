@@ -1761,8 +1761,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     };
 
     auto parseAndPlay = [&](std::size_t startIdx) -> bool {
+        static constexpr const char* kPlayUsage =
+            "Usage: PLAY <cue|stem> [x y z] [gain] [loop]";
         const auto rawTokens = tokenizePreserveCase(command);
         if (rawTokens.size() <= startIdx) {
+            if (outMessage) {
+                *outMessage = kPlayUsage;
+            }
             return false;
         }
         SpatialSoundParams params{};
@@ -1772,7 +1777,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         const std::size_t argCount = rawTokens.size() - (startIdx + 1);
         if (argCount > 5) {
             if (outMessage) {
-                *outMessage = "Usage: PLAY <cue|stem> [x y z] [gain] [loop]";
+                *outMessage = kPlayUsage;
             }
             return false;
         }
@@ -1781,6 +1786,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (!parseFloatToken(rawTokens[startIdx + 1], x) ||
                 !parseFloatToken(rawTokens[startIdx + 2], y) ||
                 !parseFloatToken(rawTokens[startIdx + 3], z)) {
+                if (outMessage) {
+                    *outMessage = kPlayUsage;
+                }
                 return false;
             }
             params.positional = true;
@@ -1788,6 +1796,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (argCount >= 4) {
                 float g = 1.0f;
                 if (!parseFloatToken(rawTokens[startIdx + 4], g) || !std::isfinite(g)) {
+                    if (outMessage) {
+                        *outMessage = kPlayUsage;
+                    }
                     return false;
                 }
                 params.baseGain = std::clamp(g, 0.0f, 1.0f);
@@ -1795,6 +1806,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (argCount >= 5) {
                 bool loopFlag = false;
                 if (!parseBoolToken(toLowerAscii(rawTokens[startIdx + 5]), loopFlag)) {
+                    if (outMessage) {
+                        *outMessage = kPlayUsage;
+                    }
                     return false;
                 }
                 params.loop = loopFlag;
@@ -1802,12 +1816,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         } else if (argCount == 1) {
             float g = 1.0f;
             if (!parseFloatToken(rawTokens[startIdx + 1], g) || !std::isfinite(g)) {
+                if (outMessage) {
+                    *outMessage = kPlayUsage;
+                }
                 return false;
             }
             params.baseGain = std::clamp(g, 0.0f, 1.0f);
         } else if (argCount == 2) {
             if (outMessage) {
-                *outMessage = "Usage: PLAY <cue|stem> [x y z] [gain] [loop]";
+                *outMessage = kPlayUsage;
             }
             return false;
         }
@@ -1852,6 +1869,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     if (tokens[0] == "mapsoundremove" || tokens[0] == "mapsounddel") {
         const auto rawTokens = tokenizePreserveCase(command);
         if (rawTokens.size() != 2) {
+            if (outMessage) {
+                *outMessage = "Usage: mapsoundremove <id>";
+            }
             return false;
         }
         const bool removed = removeEmitter(rawTokens[1]);
@@ -1871,12 +1891,20 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         return true;
     }
     if (tokens[0] == "mapsoundactive") {
+        static constexpr const char* kMapSoundActiveUsage =
+            "Usage: mapsoundactive <id> <0|1|on|off>";
         const auto rawTokens = tokenizePreserveCase(command);
         if (rawTokens.size() != 3) {
+            if (outMessage) {
+                *outMessage = kMapSoundActiveUsage;
+            }
             return false;
         }
         bool flag = false;
         if (!parseBoolToken(tokens[2], flag)) {
+            if (outMessage) {
+                *outMessage = kMapSoundActiveUsage;
+            }
             return false;
         }
         const bool found = setEmitterActive(rawTokens[1], flag);
@@ -1964,6 +1992,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                                                static_cast<std::uint16_t>(b),
                                                outMessage);
             }
+            if (outMessage) {
+                *outMessage = "Usage: sound format [rate channels bits]";
+            }
             return false;
         }
         if (tokens.size() == 3 && tokens[1] == "buffer") {
@@ -1975,13 +2006,21 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return format3DBufferInfo(rawTokens[2], outMessage);
         }
         if ((tokens.size() == 4 || tokens.size() == 5) && tokens[1] == "probe") {
+            static constexpr const char* kProbeUsage =
+                "Usage: sound probe <stem> <dist> [panX]";
             const auto rawTokens = tokenizePreserveCase(command);
             float dist = 0.0f;
             float panX = 0.0f;
             if (!parseFloatToken(rawTokens[3], dist)) {
+                if (outMessage) {
+                    *outMessage = kProbeUsage;
+                }
                 return false;
             }
             if (tokens.size() == 5 && !parseFloatToken(rawTokens[4], panX)) {
+                if (outMessage) {
+                    *outMessage = kProbeUsage;
+                }
                 return false;
             }
             return formatSpatialProbe(rawTokens[2], dist, panX, outMessage);
@@ -1995,6 +2034,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (parseIntToken(tokens[2], code)) {
                 if (outMessage) *outMessage = formatSoundError(code);
                 return true;
+            }
+            if (outMessage) {
+                *outMessage = "Usage: sound error [code]";
             }
             return false;
         }
@@ -3048,7 +3090,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if (tokens.size() >= 3 && tokens[1] == "play") {
+        if (tokens.size() >= 2 && tokens[1] == "play") {
             return parseAndPlay(2);
         }
     }
