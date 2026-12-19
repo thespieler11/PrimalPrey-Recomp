@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5508` (`Run-AppShell.ps1 -Action build -Num 5508`): `Exit=0`, `10.45s`.
-- Full CTest `5509` (`Run-AppShell.ps1 -Action test -Num 5509`): `Exit=0`, `81/81` tests passed (`100%`, `21.78s` elapsed / `21.71s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5516` (`Run-AppShell.ps1 -Action build -Num 5516`): `Exit=0`, `11.37s`.
+- Full CTest `5517` (`Run-AppShell.ps1 -Action test -Num 5517`): `Exit=0`, `81/81` tests passed (`100%`, `20.79s` elapsed / `20.73s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `HuntRestarted` cue ordering and bounded ring truncation across repeated restarts from `TrophySummary` and `PauseMenu`.
-2. Add a `win32_window_pump.hpp` + `win32_display.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_SIZE` minimize/restore preserve monitor rect placement and valid aspect ratio on negative-origin secondary monitors.
-3. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `setClipPlanes` and `aspectOverride` revert/apply/INI round-trip with non-finite input sanitization.
+1. Add a `shell_hud_bridge.hpp` + `pause_snapshot.hpp` test verifying `pauseSettingsFooterText` and `pendingSettingsDiff` when `aspectOverride`, `nearClip`, and `farClip` are edited with distinct `Pause`/`Cancel` bindings across `KeyboardMouse` and `Gamepad`.
+2. Add a `shell_host_entry.hpp` + `shell_cli_args.hpp` test verifying `--headless` and `--contract` precedence over INI defaults, including `startupSummary` formatting on missing/invalid contract IDs.
+3. Add a `field_session_bridge.hpp` test verifying `toFieldWeaponInput` `released` gating and single-consumption `zoomDelta` across a `PauseMenu` open/close cycle at `144 Hz` and `240 Hz`.

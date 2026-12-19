@@ -16446,6 +16446,244 @@ void testBriefingAndTrophyCardMultiObjectiveTimeLimitMixedSpecies() {
     CHECK(trophyText.find("Species: Raptor (total=1, defeated=1, sedated=0, max=420.0 lb)") != std::string::npos);
 }
 
+void testAudioCueHuntRestartedOrderingAndBoundedRingTruncation() {
+    using namespace pp::app;
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "restart_cue_01";
+    entry.selection.title = "Restart Cue Hunt";
+    entry.selection.zoneFile = "canyon01.zon";
+
+    ShellSessionDriver driver;
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    driver.setAutoBeginLoadOnEnter(true);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+    CHECK(tracker.maxHistory() == 4u);
+    CHECK(tracker.history().empty());
+
+    auto noopStep = [](double, const auto&) {};
+
+    // Enter Briefing (already selected above) -> Loading -> LiveHunt.
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    driver.controller().syncAfterExternalTransition();
+    auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+    CHECK(driver.completeLoad());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(tracker.history().size() <= 4u);
+
+    // 1. Restart from PauseMenu: verify StateEnterLoading -> HuntRestarted ordering.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    CHECK(driver.restartHunt());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const auto pauseRestartCues = tracker.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+
+    bool sawEnterLoading = false;
+    bool sawRestartAfterLoading = false;
+    for (const auto& ev : pauseRestartCues) {
+        if (ev.id == ShellAudioCueId::StateEnterLoading) {
+            sawEnterLoading = true;
+        } else if (ev.id == ShellAudioCueId::HuntRestarted && sawEnterLoading) {
+            sawRestartAfterLoading = true;
+            CHECK(ev.detail == "restart_cue_01");
+        }
+    }
+    CHECK(sawEnterLoading);
+    CHECK(sawRestartAfterLoading);
+    CHECK(tracker.history().size() == 4u);
+
+    // Complete load and finish hunt -> TrophySummary.
+    CHECK(driver.completeLoad());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+    pp::HuntSummary summary{};
+    summary.missionId = "restart_cue_01";
+    summary.status = pp::MissionStatus::Succeeded;
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    tracker.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::TrophySummary);
+
+    // 2. Restart from TrophySummary: verify ordering and bounded ring truncation.
+    CHECK(driver.restartHunt());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+    const std::vector<ShellAudioCueEvent> trophyRestartCues = tracker.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+
+    bool sawTrophyLoading = false;
+    bool sawTrophyRestart = false;
+    for (const auto& ev : trophyRestartCues) {
+        if (ev.id == ShellAudioCueId::StateEnterLoading) {
+            sawTrophyLoading = true;
+        } else if (ev.id == ShellAudioCueId::HuntRestarted && sawTrophyLoading) {
+            sawTrophyRestart = true;
+            CHECK(ev.detail == "restart_cue_01");
+        }
+    }
+    CHECK(sawTrophyLoading);
+    CHECK(sawTrophyRestart);
+    CHECK(tracker.history().size() == 4u);
+
+    // Shrink cap dynamically and verify tail truncation.
+    tracker.setMaxHistory(2);
+    CHECK(tracker.history().size() == 2u);
+    tracker.clearHistory();
+    CHECK(tracker.history().empty());
+}
+
+void testWin32DisplayDpiMinimizeRestoreNegativeOriginMonitor() {
+    using namespace pp::app;
+
+    auto packSize = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(static_cast<std::uint32_t>(w) |
+                                          (static_cast<std::uint32_t>(h) << 16));
+    };
+    auto packDpi = [](std::uint16_t x, std::uint16_t y) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(x) |
+                                           (static_cast<std::uint32_t>(y) << 16));
+    };
+
+    // Secondary monitor to the left of primary (negative X and negative Y origin).
+    const RectPx secBounds{-2560, -1440, 0, 0};
+    const RectPx secWork{-2560, -1400, 0, 0};
+
+    Win32WindowPump pump;
+    DisplayConfig cfg{};
+    cfg.width = 1600;
+    cfg.height = 900;
+    cfg.refreshHz = 144;
+    cfg.mode = DisplayMode::Windowed;
+    cfg.verticalFovDegrees = 70.0f;
+
+    // 1. WM_DISPLAYCHANGE to 2560x1440.
+    const auto dispRes = pump.dispatchMessage(
+        win32_window_msg::kDisplayChange, 32u, packSize(2560u, 1440u));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+    CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+
+    // 2. WM_DPICHANGED to 144 DPI (150% scale).
+    const auto dpiRes = pump.dispatchMessage(
+        win32_window_msg::kDpiChanged, packDpi(144u, 144u), 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged);
+    CHECK(dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+    CHECK(approxEq(dpiScaleFactor(dpiRes.dpiX), 1.5f, 1e-4));
+    CHECK(scalePxForDpi(100, dpiRes.dpiX) == 150);
+
+    // 3. WM_SIZE minimize reports minimized=true and 0x0; keep last valid config aspect ratio.
+    const float preMinAspect = cfg.aspectRatio();
+    CHECK(approxEq(preMinAspect, 1600.0f / 900.0f, 1e-4));
+    const auto minRes = pump.dispatchMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0u, 0u));
+    CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+    CHECK(minRes.width == 0 && minRes.height == 0);
+    CHECK(approxEq(cfg.aspectRatio(), preMinAspect, 1e-4));
+
+    // 4. WM_SIZE restore back to 1600x900; placement stays centered inside negative-origin monitor.
+    const auto restRes = pump.dispatchMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1600u, 900u));
+    CHECK(restRes.handled && restRes.sizeChanged && !restRes.minimized);
+    cfg.width = restRes.width;
+    cfg.height = restRes.height;
+    CHECK(approxEq(cfg.aspectRatio(), 1600.0f / 900.0f, 1e-4));
+
+    const RectPx winRect = computeWindowRect(cfg, secWork, secBounds);
+    CHECK(winRect.valid());
+    CHECK(winRect.left == -2080);
+    CHECK(winRect.top == -1150);
+    CHECK(winRect.width() == 1600);
+    CHECK(winRect.height() == 900);
+    CHECK(winRect.left >= secWork.left && winRect.right <= secWork.right);
+    CHECK(winRect.top >= secWork.top && winRect.bottom <= secWork.bottom);
+
+    // Borderless fullscreen fills the entire negative-origin secondary monitor bounds.
+    cfg.mode = DisplayMode::BorderlessFullscreen;
+    const RectPx borderRect = computeWindowRect(cfg, secWork, secBounds);
+    CHECK(borderRect.left == secBounds.left && borderRect.top == secBounds.top);
+    CHECK(borderRect.right == secBounds.right && borderRect.bottom == secBounds.bottom);
+    CHECK(borderRect.width() == 2560 && borderRect.height() == 1440);
+}
+
+void testSettingsClipPlanesAndAspectOverrideRoundTripAndSanitization() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+
+    // 1. Valid setClipPlanes & setAspectOverride dirty tracking + compact diff + revert.
+    const float origNear = model.committed().display.nearClip;
+    const float origFar = model.committed().display.farClip;
+    const float origAspect = model.committed().display.aspectOverride;
+
+    model.setClipPlanes(0.5f, 2400.0f);
+    model.setAspectOverride(2.38889f);
+    CHECK(model.isDirty());
+    const std::string diff = formatSettingsDiffCompact(model);
+    CHECK(diff.find("display.near_clip:") != std::string::npos);
+    CHECK(diff.find("display.far_clip:") != std::string::npos);
+    CHECK(diff.find("display.aspect_override:") != std::string::npos);
+
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().display.nearClip, origNear, 1e-5));
+    CHECK(approxEq(model.working().display.farClip, origFar, 1e-4));
+    CHECK(approxEq(model.working().display.aspectOverride, origAspect, 1e-5));
+
+    // 2. Non-finite and out-of-range sanitization.
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float infVal = std::numeric_limits<float>::infinity();
+    model.setClipPlanes(nanVal, -50.0f);
+    CHECK(approxEq(model.working().display.nearClip, 0.01f, 1e-5));
+    CHECK(model.working().display.farClip > model.working().display.nearClip + 1.0f);
+
+    model.setClipPlanes(2.0f, infVal);
+    CHECK(approxEq(model.working().display.nearClip, 2.0f, 1e-5));
+    CHECK(std::isfinite(model.working().display.farClip));
+    CHECK(model.working().display.farClip >= 102.0f);
+
+    model.setAspectOverride(-1.5f);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-5));
+    model.setAspectOverride(nanVal);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-5));
+    model.setAspectOverride(infVal);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-5));
+    model.setAspectOverride(0.2f);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.5f, 1e-5));
+    model.setAspectOverride(9.5f);
+    CHECK(approxEq(model.working().display.aspectOverride, 6.0f, 1e-5));
+
+    // 3. Apply valid values, serialize to INI, parse back, and verify round-trip.
+    model.setClipPlanes(0.35f, 1850.0f);
+    model.setAspectOverride(1.6f);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    const std::string ini = serializeAppSettings(captureSettings(shell));
+    AppSettings parsed{};
+    const auto parseRes = parseAppSettings(ini, parsed);
+    CHECK(parseRes.ok && parseRes.malformedLines == 0);
+    CHECK(approxEq(parsed.display.nearClip, 0.35f, 1e-4));
+    CHECK(approxEq(parsed.display.farClip, 1850.0f, 1e-2));
+    CHECK(approxEq(parsed.display.aspectOverride, 1.6f, 1e-4));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -16615,6 +16853,9 @@ int main(int argc, char** argv) {
             testWin32RawMouseInputCaptureChangedAndKillFocusState();
             testShellCliPresetRefreshFovOverControllerCouchIni();
             testBriefingAndTrophyCardMultiObjectiveTimeLimitMixedSpecies();
+            testAudioCueHuntRestartedOrderingAndBoundedRingTruncation();
+            testWin32DisplayDpiMinimizeRestoreNegativeOriginMonitor();
+            testSettingsClipPlanesAndAspectOverrideRoundTripAndSanitization();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
