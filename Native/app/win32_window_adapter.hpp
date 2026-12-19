@@ -369,6 +369,11 @@ private:
                 static_cast<std::uint32_t>(msg),
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
+            if (msg == WM_MENUCHAR) {
+                // Suppress the system beep Windows plays after TranslateMessage emits
+                // WM_SYSCHAR for our handled Alt+Enter toggle.
+                return MAKELRESULT(0, MNC_CLOSE);
+            }
             if (msg == WM_CLOSE) {
                 return 0;
             }
