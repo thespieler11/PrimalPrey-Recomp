@@ -6896,6 +6896,131 @@ static void testZoneSessionEquipPortalAndStepFxSynthetic() {
           "resetZoneVisualRuntime clears transient/equip/portal state and preserves assets");
 }
 
+static void testZoneSessionWeaponImpactAndLightningSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    for (const char* stem : {"no_fog", "alpha", "bark", "branches", "todite"}) {
+        pack.materials.setFromTags(stem, VisualMaterialTags{});
+    }
+    const char* kProj = R"(
+object ProjectileCollision
+{
+    set Particle00 "dirt:[MiscTextures-Particle_Dirt--24-0]"
+    set Particle01 "water:[MiscTextures-Particle_Water--24-0]"
+    set Particle02 "animal:[MiscTextures-Particle_Blood--24-0]"
+    set Overlay00 "dirt:[MiscTextures-Bullet_Hole_Ground--24-0]"
+    set Overlay01 "water:[]"
+    set Overlay02 "animal:[MiscTextures-Bullet_Hole_Blood--24-0]"
+}
+object RifleProj:Projectile
+{
+    set Collision "ProjectileCollision"
+    set GroundHitClassID "bullet_hole"
+    set GroundHoleScale 0.5
+    set GroundSpan 15.0
+    set ActorHitClassID "bullet_entry_wound"
+    set ActorHoleScale 0.4
+    set ActorSpan 10.0
+    set ParticleScale 1.2
+}
+)";
+    pack.projectiles = parseProjectilesVisualSss(kProj);
+    pack.projectilesLoaded = true;
+    pack.weatherProfile = parseWeatherSss(R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements "0"
+    set MaxElements "0"
+    set HasThunder "0"
+}
+object WeatherElementRain:WeatherElement
+{
+    set MapTagName "MapAllowRain"
+    set MinElements "80"
+    set MaxElements "240"
+    set HasThunder "1"
+    set LightningModel "lightning"
+}
+)");
+    pack.weatherLoaded = true;
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, flags, "fx_zone");
+    check(session.projectiles == &pack.projectiles,
+          "initializeZoneVisualSession binds pack.projectiles");
+
+    // 1. Rifle muzzle flash only (1).
+    std::size_t n = emitWeaponFireFx(session, "Rifle", {1.0f, 2.0f, 3.0f}, 0.5f);
+    check(n == 1u && session.transientFx.size() == 1u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash,
+          "emitWeaponFireFx spawns Rifle muzzle flash");
+
+    // 2. FoamGun emits no flash or arc (0).
+    n = emitWeaponFireFx(session, "FoamGun", {0.0f, 0.0f, 0.0f});
+    check(n == 0u && session.transientFx.size() == 1u,
+          "emitWeaponFireFx emits nothing for FoamGun");
+
+    // 3. Railgun emits muzzle flash + 11-frame 1.10s RailTrail (2).
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "Railgun", {2.0f, 3.0f, 4.0f}, 0.0f);
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[0].kind == TransientFxKind::MuzzleFlash &&
+              session.transientFx.active()[1].kind == TransientFxKind::RailTrail &&
+              std::fabs(session.transientFx.active()[1].initialLifeSec - kStockRailTrailLifeSec) < 1e-4f,
+          "emitWeaponFireFx spawns Railgun flash and 1.10s RailTrail");
+
+    // 4. ShrinkRay emits flash + SpecialArc (2).
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "ShrinkRay", {0.0f, 1.0f, 0.0f});
+    check(n == 2u && session.transientFx.size() == 2u &&
+              session.transientFx.active()[1].kind == TransientFxKind::SpecialArc,
+          "emitWeaponFireFx spawns ShrinkRay flash and SpecialArc");
+
+    // 5. StasisMine / stasis_effect spawns StasisField (no muzzle flash).
+    session.transientFx.clear();
+    n = emitWeaponFireFx(session, "StasisMine", {5.0f, 0.0f, 5.0f});
+    check(n == 1u && session.transientFx.size() == 1u &&
+              session.transientFx.active()[0].kind == TransientFxKind::StasisField,
+          "emitWeaponFireFx spawns StasisField for StasisMine");
+
+    // 6. Terrain projectile impact: water splash (no decal) vs dirt (particle + decal).
+    session.transientFx.clear();
+    n = emitTerrainProjectileImpactFx(session, "RifleProj", "0096-water.stx", {0.0f, 0.0f, 0.0f});
+    check(n == 1u && session.transientFx.size() == 1u &&
+              session.transientFx.active()[0].kind == TransientFxKind::WaterSplash,
+          "emitTerrainProjectileImpactFx routes 0096-water.stx to WaterSplash without decal");
+
+    n = emitTerrainProjectileImpactFx(session, "RifleProj", "0007-Dirt.stx", {1.0f, 0.0f, 1.0f});
+    check(n == 2u && session.transientFx.size() == 3u &&
+              session.transientFx.active()[1].kind == TransientFxKind::ImpactParticle &&
+              session.transientFx.active()[2].kind == TransientFxKind::ImpactDecal,
+          "emitTerrainProjectileImpactFx routes 0007-Dirt.stx to particle + decal");
+
+    // 7. Null-safe when session.projectiles is detached.
+    session.projectiles = nullptr;
+    n = emitProjectileImpactFx(session, "RifleProj", ImpactSurfaceKind::Animal, {0.0f, 1.0f, 0.0f});
+    check(n == 0u, "emitProjectileImpactFx returns 0 when session.projectiles is null");
+
+    // 8. Lightning trigger activates weatherRender.lightningActive and decays.
+    triggerSessionLightning(session, 1.0f);
+    WeatherRenderDesc w0{};
+    const WindState calm{};
+    const auto sub0 = stepZoneVisualFrame(session, 0.05f, calm, {}, {}, 1.0f, &w0);
+    check(w0.lightningActive && sub0.weatherRender.has_value() &&
+              sub0.weatherRender->lightningActive,
+          "triggerSessionLightning activates weatherRender.lightningActive");
+
+    WeatherRenderDesc w1{};
+    (void)stepZoneVisualFrame(session, 1.0f, calm, {}, {}, 1.0f, &w1);
+    check(!w1.lightningActive,
+          "triggerSessionLightning decays to inactive after 1.0s");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7001,6 +7126,7 @@ int main(int argc, char** argv) {
         testTsuAndCoverScentVisualStateSynthetic();
         testEquipVisualRigSynthetic();
         testZoneSessionEquipPortalAndStepFxSynthetic();
+        testZoneSessionWeaponImpactAndLightningSynthetic();
     }
 
     if (g_failures != 0) {

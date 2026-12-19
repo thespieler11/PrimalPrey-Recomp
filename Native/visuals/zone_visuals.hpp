@@ -200,6 +200,7 @@ struct ZoneVisualSession {
     ClaimPortalVisualState claimPortal{};
     bool claimPortalPresent = false;
     const WeatherProfile* weatherProfile = nullptr;
+    const ProjectilesVisualTable* projectiles = nullptr;
     std::string skyboxBaseName = "sky";
     std::int32_t currentMinuteOfDay = 720;
     ZoneVisualReport report{};
@@ -239,6 +240,7 @@ inline ZoneVisualSession initializeZoneVisualSession(
     std::size_t transientFxCapacity = 256) {
     ZoneVisualSession session{};
     session.weatherProfile = &pack.weatherProfile;
+    session.projectiles = &pack.projectiles;
     session.rig.materials = pack.materials;
     session.transientFx = TransientFxQueue(transientFxCapacity);
 
@@ -335,6 +337,100 @@ inline std::size_t emitDinoStepFx(
         }
     }
     return spawned;
+}
+
+// Bridges weapon fire events into session.transientFx:
+//   - Muzzle flash via resolveMuzzleFlashTextureStem (empty for FoamGun).
+//   - Verified 11-frame 1.10s RailTrail for railgun (SRailTrail::vtable[24] 0x00464520).
+//   - SpecialArc (ShockArc / ShrinkArc) or StasisField (StasisEffect / StasisEffectRing).
+// Returns total transient FX entries spawned.
+inline std::size_t emitWeaponFireFx(
+    ZoneVisualSession& session,
+    std::string_view weaponOrProjectileKey,
+    const std::array<float, 3>& muzzlePos,
+    float yawRad = 0.0f,
+    float scale = 1.0f,
+    bool spawnTrailOrArc = true,
+    float cameraDistance = 0.0f) {
+    std::size_t spawned = 0u;
+    if (session.transientFx.spawnMuzzleFlash(
+            weaponOrProjectileKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
+        ++spawned;
+    }
+    if (!spawnTrailOrArc) {
+        return spawned;
+    }
+
+    const std::string low = detail::toLowerAscii(weaponOrProjectileKey);
+    const bool isRailgun =
+        low == "rail" || low == "railgun" || low == "railproj" ||
+        low == "sdwrail" || low == "v_railgun" || low == "rail_trail";
+    if (isRailgun) {
+        session.transientFx.spawnRailTrail(muzzlePos, yawRad, scale, -1.0f, cameraDistance);
+        ++spawned;
+        return spawned;
+    }
+
+    if (const SpecialWeaponFxAsset* asset = resolveSpecialWeaponFxAsset(weaponOrProjectileKey)) {
+        if (asset->kind == SpecialWeaponFxKind::ShockArc ||
+            asset->kind == SpecialWeaponFxKind::ShrinkArc) {
+            if (session.transientFx.spawnSpecialArc(
+                    weaponOrProjectileKey, muzzlePos, yawRad, scale, -1.0f, cameraDistance)) {
+                ++spawned;
+            }
+        } else if (asset->kind == SpecialWeaponFxKind::StasisEffect ||
+                   asset->kind == SpecialWeaponFxKind::StasisEffectRing) {
+            session.transientFx.spawnStasisField(muzzlePos, yawRad, scale, -1.0f, cameraDistance);
+            ++spawned;
+        }
+    }
+    return spawned;
+}
+
+// Bridges a projectile collision into session.transientFx using the session's
+// bound ProjectilesVisualTable (or an explicit table when provided).
+inline std::size_t emitProjectileImpactFx(
+    ZoneVisualSession& session,
+    std::string_view projectileName,
+    ImpactSurfaceKind surface,
+    const std::array<float, 3>& hitPos,
+    float yawRad = 0.0f,
+    bool isStaticGeometry = false,
+    float cameraDistance = 0.0f,
+    const ProjectilesVisualTable* overrideTable = nullptr) {
+    const ProjectilesVisualTable* table = overrideTable ? overrideTable : session.projectiles;
+    if (!table) {
+        return 0u;
+    }
+    const ImpactFxSpawnDesc desc =
+        resolveImpactFx(*table, projectileName, surface, isStaticGeometry);
+    return session.transientFx.spawnImpact(desc, hitPos, yawRad, cameraDistance);
+}
+
+// Convenience overload that classifies water surfaces (0095/0096) and terrain
+// STX stems (0001..0029) via surface_flora.hpp.
+inline std::size_t emitTerrainProjectileImpactFx(
+    ZoneVisualSession& session,
+    std::string_view projectileName,
+    std::string_view terrainStem,
+    const std::array<float, 3>& hitPos,
+    float yawRad = 0.0f,
+    bool isStaticGeometry = false,
+    float cameraDistance = 0.0f,
+    const ProjectilesVisualTable* overrideTable = nullptr) {
+    const ImpactSurfaceKind surface =
+        (classifyWaterSurfaceStem(terrainStem) != WaterSurfaceKind::None)
+            ? ImpactSurfaceKind::Water
+            : resolveImpactSurfaceFromTerrainStem(terrainStem);
+    return emitProjectileImpactFx(
+        session, projectileName, surface, hitPos, yawRad, isStaticGeometry,
+        cameraDistance, overrideTable);
+}
+
+// Triggers a lightning flash on the session's active weather simulation.
+inline void triggerSessionLightning(ZoneVisualSession& session,
+                                    float intensity = 1.0f) noexcept {
+    triggerLightningFlash(session.rig.sky.weather, intensity);
 }
 
 // Clears transient FX, resets equipment visual controllers, and clears any
