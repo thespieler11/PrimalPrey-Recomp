@@ -9317,6 +9317,39 @@ object HexDino
             check(negH.truncated && negH.textCommands.empty() && negH.lines.empty(),
                   "layoutTextBox rejects negative height");
         }
+
+        // HudRuntime::executeConsoleCommand rejects trailing tokens and non-finite/hex floats.
+        {
+            pp::hud::HudRuntime hud;
+            std::string msg;
+            check(!hud.executeConsoleCommand("cl_hud 1 extra", &msg),
+                  "HudRuntime rejects trailing token on cl_hud");
+            check(!hud.executeConsoleCommand("set cl_fov 90 junk", &msg),
+                  "HudRuntime rejects trailing token on set cl_fov");
+            check(!hud.executeConsoleCommand("set cl_scopeindex 1 extra", &msg),
+                  "HudRuntime rejects trailing token on set cl_scopeindex");
+            check(!hud.executeConsoleCommand("cl_huddepth nan", &msg),
+                  "HudRuntime rejects NaN cl_huddepth");
+            check(!hud.executeConsoleCommand("cl_fov 0x1.0p4", &msg),
+                  "HudRuntime rejects hex float cl_fov");
+            check(hud.executeConsoleCommand("set cl_fov 80", &msg) && msg == "cl_fov=80.00",
+                  "HudRuntime accepts exact-arity set cl_fov");
+        }
+
+        // SoftwareAudioMixer rejects zero sampleRate clip and handles zero-frame mix safely.
+        {
+            pp::audio::SoftwareAudioMixer mixer(44100);
+            pp::audio::AudioClip badClip{};
+            badClip.stem = "bad_zero_sr";
+            badClip.sampleRate = 0;
+            badClip.channels = 1;
+            badClip.pcm.assign(64, 100);
+            check(mixer.play(badClip, {}) == pp::audio::kInvalidVoice,
+                  "SoftwareAudioMixer rejects zero sampleRate clip");
+            std::vector<float> out;
+            mixer.mixFloat(0, out);
+            check(out.empty(), "SoftwareAudioMixer zero-frame mix returns empty buffer");
+        }
     }
 }
 

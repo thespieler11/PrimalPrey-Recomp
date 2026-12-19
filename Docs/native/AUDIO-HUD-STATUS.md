@@ -2704,3 +2704,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 155)
 - Build `2688` (`Run-AudioHud.ps1 -Action build -Num 2688`): built Release x64 targets cleanly (`Exit=0`, `4.49s`). (Initial run `2687` failed due to test constructor mismatch, fixed before `2688`.)
 - Full CTest `2689` (no filter, 82 tests): `82/82` passed (`100%`, `21.14 sec`, `Exit=0`).
+
+## Implemented (Turn 156)
+- `Native/audio/audio_mixer.cpp`:
+  - Guarded `v.frameCursor` in `SoftwareAudioMixer::mixFloat()` against non-finite or negative values before casting to `std::size_t` and after `std::fmod` wrap.
+- `Native/audio/wasapi_backend.cpp`:
+  - Rejected zero `mixRate` or zero `mixChannels_` returned by `IAudioClient::GetMixFormat` in `WasapiAudioBackend::initialize()` (freeing `mixFmt` and shutting down cleanly) and guarded `mixChannels_ == 0` at entry to `WasapiAudioBackend::renderLoop()`.
+- `Native/hud/hud_runtime.cpp`:
+  - Hardened cvar assignment parsing in `HudRuntime::executeConsoleCommand()` to enforce exact token arity (`tokens.size() != keyIdx + 2`), rejecting trailing tokens on `<cvar> <value>`, `set <cvar> <value>`, and `set cl_scopeindex <value>`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `HudRuntime::executeConsoleCommand()` trailing token and non-finite/hex float rejection, `SoftwareAudioMixer::play()` zero-sample-rate clip rejection, and `SoftwareAudioMixer::mixFloat(0, ...)` safety.
+
+## Verification (Turn 156)
+- Build `2690` (`Run-AudioHud.ps1 -Action build -Num 2690`): built Release x64 targets cleanly (`Exit=0`, `7.29s`).
+- Full CTest `2691` (no filter, 82 tests): `82/82` passed (`100%`, `20.82 sec`, `Exit=0`).

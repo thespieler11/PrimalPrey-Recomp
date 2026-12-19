@@ -1167,10 +1167,16 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                 rGain = v.cachedGains.rightGain * effectiveMaster;
             }
 
+            if (!std::isfinite(v.frameCursor) || v.frameCursor < 0.0) {
+                v.frameCursor = 0.0;
+            }
             const std::size_t idx0 = static_cast<std::size_t>(v.frameCursor);
             if (idx0 >= srcLen) {
                 if (v.params.loop) {
                     v.frameCursor = std::fmod(v.frameCursor, static_cast<double>(srcLen));
+                    if (!std::isfinite(v.frameCursor) || v.frameCursor < 0.0) {
+                        v.frameCursor = 0.0;
+                    }
                 } else {
                     v = Voice{};
                     break;

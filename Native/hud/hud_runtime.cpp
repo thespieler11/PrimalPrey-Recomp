@@ -399,7 +399,7 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
     if (first == "set" && tokens.size() >= 3) {
         keyIdx = 1;
     }
-    if (keyIdx + 1 >= tokens.size()) return false;
+    if (tokens.size() != keyIdx + 2) return false;
 
     const std::string key = toLowerAscii(tokens[keyIdx]);
     const std::string_view val = tokens[keyIdx + 1];

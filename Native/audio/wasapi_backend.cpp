@@ -102,6 +102,12 @@ bool WasapiAudioBackend::initialize() {
     mixBitsPerSample_ = mixFmt->wBitsPerSample;
     mixIsFloat_ = isFloatMixFormat(mixFmt);
     const std::uint32_t mixRate = mixFmt->nSamplesPerSec;
+    if (mixRate == 0 || mixChannels_ == 0) {
+        CoTaskMemFree(mixFmt);
+        statusMessage_ = "IAudioClient::GetMixFormat returned invalid rate/channels";
+        shutdown();
+        return false;
+    }
 
     // 20 ms shared-mode buffer duration in 100-nanosecond units.
     constexpr REFERENCE_TIME kBufferDuration = 200000;
@@ -189,7 +195,7 @@ void WasapiAudioBackend::renderLoop() noexcept {
     auto* audioClient = static_cast<IAudioClient*>(audioClient_);
     auto* renderClient = static_cast<IAudioRenderClient*>(renderClient_);
     auto eventHandle = static_cast<HANDLE>(renderEvent_);
-    if (!audioClient || !renderClient || !eventHandle) {
+    if (!audioClient || !renderClient || !eventHandle || mixChannels_ == 0) {
         pumpActive_.store(false);
         return;
     }
