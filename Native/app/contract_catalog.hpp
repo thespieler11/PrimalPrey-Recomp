@@ -274,6 +274,10 @@ inline bool loadContractCatalogFile(
     const std::filesystem::path& missionsPath,
     std::vector<ContractCatalogEntry>& outEntries,
     const ContractCatalogOptions& options = ContractCatalogOptions{}) {
+    std::error_code ec;
+    if (std::filesystem::is_directory(missionsPath, ec)) {
+        return false;
+    }
     std::ifstream in(missionsPath);
     if (!in.is_open()) {
         return false;

@@ -588,7 +588,19 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(view.hasActiveBriefing);
         CHECK(view.briefing.contractId == catalog[i].selection.contractId);
         CHECK(!view.briefing.title.empty());
-        CHECK(!formatBriefingCardText(view.briefing).empty());
+        const std::string briefingText = formatBriefingCardText(view.briefing);
+        CHECK(!briefingText.empty());
+        if (view.briefing.hasTriggerData) {
+            const std::string expectedPay = "Pay: $" + std::to_string(view.briefing.payDollars);
+            CHECK(briefingText.find(expectedPay) != std::string::npos);
+            const std::string expectedLimit = "Limit: " + formatBriefingTimeLimit(view.briefing.timeLimitSeconds);
+            CHECK(briefingText.find(expectedLimit) != std::string::npos);
+            const std::string expectedOther = "Other Wildlife: " + joinSpeciesList(view.briefing.otherSpecies);
+            CHECK(briefingText.find(expectedOther) != std::string::npos);
+            if (view.briefing.isPayByPound) {
+                CHECK(briefingText.find("(by weight)") != std::string::npos);
+            }
+        }
 
         CHECK(driver.controller().activateMenuItemId("start_hunt"));
         CHECK(driver.beginLoad());
@@ -622,6 +634,18 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(!view.trophy.missionId.empty());
         CHECK(!formatTrophyCardText(view.trophy).empty());
         CHECK(!formatShellHudStatusLine(view).empty());
+        if (i == 0) {
+            // Also verify failed HuntSummary failure-reason formatting on a real corpus contract.
+            pp::HuntSummary failSummary = summary;
+            failSummary.status = pp::MissionStatus::Failed;
+            failSummary.failureReason = pp::MissionFailureReason::TimeExpired;
+            failSummary.failureDetail = "Contract clock ran out";
+            const auto failCard = buildTrophyCard(failSummary);
+            const std::string failText = formatTrophyCardText(failCard);
+            CHECK(!failCard.succeeded());
+            CHECK(failText.find("Status: Failed (Time Expired)") != std::string::npos);
+            CHECK(failText.find("Contract clock ran out") != std::string::npos);
+        }
         (void)noop;
     }
 
@@ -25322,6 +25346,128 @@ void testBridgeSettingsDisplayPromptsAndCardsAudit() {
     }
 }
 
+void testCatalogMenuPauseControllerDriverLoaderAudit() {
+    using namespace pp::app;
+
+    // 1. contract_catalog.hpp: directory/missing load rejection, ERANGE/non-finite numeric helpers, unknown mask bits.
+    {
+        std::vector<ContractCatalogEntry> out;
+        const auto dirPath = std::filesystem::temp_directory_path();
+        CHECK(!loadContractCatalogFile(dirPath, out));
+        CHECK(!loadContractCatalogFile(dirPath / "definitely_missing_missions_xyz.sss", out));
+
+        CHECK(detail::parseInt32Token("999999999999999999999", -7) == -7);
+        CHECK(detail::parseInt32Token("42abc", -7) == -7);
+        CHECK(detail::parseInt32Token("  ", -7) == -7);
+        CHECK(detail::valueToInt32(pp::sss::Value{std::numeric_limits<double>::quiet_NaN()}, -3) == -3);
+        CHECK(detail::valueToInt32(pp::sss::Value{std::numeric_limits<double>::infinity()}, -3) == -3);
+        CHECK(detail::valueToInt32(pp::sss::Value{1.0e20}, 0) == std::numeric_limits<std::int32_t>::max());
+        CHECK(detail::valueToInt32(pp::sss::Value{-1.0e20}, 0) == std::numeric_limits<std::int32_t>::min());
+
+        CHECK(decodeOtherDinosMask(1 << 20).empty());
+        CHECK(std::strcmp(speciesNameFromMask(0), "") == 0);
+        CHECK(std::strcmp(speciesNameFromMask(1 << 20), "") == 0);
+    }
+
+    // 2. menu_nav.hpp: disabling only item, re-enabling, simultaneous prev+next, non-finite stickY & focus loss.
+    {
+        MenuNavigator nav({{"only", "Only", true}});
+        CHECK(nav.selectedIndex() == 0);
+        CHECK(nav.setItemEnabled(0, false));
+        CHECK(nav.selectedIndex() == -1);
+        CHECK(!nav.moveNext());
+        CHECK(!nav.movePrev());
+        CHECK(nav.setItemEnabled(0, true));
+        CHECK(nav.selectedIndex() == 0);
+
+        MenuNavInput both{};
+        both.movePrevPressed = true;
+        both.moveNextPressed = true;
+        const auto res = nav.step(both);
+        CHECK(!res.selectionChanged);
+        CHECK(res.action == MenuAction::None);
+
+        ActionBindingTable bindings;
+        MenuNavEdgeTracker tracker;
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.padConnected = true;
+        raw.moveStickY = std::numeric_limits<float>::quiet_NaN();
+        const auto nanNav = tracker.sample(raw, bindings);
+        CHECK(!nanNav.movePrevPressed && !nanNav.moveNextPressed);
+
+        raw.moveStickY = 0.9f;
+        CHECK(tracker.sample(raw, bindings).movePrevPressed);
+        raw.focused = false;
+        const auto unfocused = tracker.sample(raw, bindings);
+        CHECK(!unfocused.movePrevPressed && !unfocused.confirmPressed && !unfocused.cancelPressed);
+    }
+
+    // 3. pause_snapshot.hpp: empty contract & non-finite elapsed, non-finite quick deltas & FOV boundary clamp.
+    {
+        AppShell shell;
+        const auto snap = buildPauseSnapshot(shell, std::numeric_limits<double>::quiet_NaN());
+        CHECK(snap.elapsedHuntSeconds == 0.0);
+        CHECK(snap.elapsedText == "0:00");
+        const std::string text = formatPauseSnapshotText(snap);
+        CHECK(text.find("(No Contract)") != std::string::npos);
+
+        DisplayConfig disp = shell.display();
+        disp.verticalFovDegrees = 120.0f;
+        shell.setDisplay(disp);
+        PauseQuickSettingsDelta delta{};
+        delta.fovDegreesDelta = 5.0f;
+        CHECK(!applyPauseQuickSettingsDelta(shell, delta));
+
+        PauseQuickSettingsDelta nanDelta{};
+        nanDelta.fovDegreesDelta = std::numeric_limits<float>::quiet_NaN();
+        nanDelta.mouseSensScaleDelta = std::numeric_limits<float>::infinity();
+        nanDelta.scopeSensDelta = -std::numeric_limits<float>::infinity();
+        CHECK(!applyPauseQuickSettingsDelta(shell, nanDelta));
+    }
+
+    // 4. loading_coordinator.hpp, shell_controller.hpp, shell_session_driver.hpp edge cases.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "audit_ctrl";
+        entry.selection.title = "Audit Contract";
+        entry.selection.zoneFile = "audit.zon";
+        driver.controller().setCatalog({entry});
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().isActive());
+        CHECK(!driver.setLoadStageProgress(LoadStage::Idle, 0.5f));
+        CHECK(!driver.setLoadStageProgress(LoadStage::Completed, 0.5f));
+        CHECK(!driver.setLoadStageProgress(LoadStage::Failed, 0.5f));
+        CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, std::numeric_limits<float>::quiet_NaN()));
+        CHECK(approxEq(driver.loader().progress(), loadStageBaseProgress(LoadStage::CatalogAssets), 1e-5f));
+        CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 99.0f));
+        CHECK(approxEq(driver.loader().progress(), loadStageEndProgress(LoadStage::CatalogAssets), 1e-5f));
+
+        // resetToMainMenu clears active loader and returns cleanly to MainMenu.
+        CHECK(driver.resetToMainMenu());
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+        // restartHunt from PauseMenu with open dirty settings closes settings & starts loader.
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(88.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.activateMenuItemId("restart"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(driver.loader().isActive());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25614,6 +25760,7 @@ int main(int argc, char** argv) {
             testInputMenuNavWin32AndPauseSettingsAudit();
             testRouterFrameLimiterPresetCliHostHudCueAudit();
             testBridgeSettingsDisplayPromptsAndCardsAudit();
+            testCatalogMenuPauseControllerDriverLoaderAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -180,6 +180,9 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
         statusLine += " (" + card.failureReasonText + ")";
     }
     card.summaryLines.push_back(std::move(statusLine));
+    if (card.status == pp::MissionStatus::Failed && !card.failureDetail.empty()) {
+        card.summaryLines.push_back("Detail: " + card.failureDetail);
+    }
 
     std::string payLine = "Payout: $" + std::to_string(card.earnedReward);
     if (card.maxPossibleReward > 0) {
