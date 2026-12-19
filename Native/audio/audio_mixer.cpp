@@ -42,6 +42,31 @@ std::int32_t linearToMillibels(float gain) noexcept {
     return std::clamp(rounded, kMinMillibels, kMaxMillibels);
 }
 
+std::int32_t computeDinoSoundMillibels(float distance,
+                                       float minDistance,
+                                       float maxDistance) noexcept {
+    // Disassembly parity: 0x004C009A..0x004C0144
+    if (!std::isfinite(distance) || distance > maxDistance) {
+        return kMinMillibels; // -10000 (0xFFFFD8F0 @ 0x004C013C)
+    }
+    if (distance <= minDistance || maxDistance <= minDistance) {
+        return kMaxMillibels; // 0 (@ 0x004C00FD)
+    }
+    const float t = (distance - minDistance) / (maxDistance - minDistance);
+    const float factor = 1.0f - (t * kSoundAttenuationHalfSlope);
+    // Original binary uses _ftol (truncate toward zero) on 10000.0f * factor, then subtracts 10000.
+    const std::int32_t mb = static_cast<std::int32_t>(kSoundMaxDistance10000 * factor) - 10000;
+    return std::clamp(mb, kMinMillibels, kMaxMillibels);
+}
+
+bool shouldCull3DSoundAtDistance(float distance) noexcept {
+    // Disassembly parity: 0x004C5A0C (fcomp 400.0f; test ah, 0x41; jne keep)
+    if (!std::isfinite(distance)) {
+        return true;
+    }
+    return distance >= kSoundCreate3DBufferRange400;
+}
+
 const char* audioCueCategoryName(AudioCueCategory category) noexcept {
     switch (category) {
     case AudioCueCategory::WeaponFire:     return "weapon_fire";
@@ -148,7 +173,10 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
     const float rolloff = (params.rolloffFactor >= 0.0f) ? params.rolloffFactor : 0.0f;
 
     float atten = 1.0f;
-    if (dist >= maxD) {
+    if (params.attenuationModel == AttenuationModel::DinoLinearMillibel) {
+        const std::int32_t mb = computeDinoSoundMillibels(dist, minD, maxD);
+        atten = clampf(millibelsToLinear(mb), 0.0f, 1.0f);
+    } else if (dist >= maxD) {
         atten = 0.0f;
     } else if (dist > minD) {
         // Inverse-distance clamped rolloff faded smoothly to 0 at maxDistance.

@@ -23,22 +23,49 @@ namespace pp::audio {
 inline constexpr std::int32_t kMinMillibels = -10000;
 inline constexpr std::int32_t kMaxMillibels = 0;
 
-// Constants cited from PrimalPrey.exe (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
-// - 0x005C1634 (f32 400.0f)   xref 0x004C5A0C SSound::Create3DBuffer (@push=0x004C4A82)
-// - 0x005C1F78 (f32 10000.0f) xref 0x004C4AD2, 0x004C4B02 SSound::Create3DBuffer
-// - 0x005C45B8 (f32 10000.0f) xref 0x004C0127 SDinoSound, 0x004C1A1C SSound::RegisterSound,
-//                             0x004C28D5 SSound::Stop
+// Constants & flags disassembled from PrimalPrey.exe (SHA-256 4FE6AEB8...B6278):
+// - 0x004C009A..0x004C0144 (SDinoSound attenuation in millibels):
+//     sound == nullptr fallback: minDistance = 50.0f (0x42480000 @ 0x004C00BB),
+//                                maxDistance = 400.0f (0x43C80000 @ 0x004C00C2)
+//     distance > maxDistance  -> -10000 mB (0xFFFFD8F0 @ 0x004C013C)
+//     distance <= minDistance -> 0 mB (@ 0x004C00FD)
+//     otherwise: t = (d - minD) / (maxD - minD)
+//                factor = 1.0f - 0.5f * t   (f64 0.5 @ 0x005C18F0, f32 1.0 @ 0x005C0EE8)
+//                mB = int(10000.0f * factor) - 10000  (f32 10000.0 @ 0x005C45B8)
+// - 0x004C48A4 (SSound::Create3DBuffer):
+//     3D buffer caps = 0x200B2 (DSBCAPS_STATIC | DSBCAPS_CTRL3D | DSBCAPS_CTRLFREQUENCY |
+//                               DSBCAPS_CTRLVOLUME | DSBCAPS_MUTE3DATMAXDISTANCE) @ 0x004C48DB
+//     2D buffer caps = 0x000E2 (DSBCAPS_STATIC | DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLPAN |
+//                               DSBCAPS_CTRLVOLUME) @ 0x004C4A45
+// - 0x004C4AA9 (SSound distance helper): returns 10000.0f (0x005C1F78 @ 0x004C4AD2, 0x004C4B02)
+//     when listener or 3D buffer is null, triggering the >= 400.0f cull check at 0x004C5A0C
+//     (f32 400.0f @ 0x005C1634).
+// - 0x004C1A07 / 0x004C28C0: SetMinDistance (+0x64) / SetMaxDistance (+0x60) with DS3D_DEFERRED=1;
+//     0x004C40B0 commits deferred settings via IDirectSound3DListener::CommitDeferredSettings.
 // - 0x005C1FC0 (f32 0.001f)   xref 0x004C0271 SDinoSound::vtable[0] (vt=0x005C45C0)
-// Exact instruction-level pairing inside SSound::Create3DBuffer remains pending full disassembly.
 inline constexpr float kSoundCreate3DBufferRange400 = 400.0f;
+inline constexpr float kSoundDefaultMinDistance = 50.0f;
+inline constexpr float kSoundDefaultMaxDistance = 400.0f;
+inline constexpr float kSoundAttenuationHalfSlope = 0.5f;
 inline constexpr float kSoundMaxDistance10000 = 10000.0f;
 inline constexpr float kSoundDistanceEpsilon001 = 0.001f;
+inline constexpr std::uint32_t kDsbcaps3DBuffer = 0x200B2u;
+inline constexpr std::uint32_t kDsbcaps2DBuffer = 0x000E2u;
 
 // Convert DirectSound millibels [-10000, 0] to linear amplitude [0.0, 1.0].
 float millibelsToLinear(std::int32_t millibels) noexcept;
 
 // Convert linear amplitude [0.0, 1.0] to DirectSound millibels [-10000, 0].
 std::int32_t linearToMillibels(float gain) noexcept;
+
+// Exact disassembly parity for SDinoSound distance attenuation (0x004C009A..0x004C0144).
+// Returns DirectSound millibels in [-10000, 0].
+std::int32_t computeDinoSoundMillibels(float distance,
+                                       float minDistance = kSoundDefaultMinDistance,
+                                       float maxDistance = kSoundDefaultMaxDistance) noexcept;
+
+// Exact disassembly parity for SSound 3D cull threshold at 0x004C5A0C (distance >= 400.0f).
+bool shouldCull3DSoundAtDistance(float distance) noexcept;
 
 enum class AudioCueCategory {
     Unknown = 0,
@@ -77,6 +104,14 @@ struct ListenerState {
 inline constexpr float kMinPlaybackRate = 0.25f;
 inline constexpr float kMaxPlaybackRate = 4.0f;
 
+enum class AttenuationModel {
+    // Smooth inverse-distance clamped rolloff faded to 0 at maxDistance.
+    InverseClamped = 0,
+    // Exact SDinoSound millibel ramp (0x004C009A..0x004C0144): 0 mB inside minDistance,
+    // linear ramp to -5000 mB at maxDistance, hard mute (-10000 mB) beyond maxDistance.
+    DinoLinearMillibel,
+};
+
 struct SpatialSoundParams {
     Vec3 position{};
     float minDistance = 2.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -86,6 +121,7 @@ struct SpatialSoundParams {
     bool positional = true;
     bool loop = false;
     float playbackRate = 1.0f; // pitch/speed multiplier clamped to [kMinPlaybackRate, kMaxPlaybackRate]
+    AttenuationModel attenuationModel = AttenuationModel::InverseClamped;
 };
 
 struct SpatialGainResult {

@@ -1593,3 +1593,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 84)
 - Build `2460` (`Run-AudioHud.ps1 -Action build -Num 2460`): built Release x64 targets cleanly (`Exit=0`, `12.03s`).
 - Full CTest `2461` (no filter, 82 tests): `82/82` passed (`100%`, `22.19 sec`, `Exit=0`).
+
+
+## Implemented (Turn 85)
+
+### 1. Audio Disassembly Parity (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`)
+- Disassembled `SDinoSound` attenuation (`0x004C009A`–`0x004C0144`), `SSound::Create3DBuffer` (`0x004C48A4`), `SSound` distance helper (`0x004C4AA9`), 3D cull check (`0x004C5A0C`), and deferred `SetMinDistance`/`SetMaxDistance` callers (`0x004C1A07`, `0x004C28C0`, `0x004C40B0`) from the original binary.
+- Added exact disassembly-grounded constants: `kSoundDefaultMinDistance = 50.0f` (`0x42480000` @ `0x004C00BB`), `kSoundDefaultMaxDistance = 400.0f` (`0x43C80000` @ `0x004C00C2`), `kSoundAttenuationHalfSlope = 0.5f` (`0x005C18F0`), `kDsbcaps3DBuffer = 0x200B2u` (`0x004C48DB`, confirming `DSBCAPS_MUTE3DATMAXDISTANCE`), and `kDsbcaps2DBuffer = 0x000E2u` (`0x004C4A45`).
+- Added `computeDinoSoundMillibels(distance, minDistance, maxDistance)` (exact `_ftol(10000 * (1 - 0.5 * t)) - 10000` ramp in `[min, max]`, `0` mB inside `min`, `-10000` mB beyond `max`), `shouldCull3DSoundAtDistance(distance)` (`distance >= 400.0f`), and selectable `AttenuationModel::DinoLinearMillibel` on `SpatialSoundParams` (default remains `InverseClamped` for backward compatibility).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testDinoSoundAttenuationAndCullParity()` covering the disassembled constants/flags, `computeDinoSoundMillibels()` edge/midpoint/NaN cases, `shouldCull3DSoundAtDistance()` boundary checks, and `computeSpatialGains()` with `AttenuationModel::DinoLinearMillibel`.
+
+## Verification (Turn 85)
+- Build `2462` (`Run-AudioHud.ps1 -Action build -Num 2462`): built Release x64 targets cleanly (`Exit=0`, `15.83s`).
+- Full CTest `2463` (no filter, 82 tests): `82/82` passed (`100%`, `26.67 sec`, `Exit=0`).

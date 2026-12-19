@@ -6471,6 +6471,63 @@ static void testOutputBalanceAndMono() {
           "sound help documents BALANCE and MONO");
 }
 
+void testDinoSoundAttenuationAndCullParity() {
+    using namespace pp::audio;
+    // Constants from original binary disassembly (0x004C009A..0x004C0144, 0x004C48A4, 0x004C5A0C).
+    check(near(kSoundDefaultMinDistance, 50.0f), "default min distance == 50.0f (0x004C00BB)");
+    check(near(kSoundDefaultMaxDistance, 400.0f), "default max distance == 400.0f (0x004C00C2)");
+    check(near(kSoundAttenuationHalfSlope, 0.5f), "attenuation half slope == 0.5f (0x005C18F0)");
+    check(kDsbcaps3DBuffer == 0x200B2u, "3D DSBCAPS == 0x200B2 (0x004C48DB)");
+    check(kDsbcaps2DBuffer == 0x000E2u, "2D DSBCAPS == 0x000E2 (0x004C4A45)");
+
+    // Millibel attenuation curve checks.
+    check(computeDinoSoundMillibels(0.0f) == 0, "d=0 -> 0 mB");
+    check(computeDinoSoundMillibels(50.0f) == 0, "d=minDistance(50) -> 0 mB");
+    check(computeDinoSoundMillibels(225.0f) == -2500, "d=midpoint(225) -> -2500 mB");
+    check(computeDinoSoundMillibels(400.0f) == -5000, "d=maxDistance(400) -> -5000 mB");
+    check(computeDinoSoundMillibels(400.01f) == -10000, "d>maxDistance -> -10000 mB");
+    check(computeDinoSoundMillibels(kSoundMaxDistance10000) == -10000, "fallback 10000 -> -10000 mB");
+    check(computeDinoSoundMillibels(std::numeric_limits<float>::quiet_NaN()) == -10000,
+          "NaN distance -> -10000 mB");
+
+    // Cull threshold checks (0x004C5A0C: distance >= 400.0f).
+    check(!shouldCull3DSoundAtDistance(0.0f), "d=0 not culled");
+    check(!shouldCull3DSoundAtDistance(399.99f), "d=399.99 not culled");
+    check(shouldCull3DSoundAtDistance(400.0f), "d=400.0 culled");
+    check(shouldCull3DSoundAtDistance(kSoundMaxDistance10000), "fallback 10000 culled");
+    check(shouldCull3DSoundAtDistance(std::numeric_limits<float>::infinity()), "inf culled");
+
+    // computeSpatialGains with AttenuationModel::DinoLinearMillibel.
+    ListenerState listener;
+    listener.position = {0.0f, 0.0f, 0.0f};
+    listener.forward = {0.0f, 0.0f, 1.0f};
+    listener.right = {1.0f, 0.0f, 0.0f};
+    listener.up = {0.0f, 1.0f, 0.0f};
+
+    SpatialSoundParams p;
+    p.minDistance = kSoundDefaultMinDistance;
+    p.maxDistance = kSoundDefaultMaxDistance;
+    p.attenuationModel = AttenuationModel::DinoLinearMillibel;
+
+    p.position = {0.0f, 0.0f, 25.0f};
+    auto gNear = computeSpatialGains(listener, p);
+    check(near(gNear.attenuation, 1.0f), "DinoLinearMillibel near == 1.0");
+
+    p.position = {0.0f, 0.0f, 225.0f};
+    auto gMid = computeSpatialGains(listener, p);
+    check(near(gMid.attenuation, millibelsToLinear(-2500), 1e-4f),
+          "DinoLinearMillibel midpoint == millibelsToLinear(-2500)");
+
+    p.position = {0.0f, 0.0f, 400.0f};
+    auto gEdge = computeSpatialGains(listener, p);
+    check(near(gEdge.attenuation, millibelsToLinear(-5000), 1e-4f),
+          "DinoLinearMillibel edge(400) == millibelsToLinear(-5000)");
+
+    p.position = {0.0f, 0.0f, 401.0f};
+    auto gFar = computeSpatialGains(listener, p);
+    check(near(gFar.attenuation, 0.0f), "DinoLinearMillibel beyond maxDistance == 0.0");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6516,6 +6573,7 @@ int main(int argc, char** argv) {
         testOutputMetering();
         testOutputLimiter();
         testOutputBalanceAndMono();
+        testDinoSoundAttenuationAndCullParity();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
