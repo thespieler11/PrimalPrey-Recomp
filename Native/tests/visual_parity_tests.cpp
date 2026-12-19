@@ -814,6 +814,25 @@ object WeatherElementRain:WeatherElement
                       flashBatch.vertices[0].alpha == 180u &&
                       flashBatch.vertices[0].color[2] > flashBatch.vertices[0].color[0],
                   "applyTodLightingToBatch promotes AlphaOnly and tints lightning cool blue-white");
+
+            // Storm clouds also respond to lightning flashes at night.
+            D3D11VisualFrameBinding nightCloudBinding{};
+            nightCloudBinding.daylightFactor = 0.0f;
+            nightCloudBinding.lightningFlash = 0.0f;
+            pp::DrawBatch nightCloudBatch{};
+            pp::DrawBatch flashCloudBatch{};
+            const std::array<float, 3> cloudCam{0.0f, 0.0f, 0.0f};
+            const bool nightCloudOk = buildCloudPlaneBatch(
+                nightCloudBinding, cloudCam, pp::identityMatrix(), pp::TextureRef{},
+                55.0f, 120.0f, 4.0f, nightCloudBatch);
+            nightCloudBinding.lightningFlash = 1.0f;
+            const bool flashCloudOk = buildCloudPlaneBatch(
+                nightCloudBinding, cloudCam, pp::identityMatrix(), pp::TextureRef{},
+                55.0f, 120.0f, 4.0f, flashCloudBatch);
+            check(nightCloudOk && flashCloudOk &&
+                      flashCloudBatch.vertices[0].color[2] > nightCloudBatch.vertices[0].color[2] &&
+                      flashCloudBatch.vertices[0].color[2] > flashCloudBatch.vertices[0].color[0],
+                  "buildCloudPlaneBatch boosts storm clouds cool blue-white on lightning flash");
         }
     }
     } catch (const std::exception& e) {

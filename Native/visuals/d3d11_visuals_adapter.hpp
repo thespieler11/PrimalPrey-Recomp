@@ -106,6 +106,7 @@ inline HRESULT submitWaterBatchWithVisualFrame(
     ID3D11ShaderResourceView* textureSrv,
     ID3D11ShaderResourceView* sceneDepthSrv) noexcept {
     pp::DrawBatch submitted = batch;
+    applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
     binding.applyFogToBatch(submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
     applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
 
@@ -656,10 +657,13 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
     const float cx = cameraPos[0];
     const float cz = cameraPos[2];
     const float daylight = std::clamp(binding.daylightFactor, 0.15f, 1.0f);
+    const float flash = (std::isfinite(binding.lightningFlash) && binding.lightningFlash > 0.0f)
+                            ? std::min(binding.lightningFlash, 1.0f)
+                            : 0.0f;
     const std::array<std::uint8_t, 3> rgb{
-        static_cast<std::uint8_t>(std::lround(235.0f * daylight)),
-        static_cast<std::uint8_t>(std::lround(240.0f * daylight)),
-        static_cast<std::uint8_t>(std::lround(248.0f * daylight)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(235.0f * std::min(1.0f, daylight + flash * 0.55f))), 0, 255)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(240.0f * std::min(1.0f, daylight + flash * 0.60f))), 0, 255)),
+        static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(248.0f * std::min(1.0f, daylight + flash * 0.72f))), 0, 255)),
     };
     const std::uint8_t alpha = 140u;
 
@@ -977,6 +981,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
                 input.sceneDepthSrv);
         } else {
             pp::DrawBatch submitted = *input.waterBatch;
+            applyTodLightingToBatch(submitted, binding.daylightFactor, binding.lightningFlash);
             binding.applyFogToBatch(
                 submitted, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
             applyWaterUvScrollToBatch(submitted, binding.waterUvOffset);
