@@ -2124,6 +2124,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             // Main Menu frame
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.menusSavesHook.lastPrimitiveCount() > 0u, "main menu draw list empty");
+            require(app.menusSavesHook.menuDrawsSubmitted() >= 1u,
+                    "main menu D3D11 overlay did not draw");
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
             require(menu->openProfileSelect(), "openProfileSelect failed");
@@ -2148,9 +2150,11 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             }
             app.appShellHook.clearExternalControllerInput();
 
-            require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u,
+            require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u &&
+                        app.visualsHook.worldFrames() >= 1u,
                     "visuals adapter did not step");
-            require(app.audioHudHook.framesStepped() >= 1u,
+            require(app.audioHudHook.framesStepped() >= 1u &&
+                        app.audioHudHook.overlayQuadsEmitted() >= 1u,
                     "audioHud adapter did not step");
             require(app.appShellHook.inputMergedFrames() >= 1u,
                     "appShell adapter did not merge controller input");
