@@ -659,10 +659,35 @@ struct ProfileDiff {
 
 namespace detail {
 
-inline void computeSetDiff(const std::set<std::string>& base,
-                           const std::set<std::string>& other,
+inline std::vector<std::string> trimStringVector(const std::vector<std::string>& items) {
+    std::vector<std::string> out;
+    out.reserve(items.size());
+    for (const auto& item : items) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (!trimmed.empty()) {
+            out.emplace_back(trimmed);
+        }
+    }
+    return out;
+}
+
+inline std::set<std::string> trimStringSet(const std::set<std::string>& items) {
+    std::set<std::string> out;
+    for (const auto& item : items) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (!trimmed.empty()) {
+            out.emplace(trimmed);
+        }
+    }
+    return out;
+}
+
+inline void computeSetDiff(const std::set<std::string>& rawBase,
+                           const std::set<std::string>& rawOther,
                            std::vector<std::string>& added,
                            std::vector<std::string>& removed) {
+    const std::set<std::string> base = trimStringSet(rawBase);
+    const std::set<std::string> other = trimStringSet(rawOther);
     added.clear();
     removed.clear();
     for (const auto& item : other) {
@@ -681,8 +706,20 @@ inline void computeSortedVectorDiff(const std::vector<std::string>& baseVec,
                                     const std::vector<std::string>& otherVec,
                                     std::vector<std::string>& added,
                                     std::vector<std::string>& removed) {
-    std::set<std::string> base(baseVec.begin(), baseVec.end());
-    std::set<std::string> other(otherVec.begin(), otherVec.end());
+    std::set<std::string> base;
+    for (const auto& item : baseVec) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (!trimmed.empty()) {
+            base.emplace(trimmed);
+        }
+    }
+    std::set<std::string> other;
+    for (const auto& item : otherVec) {
+        const std::string_view trimmed = ui::trimAscii(item);
+        if (!trimmed.empty()) {
+            other.emplace(trimmed);
+        }
+    }
     computeSetDiff(base, other, added, removed);
 }
 
@@ -695,8 +732,8 @@ inline ProfileDiff diffProfileStates(const ui::HunterProfileState& base,
                                      const std::vector<std::string>& baseMarkers = {},
                                      const std::vector<std::string>& otherMarkers = {}) {
     ProfileDiff diff;
-    diff.baseName = base.name;
-    diff.otherName = other.name;
+    diff.baseName = std::string(ui::trimAscii(base.name));
+    diff.otherName = std::string(ui::trimAscii(other.name));
 
     diff.baseCredits = base.credits;
     diff.otherCredits = other.credits;
@@ -712,13 +749,13 @@ inline ProfileDiff diffProfileStates(const ui::HunterProfileState& base,
         (base.unlockedEpisode.baseEpisode != other.unlockedEpisode.baseEpisode ||
          base.unlockedEpisode.subEpisode != other.unlockedEpisode.subEpisode);
 
-    diff.baseEquippedWeaponId = base.equippedWeaponId;
-    diff.otherEquippedWeaponId = other.equippedWeaponId;
-    diff.equippedWeaponChanged = (base.equippedWeaponId != other.equippedWeaponId);
+    diff.baseEquippedWeaponId = std::string(ui::trimAscii(base.equippedWeaponId));
+    diff.otherEquippedWeaponId = std::string(ui::trimAscii(other.equippedWeaponId));
+    diff.equippedWeaponChanged = (diff.baseEquippedWeaponId != diff.otherEquippedWeaponId);
 
-    diff.baseEquippedWeaponIds = base.equippedWeaponIds;
-    diff.otherEquippedWeaponIds = other.equippedWeaponIds;
-    diff.equippedWeaponsChanged = (base.equippedWeaponIds != other.equippedWeaponIds);
+    diff.baseEquippedWeaponIds = detail::trimStringVector(base.equippedWeaponIds);
+    diff.otherEquippedWeaponIds = detail::trimStringVector(other.equippedWeaponIds);
+    diff.equippedWeaponsChanged = (diff.baseEquippedWeaponIds != diff.otherEquippedWeaponIds);
 
     detail::computeSetDiff(base.ownedWeapons, other.ownedWeapons,
                            diff.addedWeapons, diff.removedWeapons);

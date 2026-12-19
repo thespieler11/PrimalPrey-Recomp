@@ -15732,6 +15732,64 @@ void testTrophyRoomExportAndInfoCardAsciiTrimming() {
                 "trophy-room-trim: exportBucketSnapshotText omits whitespace-only heading");
 }
 
+void testDiffProfileStatesAsciiTrimming() {
+    using pp::profile::diffProfileStates;
+    using pp::ui::HunterProfileState;
+
+    HunterProfileState base;
+    base.name = "  Alex  ";
+    base.credits = 500;
+    base.totalEarned = 1200;
+    base.equippedWeaponId = "  rifle_1  ";
+    base.equippedWeaponIds = {"  rifle_1  ", "   ", "\tbow_1\t"};
+    base.ownedWeapons = {"  rifle_1  ", "  ", "bow_1"};
+    base.ownedEquipment = {"\tbinos\t"};
+    base.equippedEquipmentIds = {" binos "};
+    base.completedMissions = {"  e1_m1  "};
+
+    HunterProfileState other;
+    other.name = "Alex";
+    other.credits = 500;
+    other.totalEarned = 1200;
+    other.equippedWeaponId = "rifle_1";
+    other.equippedWeaponIds = {"rifle_1", "bow_1"};
+    other.ownedWeapons = {"rifle_1", "bow_1"};
+    other.ownedEquipment = {"binos"};
+    other.equippedEquipmentIds = {"binos"};
+    other.completedMissions = {"e1_m1"};
+
+    const auto same = diffProfileStates(
+        base, other,
+        {"  ep11.dat  ", "   \t  "},
+        {"ep11.dat"});
+    pp::require(same.baseName == "Alex" && same.otherName == "Alex",
+                "profile-diff-trim: names trimmed");
+    pp::require(same.baseEquippedWeaponId == "rifle_1" &&
+                    same.otherEquippedWeaponId == "rifle_1",
+                "profile-diff-trim: equippedWeaponId trimmed");
+    pp::require(same.baseEquippedWeaponIds.size() == 2u &&
+                    same.baseEquippedWeaponIds[0] == "rifle_1" &&
+                    same.baseEquippedWeaponIds[1] == "bow_1",
+                "profile-diff-trim: equippedWeaponIds trimmed and blanks omitted");
+    pp::require(same.equal &&
+                    !same.equippedWeaponChanged &&
+                    !same.equippedWeaponsChanged &&
+                    same.addedWeapons.empty() && same.removedWeapons.empty() &&
+                    same.addedEquipment.empty() && same.removedEquipment.empty() &&
+                    same.addedEquippedEquipment.empty() && same.removedEquippedEquipment.empty() &&
+                    same.addedMissions.empty() && same.removedMissions.empty() &&
+                    same.addedEpisodeMarkers.empty() && same.removedEpisodeMarkers.empty(),
+                "profile-diff-trim: whitespace-equivalent states diff equal");
+
+    HunterProfileState changed = other;
+    changed.ownedWeapons.insert("  shotgun  ");
+    const auto diff = diffProfileStates(base, changed, {" ep11.dat "}, {" ep11.dat ", " ep12.dat "});
+    pp::require(!diff.equal &&
+                    diff.addedWeapons.size() == 1u && diff.addedWeapons[0] == "shotgun" &&
+                    diff.addedEpisodeMarkers.size() == 1u && diff.addedEpisodeMarkers[0] == "ep12.dat",
+                "profile-diff-trim: real additions are reported trimmed");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15873,6 +15931,7 @@ int main(int argc, char** argv) {
         testMenuControllerDelimitedDispatchAsciiTrimming();
         testTrophyViewModelAsciiTrimming();
         testTrophyRoomExportAndInfoCardAsciiTrimming();
+        testDiffProfileStatesAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

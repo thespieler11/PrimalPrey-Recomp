@@ -78,6 +78,8 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6050`: all targets compiled and linked cleanly (`Exit=0`, `11.23s`).
+- Full CTest run `6051`: **81/81 passed (100%)** (`23.29 sec`; `menus_saves_synthetic` `2.91 sec`).
 - Build `6048`: all targets compiled and linked cleanly (`Exit=0`, `10.64s`).
 - Full CTest run `6049`: **81/81 passed (100%)** (`21.05 sec`; `menus_saves_synthetic` `2.83 sec`).
 - Build `6046`: all targets compiled and linked cleanly (`Exit=0`, `11.13s`).
