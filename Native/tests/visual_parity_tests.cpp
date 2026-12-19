@@ -6547,6 +6547,78 @@ void testBinocAndEquipCmdSynthetic() {
           "BinocVisualState reset restores defaults");
 }
 
+void testDeployableEquipVisualStateSynthetic() {
+    using namespace pp::visuals;
+
+    check(kStockDinoBaitUseCmd == "usebait", "usebait matches 0x005EF5E4");
+    check(kStockDinoBaitSetWeaponCmd == "set weapon bait", "set weapon bait matches 0x005F7504");
+    check(kStockDinoBaitViewmodelStem == "v_dino_bait", "v_dino_bait matches 0x005F1E10");
+    check(kStockDinoBaitClassName == "SDEDinoBait", "SDEDinoBait matches 0x005F1E4C");
+    check(kStockStasisMineUseCmd == "usestasismine", "usestasismine matches 0x005EF5D4");
+    check(kStockStasisMineViewmodelStem == "v_stasis_mine", "v_stasis_mine matches 0x005F2164");
+    check(kStockStasisMineClassName == "SDEStasisMine", "SDEStasisMine matches 0x005F21DC");
+    check(kStockStasisMineBeepSound == "ws-mine-beep", "ws-mine-beep matches 0x005F21A8");
+    check(kStockStasisMineTempActorName == "MineTempActor", "MineTempActor matches 0x005F2218");
+    check(kStockCoverScentName == "CoverScent", "CoverScent matches 0x005F4A60");
+
+    DinoBaitVisualState bait{};
+    check(bait.remainingCount == 3 && bait.deployedCount() == 0 &&
+              bait.viewmodelStem() == kStockDinoBaitViewmodelStem,
+          "DinoBaitVisualState starts with 3 remaining baits");
+    check(bait.handleCommand("invalid") == 0 && bait.remainingCount == 3,
+          "DinoBaitVisualState ignores unknown commands");
+
+    check(bait.handleCommand("usebait") == 1 && bait.remainingCount == 2 &&
+              bait.deployedCount() == 1 && bait.lastSlotIndex == 0 &&
+              approx(bait.lastForwardDistance, 5.0f) && approx(bait.lastDropParam, 2.0f),
+          "first usebait deploys slot 0 with verified distance/drop params");
+    check(bait.handleCommand("usebait") == 1 && bait.remainingCount == 1 && bait.lastSlotIndex == 1,
+          "second usebait deploys slot 1");
+    check(bait.handleCommand("usebait") == 1 && bait.remainingCount == 0 && bait.lastSlotIndex == 2 &&
+              bait.deployedCount() == 3,
+          "third usebait deploys slot 2");
+    check(bait.handleCommand("usebait") == 0 && bait.remainingCount == 0 && bait.deployedCount() == 3,
+          "fourth usebait is blocked when empty");
+
+    bait.reset();
+    check(bait.remainingCount == 3 && bait.deployedCount() == 0 && bait.lastSlotIndex == -1,
+          "DinoBaitVisualState reset restores defaults");
+
+    StasisMineVisualState mine{};
+    check(mine.remainingCount == 3 && mine.deployedCount == 0 && !mine.showingUsedDialog &&
+              mine.viewmodelStem() == kStockStasisMineViewmodelStem,
+          "StasisMineVisualState starts with 3 remaining mines");
+    check(mine.handleCommand("invalid") == 0 && mine.remainingCount == 3,
+          "StasisMineVisualState ignores unknown commands");
+
+    check(mine.handleCommand("usestasismine") == 1 && mine.remainingCount == 2 &&
+              mine.deployedCount == 1 && mine.lastSoundKey == kStockStasisMineBeepSound,
+          "first usestasismine deploys mine and primes beep sound");
+    mine.step(2.5f);
+    check(mine.beepCount == 2u && approx(mine.beepTimerSec, 0.5f),
+          "StasisMineVisualState advances periodic beep count while deployed");
+
+    check(mine.handleCommand("usestasismine") == 1 && mine.handleCommand("usestasismine") == 1 &&
+              mine.remainingCount == 0 && mine.deployedCount == 3,
+          "second and third usestasismine deplete remaining mines");
+    check(mine.handleCommand("usestasismine") == 0 && mine.showingUsedDialog &&
+              mine.usedDialogRemainingMs == kStockStasisMineUsedDialogMs &&
+              mine.activeDialogKey == kStockStasisMineUsedDialogKey,
+          "empty usestasismine triggers 5000ms itemuseddialog");
+
+    mine.step(2.0f);
+    check(mine.showingUsedDialog && mine.usedDialogRemainingMs == 3000u,
+          "used dialog timer counts down");
+    mine.step(3.5f);
+    check(!mine.showingUsedDialog && mine.usedDialogRemainingMs == 0u && mine.activeDialogKey.empty(),
+          "used dialog clears once timer expires");
+
+    mine.reset();
+    check(mine.remainingCount == 3 && mine.deployedCount == 0 && !mine.showingUsedDialog &&
+              mine.beepCount == 0u && mine.lastSoundKey.empty(),
+          "StasisMineVisualState reset restores defaults");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6648,6 +6720,7 @@ int main(int argc, char** argv) {
         testMaterialTagExtendedKeysSynthetic();
         testCallBoxAndScopeCmdSynthetic();
         testBinocAndEquipCmdSynthetic();
+        testDeployableEquipVisualStateSynthetic();
     }
 
     if (g_failures != 0) {

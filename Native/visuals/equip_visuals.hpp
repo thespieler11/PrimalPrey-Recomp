@@ -1184,4 +1184,157 @@ struct BinocVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Deployable equipment visual state & command constants
+// Grounded in original binary strings & vtable[13] rules:
+//   - "usebait"              (0x005EF5E4 / 0x005FB184)
+//   - "set weapon bait"      (0x005F7504 / 0x005FA264)
+//   - "v_dino_bait"          (0x005F1E10)
+//   - "SDEDinoBait"          (0x005F1E4C / 0x005FB42C)
+//   - "usestasismine"        (0x005EF5D4 / 0x005FB1B4)
+//   - "v_stasis_mine"        (0x005F2164)
+//   - "SDEStasisMine"        (0x005F21DC / 0x005FB458)
+//   - "ws-mine-beep"         (0x005F21A8)
+//   - "MineTempActor"        (0x005F2218)
+//   - "CoverScent"           (0x005F4A60 / 0x005F4AC4 / 0x005F7EB4 / 0x005F7F1C / 0x005FAB64)
+// ---------------------------------------------------------------------------
+inline constexpr std::string_view kStockDinoBaitUseCmd = "usebait";
+inline constexpr std::string_view kStockDinoBaitSetWeaponCmd = "set weapon bait";
+inline constexpr std::string_view kStockDinoBaitViewmodelStem = "v_dino_bait";
+inline constexpr std::string_view kStockDinoBaitClassName = "SDEDinoBait";
+
+inline constexpr std::string_view kStockStasisMineUseCmd = "usestasismine";
+inline constexpr std::string_view kStockStasisMineViewmodelStem = "v_stasis_mine";
+inline constexpr std::string_view kStockStasisMineClassName = "SDEStasisMine";
+inline constexpr std::string_view kStockStasisMineBeepSound = "ws-mine-beep";
+inline constexpr std::string_view kStockStasisMineTempActorName = "MineTempActor";
+
+inline constexpr std::string_view kStockCoverScentName = "CoverScent";
+
+inline constexpr float kPlaceholderStasisMineBeepIntervalSec = 1.0f; // PLACEHOLDER: pending original binary parity
+
+struct DinoBaitVisualState {
+    std::int32_t remainingCount = kStockDinoBaitMaxSlots;
+    std::array<bool, kStockDinoBaitMaxSlots> slotDeployed{};
+    std::int32_t lastSlotIndex = -1;
+    float lastForwardDistance = 0.0f;
+    float lastDropParam = 0.0f;
+
+    std::int32_t deployedCount() const noexcept {
+        std::int32_t count = 0;
+        for (bool used : slotDeployed) {
+            if (used) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    std::string_view viewmodelStem() const noexcept {
+        return kStockDinoBaitViewmodelStem;
+    }
+
+    EquipDeployResult deploy() noexcept {
+        const EquipDeployResult res = evaluateDinoBaitDeploy(remainingCount);
+        if (res.deployed) {
+            --remainingCount;
+            if (res.slotIndex >= 0 && res.slotIndex < kStockDinoBaitMaxSlots) {
+                slotDeployed[static_cast<std::size_t>(res.slotIndex)] = true;
+            }
+            lastSlotIndex = res.slotIndex;
+            lastForwardDistance = res.forwardDistance;
+            lastDropParam = res.dropParam;
+        }
+        return res;
+    }
+
+    std::int32_t handleCommand(std::string_view cmd) noexcept {
+        const std::string low = detail::toLowerAscii(cmd);
+        if (low != kStockDinoBaitUseCmd) {
+            return 0;
+        }
+        return deploy().deployed ? 1 : 0;
+    }
+
+    void reset(std::int32_t initialCount = kStockDinoBaitMaxSlots) noexcept {
+        remainingCount = initialCount;
+        slotDeployed.fill(false);
+        lastSlotIndex = -1;
+        lastForwardDistance = 0.0f;
+        lastDropParam = 0.0f;
+    }
+};
+
+struct StasisMineVisualState {
+    std::int32_t remainingCount = kStockDinoBaitMaxSlots;
+    std::int32_t deployedCount = 0;
+    bool showingUsedDialog = false;
+    std::uint32_t usedDialogRemainingMs = 0u;
+    std::string_view activeDialogKey{};
+    float beepTimerSec = 0.0f;
+    std::uint32_t beepCount = 0u;
+    std::string_view lastSoundKey{};
+
+    std::string_view viewmodelStem() const noexcept {
+        return kStockStasisMineViewmodelStem;
+    }
+
+    EquipDeployResult deploy() noexcept {
+        const EquipDeployResult res = evaluateStasisMineDeploy(remainingCount);
+        remainingCount = res.remainingAfter;
+        if (res.deployed) {
+            ++deployedCount;
+            lastSoundKey = kStockStasisMineBeepSound;
+        } else if (res.showUsedDialog) {
+            showingUsedDialog = true;
+            usedDialogRemainingMs = res.dialogDurationMs;
+            activeDialogKey = res.dialogKey;
+        }
+        return res;
+    }
+
+    void step(float dtSec, float beepIntervalSec = kPlaceholderStasisMineBeepIntervalSec) noexcept {
+        if (dtSec <= 0.0f) {
+            return;
+        }
+        if (showingUsedDialog) {
+            const auto dtMs = static_cast<std::uint32_t>(dtSec * 1000.0f);
+            if (dtMs >= usedDialogRemainingMs) {
+                usedDialogRemainingMs = 0u;
+                showingUsedDialog = false;
+                activeDialogKey = {};
+            } else {
+                usedDialogRemainingMs -= dtMs;
+            }
+        }
+        if (deployedCount > 0 && beepIntervalSec > 0.0f) {
+            beepTimerSec += dtSec;
+            while (beepTimerSec >= beepIntervalSec) {
+                beepTimerSec -= beepIntervalSec;
+                ++beepCount;
+                lastSoundKey = kStockStasisMineBeepSound;
+            }
+        }
+    }
+
+    std::int32_t handleCommand(std::string_view cmd) noexcept {
+        const std::string low = detail::toLowerAscii(cmd);
+        if (low != kStockStasisMineUseCmd) {
+            return 0;
+        }
+        return deploy().deployed ? 1 : 0;
+    }
+
+    void reset(std::int32_t initialCount = kStockDinoBaitMaxSlots) noexcept {
+        remainingCount = initialCount;
+        deployedCount = 0;
+        showingUsedDialog = false;
+        usedDialogRemainingMs = 0u;
+        activeDialogKey = {};
+        beepTimerSec = 0.0f;
+        beepCount = 0u;
+        lastSoundKey = {};
+    }
+};
+
 } // namespace pp::visuals
