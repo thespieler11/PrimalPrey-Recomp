@@ -14108,14 +14108,16 @@ void testLiveVisualsHookAndMotionsSynthetic() {
     stepper.runFrame(1.0 / 60.0, tickInput, true,
                      [](const pp::GameLoopFrameContext&) {},
                      [](const pp::GameLoopFrameContext&) {});
-    check(providerSawCtx && hook.hasFrame() && hook.framesStepped() == 1u,
+    check(providerSawCtx && hook.hasFrame() && hook.hasBinding() && hook.framesStepped() == 1u,
           "LiveVisualsHook steps LiveVisualsPipeline during GameLoopStepper::runFrame");
+    check(hook.lastOutput().frameIndex == hook.lastFrame().frameIndex,
+          "LiveVisualsHook lastOutput alias matches lastFrame");
     check(worldCalls == 1 && overlayCalls == 1 && hook.worldRenders() == 1u &&
-              hook.overlayRenders() == 1u,
+              hook.worldFrames() == 1u && hook.overlayRenders() == 1u,
           "LiveVisualsHook dispatches world and overlay render callbacks");
 
     stepper.shutdown();
-    check(!hook.isInitialized() && !hook.hasFrame(),
+    check(!hook.isInitialized() && !hook.hasFrame() && !hook.hasBinding(),
           "LiveVisualsHook clears state cleanly on shutdown");
 }
 

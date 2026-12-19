@@ -188,13 +188,16 @@ public:
     [[nodiscard]] LiveVisualsPipeline& pipeline() noexcept { return pipeline_; }
     [[nodiscard]] const LiveVisualsPipeline& pipeline() const noexcept { return pipeline_; }
     [[nodiscard]] const LiveVisualsFrameOutput& lastFrame() const noexcept { return lastFrame_; }
+    [[nodiscard]] const LiveVisualsFrameOutput& lastOutput() const noexcept { return lastFrame_; }
     [[nodiscard]] const D3D11VisualFrameBinding& lastBinding() const noexcept { return lastBinding_; }
     [[nodiscard]] bool hasFrame() const noexcept { return hasFrame_; }
+    [[nodiscard]] bool hasBinding() const noexcept { return hasFrame_; }
     [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
     [[nodiscard]] std::uint32_t viewportWidth() const noexcept { return viewportWidth_; }
     [[nodiscard]] std::uint32_t viewportHeight() const noexcept { return viewportHeight_; }
     [[nodiscard]] std::uint64_t framesStepped() const noexcept { return framesStepped_; }
     [[nodiscard]] std::uint64_t worldRenders() const noexcept { return worldRenders_; }
+    [[nodiscard]] std::uint64_t worldFrames() const noexcept { return worldRenders_; }
     [[nodiscard]] std::uint64_t overlayRenders() const noexcept { return overlayRenders_; }
     [[nodiscard]] std::uint64_t lastPresentFrameIndex() const noexcept { return lastPresentFrameIndex_; }
 
