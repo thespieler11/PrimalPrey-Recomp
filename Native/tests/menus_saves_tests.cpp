@@ -13546,6 +13546,141 @@ void testTrophyRoomBucketSummariesAndUniqueLists() {
                 "bucket summary 64-bit totalWeight");
 }
 
+void testMenuControllerTrophyBucketSummaryExports() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::CareerFlow;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+
+    ScopedTempDir tmp("menus_saves_bucket_exports");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Inactive profile -> nullopt for all export helpers.
+    pp::require(!ctrl.exportActiveTrophySpeciesSummaryText().has_value(),
+                "tbse: inactive active species export nullopt");
+    pp::require(!ctrl.exportActiveTrophyZoneSummaryText().has_value(),
+                "tbse: inactive active zone export nullopt");
+    pp::require(!ctrl.exportActiveTrophyMissionSummaryText().has_value(),
+                "tbse: inactive active mission export nullopt");
+    pp::require(!ctrl.exportActiveTrophySexSummaryText().has_value(),
+                "tbse: inactive active sex export nullopt");
+
+    // Empty / whitespace / missing hunter -> nullopt.
+    pp::require(!ctrl.exportHunterTrophySpeciesSummaryText("").has_value() &&
+                    !ctrl.exportHunterTrophyZoneSummaryText("   ").has_value() &&
+                    !ctrl.exportHunterTrophyMissionSummaryText("NoSuch").has_value() &&
+                    !ctrl.exportHunterTrophySexSummaryText("NoSuch").has_value(),
+                "tbse: missing/blank hunter exports nullopt");
+
+    // Create EmptyBE as active profile.
+    pp::require(ctrl.createHunter("EmptyBE").ok, "tbse: create EmptyBE");
+    pp::require(ctrl.exportActiveTrophySpeciesSummaryText() ==
+                    std::optional<std::string>("Trophy Species Summary\nNone\n"),
+                "tbse: empty active species export");
+
+    // Persist ScoutBE with 2 trophies without making it active.
+    HunterProfileState scout;
+    scout.name = "ScoutBE";
+    scout.credits = 500;
+    {
+        TrophyRecord t;
+        t.species = "TRex";
+        t.sex = "Male";
+        t.weight = 10000;
+        t.missionName = "BigHunt";
+        t.mapName = "RedValley";
+        scout.trophies.push_back(t);
+    }
+    {
+        TrophyRecord t;
+        t.species = "trex";
+        t.sex = "Female";
+        t.weight = 12000;
+        t.missionName = "BigHunt";
+        t.mapName = "GreenBasin";
+        scout.trophies.push_back(t);
+    }
+    pp::profile::saveProfileState(store, scout);
+
+    const auto spHunter = ctrl.exportHunterTrophySpeciesSummaryText("ScoutBE", "Species");
+    pp::require(spHunter.has_value() &&
+                    spHunter->find("Species\nTRex | Count: 2 | Total: 22000 lbs | "
+                                   "Avg: 11000.0 lbs | Range: 10000-12000 lbs | "
+                                   "Best: trex 12000 lbs\n") == 0u,
+                "tbse: hunter species summary export");
+    const auto zoneHunter = ctrl.exportHunterTrophyZoneSummaryText("ScoutBE");
+    pp::require(zoneHunter.has_value() &&
+                    zoneHunter->find("GreenBasin | Count: 1 |") != std::string::npos &&
+                    zoneHunter->find("RedValley | Count: 1 |") != std::string::npos,
+                "tbse: hunter zone summary export");
+    const auto missionHunter = ctrl.exportHunterTrophyMissionSummaryText("ScoutBE");
+    pp::require(missionHunter.has_value() &&
+                    missionHunter->find("BigHunt | Count: 2 | Total: 22000 lbs |") !=
+                        std::string::npos,
+                "tbse: hunter mission summary export");
+    const auto sexHunter = ctrl.exportHunterTrophySexSummaryText("ScoutBE");
+    pp::require(sexHunter.has_value() &&
+                    sexHunter->find("Female | Count: 1 |") != std::string::npos &&
+                    sexHunter->find("Male | Count: 1 |") != std::string::npos,
+                "tbse: hunter sex summary export");
+
+    // Active profile untouched by named hunter queries.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptyBE",
+                "tbse: active profile untouched");
+
+    // Backup snapshot preserves exports even after live ScoutBE is cleared.
+    pp::require(store.backupProfile("ScoutBE", "snap_be"), "tbse: backup ScoutBE");
+    scout.trophies.clear();
+    pp::profile::saveProfileState(store, scout);
+
+    pp::require(ctrl.exportHunterTrophySpeciesSummaryText("ScoutBE") ==
+                    std::optional<std::string>("Trophy Species Summary\nNone\n"),
+                "tbse: cleared live hunter export");
+    const auto snapSp = ctrl.exportProfileBackupTrophySpeciesSummaryText("snap_be", "Snap Sp");
+    pp::require(snapSp.has_value() &&
+                    snapSp->find("Snap Sp\nTRex | Count: 2 |") == 0u,
+                "tbse: backup species export preserved");
+    const auto snapZone = ctrl.exportProfileBackupTrophyZoneSummaryText("snap_be");
+    pp::require(snapZone.has_value() &&
+                    snapZone->find("RedValley | Count: 1 |") != std::string::npos,
+                "tbse: backup zone export preserved");
+    const auto snapMission = ctrl.exportProfileBackupTrophyMissionSummaryText("snap_be");
+    pp::require(snapMission.has_value() &&
+                    snapMission->find("BigHunt | Count: 2 |") != std::string::npos,
+                "tbse: backup mission export preserved");
+    const auto snapSex = ctrl.exportProfileBackupTrophySexSummaryText("snap_be");
+    pp::require(snapSex.has_value() &&
+                    snapSex->find("Male | Count: 1 |") != std::string::npos,
+                "tbse: backup sex export preserved");
+
+    // Active exports after selecting updated ScoutBE live state.
+    TrophyRecord t3;
+    t3.species = "Troodon";
+    t3.sex = "Male";
+    t3.weight = 150;
+    t3.missionName = "Mini";
+    t3.mapName = "Basin";
+    scout.trophies.push_back(std::move(t3));
+    pp::profile::saveProfileState(store, scout);
+    pp::require(ctrl.selectHunter("ScoutBE").ok, "tbse: select ScoutBE");
+    pp::require(ctrl.exportActiveTrophyZoneSummaryText("Active Zones")->find("Basin | Count: 1 |") !=
+                    std::string::npos,
+                "tbse: active zone export");
+    pp::require(ctrl.exportActiveTrophyMissionSummaryText("Active Missions")->find("Mini | Count: 1 |") !=
+                    std::string::npos,
+                "tbse: active mission export");
+    pp::require(ctrl.exportActiveTrophySexSummaryText("Active Sexes")->find("Male | Count: 1 |") !=
+                    std::string::npos,
+                "tbse: active sex export");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13663,6 +13798,7 @@ int main(int argc, char** argv) {
         testTrophyRoomWeightsLocationAndFilteredExport();
         testTrophyRoomWeightStatsAndSummary();
         testTrophyRoomBucketSummariesAndUniqueLists();
+        testMenuControllerTrophyBucketSummaryExports();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -797,6 +797,130 @@ public:
             "Sexes: ", TrophyGroupKind::Sex);
     }
 
+    // Exports species-grouped Trophy Room summary text for the active profile.
+    std::optional<std::string> exportActiveTrophySpeciesSummaryText(
+        std::string_view heading = "Trophy Species Summary") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*flow_.activeProfile(), TrophyGroupKind::Species, heading);
+    }
+
+    // Exports species-grouped Trophy Room summary text for a persisted hunter.
+    std::optional<std::string> exportHunterTrophySpeciesSummaryText(
+        std::string_view hunterName,
+        std::string_view heading = "Trophy Species Summary") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Species, heading);
+    }
+
+    // Exports species-grouped Trophy Room summary text for a backup snapshot.
+    std::optional<std::string> exportProfileBackupTrophySpeciesSummaryText(
+        std::string_view snapshotName,
+        std::string_view heading = "Backup Trophy Species Summary") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Species, heading);
+    }
+
+    // Exports zone-grouped Trophy Room summary text for the active profile.
+    std::optional<std::string> exportActiveTrophyZoneSummaryText(
+        std::string_view heading = "Trophy Zone Summary") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*flow_.activeProfile(), TrophyGroupKind::Zone, heading);
+    }
+
+    // Exports zone-grouped Trophy Room summary text for a persisted hunter.
+    std::optional<std::string> exportHunterTrophyZoneSummaryText(
+        std::string_view hunterName,
+        std::string_view heading = "Trophy Zone Summary") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Zone, heading);
+    }
+
+    // Exports zone-grouped Trophy Room summary text for a backup snapshot.
+    std::optional<std::string> exportProfileBackupTrophyZoneSummaryText(
+        std::string_view snapshotName,
+        std::string_view heading = "Backup Trophy Zone Summary") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Zone, heading);
+    }
+
+    // Exports mission-grouped Trophy Room summary text for the active profile.
+    std::optional<std::string> exportActiveTrophyMissionSummaryText(
+        std::string_view heading = "Trophy Mission Summary") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*flow_.activeProfile(), TrophyGroupKind::Mission, heading);
+    }
+
+    // Exports mission-grouped Trophy Room summary text for a persisted hunter.
+    std::optional<std::string> exportHunterTrophyMissionSummaryText(
+        std::string_view hunterName,
+        std::string_view heading = "Trophy Mission Summary") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Mission, heading);
+    }
+
+    // Exports mission-grouped Trophy Room summary text for a backup snapshot.
+    std::optional<std::string> exportProfileBackupTrophyMissionSummaryText(
+        std::string_view snapshotName,
+        std::string_view heading = "Backup Trophy Mission Summary") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Mission, heading);
+    }
+
+    // Exports sex-grouped Trophy Room summary text for the active profile.
+    std::optional<std::string> exportActiveTrophySexSummaryText(
+        std::string_view heading = "Trophy Sex Summary") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*flow_.activeProfile(), TrophyGroupKind::Sex, heading);
+    }
+
+    // Exports sex-grouped Trophy Room summary text for a persisted hunter.
+    std::optional<std::string> exportHunterTrophySexSummaryText(
+        std::string_view hunterName,
+        std::string_view heading = "Trophy Sex Summary") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Sex, heading);
+    }
+
+    // Exports sex-grouped Trophy Room summary text for a backup snapshot.
+    std::optional<std::string> exportProfileBackupTrophySexSummaryText(
+        std::string_view snapshotName,
+        std::string_view heading = "Backup Trophy Sex Summary") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return exportTrophySummaryTextFor(*state, TrophyGroupKind::Sex, heading);
+    }
+
     // Returns aggregate Trophy Room weight stats for the active in-memory
     // profile, or std::nullopt if no active profile is loaded.
     std::optional<TrophyWeightStats> activeTrophyWeightStats() const {
@@ -5777,10 +5901,34 @@ private:
     }
 
     enum class TrophyGroupKind {
+        Species,
         Zone,
         Mission,
         Sex,
     };
+
+    static std::vector<TrophyBucketSummary> collectTrophyBuckets(
+        const TrophyRoomGallery& gallery, TrophyGroupKind kind) {
+        switch (kind) {
+            case TrophyGroupKind::Species:
+                return gallery.speciesSummaries();
+            case TrophyGroupKind::Zone:
+                return gallery.zoneSummaries();
+            case TrophyGroupKind::Mission:
+                return gallery.missionSummaries();
+            case TrophyGroupKind::Sex:
+                return gallery.sexSummaries();
+        }
+        return {};
+    }
+
+    static std::string exportTrophySummaryTextFor(const HunterProfileState& state,
+                                                  TrophyGroupKind kind,
+                                                  std::string_view heading) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        return TrophyRoomGallery::exportBucketSummaryText(
+            collectTrophyBuckets(gallery, kind), heading);
+    }
 
     ScreenViewModel buildTrophyGroupSummaryViewModelFor(const HunterProfileState& state,
                                                         std::string_view screenKey,
@@ -5790,18 +5938,7 @@ private:
                                                         std::string_view groupCountLabel,
                                                         TrophyGroupKind kind) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
-        std::vector<TrophyBucketSummary> buckets;
-        switch (kind) {
-            case TrophyGroupKind::Zone:
-                buckets = gallery.zoneSummaries();
-                break;
-            case TrophyGroupKind::Mission:
-                buckets = gallery.missionSummaries();
-                break;
-            case TrophyGroupKind::Sex:
-                buckets = gallery.sexSummaries();
-                break;
-        }
+        const auto buckets = collectTrophyBuckets(gallery, kind);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
