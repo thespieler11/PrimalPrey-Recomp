@@ -1771,6 +1771,9 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
             row.value.assign(baseText);
             ++removedCount;
         } else {
+            if (baseText == otherText) {
+                continue;
+            }
             row.badge = "Changed";
             row.subtitle = (baseText.empty() ? std::string("<unset>") : std::string(baseText)) +
                            " -> " +
@@ -1875,6 +1878,9 @@ inline ScreenViewModel buildControlsDiffView(
             }
             ++removedCount;
         } else {
+            if (baseText == otherText) {
+                continue;
+            }
             row.badge = "Changed";
             row.subtitle = (baseText.empty() ? std::string("<unbound>") : baseText) + " -> " +
                            (otherText.empty() ? std::string("<unbound>") : otherText);
@@ -1960,6 +1966,9 @@ inline ScreenViewModel buildLayoutsDiffView(
             row.value = baseText;
             ++removedCount;
         } else {
+            if (baseText == otherText) {
+                continue;
+            }
             row.badge = "Changed";
             row.subtitle = (baseText.empty() ? std::string("<unset>") : baseText) + " -> " +
                            (otherText.empty() ? std::string("<unset>") : otherText);

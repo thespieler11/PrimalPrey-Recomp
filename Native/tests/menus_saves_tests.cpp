@@ -17808,6 +17808,59 @@ void testScreenModelsControlBindKeyDeduplication() {
                 "buildControlsView deduplicates custom command keys without substring collisions");
 }
 
+void testScreenModelsNoOpTrimmedDiffs() {
+    using namespace pp::ui;
+
+    const ScreenViewModel cvarVm = buildCvarsDiffView({
+        {"cl_fov", std::string(" 75 "), std::string("75")},
+        {"cl_hud", std::string(" 1 "), std::string("0")},
+    });
+    pp::require(cvarVm.rows.size() == 1u && cvarVm.rows[0].id == "cl_hud" &&
+                    cvarVm.rows[0].badge == "Changed" &&
+                    cvarVm.rows[0].subtitle == "1 -> 0",
+                "buildCvarsDiffView skips equal-after-trim no-op entries");
+
+    const ScreenViewModel bindVm = buildControlsDiffView({
+        {"R", ActiveControlBind{"R", " reload ", " "},
+         ActiveControlBind{"R", "reload", ""}},
+        {"F", ActiveControlBind{"F", " use ", ""},
+         ActiveControlBind{"F", " ", "use"}},
+        {"G", ActiveControlBind{"G", "cmd_a", ""},
+         ActiveControlBind{"G", "cmd_b", ""}},
+    });
+    pp::require(bindVm.rows.size() == 1u && bindVm.rows[0].id == "G" &&
+                    bindVm.rows[0].badge == "Changed" &&
+                    bindVm.rows[0].subtitle == "cmd_a -> cmd_b",
+                "buildControlsDiffView skips equal-after-format no-op entries");
+
+    const ScreenViewModel layoutVm = buildLayoutsDiffView({
+        {"screen:mainmenu", ActiveLayoutDirective{" s ", "screen:mainmenu", " mainmenu.scr "},
+         ActiveLayoutDirective{"s", "screen:mainmenu", "mainmenu.scr"}},
+        {"hud", ActiveLayoutDirective{"s", "hud", "screens.scr:hudtime"},
+         ActiveLayoutDirective{"h", "hud", "screens.scr:hudtime"}},
+    });
+    pp::require(layoutVm.rows.size() == 1u && layoutVm.rows[0].id == "hud" &&
+                    layoutVm.rows[0].badge == "Changed" &&
+                    layoutVm.rows[0].subtitle == "s screens.scr:hudtime -> h screens.scr:hudtime",
+                "buildLayoutsDiffView skips equal-after-format no-op entries");
+
+    const ScreenViewModel summaryVm = buildConfigDiffSummaryView(
+        {
+            {"cl_fov", std::string(" 75 "), std::string("75")},
+            {"cl_hud", std::string("1"), std::string("0")},
+        },
+        {
+            {"R", ActiveControlBind{"R", " reload ", ""},
+             ActiveControlBind{"R", "reload", ""}},
+        },
+        {
+            {"screen:mainmenu", ActiveLayoutDirective{" s ", "screen:mainmenu", "mainmenu.scr"},
+             ActiveLayoutDirective{"s", "screen:mainmenu", " mainmenu.scr "}},
+        });
+    pp::require(summaryVm.rows.size() == 1u && summaryVm.rows[0].id == "set:cl_hud",
+                "buildConfigDiffSummaryView omits no-op trimmed diffs across all sections");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17973,6 +18026,7 @@ int main(int argc, char** argv) {
         testScreenModelsLayoutModeLabelAndCvarValueTrim();
         testScreenModelsBlankCommandControlBinds();
         testScreenModelsControlBindKeyDeduplication();
+        testScreenModelsNoOpTrimmedDiffs();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
