@@ -2376,3 +2376,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2605`–`2607`: failed on test call mismatches (`executeCommand`, `PcmClip`, 3-arg `mixer.play`); production files compiled cleanly.
 - Build `2608` (`Run-AudioHud.ps1 -Action build -Num 2608`): built Release x64 targets cleanly (`Exit=0`, `3.96s`).
 - Full CTest `2609` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).
+
+## Implemented (Turn 133)
+- `Native/hud/hud_font.cpp`:
+  - Added `safeNonNegative()` and `isFiniteRect()` helpers.
+  - Hardened `BitmapFontAtlas::resolveGlyph()` to clamp non-finite/negative `width`, `height`, `advanceX`, and non-finite `bearingY` to `0.0f` for both explicit glyphs and fallback metrics.
+  - Hardened `BitmapFontAtlas::lineHeight()` to sanitize `fallback_.lineSpacing`.
+  - Guarded `BitmapFontAtlas::layoutTextBox()` against non-finite bounds so `NaN`/`±inf` rectangles mark `truncated = !text.empty()` and emit no text commands instead of bypassing clip checks.
+- `Native/hud/hud_screens.cpp`:
+  - Guarded `wrapHudText()` against non-finite `maxWidthPixels` so `NaN` returns the unwrapped text cleanly instead of splitting every word onto its own line.
+  - Hardened `buildGameInfoPanel()` to fail closed to `1.0f` for non-finite viewport dimensions, sanitize non-finite/non-positive `content.font.lineSpacing` to `16.0f` (preventing infinite loops or `NaN` Y coordinates), and sanitize non-finite/negative `content.trophyWeightKg` to `0.0f`.
+- `Native/hud/hud_runtime.cpp`:
+  - Added leading ASCII whitespace rejection to `parseFloatToken()` before calling `std::strtof`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit tests covering `BitmapFontAtlas::resolveGlyph` / `lineHeight` / `measureTextWidth` / `layoutTextBox`, `wrapHudText` with `NaN` `maxWidthPixels`, and `buildGameInfoPanel` with non-finite viewport, font metrics, `elapsedSeconds`, and `trophyWeightKg`.
+
+## Verification (Turn 133)
+- Build `2610` (`Run-AudioHud.ps1 -Action build -Num 2610`): built Release x64 targets cleanly (`Exit=0`, `6.3s`).
+- Full CTest `2611` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).

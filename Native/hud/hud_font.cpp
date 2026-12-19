@@ -13,6 +13,16 @@ float safeScale(float scale) noexcept {
     return scale;
 }
 
+float safeNonNegative(float v) noexcept {
+    if (!std::isfinite(v) || v < 0.0f) return 0.0f;
+    return v;
+}
+
+bool isFiniteRect(const HudRect& r) noexcept {
+    return std::isfinite(r.x) && std::isfinite(r.y) &&
+           std::isfinite(r.w) && std::isfinite(r.h);
+}
+
 bool isWhitespace(char ch) noexcept {
     return ch == ' ' || ch == '\t' || ch == '\r';
 }
@@ -41,18 +51,23 @@ const GlyphMetrics* BitmapFontAtlas::findGlyph(char ch) const noexcept {
 
 GlyphMetrics BitmapFontAtlas::resolveGlyph(char ch) const noexcept {
     if (const auto* g = findGlyph(ch)) {
-        return *g;
+        GlyphMetrics out = *g;
+        out.width = safeNonNegative(out.width);
+        out.height = safeNonNegative(out.height);
+        out.advanceX = safeNonNegative(out.advanceX);
+        out.bearingY = std::isfinite(out.bearingY) ? out.bearingY : 0.0f;
+        return out;
     }
     GlyphMetrics out{};
     out.ch = ch;
-    out.width = fallback_.glyphWidth;
-    out.height = fallback_.glyphHeight;
-    out.advanceX = fallback_.advanceX;
+    out.width = safeNonNegative(fallback_.glyphWidth);
+    out.height = safeNonNegative(fallback_.glyphHeight);
+    out.advanceX = safeNonNegative(fallback_.advanceX);
     return out;
 }
 
 float BitmapFontAtlas::lineHeight(float scale) const noexcept {
-    return fallback_.lineSpacing * safeScale(scale);
+    return safeNonNegative(fallback_.lineSpacing) * safeScale(scale);
 }
 
 float BitmapFontAtlas::measureTextWidth(std::string_view text, float scale) const noexcept {
@@ -180,6 +195,10 @@ TextBoxLayout BitmapFontAtlas::layoutTextBox(std::string_view text,
                                              const TextBoxStyle& style) const {
     TextBoxLayout out{};
     out.bounds = bounds;
+    if (!isFiniteRect(bounds)) {
+        out.truncated = !text.empty();
+        return out;
+    }
 
     const float s = safeScale(style.scale);
     const float lh = lineHeight(s);

@@ -8183,6 +8183,75 @@ void testNonFiniteAndParseHardening() {
     check(sr.executeConsoleCommand("set snd_3dresolution 2", &msg) &&
               sr.sound3DResolution() == 2,
           "SoundRuntime accepts valid snd_3dresolution 2");
+
+    // HUD font & screens non-finite hardening.
+    {
+        using namespace pp::hud;
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float pinf = std::numeric_limits<float>::infinity();
+
+        BitmapFontMetrics badMetrics{};
+        badMetrics.glyphWidth = qnan;
+        badMetrics.glyphHeight = -5.0f;
+        badMetrics.advanceX = pinf;
+        badMetrics.lineSpacing = qnan;
+        BitmapFontAtlas badAtlas("bad", badMetrics);
+        GlyphMetrics badGlyph{};
+        badGlyph.ch = 'X';
+        badGlyph.width = qnan;
+        badGlyph.height = pinf;
+        badGlyph.advanceX = -2.0f;
+        badGlyph.bearingY = qnan;
+        badAtlas.setGlyph(badGlyph);
+
+        const GlyphMetrics resolvedFallback = badAtlas.resolveGlyph('A');
+        check(resolvedFallback.width == 0.0f &&
+                  resolvedFallback.height == 0.0f &&
+                  resolvedFallback.advanceX == 0.0f,
+              "BitmapFontAtlas::resolveGlyph clamps non-finite/negative fallback metrics to 0");
+        const GlyphMetrics resolvedExplicit = badAtlas.resolveGlyph('X');
+        check(resolvedExplicit.width == 0.0f &&
+                  resolvedExplicit.height == 0.0f &&
+                  resolvedExplicit.advanceX == 0.0f &&
+                  resolvedExplicit.bearingY == 0.0f,
+              "BitmapFontAtlas::resolveGlyph clamps non-finite/negative glyph metrics to 0");
+        check(badAtlas.lineHeight(1.0f) == 0.0f &&
+                  badAtlas.measureTextWidth("AX", 1.0f) == 0.0f,
+              "BitmapFontAtlas::lineHeight and measureTextWidth stay finite for bad metrics");
+
+        TextBoxStyle boxStyle{};
+        const auto badRectLayout =
+            BitmapFontAtlas::makeDefaultLarge().layoutTextBox(
+                "Hello", HudRect{qnan, 0.0f, 100.0f, 50.0f}, boxStyle);
+        check(badRectLayout.truncated && badRectLayout.textCommands.empty(),
+              "BitmapFontAtlas::layoutTextBox rejects non-finite bounds");
+
+        const auto unwrappedNaN =
+            wrapHudText("one two three", badMetrics, qnan, 1.0f);
+        check(unwrappedNaN.size() == 1 && unwrappedNaN[0] == "one two three",
+              "wrapHudText returns unwrapped text for NaN maxWidthPixels");
+
+        HudDialogContent content{};
+        content.font = badMetrics;
+        content.bodyLines = {"alpha beta", "gamma delta"};
+        content.showStats = true;
+        content.elapsedSeconds = qnan;
+        content.trophyWeightKg = pinf;
+        const HudPanelLayout panel =
+            buildGameInfoPanel(pinf, qnan, ScreenLayoutSlot::MissionCompleteDialog, content);
+        check(std::isfinite(panel.bounds.x) && std::isfinite(panel.bounds.y) &&
+                  std::isfinite(panel.bounds.w) && std::isfinite(panel.bounds.h),
+              "buildGameInfoPanel produces finite bounds for non-finite viewport");
+        bool sawZeroWeight = false;
+        for (const auto& t : panel.texts) {
+            if (t.id == "panel_stats") {
+                sawZeroWeight = (t.text.find("TROPHY 0.0 kg") != std::string::npos) &&
+                                (t.text.find("TIME 00:00") != std::string::npos);
+            }
+        }
+        check(sawZeroWeight,
+              "buildGameInfoPanel formats non-finite trophy weight and elapsed time as zero");
+    }
 }
 
 int main(int argc, char** argv) {

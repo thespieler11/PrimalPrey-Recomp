@@ -59,7 +59,7 @@ bool parseBoolToken(std::string_view tok, bool& out) noexcept {
 }
 
 bool parseFloatToken(std::string_view tok, float& out) noexcept {
-    if (tok.empty()) return false;
+    if (tok.empty() || std::isspace(static_cast<unsigned char>(tok.front()))) return false;
     std::string buf(tok);
     errno = 0;
     char* end = nullptr;

@@ -278,7 +278,7 @@ std::vector<std::string> wrapHudText(std::string_view text,
     if (text.empty()) {
         return lines;
     }
-    if (maxWidthPixels <= 0.0f) {
+    if (!std::isfinite(maxWidthPixels) || maxWidthPixels <= 0.0f) {
         lines.emplace_back(text);
         return lines;
     }
@@ -312,8 +312,8 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
     HudPanelLayout panel{};
     panel.slot = slot;
 
-    const float w = std::max(1.0f, viewportW);
-    const float h = std::max(1.0f, viewportH);
+    const float w = (std::isfinite(viewportW) && viewportW > 1.0f) ? viewportW : 1.0f;
+    const float h = (std::isfinite(viewportH) && viewportH > 1.0f) ? viewportH : 1.0f;
 
     // PLACEHOLDER: pending PrimalPrey.exe parity (screens.scr not extracted yet).
     const float panelW = std::min(520.0f, w * 0.72f);
@@ -364,12 +364,16 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
     float cursorY = panel.bounds.y + 48.0f;
     const float textMaxW = std::max(40.0f, panel.bounds.w - pad * 2.0f);
     const float maxBodyY = panel.bounds.bottom() - (content.showStats ? 72.0f : 40.0f);
+    const float lineSpacing =
+        (std::isfinite(content.font.lineSpacing) && content.font.lineSpacing > 0.0f)
+            ? content.font.lineSpacing
+            : 16.0f;
     int lineIdx = 0;
 
     for (const auto& paragraph : content.bodyLines) {
         const auto wrapped = wrapHudText(paragraph, content.font, textMaxW, 1.0f);
         for (const auto& line : wrapped) {
-            if (cursorY + content.font.lineSpacing > maxBodyY) {
+            if (cursorY + lineSpacing > maxBodyY) {
                 break;
             }
             panel.texts.push_back({
@@ -381,18 +385,22 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
                 {220, 226, 214, 255},
                 22,
             });
-            cursorY += content.font.lineSpacing;
+            cursorY += lineSpacing;
         }
     }
 
     if (content.showStats) {
+        const float safeWeight =
+            (std::isfinite(content.trophyWeightKg) && content.trophyWeightKg > 0.0f)
+                ? content.trophyWeightKg
+                : 0.0f;
         char statsBuf[128]{};
         std::snprintf(statsBuf,
                       sizeof(statsBuf),
                       "TIME %s   SCORE %d   TROPHY %.1f kg",
                       formatElapsedMmSs(content.elapsedSeconds).c_str(),
                       content.missionScore,
-                      static_cast<double>(std::max(0.0f, content.trophyWeightKg)));
+                      static_cast<double>(safeWeight));
         panel.texts.push_back({
             "panel_stats",
             statsBuf,
