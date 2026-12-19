@@ -2005,20 +2005,39 @@ public:
         return info;
     }
 
-    // Builds a renderer-agnostic summary view model for a single config backup snapshot.
-    // Returns std::nullopt if the backup name is invalid or the backup does not exist.
-    std::optional<ScreenViewModel> buildConfigBackupSummaryViewModel(
-        std::string_view snapshotName) const {
-        const auto info = loadConfigBackupSummary(snapshotName);
-        if (!info.has_value()) {
-            return std::nullopt;
+    // Loads summary counts for live sandbox config.cfg without throwing on
+    // missing or corrupt files.
+    ConfigBackupInfo loadConfigSummary() const {
+        ConfigBackupInfo info;
+        info.name = std::string(profile::kConfigFileName);
+        try {
+            const auto loaded = store_.loadConfig();
+            const auto sum = loaded.summary();
+            info.activeSettingCount = sum.activeSettingCount;
+            info.activeBindCount = sum.activeBindCount;
+            info.activeLayoutCount = sum.activeLayoutCount;
+            info.commentCount = sum.commentCount;
+            info.valid = true;
+        } catch (const std::exception& ex) {
+            info.valid = false;
+            info.error = ex.what();
         }
+        return info;
+    }
+
+    // Formats a renderer-agnostic summary view model for live config.cfg or a
+    // saved config backup snapshot.
+    static ScreenViewModel formatConfigSummaryViewModel(
+        const ConfigBackupInfo& info,
+        std::string_view screenKey,
+        std::string_view title,
+        std::string_view fileSummaryLine) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::MainMenu;
-        vm.screenKey = "config_backup_summary";
-        vm.title = info->name;
-        vm.summaryLines.push_back("Backup: " + info->name + ".cfg");
-        if (info->valid) {
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.summaryLines.push_back(std::string(fileSummaryLine));
+        if (info.valid) {
             vm.summaryLines.push_back("Status: Valid");
             auto addCountRow = [&](std::string id, std::string label, std::size_t count) {
                 ScreenRow row;
@@ -2027,20 +2046,21 @@ public:
                 row.value = std::to_string(count);
                 vm.rows.push_back(std::move(row));
             };
-            addCountRow("active_settings", "Active settings", info->activeSettingCount);
-            addCountRow("active_binds", "Active binds", info->activeBindCount);
-            addCountRow("active_layouts", "Active layouts", info->activeLayoutCount);
-            if (info->commentCount > 0u) {
-                addCountRow("comments", "Comments", info->commentCount);
+            addCountRow("active_settings", "Active settings", info.activeSettingCount);
+            addCountRow("active_binds", "Active binds", info.activeBindCount);
+            addCountRow("active_layouts", "Active layouts", info.activeLayoutCount);
+            if (info.commentCount > 0u) {
+                addCountRow("comments", "Comments", info.commentCount);
             }
         } else {
-            const std::string err = hasNonWhitespace(info->error)
-                                        ? info->error
-                                        : std::string("Invalid config backup");
+            const std::string err = hasNonWhitespace(info.error)
+                                        ? info.error
+                                        : std::string("Invalid config");
             vm.summaryLines.push_back("Status: Corrupt");
             ScreenRow errRow;
             errRow.id = "error";
-            errRow.title = "Corrupt backup";
+            errRow.title = screenKey == "config_backup_summary" ? "Corrupt backup"
+                                                                : "Corrupt config";
             errRow.subtitle = err;
             errRow.badge = "Corrupt";
             errRow.locked = true;
@@ -2055,6 +2075,27 @@ public:
         backAction.tooltip = std::string(kReturnToMainMenuTip);
         vm.actions.push_back(std::move(backAction));
         return vm;
+    }
+
+    // Builds a renderer-agnostic summary view model for live sandbox config.cfg
+    // without throwing on missing or corrupt files.
+    ScreenViewModel buildConfigSummaryViewModel(
+        std::string_view title = "Config Summary") const {
+        const ConfigBackupInfo info = loadConfigSummary();
+        return formatConfigSummaryViewModel(info, "config_summary", title,
+                                            "File: " + info.name);
+    }
+
+    // Builds a renderer-agnostic summary view model for a single config backup snapshot.
+    // Returns std::nullopt if the backup name is invalid or the backup does not exist.
+    std::optional<ScreenViewModel> buildConfigBackupSummaryViewModel(
+        std::string_view snapshotName) const {
+        const auto info = loadConfigBackupSummary(snapshotName);
+        if (!info.has_value()) {
+            return std::nullopt;
+        }
+        return formatConfigSummaryViewModel(*info, "config_backup_summary", info->name,
+                                            "Backup: " + info->name + ".cfg");
     }
 
     // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
@@ -3358,7 +3399,7 @@ public:
                 }
                 return swapSettings(keyA, keyB);
             }
-            if (actionId == "toggle_setting") {
+            if (actionId == "toggle_setting_bool") {
                 return toggleSettingBool(payload);
             }
             if (actionId == "replace_setting_value") {

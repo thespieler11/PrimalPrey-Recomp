@@ -10916,6 +10916,110 @@ void testConfigBackupListSummariesAndDefaultsDiff() {
     pp::require(directDefVm.rows.empty(), "cbdef: direct static helper returns zero rows on defaults");
 }
 
+void testConfigSummaryAndToggleSettingBoolAction() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("cfg_summary_toggle_bool");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    // 1) Missing config.cfg yields a valid summary with zero counts.
+    const auto emptyInfo = ctrl.loadConfigSummary();
+    pp::require(emptyInfo.valid && emptyInfo.name == "config.cfg" &&
+                    emptyInfo.activeSettingCount == 0u &&
+                    emptyInfo.activeBindCount == 0u &&
+                    emptyInfo.activeLayoutCount == 0u &&
+                    emptyInfo.commentCount == 0u,
+                "cfgsum: missing config.cfg reports valid empty summary");
+    const auto emptyVm = ctrl.buildConfigSummaryViewModel();
+    pp::require(emptyVm.screenKey == "config_summary" &&
+                    emptyVm.title == "Config Summary" &&
+                    emptyVm.summaryLines.size() == 2u &&
+                    emptyVm.summaryLines[0] == "File: config.cfg" &&
+                    emptyVm.summaryLines[1] == "Status: Valid" &&
+                    emptyVm.findRow("active_settings") != nullptr &&
+                    emptyVm.findRow("active_settings")->value == "0" &&
+                    emptyVm.findRow("comments") == nullptr &&
+                    emptyVm.findAction("back") != nullptr,
+                "cfgsum: empty view model has expected fields and omits comments row");
+
+    // 2) Populate config.cfg with settings, binds, layouts, and a comment.
+    {
+        GameConfig cfg;
+        pp::ScriptEntry comment;
+        comment.kind = pp::ScriptKind::comment;
+        comment.comment = "-- header comment";
+        cfg.script.entries.push_back(std::move(comment));
+        cfg.setFov(80);
+        cfg.setBind("r", "reload");
+        cfg.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+        store.saveConfig(cfg);
+    }
+    const auto popVm = ctrl.buildConfigSummaryViewModel("Live Config");
+    pp::require(popVm.title == "Live Config" &&
+                    popVm.summaryLines[1] == "Status: Valid" &&
+                    popVm.findRow("active_settings")->value == "1" &&
+                    popVm.findRow("active_binds")->value == "1" &&
+                    popVm.findRow("active_layouts")->value == "1" &&
+                    popVm.findRow("comments") != nullptr &&
+                    popVm.findRow("comments")->value == "1",
+                "cfgsum: populated config reports accurate counts including comments");
+
+    // 3) toggle_setting_bool dispatchAction reaches toggleSettingBool for arbitrary keys.
+    pp::require(ctrl.currentScreen() == ScreenId::MainMenu, "tbool: starts on MainMenu");
+    pp::require(!ctrl.dispatchAction("toggle_setting_bool", "   ").ok,
+                "tbool: whitespace key rejected");
+    pp::require(ctrl.dispatchAction("toggle_setting_bool", "custom_flag").ok,
+                "tbool: absent key toggles to 1");
+    pp::require(getLastSetInt(store.loadConfig().script, "custom_flag") == 1,
+                "tbool: custom_flag persisted as 1");
+    pp::require(ctrl.dispatchAction("toggle_setting_bool", "custom_flag").ok,
+                "tbool: 1 toggles to 0");
+    pp::require(getLastSetInt(store.loadConfig().script, "custom_flag") == 0,
+                "tbool: custom_flag persisted as 0");
+    pp::require(ctrl.dispatchAction("toggle_setting_bool", "custom_flag").ok,
+                "tbool: 0 toggles back to 1");
+    pp::require(getLastSetInt(store.loadConfig().script, "custom_flag") == 1,
+                "tbool: custom_flag persisted back as 1");
+
+    // Verified typed toggle_setting continues to work unchanged.
+    pp::require(ctrl.dispatchAction("toggle_setting", "cl_hud").ok,
+                "tbool: verified toggle_setting still succeeds");
+
+    // 4) Backup summary view model still works via shared formatConfigSummaryViewModel.
+    pp::require(ctrl.backupConfig("snap_ok").ok, "cfgsum: backupConfig snap_ok");
+    const auto backupVm = ctrl.buildConfigBackupSummaryViewModel("snap_ok");
+    pp::require(backupVm.has_value() &&
+                    backupVm->screenKey == "config_backup_summary" &&
+                    backupVm->title == "snap_ok" &&
+                    backupVm->summaryLines[0] == "Backup: snap_ok.cfg" &&
+                    backupVm->summaryLines[1] == "Status: Valid",
+                "cfgsum: backup summary view model preserves exact fields");
+
+    // 5) Corrupt oversized live config.cfg produces non-throwing Corrupt summary.
+    {
+        const auto cfgPath = root.resolveChild(kConfigFileName);
+        std::ofstream out(cfgPath, std::ios::binary | std::ios::trunc);
+        const std::string filler(pp::kMaxSaveInputBytes + 64u, 'z');
+        out.write(filler.data(), static_cast<std::streamsize>(filler.size()));
+    }
+    const auto badInfo = ctrl.loadConfigSummary();
+    pp::require(!badInfo.valid && !badInfo.error.empty(),
+                "cfgsum: oversized config.cfg reports valid=false");
+    const auto badVm = ctrl.buildConfigSummaryViewModel();
+    pp::require(badVm.summaryLines[1] == "Status: Corrupt" &&
+                    badVm.findRow("error") != nullptr &&
+                    badVm.findRow("error")->title == "Corrupt config" &&
+                    badVm.findRow("error")->badge == "Corrupt" &&
+                    badVm.findRow("error")->locked,
+                "cfgsum: corrupt live config renders locked Corrupt config row");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11013,6 +11117,7 @@ int main(int argc, char** argv) {
         testProfileBackupSummariesAndPairDiff();
         testConfigBackupSummariesAndPairDiff();
         testConfigBackupListSummariesAndDefaultsDiff();
+        testConfigSummaryAndToggleSettingBoolAction();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
