@@ -1658,14 +1658,53 @@ public:
     }
 
     // Builds a unified diff view model comparing verified cvar defaults and
+    // authentic layout defaults (kAuthenticLayouts) against <target>.
+    // Default keybind presets are not yet verified from disassembly, so bind
+    // diffs remain empty.
+    static ScreenViewModel formatConfigDefaultsDiffViewModel(
+        const profile::GameConfig& target,
+        std::string_view title = "Config Differences From Defaults") {
+        profile::GameConfig defaultSettingsCfg;
+        profile::applySettingsSnapshot(defaultSettingsCfg, SettingsSnapshot{});
+        std::vector<CvarDiffEntry> settingDiffs;
+        for (const auto& d : defaultSettingsCfg.diffSettings(target)) {
+            settingDiffs.push_back({d.key, d.baseValue, d.otherValue});
+        }
+
+        profile::GameConfig defaultLayoutsCfg;
+        for (const auto& entry : kAuthenticLayouts) {
+            defaultLayoutsCfg.setLayout(entry.mode, entry.target, entry.screenRef);
+        }
+        std::vector<LayoutDiffEntry> layoutDiffs;
+        for (const auto& d : defaultLayoutsCfg.diffLayouts(target)) {
+            LayoutDiffEntry entry;
+            entry.target = d.target;
+            if (d.baseRecord.has_value()) {
+                entry.baseLayout = ActiveLayoutDirective{
+                    d.baseRecord->mode, d.baseRecord->target, d.baseRecord->screenRef};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherLayout = ActiveLayoutDirective{
+                    d.otherRecord->mode, d.otherRecord->target, d.otherRecord->screenRef};
+            }
+            layoutDiffs.push_back(std::move(entry));
+        }
+
+        return buildConfigDiffSummaryView(settingDiffs, {}, layoutDiffs, title);
+    }
+
+    // Builds a unified diff view model comparing verified cvar defaults and
     // authentic layout defaults (kAuthenticLayouts) against sandbox config.cfg.
     // Default keybind presets are not yet verified from disassembly, so bind
     // diffs remain empty.
     ScreenViewModel buildConfigDefaultsDiffViewModel() const {
-        return buildConfigDiffSummaryView(diffSettingsWithDefaults(),
-                                          {},
-                                          diffLayoutsWithDefaults(),
-                                          "Config Differences From Defaults");
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        return formatConfigDefaultsDiffViewModel(current, "Config Differences From Defaults");
     }
 
     // Merges active (last-wins) `set` records from <source> into sandbox config.cfg.
@@ -1907,39 +1946,30 @@ public:
         return TransitionResult::success();
     }
 
-    // Builds a renderer-agnostic view model listing all saved config backups and
-    // their summary counts. Corrupt backups are reported cleanly without throwing.
-    ScreenViewModel buildConfigBackupsViewModel(
-        std::string_view title = "Config Backups") const {
+    // Returns sorted summaries for all saved config backups inside config_backups/
+    // without throwing on individual corrupt snapshots.
+    std::vector<ConfigBackupInfo> listConfigBackupSummaries() const {
         std::vector<ConfigBackupInfo> items;
         std::vector<std::string> names;
         try {
             names = store_.listConfigBackups();
         } catch (const std::exception&) {
-            names.clear();
+            return items;
         }
         items.reserve(names.size());
         for (const auto& name : names) {
-            ConfigBackupInfo info;
-            info.name = name;
-            try {
-                auto loaded = store_.loadConfigBackup(name);
-                if (!loaded.has_value()) {
-                    continue;
-                }
-                const auto sum = loaded->summary();
-                info.activeSettingCount = sum.activeSettingCount;
-                info.activeBindCount = sum.activeBindCount;
-                info.activeLayoutCount = sum.activeLayoutCount;
-                info.commentCount = sum.commentCount;
-                info.valid = true;
-            } catch (const std::exception& ex) {
-                info.valid = false;
-                info.error = ex.what();
+            if (auto info = loadConfigBackupSummary(name); info.has_value()) {
+                items.push_back(std::move(*info));
             }
-            items.push_back(std::move(info));
         }
-        return buildConfigBackupsView(items, title);
+        return items;
+    }
+
+    // Builds a renderer-agnostic view model listing all saved config backups and
+    // their summary counts. Corrupt backups are reported cleanly without throwing.
+    ScreenViewModel buildConfigBackupsViewModel(
+        std::string_view title = "Config Backups") const {
+        return buildConfigBackupsView(listConfigBackupSummaries(), title);
     }
 
     // Loads summary counts for a single config backup snapshot inside config_backups/
@@ -2065,6 +2095,27 @@ public:
                                              "Config Backup Differences: " +
                                                  std::string(baseSnapshot) + " vs " +
                                                  std::string(otherSnapshot));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds a unified diff view model comparing verified cvar defaults and
+    // authentic layout defaults (kAuthenticLayouts) against a saved config backup
+    // inside config_backups/ without throwing on missing, invalid, or corrupt snapshots.
+    std::optional<ScreenViewModel> buildConfigBackupDefaultsDiffViewModel(
+        std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            auto backup = store_.loadConfigBackup(snapshotName);
+            if (!backup.has_value()) {
+                return std::nullopt;
+            }
+            return formatConfigDefaultsDiffViewModel(*backup,
+                                                     "Config Backup Differences From Defaults: " +
+                                                         std::string(snapshotName));
         } catch (const std::exception&) {
             return std::nullopt;
         }

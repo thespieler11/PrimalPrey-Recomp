@@ -10831,6 +10831,91 @@ void testConfigBackupSummariesAndPairDiff() {
                 "cbsum diff: differing snapshots report set, bind, and layout changes");
 }
 
+void testConfigBackupListSummariesAndDefaultsDiff() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("cfg_backup_list_defaults");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    const CareerCatalog emptyCat =
+        CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+    MenuController ctrl(store, emptyCat, nullptr, true);
+
+    // Empty backup directory returns empty summaries list.
+    pp::require(ctrl.listConfigBackupSummaries().empty(),
+                "cblist: empty store returns empty summaries");
+
+    // Seed a snapshot matching exact SettingsSnapshot defaults + kAuthenticLayouts.
+    GameConfig defaultCfg;
+    applySettingsSnapshot(defaultCfg, SettingsSnapshot{});
+    for (const auto& entry : kAuthenticLayouts) {
+        defaultCfg.setLayout(entry.mode, entry.target, entry.screenRef);
+    }
+    store.saveConfig(defaultCfg);
+    pp::require(ctrl.backupConfig("defaults_snap").ok, "cblist: save defaults_snap");
+
+    // Seed a customized snapshot differing in both set and layout entries.
+    GameConfig customCfg = defaultCfg;
+    customCfg.setFov(110);
+    customCfg.setLayout("h", "screen:mainmenu", "credits.scr");
+    store.saveConfig(customCfg);
+    pp::require(ctrl.backupConfig("custom_snap").ok, "cblist: save custom_snap");
+
+    // Seed a corrupt (oversized) config backup.
+    const auto corruptPath = root.resolveNested({kConfigBackupsDirName, "bad_oversized.cfg"});
+    {
+        std::ofstream out(corruptPath, std::ios::binary | std::ios::trunc);
+        out << std::string(pp::kMaxSaveInputBytes + 1u, 'Q');
+    }
+
+    // listConfigBackupSummaries returns sorted summaries including corrupt entry without throwing.
+    const auto summaries = ctrl.listConfigBackupSummaries();
+    pp::require(summaries.size() == 3u, "cblist: expected 3 backup summaries");
+    pp::require(summaries[0].name == "bad_oversized" && !summaries[0].valid &&
+                    !summaries[0].error.empty(),
+                "cblist: corrupt backup flagged cleanly");
+    pp::require(summaries[1].name == "custom_snap" && summaries[1].valid,
+                "cblist: custom_snap valid");
+    pp::require(summaries[2].name == "defaults_snap" && summaries[2].valid,
+                "cblist: defaults_snap valid");
+
+    // buildConfigBackupsViewModel delegates to listConfigBackupSummaries cleanly.
+    const auto backupsVm = ctrl.buildConfigBackupsViewModel();
+    pp::require(backupsVm.rows.size() == 3u && backupsVm.rows[0].badge == "Corrupt",
+                "cblist: buildConfigBackupsViewModel reflects corrupt summary");
+
+    // buildConfigBackupDefaultsDiffViewModel error/nullopt paths.
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel("").has_value(),
+                "cbdef: empty -> nullopt");
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel("   ").has_value(),
+                "cbdef: whitespace -> nullopt");
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel("../escape").has_value(),
+                "cbdef: traversal -> nullopt");
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel("missing").has_value(),
+                "cbdef: missing -> nullopt");
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel("bad_oversized").has_value(),
+                "cbdef: corrupt -> nullopt");
+
+    // defaults_snap produces zero differences against defaults.
+    const auto sameDefVm = ctrl.buildConfigBackupDefaultsDiffViewModel("defaults_snap");
+    pp::require(sameDefVm.has_value() &&
+                    sameDefVm->title == "Config Backup Differences From Defaults: defaults_snap" &&
+                    sameDefVm->rows.empty(),
+                "cbdef: defaults_snap matches defaults with zero diff rows");
+
+    // custom_snap reports both the cl_fov set diff and the screen:mainmenu layout diff.
+    const auto customDefVm = ctrl.buildConfigBackupDefaultsDiffViewModel("custom_snap");
+    pp::require(customDefVm.has_value() &&
+                    customDefVm->title == "Config Backup Differences From Defaults: custom_snap" &&
+                    customDefVm->rows.size() == 2u,
+                "cbdef: custom_snap reports expected set and layout diffs from defaults");
+
+    // Verify formatConfigDefaultsDiffViewModel directly on defaultCfg matches buildConfigDefaultsDiffViewModel.
+    const auto directDefVm = MenuController::formatConfigDefaultsDiffViewModel(defaultCfg);
+    pp::require(directDefVm.rows.empty(), "cbdef: direct static helper returns zero rows on defaults");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10927,6 +11012,7 @@ int main(int argc, char** argv) {
         testProfileBackupCopyRenameAndDiff();
         testProfileBackupSummariesAndPairDiff();
         testConfigBackupSummariesAndPairDiff();
+        testConfigBackupListSummariesAndDefaultsDiff();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
