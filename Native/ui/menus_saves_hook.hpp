@@ -136,6 +136,7 @@ public:
             integration_.finishHuntLoad();
         }
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
     }
 
     // Latest renderer-agnostic UI draw list (valid when hasDrawList() is true).

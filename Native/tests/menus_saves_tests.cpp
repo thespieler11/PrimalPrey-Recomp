@@ -19859,6 +19859,22 @@ void testMenusSavesGameLoopHook() {
     pp::require(fHostResume.simStepsThisFrame == 1u,
                 "FieldRuntime must resume stepping after host-driven unpause");
 
+    // Escape (cancel) during active InHunt must open PauseMenu, and a second Escape resumes.
+    LiveMenuInputEvent escPause{};
+    escPause.cancel = true;
+    hook.enqueueInput(escPause);
+    const auto fEscPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    pp::require(fEscPause.phase == pp::GameLoopPhase::Paused && fEscPause.paused && live.isPauseMenuOpen(),
+                "Escape during active hunt must open PauseMenu");
+    pp::require(fEscPause.simStepsThisFrame == 0u,
+                "FieldRuntime must not step while paused via Escape");
+    hook.enqueueInput(escPause);
+    const auto fEscResume = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(fEscResume.phase == pp::GameLoopPhase::Playing && !fEscResume.paused && !live.isPauseMenuOpen(),
+                "second Escape on PauseMenu must resume active hunt");
+    pp::require(fEscResume.simStepsThisFrame == 1u,
+                "FieldRuntime must resume stepping after Escape unpause");
+
     pp::FieldTickInput extractInput{};
     extractInput.focused = true;
     extractInput.requestExtract = true;

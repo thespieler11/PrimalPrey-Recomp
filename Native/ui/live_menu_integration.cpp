@@ -1224,8 +1224,14 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         if (menu_.currentScreen() == ScreenId::Loading) {
             return activateItem("cancel");
         }
-        if (menu_.currentScreen() != ScreenId::MainMenu &&
-            menu_.currentScreen() != ScreenId::InHunt) {
+        if (menu_.currentScreen() == ScreenId::InHunt ||
+            shell_->router().state() == pp::app::AppState::LiveHunt) {
+            out.handled = openPauseMenu();
+            out.stateChanged = out.handled;
+            out.message = lastStatus_;
+            return out;
+        }
+        if (menu_.currentScreen() != ScreenId::MainMenu) {
             return activateItem("back");
         }
     }
