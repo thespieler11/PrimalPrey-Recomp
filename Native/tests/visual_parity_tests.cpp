@@ -8089,6 +8089,7 @@ void testValidateVisualSubmissionSynthetic() {
 
     WeatherRenderDesc weather{};
     weather.active = true;
+    weather.isSprite = false;
     weather.activeParticles = 120;
     weather.lightningFlash = 1.0f;
     weather.lightningActive = true;
@@ -8723,6 +8724,54 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badCelZeroOpacity)
                       .has(SubmissionInvariantIssue::InvalidCelestialDraw),
                   "validator rejects celestial draw with zero opacity");
+
+            VisualDrawSubmission badCelSunHidden = valid;
+            badCelSunHidden.uniforms.lighting.sunVisible = false;
+            badCelSunHidden.celestialDraws.clear();
+            CelestialObjectDrawDesc hiddenSun{};
+            hiddenSun.type = CelestialObjectType::Sun;
+            hiddenSun.textureStem = kStockSunTextureStems[0];
+            hiddenSun.direction = {0.0f, 1.0f, 0.0f};
+            hiddenSun.elevationRad = 1.0f;
+            hiddenSun.opacity = 0.8f;
+            badCelSunHidden.celestialDraws.push_back(hiddenSun);
+            check(validateVisualSubmission(badCelSunHidden)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects Sun celestial draw when sunVisible is false");
+
+            VisualDrawSubmission badCelMoonHidden = valid;
+            badCelMoonHidden.uniforms.lighting.moonVisible = false;
+            badCelMoonHidden.celestialDraws.clear();
+            CelestialObjectDrawDesc hiddenMoon{};
+            hiddenMoon.type = CelestialObjectType::Moon;
+            hiddenMoon.textureStem = kStockMoonTextureStems[0];
+            hiddenMoon.direction = {0.0f, 1.0f, 0.0f};
+            hiddenMoon.elevationRad = 1.0f;
+            hiddenMoon.opacity = 0.8f;
+            badCelMoonHidden.celestialDraws.push_back(hiddenMoon);
+            check(validateVisualSubmission(badCelMoonHidden)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects Moon celestial draw when moonVisible is false");
+
+            VisualDrawSubmission badSpriteEmptyTex = valid;
+            badSpriteEmptyTex.weatherRender->active = true;
+            badSpriteEmptyTex.weatherRender->activeParticles = 16;
+            badSpriteEmptyTex.weatherRender->isSprite = true;
+            badSpriteEmptyTex.weatherRender->textureName.clear();
+            badSpriteEmptyTex.weatherRender->textureScale = 1.0f;
+            check(validateVisualSubmission(badSpriteEmptyTex)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects active sprite weatherRender with empty textureName");
+
+            VisualDrawSubmission badSpriteScale = valid;
+            badSpriteScale.weatherRender->active = true;
+            badSpriteScale.weatherRender->activeParticles = 16;
+            badSpriteScale.weatherRender->isSprite = true;
+            badSpriteScale.weatherRender->textureName = "snow";
+            badSpriteScale.weatherRender->textureScale = 0.0f;
+            check(validateVisualSubmission(badSpriteScale)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects active sprite weatherRender with non-positive textureScale");
         }
     }
     // 12. stepZoneVisualSequence invariant aggregation
@@ -8731,6 +8780,16 @@ void testValidateVisualSubmissionSynthetic() {
         session.rig.materials = cache;
         session.skyboxBaseName = "day";
         session.currentMinuteOfDay = 720;
+        const std::int32_t beforeNanMin = session.currentMinuteOfDay;
+        const double beforeNanRem = session.todRemainderMinutes;
+        (void)stepZoneVisualFrame(session, 0.25f, wind, {}, {}, 1.0f, nullptr,
+                                  std::numeric_limits<float>::quiet_NaN());
+        (void)stepZoneVisualFrame(session, 0.25f, wind, {}, {}, 1.0f, nullptr,
+                                  std::numeric_limits<float>::infinity());
+        check(session.currentMinuteOfDay == beforeNanMin &&
+                  std::isfinite(session.todRemainderMinutes) &&
+                  session.todRemainderMinutes == beforeNanRem,
+              "stepZoneVisualFrame ignores non-finite minutesPerSecond");
         SubmissionInvariantReport seqInvariants{};
         VisualDrawSubmission lastSub{};
         const VisualSequenceDigest seq = stepZoneVisualSequence(

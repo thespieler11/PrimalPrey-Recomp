@@ -1140,7 +1140,8 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
     float opticsIntensity01 = 1.0f,
     float claimPortalDistance = 15.0f) {
-    if (dtSec > 0.0f && minutesPerSecond != 0.0f) {
+    if (std::isfinite(dtSec) && dtSec > 0.0f &&
+        std::isfinite(minutesPerSecond) && minutesPerSecond != 0.0f) {
         session.todRemainderMinutes +=
             static_cast<double>(minutesPerSecond) * static_cast<double>(dtSec);
         const double wholeMinutesD = std::trunc(session.todRemainderMinutes);
@@ -1152,7 +1153,7 @@ inline VisualDrawSubmission stepZoneVisualFrame(
         }
     }
 
-    if (dtSec > 0.0f) {
+    if (std::isfinite(dtSec) && dtSec > 0.0f) {
         session.transientFx.step(dtSec);
         session.equip.step(dtSec);
     }

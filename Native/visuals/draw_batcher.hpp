@@ -1691,7 +1691,11 @@ struct SubmissionInvariantReport {
 
     for (std::size_t i = 0; i < submission.celestialDraws.size(); ++i) {
         const CelestialObjectDrawDesc& c = submission.celestialDraws[i];
+        const bool visibilityMismatch =
+            (c.type == CelestialObjectType::Sun && !u.lighting.sunVisible) ||
+            (c.type == CelestialObjectType::Moon && !u.lighting.moonVisible);
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
+            visibilityMismatch ||
             c.textureStem.empty() ||
             !allFinite3(c.direction) ||
             !std::isfinite(c.elevationRad) ||
@@ -1704,6 +1708,7 @@ struct SubmissionInvariantReport {
         const WeatherRenderDesc& w = *submission.weatherRender;
         if (w.activeParticles < 0 ||
             (w.active && w.activeParticles <= 0) ||
+            (w.active && w.isSprite && (w.textureName.empty() || w.textureScale <= 0.0f)) ||
             !std::isfinite(w.boxSizeMeters) || w.boxSizeMeters < 0.0f ||
             !std::isfinite(w.fallRateMps) || w.fallRateMps < 0.0f ||
             !std::isfinite(w.dropRange) || w.dropRange < 0.0f ||
