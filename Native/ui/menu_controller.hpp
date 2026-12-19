@@ -6457,11 +6457,13 @@ public:
             }
             case ScreenId::Dinopedia:
                 if (dinopedia_) {
-                    return buildDinopediaView(*dinopedia_, dinopediaDietFilter_);
+                    return buildDinopediaView(*dinopedia_, dinopediaDietFilter_,
+                                              flow_.activeProfile().has_value());
                 }
                 {
                     DinopediaCatalog empty;
-                    return buildDinopediaView(empty, dinopediaDietFilter_);
+                    return buildDinopediaView(empty, dinopediaDietFilter_,
+                                              flow_.activeProfile().has_value());
                 }
             default: {
                 ScreenViewModel vm;

@@ -1068,7 +1068,8 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
 }
 
 inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
-                                          std::optional<bool> carnivoreFilter = std::nullopt) {
+                                          std::optional<bool> carnivoreFilter = std::nullopt,
+                                          bool hasActiveProfile = true) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::Dinopedia;
     vm.screenKey = std::string(screenName(ScreenId::Dinopedia));
@@ -1111,7 +1112,8 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
     vm.actions.push_back({"clear_diet_filter", "All Species", carnivoreFilter.has_value(),
                           std::nullopt,
                           carnivoreFilter.has_value() ? "" : "No diet filter active."});
-    vm.actions.push_back({"trophy_room", "Trophy Room", true, ScreenId::TrophyRoom, {},
+    vm.actions.push_back({"trophy_room", "Trophy Room", hasActiveProfile, ScreenId::TrophyRoom,
+                          hasActiveProfile ? "" : "Select a hunter profile first.",
                           std::string(kMainMenuTrophiesTip)});
     vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {},
                           std::string(kReturnToMainMenuTip)});

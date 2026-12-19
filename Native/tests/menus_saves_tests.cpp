@@ -20035,6 +20035,16 @@ void testMenusSavesGameLoopHook() {
                         !loadProfileState(store, "HookHunter").has_value(),
                     "confirm_delete click must delete HookHunter from sandbox store");
 
+        // Fresh/no-profile state: Dinopedia must disable Trophy Room shortcut instead of failing.
+        pp::require(!live.flow().activeProfile().has_value(),
+                    "no active profile should be loaded after deleting HookHunter");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu before Dinopedia check");
+        pp::require(live.openDinopedia(), "openDinopedia without active profile must succeed");
+        const auto dinoNoProfileVm = live.menu().buildCurrentView();
+        const auto* dinoTrophyAction = dinoNoProfileVm.findAction("trophy_room");
+        pp::require(dinoTrophyAction != nullptr && !dinoTrophyAction->enabled,
+                    "Dinopedia trophy_room action must be disabled when no profile is active");
+
         pp::require(live.returnToMainMenu(), "returnToMainMenu must succeed");
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         const auto* exitHit2 = hook.lastDrawList().findHitById("exit");
