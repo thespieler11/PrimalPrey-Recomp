@@ -370,6 +370,19 @@ float WasapiAudioBackend::voiceGain(VoiceHandle handle) const noexcept {
     return mixer_.voiceGain(handle);
 }
 
+bool WasapiAudioBackend::fadeVoiceGain(VoiceHandle handle,
+                                       float targetGain,
+                                       double durationSec,
+                                       bool stopAtEnd) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.fadeVoiceGain(handle, targetGain, durationSec, stopAtEnd);
+}
+
+bool WasapiAudioBackend::isVoiceFading(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.isVoiceFading(handle);
+}
+
 bool WasapiAudioBackend::setVoiceLoop(VoiceHandle handle, bool loop) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.setVoiceLoop(handle, loop);

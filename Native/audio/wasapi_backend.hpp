@@ -62,6 +62,11 @@ public:
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
     bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
     float voiceGain(VoiceHandle handle) const noexcept override;
+    bool fadeVoiceGain(VoiceHandle handle,
+                       float targetGain,
+                       double durationSec,
+                       bool stopAtEnd = false) noexcept override;
+    bool isVoiceFading(VoiceHandle handle) const noexcept override;
     bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
     bool isVoiceLooping(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;

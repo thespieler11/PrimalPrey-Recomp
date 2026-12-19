@@ -496,6 +496,8 @@ bool SoftwareAudioMixer::setVoiceGain(VoiceHandle handle, float gain) noexcept {
     if (handle == kInvalidVoice || !std::isfinite(gain)) return false;
     for (auto& v : voices_) {
         if (v.active && v.handle == handle) {
+            v.fadeActive = false;
+            v.fadeStopAtEnd = false;
             v.params.baseGain = clampf(gain, 0.0f, 2.0f);
             v.cachedGains = computeSpatialGains(listener_, v.params);
             return true;
@@ -512,6 +514,50 @@ float SoftwareAudioMixer::voiceGain(VoiceHandle handle) const noexcept {
         }
     }
     return 0.0f;
+}
+
+bool SoftwareAudioMixer::fadeVoiceGain(VoiceHandle handle,
+                                       float targetGain,
+                                       double durationSec,
+                                       bool stopAtEnd) noexcept {
+    if (handle == kInvalidVoice || !std::isfinite(targetGain) ||
+        !std::isfinite(durationSec) || durationSec < 0.0) {
+        return false;
+    }
+    const float clampedTarget = clampf(targetGain, 0.0f, 2.0f);
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            if (durationSec == 0.0) {
+                v.fadeActive = false;
+                v.fadeStopAtEnd = false;
+                if (stopAtEnd) {
+                    v = Voice{};
+                } else {
+                    v.params.baseGain = clampedTarget;
+                    v.cachedGains = computeSpatialGains(listener_, v.params);
+                }
+                return true;
+            }
+            v.fadeActive = true;
+            v.fadeStopAtEnd = stopAtEnd;
+            v.fadeStartGain = v.params.baseGain;
+            v.fadeTargetGain = clampedTarget;
+            v.fadeElapsedSec = 0.0;
+            v.fadeDurationSec = durationSec;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SoftwareAudioMixer::isVoiceFading(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.fadeActive;
+        }
+    }
+    return false;
 }
 
 bool SoftwareAudioMixer::setVoiceLoop(VoiceHandle handle, bool loop) noexcept {
@@ -593,6 +639,7 @@ std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
         snap.positional = v.params.positional;
         snap.loop = v.params.loop;
         snap.paused = v.paused;
+        snap.fading = v.fadeActive;
         snap.baseGain = v.params.baseGain;
         snap.playbackRate = v.params.playbackRate;
         snap.gains = v.cachedGains;
@@ -638,10 +685,25 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
         const double step = (static_cast<double>(v.clip->sampleRate) /
                              static_cast<double>(outputSampleRate_)) *
                             static_cast<double>(rate);
-        const float lGain = v.cachedGains.leftGain * masterGain_;
-        const float rGain = v.cachedGains.rightGain * masterGain_;
+        float lGain = v.cachedGains.leftGain * masterGain_;
+        float rGain = v.cachedGains.rightGain * masterGain_;
+        const double invOutSr = 1.0 / static_cast<double>(outputSampleRate_);
 
         for (std::size_t i = 0; i < frames; ++i) {
+            if (v.fadeActive) {
+                v.fadeElapsedSec += invOutSr;
+                const double t = (v.fadeDurationSec > 0.0)
+                                     ? std::min(1.0, v.fadeElapsedSec / v.fadeDurationSec)
+                                     : 1.0;
+                const float nextGain =
+                    v.fadeStartGain +
+                    static_cast<float>(t) * (v.fadeTargetGain - v.fadeStartGain);
+                v.params.baseGain = clampf(nextGain, 0.0f, 2.0f);
+                v.cachedGains = computeSpatialGains(listener_, v.params);
+                lGain = v.cachedGains.leftGain * masterGain_;
+                rGain = v.cachedGains.rightGain * masterGain_;
+            }
+
             const std::size_t idx0 = static_cast<std::size_t>(v.frameCursor);
             if (idx0 >= srcLen) {
                 if (v.params.loop) {
@@ -665,6 +727,18 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
 
             outInterleaved[i * 2 + 0] += sample * lGain;
             outInterleaved[i * 2 + 1] += sample * rGain;
+
+            if (v.fadeActive && v.fadeElapsedSec >= v.fadeDurationSec) {
+                v.params.baseGain = v.fadeTargetGain;
+                v.fadeActive = false;
+                if (v.fadeStopAtEnd) {
+                    v = Voice{};
+                    break;
+                }
+                v.cachedGains = computeSpatialGains(listener_, v.params);
+                lGain = v.cachedGains.leftGain * masterGain_;
+                rGain = v.cachedGains.rightGain * masterGain_;
+            }
 
             v.frameCursor += step;
             if (v.params.loop && v.frameCursor >= static_cast<double>(srcLen)) {

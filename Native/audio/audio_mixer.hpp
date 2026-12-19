@@ -194,6 +194,7 @@ struct VoiceSnapshot {
     bool positional = false;
     bool loop = false;
     bool paused = false;
+    bool fading = false;
     float baseGain = 0.0f;
     float playbackRate = 1.0f;
     SpatialGainResult gains{};
@@ -242,6 +243,19 @@ public:
     }
     virtual float voiceGain(VoiceHandle /*handle*/) const noexcept {
         return 0.0f;
+    }
+
+    // Smoothly ramp a live voice's base linear gain toward targetGain [0.0..2.0]
+    // over durationSec seconds. When stopAtEnd is true, the voice stops once the
+    // ramp completes.
+    virtual bool fadeVoiceGain(VoiceHandle /*handle*/,
+                               float /*targetGain*/,
+                               double /*durationSec*/,
+                               bool /*stopAtEnd*/ = false) noexcept {
+        return false;
+    }
+    virtual bool isVoiceFading(VoiceHandle /*handle*/) const noexcept {
+        return false;
     }
 
     // Toggle looping on a live voice.
@@ -316,6 +330,11 @@ public:
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
     bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
     float voiceGain(VoiceHandle handle) const noexcept override;
+    bool fadeVoiceGain(VoiceHandle handle,
+                       float targetGain,
+                       double durationSec,
+                       bool stopAtEnd = false) noexcept override;
+    bool isVoiceFading(VoiceHandle handle) const noexcept override;
     bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
     bool isVoiceLooping(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
@@ -333,6 +352,12 @@ private:
     struct Voice {
         bool active = false;
         bool paused = false;
+        bool fadeActive = false;
+        bool fadeStopAtEnd = false;
+        float fadeStartGain = 0.0f;
+        float fadeTargetGain = 0.0f;
+        double fadeElapsedSec = 0.0;
+        double fadeDurationSec = 0.0;
         VoiceHandle handle = kInvalidVoice;
         const AudioClip* clip = nullptr;
         SpatialSoundParams params{};

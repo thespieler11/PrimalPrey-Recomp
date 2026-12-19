@@ -4927,6 +4927,124 @@ static void testVoiceGainAndLoop() {
           "sound loop rejects invalid flag");
 }
 
+static void testVoiceFade() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(!nullBackend.fadeVoiceGain(1, 0.5f, 1.0, false),
+          "NullAudioBackend fadeVoiceGain returns false");
+    check(!nullBackend.isVoiceFading(1),
+          "NullAudioBackend isVoiceFading returns false");
+
+    AudioClip dc{};
+    dc.stem = "fade_dc";
+    dc.basename = "fade_dc.wav";
+    dc.sampleRate = 1000;
+    dc.channels = 1;
+    dc.pcm.assign(1000, 16384); // ~0.5 full scale
+    dc.decodedFrames = dc.pcm.size();
+
+    SoftwareAudioMixer mixer(1000);
+    SpatialSoundParams params{};
+    params.positional = false;
+    params.loop = true;
+    params.baseGain = 0.0f;
+
+    check(!mixer.fadeVoiceGain(kInvalidVoice, 1.0f, 0.5),
+          "fadeVoiceGain rejects kInvalidVoice");
+
+    const VoiceHandle h = mixer.play(dc, params);
+    check(h != kInvalidVoice, "fade test voice started");
+    check(!mixer.isVoiceFading(h), "new voice is not fading");
+    check(!mixer.fadeVoiceGain(h, std::numeric_limits<float>::quiet_NaN(), 0.5),
+          "fadeVoiceGain rejects NaN target");
+    check(!mixer.fadeVoiceGain(h, 1.0f, -0.1),
+          "fadeVoiceGain rejects negative duration");
+    check(!mixer.fadeVoiceGain(h, 1.0f, std::numeric_limits<double>::infinity()),
+          "fadeVoiceGain rejects infinite duration");
+
+    // Fade up from 0.0 to 1.0 over 0.1s (100 frames at 1000 Hz)
+    check(mixer.fadeVoiceGain(h, 1.0f, 0.1, false), "fadeVoiceGain fade-up starts");
+    check(mixer.isVoiceFading(h), "voice reports fading during ramp");
+
+    std::vector<float> buf;
+    mixer.mixFloat(50, buf);
+    check(mixer.isVoiceFading(h), "voice still fading halfway through");
+    const float midAbsL = std::fabs(buf[49 * 2]);
+    const float startAbsL = std::fabs(buf[0]);
+    check(midAbsL > startAbsL, "fade-up sample magnitude increases");
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 && snaps[0].fading, "VoiceSnapshot exposes fading=true");
+
+    mixer.mixFloat(60, buf);
+    check(!mixer.isVoiceFading(h), "fade-up completes and clears fading flag");
+    check(near(mixer.voiceGain(h), 1.0f, 1e-4f), "fade-up reaches target gain 1.0");
+    check(mixer.isPlaying(h), "fade-up keeps voice active");
+
+    // setVoiceGain cancels an active fade
+    check(mixer.fadeVoiceGain(h, 0.0f, 1.0, true), "start cancellable fade");
+    check(mixer.isVoiceFading(h), "voice fading before cancel");
+    check(mixer.setVoiceGain(h, 0.6f), "setVoiceGain succeeds during fade");
+    check(!mixer.isVoiceFading(h), "setVoiceGain cancels active fade");
+    check(near(mixer.voiceGain(h), 0.6f, 1e-4f), "setVoiceGain sets gain after cancel");
+
+    // Fade out with stopAtEnd=true stops voice cleanly
+    check(mixer.fadeVoiceGain(h, 0.0f, 0.05, true), "fade-out stopAtEnd starts");
+    mixer.mixFloat(60, buf);
+    check(!mixer.isPlaying(h), "fade-out stopAtEnd deactivates voice");
+
+    // Zero-duration fade applies immediately and supports stopAtEnd
+    const VoiceHandle h2 = mixer.play(dc, params);
+    check(mixer.fadeVoiceGain(h2, 1.5f, 0.0, false), "zero-duration fade applies immediately");
+    check(!mixer.isVoiceFading(h2), "zero-duration fade does not stay fading");
+    check(near(mixer.voiceGain(h2), 1.5f, 1e-4f), "zero-duration fade sets target gain");
+    check(mixer.fadeVoiceGain(h2, 0.0f, 0.0, true), "zero-duration fade stopAtEnd succeeds");
+    check(!mixer.isPlaying(h2), "zero-duration fade stopAtEnd stops voice");
+
+    // Console command integration: sound fade & sound info [fading]
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(dc);
+    runtime.cues().bind("fade_dc", "fade_dc");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play fade_dc 0 0 0 1.0 1", &msg),
+          "sound play fade_dc succeeds");
+    auto activeSnaps = mixer.activeVoiceSnapshots();
+    check(activeSnaps.size() == 1, "one active voice for sound fade");
+    const std::string idStr = std::to_string(activeSnaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound fade " + idStr + " 0.25 0.5", &msg),
+          "sound fade command succeeds");
+    check(msg.find("target=0.25") != std::string::npos, "sound fade formats target=0.25");
+    check(msg.find("dur=0.50s") != std::string::npos, "sound fade formats dur=0.50s");
+    check(mixer.isVoiceFading(activeSnaps[0].handle), "sound fade started fade on mixer");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info " + idStr, &msg),
+          "sound info succeeds while fading");
+    check(msg.find("[fading]") != std::string::npos, "sound info includes [fading]");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound fade " + idStr + " 0.0 0.2 stop", &msg),
+          "sound fade stop command succeeds");
+    check(msg.find("[stop]") != std::string::npos, "sound fade stop formats [stop]");
+
+    check(!runtime.executeConsoleCommand("sound fade 999999 0.5 0.5", &msg),
+          "sound fade rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound fade " + idStr + " bad 0.5", &msg),
+          "sound fade rejects invalid gain");
+    check(!runtime.executeConsoleCommand("sound fade " + idStr + " 0.5 bad", &msg),
+          "sound fade rejects invalid duration");
+    check(!runtime.executeConsoleCommand("sound fade " + idStr + " 0.5 0.2 maybe", &msg),
+          "sound fade rejects invalid stop token");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("FADE <id> <gain> <sec> [stop]") != std::string::npos,
+          "sound help documents FADE command");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -4958,6 +5076,7 @@ int main(int argc, char** argv) {
         testVoicePauseAndPlaybackRate();
         testVoiceSeekAndInfo();
         testVoiceGainAndLoop();
+        testVoiceFade();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

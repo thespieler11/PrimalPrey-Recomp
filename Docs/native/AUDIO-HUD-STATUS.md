@@ -1346,3 +1346,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 70)
 - Build `2412` (`Run-AudioHud.ps1 -Action build -Num 2412`): built Release x64 targets cleanly (`Exit=0`, `11.73s`).
 - Full CTest `2413` (no filter, 82 tests): `82/82` passed (`100%`, `22.20 sec`, `Exit=0`).
+
+## Implemented (Turn 71)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::fadeVoiceGain(handle, targetGain, durationSec, stopAtEnd)` and `isVoiceFading(handle)` with default no-op implementations, plus `VoiceSnapshot::fading`.
+- Implemented per-sample linear gain ramping in `SoftwareAudioMixer::mixFloat` (rejects `kInvalidVoice`, non-finite values, and negative durations; clamps target gain to `[0.0..2.0]`; zero-duration applies/stops immediately; `setVoiceGain` cancels active fades; `stopAtEnd=true` deactivates the voice on completion). Forwarded both methods under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND FADE <id> <gain> <sec> [stop]` console command in `SoundRuntime::executeConsoleCommand()`, updated `formatSoundHelp()`, and added `[fading]` flag to `SOUND INFO <id>`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoiceFade()` covering `NullAudioBackend` no-ops, input validation, fade-up energy increase, `VoiceSnapshot::fading`, fade cancellation via `setVoiceGain`, fade-out with `stopAtEnd`, zero-duration immediate fade/stop, and `SoundRuntime` `sound fade` / `sound info [fading]` / `sound help` commands and error handling.
+
+## Verification (Turn 71)
+- Build `2415` (`Run-AudioHud.ps1 -Action build -Num 2415`): built Release x64 targets cleanly (`Exit=0`, `3.45s`).
+- Full CTest `2416` (no filter, 82 tests): `82/82` passed (`100%`, `20.87 sec`, `Exit=0`).

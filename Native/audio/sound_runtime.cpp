@@ -1035,6 +1035,7 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " RESUME <id> - Resumes a paused sound\n"
        << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound\n"
        << " GAIN <id> <gain> - Sets base linear gain [0.0..2.0] on a playing sound\n"
+       << " FADE <id> <gain> <sec> [stop] - Smoothly fades a playing sound's gain\n"
        << " LOOP <id> <on|off> - Enables or disables looping on a playing sound\n"
        << " SEEK <id> <sec> - Seeks a playing sound to a position in seconds\n"
        << " INFO <id> - Shows detailed playback state for a playing sound";
@@ -1912,6 +1913,50 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
+        if ((tokens.size() == 5 || tokens.size() == 6) && tokens[1] == "fade") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                float targetGain = 1.0f;
+                double durationSec = 0.0;
+                bool stopAtEnd = false;
+                if (tokens.size() == 6) {
+                    if (tokens[5] == "stop") {
+                        stopAtEnd = true;
+                    } else if (!parseBoolToken(tokens[5], stopAtEnd)) {
+                        if (outMessage) {
+                            *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+                        }
+                        return false;
+                    }
+                }
+                if (consumed == idStr.size() &&
+                    parseFloatToken(tokens[3], targetGain) &&
+                    parseDoubleToken(tokens[4], durationSec)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.fadeVoiceGain(handle, targetGain, durationSec, stopAtEnd)) {
+                        if (outMessage) {
+                            const float clampedGain =
+                                std::max(0.0f, std::min(2.0f, targetGain));
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound fade: #" << idStr
+                               << " target=" << clampedGain
+                               << " dur=" << durationSec << "s";
+                            if (stopAtEnd) ss << " [stop]";
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
         if (tokens.size() == 4 && tokens[1] == "loop") {
             try {
                 std::size_t consumed = 0;
@@ -1990,6 +2035,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                                 }
                                 if (v.loop) ss << " [loop]";
                                 if (v.paused) ss << " [paused]";
+                                if (v.fading) ss << " [fading]";
                                 *outMessage = ss.str();
                             }
                             return true;
