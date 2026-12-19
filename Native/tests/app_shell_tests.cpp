@@ -1997,6 +1997,164 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         std::filesystem::remove(tmpPresetIni, ec);
     }
+
+    // Corpus HUD view-state + audio cue tracker flow:
+    //   Missions.sss -> Loading -> LiveHunt -> PauseMenu -> open settings ->
+    //   distinct Pause/Cancel rebind + preset switch (dirty) -> revert ->
+    //   dirty preset switch -> restartHunt() -> verify cue ordering & clean state.
+    if (!catalog.empty()) {
+        const auto& c0 = catalog[0];
+        const auto tmpCueIni = std::filesystem::temp_directory_path() / "pp_app_shell_corpus_hud_cue_tmp.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpCueIni, ec);
+        const std::string sssPathStr = missionsPath.string();
+        const std::string contractIdStr = c0.selection.contractId;
+        const std::string iniPathStr = tmpCueIni.string();
+
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssPathStr.c_str(),
+            "--contract", contractIdStr.c_str(),
+            "--settings", iniPathStr.c_str(),
+            "--headless",
+        };
+        AppShellWin32Host host;
+        const auto start = host.startup(
+            static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        ShellAudioCueTracker cues;
+        cues.setMaxHistory(32);
+        cues.reset(host.driver());
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Start hunt and advance through Loading -> LiveHunt via frame steps.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        {
+            const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto evs = cues.collectAndRecord(host.driver(), rep.session);
+            bool sawLoading = false;
+            for (const auto& ev : evs) {
+                if (ev.id == ShellAudioCueId::StateEnterLoading) sawLoading = true;
+            }
+            CHECK(sawLoading);
+        }
+        CHECK(host.driver().completeLoad());
+        {
+            const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto evs = cues.collectAndRecord(host.driver(), rep.session);
+            bool sawLive = false;
+            bool sawLoadComplete = false;
+            for (const auto& ev : evs) {
+                if (ev.id == ShellAudioCueId::StateEnterLiveHunt) sawLive = true;
+                if (ev.id == ShellAudioCueId::LoadCompleted) sawLoadComplete = true;
+            }
+            CHECK(sawLive);
+            CHECK(sawLoadComplete);
+        }
+
+        // Pause -> open settings -> distinct Pause/Cancel rebind + preset switch (dirty).
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        {
+            const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            cues.collectAndRecord(host.driver(), rep.session);
+        }
+        CHECK(host.driver().openSettings());
+        {
+            const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto evs = cues.collectAndRecord(host.driver(), rep.session);
+            bool sawOpen = false;
+            for (const auto& ev : evs) {
+                if (ev.id == ShellAudioCueId::SettingsOpened) sawOpen = true;
+            }
+            CHECK(sawOpen);
+        }
+
+        auto& model = host.driver().settingsModel();
+        applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(model.rebindKeyWithReport(AppAction::Pause, AppKey::F).ok);
+        CHECK(host.applyWorkingSettings());
+        CHECK(!host.driver().pauseAndCancelShareBinding());
+        CHECK(host.driver().shouldSuppressPauseToggle());
+
+        // Inspect ShellHudViewState for distinct Pause/Cancel prompts while clean.
+        ShellHudViewState view = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+        CHECK(view.hasActivePause && view.settingsOpen && !view.settingsDirty);
+        CHECK(view.pauseToggleSuppressed && !view.pauseAndCancelShareBinding);
+        CHECK(view.pauseSettingsFooterText.find("Pause (Suppressed)") != std::string::npos);
+        CHECK(view.pauseSettingsFooterText.find("Close") != std::string::npos);
+        CHECK(view.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+        // Dirty preset switch, verify footer shows Apply / Revert, then revert.
+        applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+        CHECK(model.isDirty());
+        view = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+        CHECK(view.settingsDirty);
+        CHECK(view.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(!view.settingsDiffSummary.empty());
+
+        model.revert();
+        CHECK(!model.isDirty());
+        cues.recordHistory({ShellAudioCueTracker::makeSettingsRevertedCue(AppState::PauseMenu, "revert")});
+
+        // Dirty preset switch again, then restartHunt() -> must close settings, revert dirty edits,
+        // enter Loading, and emit SettingsClosed + StateEnterLoading + HuntRestarted.
+        applySettingsPreset(model, ShellSettingsPreset::Default);
+        CHECK(model.isDirty());
+        CHECK(host.driver().restartHunt());
+        {
+            const auto rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto evs = cues.collectAndRecord(host.driver(), rep.session);
+            bool sawClosed = false;
+            bool sawLoading = false;
+            bool sawRestart = false;
+            for (const auto& ev : evs) {
+                if (ev.id == ShellAudioCueId::SettingsClosed) sawClosed = true;
+                if (ev.id == ShellAudioCueId::StateEnterLoading) sawLoading = true;
+                if (ev.id == ShellAudioCueId::HuntRestarted) sawRestart = true;
+            }
+            CHECK(sawClosed);
+            CHECK(sawLoading);
+            CHECK(sawRestart);
+        }
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(!host.driver().controller().isSettingsOpen());
+        CHECK(!model.isDirty());
+        CHECK(host.driver().controller().shell().controls().bindings().get(AppAction::Pause).primaryKey == AppKey::F);
+        CHECK(host.driver().controller().shell().controls().bindings().get(AppAction::Cancel).primaryKey == AppKey::Escape);
+        CHECK(!formatShellAudioCueHistory(cues.history()).empty());
+
+        // Persist and reload in a fresh host to verify distinct Pause/Cancel hints remain accurate.
+        CHECK(host.shutdown(true));
+        {
+            const char* argv2[] = {
+                "app_shell",
+                "--sss", sssPathStr.c_str(),
+                "--contract", contractIdStr.c_str(),
+                "--settings", iniPathStr.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host2;
+            const auto start2 = host2.startup(
+                static_cast<int>(sizeof(argv2) / sizeof(argv2[0])), argv2);
+            CHECK(start2.ok && !start2.exitEarly && start2.loadedSettings);
+            CHECK(host2.driver().activateMenuItemId("start_hunt"));
+            CHECK(host2.driver().completeLoad());
+            CHECK(host2.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host2.driver().controller().syncAfterExternalTransition();
+            CHECK(host2.driver().openSettings());
+            const ShellHudViewState v2 = host2.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+            CHECK(v2.pauseToggleSuppressed && !v2.pauseAndCancelShareBinding);
+            CHECK(v2.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+            CHECK(v2.pauseSettingsFooterText.find("[F] Pause (Suppressed)") != std::string::npos);
+            CHECK(host2.shutdown(false));
+        }
+
+        std::filesystem::remove(tmpCueIni, ec);
+    }
 }
 
 } // namespace
@@ -28157,6 +28315,116 @@ void testPresetsDirtyRebindConflictsAndTrigger1Extremes() {
     CHECK(trophyText.find("Heaviest Target:") == std::string::npos);
 }
 
+void testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize() {
+    using namespace pp::app;
+
+    // 1. Distinct Pause/Cancel bindings across preset reset, revert, and INI round-trip
+    //    with ShellHudViewState and ShellAudioCueTracker verification.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "AUDIT_PAUSE_RESET";
+        entry.selection.title = "Pause Reset Audit";
+        entry.selection.zoneFile = "zone.raw";
+        entry.selection.missionKey = "m1";
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+
+        auto& model = driver.settingsModel();
+        CHECK(model.rebindKeyWithReport(AppAction::Pause, AppKey::F).ok);
+        CHECK(model.rebindPadWithReport(AppAction::Pause, AppPadBtn::Start).ok);
+        CHECK(model.rebindPadWithReport(AppAction::Cancel, AppPadBtn::East).ok);
+        CHECK(driver.applySettings());
+
+        const ShellHudViewState kbView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(kbView.pauseToggleSuppressed && !kbView.pauseAndCancelShareBinding);
+        CHECK(kbView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+        CHECK(kbView.pauseSettingsFooterText.find("[F] Pause (Suppressed)") != std::string::npos);
+
+        const ShellHudViewState padView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(padView.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+        CHECK(padView.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+
+        // Apply Default preset (working copy only), verify committed bindings untouched on revert.
+        applySettingsPreset(model, ShellSettingsPreset::Default);
+        CHECK(model.isDirty());
+        model.revert();
+        CHECK(!model.isDirty());
+        CHECK(driver.controller().shell().controls().bindings().get(AppAction::Pause).primaryKey == AppKey::F);
+        CHECK(!driver.pauseAndCancelShareBinding());
+
+        // Apply Default preset and commit -> Pause and Cancel both return to shared Escape.
+        applySettingsPreset(model, ShellSettingsPreset::Default);
+        CHECK(driver.applySettings());
+        CHECK(driver.pauseAndCancelShareBinding());
+        const ShellHudViewState resetView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(resetView.pauseAndCancelShareBinding);
+        CHECK(resetView.pauseSettingsFooterText.find("Pause (Suppressed)") == std::string::npos);
+        CHECK(resetView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    }
+
+    // 2. Multi-monitor negative-origin window placement + interleaved WM_DPICHANGED / WM_SIZE ordering.
+    {
+        const RectPx negBounds{-2560, -1440, 0, 0};
+        const RectPx negWork{-2560, -1400, 0, -40};
+
+        DisplayConfig borderless{};
+        borderless.mode = DisplayMode::BorderlessFullscreen;
+        borderless.width = 1920;
+        borderless.height = 1080;
+        const RectPx bRect = computeWindowRect(borderless, negWork, negBounds);
+        CHECK(bRect.left == -2560 && bRect.top == -1440 && bRect.right == 0 && bRect.bottom == 0);
+
+        DisplayConfig exclusive = borderless;
+        exclusive.mode = DisplayMode::ExclusiveFullscreen;
+        const RectPx eRect = computeWindowRect(exclusive, negWork, negBounds);
+        CHECK(eRect.left == -2560 && eRect.top == -1440 && eRect.right == 0 && eRect.bottom == 0);
+
+        DisplayConfig windowed = borderless;
+        windowed.mode = DisplayMode::Windowed;
+        const RectPx wRect = computeWindowRect(windowed, negWork, negBounds);
+        CHECK(wRect.valid());
+        CHECK(wRect.width() == 1920 && wRect.height() == 1080);
+        CHECK(wRect.left == -2240 && wRect.top == -1260);
+
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--headless"};
+        const auto start = host.startup(2, argv);
+        CHECK(start.ok && !start.exitEarly);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Dispatch WM_DPICHANGED (144 DPI = 1.5x) followed by minimized WM_SIZE then restored WM_SIZE.
+        const std::uintptr_t dpiWParam = (144u << 16) | 144u;
+        const auto rDpi = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, dpiWParam, 0);
+        CHECK(rDpi.handled && rDpi.dpiChanged && rDpi.dpiX == 144 && rDpi.dpiY == 144);
+        const std::intptr_t size2560x1440 = static_cast<std::intptr_t>((1440u << 16) | 2560u);
+        const auto rSize1 = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, size2560x1440);
+        CHECK(rSize1.handled && rSize1.sizeChanged && !rSize1.minimized);
+        const auto rMin = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(rMin.handled && rMin.minimized);
+        CHECK(host.isMinimized());
+        const auto rep1 = host.stepFrame(1.0 / 60.0, 0.002, noop);
+        CHECK(rep1.dpiChanged && rep1.dpiX == 144 && rep1.dpiY == 144);
+        CHECK(rep1.displayResized && rep1.clientWidth == 2560 && rep1.clientHeight == 1440);
+
+        // Restore without clobbering DPI.
+        const auto rRestore = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, size2560x1440);
+        CHECK(rRestore.handled && !rRestore.minimized);
+        CHECK(!host.isMinimized());
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4));
+        CHECK(host.shutdown(false));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -28463,6 +28731,7 @@ int main(int argc, char** argv) {
             testWin32LifecycleDuringLoadTrophyAndRestartRing();
             testBridgeMinimizeKillFocus240HzAndCliPathTrim();
             testPresetsDirtyRebindConflictsAndTrigger1Extremes();
+            testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5836` (`Run-AppShell.ps1 -Action build -Num 5836`): `Exit=0`, `14.24s`.
-- Full CTest `5837` (`Run-AppShell.ps1 -Action test -Num 5837`): `Exit=0`, `81/81` tests passed (`100%`, `21.18s` elapsed / `21.11s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5840` (`Run-AppShell.ps1 -Action build -Num 5840`): `Exit=0`, `15.70s`.
+- Full CTest `5841` (`Run-AppShell.ps1 -Action test -Num 5841`): `Exit=0`, `81/81` tests passed (`100%`, `21.13s` elapsed / `21.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `shell_hud_bridge.hpp`, `shell_input_prompt_hints.hpp`, and `shell_audio_cue_bridge.hpp` for distinct `Pause`/`Cancel` bindings after preset reset and INI reload.
-2. Audit `win32_display.hpp` and `win32_window_pump.hpp` for multi-monitor negative-origin `WM_DPICHANGED` + `WM_SIZE` ordering during borderless/exclusive mode switches.
-3. Add a focused corpus test exercising `ShellHudViewState` + `ShellAudioCueTracker` across a full `Missions.sss` restart-from-dirty-pause-settings flow with preset switch, revert, and rebind.
+1. Audit `field_session_bridge.hpp`, `display_timing.hpp`, and `frame_limiter.hpp` for dynamic 60->144->240 Hz refresh changes during pause/focus-loss with non-finite `zoomFactor` and `zoomDelta`.
+2. Audit `shell_cli_args.hpp`, `shell_host_entry.hpp`, and `app_settings.hpp` for quoted/spaced paths combined with `--preset` overrides and partial malformed INI files.
+3. Add a focused corpus test exercising `AppShellWin32Host` + `advanceAppShellWithFieldSession` across a real `Missions.sss` contract with focus-loss, `WM_DPICHANGED`, and restart-from-pause recovery.
