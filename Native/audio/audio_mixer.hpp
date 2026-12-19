@@ -4,7 +4,9 @@
 #include "core/wave.hpp"
 #include "core/wave_decode.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -250,6 +252,13 @@ public:
     virtual OutputLimiterMode limiterMode() const noexcept {
         return OutputLimiterMode::HardClip;
     }
+    // Final output stage stereo balance [-1.0f left .. 0.0f center .. +1.0f right]
+    // using a unity-at-center linear balance law, and mono folddown toggle
+    // (applied before balance and limiting).
+    virtual void setOutputBalance(float /*balance*/) noexcept {}
+    virtual float outputBalance() const noexcept { return 0.0f; }
+    virtual void setOutputMono(bool /*mono*/) noexcept {}
+    virtual bool isOutputMono() const noexcept { return false; }
     // Update spatial/gain parameters on a live voice. Returns true if the
     // backend supports live updates and the handle is currently active.
     virtual bool updateVoiceParams(VoiceHandle /*handle*/,
@@ -442,6 +451,14 @@ public:
     bool isMuted() const noexcept override { return muted_; }
     void setLimiterMode(OutputLimiterMode mode) noexcept override { limiterMode_ = mode; }
     OutputLimiterMode limiterMode() const noexcept override { return limiterMode_; }
+    void setOutputBalance(float balance) noexcept override {
+        if (std::isfinite(balance)) {
+            outputBalance_ = std::clamp(balance, -1.0f, 1.0f);
+        }
+    }
+    float outputBalance() const noexcept override { return outputBalance_; }
+    void setOutputMono(bool mono) noexcept override { outputMono_ = mono; }
+    bool isOutputMono() const noexcept override { return outputMono_; }
 
 private:
     std::uint32_t sampleRate_ = 44100;
@@ -449,6 +466,8 @@ private:
     float masterGain_ = 1.0f;
     bool muted_ = false;
     OutputLimiterMode limiterMode_ = OutputLimiterMode::HardClip;
+    float outputBalance_ = 0.0f;
+    bool outputMono_ = false;
 };
 
 // Deterministic headless stereo software mixer supporting linear resampling,
@@ -475,6 +494,10 @@ public:
     void resetOutputMeter() noexcept override { meter_ = {}; }
     void setLimiterMode(OutputLimiterMode mode) noexcept override { limiterMode_ = mode; }
     OutputLimiterMode limiterMode() const noexcept override { return limiterMode_; }
+    void setOutputBalance(float balance) noexcept override;
+    float outputBalance() const noexcept override { return outputBalance_; }
+    void setOutputMono(bool mono) noexcept override { outputMono_ = mono; }
+    bool isOutputMono() const noexcept override { return outputMono_; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
@@ -557,6 +580,8 @@ private:
     float masterGain_ = 1.0f;
     bool muted_ = false;
     OutputLimiterMode limiterMode_ = OutputLimiterMode::HardClip;
+    float outputBalance_ = 0.0f;
+    bool outputMono_ = false;
     OutputMeterSnapshot meter_{};
     VoiceHandle nextHandle_ = 1;
     std::array<Voice, kMaxVoices> voices_{};

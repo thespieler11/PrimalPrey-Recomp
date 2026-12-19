@@ -61,6 +61,10 @@ public:
     void resetOutputMeter() noexcept override;
     void setLimiterMode(OutputLimiterMode mode) noexcept override;
     OutputLimiterMode limiterMode() const noexcept override;
+    void setOutputBalance(float balance) noexcept override;
+    float outputBalance() const noexcept override;
+    void setOutputMono(bool mono) noexcept override;
+    bool isOutputMono() const noexcept override;
     bool updateVoiceParams(VoiceHandle handle,
                            const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;

@@ -454,6 +454,11 @@ void SoftwareAudioMixer::setMasterGain(float gain) noexcept {
     masterGain_ = clampf(gain, 0.0f, 4.0f);
 }
 
+void SoftwareAudioMixer::setOutputBalance(float balance) noexcept {
+    if (!std::isfinite(balance)) return;
+    outputBalance_ = clampf(balance, -1.0f, 1.0f);
+}
+
 bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
                                            const SpatialSoundParams& params) noexcept {
     if (handle == kInvalidVoice) return false;
@@ -1136,11 +1141,21 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
         }
     }
 
+    const float balLeft = (outputBalance_ > 0.0f) ? (1.0f - outputBalance_) : 1.0f;
+    const float balRight = (outputBalance_ < 0.0f) ? (1.0f + outputBalance_) : 1.0f;
+
     double sumSqL = 0.0;
     double sumSqR = 0.0;
     for (std::size_t i = 0; i < frames; ++i) {
         float& l = outInterleaved[i * 2 + 0];
         float& r = outInterleaved[i * 2 + 1];
+        if (outputMono_) {
+            const float mid = 0.5f * (l + r);
+            l = mid;
+            r = mid;
+        }
+        l *= balLeft;
+        r *= balRight;
         if (std::fabs(l) > 1.0f) ++meter_.clippedSamples;
         if (std::fabs(r) > 1.0f) ++meter_.clippedSamples;
         if (limiterMode_ == OutputLimiterMode::SoftClip) {

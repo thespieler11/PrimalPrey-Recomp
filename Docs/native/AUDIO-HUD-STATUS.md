@@ -1574,3 +1574,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2454`: `81/82` passed; fixed non-positional expected reference value in `testOutputLimiter()`.
 - Rebuild `2455` (`Run-AudioHud.ps1 -Action build -Num 2455`): built Release x64 targets cleanly (`Exit=0`, `3.61s`).
 - Full CTest `2456` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
+
+
+## Implemented (Turn 84)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setOutputBalance(float)` / `outputBalance() const` (unity-at-center linear stereo balance clamped to `[-1.0f, 1.0f]`, ignoring non-finite values) and `setOutputMono(bool)` / `isOutputMono() const` (stereo-to-mono folddown applied before balance and limiting).
+- Implemented on `NullAudioBackend` and `SoftwareAudioMixer::mixFloat()`. When `outputMono_` is false and `outputBalance_` is `0.0f`, output stays bit-identical to prior behavior.
+- Forwarded all four methods on `WasapiAudioBackend` under `mixerMutex_`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND BALANCE [center|-1.0..1.0]` and `SOUND MONO [on|off|toggle]` console commands with range/token validation.
+- Updated `formatSoundHelp()` to document `BALANCE` and `MONO`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testOutputBalanceAndMono()` covering `NullAudioBackend` clamping/non-finite handling, `WasapiAudioBackend` forwarding, `SoftwareAudioMixer` center / `-1.0` / `+1.0` / `+0.5` balance and mono folddown ordering, `SoundRuntime` `sound balance` / `sound mono` command handling and validation, and `sound help` documentation.
+
+## Verification (Turn 84)
+- Build `2460` (`Run-AudioHud.ps1 -Action build -Num 2460`): built Release x64 targets cleanly (`Exit=0`, `12.03s`).
+- Full CTest `2461` (no filter, 82 tests): `82/82` passed (`100%`, `22.19 sec`, `Exit=0`).

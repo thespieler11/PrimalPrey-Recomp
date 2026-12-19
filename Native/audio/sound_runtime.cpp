@@ -1045,7 +1045,9 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " MUTE [on|off|toggle] - Toggles or sets non-destructive output mute\n"
        << " MASTER [gain] - Queries or sets master output gain [0.0..4.0]\n"
        << " METER [reset] - Shows or resets output peak/RMS/clip telemetry\n"
-       << " LIMITER [hard|soft|clip|tanh|toggle] - Shows or sets output limiter mode";
+       << " LIMITER [hard|soft|clip|tanh|toggle] - Shows or sets output limiter mode\n"
+       << " BALANCE [center|-1.0..1.0] - Shows or sets output stereo balance\n"
+       << " MONO [on|off|toggle] - Shows or sets output mono folddown";
     return ss.str();
 }
 
@@ -2716,6 +2718,49 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) {
                 *outMessage = std::string("Output limiter: ") +
                               outputLimiterModeName(backend_.limiterMode());
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "balance") {
+            if (tokens.size() == 3) {
+                if (tokens[2] == "center") {
+                    backend_.setOutputBalance(0.0f);
+                } else {
+                    float bal = 0.0f;
+                    if (!parseFloatToken(tokens[2], bal) || !std::isfinite(bal) ||
+                        bal < -1.0f || bal > 1.0f) {
+                        if (outMessage) {
+                            *outMessage = "Usage: sound balance [center|-1.0..1.0]";
+                        }
+                        return false;
+                    }
+                    backend_.setOutputBalance(bal);
+                }
+            }
+            if (outMessage) {
+                std::ostringstream ss;
+                ss << std::fixed << std::setprecision(2)
+                   << "Output balance: " << backend_.outputBalance();
+                *outMessage = ss.str();
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "mono") {
+            if (tokens.size() == 3) {
+                bool targetMono = backend_.isOutputMono();
+                if (tokens[2] == "toggle") {
+                    targetMono = !targetMono;
+                } else if (!parseBoolToken(tokens[2], targetMono)) {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound mono [on|off|toggle]";
+                    }
+                    return false;
+                }
+                backend_.setOutputMono(targetMono);
+            }
+            if (outMessage) {
+                *outMessage = std::string("Output mono: ") +
+                              (backend_.isOutputMono() ? "on" : "off");
             }
             return true;
         }

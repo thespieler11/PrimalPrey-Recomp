@@ -371,6 +371,26 @@ OutputLimiterMode WasapiAudioBackend::limiterMode() const noexcept {
     return mixer_.limiterMode();
 }
 
+void WasapiAudioBackend::setOutputBalance(float balance) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    mixer_.setOutputBalance(balance);
+}
+
+float WasapiAudioBackend::outputBalance() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.outputBalance();
+}
+
+void WasapiAudioBackend::setOutputMono(bool mono) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    mixer_.setOutputMono(mono);
+}
+
+bool WasapiAudioBackend::isOutputMono() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.isOutputMono();
+}
+
 bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,
                                            const SpatialSoundParams& params) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);

@@ -6347,6 +6347,130 @@ static void testOutputLimiter() {
           "sound help documents LIMITER");
 }
 
+static void testOutputBalanceAndMono() {
+    // 1. NullAudioBackend defaults, clamping, non-finite rejection, and mono toggle.
+    pp::audio::NullAudioBackend nullBackend(44100);
+    check(nullBackend.outputBalance() == 0.0f && !nullBackend.isOutputMono(),
+          "NullAudioBackend defaults to center stereo");
+    nullBackend.setOutputBalance(-2.5f);
+    check(near(nullBackend.outputBalance(), -1.0f),
+          "NullAudioBackend clamps balance below -1.0 to -1.0");
+    nullBackend.setOutputBalance(3.0f);
+    check(near(nullBackend.outputBalance(), 1.0f),
+          "NullAudioBackend clamps balance above +1.0 to +1.0");
+    nullBackend.setOutputBalance(std::numeric_limits<float>::quiet_NaN());
+    check(near(nullBackend.outputBalance(), 1.0f),
+          "NullAudioBackend ignores NaN balance");
+    nullBackend.setOutputBalance(std::numeric_limits<float>::infinity());
+    check(near(nullBackend.outputBalance(), 1.0f),
+          "NullAudioBackend ignores Inf balance");
+    nullBackend.setOutputMono(true);
+    check(nullBackend.isOutputMono(), "NullAudioBackend tracks mono=true");
+
+    // 2. WasapiAudioBackend forwards balance and mono under lock.
+    pp::audio::WasapiAudioBackend wasapi(44100);
+    check(wasapi.outputBalance() == 0.0f && !wasapi.isOutputMono(),
+          "WasapiAudioBackend defaults to center stereo");
+    wasapi.setOutputBalance(-0.4f);
+    wasapi.setOutputMono(true);
+    check(near(wasapi.outputBalance(), -0.4f, 1e-4f) && wasapi.isOutputMono(),
+          "WasapiAudioBackend forwards balance and mono");
+
+    // 3. SoftwareAudioMixer stereo balance & mono folddown math.
+    pp::audio::AudioClip clip{};
+    clip.stem = "bal_tone";
+    clip.sampleRate = 44100;
+    clip.pcm.assign(256, 16384); // +0.5 constant DC sample
+
+    pp::audio::SpatialSoundParams params{};
+    params.positional = false;
+    params.loop = true;
+    params.baseGain = 1.0f;
+
+    auto mixOnce = [&](float balance, bool mono, bool positionalRight) {
+        pp::audio::SoftwareAudioMixer m(44100);
+        m.setOutputBalance(balance);
+        m.setOutputMono(mono);
+        pp::audio::SpatialSoundParams p = params;
+        if (positionalRight) {
+            p.positional = true;
+            p.position = {10.0f, 0.0f, 0.0f};
+            p.minDistance = 10.0f;
+            p.maxDistance = 100.0f;
+        }
+        m.play(clip, p);
+        std::vector<float> buf;
+        m.mixFloat(16, buf);
+        return std::pair<float, float>{buf[0], buf[1]};
+    };
+
+    const auto center = mixOnce(0.0f, false, false);
+    check(near(center.first, 0.5f, 1e-3f) && near(center.second, 0.5f, 1e-3f),
+          "center balance preserves unity L and R");
+
+    const auto fullLeft = mixOnce(-1.0f, false, false);
+    check(near(fullLeft.first, 0.5f, 1e-3f) && near(fullLeft.second, 0.0f, 1e-5f),
+          "balance -1.0 keeps L and silences R");
+
+    const auto fullRight = mixOnce(1.0f, false, false);
+    check(near(fullRight.first, 0.0f, 1e-5f) && near(fullRight.second, 0.5f, 1e-3f),
+          "balance +1.0 silences L and keeps R");
+
+    const auto halfRight = mixOnce(0.5f, false, false);
+    check(near(halfRight.first, 0.25f, 1e-3f) && near(halfRight.second, 0.5f, 1e-3f),
+          "balance +0.5 halves L and keeps R at unity");
+
+    const auto hardRightStereo = mixOnce(0.0f, false, true);
+    const auto hardRightMono = mixOnce(0.0f, true, true);
+    const float expectedMid = 0.5f * (hardRightStereo.first + hardRightStereo.second);
+    check(hardRightStereo.second > hardRightStereo.first + 0.1f,
+          "positional right source is louder in R before mono folddown");
+    check(near(hardRightMono.first, expectedMid, 1e-4f) &&
+              near(hardRightMono.second, expectedMid, 1e-4f),
+          "mono folddown sets L=R=0.5*(L+R)");
+
+    const auto monoPannedLeft = mixOnce(-1.0f, true, true);
+    check(near(monoPannedLeft.first, expectedMid, 1e-4f) &&
+              near(monoPannedLeft.second, 0.0f, 1e-5f),
+          "mono folddown applies before stereo balance");
+
+    // 4. SoundRuntime console commands.
+    pp::audio::SoftwareAudioMixer cmdMixer(44100);
+    pp::audio::SoundRuntime runtime(cmdMixer);
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound balance", &msg), "sound balance query succeeds");
+    check(msg == "Output balance: 0.00", "sound balance query reports 0.00");
+    check(runtime.executeConsoleCommand("sound balance -0.5", &msg), "sound balance -0.5 succeeds");
+    check(msg == "Output balance: -0.50" && near(cmdMixer.outputBalance(), -0.5f, 1e-4f),
+          "sound balance -0.5 updates mixer");
+    check(runtime.executeConsoleCommand("sound balance center", &msg), "sound balance center succeeds");
+    check(msg == "Output balance: 0.00" && cmdMixer.outputBalance() == 0.0f,
+          "sound balance center resets to 0.00");
+    check(!runtime.executeConsoleCommand("sound balance 2.0", &msg),
+          "sound balance out-of-range returns false");
+    check(msg.find("Usage: sound balance") != std::string::npos,
+          "sound balance out-of-range prints usage");
+    check(!runtime.executeConsoleCommand("sound balance bogus", &msg),
+          "sound balance invalid arg returns false");
+
+    check(runtime.executeConsoleCommand("sound mono", &msg), "sound mono query succeeds");
+    check(msg == "Output mono: off", "sound mono query reports off");
+    check(runtime.executeConsoleCommand("sound mono on", &msg), "sound mono on succeeds");
+    check(msg == "Output mono: on" && cmdMixer.isOutputMono(), "sound mono on enables mono");
+    check(runtime.executeConsoleCommand("sound mono toggle", &msg), "sound mono toggle succeeds");
+    check(msg == "Output mono: off" && !cmdMixer.isOutputMono(), "sound mono toggle disables mono");
+    check(!runtime.executeConsoleCommand("sound mono bogus", &msg),
+          "sound mono invalid arg returns false");
+    check(msg.find("Usage: sound mono") != std::string::npos,
+          "sound mono invalid arg prints usage");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds for balance/mono");
+    check(msg.find("BALANCE [center|-1.0..1.0]") != std::string::npos &&
+              msg.find("MONO [on|off|toggle]") != std::string::npos,
+          "sound help documents BALANCE and MONO");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6391,6 +6515,7 @@ int main(int argc, char** argv) {
         testOutputMuteAndMasterGain();
         testOutputMetering();
         testOutputLimiter();
+        testOutputBalanceAndMono();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
