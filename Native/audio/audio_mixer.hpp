@@ -240,6 +240,9 @@ public:
     virtual bool setVoicePlaybackRate(VoiceHandle /*handle*/, float /*rate*/) noexcept {
         return false;
     }
+    virtual float voicePlaybackRate(VoiceHandle /*handle*/) const noexcept {
+        return 0.0f;
+    }
 
     // Adjust a live voice's base linear gain [0.0..2.0].
     virtual bool setVoiceGain(VoiceHandle /*handle*/, float /*gain*/) noexcept {
@@ -280,6 +283,14 @@ public:
     // Toggle 3D positional processing on a live voice and recompute gains immediately.
     virtual bool setVoicePositional(VoiceHandle /*handle*/, bool /*positional*/) noexcept {
         return false;
+    }
+    virtual bool isVoicePositional(VoiceHandle /*handle*/) const noexcept {
+        return false;
+    }
+    // Stop all active voices playing the given stem (case-insensitive).
+    // Returns the number of voices stopped.
+    virtual std::size_t stopStem(std::string_view /*stem*/) {
+        return 0;
     }
 
     // Update 3D attenuation range [minDistance, maxDistance] and rolloffFactor
@@ -362,6 +373,7 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    float voicePlaybackRate(VoiceHandle handle) const noexcept override;
     bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
     float voiceGain(VoiceHandle handle) const noexcept override;
     bool fadeVoiceGain(VoiceHandle handle,
@@ -374,6 +386,8 @@ public:
     bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
     Vec3 voicePosition(VoiceHandle handle) const noexcept override;
     bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
+    bool isVoicePositional(VoiceHandle handle) const noexcept override;
+    std::size_t stopStem(std::string_view stem) override;
     bool setVoiceRange(VoiceHandle handle,
                        float minDistance,
                        float maxDistance,

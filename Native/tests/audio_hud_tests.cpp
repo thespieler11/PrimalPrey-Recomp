@@ -5320,6 +5320,130 @@ static void testVoiceRange() {
           "sound help documents RANGE command");
 }
 
+static void testVoiceQueriesAndBulkControls() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(near(nullBackend.voicePlaybackRate(1), 0.0f, 1e-6f),
+          "NullAudioBackend voicePlaybackRate returns 0");
+    check(!nullBackend.isVoicePositional(1),
+          "NullAudioBackend isVoicePositional returns false");
+    check(nullBackend.stopStem("tone") == 0,
+          "NullAudioBackend stopStem returns 0");
+
+    SoftwareAudioMixer mixer(44100);
+    AudioClip clipA;
+    clipA.stem = "Bulk_Tone_A";
+    clipA.basename = "Bulk_Tone_A.wav";
+    clipA.sampleRate = 44100;
+    clipA.channels = 1;
+    clipA.pcm.assign(44100, 8000);
+    clipA.decodedFrames = clipA.pcm.size();
+
+    AudioClip clipB;
+    clipB.stem = "Bulk_Tone_B";
+    clipB.basename = "Bulk_Tone_B.wav";
+    clipB.sampleRate = 44100;
+    clipB.channels = 1;
+    clipB.pcm.assign(44100, 8000);
+    clipB.decodedFrames = clipB.pcm.size();
+
+    SpatialSoundParams pA{};
+    pA.positional = true;
+    pA.playbackRate = 1.25f;
+    pA.loop = true;
+
+    SpatialSoundParams pB{};
+    pB.positional = false;
+    pB.playbackRate = 0.75f;
+    pB.loop = true;
+
+    const VoiceHandle hA1 = mixer.play(clipA, pA);
+    const VoiceHandle hA2 = mixer.play(clipA, pA);
+    const VoiceHandle hB = mixer.play(clipB, pB);
+    check(hA1 != kInvalidVoice && hA2 != kInvalidVoice && hB != kInvalidVoice,
+          "bulk control voices started");
+
+    check(near(mixer.voicePlaybackRate(hA1), 1.25f, 1e-5f),
+          "voicePlaybackRate reports initial rate");
+    check(near(mixer.voicePlaybackRate(kInvalidVoice), 0.0f, 1e-6f),
+          "voicePlaybackRate returns 0 for invalid handle");
+    check(!mixer.setVoicePlaybackRate(hA1, std::numeric_limits<float>::quiet_NaN()),
+          "setVoicePlaybackRate rejects NaN");
+    check(!mixer.setVoicePlaybackRate(hA1, std::numeric_limits<float>::infinity()),
+          "setVoicePlaybackRate rejects infinity");
+    check(near(mixer.voicePlaybackRate(hA1), 1.25f, 1e-5f),
+          "voicePlaybackRate unchanged after invalid rate");
+
+    check(mixer.isVoicePositional(hA1), "isVoicePositional true for positional voice");
+    check(!mixer.isVoicePositional(hB), "isVoicePositional false for non-positional voice");
+    check(mixer.setVoicePositional(hB, true), "setVoicePositional enables 3D");
+    check(mixer.isVoicePositional(hB), "isVoicePositional reflects update");
+    check(!mixer.isVoicePositional(kInvalidVoice),
+          "isVoicePositional false for invalid handle");
+
+    check(mixer.stopStem("") == 0, "stopStem ignores empty stem");
+    check(mixer.stopStem("nonexistent") == 0, "stopStem returns 0 for unknown stem");
+    check(mixer.stopStem("bulk_tone_a") == 2,
+          "stopStem stops all matching voices case-insensitively");
+    check(!mixer.isPlaying(hA1) && !mixer.isPlaying(hA2) && mixer.isPlaying(hB),
+          "stopStem leaves non-matching voices active");
+
+    // SoundRuntime console commands: STOP <stem>, PAUSE ALL, RESUME ALL, HELP
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+    runtime.cues().bind("bulk_tone_a", "bulk_tone_a");
+    runtime.cues().bind("bulk_tone_b", "bulk_tone_b");
+
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play Bulk_Tone_A 0 0 0 1 1", &msg),
+          "play Bulk_Tone_A #1 for bulk commands");
+    check(runtime.executeConsoleCommand("sound play Bulk_Tone_A 0 0 0 1 1", &msg),
+          "play Bulk_Tone_A #2 for bulk commands");
+    check(runtime.executeConsoleCommand("sound play Bulk_Tone_B 0 0 0 1 1", &msg),
+          "play Bulk_Tone_B for bulk commands");
+    check(runtime.backend().activeVoiceCount() == 3, "three voices active before pause all");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound pause all", &msg), "sound pause all succeeds");
+    check(msg.find("3 voice(s)") != std::string::npos,
+          "sound pause all reports paused count");
+    for (const auto& v : runtime.backend().activeVoiceSnapshots()) {
+        check(v.paused, "voice paused after sound pause all");
+    }
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound resume all", &msg), "sound resume all succeeds");
+    check(msg.find("3 voice(s)") != std::string::npos,
+          "sound resume all reports resumed count");
+    for (const auto& v : runtime.backend().activeVoiceSnapshots()) {
+        check(!v.paused, "voice resumed after sound resume all");
+    }
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound stop bulk_tone_a", &msg),
+          "sound stop <stem> stops matching voices");
+    check(msg.find("Stopped 2 voice(s): bulk_tone_a") != std::string::npos,
+          "sound stop <stem> reports stopped count");
+    check(runtime.backend().activeVoiceCount() == 1,
+          "one voice remains after sound stop bulk_tone_a");
+
+    msg.clear();
+    check(!runtime.executeConsoleCommand("sound stop missing_stem", &msg),
+          "sound stop <missing> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("STOP [id|stem]") != std::string::npos,
+          "sound help documents STOP [id|stem]");
+    check(msg.find("PAUSE <id|all>") != std::string::npos,
+          "sound help documents PAUSE <id|all>");
+    check(msg.find("RESUME <id|all>") != std::string::npos,
+          "sound help documents RESUME <id|all>");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5354,6 +5478,7 @@ int main(int argc, char** argv) {
         testVoiceFade();
         testVoicePosition();
         testVoiceRange();
+        testVoiceQueriesAndBulkControls();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

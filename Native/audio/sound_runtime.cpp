@@ -1030,9 +1030,9 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " WAVECHUNKS <stem> - Shows SWave RIFF/WAVE/fmt/data chunk sizes for a clip stem\n"
        << " EMITTERPATH <id> - Resolves the WAV path for a registered map emitter\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
-       << " STOP [id] - Stops one or all playing sounds\n"
-       << " PAUSE <id> - Pauses a playing sound\n"
-       << " RESUME <id> - Resumes a paused sound\n"
+       << " STOP [id|stem] - Stops one, matching stem, or all playing sounds\n"
+       << " PAUSE <id|all> - Pauses one or all playing sounds\n"
+       << " RESUME <id|all> - Resumes one or all paused sounds\n"
        << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound\n"
        << " GAIN <id> <gain> - Sets base linear gain [0.0..2.0] on a playing sound\n"
        << " FADE <id> <gain> <sec> [stop] - Smoothly fades a playing sound's gain\n"
@@ -1841,10 +1841,49 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return true;
         }
         if (tokens.size() == 3 && tokens[1] == "stop") {
-            return parseHandleAndStop(tokens[2]);
+            bool isNumeric = false;
+            if (!tokens[2].empty()) {
+                isNumeric = true;
+                for (unsigned char c : tokens[2]) {
+                    if (!std::isdigit(c)) {
+                        isNumeric = false;
+                        break;
+                    }
+                }
+            }
+            if (isNumeric) {
+                return parseHandleAndStop(tokens[2]);
+            }
+            const std::size_t stopped = backend_.stopStem(tokens[2]);
+            stats_.activeVoices = backend_.activeVoiceCount();
+            if (stopped > 0) {
+                if (outMessage) {
+                    *outMessage = "Stopped " + std::to_string(stopped) +
+                                  " voice(s): " + std::string(tokens[2]);
+                }
+                return true;
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
         }
         if (tokens.size() == 3 && (tokens[1] == "pause" || tokens[1] == "resume")) {
             const bool pauseFlag = (tokens[1] == "pause");
+            if (tokens[2] == "all") {
+                const auto snapshots = backend_.activeVoiceSnapshots();
+                std::size_t count = 0;
+                for (const auto& v : snapshots) {
+                    if (backend_.setVoicePaused(v.handle, pauseFlag)) {
+                        ++count;
+                    }
+                }
+                if (outMessage) {
+                    *outMessage = (pauseFlag ? "Sound paused: " : "Sound resumed: ") +
+                                  std::to_string(count) + " voice(s)";
+                }
+                return true;
+            }
             try {
                 std::size_t consumed = 0;
                 const std::string idStr(tokens[2]);

@@ -482,7 +482,7 @@ bool SoftwareAudioMixer::isVoicePaused(VoiceHandle handle) const noexcept {
 }
 
 bool SoftwareAudioMixer::setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept {
-    if (handle == kInvalidVoice) return false;
+    if (handle == kInvalidVoice || !std::isfinite(rate)) return false;
     for (auto& v : voices_) {
         if (v.active && v.handle == handle) {
             v.params.playbackRate = clampf(rate, kMinPlaybackRate, kMaxPlaybackRate);
@@ -490,6 +490,16 @@ bool SoftwareAudioMixer::setVoicePlaybackRate(VoiceHandle handle, float rate) no
         }
     }
     return false;
+}
+
+float SoftwareAudioMixer::voicePlaybackRate(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0f;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.playbackRate;
+        }
+    }
+    return 0.0f;
 }
 
 bool SoftwareAudioMixer::setVoiceGain(VoiceHandle handle, float gain) noexcept {
@@ -618,6 +628,29 @@ bool SoftwareAudioMixer::setVoicePositional(VoiceHandle handle,
         }
     }
     return false;
+}
+
+bool SoftwareAudioMixer::isVoicePositional(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.positional;
+        }
+    }
+    return false;
+}
+
+std::size_t SoftwareAudioMixer::stopStem(std::string_view stem) {
+    if (stem.empty()) return 0;
+    const std::string target = normalizeAsciiLower(stem);
+    std::size_t stopped = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            v = Voice{};
+            ++stopped;
+        }
+    }
+    return stopped;
 }
 
 bool SoftwareAudioMixer::setVoiceRange(VoiceHandle handle,

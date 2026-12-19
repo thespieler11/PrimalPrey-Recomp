@@ -1394,3 +1394,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 73)
 - Build `2420` (`Run-AudioHud.ps1 -Action build -Num 2420`): built Release x64 targets cleanly (`Exit=0`, `3.6s`).
 - Full CTest `2421` (no filter, 82 tests): `82/82` passed (`100%`, `23.50 sec`, `Exit=0`).
+
+## Implemented (Turn 74)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::voicePlaybackRate(handle)`, `isVoicePositional(handle)`, and `stopStem(stem)` with default no-op implementations.
+- Implemented all three in `SoftwareAudioMixer` (case-insensitive stem matching for `stopStem`, rejecting non-finite rates in `setVoicePlaybackRate` via `std::isfinite`). Forwarded all three under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND STOP [id|stem]` to stop all active voices matching a non-numeric stem (case-insensitive) and report the stopped count.
+- Extended `SOUND PAUSE <id|all>` and `SOUND RESUME <id|all>` to support bulk pause/resume of all active voices.
+- Updated `formatSoundHelp()` entries for `STOP`, `PAUSE`, and `RESUME`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoiceQueriesAndBulkControls()` covering `NullAudioBackend` defaults, `voicePlaybackRate`, NaN/Inf rejection in `setVoicePlaybackRate`, `isVoicePositional`, case-insensitive `stopStem`, and `SoundRuntime` `sound stop <stem>`, `sound pause all`, `sound resume all`, and `sound help`.
+
+## Verification (Turn 74)
+- Build `2423` (`Run-AudioHud.ps1 -Action build -Num 2423`): built Release x64 targets cleanly (`Exit=0`, `5.04s`).
+- Full CTest `2424` (no filter, 82 tests): `82/82` passed (`100%`, `24.43 sec`, `Exit=0`).

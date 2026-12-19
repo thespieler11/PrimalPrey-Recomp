@@ -60,6 +60,7 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    float voicePlaybackRate(VoiceHandle handle) const noexcept override;
     bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
     float voiceGain(VoiceHandle handle) const noexcept override;
     bool fadeVoiceGain(VoiceHandle handle,
@@ -72,6 +73,8 @@ public:
     bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
     Vec3 voicePosition(VoiceHandle handle) const noexcept override;
     bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
+    bool isVoicePositional(VoiceHandle handle) const noexcept override;
+    std::size_t stopStem(std::string_view stem) override;
     bool setVoiceRange(VoiceHandle handle,
                        float minDistance,
                        float maxDistance,
