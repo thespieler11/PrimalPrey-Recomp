@@ -942,17 +942,29 @@ inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
     }
 
     constexpr float kDegToRad = 0.01745329251994329577f;
-    const float eventScale = (ev.scalePct > 0.0f) ? (ev.scalePct * 0.01f) : 1.0f;
+    const float eventScale =
+        (std::isfinite(ev.scalePct) && ev.scalePct > 0.0f) ? (ev.scalePct * 0.01f) : 1.0f;
+    const float safeBaseScale =
+        (std::isfinite(baseScale) && baseScale > 0.0f) ? baseScale : 1.0f;
+    const float safeYaw = std::isfinite(actorYawRad) ? actorYawRad : 0.0f;
+    const float safeOffsetDeg = std::isfinite(orientationOffsetDeg) ? orientationOffsetDeg : 0.0f;
 
     TransientVisualFx fx{};
-    fx.position = position;
-    fx.yawRad = actorYawRad + orientationOffsetDeg * kDegToRad;
-    fx.scale = std::max(0.01f, baseScale * eventScale);
+    fx.position = {
+        std::isfinite(position[0]) ? position[0] : 0.0f,
+        std::isfinite(position[1]) ? position[1] : 0.0f,
+        std::isfinite(position[2]) ? position[2] : 0.0f,
+    };
+    fx.yawRad = safeYaw + safeOffsetDeg * kDegToRad;
+    const float combinedScale = safeBaseScale * eventScale;
+    fx.scale = (std::isfinite(combinedScale) && combinedScale > 0.01f) ? combinedScale : 0.01f;
 
     if (inWater) {
         fx.kind = TransientFxKind::WaterRipple;
         fx.assetStem = std::string(kStockWaterRippleTextureStem);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderWaterRippleLifeSec;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                               : kPlaceholderWaterRippleLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
         return fx;
@@ -964,7 +976,9 @@ inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
     }
     fx.kind = TransientFxKind::FootprintDecal;
     fx.assetStem = std::string(stem);
-    const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderFootprintLifeSec;
+    const float life =
+        (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                           : kPlaceholderFootprintLifeSec;
     fx.remainingLifeSec = life;
     fx.initialLifeSec = life;
     return fx;
@@ -985,11 +999,25 @@ public:
     void clear() noexcept { active_.clear(); }
 
     void push(TransientVisualFx fx) {
-        if (fx.remainingLifeSec <= 0.0f) {
+        if (!std::isfinite(fx.remainingLifeSec) || fx.remainingLifeSec <= 0.0f) {
             return;
         }
-        if (fx.initialLifeSec <= 0.0f) {
+        if (!std::isfinite(fx.initialLifeSec) || fx.initialLifeSec <= 0.0f) {
             fx.initialLifeSec = fx.remainingLifeSec;
+        }
+        for (float& coord : fx.position) {
+            if (!std::isfinite(coord)) {
+                coord = 0.0f;
+            }
+        }
+        if (!std::isfinite(fx.yawRad)) {
+            fx.yawRad = 0.0f;
+        }
+        if (!std::isfinite(fx.scale) || fx.scale <= 0.0f) {
+            fx.scale = 1.0f;
+        }
+        if (!std::isfinite(fx.cameraDistance) || fx.cameraDistance < 0.0f) {
+            fx.cameraDistance = 0.0f;
         }
         if (active_.size() >= maxActive_) {
             active_.erase(active_.begin());
@@ -1003,6 +1031,9 @@ public:
                             const std::array<float, 3>& position,
                             float yawRad = 0.0f,
                             float cameraDistance = 0.0f) {
+        const float safeYaw = std::isfinite(yawRad) ? yawRad : 0.0f;
+        const float safeDist =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         std::size_t spawned = 0u;
         if (!desc.particleTexture.empty()) {
             TransientVisualFx p{};
@@ -1010,25 +1041,30 @@ public:
                                          : TransientFxKind::ImpactParticle;
             p.assetStem = desc.particleTexture;
             p.position = position;
-            p.yawRad = yawRad;
-            p.scale = (desc.trailParticleScale > 0.0f) ? desc.trailParticleScale : 1.0f;
+            p.yawRad = safeYaw;
+            p.scale = (std::isfinite(desc.trailParticleScale) && desc.trailParticleScale > 0.0f)
+                          ? desc.trailParticleScale
+                          : 1.0f;
             p.remainingLifeSec = desc.hasWaterSplash ? kPlaceholderWaterSplashLifeSec
                                                      : kPlaceholderImpactParticleLifeSec;
             p.initialLifeSec = p.remainingLifeSec;
-            p.cameraDistance = cameraDistance;
+            p.cameraDistance = safeDist;
             push(std::move(p));
             ++spawned;
         }
-        if (!desc.hasWaterSplash && !desc.decalClassId.empty() && desc.decalLifeSpanSec > 0.0f) {
+        if (!desc.hasWaterSplash && !desc.decalClassId.empty() &&
+            std::isfinite(desc.decalLifeSpanSec) && desc.decalLifeSpanSec > 0.0f) {
             TransientVisualFx d{};
             d.kind = TransientFxKind::ImpactDecal;
             d.assetStem = desc.decalClassId;
             d.position = position;
-            d.yawRad = yawRad;
-            d.scale = (desc.decalScale > 0.0f) ? desc.decalScale : 1.0f;
+            d.yawRad = safeYaw;
+            d.scale = (std::isfinite(desc.decalScale) && desc.decalScale > 0.0f)
+                          ? desc.decalScale
+                          : 1.0f;
             d.remainingLifeSec = desc.decalLifeSpanSec;
             d.initialLifeSec = d.remainingLifeSec;
-            d.cameraDistance = cameraDistance;
+            d.cameraDistance = safeDist;
             push(std::move(d));
             ++spawned;
         }
@@ -1037,11 +1073,11 @@ public:
             m.kind = TransientFxKind::ImpactModel;
             m.assetStem = desc.impactModel;
             m.position = position;
-            m.yawRad = yawRad;
+            m.yawRad = safeYaw;
             m.scale = 1.0f;
             m.remainingLifeSec = kPlaceholderImpactModelLifeSec;
             m.initialLifeSec = m.remainingLifeSec;
-            m.cameraDistance = cameraDistance;
+            m.cameraDistance = safeDist;
             push(std::move(m));
             ++spawned;
         }
@@ -1080,12 +1116,15 @@ public:
         fx.kind = TransientFxKind::MuzzleFlash;
         fx.assetStem = std::string(stem);
         fx.position = position;
-        fx.yawRad = yawRad;
-        fx.scale = std::max(0.01f, scale);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderMuzzleFlashLifeSec;
+        fx.yawRad = std::isfinite(yawRad) ? yawRad : 0.0f;
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                               : kPlaceholderMuzzleFlashLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
         return true;
     }
@@ -1099,12 +1138,15 @@ public:
         fx.kind = TransientFxKind::RailTrail;
         fx.assetStem = std::string(kStockRailTrailBaseTextureStem);
         fx.position = position;
-        fx.yawRad = yawRad;
-        fx.scale = std::max(0.01f, scale);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kStockRailTrailLifeSec;
+        fx.yawRad = std::isfinite(yawRad) ? yawRad : 0.0f;
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                               : kStockRailTrailLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
     }
 
@@ -1122,12 +1164,15 @@ public:
         fx.kind = TransientFxKind::SpecialArc;
         fx.assetStem = std::string(asset->textureStem);
         fx.position = position;
-        fx.yawRad = yawRad;
-        fx.scale = std::max(0.01f, scale);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderSpecialArcLifeSec;
+        fx.yawRad = std::isfinite(yawRad) ? yawRad : 0.0f;
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                               : kPlaceholderSpecialArcLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
         return true;
     }
@@ -1141,12 +1186,15 @@ public:
         fx.kind = TransientFxKind::StasisField;
         fx.assetStem = "stasis_effect";
         fx.position = position;
-        fx.yawRad = yawRad;
-        fx.scale = std::max(0.01f, scale);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderStasisFieldLifeSec;
+        fx.yawRad = std::isfinite(yawRad) ? yawRad : 0.0f;
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.0f) ? lifeSpanSec
+                                                               : kPlaceholderStasisFieldLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
     }
 
@@ -1158,11 +1206,13 @@ public:
         fx.kind = TransientFxKind::GroundShadow;
         fx.assetStem = std::string(kStockGenericShadowTextureStem);
         fx.position = position;
-        fx.scale = std::max(0.01f, scale);
-        const float life = std::max(0.001f, lifeSpanSec);
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.001f) ? lifeSpanSec : 0.001f;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
     }
 
@@ -1174,11 +1224,13 @@ public:
         fx.kind = TransientFxKind::LensFlare;
         fx.assetStem = std::string(kStockGenericFlareTextureStem);
         fx.position = position;
-        fx.scale = std::max(0.01f, scale);
-        const float life = std::max(0.001f, lifeSpanSec);
+        fx.scale = (std::isfinite(scale) && scale > 0.01f) ? scale : 0.01f;
+        const float life =
+            (std::isfinite(lifeSpanSec) && lifeSpanSec > 0.001f) ? lifeSpanSec : 0.001f;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
-        fx.cameraDistance = cameraDistance;
+        fx.cameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
         push(std::move(fx));
     }
 

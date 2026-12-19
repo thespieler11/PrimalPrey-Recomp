@@ -414,7 +414,8 @@ struct CrosshairVisualState {
         }
         hasRangefinderQuery = true;
         lastRangefinderQueryMs = nowMs;
-        if (distance < 0.0f || distance > kStockCrosshairRangefinderMaxDist) {
+        if (!std::isfinite(distance) || distance < 0.0f ||
+            distance > kStockCrosshairRangefinderMaxDist) {
             lastRangefinderDistance = kStockCrosshairRangefinderNoHit;
         } else {
             lastRangefinderDistance = distance;
@@ -676,7 +677,17 @@ inline std::int32_t computeEquipBarLevel(const EquipBarMeterInput& in) noexcept 
     if (in.displayMode == 1) {
         return (in.currentCount > 0) ? in.currentCount : 0;
     }
-    return static_cast<std::int32_t>(in.chargeLevel * kStockEquipBarChargeScale);
+    if (!std::isfinite(in.chargeLevel)) {
+        return 0;
+    }
+    const double scaled =
+        static_cast<double>(in.chargeLevel) * static_cast<double>(kStockEquipBarChargeScale);
+    if (!std::isfinite(scaled)) {
+        return 0;
+    }
+    const double lo = static_cast<double>(std::numeric_limits<std::int32_t>::min());
+    const double hi = static_cast<double>(std::numeric_limits<std::int32_t>::max());
+    return static_cast<std::int32_t>(std::clamp(scaled, lo, hi));
 }
 
 struct EquipReloadFinishInput {
@@ -808,11 +819,15 @@ struct EquipFireGateInput {
 };
 
 inline bool isEquipFireOrUseBlocked(const EquipFireGateInput& in) noexcept {
-    if (in.fireTimer < in.fireCooldown) {
+    if (!std::isfinite(in.fireTimer) || !std::isfinite(in.fireCooldown) ||
+        in.fireTimer < in.fireCooldown) {
         return true;
     }
     if (in.solidBar == 1) {
         return in.currentAmmo <= 0;
+    }
+    if (!std::isfinite(in.currentCharge) || !std::isfinite(in.shotChargeCost)) {
+        return true;
     }
     return in.currentCharge < in.shotChargeCost;
 }

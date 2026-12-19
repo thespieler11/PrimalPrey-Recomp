@@ -9843,6 +9843,74 @@ void testFxEquipZoneSanitizationSynthetic() {
     weapAnim.step(0.1f);
     check(std::isfinite(weapAnim.clipTimeSec) && approx(weapAnim.clipTimeSec, 0.1f),
           "WeaponAnimMachine::step resets non-finite clipTimeSec before advancing");
+
+    // impact_fx.hpp non-finite guards.
+    DinoTriggeredEvent stepEv{};
+    stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+    stepEv.scalePct = kNan;
+    const auto fp = buildFootprintDecalFromStepEvent(
+        stepEv, "trex", {kNan, 2.0f, kInf}, kNan, false, kInf, kNan, kInf);
+    check(fp.has_value() && std::isfinite(fp->position[0]) && fp->position[0] == 0.0f &&
+              approx(fp->position[1], 2.0f) && fp->position[2] == 0.0f &&
+              fp->yawRad == 0.0f && approx(fp->scale, 1.0f) &&
+              approx(fp->remainingLifeSec, kPlaceholderFootprintLifeSec),
+          "buildFootprintDecalFromStepEvent sanitizes non-finite inputs");
+
+    TransientFxQueue fxQ(8u);
+    TransientVisualFx badLifeFx{};
+    badLifeFx.remainingLifeSec = kNan;
+    fxQ.push(badLifeFx);
+    badLifeFx.remainingLifeSec = kInf;
+    fxQ.push(badLifeFx);
+    check(fxQ.empty(), "TransientFxQueue::push rejects NaN/Inf remainingLifeSec");
+
+    TransientVisualFx dirtyFx{};
+    dirtyFx.remainingLifeSec = 1.0f;
+    dirtyFx.initialLifeSec = kNan;
+    dirtyFx.position = {kNan, kInf, -3.0f};
+    dirtyFx.yawRad = kInf;
+    dirtyFx.scale = kNan;
+    dirtyFx.cameraDistance = kNan;
+    fxQ.push(dirtyFx);
+    check(fxQ.size() == 1u && approx(fxQ.active().front().initialLifeSec, 1.0f) &&
+              fxQ.active().front().position[0] == 0.0f &&
+              fxQ.active().front().position[1] == 0.0f &&
+              approx(fxQ.active().front().position[2], -3.0f) &&
+              fxQ.active().front().yawRad == 0.0f &&
+              approx(fxQ.active().front().scale, 1.0f) &&
+              fxQ.active().front().cameraDistance == 0.0f,
+          "TransientFxQueue::push sanitizes non-finite FX fields");
+
+    ImpactFxSpawnDesc badImpact{};
+    badImpact.particleTexture = "spark";
+    badImpact.trailParticleScale = kNan;
+    badImpact.decalClassId = "hole";
+    badImpact.decalScale = kInf;
+    badImpact.decalLifeSpanSec = kInf;
+    fxQ.clear();
+    const std::size_t spawned = fxQ.spawnImpact(badImpact, {0.0f, 0.0f, 0.0f}, kNan, kInf);
+    check(spawned == 1u && fxQ.size() == 1u && approx(fxQ.active().front().scale, 1.0f) &&
+              fxQ.active().front().yawRad == 0.0f && fxQ.active().front().cameraDistance == 0.0f,
+          "TransientFxQueue::spawnImpact rejects Inf decalLifeSpanSec and sanitizes fields");
+
+    fxQ.clear();
+    fxQ.spawnMuzzleFlash("rifle", {0.0f, 0.0f, 0.0f}, kNan, kInf, kInf, kNan);
+    check(fxQ.size() == 1u && approx(fxQ.active().front().scale, 0.01f) &&
+              approx(fxQ.active().front().remainingLifeSec, kPlaceholderMuzzleFlashLifeSec) &&
+              fxQ.active().front().yawRad == 0.0f && fxQ.active().front().cameraDistance == 0.0f,
+          "TransientFxQueue::spawnMuzzleFlash sanitizes non-finite args");
+
+    // equip_visuals.hpp non-finite guards.
+    CrosshairVisualState xhair{};
+    check(xhair.recordRangefinderSample(100u, kNan) &&
+              approx(xhair.lastRangefinderDistance, kStockCrosshairRangefinderNoHit),
+          "CrosshairVisualState::recordRangefinderSample rejects NaN distance");
+    check(computeEquipBarLevel({0, 5, kNan}) == 0 &&
+              computeEquipBarLevel({0, 5, kInf}) == 0,
+          "computeEquipBarLevel returns 0 for non-finite chargeLevel");
+    check(isEquipFireOrUseBlocked({0, kNan, 0.5f, 5, 1.0f, 0.5f}) &&
+              isEquipFireOrUseBlocked({0, 1.0f, 0.5f, 5, kNan, 0.5f}),
+          "isEquipFireOrUseBlocked blocks non-finite timers/charges");
 }
 
 void testFloraRoutingParitySynthetic() {
