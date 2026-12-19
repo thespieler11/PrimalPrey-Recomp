@@ -674,25 +674,28 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
     }
 
     if (activeSpec) {
+        const auto nonNegFinite = [](float v) noexcept {
+            return (std::isfinite(v) && v >= 0.0f) ? v : 0.0f;
+        };
         out.isSprite = activeSpec->isSprite;
         out.textureName = activeSpec->texture;
-        out.boxSizeMeters = activeSpec->boxSize;
-        out.fallRateMps = activeSpec->fallRate;
-        out.dropRange = activeSpec->dropRange;
-        out.textureScale = activeSpec->textureScale;
-        out.minLengthMeters = activeSpec->minLength;
-        out.maxLengthMeters = activeSpec->maxLength;
+        out.boxSizeMeters = nonNegFinite(activeSpec->boxSize);
+        out.fallRateMps = nonNegFinite(activeSpec->fallRate);
+        out.dropRange = nonNegFinite(activeSpec->dropRange);
+        out.textureScale = nonNegFinite(activeSpec->textureScale);
+        out.minLengthMeters = nonNegFinite(activeSpec->minLength);
+        out.maxLengthMeters = std::max(out.minLengthMeters, nonNegFinite(activeSpec->maxLength));
         out.lineHeadRgb = activeSpec->lineHeadRgb;
         out.lineHeadTint = activeSpec->lineHeadTint;
         out.lineTailRgb = activeSpec->lineTailRgb;
         out.lineTailTint = activeSpec->lineTailTint;
-        out.intensityRange = activeSpec->intensityRange;
+        out.intensityRange = std::max(0, activeSpec->intensityRange);
         const float dragScale = std::isfinite(activeSpec->dragFactor)
             ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
             : 0.0f;
-        if (std::isfinite(activeSpec->fallRate) && activeSpec->fallRate > 0.0f) {
-            const float sx = (out.windVelocityXZ[0] * dragScale) / activeSpec->fallRate;
-            const float sz = (out.windVelocityXZ[1] * dragScale) / activeSpec->fallRate;
+        if (out.fallRateMps > 0.0f) {
+            const float sx = (out.windVelocityXZ[0] * dragScale) / out.fallRateMps;
+            const float sz = (out.windVelocityXZ[1] * dragScale) / out.fallRateMps;
             out.streakSlopeXZ[0] = std::isfinite(sx) ? sx : 0.0f;
             out.streakSlopeXZ[1] = std::isfinite(sz) ? sz : 0.0f;
         }
@@ -791,16 +794,29 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
     std::uint32_t seed = 0x51A7E123u) {
     std::vector<WeatherParticleInstance> out;
     if (!desc.active || desc.activeParticles <= 0 ||
-        !std::isfinite(desc.boxSizeMeters) || desc.boxSizeMeters <= 0.0f) {
+        !std::isfinite(desc.boxSizeMeters) || desc.boxSizeMeters <= 0.0f ||
+        !std::isfinite(cameraPos[0]) || !std::isfinite(cameraPos[1]) || !std::isfinite(cameraPos[2])) {
         return out;
     }
 
+    const auto nonNegFinite = [](float v) noexcept {
+        return (std::isfinite(v) && v >= 0.0f) ? v : 0.0f;
+    };
+    const auto safeFinite = [](float v) noexcept {
+        return std::isfinite(v) ? v : 0.0f;
+    };
+
     const std::size_t count = static_cast<std::size_t>(desc.activeParticles);
     out.reserve(count);
-    const float minLen = std::max(0.0f, desc.minLengthMeters);
-    const float maxLen = std::max(minLen, desc.maxLengthMeters);
+    const float minLen = nonNegFinite(desc.minLengthMeters);
+    const float maxLen = std::max(minLen, nonNegFinite(desc.maxLengthMeters));
     const float box = desc.boxSizeMeters;
-    const float fallShift = desc.fallRateMps * desc.dropRange;
+    const float fallShift = nonNegFinite(desc.fallRateMps) * nonNegFinite(desc.dropRange);
+    const float driftX = safeFinite(desc.driftXZ[0]);
+    const float driftZ = safeFinite(desc.driftXZ[1]);
+    const float slopeX = safeFinite(desc.streakSlopeXZ[0]);
+    const float slopeZ = safeFinite(desc.streakSlopeXZ[1]);
+    const float spriteScale = nonNegFinite(desc.textureScale);
 
     for (std::size_t i = 0; i < count; ++i) {
         const auto idx = static_cast<std::uint32_t>(i);
@@ -810,9 +826,9 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
         const float uLen = detail::weatherHashUnitFloat(seed, idx, 4u);
         const float uInt = detail::weatherHashUnitFloat(seed, idx, 5u);
 
-        const float relX = detail::wrapSignedBox((uX - 0.5f) * box + desc.driftXZ[0], box);
+        const float relX = detail::wrapSignedBox((uX - 0.5f) * box + driftX, box);
         const float relY = detail::wrapSignedBox((uY - 0.5f) * box - fallShift * (0.5f + uLen), box);
-        const float relZ = detail::wrapSignedBox((uZ - 0.5f) * box + desc.driftXZ[1], box);
+        const float relZ = detail::wrapSignedBox((uZ - 0.5f) * box + driftZ, box);
 
         WeatherParticleInstance inst{};
         inst.isSprite = desc.isSprite;
@@ -838,14 +854,14 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
         if (desc.isSprite) {
             inst.tailPos = inst.headPos;
             inst.lengthMeters = 0.0f;
-            inst.spriteScale = std::max(0.0f, desc.textureScale);
+            inst.spriteScale = spriteScale;
         } else {
             inst.lengthMeters = minLen + (maxLen - minLen) * uLen;
             inst.spriteScale = 0.0f;
             inst.tailPos = {
-                inst.headPos[0] - desc.streakSlopeXZ[0] * inst.lengthMeters,
+                inst.headPos[0] - slopeX * inst.lengthMeters,
                 inst.headPos[1] + inst.lengthMeters,
-                inst.headPos[2] - desc.streakSlopeXZ[1] * inst.lengthMeters,
+                inst.headPos[2] - slopeZ * inst.lengthMeters,
             };
         }
         out.push_back(inst);

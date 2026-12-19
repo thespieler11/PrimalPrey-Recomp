@@ -9136,11 +9136,88 @@ void testValidateVisualSubmissionSynthetic() {
             overBob.visible = true;
             overBob.floatingOnWater = true;
             overBob.billboardAlpha = 1.0f;
+            overBob.renderYRaw = badFloraBob.uniforms.water.elevationRaw +
+                                 pp::kVegetationFloatingWaterClearanceRaw;
             overBob.waveBobOffsetRaw = badFloraBob.uniforms.water.rippleAmplitude + 0.05f;
             badFloraBob.floraInstances.push_back(overBob);
             check(validateVisualSubmission(badFloraBob)
                       .has(SubmissionInvariantIssue::InvalidFloraInstance),
                   "validator rejects floating flora with waveBobOffsetRaw exceeding rippleAmplitude");
+
+            VisualDrawSubmission badFloraBelowWater = valid;
+            EvaluatedFloraInstance sunkenFlora{};
+            sunkenFlora.visible = true;
+            sunkenFlora.floatingOnWater = true;
+            sunkenFlora.billboardAlpha = 1.0f;
+            sunkenFlora.renderYRaw = badFloraBelowWater.uniforms.water.elevationRaw - 0.1f;
+            sunkenFlora.waveBobOffsetRaw = 0.0f;
+            badFloraBelowWater.floraInstances.push_back(sunkenFlora);
+            check(validateVisualSubmission(badFloraBelowWater)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects floating flora below water elevation plus clearance");
+
+            // buildWeatherRenderDesc sanitizes negative/NaN/Inf spec dimensions and lengths.
+            WeatherElementSpec dirtySpec{};
+            dirtySpec.isSprite = false;
+            dirtySpec.boxSize = -5.0f;
+            dirtySpec.fallRate = std::numeric_limits<float>::infinity();
+            dirtySpec.dropRange = std::numeric_limits<float>::quiet_NaN();
+            dirtySpec.textureScale = -1.0f;
+            dirtySpec.minLength = 2.5f;
+            dirtySpec.maxLength = 1.0f;
+            dirtySpec.intensityRange = -10;
+            const WeatherRenderDesc sanitizedDesc =
+                buildWeatherRenderDesc(negDragState, &dirtySpec);
+            check(sanitizedDesc.boxSizeMeters == 0.0f &&
+                      sanitizedDesc.fallRateMps == 0.0f &&
+                      sanitizedDesc.dropRange == 0.0f &&
+                      sanitizedDesc.textureScale == 0.0f &&
+                      sanitizedDesc.minLengthMeters == 2.5f &&
+                      sanitizedDesc.maxLengthMeters == 2.5f &&
+                      sanitizedDesc.intensityRange == 0 &&
+                      sanitizedDesc.streakSlopeXZ[0] == 0.0f &&
+                      sanitizedDesc.streakSlopeXZ[1] == 0.0f,
+                  "buildWeatherRenderDesc sanitizes negative/non-finite spec fields and min/max lengths");
+
+            // generateWeatherParticleBox guards non-finite cameraPos and particle params.
+            WeatherRenderDesc particleDesc{};
+            particleDesc.active = true;
+            particleDesc.isSprite = false;
+            particleDesc.activeParticles = 4;
+            particleDesc.boxSizeMeters = 10.0f;
+            particleDesc.fallRateMps = std::numeric_limits<float>::infinity();
+            particleDesc.dropRange = std::numeric_limits<float>::quiet_NaN();
+            particleDesc.driftXZ = {std::numeric_limits<float>::quiet_NaN(), 1.0f};
+            particleDesc.streakSlopeXZ = {std::numeric_limits<float>::infinity(), 0.0f};
+            particleDesc.minLengthMeters = 0.5f;
+            particleDesc.maxLengthMeters = 1.0f;
+            check(generateWeatherParticleBox(
+                      particleDesc, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f})
+                      .empty(),
+                  "generateWeatherParticleBox returns empty on non-finite cameraPos");
+            const auto safeParticles = generateWeatherParticleBox(particleDesc, {0.0f, 0.0f, 0.0f});
+            bool allParticlesFinite = (safeParticles.size() == 4u);
+            for (const auto& p : safeParticles) {
+                allParticlesFinite = allParticlesFinite &&
+                                     std::isfinite(p.headPos[0]) && std::isfinite(p.headPos[1]) &&
+                                     std::isfinite(p.headPos[2]) && std::isfinite(p.tailPos[0]) &&
+                                     std::isfinite(p.tailPos[1]) && std::isfinite(p.tailPos[2]) &&
+                                     std::isfinite(p.lengthMeters);
+            }
+            check(allParticlesFinite,
+                  "generateWeatherParticleBox produces finite geometry with non-finite drift/slope/dropRange");
+
+            // evaluateAndSubmitFloraInstance guards non-finite windSpeedMps.
+            RenderDrawBatcher floraBatcher;
+            FloraInstanceDesc floraDesc{};
+            floraDesc.meshId = 77u;
+            floraDesc.modelStem = "0193-araucaria";
+            floraDesc.cameraDistanceRaw = 10.0f;
+            const auto nanWindFlora = evaluateAndSubmitFloraInstance(
+                floraBatcher, valid.frame, cache, floraDesc,
+                std::numeric_limits<float>::infinity());
+            check(std::isfinite(nanWindFlora.windSwayOffset) && nanWindFlora.windSwayOffset == 0.0f,
+                  "evaluateAndSubmitFloraInstance clamps non-finite windSpeedMps to zero sway");
         }
 
         {

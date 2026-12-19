@@ -587,7 +587,8 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     // PLACEHOLDER: pending original binary parity (per-instance phase & wind sway gain).
     const float instancePhase =
         frame.water.ripplePhaseRad + static_cast<float>(desc.meshId) * 0.73f;
-    const float clampedWind = std::max(0.0f, windSpeedMps);
+    const float clampedWind =
+        (std::isfinite(windSpeedMps) && windSpeedMps > 0.0f) ? windSpeedMps : 0.0f;
     out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
 
     const std::string_view resolvedMaterialStem = [&]() -> std::string_view {
@@ -1903,7 +1904,8 @@ struct SubmissionInvariantReport {
             (f.visible && f.billboardAlpha <= 0.0f) ||
             (!f.floatingOnWater && f.waveBobOffsetRaw != 0.0f) ||
             (f.floatingOnWater &&
-             std::fabs(f.waveBobOffsetRaw) > u.water.rippleAmplitude + 1e-5f) ||
+             (std::fabs(f.waveBobOffsetRaw) > u.water.rippleAmplitude + 1e-5f ||
+              f.renderYRaw < u.water.elevationRaw + kVegetationFloatingWaterClearanceRaw - 1e-5f)) ||
             (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater ||
                             f.waveBobOffsetRaw != 0.0f || f.windSwayOffset != 0.0f ||
                             f.shorelineFoam != 0.0f)) ||
