@@ -16411,6 +16411,111 @@ void testMenuControllerLayoutMutatorTrimming() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuControllerConfigBackupAndPrefixTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_ctrl_cfg_backup_trim";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot);
+
+    SandboxRoot root = SandboxRoot::fromPath(tempRoot);
+    SandboxProfileStore store(root);
+    GameConfig seed;
+    seed.setFov(82);
+    seed.setHudEnabled(true);
+    upsertSetRecord(seed.script, "cl_custom", "val1", true);
+    upsertSetRecord(seed.script, "snd_music", "1", false);
+    store.saveConfig(seed);
+
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Blank / whitespace-only guards.
+    pp::require(!ctrl.backupConfig(" \t ").ok, "ctrl-cfg-backup-trim: backupConfig rejects blank");
+    pp::require(!ctrl.restoreConfig(" \t ").ok, "ctrl-cfg-backup-trim: restoreConfig rejects blank");
+    pp::require(!ctrl.deleteConfigBackup(" \t ").ok,
+                "ctrl-cfg-backup-trim: deleteConfigBackup rejects blank");
+    pp::require(!ctrl.configBackupExists(" \t "),
+                "ctrl-cfg-backup-trim: configBackupExists rejects blank");
+    pp::require(!ctrl.copyConfigBackup(" \t ", "dst").ok &&
+                    !ctrl.copyConfigBackup("src", " \t ").ok,
+                "ctrl-cfg-backup-trim: copyConfigBackup rejects blank args");
+    pp::require(!ctrl.renameConfigBackup(" \t ", "dst").ok &&
+                    !ctrl.renameConfigBackup("src", " \t ").ok,
+                "ctrl-cfg-backup-trim: renameConfigBackup rejects blank args");
+    pp::require(!ctrl.loadConfigBackupSummary(" \t ").has_value(),
+                "ctrl-cfg-backup-trim: loadConfigBackupSummary rejects blank");
+    pp::require(!ctrl.loadConfigBackup(" \t ").has_value(),
+                "ctrl-cfg-backup-trim: loadConfigBackup rejects blank");
+    pp::require(!ctrl.buildConfigBackupDiffViewModel(" \t ").has_value(),
+                "ctrl-cfg-backup-trim: buildConfigBackupDiffViewModel rejects blank");
+    pp::require(!ctrl.buildConfigBackupsDiffViewModel(" \t ", "b").has_value() &&
+                    !ctrl.buildConfigBackupsDiffViewModel("a", " \t ").has_value(),
+                "ctrl-cfg-backup-trim: buildConfigBackupsDiffViewModel rejects blank args");
+    pp::require(!ctrl.buildConfigBackupDefaultsDiffViewModel(" \t ").has_value(),
+                "ctrl-cfg-backup-trim: buildConfigBackupDefaultsDiffViewModel rejects blank");
+    pp::require(!ctrl.mergeConfigFromBackup(" \t ").ok,
+                "ctrl-cfg-backup-trim: mergeConfigFromBackup rejects blank");
+    pp::require(!ctrl.removeSettingsWithPrefix(" \t ").ok,
+                "ctrl-cfg-backup-trim: removeSettingsWithPrefix rejects blank");
+
+    // ASCII whitespace trimming across all config backup helpers.
+    pp::require(ctrl.backupConfig("  base  ").ok &&
+                    ctrl.lastStatusMessage() == "Backed up config to base" &&
+                    ctrl.configBackupExists("  base\t "),
+                "ctrl-cfg-backup-trim: backupConfig and configBackupExists trim name");
+    const auto summary = ctrl.loadConfigBackupSummary("  base  ");
+    pp::require(summary.has_value() && summary->valid && summary->name == "base",
+                "ctrl-cfg-backup-trim: loadConfigBackupSummary trims name");
+    pp::require(ctrl.loadConfigBackup("  base  ").has_value(),
+                "ctrl-cfg-backup-trim: loadConfigBackup trims name");
+    const auto diffVm = ctrl.buildConfigBackupDiffViewModel("  base  ");
+    pp::require(diffVm.has_value() && diffVm->title == "Config Differences vs base",
+                "ctrl-cfg-backup-trim: buildConfigBackupDiffViewModel trims name");
+    const auto defDiffVm = ctrl.buildConfigBackupDefaultsDiffViewModel("  base  ");
+    pp::require(defDiffVm.has_value() &&
+                    defDiffVm->title == "Config Backup Differences From Defaults: base",
+                "ctrl-cfg-backup-trim: buildConfigBackupDefaultsDiffViewModel trims name");
+
+    pp::require(ctrl.copyConfigBackup("  base  ", "  copy1  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied config backup base to copy1" &&
+                    ctrl.configBackupExists("copy1"),
+                "ctrl-cfg-backup-trim: copyConfigBackup trims args");
+    const auto pairDiffVm = ctrl.buildConfigBackupsDiffViewModel("  base  ", "  copy1  ");
+    pp::require(pairDiffVm.has_value() &&
+                    pairDiffVm->title == "Config Backup Differences: base vs copy1",
+                "ctrl-cfg-backup-trim: buildConfigBackupsDiffViewModel trims args");
+    pp::require(ctrl.renameConfigBackup("  copy1  ", "  alt  ").ok &&
+                    ctrl.lastStatusMessage() == "Renamed config backup copy1 to alt" &&
+                    !ctrl.configBackupExists("copy1") && ctrl.configBackupExists("alt"),
+                "ctrl-cfg-backup-trim: renameConfigBackup trims args");
+
+    // Prefix lookup & removal trimming.
+    pp::require(ctrl.settingKeysWithPrefix("  cl_  ").size() == 3u,
+                "ctrl-cfg-backup-trim: settingKeysWithPrefix trims prefix");
+    pp::require(ctrl.removeSettingsWithPrefix("  cl_  ").ok &&
+                    ctrl.lastStatusMessage() == "Removed 3 setting(s) with prefix cl_" &&
+                    ctrl.settingKeysWithPrefix("cl_").empty(),
+                "ctrl-cfg-backup-trim: removeSettingsWithPrefix trims prefix");
+
+    // Merge & restore from trimmed backup name.
+    pp::require(ctrl.mergeConfigFromBackup("  alt  ", true).ok &&
+                    ctrl.settingKeysWithPrefix("cl_").size() == 3u,
+                "ctrl-cfg-backup-trim: mergeConfigFromBackup trims name");
+    pp::require(ctrl.restoreConfig("  base  ").ok &&
+                    ctrl.lastStatusMessage() == "Restored config from base",
+                "ctrl-cfg-backup-trim: restoreConfig trims name");
+    pp::require(ctrl.deleteConfigBackup("  alt  ").ok &&
+                    ctrl.lastStatusMessage() == "Deleted config backup alt" &&
+                    !ctrl.configBackupExists("alt"),
+                "ctrl-cfg-backup-trim: deleteConfigBackup trims name");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16559,6 +16664,7 @@ int main(int argc, char** argv) {
         testMenuControllerSettingsAndBindLookupTrimming();
         testMenuControllerSettingAndBindMutatorTrimming();
         testMenuControllerLayoutMutatorTrimming();
+        testMenuControllerConfigBackupAndPrefixTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
