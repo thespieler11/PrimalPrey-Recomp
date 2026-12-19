@@ -13285,6 +13285,257 @@ void testMultiSpeciesMissionTriggerBriefingAndTrophyConsistency() {
     CHECK(trophyText.find("Species: Quetzalcoatlus (total=1, defeated=1, sedated=0, max=480.2 lb)") != std::string::npos);
 }
 
+void testShellHudPauseSnapshotControllerCouchPresetAndRevert() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "couch_sync_01";
+    entry.selection.title = "Couch Sync Hunt";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    driver.advanceFrame(0.05, RawFrameInput{}, noop);
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    // Open pause settings overlay and verify clean state across both prompt device families.
+    CHECK(driver.openSettings());
+    ShellHudViewState cleanKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(cleanKm.hasActivePause);
+    CHECK(cleanKm.settingsOpen);
+    CHECK(!cleanKm.settingsDirty);
+    CHECK(cleanKm.settingsDiffSummary.empty());
+    CHECK(cleanKm.pause.pendingSettingsDiff.empty());
+    CHECK(cleanKm.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+    CHECK(formatShellHudStatusLine(cleanKm).find("pending=[") == std::string::npos);
+
+    // Apply ControllerCouch preset plus an extra FOV edit while dirty.
+    applySettingsPreset(driver.settingsModel(), ShellSettingsPreset::ControllerCouch);
+    driver.settingsModel().setVerticalFovDegrees(72.0f);
+    CHECK(driver.settingsModel().isDirty());
+    const std::string expectedDiff = driver.settingsModel().diffSummaryLine();
+    CHECK(!expectedDiff.empty());
+
+    // Keyboard/Mouse view keeps footer, settingsDiffSummary, and PauseSnapshot::pendingSettingsDiff aligned.
+    ShellHudViewState dirtyKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(dirtyKm.settingsOpen && dirtyKm.settingsDirty);
+    CHECK(dirtyKm.settingsDiffSummary == expectedDiff);
+    CHECK(dirtyKm.pause.pendingSettingsDiff == expectedDiff);
+    CHECK(dirtyKm.pauseSettingsFooterText.find("Apply / Revert (" + expectedDiff + ")") != std::string::npos);
+    CHECK(formatShellHudStatusLine(dirtyKm).find("pending=[" + expectedDiff + "]") != std::string::npos);
+    CHECK(formatShellHudOverlaySummary(dirtyKm).find("pending: " + expectedDiff) != std::string::npos);
+
+    // Gamepad view keeps the same diff synchronization while updating prompt device labels.
+    ShellHudViewState dirtyPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(dirtyPad.promptDevice == PromptDeviceFamily::Gamepad);
+    CHECK(dirtyPad.settingsDiffSummary == expectedDiff);
+    CHECK(dirtyPad.pause.pendingSettingsDiff == expectedDiff);
+    CHECK(dirtyPad.pauseSettingsFooterText.find("Apply / Revert (" + expectedDiff + ")") != std::string::npos);
+
+    // Revert clears diff everywhere simultaneously without mutating committed shell display/controls.
+    const float committedFov = driver.controller().shell().display().verticalFovDegrees;
+    driver.settingsModel().revert();
+    CHECK(!driver.settingsModel().isDirty());
+    ShellHudViewState revertedKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(revertedKm.settingsOpen);
+    CHECK(!revertedKm.settingsDirty);
+    CHECK(revertedKm.settingsDiffSummary.empty());
+    CHECK(revertedKm.pause.pendingSettingsDiff.empty());
+    CHECK(revertedKm.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+    CHECK(formatShellHudStatusLine(revertedKm).find("pending=[") == std::string::npos);
+    CHECK(formatShellHudOverlaySummary(revertedKm).find("pending: ") == std::string::npos);
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, committedFov, 1e-4));
+}
+
+void testWin32DisplayModeTransitionsAndShutdownSummary() {
+    using namespace pp::app;
+
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_app_shell_display_mode_shutdown";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+    const std::filesystem::path iniPath = tmpDir / "settings.ini";
+    const std::string iniStr = iniPath.string();
+
+    const char* argv[] = {
+        "display_mode_host",
+        "--settings", iniStr.c_str(),
+        "--width", "1920",
+        "--height", "1080",
+        "--refresh", "144",
+        "--mode", "exclusive",
+        "--no-vsync",
+    };
+
+    AppShellWin32Host host;
+    const auto startup = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(startup.ok && !startup.exitEarly);
+
+    const RectPx monitorBounds{0, 0, 2560, 1440};
+    const RectPx monitorWorkArea{0, 0, 2560, 1400};
+
+    // ExclusiveFullscreen (already set by CLI, so first apply is a no-op)
+    // -> BorderlessFullscreen -> Windowed transition verification.
+    const DisplayMode sequence[] = {
+        DisplayMode::ExclusiveFullscreen,
+        DisplayMode::BorderlessFullscreen,
+        DisplayMode::Windowed,
+    };
+    for (std::size_t i = 0; i < 3; ++i) {
+        const DisplayMode mode = sequence[i];
+        host.driver().settingsModel().setDisplayMode(mode);
+        CHECK(host.applyWorkingSettings() == (i != 0));
+
+        const DisplayConfig disp = host.driver().controller().shell().display();
+        CHECK(disp.mode == mode);
+        const std::string modeStr = displayModeName(mode);
+        const std::string dispLine = formatDisplaySummaryLine(disp);
+        CHECK(dispLine.find("mode=" + modeStr) != std::string::npos);
+        CHECK(dispLine.find("res=1920x1080@144Hz") != std::string::npos);
+
+        const RectPx rect = computeWindowRect(disp, monitorWorkArea, monitorBounds);
+        CHECK(rect.valid());
+        if (mode == DisplayMode::Windowed) {
+            CHECK(rect.width() == 1920 && rect.height() == 1080);
+            CHECK(rect.left == 320 && rect.top == 160);
+        } else {
+            CHECK(rect.width() == 2560 && rect.height() == 1440);
+        }
+
+        const std::string previewShutdown = host.formatShutdownSummary(false, false);
+        CHECK(previewShutdown.find("settings=skipped") != std::string::npos);
+        CHECK(previewShutdown.find(dispLine) != std::string::npos);
+    }
+
+    // Also cycle back to ExclusiveFullscreen and BorderlessFullscreen via driver to confirm round-trip.
+    host.driver().settingsModel().setDisplayMode(DisplayMode::ExclusiveFullscreen);
+    CHECK(host.applyWorkingSettings());
+    CHECK(formatDisplaySummaryLine(host.driver().controller().shell().display())
+              .find("mode=ExclusiveFullscreen") != std::string::npos);
+
+    host.driver().settingsModel().setDisplayMode(DisplayMode::BorderlessFullscreen);
+    CHECK(host.applyWorkingSettings());
+    const std::string finalDispLine = formatDisplaySummaryLine(host.driver().controller().shell().display());
+    CHECK(finalDispLine.find("mode=BorderlessFullscreen") != std::string::npos);
+
+    // Shutdown with persistSettings=false returns true (no write error), reports
+    // settings=skipped, and does not create the INI file.
+    CHECK(host.shutdown(false));
+    CHECK(host.shouldQuit());
+    CHECK(!std::filesystem::exists(iniPath, ec));
+    CHECK(host.lastShutdownSummary().find("settings=skipped") != std::string::npos);
+    CHECK(host.lastShutdownSummary().find(finalDispLine) != std::string::npos);
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
+void testMenuNavWrapAroundAndHoverOverrideWithSettingsFocusLoss() {
+    using namespace pp::app;
+
+    ShellController ctrl;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "nav_wrap_01";
+    entry.selection.title = "Nav Wrap Trial";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    ctrl.setCatalog({entry});
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const double dt = 1.0 / 60.0;
+
+    // 1. MainMenu: settings overlay open, focus loss resets nav edge tracker cleanly.
+    CHECK(ctrl.activateMenuItemId("settings"));
+    CHECK(ctrl.isSettingsOpen());
+    RawFrameInput heldDownBlur{};
+    heldDownBlur.focused = false;
+    heldDownBlur.setKey(AppKey::Down, true);
+    heldDownBlur.setKey(AppKey::Enter, true);
+    const auto mainBlurRep = ctrl.advanceFrame(dt, heldDownBlur, noop);
+    CHECK(mainBlurRep.settingsOpen);
+    CHECK(mainBlurRep.activatedItemId.empty());
+    CHECK(!mainBlurRep.cancelled);
+    // Focus returns with Escape pressed to close settings overlay.
+    RawFrameInput esc{};
+    esc.focused = true;
+    esc.setKey(AppKey::Escape, true);
+    const auto closeMainSettings = ctrl.advanceFrame(dt, esc, noop);
+    CHECK(!closeMainSettings.settingsOpen);
+    CHECK(closeMainSettings.cancelled);
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+
+    // 2. ContractBriefing: wrap-around prev/next, mouse-hover override, and focus-loss edge reset.
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+    CHECK(!ctrl.activateMenuItemId("settings")); // settings overlay unsupported on briefing
+    CHECK(ctrl.menu().itemCount() == 2u);
+    CHECK(ctrl.menu().selectedIndex() == 0);
+
+    RawFrameInput idle{};
+    ctrl.advanceFrame(dt, idle, noop);
+
+    // Up wraps 0 -> 1.
+    RawFrameInput upKey{};
+    upKey.setKey(AppKey::Up, true);
+    ctrl.advanceFrame(dt, upKey, noop);
+    CHECK(ctrl.menu().selectedIndex() == 1);
+
+    // Down wraps 1 -> 0.
+    ctrl.advanceFrame(dt, idle, noop);
+    RawFrameInput downKey{};
+    downKey.setKey(AppKey::Down, true);
+    ctrl.advanceFrame(dt, downKey, noop);
+    CHECK(ctrl.menu().selectedIndex() == 0);
+
+    // Hover index 1 overrides focus; focus loss drops held Enter without activating.
+    ctrl.advanceFrame(dt, idle, noop);
+    ctrl.advanceFrame(dt, idle, noop, 1.0f, 1.0f, 1, false);
+    CHECK(ctrl.menu().selectedIndex() == 1);
+    RawFrameInput blurEnter{};
+    blurEnter.focused = false;
+    blurEnter.setKey(AppKey::Enter, true);
+    const auto briefBlur = ctrl.advanceFrame(dt, blurEnter, noop);
+    CHECK(briefBlur.stateAfter == AppState::ContractBriefing);
+    CHECK(briefBlur.activatedItemId.empty());
+
+    // Enter hunt -> complete -> TrophySummary.
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    pp::HuntSummary hs{};
+    hs.missionId = "nav_wrap_01";
+    hs.missionName = "Nav Wrap Trial";
+    hs.status = pp::MissionStatus::Succeeded;
+    CHECK(ctrl.shell().router().completeHunt(hs) == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+    CHECK(!ctrl.activateMenuItemId("settings")); // settings overlay unsupported on trophy summary
+    CHECK(ctrl.menu().itemCount() == 3u);
+    CHECK(ctrl.menu().selectedIndex() == 0);
+
+    // 3. TrophySummary: Up wraps 0 -> 2, hover overrides to 1, disabled item skipped, hover click activates briefing.
+    ctrl.advanceFrame(dt, idle, noop);
+    ctrl.advanceFrame(dt, upKey, noop);
+    CHECK(ctrl.menu().selectedIndex() == 2);
+
+    ctrl.advanceFrame(dt, idle, noop);
+    ctrl.advanceFrame(dt, idle, noop, 1.0f, 1.0f, 1, false);
+    CHECK(ctrl.menu().selectedIndex() == 1);
+
+    // Disable item 1 -> selection advances to item 2; re-enable -> hover-click returns to ContractBriefing.
+    CHECK(ctrl.menu().setItemEnabled(1, false));
+    CHECK(ctrl.menu().selectedIndex() == 2);
+    CHECK(ctrl.menu().setItemEnabled(1, true));
+    const auto hoverClick = ctrl.advanceFrame(dt, idle, noop, 1.0f, 1.0f, 1, true);
+    CHECK(hoverClick.activatedItemId == "briefing");
+    CHECK(hoverClick.stateAfter == AppState::ContractBriefing);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -13418,6 +13669,9 @@ int main(int argc, char** argv) {
             testWin32RawInputAttachPauseResumeFlow();
             testHeadlessScenarioHighRefreshCompetitiveUltrawide();
             testMultiSpeciesMissionTriggerBriefingAndTrophyConsistency();
+            testShellHudPauseSnapshotControllerCouchPresetAndRevert();
+            testWin32DisplayModeTransitionsAndShutdownSummary();
+            testMenuNavWrapAroundAndHoverOverrideWithSettingsFocusLoss();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

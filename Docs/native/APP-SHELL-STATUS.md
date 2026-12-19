@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5442` (`Run-AppShell.ps1 -Action build -Num 5442`): `Exit=0`, `9.64s` (after fixing `resume()`, `win32_window_msg::kDestroy`, and inline SSS `set key "value"` syntax; prior runs: build `5438` failed compile, build `5439` `Exit=0`, CTest `5440` `80/81`, CTest `5441` `1/2`).
-- Full CTest `5443` (`Run-AppShell.ps1 -Action test -Num 5443`): `Exit=0`, `81/81` tests passed (`100%`, `20.54s` elapsed / `20.48s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5446` (`Run-AppShell.ps1 -Action build -Num 5446`): `Exit=0`, `9.71s` (prior: build `5444` `Exit=0` `9.99s`, CTest `5445` `80/81` with 2 assertion fixes in `testWin32DisplayModeTransitionsAndShutdownSummary`).
+- Full CTest `5447` (`Run-AppShell.ps1 -Action test -Num 5447`): `Exit=0`, `81/81` tests passed (`100%`, `20.62s` elapsed / `20.55s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_hud_bridge.hpp` + `pause_snapshot.hpp` test verifying `buildShellHudViewState` keeps `pauseSettingsFooterText`, `settingsDiffSummary`, and `PauseSnapshot::pendingSettingsDiff` synchronized across `ControllerCouch` preset edits and `revert()`.
-2. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `displayModeName` / `formatDisplaySummaryLine` / `formatShutdownSummary` consistency after `ExclusiveFullscreen` <-> `BorderlessFullscreen` <-> `Windowed` transitions with `persistRequested=false`.
-3. Add a `menu_nav.hpp` + `shell_controller.hpp` test verifying keyboard wrap-around and mouse-hover focus override on `TrophySummary` and `ContractBriefing` when `settings` overlay toggles open and closes with focus loss.
+1. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `PauseMenu` -> `restartHunt()` -> `Loading` -> `LiveHunt` -> `TrophySummary` -> `replay` cue history ordering and `setMaxHistory` rollover when `settings` overlay is reverted first.
+2. Add a `field_session_bridge.hpp` + `app_shell.hpp` test verifying multi-step `advanceAppShellWithFieldSession` preserves crouch-overrides-sprint, zoom-scaled sensitivity, and single-consumption reload/fire edges at `120 Hz` and `240 Hz`.
+3. Add a `win32_window_pump.hpp` + `win32_display.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_SIZE` minimize/restore sequences keep `computeWindowRect` centered on multi-monitor secondary bounds without mutating `prevClientWidth`/`prevClientHeight`.
