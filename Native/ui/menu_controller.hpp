@@ -1028,6 +1028,111 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns unique active layout modes in script order (last-wins per target).
+    std::vector<std::string> layoutModes() const {
+        try {
+            return store_.loadConfig().layoutModes();
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Returns unique active layout screenRefs in script order (last-wins per target).
+    std::vector<std::string> layoutScreenRefs() const {
+        try {
+            return store_.loadConfig().layoutScreenRefs();
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Updates the screenRef of an existing `layout` directive for <target> in
+    // sandbox config.cfg while preserving its mode.
+    TransitionResult setLayoutScreenRef(std::string_view target,
+                                        std::string_view newScreenRef) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(target)) {
+            return failAndTrace(cur, cur, "set_layout_screen", target,
+                                "layout target must not be empty");
+        }
+        if (!hasNonWhitespace(newScreenRef)) {
+            return failAndTrace(cur, cur, "set_layout_screen", target,
+                                "layout screenRef must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.setLayoutScreenRef(target, newScreenRef, false)) {
+                return failAndTrace(cur, cur, "set_layout_screen", target,
+                                    "layout not found for target: " + std::string(target));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_layout_screen", target, ex.what());
+        }
+        lastStatus_ = "Set layout screenRef for " + std::string(target) + " to " +
+                      std::string(newScreenRef);
+        recordTrace(cur, cur, "set_layout_screen", target, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Copies the active `layout` directive for <sourceTarget> to <destTarget>
+    // in sandbox config.cfg.
+    TransitionResult copyLayoutDirective(std::string_view sourceTarget,
+                                         std::string_view destTarget) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(sourceTarget)) {
+            return failAndTrace(cur, cur, "copy_layout", sourceTarget,
+                                "layout source target must not be empty");
+        }
+        if (!hasNonWhitespace(destTarget)) {
+            return failAndTrace(cur, cur, "copy_layout", destTarget,
+                                "layout destination target must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.copyLayout(sourceTarget, destTarget)) {
+                return failAndTrace(cur, cur, "copy_layout", sourceTarget,
+                                    "layout not found for target: " +
+                                        std::string(sourceTarget));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_layout", sourceTarget, ex.what());
+        }
+        lastStatus_ = "Copied layout from " + std::string(sourceTarget) + " to " +
+                      std::string(destTarget);
+        recordTrace(cur, cur, "copy_layout", destTarget, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all `layout` directives matching <mode> from sandbox config.cfg.
+    TransitionResult removeLayoutsForMode(std::string_view mode) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(mode)) {
+            return failAndTrace(cur, cur, "remove_layouts_for_mode", mode,
+                                "layout mode must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t removed = 0;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.removeLayoutsForMode(mode);
+            if (removed == 0) {
+                return failAndTrace(cur, cur, "remove_layouts_for_mode", mode,
+                                    "no layouts found for mode: " + std::string(mode));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remove_layouts_for_mode", mode, ex.what());
+        }
+        lastStatus_ = "Removed " + std::to_string(removed) +
+                      " layout directive(s) for mode " + std::string(mode);
+        recordTrace(cur, cur, "remove_layouts_for_mode", mode, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Removes all `layout` directives referencing <screenRef> from sandbox config.cfg.
     TransitionResult removeLayoutsForScreenRef(std::string_view screenRef) {
         const ScreenId cur = flow_.currentScreen();
@@ -1425,6 +1530,41 @@ public:
                         "expected '<target>=<mode>' payload for set_layout_mode");
                 }
                 return setLayoutMode(target, newMode);
+            }
+            if (actionId == "set_layout_screen") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<target>=<screenRef>' payload for set_layout_screen");
+                }
+                const std::string_view target = payload.substr(0, eq);
+                const std::string_view newScreenRef = payload.substr(eq + 1);
+                if (!hasNonWhitespace(target) || !hasNonWhitespace(newScreenRef)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<target>=<screenRef>' payload for set_layout_screen");
+                }
+                return setLayoutScreenRef(target, newScreenRef);
+            }
+            if (actionId == "copy_layout") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<sourceTarget>=<destTarget>' payload for copy_layout");
+                }
+                const std::string_view src = payload.substr(0, eq);
+                const std::string_view dst = payload.substr(eq + 1);
+                if (!hasNonWhitespace(src) || !hasNonWhitespace(dst)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<sourceTarget>=<destTarget>' payload for copy_layout");
+                }
+                return copyLayoutDirective(src, dst);
+            }
+            if (actionId == "remove_layouts_for_mode") {
+                return removeLayoutsForMode(payload);
             }
             if (actionId == "remove_layouts_for_screen") {
                 return removeLayoutsForScreenRef(payload);

@@ -1182,6 +1182,98 @@ inline bool setLayoutMode(SaveScript& script,
     return false;
 }
 
+// Returns unique active layout modes in script order (last-wins per target).
+inline std::vector<std::string> findLayoutModes(const SaveScript& script) {
+    std::vector<std::string> result;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (std::find(result.begin(), result.end(), rec.mode) == result.end()) {
+            result.push_back(rec.mode);
+        }
+    }
+    return result;
+}
+
+// Returns unique active layout screenRefs in script order (last-wins per target).
+inline std::vector<std::string> findLayoutScreenRefs(const SaveScript& script) {
+    std::vector<std::string> result;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (std::find(result.begin(), result.end(), rec.screenRef) == result.end()) {
+            result.push_back(rec.screenRef);
+        }
+    }
+    return result;
+}
+
+// Updates the screenRef of the last matching `layout` record for <target> while
+// preserving its mode. Returns false if target not found.
+inline bool setLayoutScreenRef(SaveScript& script,
+                               std::string_view target,
+                               std::string_view newScreenRef,
+                               bool quoted = false) {
+    require(!target.empty(), "layout target must not be empty");
+    require(!newScreenRef.empty(), "layout screenRef must not be empty");
+    detail::validateNoLineBreakOrNull(newScreenRef,
+                                      "layout screenRef contains illegal character");
+    if (quoted) {
+        for (unsigned char c : newScreenRef) {
+            require(c != '"', "layout screenRef contains illegal character");
+        }
+    } else {
+        for (unsigned char c : newScreenRef) {
+            require(c > 0x20u && c != 0x7Fu,
+                    "layout screenRef contains illegal character");
+        }
+    }
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == target) {
+            it->args[2].text = std::string(newScreenRef);
+            it->args[2].quoted = quoted;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Copies the last-wins `layout` record for <sourceTarget> to <destTarget>,
+// preserving mode, screenRef, and quoting style. Returns false if source not found.
+inline bool copyLayoutRecord(SaveScript& script,
+                             std::string_view sourceTarget,
+                             std::string_view destTarget) {
+    require(!sourceTarget.empty(), "layout source target must not be empty");
+    require(!destTarget.empty(), "layout destination target must not be empty");
+    const auto src = getLastLayoutRecord(script, sourceTarget);
+    if (!src.has_value()) {
+        return false;
+    }
+    bool quoted = false;
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == sourceTarget) {
+            quoted = it->args[1].quoted || it->args[2].quoted;
+            break;
+        }
+    }
+    upsertLayoutRecord(script, src->mode, destTarget, src->screenRef, quoted);
+    return true;
+}
+
+// Removes all `layout` records matching <mode> while preserving other layouts,
+// `set`, `bind`, and comments.
+inline std::size_t removeLayoutsForMode(SaveScript& script,
+                                        std::string_view mode) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [mode](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::layout &&
+                                  entry.args.size() == 3u &&
+                                  entry.args[0].text == mode;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
+}
+
 // Removes all `layout` records referencing <screenRef> while preserving other
 // layouts, `set`, `bind`, and comments.
 inline std::size_t removeLayoutsForScreenRef(SaveScript& script,
@@ -1517,6 +1609,12 @@ struct GameConfig {
     std::vector<std::string> targetsForLayoutScreenRef(std::string_view screenRef) const {
         return findLayoutTargetsForScreenRef(script, screenRef);
     }
+    std::vector<std::string> layoutModes() const {
+        return findLayoutModes(script);
+    }
+    std::vector<std::string> layoutScreenRefs() const {
+        return findLayoutScreenRefs(script);
+    }
     void setLayout(std::string_view mode,
                    std::string_view target,
                    std::string_view screenRef,
@@ -1526,8 +1624,19 @@ struct GameConfig {
     bool setLayoutMode(std::string_view target, std::string_view newMode) {
         return pp::profile::setLayoutMode(script, target, newMode);
     }
+    bool setLayoutScreenRef(std::string_view target,
+                            std::string_view newScreenRef,
+                            bool quoted = false) {
+        return pp::profile::setLayoutScreenRef(script, target, newScreenRef, quoted);
+    }
+    bool copyLayout(std::string_view sourceTarget, std::string_view destTarget) {
+        return copyLayoutRecord(script, sourceTarget, destTarget);
+    }
     bool removeLayout(std::string_view target) {
         return removeLayoutRecord(script, target);
+    }
+    std::size_t removeLayoutsForMode(std::string_view mode) {
+        return pp::profile::removeLayoutsForMode(script, mode);
     }
     std::size_t removeLayoutsForScreenRef(std::string_view screenRef) {
         return pp::profile::removeLayoutsForScreenRef(script, screenRef);

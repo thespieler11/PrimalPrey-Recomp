@@ -8052,6 +8052,167 @@ void testLayoutQueriesModeAndScreenRefRemoval() {
             "trace recorded set_layout_mode and remove_layouts_for_screen");
 }
 
+void testLayoutScreenRefCopyAndModeRemoval() {
+    using namespace pp;
+    // Free functions on SaveScript.
+    SaveScript script;
+    profile::upsertSetRecord(script, "last_hunter", "Jordan", true);
+    profile::upsertBindRecord(script, "f", "use", {}, true);
+    profile::upsertLayoutRecord(script, "s", "screen:mainmenu", "mainmenu.scr", false);
+    profile::upsertLayoutRecord(script, "s", "gameinfo", "screens.scr:windialog", false);
+    profile::upsertLayoutRecord(script, "h", "gameinfo", "screens.scr:trophyroominfo", true);
+    profile::upsertLayoutRecord(script, "sm", "dialog:entername", "screens.scr:GetHunterName", false);
+
+    // findLayoutModes / findLayoutScreenRefs use last-wins order.
+    const auto modes = profile::findLayoutModes(script);
+    require(modes.size() == 3u && modes[0] == "s" && modes[1] == "h" && modes[2] == "sm",
+            "findLayoutModes returns unique last-wins modes in script order");
+    const auto refs = profile::findLayoutScreenRefs(script);
+    require(refs.size() == 3u && refs[0] == "mainmenu.scr" &&
+                refs[1] == "screens.scr:trophyroominfo" &&
+                refs[2] == "screens.scr:GetHunterName",
+            "findLayoutScreenRefs returns unique last-wins screenRefs in script order");
+
+    // setLayoutScreenRef preserves mode and validates input.
+    require(profile::setLayoutScreenRef(script, "gameinfo", "screens.scr:missiondialog", true),
+            "setLayoutScreenRef returns true when target exists");
+    auto updated = profile::getLastLayoutRecord(script, "gameinfo");
+    require(updated.has_value() && updated->mode == "h" &&
+                updated->screenRef == "screens.scr:missiondialog",
+            "setLayoutScreenRef preserves mode and updates screenRef");
+    require(!profile::setLayoutScreenRef(script, "missing:target", "screens.scr:credits"),
+            "setLayoutScreenRef returns false when target missing");
+
+    bool threwBadRef = false;
+    try {
+        profile::setLayoutScreenRef(script, "gameinfo", "screens.scr:bad ref");
+    } catch (const std::exception&) {
+        threwBadRef = true;
+    }
+    require(threwBadRef, "setLayoutScreenRef rejects whitespace when unquoted");
+
+    // copyLayoutRecord duplicates last-wins record with quoting preserved.
+    require(profile::copyLayoutRecord(script, "gameinfo", "gameinfo_copy"),
+            "copyLayoutRecord returns true when source exists");
+    auto copied = profile::getLastLayoutRecord(script, "gameinfo_copy");
+    require(copied.has_value() && copied->mode == "h" &&
+                copied->screenRef == "screens.scr:missiondialog",
+            "copyLayoutRecord copies mode and screenRef");
+    require(!profile::copyLayoutRecord(script, "missing:src", "dst"),
+            "copyLayoutRecord returns false when source missing");
+
+    // removeLayoutsForMode removes matching records and preserves set/bind/other layouts.
+    require(profile::removeLayoutsForMode(script, "h") == 2u,
+            "removeLayoutsForMode removes both h layout records");
+    require(profile::removeLayoutsForMode(script, "zz") == 0u,
+            "removeLayoutsForMode returns 0 when mode absent");
+    require(!profile::hasLayoutTarget(script, "gameinfo_copy"),
+            "removeLayoutsForMode removed gameinfo_copy");
+    require(profile::hasLayoutTarget(script, "screen:mainmenu"),
+            "removeLayoutsForMode preserved s layout");
+    require(profile::getLastSetValue(script, "last_hunter").value_or("") == "Jordan",
+            "removeLayoutsForMode preserved set records");
+    require(profile::hasBindKey(script, "f"),
+            "removeLayoutsForMode preserved bind records");
+
+    // GameConfig wrappers.
+    profile::GameConfig cfg;
+    cfg.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+    cfg.setLayout("s", "screen:mission_select", "screens.scr:choosemission");
+    cfg.setLayout("sm", "dialog:entername", "screens.scr:GetHunterName");
+    require(cfg.layoutModes().size() == 2u, "GameConfig::layoutModes");
+    require(cfg.layoutScreenRefs().size() == 3u, "GameConfig::layoutScreenRefs");
+    require(cfg.setLayoutScreenRef("screen:mission_select", "screens.scr:credits"),
+            "GameConfig::setLayoutScreenRef");
+    require(cfg.layoutForTarget("screen:mission_select")->screenRef == "screens.scr:credits",
+            "GameConfig::setLayoutScreenRef updated screenRef");
+    require(cfg.copyLayout("dialog:entername", "dialog:confirm"),
+            "GameConfig::copyLayout");
+    require(cfg.layoutForTarget("dialog:confirm")->mode == "sm",
+            "GameConfig::copyLayout preserved mode");
+    require(cfg.removeLayoutsForMode("sm") == 2u,
+            "GameConfig::removeLayoutsForMode removed both sm records");
+
+    // MenuController helpers and dispatchAction shortcuts.
+    ScopedTempDir tmp("layout_screen_copy_mode");
+    auto root = profile::SandboxRoot::fromPath(tmp.dir);
+    profile::SandboxProfileStore store(root);
+    ui::CareerCatalog catalog;
+    ui::ScreenFlowTrace trace;
+    ui::MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    require(ctrl.setLayoutDirective("s", "screen:mainmenu", "mainmenu.scr").ok,
+            "seed mainmenu layout");
+    require(ctrl.setLayoutDirective("sm", "dialog:entername", "screens.scr:GetHunterName").ok,
+            "seed entername layout");
+    require(ctrl.setLayoutDirective("h", "gameinfo", "screens.scr:trophyroominfo").ok,
+            "seed gameinfo layout");
+
+    require(ctrl.layoutModes().size() == 3u, "ctrl.layoutModes returns 3 modes");
+    require(ctrl.layoutScreenRefs().size() == 3u, "ctrl.layoutScreenRefs returns 3 refs");
+
+    // set_layout_screen dispatch action & validation errors.
+    require(!ctrl.dispatchAction("set_layout_screen", "gameinfo").ok,
+            "set_layout_screen rejects missing '='");
+    require(!ctrl.dispatchAction("set_layout_screen", " =screens.scr:credits").ok,
+            "set_layout_screen rejects blank target");
+    require(!ctrl.dispatchAction("set_layout_screen", "gameinfo= ").ok,
+            "set_layout_screen rejects blank screenRef");
+    require(!ctrl.setLayoutScreenRef("missing:target", "screens.scr:credits").ok,
+            "setLayoutScreenRef fails on missing target");
+    require(ctrl.dispatchAction("set_layout_screen", "gameinfo=screens.scr:missiondialog").ok,
+            "set_layout_screen succeeds");
+    require(ctrl.layoutForTarget("gameinfo")->screenRef == "screens.scr:missiondialog",
+            "persisted layout screenRef updated");
+    require(ctrl.layoutForTarget("gameinfo")->mode == "h",
+            "persisted layout mode preserved");
+
+    // copy_layout dispatch action & validation errors.
+    require(!ctrl.dispatchAction("copy_layout", "gameinfo").ok,
+            "copy_layout rejects missing '='");
+    require(!ctrl.dispatchAction("copy_layout", " =dst").ok,
+            "copy_layout rejects blank source");
+    require(!ctrl.dispatchAction("copy_layout", "gameinfo= ").ok,
+            "copy_layout rejects blank dest");
+    require(!ctrl.copyLayoutDirective("missing:src", "dst").ok,
+            "copyLayoutDirective fails on missing source");
+    require(ctrl.dispatchAction("copy_layout", "gameinfo=gameinfo_backup").ok,
+            "copy_layout succeeds");
+    require(ctrl.hasLayoutTarget("gameinfo_backup"),
+            "copy_layout created destination target");
+    require(ctrl.layoutForTarget("gameinfo_backup")->screenRef == "screens.scr:missiondialog",
+            "copy_layout preserved screenRef");
+
+    // remove_layouts_for_mode dispatch action & validation errors.
+    require(!ctrl.removeLayoutsForMode(" ").ok,
+            "removeLayoutsForMode rejects blank mode");
+    require(!ctrl.dispatchAction("remove_layouts_for_mode", "zz").ok,
+            "remove_layouts_for_mode fails when mode absent");
+    require(ctrl.dispatchAction("remove_layouts_for_mode", "h").ok,
+            "remove_layouts_for_mode succeeds");
+    require(!ctrl.hasLayoutTarget("gameinfo") && !ctrl.hasLayoutTarget("gameinfo_backup"),
+            "remove_layouts_for_mode removed all h layouts");
+    require(ctrl.hasLayoutTarget("screen:mainmenu") && ctrl.hasLayoutTarget("dialog:entername"),
+            "remove_layouts_for_mode preserved other layouts");
+
+    // Verify trace recorded all three actions.
+    bool sawSetScreen = false;
+    bool sawCopy = false;
+    bool sawRemoveMode = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "set_layout_screen" && entry.ok) {
+            sawSetScreen = true;
+        } else if (entry.actionId == "copy_layout" && entry.ok) {
+            sawCopy = true;
+        } else if (entry.actionId == "remove_layouts_for_mode" && entry.ok) {
+            sawRemoveMode = true;
+        }
+    }
+    require(sawSetScreen && sawCopy && sawRemoveMode,
+            "trace recorded set_layout_screen, copy_layout, and remove_layouts_for_mode");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8129,6 +8290,7 @@ int main(int argc, char** argv) {
         testLayoutRecordHelpersAndGameConfig();
         testMenuControllerLayoutDirectives();
         testLayoutQueriesModeAndScreenRefRemoval();
+        testLayoutScreenRefCopyAndModeRemoval();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
