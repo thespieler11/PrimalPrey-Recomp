@@ -1,5 +1,34 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SPlayer` stealth/scent profile & `CoverScent = 0.0f`, `SClientPhysics` walk/run base, and `SPlayer` eye-level crouch interpolation)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer` stealth/scent profile `0x004B6C81..0x004B6D7D` (writes `[profile+0x0c]` noise via `0x00409108`, `[profile+0x08]` visibility via `0x00409168`, `[profile+0x04]` scent via `0x00409138`):
+    - Stationary (`0x00572C40 == 0`): noise & visibility = `0.2f` (`0x3e4ccccd` @ `0x004B6D05`, `0x004B6D1C`).
+    - Walking (`0x00410EE0` bit `0x02 == 0`): noise & visibility = `0.5f` (`0x3f000000` @ `0x004B6CEF`, `0x004B6CFC`).
+    - Running (`0x00410EE0` bit `0x02 != 0`): noise & visibility = `0.9f` (`0x3f666666` @ `0x004B6CD9`, `0x004B6CE6`).
+    - `Crouching` (`0x00411000` bit `0x400 != 0`): visibility *= `0.5f` (`0x005C1F6C` @ `0x004B6D4C..0x004B6D61`).
+    - `CoverScent` (equipment ID `0x2a` @ `0x0046A727`, sets `[SPlayer+0x1fc] = 1` @ `0x004AFBC3`): sets scent = `0.0f` (@ `0x004B6D26..0x004B6D39`), vs normal `0.1f` (`0x3dcccccd` @ `0x004B6D3B`).
+  - `SClientPhysics` `0x0042AEBD..0x0042AFB8`:
+    - Move/turn base: `10.0f` (`0x005C16B8`, running bit `0x02`) and `5.0f` (`0x005C16B4`, walking).
+    - Confirmed `0x00411000` is the `Crouching` getter (bit `0x400`, matching `Crouching` setter `0x00411C70`), so `kClientPhysicsTiltScaleAlt = 0.3f` applies while crouching.
+  - `SPlayer` / `SZoneActor` eye-level setter `0x0040E947` (`[this+0x100]` current, `[this+0xC8]` stand/max; getters `0x00408DD0`/`0x0042A420`):
+    - Init/standing: `2.0f` (`0x005C4390` @ `0x004AEE27`, `0x004B20B7`); crouch-exit: `1.9f` (`0x005C4398` @ `0x004B30FB`); crouch-event: `0.5f` (`0x005C4394` @ `0x004B20A3`).
+    - Per-frame crouch/stand interpolation (`0x00427205..0x0042733A`): target = `stand * 0.61f` (`0x005C1648`), rate = `2.5f` units/sec (`0x005C1644`).
+- **Changed:**
+  - `Native/core/wildlife.hpp`: replaced `kCoverScentMultiplierPlaceholder` (`0.5f`) with `kOriginalCoverScentMultiplier = 0.0f` and added `kOriginalPlayerStealthIdle`, `kOriginalPlayerStealthWalk`, `kOriginalPlayerStealthRun`, `kOriginalPlayerCrouchVisibilityMultiplier`, and `kOriginalPlayerBaseScent`.
+  - `Native/core/field_session.hpp`: switched `FieldPlayerConfig::coverScentMultiplier` default to `kOriginalCoverScentMultiplier` (`0.0f`).
+  - `Native/core/ground_walk.hpp`: labeled `0x00411000` as `Crouching` bit `0x400`, added `kClientPhysicsMoveBaseWalk`/`kClientPhysicsMoveBaseRun`, `kOriginalPlayerInitEyeLevel`/`kOriginalPlayerCrouchExitEyeLevel`/`kOriginalPlayerCrouchEventEyeLevel`/`kOriginalPlayerCrouchEyeRatio`/`kOriginalPlayerEyeTransitionSpeed`, and `stepOriginalPlayerEyeLevel(...)`.
+  - `Native/tests/field_runtime_tests.cpp`: updated `CoverScent` assertion to `kOriginalCoverScentMultiplier` (`0.0f`), added default-`CoverScent` `FieldSession` scent-suppression test, and verified new stealth/eye-level/walk-run constants and `stepOriginalPlayerEyeLevel`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3076` (`x64 Release build`): failed (`flatGround` undeclared in new test block); fixed in `3077`.
+  - `3077` (`x64 Release build`): `Exit=0`, `9.68s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3078` (`x64 Release test`): failed (`78/79`, `#76 field_runtime_synthetic` segfault due to missing mission objective in new test block); fixed in `3079`.
+  - `3079` (`x64 Release build`): `Exit=0`, `9.59s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3080` (`x64 Release test`): `Exit=0`, `21.32s` (`21.26s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3081` (`Win32 Release build`): `Exit=0`, `10.16s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3082` (`Win32 Release test`): `Exit=0`, `1.6s` (`1.53s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Switching `ground_walk.hpp` shell defaults (`kDefaultStandEyeHeight`/`kDefaultCrouchEyeHeight`/`kDefaultEyeHeightTransitionSpeed`) and `field_session.hpp` shell noise/visibility defaults without breaking unit-scale expectations in existing tests; `SPlayer` slope/water-depth limits; weapon fire rates/magazine/reload/zoom; wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Port `SClientPhysics` proximity clamp `0x0042B29F..0x0042B3CC`, turn-step epsilon `0x0042B05A`, and identify `0x0079E0E4`/`0x0079E0E8`)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - Identified indirect float helpers called by `SClientPhysics` and `SD3D6Parser`:

@@ -466,17 +466,30 @@ inline WildlifeWeaponEmotionMods resolveWildlifeWeaponEmotion(const WildlifeSpec
     };
 }
 
-// Reduces player scentLevel when CoverScent equipment (Equip.sss) is active.
-// PLACEHOLDER: pending PrimalPrey.exe parity — exact reduction multiplier is not yet extracted from original-1.0.0.1.bin.
-inline constexpr float kCoverScentMultiplierPlaceholder = 0.5f;
+// Verified SPlayer stealth/scent profile constants from original-1.0.0.1.bin
+// (SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278):
+//   - 0x004B6C81..0x004B6D7D sets [profile+0x0c] (noise) and [profile+0x08] (visibility):
+//       stationary = 0.2f (0x3e4ccccd @ 0x004B6D05, 0x004B6D1C)
+//       walking    = 0.5f (0x3f000000 @ 0x004B6CEF, 0x004B6CFC)
+//       running    = 0.9f (0x3f666666 @ 0x004B6CD9, 0x004B6CE6; 0x00410EE0 bit 0x02)
+//       crouching  = visibility *= 0.5f (0x005C1F6C @ 0x004B6D4C..0x004B6D61; 0x00411000 bit 0x400)
+//   - 0x004B6D26..0x004B6D43 sets [profile+0x04] (scent):
+//       CoverScent ([SPlayer+0x1fc] != 0) -> 0.0f (@ 0x004B6D2F)
+//       normal                            -> 0.1f (0x3dcccccd @ 0x004B6D3B)
+inline constexpr float kOriginalPlayerStealthIdle = 0.2f;
+inline constexpr float kOriginalPlayerStealthWalk = 0.5f;
+inline constexpr float kOriginalPlayerStealthRun = 0.9f;
+inline constexpr float kOriginalPlayerCrouchVisibilityMultiplier = 0.5f;
+inline constexpr float kOriginalPlayerBaseScent = 0.1f;
+inline constexpr float kOriginalCoverScentMultiplier = 0.0f;
 
 inline void applyCoverScentToStimulus(WildlifePlayerStimulus& stimulus,
                                       bool coverScentActive,
-                                      float multiplier = kCoverScentMultiplierPlaceholder) noexcept {
+                                      float multiplier = kOriginalCoverScentMultiplier) noexcept {
     if (!coverScentActive) return;
     const float clamped = (std::isfinite(multiplier) && multiplier >= 0.0f)
                               ? (multiplier <= 1.0f ? multiplier : 1.0f)
-                              : kCoverScentMultiplierPlaceholder;
+                              : kOriginalCoverScentMultiplier;
     stimulus.scentLevel *= clamped;
 }
 

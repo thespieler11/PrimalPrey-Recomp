@@ -141,7 +141,9 @@ inline constexpr bool shouldTriggerOutOfBoundsMessage(std::uint32_t collisionFla
 // deadzone, range, and arc-angle constants from original-1.0.0.1.bin
 // (SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278).
 inline constexpr float kClientPhysicsTurnRateScale = 40.0f;       // 0x005C16D0 @ 0x0042AF93, 0x0042AFA8
-inline constexpr float kClientPhysicsTiltScaleAlt = 0.3f;         // 0x3E99999A @ 0x0042AF9C (when 0x411000 != 0)
+inline constexpr float kClientPhysicsMoveBaseWalk = 5.0f;         // 0x005C16B4 @ 0x0042AEC5 (0x00410EE0 bit 0x02 == 0)
+inline constexpr float kClientPhysicsMoveBaseRun = 10.0f;         // 0x005C16B8 @ 0x0042AEBD (0x00410EE0 bit 0x02 != 0)
+inline constexpr float kClientPhysicsTiltScaleAlt = 0.3f;         // 0x3E99999A @ 0x0042AF9C (when Crouching 0x00411000 bit 0x400 != 0)
 inline constexpr float kClientPhysicsTiltScaleDefault = 0.5f;     // 0x3F000000 @ 0x0042AFB1, 0x0042AFBD
 inline constexpr double kClientPhysicsTurnDeadzone = 0.05;        // 0x005C16C8 @ 0x0042AFE1
 inline constexpr double kClientPhysicsTurnStepEpsilon = 0.0001;   // 0x005C10B8 @ 0x0042B05A
@@ -151,6 +153,46 @@ inline constexpr float kClientPhysicsSpeedBase = 100.0f;          // 0x005C16A8 
 inline constexpr float kClientPhysicsSpeedMinRange = 50.0f;       // 100.0f / 2.0f @ 0x0042B2CB..0x0042B2D7
 inline constexpr float kClientPhysicsSpeedMaxRange = 70.0f;       // 100.0f * 0.7f @ 0x0042B2DA..0x0042B2E6 (0x005C16D4)
 inline constexpr float kClientPhysicsArcRefHalfAngleDeg = 45.0f;  // 180.0f - 45.0f - 90.0f @ 0x0042B3E8..0x0042B3F4
+
+// Verified SPlayer / SZoneActor eye-level constants from original-1.0.0.1.bin:
+//   - setter 0x0040E947 writes [this+0x100] (current) and raises [this+0xC8] (stand/max)
+//   - getters: 0x00408DD0 returns [this+0x100], 0x0042A420 returns [this+0xC8]
+//   - 0x004AEE27 / 0x004B20B7: 2.0f (0x005C4390) SPlayer init/standing eye level
+//   - 0x004B30FB: 1.9f (0x005C4398) eye level when exiting crouch
+//   - 0x004B20A3: 0.5f (0x005C4394) crouching event eye level
+//   - 0x00427205..0x0042733A: per-frame crouch target = stand * 0.61f (0x005C1648),
+//     transition speed = 2.5f units/s (0x005C1644)
+inline constexpr float kOriginalPlayerInitEyeLevel = 2.0f;
+inline constexpr float kOriginalPlayerCrouchExitEyeLevel = 1.9f;
+inline constexpr float kOriginalPlayerCrouchEventEyeLevel = 0.5f;
+inline constexpr float kOriginalPlayerCrouchEyeRatio = 0.61f;
+inline constexpr float kOriginalPlayerEyeTransitionSpeed = 2.5f;
+
+// Mirrors 0x00427205..0x0042733A crouch/stand eye-level interpolation toward standEye * 0.61f
+// (crouching) or standEye (standing) at 2.5f units/sec.
+inline float stepOriginalPlayerEyeLevel(float currentEye,
+                                        float standEye,
+                                        bool crouching,
+                                        float dtSeconds) noexcept {
+    if (!std::isfinite(currentEye) || !std::isfinite(standEye) || !std::isfinite(dtSeconds) ||
+        dtSeconds < 0.0f) {
+        return currentEye;
+    }
+    const float delta = dtSeconds * kOriginalPlayerEyeTransitionSpeed;
+    if (crouching) {
+        const float target = standEye * kOriginalPlayerCrouchEyeRatio;
+        if (currentEye > target) {
+            const float next = currentEye - delta;
+            return (next > target) ? next : target;
+        }
+        return target;
+    }
+    if (currentEye < standEye) {
+        const float next = currentEye + delta;
+        return (next < standEye) ? next : standEye;
+    }
+    return standEye;
+}
 
 // Mirrors 0x0042B049..0x0042B065: returns true when |turnStepDeg| > 0.0001 (rotation applied).
 inline bool shouldApplyClientPhysicsTurnStep(float turnStepDeg) noexcept {

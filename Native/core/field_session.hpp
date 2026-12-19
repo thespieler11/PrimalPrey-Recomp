@@ -368,7 +368,7 @@ struct FieldPlayerConfig {
     float chargeContactDamage = 35.0f;       // PLACEHOLDER: fallback when speciesAttackDamage == 0 (>= 0)
     bool useSpeciesAttackDamage = true;      // Dinosaurs.sss AttackDamage (scaled via SPlayer::vtable[27])
     bool useExeDamageScale = true;           // SPlayer::vtable[27] (0x004B605E) /2000.0f scaling to player.maxHealth
-    float coverScentMultiplier = kCoverScentMultiplierPlaceholder; // PLACEHOLDER: Equip.sss CoverScent multiplier
+    float coverScentMultiplier = kOriginalCoverScentMultiplier; // Verified 0.0f: SPlayer 0x004B6D26..0x004B6D39
     float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
     float standVisibility = 1.0f;
     float crouchVisibility = 0.55f;

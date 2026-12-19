@@ -2126,7 +2126,8 @@ object MappingDevice {
         pp::applyCoverScentToStimulus(stim, false);
         FR_REQUIRE_NEAR(stim.scentLevel, 1.0, 1e-6);
         pp::applyCoverScentToStimulus(stim, cover->reducesPlayerScent);
-        FR_REQUIRE_NEAR(stim.scentLevel, pp::kCoverScentMultiplierPlaceholder, 1e-6);
+        FR_REQUIRE_NEAR(stim.scentLevel, pp::kOriginalCoverScentMultiplier, 1e-6);
+        FR_REQUIRE_NEAR(stim.scentLevel, 0.0, 1e-6);
 
         const std::string dinoText = R"(
 object Dinosaur {
@@ -4451,6 +4452,73 @@ OBJECT TestDino:Dinosaur
         const float fullCirc = static_cast<float>(2.0 * 3.14159265358979323846 * 10.0);
         FR_REQUIRE_NEAR(pp::computeClientPhysicsArcDegrees(10.0f, fullCirc), 360.0, 1e-3);
         FR_REQUIRE_NEAR(pp::computeClientPhysicsArcDegrees(0.0f, 10.0f), 0.0, 1e-6);
+
+        // SClientPhysics walk/run move base (0x0042AEBD..0x0042AEC5) and SPlayer stealth/scent profile (0x004B6C81..0x004B6D7D).
+        FR_REQUIRE_NEAR(pp::kClientPhysicsMoveBaseWalk, 5.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsMoveBaseRun, 10.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerStealthIdle, 0.2, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerStealthWalk, 0.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerStealthRun, 0.9, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchVisibilityMultiplier, 0.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerBaseScent, 0.1, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalCoverScentMultiplier, 0.0, 1e-6);
+
+        // SPlayer / SZoneActor eye-level constants & crouch interpolation (0x00427205..0x0042733A, 0x004AEE27, 0x004B20A3..0x004B30FB).
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerInitEyeLevel, 2.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchExitEyeLevel, 1.9, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchEventEyeLevel, 0.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchEyeRatio, 0.61, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPlayerEyeTransitionSpeed, 2.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(2.0f, 2.0f, true, 0.1f), 1.75, 1e-5);
+        FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(2.0f, 2.0f, true, 1.0f), 1.22, 1e-5);
+        FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(1.22f, 2.0f, false, 0.1f), 1.47, 1e-5);
+        FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(1.22f, 2.0f, false, 1.0f), 2.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(1.5f, 2.0f, true, -0.1f), 1.5, 1e-5);
+
+        // Default FieldSession CoverScent multiplier (0.0f) fully suppresses downwind scent detection.
+        {
+            pp::WildlifeSpeciesTuning smellerDef{};
+            smellerDef.speciesId = 3u;
+            smellerDef.sightRange = 0.0f;
+            smellerDef.hearingRange = 0.0f;
+            smellerDef.scentRange = 40.0f;
+            smellerDef.scentAwarenessRate = 1.0f;
+            smellerDef.awarenessDecayPerSecond = 0.0f;
+
+            pp::FieldAnimalSpawn spDef{};
+            spDef.actorId = 803u;
+            spDef.position = pp::Point{0.0f, 0.0f, 15.0f};
+            spDef.species = smellerDef;
+
+            pp::FieldSessionConfig defCfg{};
+            defCfg.wildlife.windDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            defCfg.wildlife.windStrength = 1.0f;
+            pp::FieldObjectiveSpec defObj{};
+            defObj.id = "track_def";
+            defObj.role = pp::ObjectiveRole::Required;
+            defObj.targetCount = 1u;
+            defCfg.mission.objectives = {defObj};
+            FR_REQUIRE_NEAR(defCfg.player.coverScentMultiplier, 0.0, 1e-6);
+
+            pp::FieldSessionInput defIn{};
+            defIn.player.present = true;
+            defIn.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+            defIn.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+            defIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            defIn.player.coverScentActive = true;
+
+            pp::FieldSession sessDef(defCfg, {spDef});
+            const auto flatDef = [](float, float) noexcept -> pp::GroundSample {
+                pp::GroundSample g{};
+                g.valid = true;
+                g.groundY = 0.0f;
+                return g;
+            };
+            const auto rDef = sessDef.step(defIn, 0.1f, flatDef);
+            FR_REQUIRE(!rDef.animalSteps.empty());
+            FR_REQUIRE(!rDef.animalSteps[0].wildlife.smelledPlayer);
+            FR_REQUIRE_NEAR(rDef.animalSteps[0].wildlife.scentSignal, 0.0, 1e-6);
+        }
 
         // Verify applyWildlifeShot populates SDinosaur::vtable[27] derived outputs.
         pp::WildlifeAgent agent{};
