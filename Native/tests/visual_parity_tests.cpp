@@ -11277,6 +11277,40 @@ void testDinoBaitDeployAndVocalTimerSanitizationSynthetic() {
           "stepDinoVocalTimer ignores negative dtSec");
 }
 
+void testTimeOfDayLightingWeatherSanitizationSynthetic() {
+    using namespace pp::visuals;
+
+    WeatherSimulationState badWeather{};
+    badWeather.precipitation = std::numeric_limits<float>::quiet_NaN();
+    badWeather.lightningFlash = std::numeric_limits<float>::infinity();
+
+    const TimeOfDayLighting lit = evaluateTimeOfDayLighting(720, &badWeather);
+    for (std::size_t i = 0; i < 3; ++i) {
+        check(std::isfinite(lit.clearColor[i]) && lit.clearColor[i] >= 0.0f && lit.clearColor[i] <= 1.0f,
+              "evaluateTimeOfDayLighting clearColor stays finite and in [0,1] on NaN/Inf weather");
+        check(std::isfinite(lit.sunColor[i]) && lit.sunColor[i] >= 0.0f && lit.sunColor[i] <= 1.0f,
+              "evaluateTimeOfDayLighting sunColor stays finite and in [0,1] on NaN/Inf weather");
+        check(std::isfinite(lit.ambientColor[i]) && lit.ambientColor[i] >= 0.0f && lit.ambientColor[i] <= 1.0f,
+              "evaluateTimeOfDayLighting ambientColor stays finite and in [0,1] on NaN/Inf weather");
+    }
+
+    const TimeOfDayLighting baseline = evaluateTimeOfDayLighting(720, nullptr);
+    check(approx(lit.clearColor[0], baseline.clearColor[0]) &&
+              approx(lit.clearColor[1], baseline.clearColor[1]) &&
+              approx(lit.clearColor[2], baseline.clearColor[2]),
+          "evaluateTimeOfDayLighting treats NaN/Inf weather fields as 0");
+
+    pp::StockTodFogEvaluation fog{};
+    fog.fogConfigured = true;
+    fog.rgb8 = {188, 246, 255};
+    const TimeOfDayLighting fogLit = evaluateTimeOfDayLightingFromStockFog(720, fog, &badWeather);
+    const TimeOfDayLighting fogBase = evaluateTimeOfDayLightingFromStockFog(720, fog, nullptr);
+    for (std::size_t i = 0; i < 3; ++i) {
+        check(std::isfinite(fogLit.clearColor[i]) && approx(fogLit.clearColor[i], fogBase.clearColor[i]),
+              "evaluateTimeOfDayLightingFromStockFog clearColor stays finite on NaN/Inf weather");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11414,6 +11448,7 @@ int main(int argc, char** argv) {
         testDinoVocalTimerAndLookTrackSanitizationSynthetic();
         testEquipDeployAndStepFrameCursorSanitizationSynthetic();
         testDinoBaitDeployAndVocalTimerSanitizationSynthetic();
+        testTimeOfDayLightingWeatherSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

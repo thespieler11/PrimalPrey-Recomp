@@ -1261,8 +1261,14 @@ inline TimeOfDayLighting evaluateTimeOfDayLighting(std::int32_t minuteOfDay,
 
     const float sinEl = std::sin(out.sunElevationRad);
     const float daylight = celestial.daylightFactor;
-    const float rainDim = weather ? (1.0f - 0.35f * std::clamp(weather->precipitation, 0.0f, 1.0f)) : 1.0f;
-    const float flashBoost = weather ? (0.65f * std::clamp(weather->lightningFlash, 0.0f, 1.0f)) : 0.0f;
+    const float safePrecip = (weather && std::isfinite(weather->precipitation))
+        ? std::clamp(weather->precipitation, 0.0f, 1.0f)
+        : 0.0f;
+    const float safeFlash = (weather && std::isfinite(weather->lightningFlash))
+        ? std::clamp(weather->lightningFlash, 0.0f, 1.0f)
+        : 0.0f;
+    const float rainDim = 1.0f - 0.35f * safePrecip;
+    const float flashBoost = 0.65f * safeFlash;
 
     const float baseR = static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f;
     const float baseG = static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f;
@@ -1301,8 +1307,14 @@ inline TimeOfDayLighting evaluateTimeOfDayLightingFromStockFog(
     std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
     TimeOfDayLighting out = evaluateTimeOfDayLighting(minuteOfDay, weather, todGate);
     if (stockFog.fogConfigured) {
-        const float rainDim = weather ? (1.0f - 0.35f * std::clamp(weather->precipitation, 0.0f, 1.0f)) : 1.0f;
-        const float flashBoost = weather ? (0.65f * std::clamp(weather->lightningFlash, 0.0f, 1.0f)) : 0.0f;
+        const float safePrecip = (weather && std::isfinite(weather->precipitation))
+            ? std::clamp(weather->precipitation, 0.0f, 1.0f)
+            : 0.0f;
+        const float safeFlash = (weather && std::isfinite(weather->lightningFlash))
+            ? std::clamp(weather->lightningFlash, 0.0f, 1.0f)
+            : 0.0f;
+        const float rainDim = 1.0f - 0.35f * safePrecip;
+        const float flashBoost = 0.65f * safeFlash;
         out.clearColor = {
             std::clamp(static_cast<float>(stockFog.rgb8[0]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
             std::clamp(static_cast<float>(stockFog.rgb8[1]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),

@@ -71,13 +71,12 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4603`: `Exit=0`, `Elapsed=6.94s` (`PreyVisualParityTests` rebuilt cleanly; prior build `4601`: `Exit=0`, `Elapsed=7.14s`).
-- Full CTest `4604`: **81/81 passed (100%)** in `20.95s` (`Exit=0 Elapsed=21.02`).
-- Hardened deployable bait/mine state and dino vocal timer:
-  - `equip_visuals.hpp`: fixed `evaluateDinoBaitDeploy` to decrement `remainingAfter` when `remainingCount > 0` and clamp `remainingAfter` to `0` when `remainingCount <= 0` (matching `evaluateStasisMineDeploy`), updated `DinoBaitVisualState::deploy()` to assign `res.remainingAfter`, clamped negative `initialCount` to `0` in `DinoBaitVisualState::reset` / `StasisMineVisualState::reset`, and saturated `StasisMineVisualState::deployedCount` at `INT32_MAX`.
-  - `water_anim.hpp`: rejected negative `dtSec` (`dtSec <= 0.0f`) in `stepDinoVocalTimer` so backward dt cannot inflate vocal timers.
-  - `visual_parity_tests.cpp`: added `testDinoBaitDeployAndVocalTimerSanitizationSynthetic()` and aligned `testEquipDeployParitySynthetic()` with clamped `remainingAfter == 0`.
-- Previous: Build `4597` / full CTest `4598` (**81/81 passed**, `21.65s`) — hardened stasis mine deploy, shrink arc timer, and step-frame cursor bounds.
+- Build `4607`: `Exit=0`, `Elapsed=6.71s` (`PreyVisualParityTests` rebuilt cleanly; prior attempt `4605` caught unqualified `StockTodFogEvaluation` in the new test).
+- Full CTest `4608`: **81/81 passed (100%)** in `20.37s` (`Exit=0 Elapsed=20.43`).
+- Sanitized TOD lighting weather inputs:
+  - `weather_sky.hpp`: guarded `weather->precipitation` and `weather->lightningFlash` with `std::isfinite(...)` before `std::clamp(..., 0.0f, 1.0f)` in both `evaluateTimeOfDayLighting` and `evaluateTimeOfDayLightingFromStockFog` so `NaN`/`Inf` weather fields cannot poison `clearColor`, `sunColor`, or `ambientColor`.
+  - `visual_parity_tests.cpp`: added `testTimeOfDayLightingWeatherSanitizationSynthetic()`.
+- Previous: Build `4603` / full CTest `4604` (**81/81 passed**, `20.95s`) — hardened deployable bait/mine state and dino vocal timer.
 - Prior: Build `4590` / full CTest `4591` (**81/81 passed**, `21.24s`) — sanitized weather simulation drift/wind, render descriptor output, thunder cue gating, and box wrap helpers.
 - Prior: Build `4586` / full CTest `4587` (**81/81 passed**, `20.45s`) — sanitized draw-batcher camera distances, flora billboard alpha, and dino effective speed.
 - Prior: Build `4582` / full CTest `4583` (**81/81 passed**, `20.55s`) — sanitized equip and model submission camera distances.
