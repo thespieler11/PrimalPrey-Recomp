@@ -6304,6 +6304,53 @@ void testEquipHudQueryTimersAndFireGateSynthetic() {
           "charge fire gate allows when cooled down and charge >= cost");
 }
 
+void testEquipAndWeaponInitDefaultsSynthetic() {
+    using namespace pp::visuals;
+
+    // SDECrosshair::vtable[1] (0x0043FB67) vs shared equip vtable[1] (0x0045F1F0)
+    const EquipActorInitDefaults xhair = makeCrosshairInitDefaults();
+    check(xhair.scale == 16.0f && xhair.skinName == "Normal",
+          "crosshair init defaults use 16.0f scale and Normal skin");
+    check(xhair.lockedTarget == -1 && xhair.alphaScale == 1.0f && xhair.enabled == 1,
+          "crosshair init starts enabled with lockedTarget=-1 and alphaScale=1.0f");
+    for (std::int32_t slot : xhair.barSlots) {
+        check(slot == 0, "crosshair init zeroes bar slot");
+    }
+
+    const EquipActorInitDefaults equip = makeEquipInitDefaults();
+    check(equip.scale == 16.0f && equip.skinName == "Normal",
+          "shared equip init defaults use 16.0f scale and Normal skin");
+    check(equip.lockedTarget == -1 && equip.alphaScale == 1.0f && equip.enabled == 0,
+          "shared equip init starts disabled with lockedTarget=-1 and alphaScale=1.0f");
+
+    // Per-weapon vtable[1] bindings
+    const WeaponInitBinding rail = resolveWeaponInitBinding("SDWRail");
+    check(rail.hasLoopSound && rail.soundGroup == "Weapon" && rail.soundName == "ws-railgun-loop",
+          "SDWRail vtable[1] binds ws-railgun-loop sound");
+
+    const WeaponInitBinding rifle = resolveWeaponInitBinding("SDWRifle");
+    check(rifle.loadsScopeWhenFlagged && rifle.scopeGroup == "ModelFiles" &&
+              rifle.scopeCategory == "Equipment" && rifle.scopeModel == "Scope",
+          "SDWRifle vtable[1] binds ModelFiles/Equipment/Scope");
+
+    const WeaponInitBinding shrink = resolveWeaponInitBinding("SDWShrink");
+    check(shrink.loadsArcModel && shrink.arcCategory == "Weapons" && shrink.arcModel == "shrink_arc",
+          "SDWShrink vtable[1] binds Weapons/shrink_arc");
+
+    const WeaponInitBinding stasis = resolveWeaponInitBinding("SDWStasis");
+    check(stasis.setsOwnerFlag88 && !stasis.hasLoopSound && !stasis.loadsArcModel,
+          "SDWStasis vtable[1] sets owner flag +0x88");
+
+    const WeaponInitBinding tranqr = resolveWeaponInitBinding("SDWTranqR");
+    check(tranqr.loadsScopeWhenFlagged && tranqr.setsOffsetE0_3c && tranqr.offsetE0_3c == -4.0f,
+          "SDWTranqR vtable[1] binds scope and sets offset -4.0f");
+
+    const WeaponInitBinding unknown = resolveWeaponInitBinding("SDWUnknown");
+    check(!unknown.hasLoopSound && !unknown.loadsScopeWhenFlagged && !unknown.loadsArcModel &&
+              !unknown.setsOwnerFlag88 && !unknown.setsOffsetE0_3c,
+          "unknown weapon class returns empty init binding");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6400,6 +6447,7 @@ int main(int argc, char** argv) {
         testDinoTickDamageAndCommandsSynthetic();
         testEquipBarMeterAndCrosshairVtableSynthetic();
         testEquipHudQueryTimersAndFireGateSynthetic();
+        testEquipAndWeaponInitDefaultsSynthetic();
     }
 
     if (g_failures != 0) {

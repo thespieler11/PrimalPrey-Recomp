@@ -804,4 +804,109 @@ inline bool isEquipFireOrUseBlocked(const EquipFireGateInput& in) noexcept {
     return in.currentCharge < in.shotChargeCost;
 }
 
+// ---------------------------------------------------------------------------
+// Verified crosshair, shared equipment & per-weapon vtable[1] init defaults
+//   - SDECrosshair::vtable[1] (0x0043FB67, vt=0x005C1B30):
+//       model  "ModelFiles"/"Weapons"/"Crosshair" (0x005F1B0C/0x005F1B04/0x005F1AF8)
+//       scale  16.0f (0x41800000 at 0x0043FBF2), skin "Normal" (0x005F1B18)
+//       [+0x5c] = -1, [+0x28..+0x48] = 0, [+0x50] = 1.0f, [+0x60..+0x64] = 0, [+0x14] = 1
+//   - SDEDinoBait/SDEStasisMine/SDW*::vtable[1] (0x0045F1F0):
+//       same actor defaults (scale 16.0f at 0x0045F29E, skin "Normal" at 0x005F3844,
+//       [+0x5c] = -1, [+0x28..+0x48] = 0, [+0x50] = 1.0f, [+0x60..+0x62] = 0)
+//       EXCEPT [+0x14] = 0 (starts hidden/unequipped at 0x0045F3B1).
+//   - Per-weapon vtable[1] bindings:
+//       SDWRail   (0x00463D3B): registers loop sound "Weapon"/"ws-railgun-loop" (0x005F3E18/0x005F3E08)
+//       SDWRifle  (0x00464C6A): if [+0x198]!=0 loads scope "ModelFiles"/"Equipment"/"Scope" (0x005F4100/0x005F40F4/0x005F40EC)
+//       SDWShrink (0x004656FA): loads arc model "Weapons"/"shrink_arc" (0x005F4320/0x005F4314)
+//       SDWStasis (0x004663D6): sets owner flag [owner+0x88] = 1 (0x004663FD)
+//       SDWTranqR (0x0046689D): sets [[+0xe0]+0x3c] = -4.0f (0xc0800000 at 0x004668EA), scope overlay if [+0x198]!=0
+// ---------------------------------------------------------------------------
+inline constexpr float kStockEquipInitActorScale = 16.0f;           // 0x41800000
+inline constexpr std::string_view kStockEquipInitSkinName = "Normal";
+inline constexpr std::int32_t kStockEquipInitLockedTarget = -1;     // 0xffffffff
+inline constexpr float kStockEquipInitAlphaScale = 1.0f;            // 0x3f800000
+inline constexpr float kStockTranqRifleInitOffset = -4.0f;          // 0xc0800000 (0x004668EA)
+
+inline constexpr std::string_view kStockCrosshairModelGroup = "ModelFiles";
+inline constexpr std::string_view kStockCrosshairModelCategory = "Weapons";
+inline constexpr std::string_view kStockCrosshairModelName = "Crosshair";
+
+inline constexpr std::string_view kStockWeaponScopeModelGroup = "ModelFiles";
+inline constexpr std::string_view kStockWeaponScopeModelCategory = "Equipment";
+inline constexpr std::string_view kStockWeaponScopeModelName = "Scope";
+
+inline constexpr std::string_view kStockRailgunLoopSoundGroup = "Weapon";
+inline constexpr std::string_view kStockRailgunLoopSoundName = "ws-railgun-loop";
+
+inline constexpr std::string_view kStockShrinkArcCategory = "Weapons";
+inline constexpr std::string_view kStockShrinkArcModelName = "shrink_arc";
+
+struct EquipActorInitDefaults {
+    float scale = kStockEquipInitActorScale;                    // 0x517930 arg
+    std::string_view skinName = kStockEquipInitSkinName;        // 0x517840 / 0x517d20
+    std::int32_t lockedTarget = kStockEquipInitLockedTarget;    // [this+0x5c]
+    std::array<std::int32_t, 9> barSlots{};                     // [this+0x28..+0x48]
+    float alphaScale = kStockEquipInitAlphaScale;               // [this+0x50]
+    std::uint16_t flag60 = 0;                                   // [this+0x60]
+    std::uint16_t flag62 = 0;                                   // [this+0x62]
+    std::uint16_t flag64 = 0;                                   // [this+0x64] (crosshair)
+    std::int32_t enabled = 0;                                   // [this+0x14]
+};
+
+inline constexpr EquipActorInitDefaults makeCrosshairInitDefaults() noexcept {
+    EquipActorInitDefaults out{};
+    out.enabled = 1; // 0x0043FCCC
+    return out;
+}
+
+inline constexpr EquipActorInitDefaults makeEquipInitDefaults() noexcept {
+    EquipActorInitDefaults out{};
+    out.enabled = 0; // 0x0045F3B1
+    return out;
+}
+
+struct WeaponInitBinding {
+    bool hasLoopSound = false;
+    std::string_view soundGroup{};
+    std::string_view soundName{};
+    bool loadsScopeWhenFlagged = false;
+    std::string_view scopeGroup{};
+    std::string_view scopeCategory{};
+    std::string_view scopeModel{};
+    bool loadsArcModel = false;
+    std::string_view arcCategory{};
+    std::string_view arcModel{};
+    bool setsOwnerFlag88 = false;
+    bool setsOffsetE0_3c = false;
+    float offsetE0_3c = 0.0f;
+};
+
+inline constexpr WeaponInitBinding resolveWeaponInitBinding(std::string_view className) noexcept {
+    WeaponInitBinding out{};
+    if (className == "SDWRail") {
+        out.hasLoopSound = true;
+        out.soundGroup = kStockRailgunLoopSoundGroup;
+        out.soundName = kStockRailgunLoopSoundName;
+    } else if (className == "SDWRifle") {
+        out.loadsScopeWhenFlagged = true;
+        out.scopeGroup = kStockWeaponScopeModelGroup;
+        out.scopeCategory = kStockWeaponScopeModelCategory;
+        out.scopeModel = kStockWeaponScopeModelName;
+    } else if (className == "SDWShrink") {
+        out.loadsArcModel = true;
+        out.arcCategory = kStockShrinkArcCategory;
+        out.arcModel = kStockShrinkArcModelName;
+    } else if (className == "SDWStasis") {
+        out.setsOwnerFlag88 = true;
+    } else if (className == "SDWTranqR") {
+        out.loadsScopeWhenFlagged = true;
+        out.scopeGroup = kStockWeaponScopeModelGroup;
+        out.scopeCategory = kStockWeaponScopeModelCategory;
+        out.scopeModel = kStockWeaponScopeModelName;
+        out.setsOffsetE0_3c = true;
+        out.offsetE0_3c = kStockTranqRifleInitOffset;
+    }
+    return out;
+}
+
 } // namespace pp::visuals
