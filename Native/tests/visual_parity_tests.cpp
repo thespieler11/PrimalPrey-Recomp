@@ -12044,6 +12044,68 @@ void testWaterAndWeaponAnimDoublePromotionSynthetic() {
           "WeaponAnimMachine::step completes Fire cleanly with tiny dt in double");
 }
 
+void testCelestialAndTodLightingDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. buildCelestialObjectDraws computes horizon fade and precipitation attenuation in double.
+    CelestialBodyState cel{};
+    cel.sunVisible = true;
+    cel.sunElevationRad = 0.075f; // midpoint of [-0.05, 0.20] -> horizonFade == 0.5
+    cel.sunDirection = {0.0f, 0.0749f, 0.9972f};
+    cel.moonVisible = true;
+    cel.moonElevationRad = 0.20f; // horizonFade == 1.0
+    cel.moonDirection = {0.0f, 0.1987f, -0.9801f};
+
+    const auto drawsClear = buildCelestialObjectDraws(cel, 0.0f);
+    check(drawsClear.size() == 2u, "buildCelestialObjectDraws emits both sun and moon when visible");
+    if (drawsClear.size() == 2u) {
+        check(std::fabs(drawsClear[0].opacity - 0.5f) < 1e-5f,
+              "buildCelestialObjectDraws sun opacity is 0.5 at horizon fade midpoint");
+        check(std::fabs(drawsClear[1].opacity - 1.0f) < 1e-5f,
+              "buildCelestialObjectDraws moon opacity is 1.0 at full horizon fade");
+    }
+
+    const auto drawsRain = buildCelestialObjectDraws(cel, 1.0f);
+    check(drawsRain.size() == 2u, "buildCelestialObjectDraws keeps both bodies at precip=1.0");
+    if (drawsRain.size() == 2u) {
+        check(std::fabs(drawsRain[0].opacity - 0.15f) < 1e-5f,
+              "buildCelestialObjectDraws attenuates sun opacity in double under full rain");
+        check(std::fabs(drawsRain[1].opacity - 0.30f) < 1e-5f,
+              "buildCelestialObjectDraws attenuates moon opacity in double under full rain");
+    }
+
+    // Non-finite precipitation sanitizes to 0.0 (no attenuation).
+    const auto drawsNaN = buildCelestialObjectDraws(
+        cel, std::numeric_limits<float>::quiet_NaN());
+    check(drawsNaN.size() == 2u && std::fabs(drawsNaN[1].opacity - 1.0f) < 1e-5f,
+          "buildCelestialObjectDraws sanitizes NaN precipitation to 0.0");
+
+    // 2. evaluateTimeOfDayLighting sanitizes non-finite weather fields and matches double reference.
+    WeatherSimulationState badWeather{};
+    badWeather.precipitation = std::numeric_limits<float>::infinity();
+    badWeather.lightningFlash = -std::numeric_limits<float>::infinity();
+    const TimeOfDayLighting litClean = evaluateTimeOfDayLighting(720, nullptr);
+    const TimeOfDayLighting litBad = evaluateTimeOfDayLighting(720, &badWeather);
+    check(std::fabs(litClean.clearColor[0] - litBad.clearColor[0]) < 1e-6f &&
+              std::fabs(litClean.sunColor[1] - litBad.sunColor[1]) < 1e-6f &&
+              std::fabs(litClean.ambientColor[2] - litBad.ambientColor[2]) < 1e-6f,
+          "evaluateTimeOfDayLighting sanitizes non-finite weather inputs identically to clear");
+
+    // 3. evaluateTimeOfDayLightingFromStockFog applies rainDim and flashBoost in double.
+    pp::StockTodFogEvaluation fog{};
+    fog.fogConfigured = true;
+    fog.rgb8 = {200, 100, 50};
+    WeatherSimulationState storm{};
+    storm.precipitation = 1.0f;
+    storm.lightningFlash = 0.0f;
+    const TimeOfDayLighting litFog = evaluateTimeOfDayLightingFromStockFog(720, fog, &storm);
+    const double rainDim = 1.0 - 0.35;
+    check(std::fabs(litFog.clearColor[0] - static_cast<float>(200.0 / 255.0 * rainDim)) < 1e-6f &&
+              std::fabs(litFog.clearColor[1] - static_cast<float>(100.0 / 255.0 * rainDim)) < 1e-6f &&
+              std::fabs(litFog.clearColor[2] - static_cast<float>(50.0 / 255.0 * rainDim)) < 1e-6f,
+          "evaluateTimeOfDayLightingFromStockFog applies double rainDim to stock fog RGB");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12198,6 +12260,7 @@ int main(int argc, char** argv) {
         testWindAndCelestialDoublePromotionSynthetic();
         testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic();
         testWaterAndWeaponAnimDoublePromotionSynthetic();
+        testCelestialAndTodLightingDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

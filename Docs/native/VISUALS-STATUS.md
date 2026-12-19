@@ -71,15 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4659`: `Exit=0`, `Elapsed=7.45s` (`PreyVisualParityTests` rebuilt cleanly; prior build `4657` passed too, and CTest `4658` caught the `0.999999f + 1e-6f < 1.0` IEEE-754 float literal in the new test, switched to `std::nextafter(1.0f, 0.0f) + 1e-7f`).
-- Full CTest `4660`: **81/81 passed (100%)** in `20.47s` (`Exit=0 Elapsed=20.53`).
-- Promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`:
-  - `WaterSurfaceState::shorelineFoamFactor` and `WaterSurfaceState::reflectionFactor`: promoted `std::sin`, wave product, and Schlick Fresnel blend to `double` before clamping/casting to `float`.
-  - `buildWaterReflectionParams`: promoted Fresnel tint blend between `waterFogRgb` and `sky.lighting.clearColor` to `double`.
-  - `computeFloatingWaterY`: compares probe step in `double` and saturates near `FLT_MAX` instead of overflowing to `+Inf`.
-  - `evaluateVegetationBillboardAlpha`: computes LOD fade start/span and interpolation in `double`.
-  - `WeaponAnimMachine::normalizedTime` and `WeaponAnimMachine::step`: compute ratio and `clipTimeSec + dt` in `double` before comparing against `dur` and clamping to `float`.
-  - `visual_parity_tests.cpp`: added `testWaterAndWeaponAnimDoublePromotionSynthetic()`.
+- Build `4661`: `Exit=0`, `Elapsed=7.1s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4662`: **81/81 passed (100%)** in `20.97s` (`Exit=0 Elapsed=21.04`).
+- Promoted `weather_sky.hpp` celestial draw and time-of-day lighting math to `double`:
+  - `buildCelestialObjectDraws`: computes precipitation clamp, `weatherFade`, `horizonFade`, and sun/moon opacity products in `double` before clamping/casting to `float`.
+  - `evaluateTimeOfDayLighting`: computes `sinEl`, `rainDim`, `flashBoost`, `warmth`, and clear/sun/ambient RGB channels in `double` before clamping/casting to `float`.
+  - `evaluateTimeOfDayLightingFromStockFog`: computes `rainDim`, `flashBoost`, and stock fog RGB blending in `double` before clamping/casting to `float`.
+  - `visual_parity_tests.cpp`: added `testCelestialAndTodLightingDoublePromotionSynthetic()`.
+- Previous: Build `4659` / full CTest `4660` (**81/81 passed**, `20.47s`) — promoted `water_anim.hpp` water reflection/foam/LOD and `WeaponAnimMachine` math to `double`.
 - Previous: Build `4655` / full CTest `4656` (**81/81 passed**, `21.67s`) — promoted `draw_batcher.hpp` flora phase & validator math to `double`, and sanitized wind in `zone_visuals.hpp`.
 - Previous: Build `4652` / full CTest `4653` (**81/81 passed**, `21.21s`) — promoted `WindState` and `evaluateCelestialArc` math to `double` in `weather_sky.hpp`.
 - Previous: Build `4647` / full CTest `4648` (**81/81 passed**, `20.41s`) — promoted `ShrinkArc`, cooldown, and `CoverScent` timers to `double` in `equip_visuals.hpp`.

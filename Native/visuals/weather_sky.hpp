@@ -1261,22 +1261,23 @@ inline std::vector<CelestialObjectDrawDesc> buildCelestialObjectDraws(
     float precipitation = 0.0f) {
     std::vector<CelestialObjectDrawDesc> out;
     out.reserve(2);
-    const float precipClamped = std::isfinite(precipitation)
-        ? std::clamp(precipitation, 0.0f, 1.0f)
-        : 0.0f;
-    const float weatherFade = 1.0f - 0.70f * precipClamped;
+    const double precipClamped = std::isfinite(precipitation)
+        ? std::clamp(static_cast<double>(precipitation), 0.0, 1.0)
+        : 0.0;
+    const double weatherFade = 1.0 - 0.70 * precipClamped;
 
     auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
         return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
     };
-    auto horizonFade = [](float elevationRad) noexcept {
+    auto horizonFade = [](float elevationRad) noexcept -> double {
         // Smooth fade from 0 at -0.05 rad (~-2.9 deg) to 1 at +0.20 rad (~+11.5 deg).
-        return std::clamp((elevationRad + 0.05f) / 0.25f, 0.0f, 1.0f);
+        return std::clamp((static_cast<double>(elevationRad) + 0.05) / 0.25, 0.0, 1.0);
     };
 
     if (celestial.sunVisible && std::isfinite(celestial.sunElevationRad) &&
         allFinite3(celestial.sunDirection)) {
-        const float op = std::clamp(horizonFade(celestial.sunElevationRad) * weatherFade, 0.0f, 1.0f);
+        const float op = static_cast<float>(
+            std::clamp(horizonFade(celestial.sunElevationRad) * weatherFade, 0.0, 1.0));
         if (op > 0.0f) {
             CelestialObjectDrawDesc desc{};
             desc.type = CelestialObjectType::Sun;
@@ -1289,7 +1290,8 @@ inline std::vector<CelestialObjectDrawDesc> buildCelestialObjectDraws(
     }
     if (celestial.moonVisible && std::isfinite(celestial.moonElevationRad) &&
         allFinite3(celestial.moonDirection)) {
-        const float op = std::clamp(horizonFade(celestial.moonElevationRad) * weatherFade, 0.0f, 1.0f);
+        const float op = static_cast<float>(
+            std::clamp(horizonFade(celestial.moonElevationRad) * weatherFade, 0.0, 1.0));
         if (op > 0.0f) {
             CelestialObjectDrawDesc desc{};
             desc.type = CelestialObjectType::Moon;
@@ -1331,38 +1333,38 @@ inline TimeOfDayLighting evaluateTimeOfDayLighting(std::int32_t minuteOfDay,
     out.sunAzimuthRad = celestial.sunAzimuthRad;
     out.sunDirection = celestial.sunDirection;
 
-    const float sinEl = std::sin(out.sunElevationRad);
-    const float daylight = celestial.daylightFactor;
-    const float safePrecip = (weather && std::isfinite(weather->precipitation))
-        ? std::clamp(weather->precipitation, 0.0f, 1.0f)
-        : 0.0f;
-    const float safeFlash = (weather && std::isfinite(weather->lightningFlash))
-        ? std::clamp(weather->lightningFlash, 0.0f, 1.0f)
-        : 0.0f;
-    const float rainDim = 1.0f - 0.35f * safePrecip;
-    const float flashBoost = 0.65f * safeFlash;
+    const double sinEl = std::sin(static_cast<double>(out.sunElevationRad));
+    const double daylight = static_cast<double>(celestial.daylightFactor);
+    const double safePrecip = (weather && std::isfinite(weather->precipitation))
+        ? std::clamp(static_cast<double>(weather->precipitation), 0.0, 1.0)
+        : 0.0;
+    const double safeFlash = (weather && std::isfinite(weather->lightningFlash))
+        ? std::clamp(static_cast<double>(weather->lightningFlash), 0.0, 1.0)
+        : 0.0;
+    const double rainDim = 1.0 - 0.35 * safePrecip;
+    const double flashBoost = 0.65 * safeFlash;
 
-    const float baseR = static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f;
-    const float baseG = static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f;
-    const float baseB = static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f;
+    const double baseR = static_cast<double>(kStockFallbackClearColorRgb[0]) / 255.0;
+    const double baseG = static_cast<double>(kStockFallbackClearColorRgb[1]) / 255.0;
+    const double baseB = static_cast<double>(kStockFallbackClearColorRgb[2]) / 255.0;
 
     out.clearColor = {
-        std::clamp(baseR * (0.08f + 0.92f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
-        std::clamp(baseG * (0.10f + 0.90f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
-        std::clamp(baseB * (0.16f + 0.84f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
+        static_cast<float>(std::clamp(baseR * (0.08 + 0.92 * daylight) * rainDim + flashBoost, 0.0, 1.0)),
+        static_cast<float>(std::clamp(baseG * (0.10 + 0.90 * daylight) * rainDim + flashBoost, 0.0, 1.0)),
+        static_cast<float>(std::clamp(baseB * (0.16 + 0.84 * daylight) * rainDim + flashBoost, 0.0, 1.0)),
     };
 
-    const float warmth = std::clamp(1.0f - std::abs(sinEl) * 1.4f, 0.0f, 1.0f) * daylight;
+    const double warmth = std::clamp(1.0 - std::abs(sinEl) * 1.4, 0.0, 1.0) * daylight;
     out.sunColor = {
-        std::clamp((0.20f + 0.80f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
-        std::clamp((0.22f + 0.78f * daylight - 0.18f * warmth) * rainDim + flashBoost, 0.0f, 1.0f),
-        std::clamp((0.30f + 0.70f * daylight - 0.35f * warmth) * rainDim + flashBoost, 0.0f, 1.0f),
+        static_cast<float>(std::clamp((0.20 + 0.80 * daylight) * rainDim + flashBoost, 0.0, 1.0)),
+        static_cast<float>(std::clamp((0.22 + 0.78 * daylight - 0.18 * warmth) * rainDim + flashBoost, 0.0, 1.0)),
+        static_cast<float>(std::clamp((0.30 + 0.70 * daylight - 0.35 * warmth) * rainDim + flashBoost, 0.0, 1.0)),
     };
 
     out.ambientColor = {
-        std::clamp((0.12f + 0.28f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
-        std::clamp((0.14f + 0.28f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
-        std::clamp((0.20f + 0.26f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
+        static_cast<float>(std::clamp((0.12 + 0.28 * daylight) * rainDim + flashBoost * 0.5, 0.0, 1.0)),
+        static_cast<float>(std::clamp((0.14 + 0.28 * daylight) * rainDim + flashBoost * 0.5, 0.0, 1.0)),
+        static_cast<float>(std::clamp((0.20 + 0.26 * daylight) * rainDim + flashBoost * 0.5, 0.0, 1.0)),
     };
 
     return out;
@@ -1379,18 +1381,18 @@ inline TimeOfDayLighting evaluateTimeOfDayLightingFromStockFog(
     std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
     TimeOfDayLighting out = evaluateTimeOfDayLighting(minuteOfDay, weather, todGate);
     if (stockFog.fogConfigured) {
-        const float safePrecip = (weather && std::isfinite(weather->precipitation))
-            ? std::clamp(weather->precipitation, 0.0f, 1.0f)
-            : 0.0f;
-        const float safeFlash = (weather && std::isfinite(weather->lightningFlash))
-            ? std::clamp(weather->lightningFlash, 0.0f, 1.0f)
-            : 0.0f;
-        const float rainDim = 1.0f - 0.35f * safePrecip;
-        const float flashBoost = 0.65f * safeFlash;
+        const double safePrecip = (weather && std::isfinite(weather->precipitation))
+            ? std::clamp(static_cast<double>(weather->precipitation), 0.0, 1.0)
+            : 0.0;
+        const double safeFlash = (weather && std::isfinite(weather->lightningFlash))
+            ? std::clamp(static_cast<double>(weather->lightningFlash), 0.0, 1.0)
+            : 0.0;
+        const double rainDim = 1.0 - 0.35 * safePrecip;
+        const double flashBoost = 0.65 * safeFlash;
         out.clearColor = {
-            std::clamp(static_cast<float>(stockFog.rgb8[0]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
-            std::clamp(static_cast<float>(stockFog.rgb8[1]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
-            std::clamp(static_cast<float>(stockFog.rgb8[2]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
+            static_cast<float>(std::clamp(static_cast<double>(stockFog.rgb8[0]) / 255.0 * rainDim + flashBoost, 0.0, 1.0)),
+            static_cast<float>(std::clamp(static_cast<double>(stockFog.rgb8[1]) / 255.0 * rainDim + flashBoost, 0.0, 1.0)),
+            static_cast<float>(std::clamp(static_cast<double>(stockFog.rgb8[2]) / 255.0 * rainDim + flashBoost, 0.0, 1.0)),
         };
     }
     return out;
