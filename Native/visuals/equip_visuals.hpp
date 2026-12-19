@@ -127,13 +127,13 @@ inline EquipVisualTable parseEquipVisualSss(std::string_view text) {
             } else if (key == "ssmname") {
                 spec.ssmName = detail::valueToString(field.value);
             } else if (key == "ssmscale") {
-                spec.ssmScale = static_cast<float>(detail::valueToDouble(field.value, spec.ssmScale));
+                spec.ssmScale = detail::valueToFloat(field.value, spec.ssmScale);
             } else if (key == "range") {
-                spec.range = static_cast<float>(detail::valueToDouble(field.value, spec.range));
+                spec.range = detail::valueToFloat(field.value, spec.range);
             } else if (key == "stun") {
-                spec.stun = static_cast<float>(detail::valueToDouble(field.value, spec.stun));
+                spec.stun = detail::valueToFloat(field.value, spec.stun);
             } else if (key == "ammo") {
-                spec.ammo = static_cast<float>(detail::valueToDouble(field.value, spec.ammo));
+                spec.ammo = detail::valueToFloat(field.value, spec.ammo);
             } else if (key == "price") {
                 spec.price = detail::valueToInt32(field.value, spec.price);
             } else if (key == "baseepisode") {

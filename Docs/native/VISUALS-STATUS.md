@@ -71,13 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4702`: `Exit=0`, `Elapsed=7.53s` (`PreyVisualParityTests` rebuilt cleanly; earlier build `4701` failed on const `DinoAnimClipTable::get` assignment in the new test, fixed to `table.specs[...]`).
-- Full CTest `4703`: **81/81 passed (100%)** in `21.01s` (`Exit=0 Elapsed=21.07`).
-- Promoted `DinoAnimMachine::blendWeight`, `DinoAnimMachine::normalizedTime`, and `stepDinoVocalTimer` volume overflow guard to `double` in `water_anim.hpp`:
-  - `DinoAnimMachine::blendWeight` promotes `blendElapsedSec / blendDurationSec` to `double` with negative/non-finite guards and `[0.0, 1.0]` clamp.
-  - `DinoAnimMachine::normalizedTime` promotes `clipTimeSec / spec.durationSec` to `double` with negative/non-finite guards and `[0.0, 1.0]` clamp, matching `WeaponAnimMachine::normalizedTime`.
-  - `stepDinoVocalTimer` guards `rawVol` in `double` against `FLT_MAX` overflow and non-finite results, matching `computeDinoHitDamage`.
-  - `visual_parity_tests.cpp`: added `testDinoBlendNormalizedAndVocalDoublePromotionSynthetic()`.
+- Build `4714`: `Exit=0`, `Elapsed=7.12s` (`PreyVisualParityTests` rebuilt cleanly; earlier build `4711` / test `4712` caught a test expectation mismatch where `parseWeatherSss` preserves both base `WeatherElement` and derived `WeatherElementRain`, fixed before `4714`).
+- Full CTest `4715`: **81/81 passed (100%)** in `20.97s` (`Exit=0 Elapsed=21.03`).
+- Added `detail::valueToFloat` overflow/non-finite guard and promoted `.sss` float parsing/clamping across `weather_sky.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`:
+  - `weather_sky.hpp`: added `detail::valueToFloat` (checks `std::isfinite(d) && std::abs(d) <= FLT_MAX` before narrowing); wired into `applyWeatherField` (7 float fields) and `parseMaterialTagsSss` (`repeatU`, `repeatV`); clamped `parseThunderCue` `minD`/`maxD` in `double` before narrowing; promoted `weatherHashUnitFloat` unit fraction division to `double`.
+  - `equip_visuals.hpp`: wired `detail::valueToFloat` into `parseEquipVisualSss` (`ssmScale`, `range`, `stun`, `ammo`).
+  - `impact_fx.hpp`: wired `detail::valueToFloat` into `parseProjectilesVisualSss` (11 float fields).
+  - `visual_parity_tests.cpp`: added `testSssValueToFloatOverflowFallbackSynthetic()`.
 - Previous: Build `4674` / full CTest `4675` (**81/81 passed**, `21.81s`) — promoted `evaluateDinoAnimEvents`, `computeDinoHitDamage`, and `computeDinoLocomotionSpeed` math to `double`.
 - Previous: Build `4670` / full CTest `4671` (**81/81 passed**, `20.97s`) — promoted `DinoAnimMachine::step`, weather `dragScale`, and `CoverScentVisualState::effectiveScentPct` math to `double`.
 - Previous: Build `4664` / full CTest `4665` (**81/81 passed**, `20.53s`) — promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`.

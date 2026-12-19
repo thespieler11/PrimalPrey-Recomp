@@ -324,17 +324,13 @@ inline ProjectilesVisualTable parseProjectilesVisualSss(std::string_view text) {
                     } else if (key == "modelclass") {
                         spec.modelClass = val;
                     } else if (key == "lifespan") {
-                        spec.lifeSpanSec = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.lifeSpanSec));
+                        spec.lifeSpanSec = detail::valueToFloat(field.value, spec.lifeSpanSec);
                     } else if (key == "groundspan") {
-                        spec.groundSpanSec = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.groundSpanSec));
+                        spec.groundSpanSec = detail::valueToFloat(field.value, spec.groundSpanSec);
                     } else if (key == "actorspan") {
-                        spec.actorSpanSec = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.actorSpanSec));
+                        spec.actorSpanSec = detail::valueToFloat(field.value, spec.actorSpanSec);
                     } else if (key == "growps") {
-                        spec.growPerSec = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.growPerSec));
+                        spec.growPerSec = detail::valueToFloat(field.value, spec.growPerSec);
                     } else if (key == "groundhitclassid") {
                         spec.groundHitClassId = val;
                     } else if (key == "actorhitclassid") {
@@ -342,28 +338,26 @@ inline ProjectilesVisualTable parseProjectilesVisualSss(std::string_view text) {
                     } else if (key == "statichitclassid") {
                         spec.staticHitClassId = val;
                     } else if (key == "groundholescale") {
-                        spec.groundHoleScale = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.groundHoleScale));
+                        spec.groundHoleScale =
+                            detail::valueToFloat(field.value, spec.groundHoleScale);
                     } else if (key == "actorholescale") {
-                        spec.actorHoleScale = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.actorHoleScale));
+                        spec.actorHoleScale =
+                            detail::valueToFloat(field.value, spec.actorHoleScale);
                     } else if (key == "staticholescale") {
-                        spec.staticHoleScale = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.staticHoleScale));
+                        spec.staticHoleScale =
+                            detail::valueToFloat(field.value, spec.staticHoleScale);
                     } else if (key == "particletexture") {
                         spec.particleTexture = val;
                     } else if (key == "particlespeed") {
-                        spec.particleSpeed = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.particleSpeed));
+                        spec.particleSpeed = detail::valueToFloat(field.value, spec.particleSpeed);
                     } else if (key == "particlelifespan") {
-                        spec.particleLifeSpanSec = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.particleLifeSpanSec));
+                        spec.particleLifeSpanSec =
+                            detail::valueToFloat(field.value, spec.particleLifeSpanSec);
                     } else if (key == "particlegravity") {
-                        spec.particleGravity = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.particleGravity));
+                        spec.particleGravity =
+                            detail::valueToFloat(field.value, spec.particleGravity);
                     } else if (key == "particlescale") {
-                        spec.particleScale = static_cast<float>(
-                            detail::valueToDouble(field.value, spec.particleScale));
+                        spec.particleScale = detail::valueToFloat(field.value, spec.particleScale);
                     }
                 }
             }

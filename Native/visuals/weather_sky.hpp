@@ -117,6 +117,16 @@ inline double valueToDouble(const sss::Value& v, double fallback = 0.0) noexcept
     return fallback;
 }
 
+inline float valueToFloat(const sss::Value& v, float fallback = 0.0f) noexcept {
+    const double d = valueToDouble(v, static_cast<double>(fallback));
+    constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+    if (!std::isfinite(d) || std::abs(d) > kMaxFloat) {
+        return fallback;
+    }
+    const float out = static_cast<float>(d);
+    return std::isfinite(out) ? out : fallback;
+}
+
 inline std::int32_t valueToInt32(const sss::Value& v, std::int32_t fallback = 0) noexcept {
     constexpr std::int64_t kMinI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());
     constexpr std::int64_t kMaxI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
@@ -472,8 +482,8 @@ inline std::optional<ThunderCue> parseThunderCue(std::string_view spec) {
         return std::nullopt;
     }
     ThunderCue cue{};
-    cue.minPrecip = std::clamp(static_cast<float>(minD), 0.0f, 1.0f);
-    cue.maxPrecip = std::clamp(static_cast<float>(maxD), 0.0f, 1.0f);
+    cue.minPrecip = static_cast<float>(std::clamp(minD, 0.0, 1.0));
+    cue.maxPrecip = static_cast<float>(std::clamp(maxD, 0.0, 1.0));
     if (cue.maxPrecip < cue.minPrecip) {
         std::swap(cue.minPrecip, cue.maxPrecip);
     }
@@ -490,11 +500,11 @@ inline void applyWeatherField(WeatherElementSpec& elem, const sss::Field& field)
     } else if (key == "minaddrate") {
         elem.minAddRate = detail::valueToInt32(field.value, elem.minAddRate);
     } else if (key == "dragfactor") {
-        elem.dragFactor = static_cast<float>(detail::valueToDouble(field.value, elem.dragFactor));
+        elem.dragFactor = detail::valueToFloat(field.value, elem.dragFactor);
     } else if (key == "fallrate") {
-        elem.fallRate = static_cast<float>(detail::valueToDouble(field.value, elem.fallRate));
+        elem.fallRate = detail::valueToFloat(field.value, elem.fallRate);
     } else if (key == "droprange") {
-        elem.dropRange = static_cast<float>(detail::valueToDouble(field.value, elem.dropRange));
+        elem.dropRange = detail::valueToFloat(field.value, elem.dropRange);
     } else if (key == "loopsound") {
         elem.loopSound = detail::valueToString(field.value);
     } else if (key == "loopminvolume") {
@@ -508,17 +518,17 @@ inline void applyWeatherField(WeatherElementSpec& elem, const sss::Field& field)
     } else if (key == "voiceclass") {
         elem.voiceClass = detail::valueToString(field.value);
     } else if (key == "boxsize") {
-        elem.boxSize = static_cast<float>(detail::valueToDouble(field.value, elem.boxSize));
+        elem.boxSize = detail::valueToFloat(field.value, elem.boxSize);
     } else if (key == "texture") {
         elem.texture = detail::valueToString(field.value);
     } else if (key == "texturescale") {
-        elem.textureScale = static_cast<float>(detail::valueToDouble(field.value, elem.textureScale));
+        elem.textureScale = detail::valueToFloat(field.value, elem.textureScale);
     } else if (key == "issprite") {
         elem.isSprite = detail::valueToInt32(field.value, elem.isSprite ? 1 : 0) != 0;
     } else if (key == "minlength") {
-        elem.minLength = static_cast<float>(detail::valueToDouble(field.value, elem.minLength));
+        elem.minLength = detail::valueToFloat(field.value, elem.minLength);
     } else if (key == "maxlength") {
-        elem.maxLength = static_cast<float>(detail::valueToDouble(field.value, elem.maxLength));
+        elem.maxLength = detail::valueToFloat(field.value, elem.maxLength);
     } else if (key == "linehead") {
         elem.lineHeadRgb = detail::parseRgbCsv(detail::valueToString(field.value), elem.lineHeadRgb);
     } else if (key == "lineheadtint") {
@@ -875,7 +885,8 @@ inline std::uint32_t weatherHashU32(std::uint32_t x) noexcept {
 
 inline float weatherHashUnitFloat(std::uint32_t seed, std::uint32_t index, std::uint32_t salt) noexcept {
     const std::uint32_t h = weatherHashU32(seed ^ (index * 0x9E3779B9u) ^ (salt * 0x85EBCA6Bu));
-    return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+    return static_cast<float>(
+        static_cast<double>(h & 0x00FFFFFFu) / static_cast<double>(0x01000000u));
 }
 
 inline double wrapSignedBoxDouble(double value, double boxSize) noexcept {
@@ -1851,9 +1862,9 @@ inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
             } else if (key == "txt-tsindex") {
                 tags.tsIndex = detail::valueToInt32(field.value, tags.tsIndex);
             } else if (key == "txt-repeatu") {
-                tags.repeatU = static_cast<float>(detail::valueToDouble(field.value, tags.repeatU));
+                tags.repeatU = detail::valueToFloat(field.value, tags.repeatU);
             } else if (key == "txt-repeatv") {
-                tags.repeatV = static_cast<float>(detail::valueToDouble(field.value, tags.repeatV));
+                tags.repeatV = detail::valueToFloat(field.value, tags.repeatV);
             } else if (key == "txt-tsaddress") {
                 tags.tsAddress = val;
             } else if (key == "txt-tsmiplevels") {

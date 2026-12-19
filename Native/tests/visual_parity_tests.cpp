@@ -12392,6 +12392,129 @@ void testDinoBlendNormalizedAndVocalDoublePromotionSynthetic() {
           "stepDinoVocalTimer scales FLT_MAX baseVolume down finitely in double");
 }
 
+static void testSssValueToFloatOverflowFallbackSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. detail::valueToFloat guards double values exceeding FLT_MAX and non-finite inputs.
+    check(approx(detail::valueToFloat(pp::sss::Value(3.5), 1.0f), 3.5f),
+          "detail::valueToFloat converts in-range double");
+    check(approx(detail::valueToFloat(pp::sss::Value(1e40), 2.5f), 2.5f) &&
+              approx(detail::valueToFloat(pp::sss::Value(-1e40), 2.5f), 2.5f),
+          "detail::valueToFloat falls back when double exceeds +/-FLT_MAX");
+    check(approx(detail::valueToFloat(pp::sss::Value(std::numeric_limits<double>::infinity()), 4.0f), 4.0f) &&
+              approx(detail::valueToFloat(pp::sss::Value(std::numeric_limits<double>::quiet_NaN()), 4.0f), 4.0f),
+          "detail::valueToFloat falls back on non-finite doubles");
+    check(approx(detail::valueToFloat(pp::sss::Value(std::string("1e50")), 7.0f), 7.0f) &&
+              approx(detail::valueToFloat(pp::sss::Value(std::string("1.25")), 7.0f), 1.25f),
+          "detail::valueToFloat guards string-encoded overflow doubles");
+
+    // 2. parseWeatherSss + parseThunderCue keep all float fields finite on huge inputs.
+    const WeatherProfile wp = parseWeatherSss(
+        "object Weather\n"
+        "{\n"
+        "  set Thunder00 \"-5.0:1e50:[Weather:thunder01]\"\n"
+        "  set Element00 \"WeatherElementRain\"\n"
+        "}\n"
+        "object WeatherElement\n"
+        "{\n"
+        "  set DragFactor 0.05\n"
+        "  set FallRate 9.0\n"
+        "  set DropRange 0.4\n"
+        "  set BoxSize 4.0\n"
+        "  set TextureScale 1.0\n"
+        "  set MinLength 0.1\n"
+        "  set MaxLength 0.4\n"
+        "}\n"
+        "object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "  set DragFactor 1e40\n"
+        "  set FallRate -1e40\n"
+        "  set DropRange 1e40\n"
+        "  set BoxSize 1e40\n"
+        "  set TextureScale 1e40\n"
+        "  set MinLength 1e40\n"
+        "  set MaxLength 1e40\n"
+        "}\n");
+    check(wp.thunderCues.size() == 1u &&
+              approx(wp.thunderCues[0].minPrecip, 0.0f) &&
+              approx(wp.thunderCues[0].maxPrecip, 1.0f),
+          "parseThunderCue clamps out-of-range doubles in double precision");
+    const WeatherElementSpec* rainElem = wp.findElement("WeatherElementRain");
+    check(wp.elements.size() == 2u && rainElem != nullptr &&
+              approx(rainElem->dragFactor, 0.05f) &&
+              approx(rainElem->fallRate, 9.0f) &&
+              approx(rainElem->dropRange, 0.4f) &&
+              approx(rainElem->boxSize, 4.0f) &&
+              approx(rainElem->textureScale, 1.0f) &&
+              approx(rainElem->minLength, 0.1f) &&
+              approx(rainElem->maxLength, 0.4f),
+          "parseWeatherSss falls back instead of overflowing float fields to inf");
+
+    // 3. parseMaterialTagsSss preserves default repeatU/repeatV on overflow.
+    const VisualMaterialTags mt = parseMaterialTagsSss(
+        "Object Tags\n"
+        "{\n"
+        "  set TXT-RepeatU 1e40\n"
+        "  set TXT-RepeatV -1e40\n"
+        "}\n");
+    check(std::isfinite(mt.repeatU) && approx(mt.repeatU, 1.0f) &&
+              std::isfinite(mt.repeatV) && approx(mt.repeatV, 1.0f),
+          "parseMaterialTagsSss preserves finite repeatU/repeatV on overflow");
+
+    // 4. parseEquipVisualSss preserves defaults on overflow.
+    const EquipVisualTable eq = parseEquipVisualSss(
+        "object TestEquip\n"
+        "{\n"
+        "  set SSMScale 1e40\n"
+        "  set Range 1e40\n"
+        "  set Stun -1e40\n"
+        "  set Ammo 1e40\n"
+        "}\n");
+    check(eq.entries.size() == 1u &&
+              std::isfinite(eq.entries[0].ssmScale) && approx(eq.entries[0].ssmScale, 1.0f) &&
+              std::isfinite(eq.entries[0].range) && approx(eq.entries[0].range, 0.0f) &&
+              std::isfinite(eq.entries[0].stun) && approx(eq.entries[0].stun, 0.0f) &&
+              std::isfinite(eq.entries[0].ammo) && approx(eq.entries[0].ammo, 0.0f),
+          "parseEquipVisualSss preserves finite float fields on overflow");
+
+    // 5. parseProjectilesVisualSss preserves finite defaults on overflow.
+    const ProjectilesVisualTable pt = parseProjectilesVisualSss(
+        "object TestProj:Projectile\n"
+        "{\n"
+        "  set LifeSpan 1e40\n"
+        "  set GroundSpan 1e40\n"
+        "  set ActorSpan 1e40\n"
+        "  set GrowPS 1e40\n"
+        "  set GroundHoleScale 1e40\n"
+        "  set ActorHoleScale 1e40\n"
+        "  set StaticHoleScale 1e40\n"
+        "  set ParticleSpeed 1e40\n"
+        "  set ParticleLifeSpan 1e40\n"
+        "  set ParticleGravity -1e40\n"
+        "  set ParticleScale 1e40\n"
+        "}\n");
+    check(pt.projectiles.size() == 1u &&
+              std::isfinite(pt.projectiles[0].lifeSpanSec) &&
+              std::isfinite(pt.projectiles[0].groundSpanSec) &&
+              std::isfinite(pt.projectiles[0].actorSpanSec) &&
+              std::isfinite(pt.projectiles[0].growPerSec) &&
+              std::isfinite(pt.projectiles[0].groundHoleScale) &&
+              std::isfinite(pt.projectiles[0].actorHoleScale) &&
+              std::isfinite(pt.projectiles[0].staticHoleScale) &&
+              std::isfinite(pt.projectiles[0].particleSpeed) &&
+              std::isfinite(pt.projectiles[0].particleLifeSpanSec) &&
+              std::isfinite(pt.projectiles[0].particleGravity) &&
+              std::isfinite(pt.projectiles[0].particleScale),
+          "parseProjectilesVisualSss keeps all parsed float fields finite on overflow");
+
+    // 6. weatherHashUnitFloat stays in [0, 1) deterministically.
+    const float h0 = detail::weatherHashUnitFloat(0x51A7E123u, 0u, 1u);
+    const float h1 = detail::weatherHashUnitFloat(0x51A7E123u, 42u, 3u);
+    check(std::isfinite(h0) && h0 >= 0.0f && h0 < 1.0f &&
+              std::isfinite(h1) && h1 >= 0.0f && h1 < 1.0f,
+          "weatherHashUnitFloat stays finite in [0, 1) via double division");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12551,6 +12674,7 @@ int main(int argc, char** argv) {
         testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic();
         testDinoEventsDamageAndLocomotionDoublePromotionSynthetic();
         testDinoBlendNormalizedAndVocalDoublePromotionSynthetic();
+        testSssValueToFloatOverflowFallbackSynthetic();
     }
 
     if (g_failures != 0) {
