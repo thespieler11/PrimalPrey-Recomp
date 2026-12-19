@@ -83,24 +83,35 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         }
     }
 
-    out.hudFrame = hud_.update(snapshot, dtSec, hudInputs);
-
     const bool playerDeadByState = isPlayerDeadState(static_cast<int>(playerAnimState_));
     const bool playerAlive = snapshot.vitals.health > 0.0f && !playerDeadByState;
 
-    // Sync listener, AreaLimitations, HUD edge triggers, scheduler, and emitters.
     // When playerAnimState_ is already dead but the caller passes a stale
     // snapshot.vitals.health > 0, synthesize health=0 and suppress edge triggers
-    // so SoundRuntime::update() does not emit weapon/footstep cues or briefly
-    // restart callbox/weapon loops before the post-update stop.
-    if (playerDeadByState && snapshot.vitals.health > 0.0f) {
-        pp::hud::HudSnapshot deadSnapshot = snapshot;
-        deadSnapshot.vitals.health = 0.0f;
-        out.soundEvents = sound_.update(deadSnapshot, dtSec, HudAudioTriggers{}, eyeHeight, liveTarget);
-    } else if (snapshot.vitals.health <= 0.0f) {
-        out.soundEvents = sound_.update(snapshot, dtSec, HudAudioTriggers{}, eyeHeight, liveTarget);
+    // for BOTH HudRuntime and SoundRuntime so HUD state, queued equipment/callbox
+    // events, and audio triggers stay consistent on death.
+    pp::hud::HudSnapshot deadSnapshot{};
+    const pp::hud::HudSnapshot& effectiveSnapshot = [&]() -> const pp::hud::HudSnapshot& {
+        if (playerDeadByState && snapshot.vitals.health > 0.0f) {
+            deadSnapshot = snapshot;
+            deadSnapshot.vitals.health = 0.0f;
+            return deadSnapshot;
+        }
+        return snapshot;
+    }();
+
+    if (!playerAlive && lastItemUsedDialogMs_ > 0u) {
+        lastItemUsedDialogMs_ = 0u;
+        lastItemUsedDialogKey_ = nullptr;
+    }
+
+    out.hudFrame = hud_.update(effectiveSnapshot, dtSec, hudInputs);
+
+    // Sync listener, AreaLimitations, HUD edge triggers, scheduler, and emitters.
+    if (!playerAlive) {
+        out.soundEvents = sound_.update(effectiveSnapshot, dtSec, HudAudioTriggers{}, eyeHeight, liveTarget);
     } else {
-        out.soundEvents = sound_.update(snapshot, dtSec, audioTriggers, eyeHeight, liveTarget);
+        out.soundEvents = sound_.update(effectiveSnapshot, dtSec, audioTriggers, eyeHeight, liveTarget);
     }
     stats_.dispatchedSoundEvents += out.soundEvents.size();
 
@@ -209,6 +220,8 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
             if (out.death.clearActiveTimer) {
                 playerStunTimerSec_ = 0.0f;
                 playerHurtFlashRemainingSec_ = 0.0f;
+                lastItemUsedDialogMs_ = 0u;
+                lastItemUsedDialogKey_ = nullptr;
             }
             sound_.stopCallBoxLoop();
             sound_.stopWeaponLoop();

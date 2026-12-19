@@ -7771,13 +7771,18 @@ void testSessionDeployableLifecycle() {
     const auto depBeforeDeath = session.deployStasisMine(0x9999u, nullptr, &minePos);
     check(depBeforeDeath.plan.allowed,
           "lifecycle arms mine before death gating check");
+    const auto emptyBeforeDeath = session.deployStasisMine(0x999Au);
+    check(!emptyBeforeDeath.plan.allowed && session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs,
+          "lifecycle opens itemuseddialog before lethal hit check");
     const std::string statusMineArmed = session.formatStatus();
     check(statusMineArmed.find("mineArmed=1") != std::string::npos,
           "lifecycle formatStatus reports mineArmed=1 when deployed");
 
     session.applyPlayerProjectileHit(0.1f, false, 1000.0f, 0, true, 0, 0);
-    check(isPlayerDeadState(static_cast<int>(session.playerAnimState())),
-          "lifecycle transitions player to dead state");
+    check(isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
+              session.lastItemUsedDialogMs() == 0u &&
+              session.lastItemUsedDialogKey() == nullptr,
+          "lifecycle transitions player to dead state and clears itemuseddialog");
 
     const auto deadBait = session.deployDinoBait(0xAAAAu);
     const auto deadMine = session.deployStasisMine(0xBBBBu);
@@ -7788,19 +7793,20 @@ void testSessionDeployableLifecycle() {
           "lifecycle gates bait and stasis mine deploys when player is dead");
 
     const std::size_t beepsBeforeDeadStep = session.stats().stasisMineBeeps;
-    const std::size_t callBoxBeforeDeadStep = session.stats().forwardedCallBoxEvents;
     session.executeConsoleCommand("usecallbox 1");
     session.executeConsoleCommand("callbox use");
+    session.executeConsoleCommand("usestasismine");
     HudAudioTriggers deadTriggers{};
     deadTriggers.mineBeep = true;
     deadTriggers.mineExplosion = true;
     const auto deadStep = session.step(snap, 1.5, {}, deadTriggers);
     check(deadStep.soundEvents.empty() &&
-              session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
-              session.stats().forwardedCallBoxEvents == callBoxBeforeDeadStep &&
+              deadStep.hudFrame.equipmentUseEvents.empty() &&
+              !session.hud().callBox().isEquipped() &&
               deadStep.callBoxSoundEvents.empty() &&
+              session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
               !session.sound().weaponLoop().isActive(),
-          "lifecycle gates triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
+          "lifecycle gates HUD equipment, triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
 
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&

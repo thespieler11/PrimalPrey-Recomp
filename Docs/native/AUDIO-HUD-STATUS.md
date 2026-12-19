@@ -2141,3 +2141,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2548`: failed `audio_hud_synthetic` (`81/82`) — caught duplicate `player-death` edge inside `HudAudioDispatcher::diff()` when `deadSnapshot.vitals.health` dropped `100 -> 0`.
 - Build `2549` (`Run-AudioHud.ps1 -Action build -Num 2549`): rebuilt cleanly after adding `SoundRuntime::resetHudDispatcher()` (`Exit=0`, `7.12s`).
 - Full CTest `2550` (no filter, 82 tests): `82/82` passed (`100%`, `21.03 sec`, `Exit=0`).
+
+## Implemented (Turn 117)
+- `Native/audio/audio_hud_session.cpp`:
+  - In `AudioHudSession::step()`, synthesize `deadSnapshot` (`vitals.health = 0.0f`) once before calling both `hud_.update()` and `sound_.update()` when `isPlayerDeadState(playerAnimState_)` is true and the caller passes a stale `snapshot.vitals.health > 0`. This ensures `HudRuntime` unequips the callbox, drops queued `equipmentUseEvents`, and renders dead vitals consistently with `SoundRuntime`.
+  - Clear `lastItemUsedDialogMs_` / `lastItemUsedDialogKey_` on lethal hits in `AudioHudSession::applyPlayerProjectileHit()` and when `!playerAlive` in `AudioHudSession::step()` so an active `itemuseddialog` never persists after death.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify lethal hit clears an active `itemuseddialog`, and stale-health dead `step()` drops queued `usestasismine` (`equipmentUseEvents.empty()`), unequips `callBox_` (`!isEquipped()`), and produces empty `soundEvents` and `callBoxSoundEvents`.
+
+## Verification (Turn 117)
+- Build `2551` (`Run-AudioHud.ps1 -Action build -Num 2551`): built Release x64 targets cleanly (`Exit=0`, `4.73s`).
+- CTest `2552`: `81/82` (`audio_hud_synthetic` caught `callBox_.unequip()` emitting `LoopStop` alongside queued `LoopStart`/`Roar` in raw `hudFrame.callBoxAudioEvents` because `HudRuntime` now correctly sees `health = 0.0f`).
+- Build `2553` (`Run-AudioHud.ps1 -Action build -Num 2553`): rebuilt cleanly (`Exit=0`, `3.93s`).
+- CTest `2554`: `81/82` (`audio_hud_synthetic` still asserted raw `hudFrame.callBoxAudioEvents` only contained `LoopStop`).
+- Build `2555`: failed compile (`CuePlayResult` has no `cueName` member).
+- Build `2556` (`Run-AudioHud.ps1 -Action build -Num 2556`): rebuilt cleanly checking `!isEquipped()` and `deadStep.callBoxSoundEvents.empty()` (`Exit=0`, `4.03s`).
+- Full CTest `2557` (no filter, 82 tests): `82/82` passed (`100%`, `22.57 sec`, `Exit=0`).
