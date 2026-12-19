@@ -4262,6 +4262,110 @@ void testSoundRuntimeWeaponLoop() {
           "player death stops active callbox standby loop");
 }
 
+void testHudRuntimeDiagnostics() {
+    using pp::audio::AudioHudSession;
+    using pp::audio::NullAudioBackend;
+    using pp::hud::HudSpriteMeta;
+    using pp::hud::ScreenLayoutSlot;
+
+    NullAudioBackend backend;
+    AudioHudSession session(backend);
+    auto& hud = session.hud();
+    hud.config().viewportWidth = 1024.0f;
+    hud.config().viewportHeight = 768.0f;
+
+    HudSpriteMeta meta{};
+    meta.stem = "hud_icon_0";
+    meta.filename = "0235-hud_icon_0.stx";
+    meta.width = 64;
+    meta.height = 64;
+    meta.regionCount = 1;
+    meta.hasAlphaMask = true;
+    hud.catalog().addEntry(meta);
+
+    std::string msg;
+    check(session.executeConsoleCommand("hud help", &msg),
+          "hud help routed through AudioHudSession");
+    check(msg.find("ANCHORS") != std::string::npos &&
+              msg.find("FONTS") != std::string::npos &&
+              msg.find("SCREENS") != std::string::npos &&
+              msg.find("OPTICS") != std::string::npos &&
+              msg.find("SPRITE <stem>") != std::string::npos,
+          "hud help lists all diagnostic subcommands");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud", &msg), "bare hud returns status");
+    check(msg.find("hud=1") != std::string::npos, "bare hud includes hud=1");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud status", &msg), "hud status succeeds");
+    check(msg.find("optics=None") != std::string::npos, "hud status includes optics=None");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud anchors", &msg), "hud anchors succeeds");
+    check(msg.find("1024.0x768.0") != std::string::npos &&
+              msg.find("binocRes=hires") != std::string::npos &&
+              msg.find("0x005F1030") != std::string::npos &&
+              msg.find("0x005F18E4") != std::string::npos &&
+              msg.find("0x005F5418") != std::string::npos &&
+              msg.find("0x005F16B8") != std::string::npos,
+          "hud anchors reports hires viewport and screens.scr VAs");
+
+    hud.config().viewportWidth = 640.0f;
+    hud.config().viewportHeight = 480.0f;
+    msg.clear();
+    check(session.executeConsoleCommand("hud anchors", &msg), "hud anchors lowres succeeds");
+    check(msg.find("binocRes=lowres") != std::string::npos &&
+              msg.find("0x005F16E4") != std::string::npos,
+          "hud anchors reports lowres binocinfo VA");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud fonts", &msg), "hud fonts succeeds");
+    check(msg.find("f_16") != std::string::npos &&
+              msg.find("0x005F8B4C") != std::string::npos &&
+              msg.find("f_11") != std::string::npos &&
+              msg.find("0x005F94AC") != std::string::npos &&
+              msg.find("catalogSprites=1") != std::string::npos,
+          "hud fonts reports f_16/f_11 VAs and catalog count");
+
+    hud.screens().show(ScreenLayoutSlot::MissionDialog, /*modal=*/true);
+    msg.clear();
+    check(session.executeConsoleCommand("hud screens", &msg), "hud screens succeeds");
+    check(msg.find("modal=1") != std::string::npos &&
+              msg.find("gameinfo=screens.scr:missiondialog") != std::string::npos &&
+              msg.find("hudweapon=hidden") != std::string::npos,
+          "hud screens reports modal flag and layer targets");
+
+    hud.optics().setBinoc(true, false);
+    hud.optics().setTargetTelemetry(true, "Raptor", 42.5f, 135.0f);
+    msg.clear();
+    check(session.executeConsoleCommand("hud optics", &msg), "hud optics succeeds");
+    check(msg.find("mode=Binoculars") != std::string::npos &&
+              msg.find("showWeapon=0") != std::string::npos &&
+              msg.find("target=Raptor") != std::string::npos,
+          "hud optics reports mode, showWeapon, and target telemetry");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud sprite 0235-hud_icon_0.stx", &msg),
+          "hud sprite normalizes corpus filename prefix");
+    check(msg.find("sprite=hud_icon_0") != std::string::npos &&
+              msg.find("size=64x64") != std::string::npos &&
+              msg.find("regions=1") != std::string::npos &&
+              msg.find("alpha=1") != std::string::npos,
+          "hud sprite reports STX metadata");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud sprite missing_stem", &msg),
+          "hud sprite handles missing stem cleanly");
+    check(msg.find("sprite not found: missing_stem") != std::string::npos,
+          "hud sprite reports missing stem");
+
+    check(!session.executeConsoleCommand("hud unknown", &msg),
+          "hud rejects unknown subcommand");
+    check(!session.executeConsoleCommand("hud sprite", &msg),
+          "hud sprite rejects missing stem argument");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -4285,6 +4389,7 @@ int main(int argc, char** argv) {
         testAudioBusController();
         testSoundRuntimeConsoleAndToggles();
         testHudRuntime();
+        testHudRuntimeDiagnostics();
         testAudioHudSession();
         testLiveTargetAndEmitterLifecycle();
         testWeaponLoopController();

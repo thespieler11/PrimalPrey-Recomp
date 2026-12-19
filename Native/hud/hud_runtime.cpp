@@ -215,6 +215,49 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     const std::string first = toLowerAscii(tokens[0]);
 
+    // hud <help|status|anchors|fonts|screens|optics|sprite <stem>>
+    if (first == "hud") {
+        if (tokens.size() == 1 || (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatStatus();
+            return true;
+        }
+        const std::string sub = toLowerAscii(tokens[1]);
+        if (tokens.size() == 2 && sub == "help") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatHelp();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "anchors") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatAnchors();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "fonts") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatFonts();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "screens") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatScreens();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "optics") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatOptics();
+            return true;
+        }
+        if (tokens.size() == 3 && sub == "sprite") {
+            std::string msg;
+            formatSpriteInfo(tokens[2], msg);
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = std::move(msg);
+            return true;
+        }
+        return false;
+    }
+
     // layout s|h|sm <layer> [target]
     if (first == "layout") {
         const bool ok = screens_.executeCommand(trimmed);
@@ -373,6 +416,118 @@ std::string HudRuntime::formatStatus() const {
         << " sprites=" << stats_.mergedSpriteCount
         << " texts=" << stats_.mergedTextCount;
     return oss.str();
+}
+
+std::string HudRuntime::formatHelp() const {
+    return "HUD commands:\n"
+           " STATUS - Shows HUD cvar, optics, callbox, and frame stats\n"
+           " HELP - Lists HUD diagnostic commands\n"
+           " ANCHORS - Shows screens.scr anchor regions for active viewport\n"
+           " FONTS - Shows f_16/f_11 bitmap font metrics and STX catalog size\n"
+           " SCREENS - Shows active screens.scr layers and modal state\n"
+           " OPTICS - Shows binoculars/scope mode, FOV, and showweapon rule\n"
+           " SPRITE <stem> - Shows STX catalog metadata for a sprite stem";
+}
+
+std::string HudRuntime::formatAnchors() const {
+    const HudScreenAnchors a = computeHudScreenAnchors(config_.viewportWidth,
+                                                       config_.viewportHeight);
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1)
+        << "viewport=" << config_.viewportWidth << "x" << config_.viewportHeight
+        << " binocRes=" << (a.binocHighRes ? "hires" : "lowres")
+        << "\n"
+        << " hudweapon: x=" << a.hudWeapon.x << " y=" << a.hudWeapon.y
+        << " w=" << a.hudWeapon.w << " h=" << a.hudWeapon.h << " (0x005F1030)\n"
+        << " hudcallbox: x=" << a.hudCallbox.x << " y=" << a.hudCallbox.y
+        << " w=" << a.hudCallbox.w << " h=" << a.hudCallbox.h << " (0x005F18E4)\n"
+        << " hudtime: x=" << a.hudTime.x << " y=" << a.hudTime.y
+        << " w=" << a.hudTime.w << " h=" << a.hudTime.h << " (0x005F5418)\n"
+        << " binocinfo: x=" << a.binocInfo.x << " y=" << a.binocInfo.y
+        << " w=" << a.binocInfo.w << " h=" << a.binocInfo.h
+        << " (" << (a.binocHighRes ? "0x005F16B8" : "0x005F16E4") << ")";
+    return oss.str();
+}
+
+std::string HudRuntime::formatFonts() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "large(" << largeFont_.name() << ", 0x005F8B4C):"
+        << " glyphs=" << largeFont_.glyphCount()
+        << " fallback=" << largeFont_.fallbackMetrics().glyphWidth << "x"
+        << largeFont_.fallbackMetrics().glyphHeight
+        << " adv=" << largeFont_.fallbackMetrics().advanceX
+        << " line=" << largeFont_.fallbackMetrics().lineSpacing << "\n"
+        << "small(" << smallFont_.name() << ", 0x005F94AC):"
+        << " glyphs=" << smallFont_.glyphCount()
+        << " fallback=" << smallFont_.fallbackMetrics().glyphWidth << "x"
+        << smallFont_.fallbackMetrics().glyphHeight
+        << " adv=" << smallFont_.fallbackMetrics().advanceX
+        << " line=" << smallFont_.fallbackMetrics().lineSpacing << "\n"
+        << "config.font=" << config_.font.glyphWidth << "x" << config_.font.glyphHeight
+        << " adv=" << config_.font.advanceX
+        << " line=" << config_.font.lineSpacing
+        << " catalogSprites=" << catalog_.size();
+    return oss.str();
+}
+
+std::string HudRuntime::formatScreens() const {
+    static constexpr const char* kLayers[] = {
+        "hudweapon",
+        "hudcallbox",
+        "hud",
+        "binocinfo",
+        "gameinfo",
+    };
+    std::ostringstream oss;
+    oss << "modal=" << (screens_.hasModalDialog() ? 1 : 0)
+        << " logEntries=" << screens_.commandLog().size();
+    for (const char* layer : kLayers) {
+        const auto active = screens_.activeInLayer(layer);
+        oss << "\n " << layer << "=";
+        if (active.has_value()) {
+            oss << screenSlotTarget(*active);
+        } else {
+            oss << "hidden";
+        }
+    }
+    return oss.str();
+}
+
+std::string HudRuntime::formatOptics() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "mode=" << opticsModeName(optics_.mode())
+        << " scopeLoaded=" << (optics_.hasScopeLoaded() ? 1 : 0)
+        << " scopeIndex=" << optics_.scopeIndex()
+        << " baseFov=" << optics_.baseFovDeg()
+        << " scopeFov=" << optics_.scopeFovDeg()
+        << " effectiveFov=" << optics_.effectiveFovDeg()
+        << " zoom=" << optics_.effectiveZoomFactor() << "x"
+        << " showWeapon=" << (optics_.showsWeapon() ? 1 : 0);
+    if (optics_.hasTarget()) {
+        oss << " target=" << optics_.targetDinoName()
+            << " dist=" << optics_.targetDistanceMeters()
+            << " bearing=" << optics_.targetBearingDeg();
+    }
+    return oss.str();
+}
+
+bool HudRuntime::formatSpriteInfo(std::string_view stem, std::string& outMessage) const {
+    const std::string normalized = HudSpriteCatalog::normalizeStxStem(stem);
+    const HudSpriteMeta* meta = catalog_.find(normalized);
+    if (!meta) {
+        outMessage = "sprite not found: " + normalized;
+        return false;
+    }
+    std::ostringstream oss;
+    oss << "sprite=" << meta->stem
+        << " file=" << meta->filename
+        << " size=" << meta->width << "x" << meta->height
+        << " regions=" << meta->regionCount
+        << " alpha=" << (meta->hasAlphaMask ? 1 : 0);
+    outMessage = oss.str();
+    return true;
 }
 
 void HudRuntime::reset() noexcept {

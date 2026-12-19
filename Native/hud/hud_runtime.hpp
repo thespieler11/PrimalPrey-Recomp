@@ -89,6 +89,7 @@ public:
                           const HudRuntimeInputs& inputs = {});
 
     // Unified HUD console command dispatcher handling:
+    //   "hud <help|status|anchors|fonts|screens|optics|sprite <stem>>"
     //   "layout s|h|sm <layer> [target]"     -> HudScreenState
     //   "[set] cl_hud <0|1|on|off>"
     //   "[set] cl_ammostring <0|1|on|off>"
@@ -109,6 +110,12 @@ public:
     bool showTsuKeyLegend() const noexcept { return showTsuKeyLegend_; }
 
     std::string formatStatus() const;
+    std::string formatHelp() const;
+    std::string formatAnchors() const;
+    std::string formatFonts() const;
+    std::string formatScreens() const;
+    std::string formatOptics() const;
+    bool formatSpriteInfo(std::string_view stem, std::string& outMessage) const;
 
     void reset() noexcept;
 

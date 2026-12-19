@@ -1186,3 +1186,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 61)
 - Build `2385` (`Run-AudioHud.ps1 -Action build -Num 2385`): built `PreyAudioHudTests.exe` and other Release x64 targets cleanly in `2.57s` (`Exit=0`).
 - Full CTest `2386` (no filter, 82 tests): `82/82` passed (`100%`, `20.69 sec`, `Exit=0`).
+
+## Implemented (Turn 62)
+
+### 1. HUD (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `HudRuntime` diagnostic formatters mirroring `SoundRuntime`:
+  - `formatHelp()` listing HUD diagnostic subcommands.
+  - `formatAnchors()` reporting active viewport size, `binocRes` (`hires`/`lowres`), and `screens.scr` anchor rectangles (`hudweapon` `0x005F1030`, `hudcallbox` `0x005F18E4`, `hudtime` `0x005F5418`, `binocinfo` `0x005F16B8`/`0x005F16E4`).
+  - `formatFonts()` reporting `f_16` (`0x005F8B4C`) and `f_11` (`0x005F94AC`) fallback/glyph metrics, `config.font`, and STX catalog size.
+  - `formatScreens()` reporting modal flag, command log size, and active layer targets across `hudweapon`, `hudcallbox`, `hud`, `binocinfo`, and `gameinfo`.
+  - `formatOptics()` reporting `opticsModeName`, `scopeLoaded`, `scopeIndex`, `baseFov`/`scopeFov`/`effectiveFov`, `zoom`, `showWeapon`, and active target telemetry.
+  - `formatSpriteInfo(stem, outMessage)` normalizing corpus filename prefixes via `HudSpriteCatalog::normalizeStxStem()` and reporting STX dimensions, regions, and alpha mask state.
+- Routed `hud [status|help|anchors|fonts|screens|optics|sprite <stem>]` through `HudRuntime::executeConsoleCommand()` (and therefore `AudioHudSession::executeConsoleCommand()`), rejecting unknown subcommands and missing `<stem>` arguments.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testHudRuntimeDiagnostics()` covering `hud help`, bare `hud`, `hud status`, `hud anchors` (hires + lowres), `hud fonts`, `hud screens`, `hud optics`, `hud sprite` (corpus prefix normalization + missing stem), and invalid command rejection through `AudioHudSession::executeConsoleCommand()`.
+
+## Verification (Turn 62)
+- Build `2391` (`Run-AudioHud.ps1 -Action build -Num 2391`): built Release x64 targets including `PreyAudioHudTests.exe` cleanly in `3.15s` (`Exit=0`).
+- Full CTest `2392` (no filter, 82 tests): `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).
