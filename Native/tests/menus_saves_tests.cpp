@@ -17753,6 +17753,39 @@ void testScreenModelsLayoutModeLabelAndCvarValueTrim() {
                 "buildCvarsView trims whitespace-only setting value to empty");
 }
 
+void testScreenModelsBlankCommandControlBinds() {
+    using namespace pp::ui;
+
+    const ScreenViewModel ghostOnlyVm = buildControlsView({
+        {"SPACE", "", "   "},
+        {"\t", "attack", ""},
+    });
+    pp::require(ghostOnlyVm.summaryLines.size() == 1u &&
+                    ghostOnlyVm.summaryLines[0] ==
+                        "Bindings: " + std::to_string(kDefaultControlBindings.size()),
+                "buildControlsView ignores blank-command binds in summary");
+    pp::require(ghostOnlyVm.findAction("clear_binds") == nullptr,
+                "buildControlsView omits clear_binds when only blank-command binds exist");
+    for (const auto& row : ghostOnlyVm.rows) {
+        pp::require(row.subtitle.empty() && !row.selected,
+                    "buildControlsView leaves default rows unset when only blank-command binds exist");
+    }
+
+    const ScreenViewModel mixedVm = buildControlsView({
+        {"SPACE", "  ", "\t"},
+        {"R", std::string(kControlReloadCmd), ""},
+    });
+    pp::require(mixedVm.summaryLines.size() == 2u &&
+                    mixedVm.summaryLines[1] == "Active key binds: 1",
+                "buildControlsView counts only binds with a non-blank command");
+    const ScreenRow* reloadRow = mixedVm.findRow(kControlReloadCmd);
+    pp::require(reloadRow != nullptr && reloadRow->selected &&
+                    reloadRow->subtitle == "Bound: R",
+                "buildControlsView binds valid command alongside blank-command bind");
+    pp::require(mixedVm.findAction("clear_binds") != nullptr,
+                "buildControlsView shows clear_binds when a real bind exists");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17916,6 +17949,7 @@ int main(int argc, char** argv) {
         testScreenModelsBlankBindAndLayoutDiffs();
         testScreenModelsBlankCvarDiffs();
         testScreenModelsLayoutModeLabelAndCvarValueTrim();
+        testScreenModelsBlankCommandControlBinds();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

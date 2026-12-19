@@ -1253,8 +1253,12 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
     vm.title = "Controls";
     vm.summaryLines.push_back("Bindings: " + std::to_string(kDefaultControlBindings.size()));
     std::size_t activeBindCount = 0u;
+    auto isActiveBind = [](const ActiveControlBind& b) noexcept {
+        return !trimAscii(b.key).empty() &&
+               (!trimAscii(b.primaryCommand).empty() || !trimAscii(b.secondaryCommand).empty());
+    };
     for (const auto& b : activeBinds) {
-        if (!trimAscii(b.key).empty()) {
+        if (isActiveBind(b)) {
             ++activeBindCount;
         }
     }
