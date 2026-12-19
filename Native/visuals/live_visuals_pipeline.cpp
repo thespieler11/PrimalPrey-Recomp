@@ -422,7 +422,8 @@ void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
     viewmodel_.aimZoom = std::max(1.0f, input.weaponAimZoom);
     viewmodel_.reloading = tick ? tick->reloading : false;
     viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
-    viewmodel_.nightVisionActive = input.nightVisionActive;
+    viewmodel_.nightVisionActive =
+        input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision;
 
     if (input.activeOptic != OpticsOverlayKind::None && input.opticsIntensity01 > 0.0f) {
         const OpticsOverlayDrawDesc desc =
@@ -587,6 +588,114 @@ void LiveVisualsPipeline::reset() {
     viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
     viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
     lastOutput_ = LiveVisualsFrameOutput{};
+}
+
+LiveViewmodelTransform computeViewmodelTransform(
+    const LiveViewmodelState& vm) noexcept {
+    LiveViewmodelTransform out{};
+    out.offsetLocal[0] = vm.swayOffsetXZ[0];
+    out.offsetLocal[1] = -std::abs(vm.swayOffsetXZ[1]) * 0.5f;
+    out.offsetLocal[2] = vm.recoilOffsetZ;
+    out.pitchRad = vm.recoilPitchRad;
+    out.rollRad = vm.recoilRollRad;
+    const float zoom = (std::isfinite(vm.aimZoom) && vm.aimZoom > 1.0f) ? vm.aimZoom : 1.0f;
+    out.fovScale = 1.0f / zoom;
+    return out;
+}
+
+void D3D11VisualFrameBinding::applyFogToBatch(DrawBatch& batch,
+                                              bool respectMaterialFog,
+                                              bool materialFogEnabled) const noexcept {
+    if (respectMaterialFog && !materialFogEnabled) {
+        batch.fog.enabled = false;
+        return;
+    }
+    batch.fog = fog;
+}
+
+D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
+    const LiveVisualsFrameOutput& output) noexcept {
+    D3D11VisualFrameBinding out{};
+    out.fog = output.fog.toSceneFogParams();
+    out.farClip = output.fog.farClip;
+    out.fogClampedToWall = output.fog.clampedToWall;
+    out.skyZenithColor = output.lighting.clearColor;
+    out.sunDirection = output.celestial.sunDirection;
+    out.sunColor = output.lighting.sunColor;
+    out.ambientColor = output.lighting.ambientColor;
+    out.daylightFactor = output.celestial.daylightFactor;
+    out.nightVisionActive = output.viewmodel.nightVisionActive ||
+                            (output.viewmodel.opticsOverlay.has_value() &&
+                             output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision);
+    out.cloudUvOffset = {
+        output.submission.uniforms.clouds.uvOffsetU,
+        output.submission.uniforms.clouds.uvOffsetV,
+    };
+    out.waterUvOffset = {
+        output.submission.uniforms.water.uvOffsetU,
+        output.submission.uniforms.water.uvOffsetV,
+    };
+    out.waterFadeDepth = std::max(0.25f, 1.5f + output.shorelineFoam * 0.5f);
+    out.waterReflectivity = output.submission.uniforms.water.reflectivity;
+    out.waterRipplePhaseRad = output.submission.uniforms.water.ripplePhaseRad;
+    out.waterFogRgb = output.fog.waterFogRgb;
+    out.lightningFlash = output.submission.uniforms.weather.lightningFlash;
+    out.viewmodelTransform = computeViewmodelTransform(output.viewmodel);
+    if (output.viewmodel.opticsOverlay.has_value() &&
+        output.viewmodel.opticsOverlay->active) {
+        out.hasActiveOpticOverlay = true;
+        out.activeOptic = output.viewmodel.opticsOverlay->kind;
+        out.activeOpticIntensity01 = output.viewmodel.opticsOverlay->opacity01;
+    }
+    return out;
+}
+
+bool isAdditiveDrawItem(const DrawQueueItem& item,
+                        const VisualMaterialCache& materials) noexcept {
+    if (const VisualMaterialEntry* entry = materials.find(item.materialStem)) {
+        return entry->tags.isAdditiveBlend();
+    }
+    return false;
+}
+
+void applyWaterUvScrollToBatch(DrawBatch& batch,
+                               const std::array<float, 2>& uvOffset) noexcept {
+    const float du = std::isfinite(uvOffset[0]) ? uvOffset[0] : 0.0f;
+    const float dv = std::isfinite(uvOffset[1]) ? uvOffset[1] : 0.0f;
+    for (SceneVertex& v : batch.vertices) {
+        v.u += du;
+        v.v += dv;
+    }
+}
+
+void applyFloraWindSwayToBatch(DrawBatch& batch,
+                               const WindState& wind,
+                               float timeSec,
+                               float heightThresholdY,
+                               float swayGain) noexcept {
+    if (!std::isfinite(timeSec) || !std::isfinite(swayGain) || swayGain == 0.0f) {
+        return;
+    }
+    const WindState w = wind.sanitized();
+    if (w.speedMps <= 0.0f) {
+        return;
+    }
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float rad = w.directionDeg * kDegToRad;
+    const float dirX = std::sin(rad);
+    const float dirZ = std::cos(rad);
+    const float amp = w.speedMps * swayGain;
+    const float phase = timeSec * (1.2f + w.speedMps * 0.15f);
+    for (SceneVertex& v : batch.vertices) {
+        if (!std::isfinite(v.position.y) || v.position.y <= heightThresholdY) {
+            continue;
+        }
+        const float heightFactor = v.position.y - heightThresholdY;
+        const float spatial = v.position.x * 0.37f + v.position.z * 0.29f;
+        const float wave = std::sin(phase + spatial) * amp * heightFactor;
+        v.position.x += dirX * wave;
+        v.position.z += dirZ * wave;
+    }
 }
 
 } // namespace pp::visuals

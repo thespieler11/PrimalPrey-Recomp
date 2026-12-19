@@ -162,6 +162,69 @@ struct LiveVisualsFrameOutput {
     bool wasReloadingPrevFrame = false;
 };
 
+// Local-space transform offsets for rendering the first-person weapon/equipment viewmodel.
+struct LiveViewmodelTransform {
+    std::array<float, 3> offsetLocal{0.0f, 0.0f, 0.0f};
+    float pitchRad = 0.0f;
+    float rollRad = 0.0f;
+    float fovScale = 1.0f;
+};
+
+// Computes recoil, movement sway, and ADS FOV scaling for the active viewmodel.
+[[nodiscard]] LiveViewmodelTransform computeViewmodelTransform(
+    const LiveViewmodelState& vm) noexcept;
+
+// Portable D3D11 frame binding snapshot extracted from LiveVisualsFrameOutput.
+// Bridges LiveVisualsPipeline directly to D3D11Renderer / ProductionD3D11Submitter
+// without coupling PreyVisuals to <d3d11.h>.
+struct D3D11VisualFrameBinding {
+    FogParams fog{};
+    float farClip = 128.0f;
+    bool fogClampedToWall = false;
+    std::array<float, 3> skyZenithColor{0.392f, 0.592f, 0.855f};
+    std::array<float, 3> sunDirection{0.0f, 1.0f, 0.0f};
+    std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> ambientColor{0.3f, 0.35f, 0.4f};
+    float daylightFactor = 1.0f;
+    bool nightVisionActive = false;
+    std::array<float, 2> cloudUvOffset{0.0f, 0.0f};
+    std::array<float, 2> waterUvOffset{0.0f, 0.0f};
+    float waterFadeDepth = 1.5f;
+    float waterReflectivity = 0.45f;
+    float waterRipplePhaseRad = 0.0f;
+    std::array<float, 3> waterFogRgb{0.075f, 0.067f, 0.137f};
+    float lightningFlash = 0.0f;
+    LiveViewmodelTransform viewmodelTransform{};
+    bool hasActiveOpticOverlay = false;
+    OpticsOverlayKind activeOptic = OpticsOverlayKind::None;
+    float activeOpticIntensity01 = 0.0f;
+
+    // Applies resolved fog parameters to a D3D11 DrawBatch (honoring no_fog materials).
+    void applyFogToBatch(DrawBatch& batch,
+                         bool respectMaterialFog = true,
+                         bool materialFogEnabled = true) const noexcept;
+};
+
+// Extracts D3D11-ready frame parameters from a LiveVisualsFrameOutput.
+[[nodiscard]] D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
+    const LiveVisualsFrameOutput& output) noexcept;
+
+// Returns true when a sorted draw item should use additive blending (One/One).
+[[nodiscard]] bool isAdditiveDrawItem(const DrawQueueItem& item,
+                                      const VisualMaterialCache& materials) noexcept;
+
+// Shifts all vertex UVs of a water DrawBatch by the current frame's wind/rain UV scroll offset.
+void applyWaterUvScrollToBatch(DrawBatch& batch,
+                               const std::array<float, 2>& uvOffset) noexcept;
+
+// Applies deterministic wind-sway displacement to elevated flora vertices in a DrawBatch
+// while keeping base vertices (y <= heightThresholdY) anchored to terrain.
+void applyFloraWindSwayToBatch(DrawBatch& batch,
+                               const WindState& wind,
+                               float timeSec,
+                               float heightThresholdY = 0.05f,
+                               float swayGain = 0.015f) noexcept;
+
 // Real-time frame coordinator connecting all Native/visuals modules to
 // FieldRuntime / FieldBridge and D3D11Renderer frame submission.
 class LiveVisualsPipeline {

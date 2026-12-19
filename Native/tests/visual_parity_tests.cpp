@@ -12960,6 +12960,134 @@ object TRex:Carnivore
     }
 }
 
+static void testLiveVisualsD3D11BindingAndOpticsSynthetic() {
+    using namespace pp::visuals;
+    try {
+        VisualAssetPack pack{};
+        pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+        pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+        pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n    set TXT-RSFog \"No\"\n}\n");
+        pack.weatherProfile = parseWeatherSss(
+            "object WeatherElement\n"
+            "{\n"
+            "  set MaxElements 120\n"
+            "  set Texture \"Rain\"\n"
+            "}\n"
+            "object WeatherElementRain:WeatherElement\n"
+            "{\n"
+            "  set MapTagName \"MapAllowRain\"\n"
+            "}\n");
+
+        // Populate a stock-like skybox fog table where fogEnd (2000) > farClip (80).
+        pp::StockSkyboxFogData dayFog{};
+        dayFog.hasFog = true;
+        dayFog.colorRgb = {188u, 246u, 255u};
+        dayFog.rangeNearScaled = 250.0f;
+        dayFog.rangeFarScaled = 2000.0f;
+        pack.skyboxFogByStem.emplace_back("day", dayFog);
+        std::vector<pp::StockTodSlotSpec> slots(1);
+        slots[0].slotIndex = 0u;
+        slots[0].skyboxStem = "day";
+        slots[0].startMinute = 0;
+        slots[0].endMinute = 1440;
+
+        ZoneWeatherFlags flags{};
+        flags.allowRain = true;
+        ZoneVisualSession sess = initializeZoneVisualSession(pack, slots, flags, "d3d11_bind_zone");
+
+        LiveVisualsPipeline pipeline(&sess);
+        LiveVisualsConfig cfg{};
+        cfg.wind = WindState{90.0f, 12.0f, 5.36448f};
+        cfg.minutesPerSecond = 2.0f;
+        cfg.waterElevationRaw = 2.0f;
+        cfg.defaultFarClip = 90.0f;
+        cfg.enforceMandatoryFogWall = true;
+        pipeline.configure(cfg);
+        pipeline.setTimeOfDay(600);
+        pipeline.setWeatherIntensity(0.6f);
+        pipeline.triggerLightning(0.8f);
+
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.cameraPos = {0.0f, 3.5f, 0.0f};
+        in.farClip = 80.0f;
+        in.playerMoveSpeedMps = 4.0f;
+        in.weaponKey = "Railgun";
+        in.weaponAiming = true;
+        in.weaponAimZoom = 2.5f;
+        // Intentionally leave nightVisionActive=false and set activeOptic=NightVision
+        // to verify automatic consistency for D3D11Renderer::setNightVisionActive.
+        in.activeOptic = OpticsOverlayKind::NightVision;
+        in.opticsIntensity01 = 0.85f;
+
+        pp::FieldTickResult fireTick{};
+        fireTick.sim.weapon.fired = true;
+
+        const LiveVisualsFrameOutput out0 = pipeline.stepFrame(in, &fireTick, nullptr);
+        const D3D11VisualFrameBinding bind0 = buildD3D11VisualFrameBinding(out0);
+
+        check(bind0.fog.enabled && bind0.fog.end <= bind0.farClip && bind0.fogClampedToWall,
+              "D3D11VisualFrameBinding enforces mandatory fog wall clamp (fogEnd <= farClip)");
+        check(bind0.nightVisionActive && out0.viewmodel.nightVisionActive,
+              "NightVision optic auto-enables nightVisionActive for D3D11 renderer");
+        check(bind0.hasActiveOpticOverlay && bind0.activeOptic == OpticsOverlayKind::NightVision &&
+                  approx(bind0.activeOpticIntensity01, 0.85f, 1e-4f),
+              "D3D11VisualFrameBinding forwards active optic overlay metadata");
+        check(bind0.viewmodelTransform.offsetLocal[2] < 0.0f &&
+                  bind0.viewmodelTransform.pitchRad > 0.0f &&
+                  approx(bind0.viewmodelTransform.fovScale, 0.4f, 1e-4f),
+              "computeViewmodelTransform captures recoil kick and ADS zoom FOV scaling");
+        check(bind0.lightningFlash > 0.0f,
+              "D3D11VisualFrameBinding forwards active lightning flash");
+        check(bind0.waterFadeDepth >= 0.25f,
+              "D3D11VisualFrameBinding computes bounded waterFadeDepth");
+
+        // Verify fog application respects no_fog materials.
+        pp::DrawBatch terrainBatch{};
+        bind0.applyFogToBatch(terrainBatch, true, true);
+        check(terrainBatch.fog.enabled && approx(terrainBatch.fog.end, bind0.fog.end),
+              "applyFogToBatch enables clamped fog on fogged terrain batch");
+        pp::DrawBatch noFogBatch{};
+        noFogBatch.fog.enabled = true;
+        bind0.applyFogToBatch(noFogBatch, true, false);
+        check(!noFogBatch.fog.enabled,
+              "applyFogToBatch disables fog when material is no_fog");
+
+        // Verify additive blend detection from VisualMaterialCache.
+        DrawQueueItem addItem{};
+        addItem.materialStem = "alpha";
+        DrawQueueItem barkItem{};
+        barkItem.materialStem = "bark";
+        check(isAdditiveDrawItem(addItem, sess.rig.materials) &&
+                  !isAdditiveDrawItem(barkItem, sess.rig.materials),
+              "isAdditiveDrawItem detects One/One additive materials");
+
+        // Verify water UV scroll advances cleanly across frames.
+        const LiveVisualsFrameOutput out1 = pipeline.stepFrame(in, nullptr, nullptr);
+        const D3D11VisualFrameBinding bind1 = buildD3D11VisualFrameBinding(out1);
+        pp::DrawBatch waterBatch{};
+        waterBatch.vertices.push_back(pp::SceneVertex{{0.0f, 2.0f, 0.0f}, 0.25f, 0.5f});
+        applyWaterUvScrollToBatch(waterBatch, bind1.waterUvOffset);
+        check(waterBatch.vertices[0].u != 0.25f || waterBatch.vertices[0].v != 0.5f,
+              "applyWaterUvScrollToBatch scrolls water vertex UVs");
+
+        // Verify flora wind sway anchors base vertices and displaces elevated vertices.
+        pp::DrawBatch floraBatch{};
+        floraBatch.vertices.push_back(pp::SceneVertex{{0.0f, 0.0f, 0.0f}, 0.0f, 0.0f});
+        floraBatch.vertices.push_back(pp::SceneVertex{{0.0f, 3.0f, 0.0f}, 0.0f, 1.0f});
+        applyFloraWindSwayToBatch(floraBatch, cfg.wind, 1.25f);
+        check(floraBatch.vertices[0].position.x == 0.0f &&
+                  floraBatch.vertices[0].position.z == 0.0f,
+              "applyFloraWindSwayToBatch anchors ground base vertex");
+        check(floraBatch.vertices[1].position.x != 0.0f ||
+                  floraBatch.vertices[1].position.z != 0.0f,
+              "applyFloraWindSwayToBatch sways elevated canopy vertex under wind");
+    } catch (const std::exception& e) {
+        std::cerr << "EXCEPTION in testLiveVisualsD3D11BindingAndOpticsSynthetic: " << e.what() << "\n";
+        check(false, "testLiveVisualsD3D11BindingAndOpticsSynthetic threw unexpected exception");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -13122,6 +13250,7 @@ int main(int argc, char** argv) {
         testSssValueToFloatOverflowFallbackSynthetic();
         testDinoProfileAndStepFrameStrictParsingSynthetic();
         testLiveVisualsPipelineEndToEndSynthetic();
+        testLiveVisualsD3D11BindingAndOpticsSynthetic();
     }
 
     if (g_failures != 0) {
