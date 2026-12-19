@@ -1784,6 +1784,7 @@ struct SubmissionInvariantReport {
     const auto isZeroDir3 = [](const std::array<float, 3>& v) noexcept {
         return v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f;
     };
+    constexpr float kMaxElevationRad = kPiF * 0.5f + 1e-4f;
     if (u.fog.packedRgb > 0x00FFFFFFu ||
         (u.fog.enabled && !u.fog.hasStockFog) ||
         !std::isfinite(u.fog.start) ||
@@ -1802,10 +1803,12 @@ struct SubmissionInvariantReport {
         !allFinite3(u.lighting.sunDirection) ||
         isZeroDir3(u.lighting.sunDirection) ||
         !std::isfinite(u.lighting.sunElevationRad) ||
+        std::fabs(u.lighting.sunElevationRad) > kMaxElevationRad ||
         !std::isfinite(u.lighting.sunAzimuthRad) ||
         !allFinite3(u.lighting.moonDirection) ||
         isZeroDir3(u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.moonElevationRad) ||
+        std::fabs(u.lighting.moonElevationRad) > kMaxElevationRad ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
@@ -1889,6 +1892,13 @@ struct SubmissionInvariantReport {
             (c.type == CelestialObjectType::Sun && sunCount > 1u) ||
             (c.type == CelestialObjectType::Moon && moonCount > 1u);
         const bool zeroDir = allFinite3(c.direction) && isZeroDir3(c.direction);
+        const bool transformMismatch =
+            (c.type == CelestialObjectType::Sun &&
+             (!eqF(c.elevationRad, u.lighting.sunElevationRad) ||
+              !eqF3(c.direction, u.lighting.sunDirection))) ||
+            (c.type == CelestialObjectType::Moon &&
+             (!eqF(c.elevationRad, u.lighting.moonElevationRad) ||
+              !eqF3(c.direction, u.lighting.moonDirection)));
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
             visibilityMismatch ||
             duplicateBody ||
@@ -1896,6 +1906,8 @@ struct SubmissionInvariantReport {
             !allFinite3(c.direction) ||
             zeroDir ||
             !std::isfinite(c.elevationRad) ||
+            std::fabs(c.elevationRad) > kMaxElevationRad ||
+            transformMismatch ||
             !std::isfinite(c.opacity) || c.opacity <= 0.0f || c.opacity > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidCelestialDraw, i);
         }

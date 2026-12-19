@@ -8901,6 +8901,50 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(dupCelestial)
                       .has(SubmissionInvariantIssue::InvalidCelestialDraw),
                   "validator rejects duplicate Sun celestialDraws");
+
+            VisualDrawSubmission badSunEl = valid;
+            badSunEl.uniforms.lighting.sunElevationRad = kPiF * 0.5f + 0.2f;
+            check(validateVisualSubmission(badSunEl)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects out-of-range lighting.sunElevationRad");
+
+            VisualDrawSubmission badMoonEl = valid;
+            badMoonEl.uniforms.lighting.moonElevationRad = -(kPiF * 0.5f + 0.2f);
+            check(validateVisualSubmission(badMoonEl)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects out-of-range lighting.moonElevationRad");
+
+            VisualDrawSubmission badCelDirMismatch = valid;
+            badCelDirMismatch.uniforms.lighting.sunVisible = true;
+            badCelDirMismatch.frame.sky.celestial.sunVisible = true;
+            CelestialObjectDrawDesc mismatchedSun{};
+            mismatchedSun.type = CelestialObjectType::Sun;
+            mismatchedSun.textureStem = kStockSunTextureStems[0];
+            mismatchedSun.direction = {
+                valid.uniforms.lighting.sunDirection[0] + 0.1f,
+                valid.uniforms.lighting.sunDirection[1],
+                valid.uniforms.lighting.sunDirection[2],
+            };
+            mismatchedSun.elevationRad = valid.uniforms.lighting.sunElevationRad;
+            mismatchedSun.opacity = 1.0f;
+            badCelDirMismatch.celestialDraws = {mismatchedSun};
+            check(validateVisualSubmission(badCelDirMismatch)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects Sun celestial draw mismatched with lighting.sunDirection");
+
+            VisualDrawSubmission badCelElMismatch = valid;
+            badCelElMismatch.uniforms.lighting.sunVisible = true;
+            badCelElMismatch.frame.sky.celestial.sunVisible = true;
+            CelestialObjectDrawDesc mismatchedElSun{};
+            mismatchedElSun.type = CelestialObjectType::Sun;
+            mismatchedElSun.textureStem = kStockSunTextureStems[0];
+            mismatchedElSun.direction = valid.uniforms.lighting.sunDirection;
+            mismatchedElSun.elevationRad = valid.uniforms.lighting.sunElevationRad - 0.1f;
+            mismatchedElSun.opacity = 1.0f;
+            badCelElMismatch.celestialDraws = {mismatchedElSun};
+            check(validateVisualSubmission(badCelElMismatch)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects Sun celestial draw mismatched with lighting.sunElevationRad");
         }
 
         {
