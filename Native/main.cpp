@@ -1508,6 +1508,13 @@ struct LiveGameApp {
                 tickInput.weapon.zoomDelta = wheelAdjustsZoom
                     ? static_cast<float>(sample.actions.mouseWheelNotches)
                     : 0.0f;
+                // Forward non-wheel payload switch bindings (Q, Mouse3, XInput Y/RB/LB)
+                // to weapon slot cycling without double-cycling WM_MOUSEWHEEL.
+                const std::int32_t nonWheelSwitchDelta =
+                    sample.actions.payloadSwitchDelta - sample.actions.mouseWheelNotches;
+                if (nonWheelSwitchDelta != 0 && equippedWeaponIds.size() >= 2u) {
+                    (void)cycleWeaponSlot(nonWheelSwitchDelta > 0 ? 1 : -1);
+                }
                 tickInput.weapon.focused = focused;
                 if (sample.actions.binocularsTogglePressed) {
                     binocularsActive = !binocularsActive;
