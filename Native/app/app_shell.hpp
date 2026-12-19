@@ -4,6 +4,7 @@
 #include "app/game_state_router.hpp"
 #include "app/input_controls.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -44,6 +45,16 @@ struct AppShellDiagnostics {
 
 // Compact single-line summary for HUD/debug overlays without depending on Native/hud/*.
 inline std::string formatDiagnosticsSummary(const AppShellDiagnostics& d) {
+    auto safeNonNeg = [](double v) noexcept -> double {
+        return (std::isfinite(v) && v > 0.0) ? v : 0.0;
+    };
+    const double avgDtMs = safeNonNeg(d.averageClampedDtSeconds()) * 1000.0;
+    const double maxDtMs = safeNonNeg(d.maxClampedDtSeconds) * 1000.0;
+    const double avgSteps = safeNonNeg(d.averageStepsPerFrame());
+    double alpha = std::isfinite(d.lastInterpolationAlpha) ? d.lastInterpolationAlpha : 0.0;
+    if (alpha < 0.0) alpha = 0.0;
+    if (alpha > 1.0) alpha = 1.0;
+
     char buf[256];
     std::snprintf(
         buf,
@@ -51,10 +62,10 @@ inline std::string formatDiagnosticsSummary(const AppShellDiagnostics& d) {
         "frames=%llu steps=%llu avgDt=%.2fms maxDt=%.2fms avgSteps=%.2f alpha=%.2f drops=%llu pauses=%llu focusLoss=%llu",
         static_cast<unsigned long long>(d.framesProcessed),
         static_cast<unsigned long long>(d.totalStepsExecuted),
-        d.averageClampedDtSeconds() * 1000.0,
-        d.maxClampedDtSeconds * 1000.0,
-        d.averageStepsPerFrame(),
-        d.lastInterpolationAlpha,
+        avgDtMs,
+        maxDtMs,
+        avgSteps,
+        alpha,
         static_cast<unsigned long long>(d.droppedTimeFrames),
         static_cast<unsigned long long>(d.pauseTransitions),
         static_cast<unsigned long long>(d.focusLossEvents));

@@ -31426,6 +31426,146 @@ void testInterpolateScalarNonFiniteAndHostIniCaptureDisplay() {
     }
 }
 
+void testAppShellDiagnosticsLoadBeginAndHudAudioFallback() {
+    using namespace pp::app;
+
+    const double qNaN = std::numeric_limits<double>::quiet_NaN();
+    const double posInf = std::numeric_limits<double>::infinity();
+    const double negInf = -std::numeric_limits<double>::infinity();
+
+    // 1. AppShell formatDiagnosticsSummary sanitizes non-finite and negative metrics.
+    {
+        AppShellDiagnostics d{};
+        d.framesProcessed = 10;
+        d.totalStepsExecuted = 20;
+        d.accumulatedClampedDtSeconds = qNaN;
+        d.maxClampedDtSeconds = posInf;
+        d.lastInterpolationAlpha = 2.5;
+        const std::string line = formatDiagnosticsSummary(d);
+        CHECK(line.find("avgDt=0.00ms") != std::string::npos);
+        CHECK(line.find("maxDt=0.00ms") != std::string::npos);
+        CHECK(line.find("alpha=1.00") != std::string::npos);
+        CHECK(line.find("nan") == std::string::npos);
+        CHECK(line.find("inf") == std::string::npos);
+
+        d.accumulatedClampedDtSeconds = -5.0;
+        d.lastInterpolationAlpha = negInf;
+        const std::string line2 = formatDiagnosticsSummary(d);
+        CHECK(line2.find("avgDt=0.00ms") != std::string::npos);
+        CHECK(line2.find("alpha=0.00") != std::string::npos);
+    }
+
+    // 2. GameStateRouter step() sanitizes non-finite/negative dt and enforces kMaxHistory.
+    {
+        GameStateRouter router;
+        ContractSelection c{};
+        c.contractId = "r_test";
+        c.title = "Router Test";
+        c.zoneFile = "zones/test.zon";
+
+        CHECK(router.step(qNaN).state == AppState::MainMenu);
+        CHECK(router.step(posInf).state == AppState::MainMenu);
+        CHECK(router.step(negInf).state == AppState::MainMenu);
+        CHECK(router.step(-1.0).state == AppState::MainMenu);
+        CHECK(approxEq(router.totalAppTimeSeconds(), 0.0, 1e-9));
+        CHECK(approxEq(router.timeInStateSeconds(), 0.0, 1e-9));
+
+        for (std::size_t i = 0; i < GameStateRouter::kMaxHistory + 10; ++i) {
+            CHECK(router.selectContract(c) == TransitionResult::Ok);
+            CHECK(router.backToMenu() == TransitionResult::Ok);
+        }
+        CHECK(router.history().size() == GameStateRouter::kMaxHistory);
+    }
+
+    // 3. FrameLimiter sanitizes non-finite elapsed time and clamps spinGuardSeconds.
+    {
+        FrameLimiterConfig cfg{};
+        cfg.targetFps = 144;
+        cfg.vsyncEnabled = false;
+        cfg.spinGuardSeconds = qNaN;
+        FrameLimiter limiter(cfg);
+        CHECK(approxEq(limiter.config().spinGuardSeconds, 0.0, 1e-9));
+
+        const auto decInf = limiter.evaluate(posInf);
+        CHECK(decInf.active);
+        CHECK(approxEq(decInf.elapsedSeconds, 0.0, 1e-9));
+        CHECK(!decInf.overBudget);
+
+        const auto decNeg = limiter.evaluate(-0.5);
+        CHECK(approxEq(decNeg.elapsedSeconds, 0.0, 1e-9));
+    }
+
+    // 4. LoadingCoordinator::begin() falls back on whitespace-only message.
+    {
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(false);
+        ContractSelection c{};
+        c.contractId = "lc_ws";
+        c.title = "WS Load";
+        c.zoneFile = "zones/ws.zon";
+        CHECK(driver.controller().shell().router().selectContract(c) == TransitionResult::Ok);
+        CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        CHECK(driver.beginLoad("   \t\r\n  "));
+        CHECK(driver.loader().status().statusMessage == "Loading zone geometry");
+    }
+
+    // 5. shell_hud_bridge formatShellHudStatusLine handles huge finite elapsed hunt time
+    //    and non-finite load progress without failing or emitting nan/inf.
+    {
+        ShellHudViewState view{};
+        view.state = AppState::LiveHunt;
+        view.layoutTag = appStateLayoutTag(AppState::LiveHunt);
+        view.elapsedHuntSeconds = 1e18;
+        view.loadStatus.progress = static_cast<float>(qNaN);
+        const std::string statusLine = formatShellHudStatusLine(view);
+        CHECK(statusLine.find("load=0%") != std::string::npos);
+        CHECK(statusLine.find("hunt=") != std::string::npos);
+        CHECK(statusLine.find("nan") == std::string::npos);
+        CHECK(statusLine.find("inf") == std::string::npos);
+    }
+
+    // 6. shell_audio_cue_bridge LoadFailed falls back to router.lastError() when
+    //    step.loadStatus.error and driver.loader().error() are blank/whitespace-only.
+    {
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(false);
+        ContractSelection c{};
+        c.contractId = "cue_fb";
+        c.title = "Cue Fallback";
+        c.zoneFile = "zones/cue.zon";
+        CHECK(driver.controller().shell().router().selectContract(c) == TransitionResult::Ok);
+        CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        ShellAudioCueTracker tracker;
+        tracker.reset(driver);
+
+        // Fail through loader with whitespace-only error so loader stage is Failed
+        // with blank error, and set router.lastError() directly.
+        CHECK(driver.failLoad("   "));
+        CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().failLoad("router_disk_io_error") == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        ShellSessionStepReport step{};
+        step.loadStatus.stage = LoadStage::Failed;
+        step.loadStatus.failed = true;
+        step.loadStatus.error = "  \t  ";
+
+        const auto cues = tracker.collect(driver, step);
+        bool sawFallbackError = false;
+        for (const auto& cue : cues) {
+            if (cue.id == ShellAudioCueId::LoadFailed && cue.detail == "router_disk_io_error") {
+                sawFallbackError = true;
+            }
+        }
+        CHECK(sawFallbackError);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -31746,6 +31886,7 @@ int main(int argc, char** argv) {
             testBridgeAndInputOverflowAndPumpCursorAnchor();
             testDisplaySummaryAndFrameLimiterDynamicRefreshAudit();
             testInterpolateScalarNonFiniteAndHostIniCaptureDisplay();
+            testAppShellDiagnosticsLoadBeginAndHudAudioFallback();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

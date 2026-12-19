@@ -105,7 +105,14 @@ public:
         status_.stage = LoadStage::ZoneGeometry;
         status_.progress = 0.0f;
         status_.active = true;
-        status_.statusMessage = std::string(message);
+        bool hasNonSpace = false;
+        for (const char ch : message) {
+            if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+                hasNonSpace = true;
+                break;
+            }
+        }
+        status_.statusMessage = hasNonSpace ? std::string(message) : std::string("Loading zone geometry");
         router.setLoadProgress(0.0f);
         return true;
     }
