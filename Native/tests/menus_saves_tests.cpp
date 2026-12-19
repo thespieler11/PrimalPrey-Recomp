@@ -14483,6 +14483,51 @@ void testUnknownBucketQueryConsistencyAndStoreAssets() {
                 "ubq: StoreAssetReport matches ASCII-normalized ssm path");
 }
 
+void testAsciiCaseAndDinopediaParentTrimming() {
+    // sandbox_io ASCII-only lowercasing preserves high-bit bytes untouched.
+    pp::require(pp::profile::detail::toLowerAscii("AbC_\xC0\xE9Z") == "abc_\xC0\xE9z",
+                "ascii: sandbox_io toLowerAscii folds ASCII only");
+    pp::require(pp::profile::detail::normalizeSlashesLower("A\\B\\C_\xC0.TXT") == "a/b/c_\xC0.txt",
+                "ascii: sandbox_io normalizeSlashesLower folds ASCII and slashes only");
+
+    // Dinopedia resolves multi-level Carnivore inheritance, handles empty parent after ':',
+    // and matches ASCII case-insensitively while rejecting blank queries.
+    const char* sss = R"(
+object PredBase:Carnivore
+{
+    set NumLegs 2
+}
+object TestRex:PredBase
+{
+    set Desc "Trimmed predator"
+    set Weight "1000:1200:1500:1800:1000:1200:1500:1800"
+}
+object TestHerb:Herbivore
+{
+    set Desc "Trimmed herbivore"
+}
+object BlankParent:
+{
+    set Desc "Blank parent group"
+}
+)";
+    const auto cat = pp::ui::DinopediaCatalog::buildFromSss(sss);
+    const auto* rex = cat.find("TESTREX");
+    pp::require(rex != nullptr && rex->speciesName == "TestRex" && rex->parentGroup == "PredBase" &&
+                    rex->isCarnivore && rex->numLegs == 2 && rex->weightLbs.valid,
+                "ascii: dinopedia trims Name:Parent and resolves multi-level Carnivore inheritance");
+    const auto* herb = cat.find("testherb");
+    pp::require(herb != nullptr && herb->speciesName == "TestHerb" &&
+                    herb->parentGroup == "Herbivore" && !herb->isCarnivore,
+                "ascii: dinopedia trims Herbivore parent and stays non-carnivore");
+    const auto* blankParent = cat.find("blankparent");
+    pp::require(blankParent != nullptr && blankParent->speciesName == "BlankParent" &&
+                    blankParent->parentGroup.empty() && !blankParent->isCarnivore,
+                "ascii: dinopedia trims whitespace-only parent to empty");
+    pp::require(cat.find("") == nullptr && cat.find("   ") == nullptr,
+                "ascii: dinopedia find rejects blank/whitespace queries");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14607,6 +14652,7 @@ int main(int argc, char** argv) {
         testTrophyBucketTopExportAndBlankSpeciesKeyNormalization();
         testBlankSpeciesActorNameSortAndWeaponDisplayFallback();
         testUnknownBucketQueryConsistencyAndStoreAssets();
+        testAsciiCaseAndDinopediaParentTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

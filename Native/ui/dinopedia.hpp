@@ -121,18 +121,25 @@ public:
             std::map<std::string, sss::Value> fields;
         };
 
-        auto hasNonWs = [](std::string_view s) noexcept {
-            for (unsigned char c : s) {
-                if (!std::isspace(c)) return true;
+        auto trimAscii = [](std::string_view s) noexcept -> std::string_view {
+            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+                s.remove_prefix(1);
             }
-            return false;
+            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+                s.remove_suffix(1);
+            }
+            return s;
         };
 
         auto lower = [](std::string_view s) {
             std::string out;
             out.reserve(s.size());
             for (unsigned char c : s) {
-                out.push_back(static_cast<char>(std::tolower(c)));
+                if (c >= 'A' && c <= 'Z') {
+                    out.push_back(static_cast<char>(c - 'A' + 'a'));
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
             }
             return out;
         };
@@ -144,16 +151,16 @@ public:
             RawObj r;
             const std::size_t colon = obj.name.find(':');
             if (colon == std::string::npos) {
-                r.name = obj.name;
+                r.name = std::string(trimAscii(obj.name));
             } else {
-                r.name = obj.name.substr(0, colon);
-                r.parent = obj.name.substr(colon + 1);
+                r.name = std::string(trimAscii(std::string_view(obj.name).substr(0, colon)));
+                r.parent = std::string(trimAscii(std::string_view(obj.name).substr(colon + 1)));
             }
             for (const auto& f : obj.fields) {
                 r.fields[lower(f.key)] = f.value;
             }
             const std::string nameLow = lower(r.name);
-            if (hasNonWs(nameLow)) {
+            if (!nameLow.empty()) {
                 byNameLower[nameLow] = rawObjs.size();
             }
             rawObjs.push_back(std::move(r));
@@ -281,7 +288,7 @@ public:
         for (std::size_t i = 0; i < rawObjs.size(); ++i) {
             const std::string nameLow = lower(rawObjs[i].name);
             // Skip empty/whitespace-only names and abstract template base objects.
-            if (!hasNonWs(nameLow) || nameLow == "dinosaur" || nameLow == "herbivore" ||
+            if (nameLow.empty() || nameLow == "dinosaur" || nameLow == "herbivore" ||
                 nameLow == "carnivore") {
                 continue;
             }
@@ -326,7 +333,9 @@ public:
             if (c.speciesName.size() == speciesName.size() &&
                 std::equal(c.speciesName.begin(), c.speciesName.end(), speciesName.begin(),
                            [](unsigned char a, unsigned char b) {
-                               return std::tolower(a) == std::tolower(b);
+                               const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
+                               const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
+                               return la == lb;
                            })) {
                 return &c;
             }

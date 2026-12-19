@@ -24,11 +24,19 @@ namespace pp::profile {
 
 namespace detail {
 
+inline char toLowerAsciiChar(char c) noexcept {
+    const auto u = static_cast<unsigned char>(c);
+    if (u >= 'A' && u <= 'Z') {
+        return static_cast<char>(u - 'A' + 'a');
+    }
+    return c;
+}
+
 inline std::string toLowerAscii(std::string_view s) {
     std::string out;
     out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
+    for (char c : s) {
+        out.push_back(toLowerAsciiChar(c));
     }
     return out;
 }
@@ -40,7 +48,7 @@ inline std::string normalizeSlashesLower(std::string_view s) {
         if (c == '\\') {
             out.push_back('/');
         } else {
-            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            out.push_back(toLowerAsciiChar(c));
         }
     }
     return out;
