@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5446` (`Run-AppShell.ps1 -Action build -Num 5446`): `Exit=0`, `9.71s` (prior: build `5444` `Exit=0` `9.99s`, CTest `5445` `80/81` with 2 assertion fixes in `testWin32DisplayModeTransitionsAndShutdownSummary`).
-- Full CTest `5447` (`Run-AppShell.ps1 -Action test -Num 5447`): `Exit=0`, `81/81` tests passed (`100%`, `20.62s` elapsed / `20.55s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5449` (`Run-AppShell.ps1 -Action build -Num 5449`): `Exit=0`, `10.02s` (prior: build `5448` `Exit=1` fixed `GroundWalkState::position.z` -> `std::hypot(walkState.x, walkState.z)`).
+- Full CTest `5450` (`Run-AppShell.ps1 -Action test -Num 5450`): `Exit=0`, `81/81` tests passed (`100%`, `20.47s` elapsed / `20.41s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `PauseMenu` -> `restartHunt()` -> `Loading` -> `LiveHunt` -> `TrophySummary` -> `replay` cue history ordering and `setMaxHistory` rollover when `settings` overlay is reverted first.
-2. Add a `field_session_bridge.hpp` + `app_shell.hpp` test verifying multi-step `advanceAppShellWithFieldSession` preserves crouch-overrides-sprint, zoom-scaled sensitivity, and single-consumption reload/fire edges at `120 Hz` and `240 Hz`.
-3. Add a `win32_window_pump.hpp` + `win32_display.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_SIZE` minimize/restore sequences keep `computeWindowRect` centered on multi-monitor secondary bounds without mutating `prevClientWidth`/`prevClientHeight`.
+1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `LiveHunt` `weaponSlotBarText` reflects rebound weapon slots (`1..6`) alongside `PauseMenu` `pauseSettingsFooterText` across `KeyboardMouse` and `Gamepad` prompt families.
+2. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `shell_host_entry.hpp` test verifying `Missions.sss` filtering (`filterContractsBySpecies`, `filterTrophyHunts`) and `initializeShellHost` initial contract selection with `--preset` + `--fps-cap` diagnostics.
+3. Add a `app_settings.hpp` + `shell_cli_args.hpp` + `settings_menu_model.hpp` test verifying `resetWorkingToDefaults()` preserves `ActionBindingTable` integrity across INI save/reload and CLI `--width`/`--height`/`--refresh` override precedence.

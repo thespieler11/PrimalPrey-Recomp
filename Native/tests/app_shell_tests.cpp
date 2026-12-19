@@ -13536,6 +13536,287 @@ void testMenuNavWrapAroundAndHoverOverrideWithSettingsFocusLoss() {
     CHECK(hoverClick.stateAfter == AppState::ContractBriefing);
 }
 
+void testAudioCuePauseSettingsRevertRestartAndReplayRollover() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_restart_replay";
+    entry.selection.title = "Cue Restart Replay";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const double dt = 1.0 / 60.0;
+
+    // Briefing -> Loading -> LiveHunt -> PauseMenu.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    const auto sLoad = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto loadCues = tracker.collectAndRecord(driver, sLoad);
+    CHECK(!loadCues.empty() && loadCues.front().id == ShellAudioCueId::StateEnterLoading);
+
+    CHECK(driver.completeLoad());
+    const auto sLive = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto liveCues = tracker.collectAndRecord(driver, sLive);
+    CHECK(!liveCues.empty() && liveCues.front().id == ShellAudioCueId::StateEnterLiveHunt);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    const auto sPause = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto pauseCues = tracker.collectAndRecord(driver, sPause);
+    CHECK(!pauseCues.empty() && pauseCues.front().id == ShellAudioCueId::StateEnterPauseMenu);
+
+    // Open settings overlay in PauseMenu, make a dirty FOV edit, then cancel via Escape to auto-revert.
+    const float committedFov = driver.controller().shell().display().verticalFovDegrees;
+    CHECK(driver.openSettings());
+    const auto sOpen = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto openCues = tracker.collectAndRecord(driver, sOpen);
+    CHECK(openCues.size() == 1u && openCues[0].id == ShellAudioCueId::SettingsOpened);
+
+    driver.settingsModel().setVerticalFovDegrees(committedFov + 12.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    RawFrameInput esc{};
+    esc.setKey(AppKey::Escape, true);
+    const auto sCancel = driver.advanceFrame(dt, esc, noop);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, committedFov, 1e-4));
+    const auto cancelCues = tracker.collectAndRecord(driver, sCancel);
+    CHECK(cancelCues.size() >= 2u);
+    CHECK(cancelCues[0].id == ShellAudioCueId::MenuCancel);
+    CHECK(cancelCues[1].id == ShellAudioCueId::SettingsClosed);
+
+    // PauseMenu -> restartHunt() -> Loading -> HuntRestarted cue ordering.
+    CHECK(driver.restartHunt("restarting"));
+    const auto sRestart = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto restartCues = tracker.collectAndRecord(driver, sRestart);
+    CHECK(restartCues.size() >= 2u);
+    CHECK(restartCues[0].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(restartCues[1].id == ShellAudioCueId::HuntRestarted);
+    CHECK(restartCues[1].detail == "cue_restart_replay");
+
+    // Complete load -> LiveHunt -> TrophySummary.
+    CHECK(driver.completeLoad());
+    const auto sLive2 = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sLive2);
+
+    pp::HuntSummary hs{};
+    hs.missionId = "cue_restart_replay";
+    hs.missionName = "Cue Restart Replay";
+    hs.status = pp::MissionStatus::Succeeded;
+    CHECK(driver.controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    const auto sTrophy = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto trophyCues = tracker.collectAndRecord(driver, sTrophy);
+    CHECK(!trophyCues.empty() && trophyCues.front().id == ShellAudioCueId::StateEnterTrophySummary);
+
+    // TrophySummary -> activate "replay" -> Loading + HuntRestarted ordering.
+    CHECK(driver.activateMenuItemId("replay"));
+    const auto sReplay = driver.advanceFrame(dt, RawFrameInput{}, noop);
+    const auto replayCues = tracker.collectAndRecord(driver, sReplay);
+    CHECK(replayCues.size() >= 2u);
+    CHECK(replayCues[0].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(replayCues[1].id == ShellAudioCueId::HuntRestarted);
+
+    // setMaxHistory(4) rollover keeps only the 4 most recent cues in exact order.
+    CHECK(tracker.history().size() == 4u);
+    const std::string histText = formatShellAudioCueHistory(tracker.history());
+    CHECK(histText.find("StateEnterTrophySummary") != std::string::npos);
+    CHECK(histText.find("StateEnterLoading") != std::string::npos);
+    CHECK(histText.find("HuntRestarted(cue_restart_replay)") != std::string::npos);
+    CHECK(tracker.history().back().id == replayCues.back().id);
+}
+
+void testFieldSessionBridgeCrouchSprintZoomAndEdgesAt120And240Hz() {
+    using namespace pp::app;
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    auto makeSession = [](const char* id) {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = id;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        return pp::FieldSession(sCfg);
+    };
+
+    auto runCase = [&](int refreshHz, bool crouch, bool sprint, bool singleBigFrame) {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = refreshHz;
+        shell.setDisplay(disp);
+
+        CHECK(shell.router().selectContract(ContractSelection{"edge_120_240", "Edge Test", "flat.z"}) ==
+              TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        shell.clock().reset();
+
+        pp::GroundWalkState walkState{};
+        pp::FieldSession session = makeSession("edge_120_240");
+        CHECK(session.isValid());
+
+        RawFrameInput moveIn{};
+        moveIn.focused = true;
+        moveIn.setKey(AppKey::W, true);
+        if (crouch) {
+            moveIn.setKey(AppKey::C, true);
+        }
+        if (sprint) {
+            moveIn.setKey(AppKey::LeftShift, true);
+        }
+        moveIn.setMouse(AppMouseBtn::Left, true);
+        moveIn.setKey(AppKey::R, true);
+        moveIn.mouseDeltaX = 16.0f;
+        moveIn.mouseDeltaY = -8.0f;
+
+        if (singleBigFrame) {
+            const auto res = advanceAppShellWithFieldSession(
+                shell, walkState, session, 3.0 / 60.0, moveIn, flatSampler,
+                pp::GroundWalkConfig{}, false, false, 1.0f);
+            CHECK(res.frame.stepsExecuted == 3);
+        } else {
+            const auto r1 = advanceAppShellWithFieldSession(
+                shell, walkState, session, 1.0 / 60.0, moveIn, flatSampler,
+                pp::GroundWalkConfig{}, false, false, 1.0f);
+            CHECK(r1.frame.stepsExecuted == 1);
+
+            RawFrameInput holdIn{};
+            holdIn.focused = true;
+            holdIn.setKey(AppKey::W, true);
+            if (crouch) {
+                holdIn.setKey(AppKey::C, true);
+            }
+            if (sprint) {
+                holdIn.setKey(AppKey::LeftShift, true);
+            }
+            holdIn.setMouse(AppMouseBtn::Left, true);
+
+            const auto r2 = advanceAppShellWithFieldSession(
+                shell, walkState, session, 1.0 / 60.0, holdIn, flatSampler,
+                pp::GroundWalkConfig{}, false, false, 0.0f);
+            const auto r3 = advanceAppShellWithFieldSession(
+                shell, walkState, session, 1.0 / 60.0, holdIn, flatSampler,
+                pp::GroundWalkConfig{}, false, false, 0.0f);
+            CHECK(r2.frame.stepsExecuted == 1);
+            CHECK(r3.frame.stepsExecuted == 1);
+        }
+
+        struct Outcome {
+            float dist;
+            float yaw;
+            float pitch;
+            float effectiveZoom;
+        };
+        return Outcome{
+            std::hypot(walkState.x, walkState.z),
+            walkState.yaw,
+            walkState.pitch,
+            session.weaponState().effectiveZoom,
+        };
+    };
+
+    for (int hz : {120, 240}) {
+        const auto big = runCase(hz, true, true, true);
+        const auto split = runCase(hz, true, true, false);
+        const auto crouchOnly = runCase(hz, true, false, false);
+        const auto sprintOnly = runCase(hz, false, true, false);
+
+        // Single-consumption look, reload, and zoomDelta match 3 split frames identically.
+        CHECK(approxEq(big.yaw, split.yaw, 1e-4));
+        CHECK(approxEq(big.pitch, split.pitch, 1e-4));
+        CHECK(approxEq(big.effectiveZoom, split.effectiveZoom, 1e-4));
+
+        // Crouch overrides sprint: distance matches crouchOnly and is strictly less than sprintOnly.
+        CHECK(approxEq(split.dist, crouchOnly.dist, 1e-4));
+        CHECK(split.dist < sprintOnly.dist);
+    }
+}
+
+void testWin32DisplayChangeDpiMinimizeRestoreSecondaryMonitor() {
+    using namespace pp::app;
+
+    auto packSize = [](std::int32_t w, std::int32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(w) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(h) & 0xFFFFu) << 16));
+    };
+    auto packDpi = [](std::int32_t dpiX, std::int32_t dpiY) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(dpiX) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(dpiY) & 0xFFFFu) << 16));
+    };
+
+    const char* argv[] = {
+        "sec_mon_host",
+        "--width", "1280",
+        "--height", "720",
+        "--refresh", "144",
+        "--mode", "windowed",
+    };
+
+    AppShellWin32Host host;
+    const auto startup = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(startup.ok && !startup.exitEarly);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Establish initial client size.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1280, 720));
+    const auto rInit = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(rInit.displayResized);
+    CHECK(rInit.clientWidth == 1280 && rInit.clientHeight == 720);
+
+    // WM_DISPLAYCHANGE + WM_DPICHANGED + WM_SIZE(MINIMIZED).
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32u, packSize(2560, 1440));
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packDpi(144, 144), 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(host.isMinimized());
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5, 1e-4));
+
+    const auto rMin = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(rMin.displayChanged);
+    CHECK(rMin.displayChangeWidth == 2560 && rMin.displayChangeHeight == 1440);
+    CHECK(rMin.dpiChanged && rMin.dpiX == 144 && rMin.prevDpi == kWin32DefaultDpi);
+    CHECK(!rMin.displayResized);
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    // WM_SIZE(RESTORED) preserves previous client dimensions (not clobbered to 0x0).
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1280, 720));
+    CHECK(!host.isMinimized());
+    const auto rRestore = host.stepFrame(1.0 / 60.0, 0.001, noop);
+    CHECK(rRestore.displayResized);
+    CHECK(rRestore.prevClientWidth == 1280 && rRestore.prevClientHeight == 720);
+    CHECK(rRestore.clientWidth == 1280 && rRestore.clientHeight == 720);
+
+    // Secondary monitor bounds (offset to x=1920) keep windowed 1280x720 centered in work area.
+    const RectPx secBounds{1920, 0, 4480, 1440};
+    const RectPx secWork{1920, 0, 4480, 1400};
+    const RectPx centered = computeWindowRect(host.driver().controller().shell().display(), secWork, secBounds);
+    CHECK(centered.valid());
+    CHECK(centered.width() == 1280 && centered.height() == 720);
+    CHECK(centered.left == 1920 + (2560 - 1280) / 2);
+    CHECK(centered.top == (1400 - 720) / 2);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -13672,6 +13953,9 @@ int main(int argc, char** argv) {
             testShellHudPauseSnapshotControllerCouchPresetAndRevert();
             testWin32DisplayModeTransitionsAndShutdownSummary();
             testMenuNavWrapAroundAndHoverOverrideWithSettingsFocusLoss();
+            testAudioCuePauseSettingsRevertRestartAndReplayRollover();
+            testFieldSessionBridgeCrouchSprintZoomAndEdgesAt120And240Hz();
+            testWin32DisplayChangeDpiMinimizeRestoreSecondaryMonitor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
