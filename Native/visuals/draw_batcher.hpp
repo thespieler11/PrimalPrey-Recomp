@@ -1429,6 +1429,16 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.depthStateChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.cullStateChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.fogStateChanges));
+    for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.passCounts[p]));
+        const PassStateStats& ps = submission.stats.perPass[p];
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.drawCount));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.materialChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.alphaChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.depthChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.cullChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.fogChanges));
+    }
 
     VisualSubmissionDigest digest{};
     digest.frameHash = fh;
@@ -1584,11 +1594,15 @@ struct SubmissionInvariantReport {
     };
     if (u.fog.packedRgb > 0x00FFFFFFu ||
         !std::isfinite(u.fog.start) ||
+        u.fog.start < 0.0f ||
         !std::isfinite(u.fog.end) ||
         u.fog.end < u.fog.start ||
         !std::isfinite(u.fog.baseStartScaled) ||
+        u.fog.baseStartScaled < 0.0f ||
         !std::isfinite(u.fog.effectiveStartScaled) ||
+        u.fog.effectiveStartScaled < 0.0f ||
         !std::isfinite(u.fog.endScaled) ||
+        u.fog.endScaled < 0.0f ||
         u.fog.endScaled < u.fog.effectiveStartScaled ||
         !allUnitColor3(u.fog.colorRgb) ||
         !allUnitColor3(u.fog.waterFogRgb) ||
@@ -1665,6 +1679,7 @@ struct SubmissionInvariantReport {
     if (submission.weatherRender.has_value()) {
         const WeatherRenderDesc& w = *submission.weatherRender;
         if (w.activeParticles < 0 ||
+            (w.active && w.activeParticles <= 0) ||
             !std::isfinite(w.boxSizeMeters) || w.boxSizeMeters < 0.0f ||
             !std::isfinite(w.fallRateMps) || w.fallRateMps < 0.0f ||
             !std::isfinite(w.dropRange) || w.dropRange < 0.0f ||

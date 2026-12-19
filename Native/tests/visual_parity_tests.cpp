@@ -8505,6 +8505,35 @@ void testValidateVisualSubmissionSynthetic() {
         check(validateVisualSubmission(badCelestialType)
                   .has(SubmissionInvariantIssue::InvalidCelestialDraw),
               "validator rejects out-of-range celestialDraws.type");
+
+        VisualDrawSubmission perPassStatShift = valid;
+        perPassStatShift.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].fogChanges += 1u;
+        check(!(computeSubmissionDigest(perPassStatShift) == baseDigest),
+              "computeSubmissionDigest detects stats.perPass fogChanges drift");
+
+        VisualDrawSubmission passCountShift = valid;
+        passCountShift.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Sky)] += 1u;
+        check(!(computeSubmissionDigest(passCountShift) == baseDigest),
+              "computeSubmissionDigest detects stats.passCounts drift");
+
+        VisualDrawSubmission badFogStartNeg = valid;
+        badFogStartNeg.uniforms.fog.start = -10.0f;
+        check(validateVisualSubmission(badFogStartNeg)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects negative fog.start");
+
+        VisualDrawSubmission badFogScaledNeg = valid;
+        badFogScaledNeg.uniforms.fog.baseStartScaled = -5.0f;
+        check(validateVisualSubmission(badFogScaledNeg)
+                  .has(SubmissionInvariantIssue::NonFiniteUniform),
+              "validator rejects negative fog.baseStartScaled");
+
+        VisualDrawSubmission badWeatherActiveEmpty = valid;
+        badWeatherActiveEmpty.weatherRender->active = true;
+        badWeatherActiveEmpty.weatherRender->activeParticles = 0;
+        check(validateVisualSubmission(badWeatherActiveEmpty)
+                  .has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "validator rejects active weatherRender with zero particles");
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {
