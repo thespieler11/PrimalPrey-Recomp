@@ -78,13 +78,13 @@ inline HeadlessScenarioResult runHeadlessShellScenario(
 
     res.briefing = buildBriefingCard(contract);
 
-    FrameLimiter limiter{};
-    limiter.configureFromDisplay(shell.display(), config.fpsCapOverride);
-    res.samplePaceDecision = limiter.evaluate(config.frameDtSeconds * 0.5);
-
     const double dt = (std::isfinite(config.frameDtSeconds) && config.frameDtSeconds > 0.0)
         ? config.frameDtSeconds
         : (1.0 / 60.0);
+
+    FrameLimiter limiter{};
+    limiter.configureFromDisplay(shell.display(), config.fpsCapOverride);
+    res.samplePaceDecision = limiter.evaluate(dt * 0.5);
     recordVisitedState(res.visitedStates, shell.router().state());
 
     // 1. MainMenu -> ContractBriefing

@@ -23985,6 +23985,146 @@ void testHudPauseSettingsFooterAndAudioCueRingBatchOverflow() {
     CHECK(tracker.history()[1].detail == "4");
 }
 
+void testRouterHistoryCapAndTerminalExitingInvariants() {
+    using namespace pp::app;
+
+    GameStateRouter router;
+    ContractSelection c{};
+    c.contractId = "cap_test";
+    c.title = "Cap Test";
+    c.zoneFile = "cap.zon";
+    CHECK(router.selectContract(c) == TransitionResult::Ok);
+
+    // Trigger 40 startLoad + failLoad cycles (80 transitions) to exceed kMaxHistory (64).
+    for (int i = 0; i < 40; ++i) {
+        CHECK(router.startLoad() == TransitionResult::Ok);
+        CHECK(router.lastError().empty());
+        const std::string err = "fail_" + std::to_string(i);
+        CHECK(router.failLoad(err) == TransitionResult::Ok);
+        CHECK(router.state() == AppState::ContractBriefing);
+        CHECK(router.loadProgress() == 0.0f);
+        CHECK(router.lastError() == err);
+    }
+    CHECK(router.history().size() == GameStateRouter::kMaxHistory);
+    CHECK(router.history().back().event == RouterEventKind::LoadFailed);
+    CHECK(router.history().back().from == AppState::Loading);
+    CHECK(router.history().back().to == AppState::ContractBriefing);
+
+    // Enter terminal Exiting state and verify every transition returns TerminalState.
+    CHECK(router.requestExit() == TransitionResult::Ok);
+    CHECK(router.isExiting());
+    CHECK(router.history().size() == GameStateRouter::kMaxHistory);
+    CHECK(router.history().back().event == RouterEventKind::RequestExit);
+
+    pp::HuntSummary summary{};
+    CHECK(router.selectContract(c) == TransitionResult::TerminalState);
+    CHECK(router.startLoad() == TransitionResult::TerminalState);
+    CHECK(router.completeLoad() == TransitionResult::TerminalState);
+    CHECK(router.failLoad("after_exit") == TransitionResult::TerminalState);
+    CHECK(router.requestPause() == TransitionResult::TerminalState);
+    CHECK(router.resume() == TransitionResult::TerminalState);
+    CHECK(router.completeHunt(summary) == TransitionResult::TerminalState);
+    CHECK(router.restartHunt() == TransitionResult::TerminalState);
+    CHECK(router.backToMenu() == TransitionResult::TerminalState);
+    CHECK(router.requestExit() == TransitionResult::TerminalState);
+    CHECK(router.state() == AppState::Exiting);
+    CHECK(!router.shouldStepSimulation());
+}
+
+void testTrophyCardNonFiniteTimeLimitAndBriefingEdgeCases() {
+    using namespace pp::app;
+
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    // +Inf timeLimitSeconds must not emit a bogus "/ 0:00" suffix.
+    pp::HuntSummary sInf{};
+    sInf.missionId = "limit_inf";
+    sInf.elapsedSeconds = 75.0;
+    sInf.hasTimeLimit = true;
+    sInf.timeLimitSeconds = inf;
+    const TrophyCard cardInf = buildTrophyCard(sInf);
+    const std::string textInf = formatTrophyCardText(cardInf);
+    CHECK(textInf.find("Time: 1:15") != std::string::npos);
+    CHECK(textInf.find("/ 0:00") == std::string::npos);
+
+    // NaN timeLimitSeconds and NaN elapsedSeconds render cleanly as "Time: 0:00".
+    pp::HuntSummary sNan{};
+    sNan.missionId = "limit_nan";
+    sNan.elapsedSeconds = nan;
+    sNan.hasTimeLimit = true;
+    sNan.timeLimitSeconds = nan;
+    const TrophyCard cardNan = buildTrophyCard(sNan);
+    const std::string textNan = formatTrophyCardText(cardNan);
+    CHECK(textNan.find("Time: 0:00") != std::string::npos);
+    CHECK(textNan.find("/ 0:00") == std::string::npos);
+
+    // Briefing card empty title/timeOfDay/target fallbacks.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "edge_01";
+    entry.selection.zoneFile = "edge.zon";
+    entry.hasParsedTrigger1 = true;
+    entry.parsedTrigger1.species.clear();
+    entry.parsedTrigger1.timeSeconds = -10;
+    const BriefingCard briefing = buildBriefingCard(entry);
+    CHECK(briefing.valid());
+    CHECK(briefing.title == "edge_01");
+    CHECK(briefing.timeOfDay == "12:00");
+    const std::string bText = formatBriefingCardText(briefing);
+    CHECK(bText.find("Target: Unknown") != std::string::npos);
+    CHECK(bText.find("Limit: Unlimited") != std::string::npos);
+    CHECK(bText.find("Other Wildlife: None") != std::string::npos);
+}
+
+void testHeadlessRunnerSanitizesPaceDecisionAndCliFlagPrecedence() {
+    using namespace pp::app;
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "runner_audit_01";
+    entry.selection.title = "Runner Audit";
+    entry.selection.zoneFile = "runner.zon";
+
+    AppSettings settings{};
+    settings.display.refreshHz = 60;
+    settings.display.vsync = false;
+
+    pp::HuntSummary summary{};
+    summary.missionId = "runner_audit_01";
+    summary.status = pp::MissionStatus::Succeeded;
+
+    // Non-finite frameDtSeconds falls back to 1/60 s for both sim stepping and samplePaceDecision.
+    HeadlessScenarioConfig cfgNan{};
+    cfgNan.frameDtSeconds = std::numeric_limits<double>::quiet_NaN();
+    const HeadlessScenarioResult resNan = runHeadlessShellScenario(entry, settings, summary, cfgNan);
+    CHECK(resNan.ok);
+    CHECK(std::isfinite(resNan.samplePaceDecision.sleepSeconds));
+    CHECK(std::isfinite(resNan.samplePaceDecision.spinSeconds));
+    CHECK(std::isfinite(resNan.samplePaceDecision.remainingSeconds));
+    CHECK(resNan.samplePaceDecision.targetFrameSeconds > 0.0);
+
+    HeadlessScenarioConfig cfgDefault{};
+    cfgDefault.frameDtSeconds = 1.0 / 60.0;
+    const HeadlessScenarioResult resDefault = runHeadlessShellScenario(entry, settings, summary, cfgDefault);
+    CHECK(resDefault.ok);
+    CHECK(approxEq(resNan.samplePaceDecision.remainingSeconds, resDefault.samplePaceDecision.remainingSeconds, 1e-9));
+
+    // CLI duplicate flag left-to-right precedence: later --no-vsync and --fov win.
+    const char* argv[] = {
+        "app_shell",
+        "--vsync",
+        "--no-vsync",
+        "--fov", "70",
+        "--fov=85",
+        "--refresh", "120",
+        "--refresh=144"
+    };
+    const ShellCliArgs args = parseShellCliArgs(9, argv);
+    CHECK(args.ok);
+    CHECK(args.vsync.has_value() && !*args.vsync);
+    CHECK(args.fovDegrees.has_value() && approxEq(*args.fovDegrees, 85.0f, 1e-4f));
+    CHECK(args.refreshHz.has_value() && *args.refreshHz == 144);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24260,6 +24400,9 @@ int main(int argc, char** argv) {
             testFieldBridgeFocusLossAndZoomDeltaEdgeOnMultiStepFrame();
             testWin32WheelFlipMinimizeRestoreAndRollingBudget();
             testHudPauseSettingsFooterAndAudioCueRingBatchOverflow();
+            testRouterHistoryCapAndTerminalExitingInvariants();
+            testTrophyCardNonFiniteTimeLimitAndBriefingEdgeCases();
+            testHeadlessRunnerSanitizesPaceDecisionAndCliFlagPrecedence();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

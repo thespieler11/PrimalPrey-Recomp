@@ -188,7 +188,7 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
     card.summaryLines.push_back(std::move(payLine));
 
     std::string timeLine = "Time: " + formatElapsedTime(card.elapsedSeconds);
-    if (card.hasTimeLimit && card.timeLimitSeconds > 0.0) {
+    if (card.hasTimeLimit && std::isfinite(card.timeLimitSeconds) && card.timeLimitSeconds > 0.0) {
         timeLine += " / " + formatElapsedTime(card.timeLimitSeconds);
     }
     card.summaryLines.push_back(std::move(timeLine));
