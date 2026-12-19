@@ -45,13 +45,33 @@ std::vector<std::string_view> splitTokens(std::string_view sv) {
     return tokens;
 }
 
+bool iequalsAscii(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hasHexPrefix(std::string_view tok) noexcept {
+    if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
+        tok.remove_prefix(1);
+    }
+    return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
+}
+
 bool parseBoolToken(std::string_view tok, bool& out) noexcept {
-    const std::string lower = toLowerAscii(tok);
-    if (lower == "1" || lower == "on" || lower == "true" || lower == "yes") {
+    tok = trimAscii(tok);
+    if (tok == "1" || iequalsAscii(tok, "on") || iequalsAscii(tok, "true") ||
+        iequalsAscii(tok, "yes")) {
         out = true;
         return true;
     }
-    if (lower == "0" || lower == "off" || lower == "false" || lower == "no") {
+    if (tok == "0" || iequalsAscii(tok, "off") || iequalsAscii(tok, "false") ||
+        iequalsAscii(tok, "no")) {
         out = false;
         return true;
     }
@@ -59,7 +79,8 @@ bool parseBoolToken(std::string_view tok, bool& out) noexcept {
 }
 
 bool parseFloatToken(std::string_view tok, float& out) noexcept {
-    if (tok.empty() || std::isspace(static_cast<unsigned char>(tok.front()))) return false;
+    tok = trimAscii(tok);
+    if (tok.empty() || hasHexPrefix(tok)) return false;
     std::string buf(tok);
     errno = 0;
     char* end = nullptr;

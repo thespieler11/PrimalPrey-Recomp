@@ -8658,6 +8658,24 @@ object TestDino
               "dispatchEquipAmmoReadout clamps +1e20f to INT_MAX");
         check(pp::hud::dispatchEquipAmmoReadout(false, 0, -1e20f) == std::numeric_limits<int>::min(),
               "dispatchEquipAmmoReadout clamps -1e20f to INT_MIN");
+
+        // Hex-float token rejection in SoundRuntime and HudRuntime.
+        check(!rt.executeConsoleCommand("sound fade all 0x1p0 0", &msg),
+              "sound fade rejects hex float gain token 0x1p0");
+        check(!rt.executeConsoleCommand("sound fade all -0x1p2 0", &msg),
+              "sound fade rejects signed hex float gain token -0x1p2");
+        check(!rt.executeConsoleCommand("sound fade all 0.5 0X1p0", &msg),
+              "sound fade rejects uppercase hex float duration token 0X1p0");
+
+        pp::hud::HudRuntime hudRt;
+        check(!hudRt.executeConsoleCommand("setclhuddepth 0x1p0"),
+              "HudRuntime rejects hex float token on float command");
+        check(!hudRt.executeConsoleCommand("cl_huddepth 0x1p0"),
+              "HudRuntime rejects hex float token on cl_huddepth");
+        check(hudRt.executeConsoleCommand("cl_hud ON") && hudRt.config().clHud,
+              "HudRuntime accepts mixed-case boolean ON");
+        check(hudRt.executeConsoleCommand("cl_hud False") && !hudRt.config().clHud,
+              "HudRuntime accepts mixed-case boolean False");
     }
 }
 

@@ -2504,3 +2504,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 141)
 - Build `2654` (`Run-AudioHud.ps1 -Action build -Num 2654`): built Release x64 targets cleanly (`Exit=0`, `3.95s`). (Earlier test run `2653` caught test assertion mismatch against `kMsgStopNotFoundPrefix`; fixed in `audio_hud_tests.cpp`.)
 - Full CTest `2655` (no filter, 82 tests): `82/82` passed (`100%`, `20.89 sec`, `Exit=0`).
+
+## Implemented (Turn 142)
+- `Native/audio/sound_runtime.cpp`:
+  - Added allocation-free `iequalsAscii()` and `hasHexPrefix()` helpers.
+  - Hardened `parseDoubleToken()` to reject hex-float literals (`0x`/`0X`, with optional `+`/`-` sign) so decimal script parameters cannot accidentally accept C99 hex floats.
+  - Hardened `parseBoolToken()` to trim leading/trailing ASCII whitespace and match case-insensitively while remaining `noexcept`.
+- `Native/hud/hud_runtime.cpp`:
+  - Added `iequalsAscii()` and `hasHexPrefix()` helpers.
+  - Updated `parseBoolToken()` to trim ASCII whitespace and match case-insensitively without allocating a temporary `std::string`.
+  - Updated `parseFloatToken()` to trim ASCII whitespace and reject hex-float literals (`0x`/`0X`, with optional `+`/`-` sign).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks verifying `sound fade` rejects `0x1p0`, `-0x1p2`, and `0X1p0`, `HudRuntime` rejects hex-float `0x1p0` on `setclhuddepth` / `cl_huddepth`, and `HudRuntime` accepts mixed-case `cl_hud ON` / `cl_hud False`.
+
+## Verification (Turn 142)
+- Build `2657` (`Run-AudioHud.ps1 -Action build -Num 2657`): built Release x64 targets cleanly (`Exit=0`, `4.04s`). (Earlier build `2656` caught `HudConfig::enabled` vs `HudConfig::clHud` in the new test assertion; fixed in `audio_hud_tests.cpp`.)
+- Full CTest `2658` (no filter, 82 tests): `82/82` passed (`100%`, `21.01 sec`, `Exit=0`).

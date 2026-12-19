@@ -74,6 +74,24 @@ std::vector<std::string> tokenizePreserveCase(std::string_view sv) {
     return tokens;
 }
 
+bool iequalsAscii(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hasHexPrefix(std::string_view tok) noexcept {
+    if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
+        tok.remove_prefix(1);
+    }
+    return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
+}
+
 bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
     while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
         tok.remove_prefix(1);
@@ -81,7 +99,7 @@ bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
     while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
         tok.remove_suffix(1);
     }
-    if (tok.empty()) return false;
+    if (tok.empty() || hasHexPrefix(tok)) return false;
     const std::string str(tok);
     char* end = nullptr;
     errno = 0;
@@ -145,11 +163,17 @@ bool parseFloatToken(std::string_view tok, float& outValue) noexcept {
 }
 
 bool parseBoolToken(std::string_view tok, bool& outValue) noexcept {
-    if (tok == "1" || tok == "on" || tok == "true") {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+        tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+        tok.remove_suffix(1);
+    }
+    if (tok == "1" || iequalsAscii(tok, "on") || iequalsAscii(tok, "true")) {
         outValue = true;
         return true;
     }
-    if (tok == "0" || tok == "off" || tok == "false") {
+    if (tok == "0" || iequalsAscii(tok, "off") || iequalsAscii(tok, "false")) {
         outValue = false;
         return true;
     }
