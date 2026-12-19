@@ -1243,19 +1243,28 @@ struct ZoneAssetAudit {
     std::size_t modelsTotal = 0;
     std::size_t modelsRouted = 0;
     std::size_t modelsUnknown = 0;
+    std::size_t modelsMissingMaterial = 0;
     std::size_t texturesTotal = 0;
     std::size_t texturesRouted = 0;
     std::size_t texturesUnknown = 0;
+    std::size_t texturesMissingMaterial = 0;
 
     [[nodiscard]] bool allKnown() const noexcept {
         return modelsUnknown == 0 && texturesUnknown == 0;
+    }
+
+    [[nodiscard]] bool allMaterialsResolved() const noexcept {
+        return modelsMissingMaterial == 0 && texturesMissingMaterial == 0;
     }
 };
 
 // Audits every .ssm model and .stx texture in the provided asset directories
 // against the complete corpus routers (model_routing.hpp / texture_routing.hpp).
+// When materialCache is supplied, also verifies every routed asset's materialStem
+// resolves to an entry in the loaded cache.
 inline ZoneAssetAudit auditAssetRouting(const std::filesystem::path& modelRoot,
-                                        const std::filesystem::path& textureRoot) {
+                                        const std::filesystem::path& textureRoot,
+                                        const VisualMaterialCache* materialCache = nullptr) {
     ZoneAssetAudit audit{};
     if (!modelRoot.empty() && std::filesystem::is_directory(modelRoot)) {
         for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
@@ -1273,6 +1282,10 @@ inline ZoneAssetAudit auditAssetRouting(const std::filesystem::path& modelRoot,
                 ++audit.modelsUnknown;
             } else {
                 ++audit.modelsRouted;
+                if (materialCache != nullptr &&
+                    materialCache->find(route.materialStem) == nullptr) {
+                    ++audit.modelsMissingMaterial;
+                }
             }
         }
     }
@@ -1293,6 +1306,10 @@ inline ZoneAssetAudit auditAssetRouting(const std::filesystem::path& modelRoot,
                 ++audit.texturesUnknown;
             } else {
                 ++audit.texturesRouted;
+                if (materialCache != nullptr &&
+                    materialCache->find(route.materialStem) == nullptr) {
+                    ++audit.texturesMissingMaterial;
+                }
             }
         }
     }

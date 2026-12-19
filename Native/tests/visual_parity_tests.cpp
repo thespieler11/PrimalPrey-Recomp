@@ -5650,10 +5650,19 @@ void testCorpusZoneVisuals(const std::filesystem::path& sssRoot,
     check(pack.materialScriptsLoaded == 9u, "corpus zone visuals loads all 9 material SSS scripts");
     check(pack.skyboxFogCount == 8u, "corpus zone visuals loads all 8 skybox *_top.stx FOG tables");
 
-    const ZoneAssetAudit audit = auditAssetRouting(modelRoot, textureRoot);
+    const ZoneAssetAudit audit = auditAssetRouting(modelRoot, textureRoot, &pack.materials);
     check(audit.modelsTotal == 113u, "corpus audit counts all 113 SSM models");
     check(audit.texturesTotal == 307u, "corpus audit counts all 307 STX textures");
     check(audit.allKnown(), "corpus audit reports zero unknown SSM/STX assets");
+    check(audit.allMaterialsResolved(),
+          "corpus audit resolves every routed SSM/STX materialStem in loaded cache");
+
+    const VisualMaterialCache emptyCache{};
+    const ZoneAssetAudit emptyAudit = auditAssetRouting(modelRoot, textureRoot, &emptyCache);
+    check(!emptyAudit.allMaterialsResolved() &&
+              emptyAudit.modelsMissingMaterial == 113u &&
+              emptyAudit.texturesMissingMaterial == 307u,
+          "corpus audit detects missing material stems against empty cache");
 
     const std::string firstMission =
         pack.missionsTod.empty() ? std::string{} : pack.missionsTod.front().objectName;
@@ -9299,6 +9308,14 @@ void testMaterialTagDrawStatePropagationSynthetic() {
               diffChTsu.addressChanged && diffChTsu.lightChanged &&
               diffChTsu.anyRenderStateChanged(),
           "computeDrawStateDiff detects blend/alphaFunc/address/light transitions");
+
+    DrawQueueItem itemCullOnly = itemTsu;
+    itemCullOnly.drawState.cull =
+        (itemTsu.drawState.cull == pp::CullMode::None) ? pp::CullMode::Back : pp::CullMode::None;
+    const DrawStateDiff diffCullOnly = computeDrawStateDiff(itemTsu, itemCullOnly);
+    check(diffCullOnly.cullChanged && diffCullOnly.materialChanged &&
+              diffCullOnly.anyRenderStateChanged(),
+          "computeDrawStateDiff marks materialChanged on cull-only change");
 
     VisualSubmissionDigest d0{};
     VisualFrameState fs{};

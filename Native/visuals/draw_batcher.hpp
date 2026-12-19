@@ -133,7 +133,8 @@ inline DrawStateDiff computeDrawStateDiff(const DrawQueueItem& prev,
     diff.materialChanged = next.sortKey.value != prev.sortKey.value ||
                            diff.fogChanged || diff.lightChanged ||
                            diff.blendChanged || diff.alphaChanged ||
-                           diff.depthChanged || diff.addressChanged;
+                           diff.depthChanged || diff.addressChanged ||
+                           diff.cullChanged;
     return diff;
 }
 

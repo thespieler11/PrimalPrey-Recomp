@@ -1214,10 +1214,14 @@ struct BinocVisualState {
 //   - "usebait"              (0x005EF5E4 / 0x005FB184)
 //   - "set weapon bait"      (0x005F7504 / 0x005FA264)
 //   - "v_dino_bait"          (0x005F1E10)
-//   - "SDEDinoBait"          (0x005F1E4C / 0x005FB42C)
+//   - "SDEDinoBait"          (0x005F1E4C / 0x005FB42C; vtable[13] 0x00441A17:
+//                             slot = 3 - [this+0x16c] at 0x00441AE0..0x00441AE5,
+//                             forward offset 5.0f = 0x40a00000 at 0x00441B1B)
 //   - "usestasismine"        (0x005EF5D4 / 0x005FB1B4)
 //   - "v_stasis_mine"        (0x005F2164)
-//   - "SDEStasisMine"        (0x005F21DC / 0x005FB458)
+//   - "SDEStasisMine"        (0x005F21DC / 0x005FB458; vtable[13] 0x00442CC4:
+//                             "screens.scr:itemuseddialog" 0x005F21C0 for 0x1388 = 5000 ms
+//                             at 0x00442D0D..0x00442D12, forward 5.0f at 0x00442E3E)
 //   - "ws-mine-beep"         (0x005F21A8)
 //   - "MineTempActor"        (0x005F2218)
 //   - "CoverScent"           (0x005F4A60 / 0x005F4AC4 / 0x005F7EB4 / 0x005F7F1C / 0x005FAB64)
