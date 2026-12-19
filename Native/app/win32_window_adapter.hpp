@@ -94,6 +94,25 @@ public:
                 }
             }
         }
+        if (res.displayChanged && res.width > 0 && res.height > 0 &&
+            lastDisplayMode_ != DisplayMode::Windowed) {
+            bool keepVisible = false;
+#ifdef _WIN32
+            keepVisible = (hwnd_ != nullptr && IsWindowVisible(hwnd_) != FALSE);
+#endif
+            DisplayConfig next{};
+            if (attachedHost_ != nullptr) {
+                next = sanitizeDisplayConfig(
+                    attachedHost_->host().driver().controller().shell().display());
+            } else {
+                next.mode = lastDisplayMode_;
+                next.refreshHz = lastAppliedRefreshHz_;
+                next.vsync = lastAppliedVsync_;
+            }
+            next.width = res.width;
+            next.height = res.height;
+            applyDisplayMode(next, keepVisible);
+        }
         if (res.dpiChanged) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
             if (nextDpi > 0) {

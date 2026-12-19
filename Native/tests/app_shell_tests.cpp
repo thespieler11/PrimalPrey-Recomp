@@ -32270,7 +32270,8 @@ void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
     exclusive.refreshHz = 240;
     exclusive.vsync = false;
     CHECK(adapter.syncDisplayIfChanged(exclusive, false));
-    CHECK(adapter.displayApplyCount() == 2);
+    // 1 initial borderless + 2 non-zero WM_DISPLAYCHANGE re-applies + 1 exclusive switch.
+    CHECK(adapter.displayApplyCount() == 4);
     CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
     CHECK(adapter.lastAppliedRefreshHz() == 240);
     CHECK(!adapter.lastAppliedVsync());
@@ -32389,6 +32390,15 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     // Borderless round-trip after manual resize restores 1600x900.
     CHECK(adapter.toggleFullscreenBorderless(false));
     CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    // WM_DISPLAYCHANGE in BorderlessFullscreen updates active dimensions without
+    // clobbering saved windowed 1600x900.
+    adapter.routeMessage(win32_window_msg::kDisplayChange, 32, packWH(2560, 1440));
+    CHECK(adapter.lastAppliedWidth() == 2560);
+    CHECK(adapter.lastAppliedHeight() == 1440);
+    CHECK(host.host().driver().controller().shell().display().width == 2560);
+    CHECK(host.host().driver().controller().shell().display().height == 1440);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
     CHECK(adapter.toggleFullscreenBorderless(false));
     CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
     CHECK(adapter.lastAppliedWidth() == 1600);
