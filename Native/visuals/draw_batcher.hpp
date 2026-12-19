@@ -587,6 +587,78 @@ inline std::string_view submitParticleByKey(
     return resolved;
 }
 
+// Submits a corpus world prop, ambient fauna, nest/egg, time portal, or trophy
+// gallery stem using classifyWorldPropStem:
+//   - TimePortal            -> WorldAlphaBlend with "no_fog"
+//   - AmbientFauna          -> "alpha" for dragonfly_wings/fish_a, else "bark" via submitAuto
+//   - TrophyGallery         -> "no_fog" for kiosk_screen, else "bark" via submitAuto
+//   - TerrainProp/NestOrEggs-> "bark" via submitAuto
+//   - Unknown               -> returns WorldPropCategory::Unknown without submitting.
+inline WorldPropCategory submitWorldPropByStem(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrPath,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 0.0f) {
+    const WorldPropCategory cat = classifyWorldPropStem(stemOrPath);
+    if (cat == WorldPropCategory::Unknown) {
+        return cat;
+    }
+    const std::string low = detail::toLowerAscii(detail::stripAssetStemAndPrefix(stemOrPath));
+    switch (cat) {
+        case WorldPropCategory::TimePortal:
+            batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                           meshId, materialId, cameraDistance);
+            break;
+        case WorldPropCategory::AmbientFauna: {
+            const std::string_view mat =
+                (low == "dragonfly_wings" || low == "fish_a") ? "alpha" : "bark";
+            batcher.submitAuto(cache, mat, meshId, materialId, cameraDistance);
+            break;
+        }
+        case WorldPropCategory::TrophyGallery: {
+            const std::string_view mat =
+                (low == "kiosk_screen") ? "no_fog" : "bark";
+            batcher.submitAuto(cache, mat, meshId, materialId, cameraDistance);
+            break;
+        }
+        case WorldPropCategory::TerrainProp:
+        case WorldPropCategory::NestOrEggs:
+            batcher.submitAuto(cache, "bark", meshId, materialId, cameraDistance);
+            break;
+        case WorldPropCategory::Unknown:
+            break;
+    }
+    return cat;
+}
+
+// End-to-end terrain impact helper bridging surface_flora.hpp terrain registries,
+// Projectiles.sss impact resolution, and TransientFxQueue spawning.
+inline std::size_t spawnTerrainImpactFx(
+    TransientFxQueue& fxQueue,
+    std::string_view terrainStemOrPath,
+    const ProjectilesVisualTable& projectiles,
+    std::string_view projectileName,
+    const std::array<float, 3>& worldPosition,
+    bool isStaticGeometry = false,
+    float yawRad = 0.0f,
+    float cameraDistance = 0.0f) {
+    const ImpactSurfaceKind surface = resolveImpactSurfaceFromTerrainStem(terrainStemOrPath);
+    ImpactFxSpawnDesc desc = resolveImpactFx(projectiles, projectileName, surface, isStaticGeometry);
+    if (desc.particleTexture.empty()) {
+        const std::string_view fallbackParticle =
+            (surface == ImpactSurfaceKind::Water) ? resolveParticleTextureStem("water")
+            : (surface == ImpactSurfaceKind::Dirt) ? resolveParticleTextureStem("dirt")
+            : (surface == ImpactSurfaceKind::Animal) ? resolveParticleTextureStem("blood")
+            : std::string_view{};
+        if (!fallbackParticle.empty()) {
+            desc.particleTexture = std::string(fallbackParticle);
+        }
+    }
+    return fxQueue.spawnImpact(desc, worldPosition, yawRad, cameraDistance);
+}
+
 struct VisualDrawSubmission {
     VisualFrameState frame{};
     VisualFrameUniforms uniforms{};
@@ -872,9 +944,12 @@ inline VisualDrawSubmission buildFullSceneBatch(
     const std::vector<std::string_view>& extraMaterialStems,
     const std::vector<FloraInstanceDesc>& floraInstances,
     const WeatherRenderDesc* weatherRender = nullptr,
-    float windSpeedMps = 0.0f) {
+    float windSpeedMps = 0.0f,
+    const TransientFxQueue* fxQueue = nullptr,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f}) {
     RenderDrawBatcher batcher;
-    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 4 + extraMaterialStems.size() + floraInstances.size());
+    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 4 + extraMaterialStems.size() +
+                    floraInstances.size() + (fxQueue ? fxQueue->size() : 0u));
 
     const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
     std::uint32_t meshId = 1;
@@ -912,6 +987,10 @@ inline VisualDrawSubmission buildFullSceneBatch(
         buildWeatherDrawBatch(batcher, cache, *weatherRender, meshId);
     }
 
+    if (fxQueue && fxQueue->size() > 0u) {
+        submitTransientFx(batcher, cache, *fxQueue, meshId, cameraPos);
+    }
+
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
     sub.floraInstances = std::move(evaluated);
     sub.celestialDraws = celestialDraws;
@@ -927,9 +1006,12 @@ inline VisualDrawSubmission buildFullSceneBatch(
     const std::vector<std::string_view>& extraMaterialStems,
     const std::vector<FloraInstanceDesc>& floraInstances,
     const WeatherRenderDesc* weatherRender = nullptr,
-    float windSpeedMps = 0.0f) {
+    float windSpeedMps = 0.0f,
+    const TransientFxQueue* fxQueue = nullptr,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f}) {
     return buildFullSceneBatch(rig.lastFrame, rig.materials, skyboxBaseName,
-                               extraMaterialStems, floraInstances, weatherRender, windSpeedMps);
+                               extraMaterialStems, floraInstances, weatherRender, windSpeedMps,
+                               fxQueue, cameraPos);
 }
 
 inline VisualDrawSubmission buildDefaultSceneBatch(

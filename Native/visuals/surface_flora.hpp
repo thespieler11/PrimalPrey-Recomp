@@ -220,6 +220,15 @@ inline const TerrainSurfaceRule* resolveTerrainSurfaceRule(std::string_view stem
     return nullptr;
 }
 
+// Convenience wrapper connecting terrain texture stems directly to ImpactSurfaceKind
+// (defaults to ImpactSurfaceKind::Generic when the stem is unrecognized).
+inline ImpactSurfaceKind resolveImpactSurfaceFromTerrainStem(std::string_view stemOrPath) noexcept {
+    if (const TerrainSurfaceRule* rule = resolveTerrainSurfaceRule(stemOrPath)) {
+        return rule->impactSurface;
+    }
+    return ImpactSurfaceKind::Generic;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Stock impact decal & particle sprite texture registries (0030..0033, 0047..0054)
 // ---------------------------------------------------------------------------
@@ -335,6 +344,178 @@ inline const DinoSkinPrefixEntry* resolveDinoSkinPrefix(std::string_view species
         }
     }
     return nullptr;
+}
+
+enum class DinoSkinVariant : std::uint8_t {
+    Male = 0,
+    Female = 1,
+    Holo = 2,
+    Corpse = 3,
+};
+
+enum class DinoSkinPart : std::uint8_t {
+    Primary = 0,   // body or single-sheet texture
+    Secondary = 1, // head / shell / frill / wings
+    Alpha = 2,     // _a alpha-cutout accessory sheet (where present)
+};
+
+// Resolves a verified corpus dinosaur skin STX stem (0101..0169) from species/alias,
+// skin variant (Male/Female/Holo/Corpse), and part (Primary/Secondary/Alpha).
+// Falls back to Male when Corpse is requested for species without a corpse sheet
+// (quetzalcoatlus, t_rex, triceratops, troodon), and returns empty when the species
+// is unknown or the requested part/alpha sheet does not exist in the stock corpus.
+inline std::string_view resolveDinoSkinTextureStem(std::string_view speciesOrAlias,
+                                                   DinoSkinVariant variant,
+                                                   DinoSkinPart part = DinoSkinPart::Primary) noexcept {
+    const DinoSkinPrefixEntry* entry = resolveDinoSkinPrefix(speciesOrAlias);
+    if (!entry) {
+        return {};
+    }
+    const DinoSkinVariant effectiveVariant =
+        (variant == DinoSkinVariant::Corpse && !entry->hasCorpseVariant)
+            ? DinoSkinVariant::Male
+            : variant;
+
+    const std::string_view p = entry->prefix;
+    if (p == "gas") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                if (part == DinoSkinPart::Primary)   return "gas_m_body";
+                if (part == DinoSkinPart::Secondary) return "gas_m_shell";
+                return "gas_m_shell_a";
+            case DinoSkinVariant::Female:
+                if (part == DinoSkinPart::Primary)   return "gas_f_body";
+                if (part == DinoSkinPart::Secondary) return "gas_f_shell";
+                return "gas_f_shell_a";
+            case DinoSkinVariant::Holo:
+                if (part == DinoSkinPart::Primary)   return "gas_h_body";
+                if (part == DinoSkinPart::Secondary) return "gas_h_shell";
+                return {};
+            case DinoSkinVariant::Corpse:
+                if (part == DinoSkinPart::Primary)   return "gas_c_body";
+                if (part == DinoSkinPart::Secondary) return "gas_c_shell";
+                return {};
+        }
+    } else if (p == "igu") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                return (part == DinoSkinPart::Alpha) ? "igu_m_a" : "igu_m";
+            case DinoSkinVariant::Female:
+                return (part == DinoSkinPart::Alpha) ? "igu_f_a" : "igu_f";
+            case DinoSkinVariant::Holo:
+                return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_h";
+            case DinoSkinVariant::Corpse:
+                return (part == DinoSkinPart::Alpha) ? std::string_view{} : "igu_c";
+        }
+    } else if (p == "lam") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                if (part == DinoSkinPart::Primary)   return "lam_m_body";
+                if (part == DinoSkinPart::Secondary) return "lam_m_head";
+                return "lam_m_head_a";
+            case DinoSkinVariant::Female:
+                if (part == DinoSkinPart::Primary)   return "lam_f_body";
+                if (part == DinoSkinPart::Secondary) return "lam_f_head";
+                return "lam_f_head_a";
+            case DinoSkinVariant::Holo:
+                if (part == DinoSkinPart::Primary)   return "lam_h_body";
+                if (part == DinoSkinPart::Secondary) return "lam_h_head";
+                return {};
+            case DinoSkinVariant::Corpse:
+                if (part == DinoSkinPart::Primary)   return "lam_c_body";
+                if (part == DinoSkinPart::Secondary) return "lam_c_head";
+                return "lam_c_head_a";
+        }
+    } else if (p == "que") {
+        if (part == DinoSkinPart::Alpha) {
+            return {};
+        }
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                return (part == DinoSkinPart::Secondary) ? "que_m_wings" : "que_m_body";
+            case DinoSkinVariant::Female:
+                return (part == DinoSkinPart::Secondary) ? "que_f_wings" : "que_f_body";
+            case DinoSkinVariant::Holo:
+                return (part == DinoSkinPart::Secondary) ? "que_h_wings" : "que_h_body";
+            case DinoSkinVariant::Corpse:
+                return {};
+        }
+    } else if (p == "sty") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                return (part == DinoSkinPart::Alpha) ? "sty_m_a" : "sty_m";
+            case DinoSkinVariant::Female:
+                return (part == DinoSkinPart::Alpha) ? "sty_f_a" : "sty_f";
+            case DinoSkinVariant::Holo:
+                return (part == DinoSkinPart::Alpha) ? std::string_view{} : "sty_h";
+            case DinoSkinVariant::Corpse:
+                return "stys_c_a";
+        }
+    } else if (p == "trex") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                if (part == DinoSkinPart::Primary)   return "trex_m_body";
+                if (part == DinoSkinPart::Secondary) return "trex_m_head";
+                return "trex_m_head_a";
+            case DinoSkinVariant::Female:
+                if (part == DinoSkinPart::Primary)   return "trex_f_body";
+                if (part == DinoSkinPart::Secondary) return "trex_f_head";
+                return "trex_f_head_a";
+            case DinoSkinVariant::Holo:
+                if (part == DinoSkinPart::Primary)   return "trex_h_body";
+                if (part == DinoSkinPart::Secondary) return "trex_h_head";
+                return {};
+            case DinoSkinVariant::Corpse:
+                return {};
+        }
+    } else if (p == "tri") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                if (part == DinoSkinPart::Primary)   return "tri_m_body";
+                if (part == DinoSkinPart::Secondary) return "tri_m_frill";
+                return "tri_m_frill_a";
+            case DinoSkinVariant::Female:
+                if (part == DinoSkinPart::Primary)   return "tri_f_body";
+                if (part == DinoSkinPart::Secondary) return "tri_f_frill";
+                return "tri_f_frill_a";
+            case DinoSkinVariant::Holo:
+                if (part == DinoSkinPart::Primary)   return "tri_h_body";
+                if (part == DinoSkinPart::Secondary) return "tri_h_frill";
+                return {};
+            case DinoSkinVariant::Corpse:
+                return {};
+        }
+    } else if (p == "tro") {
+        if (part == DinoSkinPart::Alpha) {
+            return {};
+        }
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:   return "tro_m";
+            case DinoSkinVariant::Female: return "tro_f";
+            case DinoSkinVariant::Holo:   return "tro_h";
+            case DinoSkinVariant::Corpse: return {};
+        }
+    } else if (p == "uta") {
+        switch (effectiveVariant) {
+            case DinoSkinVariant::Male:
+                if (part == DinoSkinPart::Primary)   return "uta_m_body";
+                if (part == DinoSkinPart::Secondary) return "uta_m_head";
+                return "uta_m_head_a";
+            case DinoSkinVariant::Female:
+                if (part == DinoSkinPart::Primary)   return "uta_f_body";
+                if (part == DinoSkinPart::Secondary) return "uta_f_head";
+                return "uta_f_head_a";
+            case DinoSkinVariant::Holo:
+                if (part == DinoSkinPart::Primary)   return "uta_h_body";
+                if (part == DinoSkinPart::Secondary) return "uta_h_head";
+                return {};
+            case DinoSkinVariant::Corpse:
+                if (part == DinoSkinPart::Primary)   return "uta_c_body";
+                if (part == DinoSkinPart::Secondary) return "uta_c_head";
+                return {};
+        }
+    }
+    return {};
 }
 
 // ---------------------------------------------------------------------------

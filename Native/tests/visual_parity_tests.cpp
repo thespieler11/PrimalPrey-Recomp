@@ -4981,6 +4981,132 @@ void testDrawBatcherSurfaceFloraHooksSynthetic() {
           "evaluateAndSubmitFloraInstance auto-resolves Lilly_Blossom as floating Water alpha");
 }
 
+void testSurfaceFloraEndToEndPipelineSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. Terrain -> ImpactSurfaceKind
+    check(resolveImpactSurfaceFromTerrainStem("0007-Dirt.stx") == ImpactSurfaceKind::Dirt,
+          "terrain Dirt maps to ImpactSurfaceKind::Dirt");
+    check(resolveImpactSurfaceFromTerrainStem("0001-Dt_bark.stx") == ImpactSurfaceKind::Wood,
+          "terrain Dt_bark maps to ImpactSurfaceKind::Wood");
+    check(resolveImpactSurfaceFromTerrainStem("0029-white_marble2.stx") == ImpactSurfaceKind::Generic,
+          "terrain white_marble2 maps to ImpactSurfaceKind::Generic");
+    check(resolveImpactSurfaceFromTerrainStem("unknown_terrain") == ImpactSurfaceKind::Generic,
+          "unknown terrain falls back to ImpactSurfaceKind::Generic");
+
+    // 2. Dino skin variant resolver (0101..0169)
+    check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Male, DinoSkinPart::Primary) == "gas_m_body",
+          "gas male primary");
+    check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Female, DinoSkinPart::Alpha) == "gas_f_shell_a",
+          "gas female alpha");
+    check(resolveDinoSkinTextureStem("gastonia", DinoSkinVariant::Corpse, DinoSkinPart::Secondary) == "gas_c_shell",
+          "gas corpse secondary");
+    check(resolveDinoSkinTextureStem("iguanadon", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "igu_c",
+          "igu alias corpse primary");
+    check(resolveDinoSkinTextureStem("lambeosaurus", DinoSkinVariant::Corpse, DinoSkinPart::Alpha) == "lam_c_head_a",
+          "lam corpse alpha");
+    check(resolveDinoSkinTextureStem("quetzalcoatlus", DinoSkinVariant::Holo, DinoSkinPart::Secondary) == "que_h_wings",
+          "que holo wings");
+    check(resolveDinoSkinTextureStem("quetzalcoatlus", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "que_m_body",
+          "que corpse falls back to male body");
+    check(resolveDinoSkinTextureStem("styrachosaurus", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "stys_c_a",
+          "sty alias corpse maps to stys_c_a");
+    check(resolveDinoSkinTextureStem("trex", DinoSkinVariant::Corpse, DinoSkinPart::Secondary) == "trex_m_head",
+          "trex corpse falls back to male head");
+    check(resolveDinoSkinTextureStem("triceratops", DinoSkinVariant::Female, DinoSkinPart::Alpha) == "tri_f_frill_a",
+          "tri female alpha");
+    check(resolveDinoSkinTextureStem("troodon", DinoSkinVariant::Holo, DinoSkinPart::Primary) == "tro_h",
+          "tro holo primary");
+    check(resolveDinoSkinTextureStem("raptor", DinoSkinVariant::Corpse, DinoSkinPart::Primary) == "uta_c_body",
+          "raptor alias corpse primary");
+    check(resolveDinoSkinTextureStem("unknown_dino", DinoSkinVariant::Male, DinoSkinPart::Primary).empty(),
+          "unknown dino returns empty skin stem");
+
+    // 3. submitWorldPropByStem routing
+    VisualMaterialCache cache;
+    cache.loadFromSss("bark",
+                      "Object Tags\n{\n  set TXT-SortType 0\n  set TXT-RSAlphaBlend 0\n  set TXT-RSFog 1\n}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n  set TXT-SortType 2\n  set TXT-RSAlphaBlend 1\n  set TXT-RSFog 1\n}\n");
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n  set TXT-SortType 2\n  set TXT-RSAlphaBlend 1\n  set TXT-RSFog 0\n}\n");
+
+    RenderDrawBatcher propBatcher;
+    check(submitWorldPropByStem(propBatcher, cache, "0296-time_portal.stx", 1u, 10u, 30.0f) ==
+              WorldPropCategory::TimePortal,
+          "submitWorldPropByStem classifies TimePortal");
+    check(propBatcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
+              propBatcher.items.back().materialStem == "no_fog",
+          "TimePortal routes to WorldAlphaBlend no_fog");
+
+    check(submitWorldPropByStem(propBatcher, cache, "0098-dragonfly_wings.stx", 2u, 11u, 12.0f) ==
+              WorldPropCategory::AmbientFauna,
+          "submitWorldPropByStem classifies dragonfly_wings");
+    check(propBatcher.items.back().materialStem == "alpha",
+          "dragonfly_wings uses alpha material");
+
+    check(submitWorldPropByStem(propBatcher, cache, "0298-kiosk_screen.stx", 3u, 12u, 5.0f) ==
+              WorldPropCategory::TrophyGallery,
+          "submitWorldPropByStem classifies kiosk_screen");
+    check(propBatcher.items.back().materialStem == "no_fog",
+          "kiosk_screen uses no_fog material");
+
+    check(submitWorldPropByStem(propBatcher, cache, "0285-Fallen_log.stx", 4u, 13u, 15.0f) ==
+              WorldPropCategory::TerrainProp,
+          "submitWorldPropByStem classifies Fallen_log");
+    check(propBatcher.items.back().materialStem == "bark",
+          "Fallen_log uses bark material");
+
+    check(submitWorldPropByStem(propBatcher, cache, "0292-nest.stx", 5u, 14u, 8.0f) ==
+              WorldPropCategory::NestOrEggs,
+          "submitWorldPropByStem classifies nest");
+
+    const std::size_t countBeforeUnknown = propBatcher.items.size();
+    check(submitWorldPropByStem(propBatcher, cache, "not_a_world_prop", 6u, 15u, 10.0f) ==
+              WorldPropCategory::Unknown && propBatcher.items.size() == countBeforeUnknown,
+          "unknown world prop does not submit");
+
+    // 4. spawnTerrainImpactFx + buildFullSceneBatch with TransientFxQueue
+    constexpr std::string_view kProjScript = R"(
+object Projectile
+{
+    set GroundHitClassID "Markings-bullet hole ground--24-0"
+    set StaticHitClassID "Markings-bullet hole general--24-0"
+    set GroundHoleScale 0.5
+    set GroundSpan 10.0
+    set ParticleTexture "null"
+}
+object RifleProj:Projectile
+{
+    set GroundHoleScale 0.75
+}
+)";
+    const auto projTable = parseProjectilesVisualSss(kProjScript);
+    TransientFxQueue fxQueue(16u);
+    const std::size_t spawnedDirt = spawnTerrainImpactFx(
+        fxQueue, "0007-Dirt.stx", projTable, "RifleProj", {1.0f, 0.0f, 2.0f}, false, 0.0f, 10.0f);
+    check(spawnedDirt > 0u, "spawnTerrainImpactFx spawns FX on Dirt");
+    check(fxQueue.spawnMuzzleFlash("rifle", {0.0f, 1.0f, 0.0f}, 0.0f, 1.0f),
+          "spawnMuzzleFlash succeeds in pipeline test");
+    const std::size_t beforeRail = fxQueue.size();
+    fxQueue.spawnRailTrail({0.0f, 1.0f, 0.0f}, 0.0f, 20.0f);
+    check(fxQueue.size() == beforeRail + 1u,
+          "spawnRailTrail succeeds in pipeline test");
+
+    VisualFrameState frame{};
+    frame.sky.minuteOfDay = 720;
+    frame.sky.celestial = evaluateCelestialArc(720);
+    frame.water.elevationRaw = 5.0f;
+
+    const auto baseSub = buildFullSceneBatch(frame, cache, "day", {"bark"}, {}, nullptr, 0.0f);
+    const auto fxSub = buildFullSceneBatch(frame, cache, "day", {"bark"}, {}, nullptr, 0.0f,
+                                           &fxQueue, {0.0f, 0.0f, 0.0f});
+    check(fxSub.sortedItems.size() == baseSub.sortedItems.size() + fxQueue.size(),
+          "buildFullSceneBatch appends all active TransientFxQueue items");
+    check(computeSubmissionDigest(fxSub).combinedHash != computeSubmissionDigest(baseSub).combinedHash,
+          "computeSubmissionDigest reflects active TransientFxQueue items");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5059,6 +5185,7 @@ int main(int argc, char** argv) {
         testSpecialWeaponFxSynthetic();
         testSurfaceFloraSynthetic();
         testDrawBatcherSurfaceFloraHooksSynthetic();
+        testSurfaceFloraEndToEndPipelineSynthetic();
     }
 
     if (g_failures != 0) {
