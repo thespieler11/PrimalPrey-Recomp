@@ -12091,6 +12091,37 @@ void testHudD3D11OverlayWarp() {
               "buildHudOverlayDrawList sizes multi-line text quads by maxCols x lineCount");
     }
 
+    // Verify scrolling quads with UVs outside [0, 1] (e.g. compass strip wrapping
+    // across North 0/360 deg) switch to AddressMode::Wrap in their own draw batch.
+    {
+        pp::hud::HudOverlayDrawList wrapList{};
+        wrapList.viewportWidth = 128.0f;
+        wrapList.viewportHeight = 128.0f;
+        pp::hud::HudOverlayQuad clampedQ{};
+        clampedQ.ndcMinX = -0.5f;
+        clampedQ.ndcMaxX = 0.0f;
+        clampedQ.ndcMinY = -0.2f;
+        clampedQ.ndcMaxY = 0.2f;
+        clampedQ.uvMinX = 0.0f;
+        clampedQ.uvMaxX = 1.0f;
+        clampedQ.stem = "unregistered_clamp";
+        clampedQ.category = pp::hud::HudOverlayCategory::Other;
+        pp::hud::HudOverlayQuad wrapQ = clampedQ;
+        wrapQ.ndcMinX = 0.0f;
+        wrapQ.ndcMaxX = 0.5f;
+        wrapQ.uvMinX = 0.75f;
+        wrapQ.uvMaxX = 1.25f;
+        wrapQ.stem = "unregistered_wrap";
+        wrapQ.category = pp::hud::HudOverlayCategory::Compass;
+        wrapList.quads.push_back(clampedQ);
+        wrapList.quads.push_back(wrapQ);
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, wrapList)) &&
+                  overlay.lastSubmittedQuadCount() == 2u &&
+                  overlay.lastDrawCallCount() == 2u,
+              "HudD3D11Overlay splits wrapping horizontal UVs into a separate Wrap-sampler batch");
+    }
+
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
               overlay.lastSubmittedQuadCount() >= overlay.lastTextGlyphQuadCount(),

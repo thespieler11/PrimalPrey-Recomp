@@ -3447,3 +3447,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 210)
 - Build `2917` (`Run-AudioHud.ps1 -Action build -Num 2917`): Release x64 succeeded cleanly (`Exit=0`, `13.85s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2918` (no filter, 88 tests): `88/88` passed (`100%`, `24.97 sec`, `Exit=0`, `audio_hud_synthetic` 3.14s).
+
+## Implemented (Turn 211 - Wrap Sampler Mode for Scrolling HUD Quads)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Updated `HudD3D11Overlay::drawImpl()` to select `pp::AddressMode::Wrap` for quads whose horizontal UVs extend outside `[0, 1]` (e.g. scrolling `hud_compass` strips wrapping across North 0°/360°), keeping `pp::AddressMode::Clamp` for standard bounded quads and flushing batches on `addressU` transitions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify clamped `[0, 1]` and wrapping `[0.75, 1.25]` quads sharing the same SRV split into 2 draw calls.
+
+## Verification (Turn 211)
+- Build `2919` (`Run-AudioHud.ps1 -Action build -Num 2919`): Release x64 succeeded cleanly (`Exit=0`, `14.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2920` (no filter, 88 tests): `88/88` passed (`100%`, `25.47 sec`, `Exit=0`, `audio_hud_synthetic` 3.28s).

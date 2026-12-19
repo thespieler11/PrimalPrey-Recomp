@@ -709,10 +709,13 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     vertices.reserve(drawList.quads.size() * 4u);
     indices.reserve(drawList.quads.size() * 6u);
 
-    auto flushGroup = [&](ID3D11ShaderResourceView* srv, d3d11::BlendMode mode) -> HRESULT {
+    auto flushGroup = [&](ID3D11ShaderResourceView* srv,
+                          d3d11::BlendMode mode,
+                          pp::AddressMode addressU) -> HRESULT {
         if (indices.empty()) {
             return S_OK;
         }
+        batch.state.addressU = addressU;
         batch.vertices = vertices;
         batch.indices = indices;
         const HRESULT hr = submitter.submitBatch(overlayTarget, batch, srv, mode);
@@ -730,9 +733,16 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                    : d3d11::BlendMode::Standard;
     };
 
+    auto chooseAddressU = [](float u0, float u1) noexcept -> pp::AddressMode {
+        return (u0 < 0.0f || u1 < 0.0f || u0 > 1.0f || u1 > 1.0f)
+                   ? pp::AddressMode::Wrap
+                   : pp::AddressMode::Clamp;
+    };
+
     bool hasActiveGroup = false;
     ID3D11ShaderResourceView* activeSrv = nullptr;
     d3d11::BlendMode activeMode = d3d11::BlendMode::Standard;
+    pp::AddressMode activeAddressU = pp::AddressMode::Clamp;
 
     const auto toU8 = [](float c) noexcept -> std::uint8_t {
         const float cl = clamp01(c);
@@ -745,17 +755,20 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                         float u0, float v0, float u1, float v1,
                         const HudOverlayColor& color,
                         bool isTextured) -> HRESULT {
+        const pp::AddressMode addrU = chooseAddressU(u0, u1);
         if (!hasActiveGroup) {
             activeSrv = srv;
             activeMode = mode;
+            activeAddressU = addrU;
             hasActiveGroup = true;
-        } else if (srv != activeSrv || mode != activeMode) {
-            const HRESULT hr = flushGroup(activeSrv, activeMode);
+        } else if (srv != activeSrv || mode != activeMode || addrU != activeAddressU) {
+            const HRESULT hr = flushGroup(activeSrv, activeMode, activeAddressU);
             if (FAILED(hr)) {
                 return hr;
             }
             activeSrv = srv;
             activeMode = mode;
+            activeAddressU = addrU;
         }
 
         const std::uint32_t base = static_cast<std::uint32_t>(vertices.size());
@@ -890,7 +903,7 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
         }
     }
 
-    return flushGroup(activeSrv, activeMode);
+    return flushGroup(activeSrv, activeMode, activeAddressU);
 }
 
 HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
