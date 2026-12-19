@@ -22008,6 +22008,8 @@ void testBriefingEmptyTargetAndFieldBridgeNonFiniteZoom() {
     sel.zoneFile = "nf.zon";
     CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Drain the Loading transition's pending input-release flag as normal Loading frames do.
+    shell.router().consumeInputRelease();
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
 
     pp::FieldSessionConfig sCfg{};
@@ -22701,6 +22703,8 @@ void testFieldBridgeStopsMultiStepAfterMissionCompletion() {
     sel.zoneFile = "flat.z";
     CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Drain the Loading transition's pending input-release flag as normal Loading frames do.
+    shell.router().consumeInputRelease();
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
     CHECK(shell.router().state() == AppState::LiveHunt);
 
@@ -23793,6 +23797,194 @@ void testShellHostSettingsWarningCombinesMalformedAndIgnored() {
     std::filesystem::remove(iniPath, ec);
 }
 
+void testInterpolateAngleRadExtremeFiniteValues() {
+    using namespace pp::app;
+    const float res1 = interpolateAngleRad(1e20f, 1e20f + 0.5f, 0.5);
+    CHECK(std::isfinite(res1));
+    const float res2 = interpolateAngleRad(-1e20f, -1e20f - 0.5f, 0.5);
+    CHECK(std::isfinite(res2));
+    // Standard wrap across +pi/-pi still takes the shortest arc.
+    const float res3 = interpolateAngleRad(3.0f, -3.0f, 0.5);
+    CHECK(std::fabs(std::fabs(res3) - static_cast<float>(kPi)) < 0.05f);
+    // NaN/Inf inputs fall back cleanly.
+    CHECK(interpolateAngleRad(std::numeric_limits<float>::quiet_NaN(), 1.25f, 0.5) == 1.25f);
+    CHECK(interpolateAngleRad(0.75f, std::numeric_limits<float>::infinity(), 0.5) == 0.75f);
+}
+
+void testFieldBridgeFocusLossAndZoomDeltaEdgeOnMultiStepFrame() {
+    using namespace pp;
+    using namespace pp::app;
+
+    auto flatGround = [](float, float) noexcept -> GroundSample {
+        GroundSample s{};
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = Point{0.0f, 1.0f, 0.0f};
+        s.valid = true;
+        return s;
+    };
+
+    AppShell shell;
+    ContractSelection sel{};
+    sel.contractId = "audit_bridge_01";
+    sel.title = "Bridge Audit";
+    sel.zoneFile = "audit.zon";
+    CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Drain the Loading transition's pending input-release flag as normal Loading frames do.
+    shell.router().consumeInputRelease();
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    GroundWalkState walk{};
+    GroundWalkConfig walkCfg{};
+    FieldSessionConfig sessionCfg{};
+    FieldSession session{sessionCfg};
+
+    // Multi-step frame (0.05s at 60Hz -> 3 fixed steps) with non-zero look + zoomDelta.
+    RawFrameInput active{};
+    active.focused = true;
+    active.mouseDeltaX = 12.0f;
+    active.setMouse(AppMouseBtn::Right, true);
+    const auto multi = advanceAppShellWithFieldSession(
+        shell, walk, session, 0.05, active, flatGround, walkCfg, false, false, 1.0f);
+    CHECK(multi.frame.stepsExecuted == 3);
+    CHECK(multi.walkedThisFrame);
+    CHECK(multi.steppedSessionThisFrame);
+    const float yawAfterActive = walk.yaw;
+    CHECK(std::fabs(yawAfterActive) > 1e-4f);
+
+    // Focus-loss frame drops look/reload/zoomDelta and reports inputReleased.
+    RawFrameInput lost{};
+    lost.focused = false;
+    lost.mouseDeltaX = 50.0f;
+    lost.setKey(AppKey::R, true);
+    const auto lostRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 0.05, lost, flatGround, walkCfg, false, false, 2.0f);
+    CHECK(lostRes.frame.inputReleased);
+    CHECK(lostRes.frame.stepsExecuted == 0);
+    CHECK(!lostRes.walkedThisFrame);
+    CHECK(!lostRes.steppedSessionThisFrame);
+    CHECK(std::fabs(walk.yaw - yawAfterActive) < 1e-6f);
+}
+
+void testWin32WheelFlipMinimizeRestoreAndRollingBudget() {
+    using namespace pp::app;
+
+    // Wheel direction flip resets fractional remainder; same direction preserves remainder.
+    Win32InputAccumulator acc;
+    auto packWheel = [](std::int16_t d) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(d)) << 16;
+    };
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(60), 0));
+    CHECK(acc.wheelDeltaRemainder() == 60);
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(-60), 0));
+    CHECK(acc.wheelDeltaRemainder() == -60);
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(-120), 0));
+    CHECK(acc.wheelDeltaRemainder() == -60);
+    const RawFrameInput wheelSnap = acc.consumeFrameInput();
+    CHECK(wheelSnap.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(!wheelSnap.hasMouse(AppMouseBtn::WheelUp));
+
+    // Minimize/restore preserves prevClientWidth/prevClientHeight without clobbering display size.
+    AppShellWin32Host host;
+    DisplayConfig initDisp = host.driver().controller().shell().display();
+    initDisp.width = 1600;
+    initDisp.height = 900;
+    host.driver().controller().shell().setDisplay(initDisp);
+    auto packSize = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(static_cast<std::uint32_t>(w) | (static_cast<std::uint32_t>(h) << 16));
+    };
+    const auto minRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(minRes.minimized);
+    CHECK(host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1600);
+    CHECK(host.driver().controller().shell().display().height == 900);
+
+    const auto restoreRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1920, 1080));
+    CHECK(!restoreRes.minimized);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    // Rolling 64-frame budget window evicts old spikes once overwritten.
+    Win32FrameBudgetStats stats{};
+    FramePaceDecision spike{};
+    spike.active = true;
+    spike.elapsedSeconds = 0.050;
+    spike.targetFrameSeconds = 1.0 / 60.0;
+    spike.overBudget = true;
+    stats.record(spike, AppState::LiveHunt);
+    CHECK(std::fabs(stats.worstRecentElapsedSeconds() - 0.050) < 1e-6);
+    FramePaceDecision normal{};
+    normal.active = true;
+    normal.elapsedSeconds = 0.008;
+    normal.targetFrameSeconds = 1.0 / 60.0;
+    normal.overBudget = false;
+    for (std::size_t i = 0; i < Win32FrameBudgetStats::kRecentWindowSize; ++i) {
+        stats.record(normal, AppState::LiveHunt);
+    }
+    CHECK(std::fabs(stats.worstRecentElapsedSeconds() - 0.008) < 1e-6);
+    CHECK(stats.overBudgetFrames == 1);
+    CHECK(stats.maxElapsedSeconds >= 0.049);
+}
+
+void testHudPauseSettingsFooterAndAudioCueRingBatchOverflow() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "footer_audit_01";
+    entry.selection.title = "Footer Audit";
+    entry.selection.zoneFile = "footer.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    // Separate Pause (Tab / Start) and Cancel (Escape / East) bindings while dirty in pause settings.
+    driver.controller().shell().controls().bindings().bindKey(AppAction::Pause, AppKey::Tab);
+    driver.controller().shell().controls().bindings().bindPad(AppAction::Pause, AppPadBtn::Start);
+    driver.controller().shell().controls().bindings().bindKey(AppAction::Cancel, AppKey::Escape);
+    driver.controller().shell().controls().bindings().bindPad(AppAction::Cancel, AppPadBtn::East);
+    driver.syncSettingsFromShell();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(88.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const ShellHudViewState kmView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kmView.pauseToggleSuppressed);
+    CHECK(!kmView.pauseAndCancelShareBinding);
+    CHECK(kmView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+    CHECK(kmView.pauseSettingsFooterText.find("Pause (Suppressed)") != std::string::npos);
+    CHECK(kmView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+    const ShellHudViewState padView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padView.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(padView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+    // Bounded audio cue ring retains only the tail when batch size >= maxHistory.
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(2);
+    std::vector<ShellAudioCueEvent> batch;
+    batch.push_back(ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::PauseMenu, LoadStage::Idle, "1"});
+    batch.push_back(ShellAudioCueEvent{ShellAudioCueId::MenuConfirm, AppState::PauseMenu, LoadStage::Idle, "2"});
+    batch.push_back(ShellAudioCueEvent{ShellAudioCueId::SettingsApplied, AppState::PauseMenu, LoadStage::Idle, "3"});
+    batch.push_back(ShellAudioCueEvent{ShellAudioCueId::SettingsClosed, AppState::PauseMenu, LoadStage::Idle, "4"});
+    tracker.recordHistory(batch);
+    CHECK(tracker.history().size() == 2);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history()[0].detail == "3");
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsClosed);
+    CHECK(tracker.history()[1].detail == "4");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24064,6 +24256,10 @@ int main(int argc, char** argv) {
             testPresetSwitchPreservesCustomFieldsAndRevertsCleanly();
             testContractCatalogTrimsMetadataFieldsAndKeepsFallbacks();
             testShellHostSettingsWarningCombinesMalformedAndIgnored();
+            testInterpolateAngleRadExtremeFiniteValues();
+            testFieldBridgeFocusLossAndZoomDeltaEdgeOnMultiStepFrame();
+            testWin32WheelFlipMinimizeRestoreAndRollingBudget();
+            testHudPauseSettingsFooterAndAudioCueRingBatchOverflow();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

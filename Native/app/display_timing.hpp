@@ -255,9 +255,9 @@ inline float interpolateAngleRad(float prevRad, float currRad, double alpha) noe
         return std::isfinite(currRad) ? currRad : (std::isfinite(prevRad) ? prevRad : 0.0f);
     }
     const double t = (std::isnan(alpha) || alpha < 0.0) ? 0.0 : (alpha > 1.0 ? 1.0 : alpha);
-    double diff = static_cast<double>(currRad) - static_cast<double>(prevRad);
-    while (diff > kPi) diff -= 2.0 * kPi;
-    while (diff < -kPi) diff += 2.0 * kPi;
+    double diff = std::remainder(
+        static_cast<double>(currRad) - static_cast<double>(prevRad),
+        2.0 * kPi);
     return static_cast<float>(static_cast<double>(prevRad) + diff * t);
 }
 
