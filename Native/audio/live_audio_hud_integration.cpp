@@ -1,0 +1,379 @@
+#include "audio/live_audio_hud_integration.hpp"
+
+#include "audio/hud_audio_bridge.hpp"
+#include "core/audio_router.hpp"
+#include "core/ground_walk.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+namespace pp::audio {
+
+namespace {
+
+inline constexpr double kRadToDegLocal = 57.2957795130823208768;
+
+inline std::string mapFieldCueToCueId(const pp::FieldAudioCueEvent& cue,
+                                      AudioCueCategory& outCategory) {
+    const char* rawName = pp::resolveCueSoundName(cue);
+    std::string_view name = (rawName != nullptr) ? std::string_view(rawName) : std::string_view{};
+    std::string_view group = (cue.soundGroup != nullptr) ? std::string_view(cue.soundGroup) : std::string_view{};
+
+    if (pp::isPlayerHurtSoundSlot(cue.soundGroup, cue.soundSlot)) {
+        outCategory = AudioCueCategory::Unknown;
+        return std::string(kPlayerCuePain);
+    }
+    if (pp::isPlayerDeathSoundSlot(cue.soundGroup, cue.soundSlot)) {
+        outCategory = AudioCueCategory::Unknown;
+        return std::string(kPlayerCueDeath);
+    }
+    if (pp::isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
+        outCategory = AudioCueCategory::FootstepDirt;
+        if (name.find("water") != std::string_view::npos) {
+            outCategory = AudioCueCategory::FootstepWater;
+            return std::string(kPlayerCueFootWater);
+        }
+        if (name.find("mud") != std::string_view::npos) {
+            return std::string(kPlayerCueFootMud);
+        }
+        if (name.find("stone") != std::string_view::npos) {
+            return std::string(kPlayerCueFootStone);
+        }
+        return std::string(kPlayerCueFootDirt);
+    }
+    if (pp::isWeaponSoundGroup(cue.soundGroup)) {
+        outCategory = AudioCueCategory::WeaponFire;
+        if (name.find("load") != std::string_view::npos || name.find("reload") != std::string_view::npos) {
+            outCategory = AudioCueCategory::WeaponReload;
+        } else if (name.find("noammo") != std::string_view::npos || name.find("dry") != std::string_view::npos) {
+            outCategory = AudioCueCategory::WeaponNoAmmo;
+        }
+        if (!name.empty()) {
+            return std::string(name);
+        }
+        return std::string(kWeaponCueRifleFire);
+    }
+    if (pp::isDinosaurFootstepSoundGroup(cue.soundGroup)) {
+        outCategory = (group.find("Splash") != std::string_view::npos)
+                          ? AudioCueCategory::FootstepWater
+                          : AudioCueCategory::FootstepDirt;
+        return name.empty() ? std::string(kPlayerCueFootDirt) : std::string(name);
+    }
+    if (!name.empty()) {
+        outCategory = AudioCueCategory::DinoVocal;
+        return std::string(name);
+    }
+    outCategory = AudioCueCategory::Unknown;
+    return {};
+}
+
+inline pp::hud::CompassBlipKind actorBlipKind(const pp::FieldActorSyncState& actor) noexcept {
+    if (actor.defeated) {
+        return pp::hud::CompassBlipKind::Item;
+    }
+    if (actor.asleep) {
+        return pp::hud::CompassBlipKind::Goal;
+    }
+    return pp::hud::CompassBlipKind::Dino;
+}
+
+} // namespace
+
+pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
+    const pp::FieldTickResult& tick,
+    const std::vector<pp::FieldActorSyncState>& actors,
+    const LiveAudioHudFrameInputs& inputs,
+    float playerMaxHealth) {
+    pp::hud::HudSnapshot snap{};
+    snap.viewerX = tick.walk.cameraPose.eye.x;
+    snap.viewerZ = tick.walk.cameraPose.eye.z;
+    snap.viewerYawDeg = static_cast<float>(
+        static_cast<double>(tick.walk.flyPose.yaw) * kRadToDegLocal);
+
+    if (inputs.scopeActive) {
+        snap.reticleMode = pp::hud::ReticleMode::Scope;
+    } else if (inputs.binocularsActive) {
+        snap.reticleMode = pp::hud::ReticleMode::Binoculars;
+    } else if (tick.sim.aiming) {
+        snap.reticleMode = pp::hud::ReticleMode::Indicator;
+    } else {
+        snap.reticleMode = pp::hud::ReticleMode::Default;
+    }
+
+    if (tick.sim.shotHitAnimal) {
+        snap.reticleColor = pp::hud::ReticleColor::Red;
+    } else if (tick.sim.aiming) {
+        snap.reticleColor = pp::hud::ReticleColor::Green;
+    } else {
+        snap.reticleColor = pp::hud::ReticleColor::Neutral;
+    }
+
+    snap.weapon.name = inputs.weaponName.empty() ? std::string("rifle") : inputs.weaponName;
+    snap.weapon.ammoIcon = inputs.ammoIcon;
+    snap.weapon.ammoInMag = static_cast<int>(tick.ammoInMagazine);
+    snap.weapon.maxMag = static_cast<int>(tick.magazineCapacity);
+    snap.weapon.ammoReserve = static_cast<int>(tick.reserveAmmo);
+    snap.weapon.reloading = tick.reloading;
+    snap.weapon.reloadProgress = tick.reloadProgress;
+
+    snap.vitals.health = tick.sim.playerHealth;
+    snap.vitals.maxHealth = (std::isfinite(playerMaxHealth) && playerMaxHealth > 0.0f)
+                                ? playerMaxHealth
+                                : kPlayerDefaultMaxHealthRaw;
+    snap.vitals.stamina = snap.vitals.maxHealth;
+    snap.vitals.maxStamina = snap.vitals.maxHealth;
+    snap.vitals.windDirDeg = inputs.windDirDeg;
+    snap.vitals.windSpeedMps = inputs.windSpeedMps;
+    snap.vitals.coverScentActive = inputs.coverScentActive;
+    snap.vitals.coverScentRemaining = inputs.coverScentRemaining;
+
+    snap.callboxActive = inputs.callboxActive;
+    snap.callboxText = inputs.callboxText;
+    snap.showHudTime = true;
+    snap.missionTimeSeconds = static_cast<float>(
+        tick.mission.hasTimeLimit ? tick.mission.remainingTimeSeconds : tick.mission.elapsedSeconds);
+
+    snap.blips.reserve(actors.size());
+    for (const pp::FieldActorSyncState& actor : actors) {
+        pp::hud::RadarBlipInput blip{};
+        blip.id = actor.actorName.empty()
+                      ? ("actor_" + std::to_string(actor.actorId))
+                      : actor.actorName;
+        blip.kind = actorBlipKind(actor);
+        blip.worldX = actor.position.x;
+        blip.worldZ = actor.position.z;
+        snap.blips.push_back(std::move(blip));
+    }
+
+    return snap;
+}
+
+ListenerState buildListenerFromZoneWalk(const pp::ZoneWalkFrame& walk) noexcept {
+    const float yaw = std::isfinite(walk.flyPose.yaw) ? walk.flyPose.yaw : 0.0f;
+    const float pitch = std::isfinite(walk.flyPose.pitch) ? walk.flyPose.pitch : 0.0f;
+    const float sy = std::sin(yaw);
+    const float cy = std::cos(yaw);
+    const float sp = std::sin(pitch);
+    const float cp = std::cos(pitch);
+
+    ListenerState listener{};
+    listener.position = {
+        walk.cameraPose.eye.x,
+        walk.cameraPose.eye.y,
+        walk.cameraPose.eye.z,
+    };
+    // +Z forward at yaw=0, +X right at yaw=0, +Y up.
+    listener.forward = {sy * cp, sp, cy * cp};
+    listener.right = {cy, 0.0f, -sy};
+    listener.up = {-sy * sp, cp, -cy * sp};
+    return listener;
+}
+
+LiveAudioHudIntegration::LiveAudioHudIntegration(LiveAudioHudConfig config)
+    : config_(std::move(config)) {
+    if (config_.useWasapiIfAvailable && WasapiAudioBackend::isCompiledIn()) {
+        ownedWasapi_ = std::make_unique<WasapiAudioBackend>(config_.sampleRate);
+        activeBackend_ = ownedWasapi_.get();
+        backendStatus_ = "wasapi_pending_init";
+    } else {
+        ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+        activeBackend_ = ownedSoftware_.get();
+        backendStatus_ = "software_mixer";
+    }
+    session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    session_->hud().config().viewportWidth = config_.viewportWidth;
+    session_->hud().config().viewportHeight = config_.viewportHeight;
+}
+
+LiveAudioHudIntegration::LiveAudioHudIntegration(IAudioBackend& externalBackend,
+                                                 LiveAudioHudConfig config)
+    : config_(std::move(config)),
+      activeBackend_(&externalBackend) {
+    backendStatus_ = "external_backend";
+    session_ = std::make_unique<AudioHudSession>(*activeBackend_);
+    session_->hud().config().viewportWidth = config_.viewportWidth;
+    session_->hud().config().viewportHeight = config_.viewportHeight;
+}
+
+LiveAudioHudIntegration::~LiveAudioHudIntegration() {
+    shutdownOutput();
+}
+
+bool LiveAudioHudIntegration::loadCorpus(const std::filesystem::path& audioDir,
+                                         const std::filesystem::path& scriptsDir,
+                                         const std::filesystem::path& stxDir,
+                                         std::vector<std::string>* errors) {
+    return session_->loadCorpus(audioDir, scriptsDir, stxDir, errors);
+}
+
+bool LiveAudioHudIntegration::initializeOutput() {
+    if (!ownedWasapi_) {
+        backendStatus_ = activeBackend_ ? backendStatus_ : "no_backend";
+        stats_.wasapiInitialized = false;
+        return false;
+    }
+    if (ownedWasapi_->isInitialized()) {
+        stats_.wasapiInitialized = true;
+        return true;
+    }
+    if (ownedWasapi_->initialize()) {
+        backendStatus_ = "wasapi_active";
+        stats_.wasapiInitialized = true;
+        return true;
+    }
+    backendStatus_ = ownedWasapi_->statusMessage();
+    stats_.wasapiInitialized = false;
+    return false;
+}
+
+void LiveAudioHudIntegration::shutdownOutput() noexcept {
+    if (ownedWasapi_) {
+        ownedWasapi_->shutdown();
+        stats_.wasapiInitialized = false;
+    }
+}
+
+std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
+    const std::vector<pp::FieldAudioCueEvent>& cues,
+    const pp::FieldTickResult& tick,
+    std::size_t& outStoppedCount) {
+    std::vector<CuePlayResult> results;
+    outStoppedCount = 0u;
+    if (cues.empty() || !activeBackend_) {
+        return results;
+    }
+
+    SoundRuntime& sr = session_->sound();
+    results.reserve(cues.size());
+
+    for (const pp::FieldAudioCueEvent& cue : cues) {
+        AudioCueCategory category = AudioCueCategory::Unknown;
+        const std::string cueId = mapFieldCueToCueId(cue, category);
+
+        if (cue.stopLoop) {
+            if (!cueId.empty()) {
+                outStoppedCount += activeBackend_->stopStem(cueId);
+            }
+            ++stats_.fieldAudioCuesStopped;
+            continue;
+        }
+
+        SpatialSoundParams params{};
+        const bool spatial = pp::isVoiceSpatialized(cue.soundGroup);
+        params.positional = spatial;
+        params.loop = cue.looping;
+        params.baseGain = 1.0f;
+        params.playbackRate = (std::isfinite(cue.pitchScale) && cue.pitchScale > 0.0f)
+                                  ? cue.pitchScale
+                                  : 1.0f;
+        params.minDistance = config_.defaultMinDistance;
+        params.maxDistance = config_.maxAudioDistance;
+        params.position = spatial
+                              ? Vec3{cue.position.x, cue.position.y, cue.position.z}
+                              : Vec3{tick.walk.cameraPose.eye.x,
+                                     tick.walk.cameraPose.eye.y,
+                                     tick.walk.cameraPose.eye.z};
+
+        const ListenerState listener = buildListenerFromZoneWalk(tick.walk);
+        CuePlayResult played{};
+        if (!cueId.empty()) {
+            played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
+        }
+        if (played.handle == kInvalidVoice && category != AudioCueCategory::Unknown) {
+            played = playCategoryAt(*activeBackend_, sr.bank(), category, 0u, listener, params);
+        }
+        if (played.handle != kInvalidVoice) {
+            results.push_back(played);
+            ++stats_.fieldAudioCuesDispatched;
+        }
+    }
+
+    return results;
+}
+
+LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
+    const pp::FieldTickResult& tick,
+    const std::vector<pp::FieldActorSyncState>& actors,
+    const LiveAudioHudFrameInputs& inputs) {
+    LiveAudioHudFrameResult out{};
+    out.snapshot = buildHudSnapshotFromFieldTick(tick, actors, inputs, config_.playerMaxHealth);
+    out.listener = buildListenerFromZoneWalk(tick.walk);
+
+    if (activeBackend_) {
+        activeBackend_->setListener(out.listener);
+        ++stats_.listenerUpdates;
+    }
+
+    HudAudioTriggers triggers = inputs.extraTriggers;
+    if (tick.sim.weapon.dryFired) {
+        triggers.dryFireAttempt = true;
+    }
+
+    // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
+    // hurt event arrives from FieldRuntime.
+    const bool fieldHurtNow = tick.sim.hurtFlash.active || (tick.sim.playerDamageTaken > 0.0f);
+    if (fieldHurtNow && !prevHurtFlashActive_) {
+        session_->applyPlayerProjectileHit(
+            tick.sim.playerHealth,
+            false,
+            tick.sim.playerDamageTaken > 0.0f ? tick.sim.playerDamageTaken : 10.0f,
+            0,
+            true,
+            0,
+            0);
+    }
+    prevHurtFlashActive_ = fieldHurtNow;
+
+    const double dtSec = (std::isfinite(inputs.dtSec) && inputs.dtSec >= 0.0)
+                             ? inputs.dtSec
+                             : (1.0 / 60.0);
+
+    out.sessionStep = session_->step(
+        out.snapshot,
+        dtSec,
+        inputs.hudInputs,
+        triggers,
+        tick.walk.cameraPose.eye.y - tick.walk.footPosition.y,
+        activeBackend_);
+
+    out.fieldSoundEvents = dispatchFieldAudioCues(tick.sim.audioCues, tick, out.stoppedLoopCount);
+
+    out.nightVisionActive = inputs.nightVisionActive || tick.sim.nightVisionActive;
+    out.hurtFlashActive = out.sessionStep.hasHurtFlashOverlay || tick.sim.hurtFlash.active;
+    if (out.nightVisionActive) {
+        ++stats_.nightVisionFrames;
+    }
+    if (out.hurtFlashActive) {
+        ++stats_.hurtFlashFrames;
+    }
+
+    if (config_.emitOverlayDrawList) {
+        const float hurtAlpha = out.sessionStep.hasHurtFlashOverlay
+                                    ? out.sessionStep.hurtFlashAlpha
+                                    : (tick.sim.hurtFlash.active ? tick.sim.hurtFlash.alpha : 0.0f);
+        out.overlay = pp::hud::buildHudOverlayDrawList(
+            out.sessionStep.hudFrame,
+            config_.viewportWidth,
+            config_.viewportHeight,
+            out.nightVisionActive,
+            hurtAlpha,
+            out.sessionStep.hasHurtFlashOverlay ? &out.sessionStep.hurtFlashOverlay : nullptr,
+            config_.overlayOptions);
+        stats_.overlayQuadsEmitted += out.overlay.quads.size();
+    }
+
+    ++stats_.framesProcessed;
+    return out;
+}
+
+void LiveAudioHudIntegration::reset() {
+    if (session_) {
+        session_->reset();
+    }
+    stats_ = LiveAudioHudStats{};
+    stats_.wasapiInitialized = isWasapiActive();
+    prevHurtFlashActive_ = false;
+}
+
+} // namespace pp::audio

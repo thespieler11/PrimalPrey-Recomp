@@ -1,0 +1,465 @@
+#include "hud/hud_d3d11_overlay.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace pp::hud {
+
+namespace {
+
+inline float clamp01(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
+}
+
+inline HudOverlayColor defaultColorForCategory(HudOverlayCategory cat,
+                                                std::string_view stem) noexcept {
+    switch (cat) {
+        case HudOverlayCategory::Reticle:
+            if (stem.find("red") != std::string_view::npos) {
+                return {1.0f, 0.25f, 0.25f, 0.92f};
+            }
+            if (stem.find("green") != std::string_view::npos) {
+                return {0.25f, 1.0f, 0.35f, 0.92f};
+            }
+            return {0.95f, 0.95f, 0.95f, 0.90f};
+        case HudOverlayCategory::AmmoCounter:
+            return {0.92f, 0.88f, 0.70f, 0.95f};
+        case HudOverlayCategory::Compass:
+            return {0.82f, 0.90f, 0.80f, 0.85f};
+        case HudOverlayCategory::Radar:
+            if (stem.find("blip") != std::string_view::npos) {
+                return {1.0f, 0.40f, 0.15f, 0.95f};
+            }
+            if (stem.find("beam") != std::string_view::npos) {
+                return {0.25f, 0.95f, 0.45f, 0.40f};
+            }
+            return {0.15f, 0.45f, 0.22f, 0.72f};
+        case HudOverlayCategory::Optics:
+            return {0.06f, 0.08f, 0.06f, 0.78f};
+        case HudOverlayCategory::CallBox:
+            return {0.10f, 0.16f, 0.12f, 0.80f};
+        case HudOverlayCategory::HurtFlash:
+            return {1.0f, 0.05f, 0.05f, 0.80f};
+        case HudOverlayCategory::NightVision:
+            return {0.18f, 0.95f, 0.28f, 0.22f};
+        case HudOverlayCategory::HudText:
+            return {0.94f, 0.96f, 0.90f, 0.95f};
+        case HudOverlayCategory::Other:
+            return {0.85f, 0.85f, 0.85f, 0.75f};
+    }
+    return {1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+inline HudOverlayCategory classifySpriteStem(std::string_view stem) noexcept {
+    if (stem.find("reticle") != std::string_view::npos ||
+        stem.find("crosshair") != std::string_view::npos) {
+        return HudOverlayCategory::Reticle;
+    }
+    if (stem.find("scope") != std::string_view::npos ||
+        stem.find("binoc") != std::string_view::npos ||
+        stem.find("optics") != std::string_view::npos) {
+        return HudOverlayCategory::Optics;
+    }
+    if (stem.find("tsu") != std::string_view::npos ||
+        stem.find("radar") != std::string_view::npos ||
+        stem.find("blip") != std::string_view::npos) {
+        return HudOverlayCategory::Radar;
+    }
+    if (stem.find("compass") != std::string_view::npos) {
+        return HudOverlayCategory::Compass;
+    }
+    if (stem.find("callbox") != std::string_view::npos) {
+        return HudOverlayCategory::CallBox;
+    }
+    if (stem.find("hurt") != std::string_view::npos ||
+        stem.find("blood") != std::string_view::npos) {
+        return HudOverlayCategory::HurtFlash;
+    }
+    if (stem.find("night") != std::string_view::npos ||
+        stem.find("nvg") != std::string_view::npos) {
+        return HudOverlayCategory::NightVision;
+    }
+    if (stem.find("ammo") != std::string_view::npos ||
+        stem.find("hud_icon_") != std::string_view::npos ||
+        stem.find("bar_") != std::string_view::npos) {
+        return HudOverlayCategory::AmmoCounter;
+    }
+    return HudOverlayCategory::Other;
+}
+
+inline void fillQuadNdc(HudOverlayQuad& q, float vw, float vh) noexcept {
+    const float invW = (vw > 0.0f) ? (2.0f / vw) : 0.0f;
+    const float invH = (vh > 0.0f) ? (2.0f / vh) : 0.0f;
+    q.ndcMinX = q.x * invW - 1.0f;
+    q.ndcMaxX = (q.x + q.width) * invW - 1.0f;
+    // Pixel Y grows downward; NDC Y grows upward.
+    q.ndcMaxY = 1.0f - q.y * invH;
+    q.ndcMinY = 1.0f - (q.y + q.height) * invH;
+}
+
+inline void incrementCategoryCount(HudOverlayDrawList& out, HudOverlayCategory cat) noexcept {
+    switch (cat) {
+        case HudOverlayCategory::Reticle:
+            ++out.reticleQuadCount;
+            out.reticleVisible = true;
+            break;
+        case HudOverlayCategory::AmmoCounter:
+            ++out.ammoQuadCount;
+            break;
+        case HudOverlayCategory::Compass:
+            ++out.compassQuadCount;
+            break;
+        case HudOverlayCategory::Radar:
+            ++out.radarQuadCount;
+            out.radarVisible = true;
+            break;
+        case HudOverlayCategory::Optics:
+            ++out.opticsQuadCount;
+            out.opticsActive = true;
+            break;
+        case HudOverlayCategory::CallBox:
+            ++out.callBoxQuadCount;
+            out.callBoxActive = true;
+            break;
+        case HudOverlayCategory::HurtFlash:
+            ++out.hurtFlashQuadCount;
+            out.hurtFlashActive = true;
+            break;
+        case HudOverlayCategory::NightVision:
+            ++out.nightVisionQuadCount;
+            out.nightVisionActive = true;
+            break;
+        case HudOverlayCategory::HudText:
+            ++out.textQuadCount;
+            break;
+        case HudOverlayCategory::Other:
+            break;
+    }
+}
+
+} // namespace
+
+const char* hudOverlayCategoryLabel(HudOverlayCategory category) noexcept {
+    switch (category) {
+        case HudOverlayCategory::Reticle: return "reticle";
+        case HudOverlayCategory::AmmoCounter: return "ammo";
+        case HudOverlayCategory::Compass: return "compass";
+        case HudOverlayCategory::Radar: return "radar";
+        case HudOverlayCategory::Optics: return "optics";
+        case HudOverlayCategory::CallBox: return "callbox";
+        case HudOverlayCategory::HurtFlash: return "hurt_flash";
+        case HudOverlayCategory::NightVision: return "night_vision";
+        case HudOverlayCategory::HudText: return "text";
+        case HudOverlayCategory::Other: return "other";
+    }
+    return "other";
+}
+
+HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
+                                           float viewportWidth,
+                                           float viewportHeight,
+                                           bool nightVisionActive,
+                                           float hurtFlashAlpha,
+                                           const HudSpriteCommand* hurtFlashOverlay,
+                                           const HudOverlayBuildOptions& options) {
+    HudOverlayDrawList out{};
+    out.viewportWidth = (std::isfinite(viewportWidth) && viewportWidth > 0.0f)
+                            ? viewportWidth
+                            : 1024.0f;
+    out.viewportHeight = (std::isfinite(viewportHeight) && viewportHeight > 0.0f)
+                             ? viewportHeight
+                             : 768.0f;
+
+    out.quads.reserve(frame.mergedSprites.size() + frame.mergedTexts.size() + 2u);
+
+    if (nightVisionActive && options.includeNightVisionTint) {
+        HudOverlayQuad nvg{};
+        nvg.x = 0.0f;
+        nvg.y = 0.0f;
+        nvg.width = out.viewportWidth;
+        nvg.height = out.viewportHeight;
+        nvg.layer = -100;
+        nvg.blendMode = CrosshairBlendMode::Additive;
+        nvg.category = HudOverlayCategory::NightVision;
+        nvg.color = {0.15f, 0.90f, 0.25f, clamp01(options.nightVisionTintAlpha)};
+        nvg.stem = "night_vision_overlay";
+        fillQuadNdc(nvg, out.viewportWidth, out.viewportHeight);
+        incrementCategoryCount(out, nvg.category);
+        out.quads.push_back(std::move(nvg));
+    } else if (nightVisionActive) {
+        out.nightVisionActive = true;
+    }
+
+    for (const HudSpriteCommand& sp : frame.mergedSprites) {
+        if (!std::isfinite(sp.rect.x) || !std::isfinite(sp.rect.y) ||
+            !std::isfinite(sp.rect.w) || !std::isfinite(sp.rect.h) ||
+            sp.rect.w <= 0.0f || sp.rect.h <= 0.0f) {
+            continue;
+        }
+        HudOverlayQuad q{};
+        q.x = sp.rect.x;
+        q.y = sp.rect.y;
+        q.width = sp.rect.w;
+        q.height = sp.rect.h;
+        q.layer = sp.layer;
+        q.blendMode = sp.blend;
+        q.category = classifySpriteStem(sp.textureStem);
+        q.color = defaultColorForCategory(q.category, sp.textureStem);
+        q.color.a = clamp01(q.color.a * sp.tint.a);
+        q.stem = sp.textureStem;
+        fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
+        incrementCategoryCount(out, q.category);
+        out.quads.push_back(std::move(q));
+    }
+
+    if (options.includeTextBoxes) {
+        for (const HudTextCommand& txt : frame.mergedTexts) {
+            if (txt.text.empty() || !std::isfinite(txt.x) || !std::isfinite(txt.y)) {
+                continue;
+            }
+            const float charW = (options.fallbackTextCharWidth > 0.0f)
+                                    ? options.fallbackTextCharWidth
+                                    : 8.0f;
+            const float lineH = (options.fallbackTextHeight > 0.0f)
+                                    ? options.fallbackTextHeight
+                                    : 14.0f;
+            HudOverlayQuad q{};
+            q.x = txt.x;
+            q.y = txt.y;
+            q.width = static_cast<float>(txt.text.size()) * charW;
+            q.height = lineH;
+            q.layer = txt.layer;
+            q.blendMode = CrosshairBlendMode::AlphaBlend;
+            q.category = (txt.id.find("ammo") != std::string::npos)
+                             ? HudOverlayCategory::AmmoCounter
+                             : ((txt.id.find("callbox") != std::string::npos)
+                                    ? HudOverlayCategory::CallBox
+                                    : HudOverlayCategory::HudText);
+            q.color = defaultColorForCategory(q.category, txt.id);
+            q.stem = txt.id;
+            q.label = txt.text;
+            fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
+            incrementCategoryCount(out, q.category);
+            out.quads.push_back(std::move(q));
+        }
+    }
+
+    const float clampedHurtAlpha = clamp01(hurtFlashAlpha);
+    if (options.includeHurtFlash && clampedHurtAlpha > 0.0f) {
+        HudOverlayQuad hf{};
+        if (hurtFlashOverlay != nullptr &&
+            hurtFlashOverlay->rect.w > 0.0f &&
+            hurtFlashOverlay->rect.h > 0.0f) {
+            hf.x = hurtFlashOverlay->rect.x;
+            hf.y = hurtFlashOverlay->rect.y;
+            hf.width = hurtFlashOverlay->rect.w;
+            hf.height = hurtFlashOverlay->rect.h;
+            hf.layer = hurtFlashOverlay->layer;
+            hf.stem = hurtFlashOverlay->textureStem;
+        } else {
+            hf.x = 0.0f;
+            hf.y = 0.0f;
+            hf.width = out.viewportWidth;
+            hf.height = out.viewportHeight;
+            hf.layer = 1000;
+            hf.stem = "hud_hurt_flash";
+        }
+        hf.blendMode = CrosshairBlendMode::AlphaBlend;
+        hf.category = HudOverlayCategory::HurtFlash;
+        hf.color = {1.0f, 0.05f, 0.05f, clampedHurtAlpha};
+        fillQuadNdc(hf, out.viewportWidth, out.viewportHeight);
+        incrementCategoryCount(out, hf.category);
+        out.quads.push_back(std::move(hf));
+    }
+
+    std::stable_sort(out.quads.begin(), out.quads.end(),
+                     [](const HudOverlayQuad& a, const HudOverlayQuad& b) {
+                         return a.layer < b.layer;
+                     });
+    return out;
+}
+
+HudOverlayDrawList buildHudOverlayDrawList(const pp::audio::AudioHudStepResult& step,
+                                           float viewportWidth,
+                                           float viewportHeight,
+                                           bool nightVisionActive,
+                                           const HudOverlayBuildOptions& options) {
+    return buildHudOverlayDrawList(
+        step.hudFrame,
+        viewportWidth,
+        viewportHeight,
+        nightVisionActive,
+        step.hasHurtFlashOverlay ? step.hurtFlashAlpha : 0.0f,
+        step.hasHurtFlashOverlay ? &step.hurtFlashOverlay : nullptr,
+        options);
+}
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+
+HudD3D11Overlay::~HudD3D11Overlay() {
+    shutdown();
+}
+
+HRESULT HudD3D11Overlay::initialize(ID3D11Device* device) {
+    shutdown();
+    if (!device) {
+        return E_INVALIDARG;
+    }
+
+    const std::uint32_t whitePixel = 0xFFFFFFFFu;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 1u;
+    desc.Height = 1u;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = &whitePixel;
+    init.SysMemPitch = sizeof(std::uint32_t);
+
+    HRESULT hr = device->CreateTexture2D(&desc, &init, &whiteTexture_);
+    if (FAILED(hr)) {
+        shutdown();
+        return hr;
+    }
+
+    hr = device->CreateShaderResourceView(whiteTexture_, nullptr, &whiteSrv_);
+    if (FAILED(hr)) {
+        shutdown();
+        return hr;
+    }
+    return S_OK;
+}
+
+void HudD3D11Overlay::shutdown() noexcept {
+    if (whiteSrv_) {
+        whiteSrv_->Release();
+        whiteSrv_ = nullptr;
+    }
+    if (whiteTexture_) {
+        whiteTexture_->Release();
+        whiteTexture_ = nullptr;
+    }
+    lastSubmittedQuadCount_ = 0u;
+}
+
+HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
+                              const d3d11::OffscreenPassTarget& target,
+                              const HudOverlayDrawList& drawList) {
+    if (!whiteSrv_) {
+        return E_UNEXPECTED;
+    }
+    lastSubmittedQuadCount_ = 0u;
+    if (drawList.quads.empty()) {
+        return S_OK;
+    }
+
+    d3d11::DrawBatch batch{};
+    batch.texture = whiteSrv_;
+    batch.fogEnabled = false;
+    batch.depthMode = d3d11::DepthMode::Disabled;
+    batch.cullMode = d3d11::CullMode::None;
+    batch.alphaMode = d3d11::AlphaMode::AlphaBlend;
+    batch.colorMode = d3d11::ColorMode::ModulateRgba;
+
+    std::vector<SceneVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    vertices.reserve(drawList.quads.size() * 4u);
+    indices.reserve(drawList.quads.size() * 6u);
+
+    auto flushGroup = [&](d3d11::AlphaMode mode) -> HRESULT {
+        if (indices.empty()) {
+            return S_OK;
+        }
+        batch.alphaMode = mode;
+        batch.vertices = vertices;
+        batch.indices = indices;
+        const HRESULT hr = renderer.submitBatch(target, batch);
+        vertices.clear();
+        indices.clear();
+        return hr;
+    };
+
+    auto toAlphaMode = [](CrosshairBlendMode bm) noexcept -> d3d11::AlphaMode {
+        switch (bm) {
+            case CrosshairBlendMode::Additive: return d3d11::AlphaMode::Additive;
+            case CrosshairBlendMode::Multiply:
+            case CrosshairBlendMode::Modulate2X:
+            case CrosshairBlendMode::AlphaBlend:
+            case CrosshairBlendMode::Unknown:
+            default:
+                return d3d11::AlphaMode::AlphaBlend;
+        }
+    };
+
+    d3d11::AlphaMode activeMode = toAlphaMode(drawList.quads.front().blendMode);
+    for (const HudOverlayQuad& q : drawList.quads) {
+        const d3d11::AlphaMode mode = toAlphaMode(q.blendMode);
+        if (mode != activeMode) {
+            const HRESULT hr = flushGroup(activeMode);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            activeMode = mode;
+        }
+
+        const std::uint32_t base = static_cast<std::uint32_t>(vertices.size());
+        const auto toU8 = [](float c) noexcept -> std::uint8_t {
+            const float cl = clamp01(c);
+            return static_cast<std::uint8_t>(std::lround(cl * 255.0f));
+        };
+        const std::uint8_t r = toU8(q.color.r);
+        const std::uint8_t g = toU8(q.color.g);
+        const std::uint8_t b = toU8(q.color.b);
+        const std::uint8_t a = toU8(q.color.a);
+
+        SceneVertex v0{};
+        v0.position = {q.ndcMinX, q.ndcMinY, 0.0f};
+        v0.u = 0.0f;
+        v0.v = 1.0f;
+        v0.r = r; v0.g = g; v0.b = b; v0.a = a;
+
+        SceneVertex v1{};
+        v1.position = {q.ndcMaxX, q.ndcMinY, 0.0f};
+        v1.u = 1.0f;
+        v1.v = 1.0f;
+        v1.r = r; v1.g = g; v1.b = b; v1.a = a;
+
+        SceneVertex v2{};
+        v2.position = {q.ndcMaxX, q.ndcMaxY, 0.0f};
+        v2.u = 1.0f;
+        v2.v = 0.0f;
+        v2.r = r; v2.g = g; v2.b = b; v2.a = a;
+
+        SceneVertex v3{};
+        v3.position = {q.ndcMinX, q.ndcMaxY, 0.0f};
+        v3.u = 0.0f;
+        v3.v = 0.0f;
+        v3.r = r; v3.g = g; v3.b = b; v3.a = a;
+
+        vertices.push_back(v0);
+        vertices.push_back(v1);
+        vertices.push_back(v2);
+        vertices.push_back(v3);
+
+        indices.push_back(base + 0u);
+        indices.push_back(base + 1u);
+        indices.push_back(base + 2u);
+        indices.push_back(base + 0u);
+        indices.push_back(base + 2u);
+        indices.push_back(base + 3u);
+        ++lastSubmittedQuadCount_;
+    }
+
+    return flushGroup(activeMode);
+}
+
+#endif // _WIN32 && _WIN64 && PP_HUD_ENABLE_D3D11
+
+} // namespace pp::hud

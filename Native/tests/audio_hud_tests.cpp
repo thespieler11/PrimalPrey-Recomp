@@ -3,6 +3,7 @@
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/audio_hud_session.hpp"
 #include "audio/hud_audio_bridge.hpp"
+#include "audio/live_audio_hud_integration.hpp"
 #include "audio/script_audio.hpp"
 #include "audio/sound_runtime.hpp"
 #include "audio/sound_scene.hpp"
@@ -10,11 +11,16 @@
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_callbox.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
 #include "hud/hud_font.hpp"
 #include "hud/hud_layout.hpp"
 #include "hud/hud_optics.hpp"
 #include "hud/hud_runtime.hpp"
 #include "hud/hud_screens.hpp"
+#endif
+
+#ifdef near
+#undef near
 #endif
 
 #include <cmath>
@@ -11314,6 +11320,183 @@ object HexDino
     }
 }
 
+void testLiveAudioHudIntegration() {
+    auto makeToneClip = [](const char* stem,
+                           float hz,
+                           pp::audio::AudioCueCategory cat,
+                           std::uint32_t frames = 2205u) {
+        pp::audio::AudioClip clip{};
+        clip.stem = stem;
+        clip.sampleRate = 22050u;
+        clip.category = cat;
+        clip.decodedFrames = frames;
+        clip.pcm.resize(frames);
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            const float t = static_cast<float>(i) / 22050.0f;
+            const float s = std::sin(2.0f * 3.14159265f * hz * t) * 0.5f;
+            clip.pcm[i] = static_cast<std::int16_t>(s * 32767.0f);
+        }
+        return clip;
+    };
+
+    pp::audio::SoftwareAudioMixer mixer(44100u);
+    pp::audio::LiveAudioHudConfig cfg{};
+    cfg.useWasapiIfAvailable = false;
+    cfg.sampleRate = 44100u;
+    cfg.viewportWidth = 1024.0f;
+    cfg.viewportHeight = 768.0f;
+    cfg.emitOverlayDrawList = true;
+
+    pp::audio::LiveAudioHudIntegration bridge(mixer, cfg);
+    auto& bank = bridge.session().sound().bank();
+    auto& cues = bridge.session().sound().cues();
+    bank.addClip(makeToneClip("ws-rifle-fire", 440.0f, pp::audio::AudioCueCategory::WeaponFire));
+    bank.addClip(makeToneClip("ws-rifle-load", 330.0f, pp::audio::AudioCueCategory::WeaponReload));
+    bank.addClip(makeToneClip("footstep01", 180.0f, pp::audio::AudioCueCategory::FootstepDirt));
+    bank.addClip(makeToneClip("raptor_roar", 240.0f, pp::audio::AudioCueCategory::DinoVocal));
+    bank.addClip(makeToneClip("player-pain01", 520.0f, pp::audio::AudioCueCategory::Unknown));
+    cues.bind(std::string(pp::audio::kWeaponCueRifleFire), "ws-rifle-fire");
+    cues.bind(std::string(pp::audio::kWeaponCueRifleLoad), "ws-rifle-load");
+    cues.bind(std::string(pp::audio::kPlayerCueFootDirt), "footstep01");
+    cues.bind("raptor_roar", "raptor_roar");
+    cues.bind("ws-rifle-fire", "ws-rifle-fire");
+    cues.bind(std::string(pp::audio::kPlayerCuePain), "player-pain01");
+
+    // Populate representative FieldRuntime actors.
+    std::vector<pp::FieldActorSyncState> actors(3);
+    actors[0].actorId = 100u;
+    actors[0].actorName = "Raptor_A";
+    actors[0].position = {15.0f, 0.0f, 50.0f};
+    actors[0].defeated = false;
+    actors[0].asleep = false;
+    actors[1].actorId = 101u;
+    actors[1].actorName = "Trike_B";
+    actors[1].position = {2.0f, 0.0f, 30.0f};
+    actors[1].asleep = true;
+    actors[2].actorId = 102u;
+    actors[2].actorName = "Rex_C";
+    actors[2].position = {-5.0f, 0.0f, 40.0f};
+    actors[2].defeated = true;
+
+    // Frame 1: baseline standing frame facing North (+Z).
+    pp::FieldTickResult tick1{};
+    tick1.walk.cameraPose.eye = {10.0f, 2.0f, 20.0f};
+    tick1.walk.footPosition = {10.0f, 0.0f, 20.0f};
+    tick1.walk.flyPose.yaw = 0.0f;
+    tick1.walk.flyPose.pitch = 0.0f;
+    tick1.ammoInMagazine = 8u;
+    tick1.magazineCapacity = 8u;
+    tick1.reserveAmmo = 24u;
+    tick1.sim.playerHealth = 2000.0f;
+    tick1.mission.elapsedSeconds = 12.5;
+
+    pp::audio::LiveAudioHudFrameInputs in1{};
+    in1.dtSec = 1.0 / 60.0;
+    in1.weaponName = "rifle";
+    in1.windDirDeg = 45.0f;
+    in1.windSpeedMps = 4.0f;
+
+    const auto r1 = bridge.updateFromFieldTick(tick1, actors, in1);
+    check(near(r1.listener.position.x, 10.0f) && near(r1.listener.position.z, 20.0f),
+          "live bridge updates 3D listener position from ZoneWalkFrame");
+    check(near(r1.listener.forward.z, 1.0f) && near(r1.listener.right.x, 1.0f),
+          "live bridge computes North/East listener basis at yaw=0");
+    check(r1.snapshot.blips.size() == 3u, "live bridge forwards all FieldActorSyncState radar blips");
+    check(r1.overlay.reticleVisible, "live bridge emits reticle overlay quad");
+    check(r1.overlay.radarVisible, "live bridge emits radar/TSU overlay quads");
+    check(r1.overlay.ammoQuadCount > 0u, "live bridge emits ammo counter overlay quads");
+    check(!r1.overlay.quads.empty(), "live bridge emits non-empty NDC overlay draw list");
+    bool layersSorted = true;
+    for (std::size_t i = 1; i < r1.overlay.quads.size(); ++i) {
+        if (r1.overlay.quads[i].layer < r1.overlay.quads[i - 1].layer) {
+            layersSorted = false;
+            break;
+        }
+    }
+    check(layersSorted, "live bridge overlay draw list is sorted by layer");
+
+    // Frame 2: weapon fire + spatial dino vocal + player footstep cues.
+    pp::FieldTickResult tick2 = tick1;
+    tick2.ammoInMagazine = 7u;
+    tick2.sim.weapon.fired = true;
+    tick2.sim.aiming = true;
+    tick2.sim.shotHitAnimal = true;
+    {
+        pp::FieldAudioCueEvent fireCue{};
+        fireCue.soundGroup = "WeaponSounds";
+        fireCue.soundName = "ws-rifle-fire";
+        fireCue.position = tick2.walk.cameraPose.eye;
+        tick2.sim.audioCues.push_back(fireCue);
+
+        pp::FieldAudioCueEvent dinoCue{};
+        dinoCue.soundGroup = "DinoSounds";
+        dinoCue.soundName = "raptor_roar";
+        dinoCue.position = {15.0f, 1.0f, 50.0f};
+        tick2.sim.audioCues.push_back(dinoCue);
+
+        pp::FieldAudioCueEvent stepCue{};
+        stepCue.soundGroup = "PlayerSounds";
+        stepCue.soundSlot = 0u;
+        stepCue.soundName = "footstep01";
+        tick2.sim.audioCues.push_back(stepCue);
+    }
+
+    const auto r2 = bridge.updateFromFieldTick(tick2, actors, in1);
+    check(r2.fieldSoundEvents.size() == 3u,
+          "live bridge dispatches weapon, dino vocal, and player footstep cues");
+    check(mixer.activeVoiceCount() >= 3u,
+          "live bridge activates voices on backend mixer for dispatched cues");
+    std::vector<float> pcm;
+    mixer.mixFloat(512u, pcm);
+    float peak = 0.0f;
+    for (float s : pcm) {
+        const float a = std::fabs(s);
+        if (a > peak) peak = a;
+    }
+    check(peak > 1e-4f, "live bridge produces non-zero mixed stereo audio output");
+
+    // Frame 3: optics (scope) + callbox + night vision + hurt flash.
+    pp::FieldTickResult tick3 = tick2;
+    tick3.sim.audioCues.clear();
+    tick3.sim.playerDamageTaken = 200.0f;
+    tick3.sim.playerHealth = 1800.0f;
+    tick3.sim.hurtFlash.active = true;
+    tick3.sim.hurtFlash.alpha = 0.8f;
+    tick3.sim.nightVisionActive = true;
+
+    pp::audio::LiveAudioHudFrameInputs in3 = in1;
+    in3.scopeActive = true;
+    in3.nightVisionActive = true;
+    in3.callboxActive = true;
+    in3.callboxText = "Raptor Call";
+
+    const auto r3 = bridge.updateFromFieldTick(tick3, actors, in3);
+    check(r3.nightVisionActive && r3.overlay.nightVisionActive,
+          "live bridge activates night-vision overlay indicator");
+    check(r3.hurtFlashActive && r3.overlay.hurtFlashActive,
+          "live bridge activates hurt/blood flash overlay on player damage");
+    check(r3.overlay.callBoxActive, "live bridge emits callbox overlay quads");
+    check(bridge.stats().framesProcessed == 3u &&
+              bridge.stats().listenerUpdates == 3u &&
+              bridge.stats().fieldAudioCuesDispatched == 3u &&
+              bridge.stats().hurtFlashFrames == 1u &&
+              bridge.stats().nightVisionFrames == 1u,
+          "live bridge tracks accurate per-frame stats");
+
+    // Reset clears stats and session state cleanly.
+    bridge.reset();
+    check(bridge.stats().framesProcessed == 0u &&
+              bridge.stats().fieldAudioCuesDispatched == 0u,
+          "live bridge reset clears runtime stats");
+
+    // Degenerate viewport fallback in buildHudOverlayDrawList.
+    const auto safeList = pp::hud::buildHudOverlayDrawList(
+        r1.sessionStep, 0.0f, -50.0f, true);
+    check(safeList.viewportWidth > 0.0f && safeList.viewportHeight > 0.0f &&
+              safeList.nightVisionActive,
+          "buildHudOverlayDrawList falls back to positive viewport for degenerate input");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -11366,6 +11549,7 @@ int main(int argc, char** argv) {
         testSessionDeployablesAndReclaim();
         testSessionDeployableLifecycle();
         testNonFiniteAndParseHardening();
+        testLiveAudioHudIntegration();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

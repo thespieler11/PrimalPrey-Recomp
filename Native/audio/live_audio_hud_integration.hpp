@@ -1,0 +1,146 @@
+#pragma once
+
+#include "audio/audio_hud_session.hpp"
+#include "audio/wasapi_backend.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
+#include "renderer/field_runtime.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace pp::audio {
+
+struct LiveAudioHudConfig {
+    bool useWasapiIfAvailable = true;
+    std::uint32_t sampleRate = 44100u;
+    float viewportWidth = 1024.0f;
+    float viewportHeight = 768.0f;
+    float playerMaxHealth = kPlayerDefaultMaxHealthRaw;
+    float maxAudioDistance = kSoundMaxDistance10000;
+    float defaultMinDistance = 4.0f;
+    bool enableAmbientLoop = true;
+    bool enableWeatherAudio = true;
+    bool emitOverlayDrawList = true;
+    pp::hud::HudOverlayBuildOptions overlayOptions{};
+};
+
+struct LiveAudioHudFrameInputs {
+    double dtSec = 1.0 / 60.0;
+    bool scopeActive = false;
+    bool binocularsActive = false;
+    bool nightVisionActive = false;
+    bool callboxActive = false;
+    std::string callboxText;
+    std::string weaponName;
+    pp::hud::HudAmmoIcon ammoIcon = pp::hud::HudAmmoIcon::Bullet;
+    float windDirDeg = 0.0f;
+    float windSpeedMps = 0.0f;
+    bool coverScentActive = false;
+    float coverScentRemaining = 0.0f;
+    HudAudioTriggers extraTriggers{};
+    pp::hud::HudRuntimeInputs hudInputs{};
+};
+
+struct LiveAudioHudStats {
+    std::uint64_t framesProcessed = 0u;
+    std::uint64_t fieldAudioCuesDispatched = 0u;
+    std::uint64_t fieldAudioCuesStopped = 0u;
+    std::uint64_t listenerUpdates = 0u;
+    std::uint64_t overlayQuadsEmitted = 0u;
+    std::uint64_t hurtFlashFrames = 0u;
+    std::uint64_t nightVisionFrames = 0u;
+    bool wasapiInitialized = false;
+};
+
+struct LiveAudioHudFrameResult {
+    pp::hud::HudSnapshot snapshot{};
+    AudioHudStepResult sessionStep{};
+    pp::hud::HudOverlayDrawList overlay{};
+    ListenerState listener{};
+    std::vector<CuePlayResult> fieldSoundEvents;
+    std::size_t stoppedLoopCount = 0u;
+    bool nightVisionActive = false;
+    bool hurtFlashActive = false;
+};
+
+// Build a pp::hud::HudSnapshot directly from live FieldRuntime frame output.
+pp::hud::HudSnapshot buildHudSnapshotFromFieldTick(
+    const pp::FieldTickResult& tick,
+    const std::vector<pp::FieldActorSyncState>& actors,
+    const LiveAudioHudFrameInputs& inputs = {},
+    float playerMaxHealth = kPlayerDefaultMaxHealthRaw);
+
+// Build a 3D ListenerState directly from ZoneWalkFrame (+Z=North/0deg, +X=East/90deg).
+ListenerState buildListenerFromZoneWalk(const pp::ZoneWalkFrame& walk) noexcept;
+
+// High-level live runtime bridge tying together:
+//   - Optional WasapiAudioBackend (or caller-provided IAudioBackend)
+//   - AudioHudSession (SoundRuntime + HudRuntime)
+//   - Live FieldRuntime / FieldTickResult cue & state consumption
+//   - HudOverlayDrawList generation for D3D11 / offscreen 2D overlay rendering
+class LiveAudioHudIntegration {
+public:
+    // Owning constructor: creates a WasapiAudioBackend (when enabled & available)
+    // or falls back cleanly to SoftwareAudioMixer.
+    explicit LiveAudioHudIntegration(LiveAudioHudConfig config = {});
+
+    // Non-owning constructor: uses an external backend (e.g. deterministic mixer in tests).
+    LiveAudioHudIntegration(IAudioBackend& externalBackend, LiveAudioHudConfig config = {});
+
+    ~LiveAudioHudIntegration();
+
+    LiveAudioHudIntegration(const LiveAudioHudIntegration&) = delete;
+    LiveAudioHudIntegration& operator=(const LiveAudioHudIntegration&) = delete;
+
+    // Load WAV corpus, scripts, and STX metadata into the underlying AudioHudSession.
+    bool loadCorpus(const std::filesystem::path& audioDir,
+                    const std::filesystem::path& scriptsDir,
+                    const std::filesystem::path& stxDir,
+                    std::vector<std::string>* errors = nullptr);
+
+    // Attempt to open the WASAPI render device if owning and configured.
+    // Returns true if live WASAPI shared-mode output is active.
+    bool initializeOutput();
+    void shutdownOutput() noexcept;
+
+    // Advance audio + HUD from one live FieldRuntime frame and emit overlay draw commands.
+    LiveAudioHudFrameResult updateFromFieldTick(
+        const pp::FieldTickResult& tick,
+        const std::vector<pp::FieldActorSyncState>& actors,
+        const LiveAudioHudFrameInputs& inputs = {});
+
+    // Reset runtime state and stats (keeps loaded corpus and output backend intact).
+    void reset();
+
+    AudioHudSession& session() noexcept { return *session_; }
+    const AudioHudSession& session() const noexcept { return *session_; }
+    IAudioBackend& backend() noexcept { return *activeBackend_; }
+    const IAudioBackend& backend() const noexcept { return *activeBackend_; }
+    const LiveAudioHudConfig& config() const noexcept { return config_; }
+    const LiveAudioHudStats& stats() const noexcept { return stats_; }
+    bool isWasapiActive() const noexcept {
+        return ownedWasapi_ != nullptr && ownedWasapi_->isInitialized();
+    }
+    const std::string& backendStatus() const noexcept { return backendStatus_; }
+
+private:
+    std::vector<CuePlayResult> dispatchFieldAudioCues(
+        const std::vector<pp::FieldAudioCueEvent>& cues,
+        const pp::FieldTickResult& tick,
+        std::size_t& outStoppedCount);
+
+    LiveAudioHudConfig config_{};
+    std::unique_ptr<WasapiAudioBackend> ownedWasapi_;
+    std::unique_ptr<SoftwareAudioMixer> ownedSoftware_;
+    IAudioBackend* activeBackend_ = nullptr;
+    std::unique_ptr<AudioHudSession> session_;
+    LiveAudioHudStats stats_{};
+    std::string backendStatus_;
+    bool prevHurtFlashActive_ = false;
+};
+
+} // namespace pp::audio

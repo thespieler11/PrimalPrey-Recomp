@@ -3303,3 +3303,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2811`: Release x64 succeeded cleanly (`Exit=0`, `9.01s`). (Build `2810` failed due to unqualified `HudRuntime` in `testNonFiniteAndParseHardening()`, fixed before `2811`.)
   - Full CTest `2812`: `82/82` passed (`100%`, `21.24 sec`, `Exit=0`).
+
+## Turn 200 — Unified `PreyAudioHud` Library, Live `FieldRuntime` Audio/HUD Bridge, and D3D11/2D Overlay Adapter
+- **Changed**:
+  - `Native/CMakeLists.txt`:
+    - Added unified static library target `PreyAudioHud` compiling all `Native/audio/*.cpp` and `Native/hud/*.cpp` with optional `PREY_AUDIO_ENABLE_WASAPI` (`PP_AUDIO_ENABLE_WASAPI=1`, `ole32`, `uuid`) on Win32, ready to link into the main playable executable.
+    - Updated `PreyAudioHudTests` to link `PreyAudioHud` directly instead of duplicating source lists.
+  - `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+    - Added portable NDC screen-space overlay draw-list builder (`HudOverlayQuad`, `HudOverlayDrawList`, `buildHudOverlayDrawList`) covering reticle, ammo counter, compass, radar/TSU blips, optics (scope/binoculars), callbox, hurt/blood flash, night-vision tint, and HUD text boxes, sorted by layer.
+    - Added optional Win64 D3D11 adapter (`HudD3D11Overlay`, gated behind `PP_HUD_ENABLE_D3D11`) submitting batches through `D3D11Renderer` with a cached 1x1 white SRV.
+  - `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+    - Added `LiveAudioHudIntegration` owning an optional `WasapiAudioBackend` (falling back cleanly to `SoftwareAudioMixer`) or using an external `IAudioBackend&`.
+    - Implemented `buildHudSnapshotFromFieldTick`, `buildListenerFromZoneWalk`, and `updateFromFieldTick` consuming live `FieldTickResult` + `FieldActorSyncState` frames: updates 3D listener pose, dispatches weapon fire/reload/dry-fire, spatial dino vocal/footstep, and player hurt/death cues, advances `AudioHudSession`, and emits `HudOverlayDrawList`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `testLiveAudioHudIntegration()` covering 3D listener updates, radar blips, weapon/dino/footstep cue dispatch with non-zero stereo PCM mixing, optics/callbox/night-vision/hurt-flash overlay quads, layer ordering, stats tracking, reset, and degenerate viewport handling.
+    - Added `#undef near` after Windows-pulling headers to prevent `minwindef.h` macro collision.
+- **Verification**:
+  - Configure `2820`: Release x64 succeeded cleanly (`Exit=0`, `1.3s`).
+  - Build `2824`: Release x64 succeeded cleanly (`Exit=0`, `11.05s`).
+  - Full CTest `2825` (no filter, 88 tests): `88/88` passed (`100%`, `23.31 sec`, `Exit=0`).
