@@ -14372,6 +14372,243 @@ void testDynamicRefreshSwitchInterpolationAlphaAndFrameLimiter() {
     CHECK(limiter.config().targetFps == 0);
 }
 
+void testWin32VirtualKeyCoverageAndSettingsParserEdgeCases() {
+    using namespace pp::app;
+
+    // 1. translateWin32VirtualKey modifier, navigation, and unmapped numpad/function keys.
+    CHECK(translateWin32VirtualKey(0x10u) == AppKey::LeftShift);   // VK_SHIFT
+    CHECK(translateWin32VirtualKey(0xA0u) == AppKey::LeftShift);   // VK_LSHIFT
+    CHECK(translateWin32VirtualKey(0x11u) == AppKey::LeftCtrl);    // VK_CONTROL
+    CHECK(translateWin32VirtualKey(0xA2u) == AppKey::LeftCtrl);    // VK_LCONTROL
+    CHECK(translateWin32VirtualKey(0x09u) == AppKey::Tab);         // VK_TAB
+    CHECK(translateWin32VirtualKey(0x1Bu) == AppKey::Escape);      // VK_ESCAPE
+    CHECK(translateWin32VirtualKey(0x0Du) == AppKey::Enter);       // VK_RETURN
+    CHECK(translateWin32VirtualKey(0x20u) == AppKey::Space);       // VK_SPACE
+    CHECK(translateWin32VirtualKey(0xDBu) == AppKey::BracketLeft); // VK_OEM_4
+    CHECK(translateWin32VirtualKey(0xDDu) == AppKey::BracketRight);// VK_OEM_6
+
+    // Numpad (VK_NUMPAD0..9), function keys (VK_F1..VK_F12), and right modifiers are unmapped.
+    for (std::uint32_t vk = 0x60u; vk <= 0x69u; ++vk) {
+        CHECK(translateWin32VirtualKey(vk) == AppKey::None);
+    }
+    for (std::uint32_t vk = 0x70u; vk <= 0x7Bu; ++vk) {
+        CHECK(translateWin32VirtualKey(vk) == AppKey::None);
+    }
+    CHECK(translateWin32VirtualKey(0xA1u) == AppKey::None); // VK_RSHIFT
+    CHECK(translateWin32VirtualKey(0xA3u) == AppKey::None); // VK_RCONTROL
+    CHECK(translateWin32VirtualKey(0x12u) == AppKey::None); // VK_MENU
+
+    // Win32InputAccumulator ignores unmapped keys without setting keyMask or consuming message.
+    Win32InputAccumulator acc;
+    CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x70u, 0)); // VK_F1
+    CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x60u, 0)); // VK_NUMPAD0
+    CHECK(!acc.handleMessage(win32_msg::kKeyUp, 0xA1u, 0));   // VK_RSHIFT
+    CHECK(acc.consumeFrameInput().keyMask == 0);
+    // Mapped modifier keys are consumed and reflected in RawFrameInput.
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x10u, 0));  // VK_SHIFT
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x11u, 0));  // VK_CONTROL
+    const RawFrameInput modFrame = acc.consumeFrameInput();
+    CHECK(modFrame.hasKey(AppKey::LeftShift));
+    CHECK(modFrame.hasKey(AppKey::LeftCtrl));
+
+    // 2. serializeAppSettings / parseAppSettings with comments, unknown keys, malformed lines,
+    //    and AppKey::None bindings preserved verbatim across round-trip.
+    AppSettings src{};
+    src.display.width = 1920;
+    src.display.height = 1080;
+    src.display.refreshHz = 144;
+    auto& crouchBind = src.bindings[static_cast<std::size_t>(AppAction::Crouch)];
+    crouchBind.primaryKey = AppKey::None;
+    crouchBind.secondaryKey = AppKey::None;
+    crouchBind.mouse = AppMouseBtn::None;
+    crouchBind.pad = AppPadBtn::None;
+
+    const std::string serialized = serializeAppSettings(src);
+    CHECK(serialized.find("Crouch=None,None,None,None") != std::string::npos);
+
+    const std::string noisyIni =
+        "; Leading semicolon comment\n"
+        "# Hash comment\n"
+        "unknownRootKey=123\n"
+        "lineWithoutEquals\n"
+        "[unknownSection]\n"
+        "foo=bar\n"
+        + serialized;
+
+    AppSettings dst{};
+    const AppSettingsParseResult pr = parseAppSettings(noisyIni, dst);
+    CHECK(pr.ok);
+    // unknownRootKey, foo, and serialized version=1 (still under [unknownSection]) are ignored.
+    CHECK(pr.ignoredKeys == 3);
+    CHECK(pr.malformedLines == 1);  // lineWithoutEquals
+    CHECK(pr.appliedKeys > 0);
+    const auto& parsedCrouch = dst.bindings[static_cast<std::size_t>(AppAction::Crouch)];
+    CHECK(parsedCrouch.primaryKey == AppKey::None);
+    CHECK(parsedCrouch.secondaryKey == AppKey::None);
+    CHECK(parsedCrouch.mouse == AppMouseBtn::None);
+    CHECK(parsedCrouch.pad == AppPadBtn::None);
+    CHECK(dst.display.width == 1920 && dst.display.height == 1080 && dst.display.refreshHz == 144);
+}
+
+void testExternalTransitionSnapshotClearingAcrossHuntCycles() {
+    using namespace pp::app;
+
+    auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample g{};
+        g.valid = true;
+        g.groundY = 0.0f;
+        g.hasNormal = true;
+        g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return g;
+    };
+
+    auto makeSession = [](const char* id) {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = id;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_ext";
+        obj.targetCount = 1u;
+        obj.reward = 250;
+        sCfg.mission.objectives.push_back(obj);
+        return pp::FieldSession(sCfg);
+    };
+
+    ShellController ctrl;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "ext_cycle";
+    entry.selection.title = "External Cycle";
+    entry.selection.zoneFile = "Cycle.zon";
+    ctrl.setCatalog({entry});
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+
+    // Pause via advanceFrame -> pauseSnapshot_ is populated.
+    RawFrameInput pauseIn{};
+    pauseIn.setKey(AppKey::Escape, true);
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+    ctrl.advanceFrame(1.0 / 60.0, pauseIn, noopStep);
+    CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+    CHECK(ctrl.pauseSnapshot().contractId == "ext_cycle");
+
+    // External transition PauseMenu -> MainMenu clears pauseSnapshot_.
+    CHECK(ctrl.shell().router().backToMenu() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+    CHECK(ctrl.pauseSnapshot().contractId.empty());
+
+    // Enter Briefing -> Loading -> LiveHunt; run FieldSession bridge until abort -> TrophySummary.
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+    CHECK(ctrl.shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+
+    pp::GroundWalkState walk{};
+    pp::FieldSession session = makeSession("ext_cycle");
+    CHECK(session.isValid());
+    const auto res = advanceAppShellWithFieldSession(
+        ctrl.shell(), walk, session, 1.0 / 60.0, RawFrameInput{}, flatGround,
+        pp::GroundWalkConfig{}, false, true);
+    CHECK(res.missionCompletedThisFrame);
+    CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.trophyCard().missionId == "ext_cycle");
+
+    // External transition TrophySummary -> ContractBriefing clears trophyCard_.
+    CHECK(ctrl.shell().router().selectContract(entry.selection) == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+    CHECK(ctrl.trophyCard().missionId.empty());
+
+    // Start Loading from briefing -> TrophyCard remains clear, PauseSnapshot remains clear.
+    CHECK(ctrl.shell().router().startLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::Loading);
+    CHECK(ctrl.trophyCard().missionId.empty());
+    CHECK(ctrl.pauseSnapshot().contractId.empty());
+}
+
+void testAudioCueHistoryFormattingLoadRetriesAndTeardown() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    driver.setAutoBeginLoadOnEnter(false);
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_fmt_01";
+    entry.selection.title = "Cue Format";
+    entry.selection.zoneFile = "CueFmt.zon";
+    driver.controller().setCatalog({entry});
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(32);
+    tracker.reset(driver);
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+    auto recordEmptyStep = [&]() {
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        tracker.collectAndRecord(driver, step);
+    };
+
+    // MainMenu -> ContractBriefing -> Loading.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    recordEmptyStep();
+    CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+    recordEmptyStep();
+
+    // Begin load -> ZoneGeometry -> CatalogAssets -> failLoad() back to ContractBriefing.
+    CHECK(driver.loader().begin(driver.controller(), "Loading zone"));
+    recordEmptyStep();
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    recordEmptyStep();
+    CHECK(driver.loader().fail(driver.controller(), "disk_read_error"));
+    recordEmptyStep();
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+    // Retry Loading -> progress all stages -> complete -> LiveHunt.
+    CHECK(driver.controller().shell().router().startLoad() == TransitionResult::Ok);
+    recordEmptyStep();
+    CHECK(driver.loader().begin(driver.controller(), "Retry zone"));
+    recordEmptyStep();
+    while (driver.loader().isActive()) {
+        CHECK(driver.loader().advanceStage(driver.controller()));
+        recordEmptyStep();
+    }
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    // Complete hunt -> TrophySummary -> resetToMainMenu() teardown.
+    pp::HuntSummary summary{};
+    summary.missionId = "cue_fmt_01";
+    summary.status = pp::MissionStatus::Succeeded;
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    recordEmptyStep();
+
+    CHECK(driver.resetToMainMenu());
+    recordEmptyStep();
+
+    const std::string withDetail = formatShellAudioCueHistory(tracker.history(), true);
+    const std::string noDetail = formatShellAudioCueHistory(tracker.history(), false);
+
+    CHECK(withDetail.find("LoadStageAdvanced(ZoneGeometry)") != std::string::npos);
+    CHECK(withDetail.find("LoadStageAdvanced(CatalogAssets)") != std::string::npos);
+    CHECK(withDetail.find("LoadFailed(disk_read_error)") != std::string::npos);
+    CHECK(withDetail.find("LoadCompleted(Load complete)") != std::string::npos);
+    CHECK(withDetail.find("StateEnterTrophySummary(TrophySummary)") != std::string::npos);
+    CHECK(withDetail.find("StateEnterMainMenu(MainMenu)") != std::string::npos);
+
+    // includeDetail=false omits parenthesized payloads while keeping arrow separators.
+    CHECK(noDetail.find("disk_read_error") == std::string::npos);
+    CHECK(noDetail.find("LoadFailed -> StateEnterLoading") != std::string::npos);
+    CHECK(noDetail.find("LoadCompleted -> StateEnterTrophySummary -> StateEnterMainMenu") != std::string::npos);
+
+    // Ensure no accidental unused-variable warnings on noopStep.
+    (void)noopStep;
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -14517,6 +14754,9 @@ int main(int argc, char** argv) {
             testRawMouseFlagsAndWindowSizeCaptureInterleaving();
             testTrophyCardOutcomesAndResetToMainMenuClearsSnapshots();
             testDynamicRefreshSwitchInterpolationAlphaAndFrameLimiter();
+            testWin32VirtualKeyCoverageAndSettingsParserEdgeCases();
+            testExternalTransitionSnapshotClearingAcrossHuntCycles();
+            testAudioCueHistoryFormattingLoadRetriesAndTeardown();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

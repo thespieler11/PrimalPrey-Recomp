@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5459` (`Run-AppShell.ps1 -Action build -Num 5459`): `Exit=0`, `10.04s` (prior: `5456` fixed test type/method names; `5457` built clean; `5458` caught stale `pauseSnapshot_`/`trophyCard_` not cleared in `ShellController::syncAfterExternalTransition()`, fixed in `Native/app/shell_controller.hpp`).
-- Full CTest `5460` (`Run-AppShell.ps1 -Action test -Num 5460`): `Exit=0`, `81/81` tests passed (`100%`, `21.19s` elapsed / `21.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5465` (`Run-AppShell.ps1 -Action build -Num 5465`): `Exit=0`, `10.38s` (prior: `5461` caught `isKeyDown` -> `hasKey` typo; `5462` built clean; `5463`–`5464` caught `version=1` counted as ignored under `[unknownSection]` in noisy INI test).
+- Full CTest `5466` (`Run-AppShell.ps1 -Action test -Num 5466`): `Exit=0`, `81/81` tests passed (`100%`, `22.13s` elapsed / `22.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_input.hpp` + `app_settings.hpp` test verifying `translateWin32VirtualKey` coverage for numpad/function/modifier keys and `serializeAppSettings` / `parseAppSettings` handling of unknown keys, comments, and `AppKey::None` bindings.
-2. Add a `field_session_bridge.hpp` + `shell_controller.hpp` test verifying `ShellController::advanceFrame` clears stale `pauseSnapshot_`/`trophyCard_` on external transition via `syncAfterExternalTransition()` during `LiveHunt` -> `ContractBriefing` / `Loading` / `MainMenu` cycles.
-3. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `formatShellAudioCueHistory` formatting across `LoadStage` progress transitions, `failLoad()` retries, and `HuntCompleted` -> `MainMenu` teardown.
+1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_SETFOCUS`/`WM_KILLFOCUS` interleaving with `WM_SIZE` minimize/restore and `formatFrameDiagnostics` output stability.
+2. Add a `shell_hud_bridge.hpp` + `settings_menu_model.hpp` test verifying `formatShellHudStatusLine` and `formatPauseSettingsFooter` when `aspectOverride`, `nearClip`, and `farClip` are modified together.
+3. Add a `contract_catalog.hpp` + `briefing_card.hpp` test verifying `filterContractsBySpecies` and `filterTrophyHunts` combined with `buildBriefingCard` and `formatBriefingCardText` on multi-objective synthetic entries.
