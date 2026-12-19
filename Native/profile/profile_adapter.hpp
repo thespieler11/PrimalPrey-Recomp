@@ -419,6 +419,120 @@ inline std::optional<ui::HunterProfileState> loadLastHunterProfile(const Sandbox
     return loadProfileState(store, last);
 }
 
+struct ProfileSummary {
+    std::string name;
+    bool exists = false;
+    bool hasDinoPrefs = false;
+    bool hasTrophies = false;
+    bool valid = true;
+    std::size_t episodeMarkerCount = 0;
+    std::int64_t credits = 0;
+    std::int64_t totalEarned = 0;
+    std::size_t trophyCount = 0;
+    std::size_t completedMissionCount = 0;
+    ui::EpisodeRank unlockedEpisode{};
+    std::string equippedWeaponId;
+    std::vector<std::string> episodeMarkers;
+    std::string error;
+};
+
+// Inspect a single profile directory without throwing on malformed save files.
+// Always validates hunterName as a sandbox path component.
+inline ProfileSummary loadProfileSummary(const SandboxProfileStore& store,
+                                         std::string_view hunterName) {
+    SandboxRoot::validateComponent(hunterName);
+    ProfileSummary summary;
+    summary.name = std::string(hunterName);
+    if (!store.profileExists(hunterName)) {
+        summary.exists = false;
+        summary.valid = false;
+        summary.error = "profile not found";
+        return summary;
+    }
+    summary.exists = true;
+
+    const auto& root = store.root();
+    const auto prefsPath = root.resolveNested({"profiles", hunterName, kDinoPrefsFileName});
+    const auto trophiesPath = root.resolveNested({"profiles", hunterName, kTrophiesFileName});
+    std::error_code ec;
+    summary.hasDinoPrefs = std::filesystem::is_regular_file(prefsPath, ec) && !ec;
+    ec.clear();
+    summary.hasTrophies = std::filesystem::is_regular_file(trophiesPath, ec) && !ec;
+
+    try {
+        summary.episodeMarkers = store.listProfileEpisodeMarkers(hunterName);
+        summary.episodeMarkerCount = summary.episodeMarkers.size();
+    } catch (const std::exception& ex) {
+        summary.valid = false;
+        summary.error = ex.what();
+        return summary;
+    }
+
+    if (summary.hasDinoPrefs) {
+        try {
+            if (auto loaded = loadProfileState(store, hunterName)) {
+                summary.credits = loaded->credits;
+                summary.totalEarned = loaded->totalEarned;
+                summary.trophyCount = loaded->trophies.size();
+                summary.completedMissionCount = loaded->completedMissions.size();
+                summary.unlockedEpisode = loaded->unlockedEpisode;
+                summary.equippedWeaponId = loaded->equippedWeaponId;
+            }
+        } catch (const std::exception& ex) {
+            summary.valid = false;
+            summary.error = ex.what();
+            return summary;
+        }
+    }
+
+    if (summary.hasTrophies) {
+        try {
+            (void)store.loadTrophies(hunterName);
+        } catch (const std::exception& ex) {
+            summary.valid = false;
+            summary.error = ex.what();
+            return summary;
+        }
+    }
+
+    for (const auto& base : summary.episodeMarkers) {
+        try {
+            auto text = root.readTextFileIfExists(root.resolveNested({"profiles", hunterName, base}));
+            if (text) {
+                (void)parseEpisodeMarker(base, *text);
+            }
+        } catch (const std::exception& ex) {
+            summary.valid = false;
+            summary.error = ex.what();
+            return summary;
+        }
+    }
+
+    return summary;
+}
+
+// Inspect all profile directories inside the sandbox, sorted by hunter name.
+// Corrupt individual profiles are returned with valid=false and error set rather
+// than aborting the listing.
+inline std::vector<ProfileSummary> listProfileSummaries(const SandboxProfileStore& store) {
+    std::vector<ProfileSummary> summaries;
+    const auto names = store.listProfiles();
+    summaries.reserve(names.size());
+    for (const auto& name : names) {
+        try {
+            summaries.push_back(loadProfileSummary(store, name));
+        } catch (const std::exception& ex) {
+            ProfileSummary failed;
+            failed.name = name;
+            failed.exists = true;
+            failed.valid = false;
+            failed.error = ex.what();
+            summaries.push_back(std::move(failed));
+        }
+    }
+    return summaries;
+}
+
 // Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.
 inline void saveEpisodeProgress(const SandboxProfileStore& store,
                                 const ui::HunterProfileState& state,

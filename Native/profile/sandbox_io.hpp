@@ -2965,6 +2965,24 @@ public:
                                   serializeEpisodeMarker(marker));
     }
 
+    bool deleteProfileEpisodeMarker(std::string_view hunterName, int firstDigit, int secondDigit) const {
+        SandboxRoot::validateComponent(hunterName);
+        const std::string base = episodeBasename(firstDigit, secondDigit);
+        return root_.removeFileIfExists(root_.resolveNested({"profiles", hunterName, base}));
+    }
+
+    std::size_t clearProfileEpisodeMarkers(std::string_view hunterName) const {
+        SandboxRoot::validateComponent(hunterName);
+        const auto markers = listProfileEpisodeMarkers(hunterName);
+        std::size_t removed = 0;
+        for (const auto& base : markers) {
+            if (root_.removeFileIfExists(root_.resolveNested({"profiles", hunterName, base}))) {
+                ++removed;
+            }
+        }
+        return removed;
+    }
+
 private:
     SandboxRoot root_;
 };

@@ -369,6 +369,129 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns sorted summaries for all profiles inside the sandbox without throwing
+    // on individual corrupt save files.
+    std::vector<profile::ProfileSummary> listProfileSummaries() const {
+        try {
+            return profile::listProfileSummaries(store_);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Builds a renderer-agnostic summary view model for a single hunter profile.
+    // Returns std::nullopt if the hunter name is empty/invalid or the profile does not exist.
+    std::optional<ScreenViewModel> buildProfileSummaryViewModel(
+        std::string_view hunterName) const {
+        if (!hasNonWhitespace(hunterName)) {
+            return std::nullopt;
+        }
+        profile::ProfileSummary sum;
+        try {
+            sum = profile::loadProfileSummary(store_, hunterName);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        if (!sum.exists) {
+            return std::nullopt;
+        }
+
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = "profile_summary";
+        vm.title = sum.name;
+        if (sum.valid) {
+            vm.creditsBadge = formatCreditsBadge(sum.credits);
+            vm.summaryLines.push_back("Episode: E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
+                                      "M" + std::to_string(sum.unlockedEpisode.subEpisode));
+            vm.summaryLines.push_back("Total earned: $" + std::to_string(sum.totalEarned));
+            vm.summaryLines.push_back("Trophies: " + std::to_string(sum.trophyCount));
+            vm.summaryLines.push_back("Completed missions: " +
+                                      std::to_string(sum.completedMissionCount));
+            vm.summaryLines.push_back("Episode markers: " +
+                                      std::to_string(sum.episodeMarkerCount));
+            if (hasNonWhitespace(sum.equippedWeaponId)) {
+                vm.summaryLines.push_back("Weapon: " + sum.equippedWeaponId);
+            }
+        } else {
+            vm.summaryLines.push_back("Status: Corrupt (" + sum.error + ")");
+        }
+
+        ScreenRow prefsRow;
+        prefsRow.id = "DinoPrefs.txt";
+        prefsRow.title = "DinoPrefs.txt";
+        prefsRow.value = sum.hasDinoPrefs ? "Present" : "Missing";
+        vm.rows.push_back(std::move(prefsRow));
+
+        ScreenRow trophiesRow;
+        trophiesRow.id = "trophies.txt";
+        trophiesRow.title = "trophies.txt";
+        trophiesRow.value = sum.hasTrophies ? "Present" : "Missing";
+        vm.rows.push_back(std::move(trophiesRow));
+
+        for (const auto& base : sum.episodeMarkers) {
+            ScreenRow markerRow;
+            markerRow.id = base;
+            markerRow.title = base;
+            markerRow.value = "Present";
+            vm.rows.push_back(std::move(markerRow));
+        }
+
+        return vm;
+    }
+
+    // Builds a renderer-agnostic view model listing all sandbox profiles and their
+    // career summary badges. Individual corrupt profiles are flagged without throwing.
+    ScreenViewModel buildProfileSummariesViewModel(
+        std::string_view title = "Hunter Profiles") const {
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = "profile_summaries";
+        vm.title = std::string(title);
+
+        const std::string activeName =
+            flow_.activeProfile().has_value() ? flow_.activeProfile()->name : std::string{};
+        std::string lastHunter;
+        try {
+            lastHunter = store_.loadConfig().lastHunter();
+        } catch (const std::exception&) {
+            lastHunter.clear();
+        }
+
+        const auto summaries = listProfileSummaries();
+        std::size_t corruptCount = 0;
+        vm.rows.reserve(summaries.size());
+        for (const auto& sum : summaries) {
+            ScreenRow row;
+            row.id = sum.name;
+            row.title = sum.name;
+            if (!sum.valid) {
+                ++corruptCount;
+                row.subtitle = "Corrupt: " + sum.error;
+                row.badge = "Corrupt";
+            } else {
+                row.subtitle = "E" + std::to_string(sum.unlockedEpisode.baseEpisode) +
+                               "M" + std::to_string(sum.unlockedEpisode.subEpisode) +
+                               " | " + formatCreditsBadge(sum.credits) +
+                               " | Trophies: " + std::to_string(sum.trophyCount) +
+                               " | Markers: " + std::to_string(sum.episodeMarkerCount);
+                if (sum.name == activeName) {
+                    row.badge = "Active";
+                } else if (sum.name == lastHunter) {
+                    row.badge = "Last";
+                }
+            }
+            row.value = sum.hasDinoPrefs ? "OK" : "NoPrefs";
+            vm.rows.push_back(std::move(row));
+        }
+
+        vm.summaryLines.push_back("Profiles: " + std::to_string(summaries.size()));
+        if (corruptCount > 0) {
+            vm.summaryLines.push_back("Corrupt: " + std::to_string(corruptCount));
+        }
+        return vm;
+    }
+
     TransitionResult selectContract(std::string_view contractObjectName) {
         const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.selectContract(catalog_, contractObjectName, enforceEpisodeGate_);

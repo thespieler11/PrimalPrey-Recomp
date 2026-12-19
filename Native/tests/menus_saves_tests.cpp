@@ -10018,6 +10018,110 @@ void testProfileCopyRenameAndEpisodeMarkers() {
     pp::require(copyDirThrew, "profile: copy refuses existing destination profile dir");
 }
 
+void testProfileSummariesAndEpisodeMarkerCleanup() {
+    ScopedTempDir tmp("profile_summaries_and_markers");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+
+    pp::ui::CareerCatalog emptyCat;
+    pp::ui::MenuController ctrl(store, emptyCat);
+
+    // 1) Valid profile with DinoPrefs, trophies, completed mission, and episode markers.
+    pp::ui::HunterProfileState alpha;
+    alpha.name = "Alpha";
+    alpha.credits = 1200;
+    alpha.totalEarned = 2400;
+    alpha.unlockedEpisode = pp::ui::EpisodeRank{2, 3};
+    alpha.equippedWeaponId = "Rifle1";
+    alpha.completedMissions.insert("Mission11");
+    alpha.completedMissions.insert("Mission12");
+    alpha.trophies.push_back(pp::ui::TrophyRecord{"TRex", "male", 5100, "cretaceous11.zon", "Mission11"});
+    pp::profile::saveProfileState(store, alpha, true);
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{1, 1, "ABCDE"});
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{2, 1, "FGHIJ"});
+    store.saveEpisodeMarker("Alpha", pp::EpisodeMarker{2, 3, "KLMNO"});
+
+    // 2) Bare profile directory without DinoPrefs.txt.
+    store.createProfile("Bare");
+
+    // 3) Corrupt profile directory with malformed DinoPrefs.txt.
+    store.createProfile("Broken");
+    root.writeTextFileAtomic(
+        root.resolveNested({"profiles", "Broken", pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+
+    // 4) Episode marker deletion & clearing.
+    pp::require(store.deleteProfileEpisodeMarker("Alpha", 2, 1),
+                "marker cleanup: deletes existing ep21.dat");
+    pp::require(!store.deleteProfileEpisodeMarker("Alpha", 2, 1),
+                "marker cleanup: returns false for missing ep21.dat");
+    pp::require(store.listProfileEpisodeMarkers("Alpha").size() == 2u,
+                "marker cleanup: two markers remain after deleting ep21.dat");
+
+    // 5) Missing profile summary.
+    const auto missingSum = pp::profile::loadProfileSummary(store, "NoSuchHunter");
+    pp::require(!missingSum.exists && !missingSum.valid && !missingSum.error.empty(),
+                "summary: missing profile reports exists=false valid=false");
+
+    // 6) loadProfileSummary & listProfileSummaries across valid/bare/corrupt.
+    const auto alphaSum = pp::profile::loadProfileSummary(store, "Alpha");
+    pp::require(alphaSum.exists && alphaSum.valid && alphaSum.hasDinoPrefs && alphaSum.hasTrophies &&
+                    alphaSum.credits == 1200 && alphaSum.totalEarned == 2400 &&
+                    alphaSum.trophyCount == 1u && alphaSum.completedMissionCount == 2u &&
+                    alphaSum.unlockedEpisode.baseEpisode == 2 &&
+                    alphaSum.unlockedEpisode.subEpisode == 3 &&
+                    alphaSum.equippedWeaponId == "Rifle1" &&
+                    alphaSum.episodeMarkerCount == 2u,
+                "summary: Alpha fields match saved state");
+
+    const auto allSums = pp::profile::listProfileSummaries(store);
+    pp::require(allSums.size() == 3u &&
+                    allSums[0].name == "Alpha" && allSums[0].valid &&
+                    allSums[1].name == "Bare" && allSums[1].valid && !allSums[1].hasDinoPrefs &&
+                    allSums[2].name == "Broken" && !allSums[2].valid && !allSums[2].error.empty(),
+                "summary: listProfileSummaries returns sorted entries and isolates corrupt profile");
+
+    // 7) MenuController view models.
+    pp::require(!ctrl.buildProfileSummaryViewModel("   ").has_value() &&
+                    !ctrl.buildProfileSummaryViewModel("NoSuchHunter").has_value(),
+                "ctrl summary: empty/missing return nullopt");
+
+    pp::require(ctrl.selectHunter("Alpha").ok, "ctrl summary: select Alpha");
+    const auto alphaVm = ctrl.buildProfileSummaryViewModel("Alpha");
+    pp::require(alphaVm.has_value() &&
+                    alphaVm->screenKey == "profile_summary" &&
+                    alphaVm->creditsBadge == "CREDIT: $1200" &&
+                    alphaVm->findRow("DinoPrefs.txt") != nullptr &&
+                    alphaVm->findRow("DinoPrefs.txt")->value == "Present" &&
+                    alphaVm->findRow("trophies.txt") != nullptr &&
+                    alphaVm->findRow("trophies.txt")->value == "Present" &&
+                    alphaVm->findRow("ep11.dat") != nullptr &&
+                    alphaVm->findRow("ep23.dat") != nullptr,
+                "ctrl summary: Alpha view model contains files, markers, and credits badge");
+
+    const auto brokenVm = ctrl.buildProfileSummaryViewModel("Broken");
+    pp::require(brokenVm.has_value() &&
+                    !brokenVm->summaryLines.empty() &&
+                    brokenVm->summaryLines[0].find("Corrupt") != std::string::npos,
+                "ctrl summary: Broken view model reports Corrupt status cleanly");
+
+    const auto listVm = ctrl.buildProfileSummariesViewModel();
+    pp::require(listVm.screenKey == "profile_summaries" &&
+                    listVm.rows.size() == 3u &&
+                    listVm.rows[0].id == "Alpha" && listVm.rows[0].badge == "Active" &&
+                    listVm.rows[1].id == "Bare" && listVm.rows[1].value == "NoPrefs" &&
+                    listVm.rows[2].id == "Broken" && listVm.rows[2].badge == "Corrupt" &&
+                    listVm.summaryLines.size() == 2u &&
+                    listVm.summaryLines[1] == "Corrupt: 1",
+                "ctrl summary: buildProfileSummariesViewModel flags Active, NoPrefs, and Corrupt");
+
+    // 8) Clear remaining episode markers and verify.
+    pp::require(store.clearProfileEpisodeMarkers("Alpha") == 2u &&
+                    store.listProfileEpisodeMarkers("Alpha").empty() &&
+                    store.clearProfileEpisodeMarkers("Alpha") == 0u,
+                "marker cleanup: clearProfileEpisodeMarkers removes all markers idempotently");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -10108,6 +10212,7 @@ int main(int argc, char** argv) {
         testConfigBackupsAndRestore();
         testConfigBackupManagementAndDispatchActions();
         testProfileCopyRenameAndEpisodeMarkers();
+        testProfileSummariesAndEpisodeMarkerCleanup();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
