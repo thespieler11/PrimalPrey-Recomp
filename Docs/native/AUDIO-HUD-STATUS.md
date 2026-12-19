@@ -2914,3 +2914,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2729`: Release x64 succeeded cleanly (`Exit=0`, `8.28s`).
   - Full CTest `2730`: `82/82` passed (`100%`, `20.99 sec`, `Exit=0`).
+
+## Turn 171 — `SoundRuntime` & `AudioHudSession` Empty/Multi-Line Command Symmetry
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - Populated `outMessage` with `"Empty sound command (try: sound help)"` on empty/whitespace input in `SoundRuntime::executeConsoleCommand`.
+    - Rejected multi-line commands (`\r`/`\n`) at the top of `SoundRuntime::executeConsoleCommand` with `"Single-line sound command required."` for all commands except `mapsound`/`mapsoundloop`.
+    - Extended `mapsound`/`mapsoundloop` multi-line guard to reject `\r` as well as `\n` with each command's exact `Usage:` message.
+  - `Native/audio/audio_hud_session.cpp`:
+    - Populated `outMessage` with `"Empty command (try: session help)"` on empty/whitespace input in `AudioHudSession::executeConsoleCommand`.
+    - Rejected multi-line commands (`\r`/`\n`) in `AudioHudSession::executeConsoleCommand` with `"Single-line session command required."` for all commands except `mapsound`/`mapsoundloop` (which still delegate to `SoundRuntime` and preserve their `Usage:` messages).
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 11 regression assertions covering empty/whitespace input, LF/CRLF/CR multi-line rejection on `SoundRuntime` and `AudioHudSession`, and preserved `Usage:` errors on `mapsound`/`mapsoundloop`.
+- **Verification**:
+  - Build `2732`: Release x64 succeeded cleanly (`Exit=0`, `5.88s`).
+  - Full CTest `2733`: `82/82` passed (`100%`, `21.80 sec`, `Exit=0`).

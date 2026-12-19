@@ -521,9 +521,22 @@ void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
     if (tokens.empty()) {
+        if (outMessage) {
+            *outMessage = "Empty command (try: session help)";
+        }
         return false;
     }
-    if (toLowerAscii(tokens[0]) == "session") {
+    const std::string first = toLowerAscii(tokens[0]);
+    if (command.find('\r') != std::string_view::npos ||
+        command.find('\n') != std::string_view::npos) {
+        if (first != "mapsound" && first != "mapsoundloop") {
+            if (outMessage) {
+                *outMessage = "Single-line session command required.";
+            }
+            return false;
+        }
+    }
+    if (first == "session") {
         if (tokens.size() == 1 ||
             (tokens.size() == 2 && toLowerAscii(tokens[1]) == "status")) {
             ++stats_.consoleCommands;

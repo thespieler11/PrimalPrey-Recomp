@@ -1726,7 +1726,19 @@ std::string SoundRuntime::formatSoundError(int code) const {
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = tokenizeAscii(command);
     if (tokens.empty()) {
+        if (outMessage) {
+            *outMessage = "Empty sound command (try: sound help)";
+        }
         return false;
+    }
+    if (command.find('\r') != std::string_view::npos ||
+        command.find('\n') != std::string_view::npos) {
+        if (tokens[0] != "mapsound" && tokens[0] != "mapsoundloop") {
+            if (outMessage) {
+                *outMessage = "Single-line sound command required.";
+            }
+            return false;
+        }
     }
 
     auto parseHandleAndStop = [&](std::string_view idTok) -> bool {
@@ -1868,7 +1880,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         static constexpr const char* kMapSoundLoopUsage =
             "Usage: mapsoundloop <id> <cue|stem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]";
         const char* usage = (tokens[0] == "mapsoundloop") ? kMapSoundLoopUsage : kMapSoundUsage;
-        if (tokens.size() > 10 || command.find('\n') != std::string_view::npos) {
+        if (tokens.size() > 10 ||
+            command.find('\r') != std::string_view::npos ||
+            command.find('\n') != std::string_view::npos) {
             if (outMessage) {
                 *outMessage = usage;
             }

@@ -10172,6 +10172,53 @@ object HexDino
                           msg == "Single-line audio bus command required.",
                       "AudioBusController rejects multi-line command");
             }
+
+            // SoundRuntime empty & multi-line command symmetry.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::SoundRuntime rt(nullBackend);
+                std::string msg = "stale";
+                check(!rt.executeConsoleCommand("   ", &msg) &&
+                          msg == "Empty sound command (try: sound help)",
+                      "SoundRuntime empty command sets message");
+                check(!rt.executeConsoleCommand("show\nshow", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects LF multi-line show command");
+                check(!rt.executeConsoleCommand("sound show\r\nsound stats", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects CRLF multi-line sound command");
+                check(!rt.executeConsoleCommand("playsound click\rbar", &msg) &&
+                          msg == "Single-line sound command required.",
+                      "SoundRuntime rejects CR multi-line playsound command");
+                check(!rt.executeConsoleCommand("mapsound a cue 0 0 0\rmapsound b cue 1 1 1", &msg) &&
+                          msg == "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]",
+                      "mapsound rejects CR multi-line command with Usage");
+                check(!rt.executeConsoleCommand("mapsoundloop a cue 0 0 0\rmapsoundloop b cue 1 1 1", &msg) &&
+                          msg == "Usage: mapsoundloop <id> <cue|stem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]",
+                      "mapsoundloop rejects CR multi-line command with Usage");
+            }
+
+            // AudioHudSession empty & multi-line command symmetry.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::AudioHudSession sess(nullBackend);
+                std::string msg = "stale";
+                check(!sess.executeConsoleCommand("", &msg) &&
+                          msg == "Empty command (try: session help)",
+                      "AudioHudSession empty string sets message");
+                check(!sess.executeConsoleCommand("  \t ", &msg) &&
+                          msg == "Empty command (try: session help)",
+                      "AudioHudSession whitespace command sets message");
+                check(!sess.executeConsoleCommand("session status\nsession stats", &msg) &&
+                          msg == "Single-line session command required.",
+                      "AudioHudSession rejects LF multi-line session command");
+                check(!sess.executeConsoleCommand("hud status\r\nshow", &msg) &&
+                          msg == "Single-line session command required.",
+                      "AudioHudSession rejects CRLF multi-line delegated command");
+                check(!sess.executeConsoleCommand("mapsound a cue 0 0 0\nmapsound b cue 1 1 1", &msg) &&
+                          msg == "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]",
+                      "AudioHudSession preserves mapsound multi-line Usage error");
+            }
         }
     }
 }
