@@ -11640,6 +11640,46 @@ void testFloraWaterElevationOverflowSynthetic() {
           "validateVisualSubmission avoids float overflow on extreme finite flora elevation/bob");
 }
 
+void testImpactFxOverflowAndWrapSynthetic() {
+    using namespace pp::visuals;
+    const float maxF = std::numeric_limits<float>::max();
+
+    // 1. TransientVisualFx::elapsedSec saturates instead of overflowing to +inf.
+    TransientVisualFx fx{};
+    fx.initialLifeSec = maxF;
+    fx.remainingLifeSec = -maxF;
+    check(fx.elapsedSec() == maxF && std::isfinite(fx.elapsedSec()),
+          "TransientVisualFx::elapsedSec saturates to float::max on extreme range");
+
+    // 2. progress01/opacity return 0/1 (not inverted 1/0) when remainingLifeSec > initialLifeSec
+    // with tiny initialLifeSec that would overflow in float division.
+    TransientVisualFx tinyInit{};
+    tinyInit.initialLifeSec = 1e-40f;
+    tinyInit.remainingLifeSec = 1.0f;
+    check(tinyInit.progress01() == 0.0f && tinyInit.opacity() == 1.0f,
+          "TransientVisualFx::progress01/opacity stay un-elapsed when remaining > tiny initial");
+
+    // 3. buildFootprintDecalFromStepEvent saturates huge scale and wraps huge yaw into [-pi, pi].
+    DinoTriggeredEvent stepEv{};
+    stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+    stepEv.scalePct = maxF;
+    const auto fpOpt = buildFootprintDecalFromStepEvent(
+        stepEv, "trex", {0.0f, 0.0f, 0.0f}, 100.0f, false, 720.0f, maxF);
+    check(fpOpt.has_value(),
+          "buildFootprintDecalFromStepEvent produces decal for extreme scale/yaw");
+    if (fpOpt.has_value()) {
+        check(fpOpt->scale == maxF && std::isfinite(fpOpt->scale),
+              "buildFootprintDecalFromStepEvent saturates overflowed scale to float::max");
+        check(std::isfinite(fpOpt->yawRad) && std::fabs(fpOpt->yawRad) <= 3.141593f,
+              "buildFootprintDecalFromStepEvent wraps combined yaw into [-pi, pi]");
+    }
+
+    // 4. evaluateRailTrailFrame handles tiny finite durationSec without crashing or out-of-range.
+    const std::size_t railIdx = evaluateRailTrailFrame(1.0f, 1e-40f);
+    check(railIdx == kStockRailTrailFrameCount - 1u,
+          "evaluateRailTrailFrame clamps to last frame when ratio overflows in double");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11786,6 +11826,7 @@ int main(int argc, char** argv) {
         testSessionAndFxWrapBoundsSynthetic();
         testWeatherParticlesAndShorelineOverflowSynthetic();
         testFloraWaterElevationOverflowSynthetic();
+        testImpactFxOverflowAndWrapSynthetic();
     }
 
     if (g_failures != 0) {

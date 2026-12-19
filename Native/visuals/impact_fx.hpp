@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -864,13 +865,13 @@ inline std::size_t evaluateRailTrailFrame(float elapsedSec,
         durationSec <= 0.0f || elapsedSec <= 0.0f) {
         return 0u;
     }
-    const float ratio = elapsedSec / durationSec;
+    const double ratio = static_cast<double>(elapsedSec) / static_cast<double>(durationSec);
     if (!std::isfinite(ratio)) {
         return kStockRailTrailFrameCount - 1u;
     }
-    const float t = std::clamp(ratio, 0.0f, 1.0f);
+    const double t = std::clamp(ratio, 0.0, 1.0);
     const std::size_t idx = static_cast<std::size_t>(
-        std::floor(t * static_cast<float>(kStockRailTrailFrameCount) + 1e-4f));
+        std::floor(t * static_cast<double>(kStockRailTrailFrameCount) + 1e-4));
     return std::min(idx, kStockRailTrailFrameCount - 1u);
 }
 
@@ -892,7 +893,13 @@ struct TransientVisualFx {
         if (!std::isfinite(initialLifeSec) || !std::isfinite(remainingLifeSec)) {
             return 0.0f;
         }
-        return std::max(0.0f, initialLifeSec - remainingLifeSec);
+        const double diff =
+            static_cast<double>(initialLifeSec) - static_cast<double>(remainingLifeSec);
+        if (!std::isfinite(diff) || diff <= 0.0) {
+            return 0.0f;
+        }
+        return static_cast<float>(
+            std::min(diff, static_cast<double>(std::numeric_limits<float>::max())));
     }
 
     float progress01() const noexcept {
@@ -902,11 +909,18 @@ struct TransientVisualFx {
         if (initialLifeSec <= 0.0f) {
             return remainingLifeSec > 0.0f ? 0.0f : 1.0f;
         }
-        const float ratio = remainingLifeSec / initialLifeSec;
-        if (!std::isfinite(ratio)) {
+        if (remainingLifeSec <= 0.0f) {
             return 1.0f;
         }
-        return std::clamp(1.0f - ratio, 0.0f, 1.0f);
+        if (remainingLifeSec >= initialLifeSec) {
+            return 0.0f;
+        }
+        const double ratio =
+            static_cast<double>(remainingLifeSec) / static_cast<double>(initialLifeSec);
+        if (!std::isfinite(ratio)) {
+            return 0.0f;
+        }
+        return static_cast<float>(std::clamp(1.0 - ratio, 0.0, 1.0));
     }
 
     // PLACEHOLDER: pending original binary parity (linear fade-out over remaining life)
@@ -917,11 +931,18 @@ struct TransientVisualFx {
         if (initialLifeSec <= 0.0f) {
             return remainingLifeSec > 0.0f ? 1.0f : 0.0f;
         }
-        const float ratio = remainingLifeSec / initialLifeSec;
-        if (!std::isfinite(ratio)) {
+        if (remainingLifeSec <= 0.0f) {
             return 0.0f;
         }
-        return std::clamp(ratio, 0.0f, 1.0f);
+        if (remainingLifeSec >= initialLifeSec) {
+            return 1.0f;
+        }
+        const double ratio =
+            static_cast<double>(remainingLifeSec) / static_cast<double>(initialLifeSec);
+        if (!std::isfinite(ratio)) {
+            return 1.0f;
+        }
+        return static_cast<float>(std::clamp(ratio, 0.0, 1.0));
     }
 };
 
@@ -941,13 +962,17 @@ inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
         return std::nullopt;
     }
 
-    constexpr float kDegToRad = 0.01745329251994329577f;
-    const float eventScale =
-        (std::isfinite(ev.scalePct) && ev.scalePct > 0.0f) ? (ev.scalePct * 0.01f) : 1.0f;
-    const float safeBaseScale =
-        (std::isfinite(baseScale) && baseScale > 0.0f) ? baseScale : 1.0f;
-    const float safeYaw = std::isfinite(actorYawRad) ? actorYawRad : 0.0f;
-    const float safeOffsetDeg = std::isfinite(orientationOffsetDeg) ? orientationOffsetDeg : 0.0f;
+    constexpr double kDegToRad = 0.01745329251994329577;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double eventScale =
+        (std::isfinite(ev.scalePct) && ev.scalePct > 0.0f)
+            ? (static_cast<double>(ev.scalePct) * 0.01)
+            : 1.0;
+    const double safeBaseScale =
+        (std::isfinite(baseScale) && baseScale > 0.0f) ? static_cast<double>(baseScale) : 1.0;
+    const double safeYaw = std::isfinite(actorYawRad) ? static_cast<double>(actorYawRad) : 0.0;
+    const double safeOffsetDeg =
+        std::isfinite(orientationOffsetDeg) ? static_cast<double>(orientationOffsetDeg) : 0.0;
 
     TransientVisualFx fx{};
     fx.position = {
@@ -955,10 +980,20 @@ inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
         std::isfinite(position[1]) ? position[1] : 0.0f,
         std::isfinite(position[2]) ? position[2] : 0.0f,
     };
-    const float combinedYaw = safeYaw + safeOffsetDeg * kDegToRad;
-    fx.yawRad = std::isfinite(combinedYaw) ? combinedYaw : 0.0f;
-    const float combinedScale = safeBaseScale * eventScale;
-    fx.scale = (std::isfinite(combinedScale) && combinedScale > 0.01f) ? combinedScale : 0.01f;
+    const double rawYawSum = safeYaw + safeOffsetDeg * kDegToRad;
+    if (!std::isfinite(rawYawSum) || !std::isfinite(static_cast<float>(rawYawSum))) {
+        fx.yawRad = 0.0f;
+    } else {
+        const double wrappedYaw = std::remainder(rawYawSum, kTwoPi);
+        fx.yawRad = std::isfinite(wrappedYaw) ? static_cast<float>(wrappedYaw) : 0.0f;
+    }
+    const double combinedScale = safeBaseScale * eventScale;
+    fx.scale = std::isfinite(combinedScale)
+                   ? static_cast<float>(std::clamp(
+                         combinedScale,
+                         0.01,
+                         static_cast<double>(std::numeric_limits<float>::max())))
+                   : std::numeric_limits<float>::max();
 
     if (inWater) {
         fx.kind = TransientFxKind::WaterRipple;
