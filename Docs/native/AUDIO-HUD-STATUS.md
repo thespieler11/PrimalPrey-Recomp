@@ -2494,3 +2494,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 140)
 - Build `2650` (`Run-AudioHud.ps1 -Action build -Num 2650`): built Release x64 targets cleanly (`Exit=0`, `6.56s`).
 - Full CTest `2651` (no filter, 82 tests): `82/82` passed (`100%`, `20.04 sec`, `Exit=0`).
+
+## Implemented (Turn 141)
+- `Native/audio/sound_runtime.cpp`:
+  - Replaced all 11 remaining `std::stoull` voice-ID parsing sites (`parseHandleAndStop`, `pause`, `rate`, `gain`, `fade`, `loop`, `pos`, `3d`, `range`, `seek`, `info`) with `parseUnsignedToken(..., std::numeric_limits<VoiceHandle>::max(), parsed)` so leading signs, non-digits, and `uint64` overflows are rejected uniformly without throwing exceptions.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks verifying `sound stop` rejects `-1`, `+1`, and `99999999999999999999` with `kMsgStopNotFoundPrefix`, and `sound pause` / `sound info` reject overflowing numeric voice IDs.
+
+## Verification (Turn 141)
+- Build `2654` (`Run-AudioHud.ps1 -Action build -Num 2654`): built Release x64 targets cleanly (`Exit=0`, `3.95s`). (Earlier test run `2653` caught test assertion mismatch against `kMsgStopNotFoundPrefix`; fixed in `audio_hud_tests.cpp`.)
+- Full CTest `2655` (no filter, 82 tests): `82/82` passed (`100%`, `20.89 sec`, `Exit=0`).

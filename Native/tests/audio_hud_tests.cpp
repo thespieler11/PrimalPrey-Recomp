@@ -8634,6 +8634,21 @@ object TestDino
         check(rt.executeConsoleCommand("sound format 44100 2 16", &msg),
               "sound format accepts valid 44100 2 16");
 
+        // voice-ID parsing rejects leading signs and uint64 overflow without throwing.
+        check(!rt.executeConsoleCommand("sound stop -1", &msg) &&
+                  msg.find(kMsgStopNotFoundPrefix) != std::string::npos,
+              "sound stop rejects negative voice id");
+        check(!rt.executeConsoleCommand("sound stop +1", &msg) &&
+                  msg.find(kMsgStopNotFoundPrefix) != std::string::npos,
+              "sound stop rejects leading plus voice id");
+        check(!rt.executeConsoleCommand("sound stop 99999999999999999999", &msg) &&
+                  msg.find(kMsgStopNotFoundPrefix) != std::string::npos,
+              "sound stop rejects overflowing voice id");
+        check(!rt.executeConsoleCommand("sound pause 99999999999999999999", &msg),
+              "sound pause rejects overflowing voice id");
+        check(!rt.executeConsoleCommand("sound info 99999999999999999999", &msg),
+              "sound info rejects overflowing voice id");
+
         // hud_optics readout clamping on huge finite floats.
         check(pp::hud::computeEquipReadoutValue(false, 0, 1e20f) == std::numeric_limits<int>::max(),
               "computeEquipReadoutValue clamps +1e20f to INT_MAX");
