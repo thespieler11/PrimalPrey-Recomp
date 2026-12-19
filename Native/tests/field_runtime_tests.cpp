@@ -6556,6 +6556,20 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(pp::computeDinosaurStunDelaySpeedScale(-0.5f, 1.0f), 0.2, 1e-5);
         FR_REQUIRE_NEAR(pp::computeDinosaurStunDelaySpeedScale(0.5f, 0.0f), 0.2, 1e-5);
 
+        // makeWildlifeAgent wires StunDelayTime -> stunDurationSeconds with 1.0s exe default (0x00448CEA).
+        {
+            pp::WildlifeMissionTuning mt{};
+            pp::WildlifeSpeciesTuning spDefault{};
+            spDefault.sleepDelaySeconds = 0.0f;
+            const auto aDefault = pp::makeWildlifeAgent(1u, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f, 1u, spDefault, mt);
+            FR_REQUIRE_NEAR(aDefault.vitals.stunDurationSeconds, 1.0, 1e-6);
+
+            pp::WildlifeSpeciesTuning spCustom{};
+            spCustom.sleepDelaySeconds = 3.5f;
+            const auto aCustom = pp::makeWildlifeAgent(2u, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f, 2u, spCustom, mt);
+            FR_REQUIRE_NEAR(aCustom.vitals.stunDurationSeconds, 3.5, 1e-6);
+        }
+
         // wildlifeStunDelaySpeedFactor helper: 1.0 when inactive, scaled curve when Awake & pending.
         pp::ActorVitalState stunVs{};
         stunVs.status = pp::ActorVitalStatus::Awake;

@@ -1439,6 +1439,11 @@ inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadi
     agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
     agent.vitals.sleepDelaySeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDelaySeconds));
     agent.vitals.sleepPendingSeconds = 0.0f;
+    // SDinosaur::vtable[27] DmgType 3 (0x0044BD74..0x0044BDE0) arms [+0x3ac] with StunDelayTime ([+0x3a8], default 1000ms at 0x00448CEA).
+    const double specStunDelay = dw::sanitizeNonNegativeD(species.sleepDelaySeconds);
+    agent.vitals.stunDurationSeconds =
+        (specStunDelay > 0.0) ? dw::safeNarrowF(specStunDelay)
+                              : (static_cast<float>(kDinosaurDefaultStunDelayMs) / 1000.0f);
     agent.vitals.foamThreshold = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.foamThreshold));
     agent.vitals.shrinkPct = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.shrinkPct));
     agent.vitals.immuneToDamage = species.immuneToDamage;

@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Align `ActorVitalState::stunDurationSeconds` with `SDinosaur` `StunDelayTime` at `0x00448CEA` / `0x0044BD74..0x0044BDE0`)
+- **Original binary evidence (`_local_disasm/helium_extra2.txt`, `_local_disasm/helium_extra12.txt`, `_local_disasm/helium_extra13.txt`):**
+  - `SDinosaur` constructor (`0x00448CEA`): `mov dword ptr [ecx + 0x3a8], 0x3e8` (default `StunDelayTime` = `1000` ms).
+  - `SDinosaur::vtable[36]` (`0x00449CD8`): loads `StunDelayTime` into `[this + 0x3a8]` (ms).
+  - `SDinosaur::vtable[27]` `case 3` (`Stasis`, `0x0044BD74..0x0044BDE0`): when `getHealthFrac() > 0.0f` and `[this + 0x388] > 0`, checks `cmp dword ptr [eax + 0x3ac], 0; jne 0x44bde6` (does **not** re-arm/extend an active stun timer) and sets `[this + 0x3ac] = GetTickCount() + [this + 0x3a8]`.
+- **Changed:**
+  - `Native/core/shot_trace.hpp`: replaced `ActorVitalState::stunDurationSeconds` default `5.0f` (`PLACEHOLDER`) with `static_cast<float>(kDinosaurDefaultStunDelayMs) / 1000.0f` (`1.0f`, `0x00448CEA`); guarded `ShotEffectMode::Stun` timer arming on `!wasStunned` (`0x0044BDA7..0x0044BDE0`).
+  - `Native/core/wildlife.hpp`: populated `agent.vitals.stunDurationSeconds` from `species.sleepDelaySeconds` (`StunDelayTime`) in `makeWildlifeAgent`, falling back to `kDinosaurDefaultStunDelayMs / 1000.0f` (`1.0f`).
+  - `Native/tests/field_weapon_tests.cpp`: asserted default `stunDurationSeconds == 1.0f` and verified a second Stasis hit does not re-arm/extend an active stun timer.
+  - `Native/tests/field_runtime_tests.cpp`: asserted `makeWildlifeAgent` propagates `species.sleepDelaySeconds` into `agent.vitals.stunDurationSeconds` and defaults to `1.0f` when `0.0f`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3175` (`x64 Release build`): failed (`makeWildlifeAgent` argument order in new test).
+  - `3176` (`x64 Release build`): `Exit=0`, `10.14s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3177` (`x64 Release test`): `Exit=0`, `22.7s` (`22.14s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3178` (`Win32 Release build`): `Exit=0`, `10.28s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3179` (`Win32 Release test`): `Exit=0`, `1.79s` (`1.72s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture verifying `blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1` (sandbox denied writing `Walk3175.ps1` to `H:\PP-scratch\native\verify-1215`); `0x42c8e0` sign convention (`[-range, +range]` vs `[0, range]`); `0x004501C0+` tail of blood-drop decal spawner; hunter footprint scale & exe footprint spawner VA; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Implement `0x004500F7` blood-drop zero-scale fallback and horizontal jitter)
 - **Original binary evidence (`_local_disasm/helium_extra3.txt`, `_local_disasm/floats_and_tables.txt`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) calls `0x004500F7` with `scale = (actor->scale * bloodDropScale) * rand_range(0.8, 1.2)`.

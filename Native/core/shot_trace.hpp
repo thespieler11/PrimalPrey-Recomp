@@ -347,7 +347,7 @@ struct ActorVitalState {
     float sleepPendingSeconds = 0.0f;      // Remaining delay countdown once sleepMeter >= sleepThreshold while Awake
     float stunMeter = 0.0f;                // Accumulated stasis/stun buildup
     float stunThreshold = 0.0f;            // Threshold to trigger temporary stun (0 = instant on any dose; PLACEHOLDER pending exe)
-    float stunDurationSeconds = 5.0f;      // PLACEHOLDER: pending PrimalPrey.exe parity — stasis immobilization duration
+    float stunDurationSeconds = static_cast<float>(kDinosaurDefaultStunDelayMs) / 1000.0f; // 0x00448CEA (1000ms), 0x00449CD8 (StunDelayTime -> [+0x3a8]), 0x0044BDD4 (Stasis)
     float stunRemainingSeconds = 0.0f;     // Remaining temporary stun duration (> 0 = immobilized)
     float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
     float foamMeter = 0.0f;                // Accumulated foam buildup
@@ -1253,8 +1253,10 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
             out.stunApplied = detail::shot_trace::safeNarrowF(stunIn);
             out.affected = true;
             if (state.stunThreshold <= 0.0f || state.stunMeter >= state.stunThreshold) {
-                const double dur = detail::shot_trace::sanitizeNonNegativeD(state.stunDurationSeconds);
-                if (dur > static_cast<double>(state.stunRemainingSeconds)) {
+                // SDinosaur::vtable[27] DmgType 3 (0x0044BDA7..0x0044BDE0):
+                // only arm [+0x3ac] = GetTickCount() + StunDelayTime when no stun timer is already active.
+                if (!wasStunned) {
+                    const double dur = detail::shot_trace::sanitizeNonNegativeD(state.stunDurationSeconds);
                     state.stunRemainingSeconds = detail::shot_trace::safeNarrowF(dur);
                 }
                 if (state.stunThreshold > 0.0f) {

@@ -973,6 +973,9 @@ object SonicVisible:Projectile
         FW_REQUIRE_NEAR(cfg.payload.shrinkDose, 10.0, 1e-6);
 
         // Stun, Foam (against FoamPoints), and Shrink vital state transitions.
+        pp::ActorVitalState defaultVs{};
+        FW_REQUIRE_NEAR(defaultVs.stunDurationSeconds, 1.0, 1e-6); // 0x00448CEA default StunDelayTime = 1000ms
+
         pp::ActorVitalState vs{};
         vs.maxHealth = 1000.0f;
         vs.health = 1000.0f;
@@ -983,7 +986,13 @@ object SonicVisible:Projectile
         const auto rStun = pp::applyShotPayload(vs, pp::makeStunShotPayload(2.5f));
         FW_REQUIRE(rStun.affected && rStun.transitionedToStunned && pp::isActorImmobilized(vs));
         FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 4.0, 1e-6);
-        pp::stepActorVitalState(vs, 4.0f);
+        // 0x0044BDA7..0x0044BDE0: while stun timer is active, a second Stasis hit does not re-arm/extend it.
+        pp::stepActorVitalState(vs, 1.5f);
+        FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 2.5, 1e-6);
+        const auto rStun2 = pp::applyShotPayload(vs, pp::makeStunShotPayload(2.5f));
+        FW_REQUIRE(rStun2.affected && !rStun2.transitionedToStunned);
+        FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 2.5, 1e-6);
+        pp::stepActorVitalState(vs, 2.5f);
         FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 0.0, 1e-6);
         FW_REQUIRE(!pp::isActorImmobilized(vs));
 
