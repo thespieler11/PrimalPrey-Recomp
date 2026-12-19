@@ -1691,14 +1691,18 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     const float ph = std::max(400.0f, std::min(estContentH, dl.viewportH - py - 68.0f));
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
 
+    float bx = px + 24.0f;
+    const float by = py + ph - 66.0f;
     float ly = py + 24.0f;
     for (const auto& line : vm.summaryLines) {
+        if (ly + 22.0f > by - 10.0f) break;
         pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 15.0f);
         ly += 26.0f;
     }
 
     int navIdx = 0;
     for (const auto& row : vm.rows) {
+        if (ly + 40.0f > by - 10.0f) break;
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         const UiRect r{px + 24.0f, ly, pw - 48.0f, 40.0f};
@@ -1713,8 +1717,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         ++navIdx;
     }
 
-    float bx = px + 24.0f;
-    const float by = std::max(py + ph - 66.0f, ly + 12.0f);
+    navIdx = static_cast<int>(vm.rows.size());
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
