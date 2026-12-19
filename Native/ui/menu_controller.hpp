@@ -424,6 +424,20 @@ public:
         }
     }
 
+    // Loads the full HunterProfileState from a hunter profile without throwing.
+    // Returns std::nullopt if the hunter name is empty/invalid, missing, or corrupt.
+    std::optional<HunterProfileState> loadProfileState(
+        std::string_view hunterName) const {
+        if (!hasNonWhitespace(hunterName)) {
+            return std::nullopt;
+        }
+        try {
+            return profile::loadProfileState(store_, hunterName);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
     // Loads the full HunterProfileState from a profile backup snapshot without throwing.
     // Returns std::nullopt if the snapshot name is empty/invalid, missing, or corrupt.
     std::optional<HunterProfileState> loadProfileBackupState(
@@ -878,6 +892,60 @@ public:
             failed.error = ex.what();
             return failed;
         }
+    }
+
+    // Non-throwing wrapper comparing the active hunter profile's persisted state
+    // against another hunter profile.
+    profile::ProfileDiff diffActiveHunter(std::string_view otherHunter) const {
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            profile::ProfileDiff failed;
+            failed.otherName = std::string(otherHunter);
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = "no active hunter profile";
+            return failed;
+        }
+        return diffHunters(active->name, otherHunter);
+    }
+
+    // Non-throwing wrapper comparing the active hunter profile's persisted state
+    // against a profile backup snapshot.
+    profile::ProfileDiff diffActiveHunterBackup(std::string_view snapshotName) const {
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            profile::ProfileDiff failed;
+            failed.otherName = std::string(snapshotName);
+            failed.valid = false;
+            failed.equal = false;
+            failed.error = "no active hunter profile";
+            return failed;
+        }
+        return diffHunterBackup(active->name, snapshotName);
+    }
+
+    // Builds a diff view model comparing the active hunter profile against another
+    // hunter profile. Returns std::nullopt when no profile is active.
+    std::optional<ScreenViewModel> buildActiveProfileDiffViewModel(
+        std::string_view otherHunter,
+        std::string_view title = "Active Profile Differences") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const profile::ProfileDiff diff = diffActiveHunter(otherHunter);
+        return formatProfileDiffViewModel(diff, "profile_diff", title);
+    }
+
+    // Builds a diff view model comparing the active hunter profile against a saved
+    // backup snapshot. Returns std::nullopt when no profile is active.
+    std::optional<ScreenViewModel> buildActiveProfileBackupDiffViewModel(
+        std::string_view snapshotName,
+        std::string_view title = "Active Profile Backup Differences") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const profile::ProfileDiff diff = diffActiveHunterBackup(snapshotName);
+        return formatProfileDiffViewModel(diff, "profile_backup_diff", title);
     }
 
     ScreenViewModel buildProfileBackupsDiffViewModel(
@@ -2141,23 +2209,30 @@ public:
                                             "Backup: " + info->name + ".cfg");
     }
 
-    // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
-    // Returns std::nullopt if the backup is missing, invalid, or unreadable.
-    std::optional<ScreenViewModel> buildConfigBackupDiffViewModel(
+    // Loads a saved config backup snapshot without throwing.
+    // Returns std::nullopt if the backup name is empty/invalid, missing, or corrupt.
+    std::optional<profile::GameConfig> loadConfigBackup(
         std::string_view snapshotName) const {
         if (!hasNonWhitespace(snapshotName)) {
             return std::nullopt;
         }
         try {
-            auto backup = store_.loadConfigBackup(snapshotName);
-            if (!backup.has_value()) {
-                return std::nullopt;
-            }
-            return buildConfigDiffViewModel(*backup,
-                                            "Config Differences vs " + std::string(snapshotName));
+            return store_.loadConfigBackup(snapshotName);
         } catch (const std::exception&) {
             return std::nullopt;
         }
+    }
+
+    // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
+    // Returns std::nullopt if the backup is missing, invalid, or unreadable.
+    std::optional<ScreenViewModel> buildConfigBackupDiffViewModel(
+        std::string_view snapshotName) const {
+        const auto backup = loadConfigBackup(snapshotName);
+        if (!backup.has_value()) {
+            return std::nullopt;
+        }
+        return buildConfigDiffViewModel(*backup,
+                                        "Config Differences vs " + std::string(snapshotName));
     }
 
     // Builds a unified diff view model comparing two saved config backup snapshots inside
@@ -2166,22 +2241,15 @@ public:
     std::optional<ScreenViewModel> buildConfigBackupsDiffViewModel(
         std::string_view baseSnapshot,
         std::string_view otherSnapshot) const {
-        if (!hasNonWhitespace(baseSnapshot) || !hasNonWhitespace(otherSnapshot)) {
+        const auto base = loadConfigBackup(baseSnapshot);
+        const auto other = loadConfigBackup(otherSnapshot);
+        if (!base.has_value() || !other.has_value()) {
             return std::nullopt;
         }
-        try {
-            auto base = store_.loadConfigBackup(baseSnapshot);
-            auto other = store_.loadConfigBackup(otherSnapshot);
-            if (!base.has_value() || !other.has_value()) {
-                return std::nullopt;
-            }
-            return formatConfigDiffViewModel(*base, *other,
-                                             "Config Backup Differences: " +
-                                                 std::string(baseSnapshot) + " vs " +
-                                                 std::string(otherSnapshot));
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
+        return formatConfigDiffViewModel(*base, *other,
+                                         "Config Backup Differences: " +
+                                             std::string(baseSnapshot) + " vs " +
+                                             std::string(otherSnapshot));
     }
 
     // Builds a unified diff view model comparing verified cvar defaults and
@@ -2189,20 +2257,13 @@ public:
     // inside config_backups/ without throwing on missing, invalid, or corrupt snapshots.
     std::optional<ScreenViewModel> buildConfigBackupDefaultsDiffViewModel(
         std::string_view snapshotName) const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const auto backup = loadConfigBackup(snapshotName);
+        if (!backup.has_value()) {
             return std::nullopt;
         }
-        try {
-            auto backup = store_.loadConfigBackup(snapshotName);
-            if (!backup.has_value()) {
-                return std::nullopt;
-            }
-            return formatConfigDefaultsDiffViewModel(*backup,
-                                                     "Config Backup Differences From Defaults: " +
-                                                         std::string(snapshotName));
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
+        return formatConfigDefaultsDiffViewModel(*backup,
+                                                 "Config Backup Differences From Defaults: " +
+                                                     std::string(snapshotName));
     }
 
     // Atomically merges active `set`, `bind`, and `layout` records from a saved backup

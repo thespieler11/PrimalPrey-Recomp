@@ -11123,6 +11123,137 @@ void testProfileSummaryLoadersAndActiveSummary() {
                 "profsum: corrupt backup row flagged via shared formatProfileSummaryRow");
 }
 
+void testActiveDiffAndBackupLoaders() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("active_diff_and_backup_loaders");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog emptyCat;
+    MenuController ctrl(store, emptyCat);
+
+    // 1) No active profile: active diff helpers return invalid / nullopt.
+    pp::require(!ctrl.loadProfileState("   ").has_value() &&
+                    !ctrl.loadProfileState("Missing").has_value(),
+                "activediff: invalid/missing loadProfileState returns nullopt");
+    const auto noActiveDiff = ctrl.diffActiveHunter("Missing");
+    pp::require(!noActiveDiff.valid &&
+                    noActiveDiff.error.find("no active hunter profile") != std::string::npos,
+                "activediff: diffActiveHunter without active profile fails cleanly");
+    const auto noActiveBackupDiff = ctrl.diffActiveHunterBackup("snap1");
+    pp::require(!noActiveBackupDiff.valid &&
+                    noActiveBackupDiff.error.find("no active hunter profile") != std::string::npos,
+                "activediff: diffActiveHunterBackup without active profile fails cleanly");
+    pp::require(!ctrl.buildActiveProfileDiffViewModel("Missing").has_value() &&
+                    !ctrl.buildActiveProfileBackupDiffViewModel("snap1").has_value(),
+                "activediff: active diff VMs return nullopt without active profile");
+
+    // 2) Seed two profiles and a backup snapshot of Alpha.
+    HunterProfileState alpha;
+    alpha.name = "Alpha";
+    alpha.credits = 500;
+    alpha.totalEarned = 750;
+    alpha.unlockedEpisode = EpisodeRank{1, 2};
+    alpha.equippedWeaponId = "Rifle";
+    alpha.ownedWeapons.insert("Rifle");
+    saveProfileState(store, alpha, true);
+
+    HunterProfileState beta = alpha;
+    beta.name = "Beta";
+    beta.credits = 900;
+    beta.totalEarned = 1200;
+    beta.unlockedEpisode = EpisodeRank{2, 1};
+    saveProfileState(store, beta, true);
+
+    pp::require(ctrl.backupHunter("Alpha", "alpha_snap").ok,
+                "activediff: backup Alpha");
+
+    // loadProfileState returns valid state for Alpha.
+    const auto loadedAlpha = ctrl.loadProfileState("Alpha");
+    pp::require(loadedAlpha.has_value() &&
+                    loadedAlpha->name == "Alpha" &&
+                    loadedAlpha->credits == 500 &&
+                    loadedAlpha->equippedWeaponId == "Rifle",
+                "activediff: loadProfileState returns Alpha");
+
+    // Select Alpha and compare against itself, Beta, and its backup.
+    pp::require(ctrl.selectHunter("Alpha").ok, "activediff: select Alpha");
+
+    const auto selfDiff = ctrl.diffActiveHunter("Alpha");
+    pp::require(selfDiff.valid && selfDiff.equal,
+                "activediff: active Alpha equals disk Alpha");
+
+    const auto vsBetaVm = ctrl.buildActiveProfileDiffViewModel("Beta", "Active vs Beta");
+    pp::require(vsBetaVm.has_value() &&
+                    vsBetaVm->screenKey == "profile_diff" &&
+                    vsBetaVm->title == "Active vs Beta" &&
+                    !vsBetaVm->rows.empty(),
+                "activediff: active Alpha vs Beta VM populated");
+
+    const auto vsSnapEqual = ctrl.diffActiveHunterBackup("alpha_snap");
+    pp::require(vsSnapEqual.valid && vsSnapEqual.equal,
+                "activediff: active Alpha matches backup before mutation");
+
+    // Mutate persisted Alpha and verify active backup diff reports the change.
+    alpha.credits = 1500;
+    saveProfileState(store, alpha, false);
+    const auto vsSnapChangedVm = ctrl.buildActiveProfileBackupDiffViewModel("alpha_snap");
+    pp::require(vsSnapChangedVm.has_value() &&
+                    vsSnapChangedVm->screenKey == "profile_backup_diff" &&
+                    !vsSnapChangedVm->rows.empty(),
+                "activediff: active Alpha vs backup VM detects credits change");
+
+    // Corrupt Alpha's DinoPrefs.txt -> loadProfileState returns nullopt cleanly.
+    {
+        const auto badPrefs =
+            root.resolveNested({"profiles", "Alpha", kDinoPrefsFileName});
+        std::ofstream out(badPrefs, std::ios::binary | std::ios::trunc);
+        const std::string filler(pp::kMaxSaveInputBytes + 64u, 'z');
+        out.write(filler.data(), static_cast<std::streamsize>(filler.size()));
+    }
+    pp::require(!ctrl.loadProfileState("Alpha").has_value(),
+                "activediff: corrupt DinoPrefs returns nullopt from loadProfileState");
+
+    // 3) loadConfigBackup() and refactored config backup diff VMs.
+    pp::require(!ctrl.loadConfigBackup("   ").has_value() &&
+                    !ctrl.loadConfigBackup("missing_cfg").has_value(),
+                "cfgload: invalid/missing loadConfigBackup returns nullopt");
+
+    auto cfg = store.loadConfig();
+    cfg.setFov(95);
+    store.saveConfig(cfg);
+    pp::require(ctrl.backupConfig("base_cfg").ok, "cfgload: backup base_cfg");
+
+    cfg.setFov(110);
+    store.saveConfig(cfg);
+    pp::require(ctrl.backupConfig("alt_cfg").ok, "cfgload: backup alt_cfg");
+
+    const auto loadedBase = ctrl.loadConfigBackup("base_cfg");
+    pp::require(loadedBase.has_value() && loadedBase->fov() == 95,
+                "cfgload: loadConfigBackup reads base_cfg");
+
+    pp::require(ctrl.buildConfigBackupDiffViewModel("base_cfg").has_value(),
+                "cfgload: buildConfigBackupDiffViewModel works via loadConfigBackup");
+    pp::require(ctrl.buildConfigBackupsDiffViewModel("base_cfg", "alt_cfg").has_value(),
+                "cfgload: buildConfigBackupsDiffViewModel works via loadConfigBackup");
+    pp::require(ctrl.buildConfigBackupDefaultsDiffViewModel("base_cfg").has_value(),
+                "cfgload: buildConfigBackupDefaultsDiffViewModel works via loadConfigBackup");
+
+    // Oversized corrupt config backup returns nullopt from loadConfigBackup and diff VMs.
+    {
+        const auto badCfg = root.resolveNested({kConfigBackupsDirName, "bad_cfg.cfg"});
+        std::ofstream out(badCfg, std::ios::binary | std::ios::trunc);
+        const std::string filler(pp::kMaxSaveInputBytes + 64u, 'c');
+        out.write(filler.data(), static_cast<std::streamsize>(filler.size()));
+    }
+    pp::require(!ctrl.loadConfigBackup("bad_cfg").has_value() &&
+                    !ctrl.buildConfigBackupDiffViewModel("bad_cfg").has_value() &&
+                    !ctrl.buildConfigBackupsDiffViewModel("base_cfg", "bad_cfg").has_value() &&
+                    !ctrl.buildConfigBackupDefaultsDiffViewModel("bad_cfg").has_value(),
+                "cfgload: corrupt config backup returns nullopt cleanly");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11222,6 +11353,7 @@ int main(int argc, char** argv) {
         testConfigBackupListSummariesAndDefaultsDiff();
         testConfigSummaryAndToggleSettingBoolAction();
         testProfileSummaryLoadersAndActiveSummary();
+        testActiveDiffAndBackupLoaders();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
