@@ -3322,3 +3322,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Configure `2820`: Release x64 succeeded cleanly (`Exit=0`, `1.3s`).
   - Build `2824`: Release x64 succeeded cleanly (`Exit=0`, `11.05s`).
   - Full CTest `2825` (no filter, 88 tests): `88/88` passed (`100%`, `23.31 sec`, `Exit=0`).
+
+## Turn 201 — Real Win64 D3D11 HUD Overlay Adapter, STX SRV Cache, and WARP Offscreen Verification
+- **Changed**:
+  - `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+    - Fixed `HudD3D11Overlay::draw()` to match the real `pp::DrawBatch`, `pp::SceneVertex`, and `pp::d3d11::D3D11Renderer::submitBatch(target, batch, textureSrv, blendMode)` API (previously masked when `PP_HUD_ENABLE_D3D11` was unset).
+    - Added cached textured STX sprite SRV support (`registerStexTexture`, `registerTexturePlan`, `loadStexDirectory`, `clearTextureCache`, `hasTexture`, `loadedTextureCount`) using `pp::Reader` + `pp::StexTexture` + `pp::tryBuildTextureUploadPlan` + `pp::d3d11::createTexture2DSrv` keyed by `HudSpriteCatalog::normalizeStxStem`.
+    - Updated `draw()` to route quads to cached STX SRVs (falling back to the 1x1 white SRV), flush on SRV or `BlendMode` transitions, and track `lastSubmittedQuadCount`, `lastTexturedQuadCount`, and `lastDrawCallCount`.
+  - `Native/CMakeLists.txt`:
+    - Added `option(PREY_HUD_ENABLE_D3D11 "Enable Win64 D3D11 HUD overlay adapter" ON)` on Win64 when `TARGET PreyRendererD3D11`, defining `PP_HUD_ENABLE_D3D11=1` and linking `PreyRendererD3D11` and `d3d11` publicly into `PreyAudioHud`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `testHudD3D11OverlayWarp()` under `PP_HUD_ENABLE_D3D11`: creates a WARP D3D11 device/context, initializes `D3D11Renderer` and `HudD3D11Overlay`, uploads a synthetic RGBA8 `TextureUploadPlan` under `"0001-hud_reticle.stx"`, renders a live `LiveAudioHudIntegration::updateFromFieldTick` draw list + textured reticle quad to a 128x128 offscreen RGBA8 RTV, verifies batch flushing and textured SRV routing, reads back rendered pixels to prove non-zero output, and verifies `clearTextureCache()`.
+    - Added `#undef far` and `#undef small` next to `#undef near` to avoid Windows header macro collisions in `audio_hud_tests.cpp`.
+- **Verification**:
+  - Configure `2830`: Release x64 succeeded cleanly (`Exit=0`, `1.05s`).
+  - Build `2833`: Release x64 succeeded cleanly (`Exit=0`, `12.59s`, including `PreyAudioHud.lib` with `PP_HUD_ENABLE_D3D11=1` and `PreyAudioHudTests.exe`).
+    - Intermediate builds: `2831` (`StexTexture::loadFile` -> `Reader` + `StexTexture`), `2832` (`minwindef.h` `small` macro collision) — both resolved before `2833`.
+  - Full CTest `2834` (no filter, 88 tests): `88/88` passed (`100%`, `24.16 sec`, `Exit=0`, including `audio_hud_synthetic` running the WARP D3D11 overlay test in `1.50 sec`).

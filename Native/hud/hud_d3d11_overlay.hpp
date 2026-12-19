@@ -9,7 +9,11 @@
 #include <vector>
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+#include "core/stex.hpp"
+#include "core/texture_upload.hpp"
 #include "renderer/d3d11.hpp"
+#include <filesystem>
+#include <unordered_map>
 #endif
 
 namespace pp::hud {
@@ -104,8 +108,9 @@ const char* hudOverlayCategoryLabel(HudOverlayCategory category) noexcept;
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
 // Optional Win64 D3D11 adapter submitting a HudOverlayDrawList through
-// pp::d3d11::D3D11Renderer using a single cached 1x1 white SRV and screen-space
-// NDC triangles. Leaves scene depth and fog state untouched.
+// pp::d3d11::D3D11Renderer. Caches real pp::StexTexture SRVs keyed by
+// normalized lowercase stem (falling back to a 1x1 white SRV for untextured
+// or unloaded quads). Leaves scene depth and fog state untouched.
 class HudD3D11Overlay {
 public:
     HudD3D11Overlay() = default;
@@ -118,16 +123,40 @@ public:
     void shutdown() noexcept;
     bool isInitialized() const noexcept { return whiteSrv_ != nullptr; }
 
+    // Upload a decoded pp::StexTexture into the overlay SRV cache under its
+    // normalized stem (e.g. "0235-hud_icon_0.stx" -> "hud_icon_0").
+    HRESULT registerStexTexture(std::string_view stemOrFilename, const pp::StexTexture& texture);
+
+    // Upload a CPU-validated pp::TextureUploadPlan directly into the SRV cache.
+    HRESULT registerTexturePlan(std::string_view stemOrFilename, const pp::TextureUploadPlan& plan);
+
+    // Load and upload .stx textures from a flat directory into the SRV cache.
+    // Returns the number of textures successfully uploaded.
+    std::size_t loadStexDirectory(const std::filesystem::path& stxDir,
+                                  std::vector<std::string>* errors = nullptr);
+
+    void clearTextureCache() noexcept;
+    bool hasTexture(std::string_view stemOrFilename) const;
+    std::size_t loadedTextureCount() const noexcept { return textureCache_.size(); }
+
     HRESULT draw(d3d11::D3D11Renderer& renderer,
                  const d3d11::OffscreenPassTarget& target,
                  const HudOverlayDrawList& drawList);
 
     std::size_t lastSubmittedQuadCount() const noexcept { return lastSubmittedQuadCount_; }
+    std::size_t lastTexturedQuadCount() const noexcept { return lastTexturedQuadCount_; }
+    std::size_t lastDrawCallCount() const noexcept { return lastDrawCallCount_; }
 
 private:
+    ID3D11ShaderResourceView* resolveSrv(std::string_view stem, bool& outTextured) const noexcept;
+
+    ID3D11Device* device_ = nullptr; // non-owning; valid between initialize() and shutdown()
     ID3D11Texture2D* whiteTexture_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
+    std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
     std::size_t lastSubmittedQuadCount_ = 0u;
+    std::size_t lastTexturedQuadCount_ = 0u;
+    std::size_t lastDrawCallCount_ = 0u;
 };
 #endif
 

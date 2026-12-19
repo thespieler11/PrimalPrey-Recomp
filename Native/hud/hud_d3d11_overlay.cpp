@@ -1,5 +1,10 @@
 #include "hud/hud_d3d11_overlay.hpp"
 
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+#include "core/texture_upload.hpp"
+#include "renderer/texture_upload.hpp"
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -334,10 +339,12 @@ HRESULT HudD3D11Overlay::initialize(ID3D11Device* device) {
         shutdown();
         return hr;
     }
+    device_ = device;
     return S_OK;
 }
 
 void HudD3D11Overlay::shutdown() noexcept {
+    textureCache_.clear();
     if (whiteSrv_) {
         whiteSrv_->Release();
         whiteSrv_ = nullptr;
@@ -346,7 +353,126 @@ void HudD3D11Overlay::shutdown() noexcept {
         whiteTexture_->Release();
         whiteTexture_ = nullptr;
     }
+    device_ = nullptr;
     lastSubmittedQuadCount_ = 0u;
+    lastTexturedQuadCount_ = 0u;
+    lastDrawCallCount_ = 0u;
+}
+
+HRESULT HudD3D11Overlay::registerTexturePlan(std::string_view stemOrFilename,
+                                             const pp::TextureUploadPlan& plan) {
+    if (!device_ || !whiteSrv_) {
+        return E_UNEXPECTED;
+    }
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    if (key.empty()) {
+        return E_INVALIDARG;
+    }
+
+    d3d11::ComRef<ID3D11ShaderResourceView> srv;
+    const HRESULT hr = d3d11::createTexture2DSrv(device_, plan, srv);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    textureCache_[key] = std::move(srv);
+    return S_OK;
+}
+
+HRESULT HudD3D11Overlay::registerStexTexture(std::string_view stemOrFilename,
+                                             const pp::StexTexture& texture) {
+    if (!device_ || !whiteSrv_) {
+        return E_UNEXPECTED;
+    }
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    if (key.empty()) {
+        return E_INVALIDARG;
+    }
+
+    pp::TextureUploadPlan plan{};
+    const pp::TextureUploadValidation val =
+        pp::tryBuildTextureUploadPlan(texture, pp::TextureMipPolicy::BaseOnly, plan);
+    if (!val.ok()) {
+        return E_INVALIDARG;
+    }
+
+    return registerTexturePlan(key, plan);
+}
+
+std::size_t HudD3D11Overlay::loadStexDirectory(const std::filesystem::path& stxDir,
+                                               std::vector<std::string>* errors) {
+    if (!device_ || !whiteSrv_) {
+        if (errors) {
+            errors->push_back("HudD3D11Overlay not initialized");
+        }
+        return 0u;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(stxDir, ec) || !std::filesystem::is_directory(stxDir, ec)) {
+        if (errors) {
+            errors->push_back("STX directory not found: " + stxDir.string());
+        }
+        return 0u;
+    }
+
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(stxDir, ec)) {
+        if (!entry.is_regular_file(ec)) {
+            continue;
+        }
+        const std::filesystem::path& p = entry.path();
+        std::string ext = p.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".stx") {
+            files.push_back(p);
+        }
+    }
+    std::sort(files.begin(), files.end());
+
+    std::size_t loaded = 0u;
+    for (const auto& file : files) {
+        try {
+            pp::Reader reader(file);
+            const pp::StexTexture tex(reader);
+            const HRESULT hr = registerStexTexture(file.filename().string(), tex);
+            if (SUCCEEDED(hr)) {
+                ++loaded;
+            } else if (errors) {
+                errors->push_back("Failed to upload STX texture: " + file.filename().string());
+            }
+        } catch (const std::exception& ex) {
+            if (errors) {
+                errors->push_back("Failed to load STX " + file.filename().string() + ": " + ex.what());
+            }
+        }
+    }
+    return loaded;
+}
+
+void HudD3D11Overlay::clearTextureCache() noexcept {
+    textureCache_.clear();
+}
+
+bool HudD3D11Overlay::hasTexture(std::string_view stemOrFilename) const {
+    const std::string key = HudSpriteCatalog::normalizeStxStem(stemOrFilename);
+    if (key.empty()) {
+        return false;
+    }
+    return textureCache_.find(key) != textureCache_.end();
+}
+
+ID3D11ShaderResourceView* HudD3D11Overlay::resolveSrv(std::string_view stem,
+                                                      bool& outTextured) const noexcept {
+    outTextured = false;
+    if (!stem.empty() && !textureCache_.empty()) {
+        const std::string key = HudSpriteCatalog::normalizeStxStem(stem);
+        const auto it = textureCache_.find(key);
+        if (it != textureCache_.end() && it->second) {
+            outTextured = true;
+            return it->second.get();
+        }
+    }
+    return whiteSrv_;
 }
 
 HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
@@ -356,56 +482,66 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
         return E_UNEXPECTED;
     }
     lastSubmittedQuadCount_ = 0u;
+    lastTexturedQuadCount_ = 0u;
+    lastDrawCallCount_ = 0u;
     if (drawList.quads.empty()) {
         return S_OK;
     }
 
-    d3d11::DrawBatch batch{};
-    batch.texture = whiteSrv_;
-    batch.fogEnabled = false;
-    batch.depthMode = d3d11::DepthMode::Disabled;
-    batch.cullMode = d3d11::CullMode::None;
-    batch.alphaMode = d3d11::AlphaMode::AlphaBlend;
-    batch.colorMode = d3d11::ColorMode::ModulateRgba;
+    pp::DrawBatch batch{};
+    batch.source = pp::BatchSourceKind::Custom;
+    batch.texture.bound = true;
+    batch.world = pp::identityMatrix();
+    batch.viewProjection = pp::identityMatrix();
+    batch.fog.enabled = false;
+    batch.state.addressU = pp::AddressMode::Clamp;
+    batch.state.addressV = pp::AddressMode::Clamp;
+    batch.state.filter = pp::FilterMode::Linear;
+    batch.state.alpha = pp::AlphaMode::AlphaBlend;
+    batch.state.depth = pp::DepthMode::Disabled;
+    batch.state.cull = pp::CullMode::None;
+    batch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
 
-    std::vector<SceneVertex> vertices;
+    std::vector<pp::SceneVertex> vertices;
     std::vector<std::uint32_t> indices;
     vertices.reserve(drawList.quads.size() * 4u);
     indices.reserve(drawList.quads.size() * 6u);
 
-    auto flushGroup = [&](d3d11::AlphaMode mode) -> HRESULT {
+    auto flushGroup = [&](ID3D11ShaderResourceView* srv, d3d11::BlendMode mode) -> HRESULT {
         if (indices.empty()) {
             return S_OK;
         }
-        batch.alphaMode = mode;
         batch.vertices = vertices;
         batch.indices = indices;
-        const HRESULT hr = renderer.submitBatch(target, batch);
+        const HRESULT hr = renderer.submitBatch(target, batch, srv, mode);
         vertices.clear();
         indices.clear();
+        if (SUCCEEDED(hr)) {
+            ++lastDrawCallCount_;
+        }
         return hr;
     };
 
-    auto toAlphaMode = [](CrosshairBlendMode bm) noexcept -> d3d11::AlphaMode {
-        switch (bm) {
-            case CrosshairBlendMode::Additive: return d3d11::AlphaMode::Additive;
-            case CrosshairBlendMode::Multiply:
-            case CrosshairBlendMode::Modulate2X:
-            case CrosshairBlendMode::AlphaBlend:
-            case CrosshairBlendMode::Unknown:
-            default:
-                return d3d11::AlphaMode::AlphaBlend;
-        }
+    auto toBlendMode = [](CrosshairBlendMode bm) noexcept -> d3d11::BlendMode {
+        return (bm == CrosshairBlendMode::Additive)
+                   ? d3d11::BlendMode::Additive
+                   : d3d11::BlendMode::Standard;
     };
 
-    d3d11::AlphaMode activeMode = toAlphaMode(drawList.quads.front().blendMode);
+    bool firstTextured = false;
+    ID3D11ShaderResourceView* activeSrv = resolveSrv(drawList.quads.front().stem, firstTextured);
+    d3d11::BlendMode activeMode = toBlendMode(drawList.quads.front().blendMode);
+
     for (const HudOverlayQuad& q : drawList.quads) {
-        const d3d11::AlphaMode mode = toAlphaMode(q.blendMode);
-        if (mode != activeMode) {
-            const HRESULT hr = flushGroup(activeMode);
+        bool isTextured = false;
+        ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
+        const d3d11::BlendMode mode = toBlendMode(q.blendMode);
+        if (srv != activeSrv || mode != activeMode) {
+            const HRESULT hr = flushGroup(activeSrv, activeMode);
             if (FAILED(hr)) {
                 return hr;
             }
+            activeSrv = srv;
             activeMode = mode;
         }
 
@@ -419,29 +555,33 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
         const std::uint8_t b = toU8(q.color.b);
         const std::uint8_t a = toU8(q.color.a);
 
-        SceneVertex v0{};
+        pp::SceneVertex v0{};
         v0.position = {q.ndcMinX, q.ndcMinY, 0.0f};
         v0.u = 0.0f;
         v0.v = 1.0f;
-        v0.r = r; v0.g = g; v0.b = b; v0.a = a;
+        v0.color = {r, g, b};
+        v0.alpha = a;
 
-        SceneVertex v1{};
+        pp::SceneVertex v1{};
         v1.position = {q.ndcMaxX, q.ndcMinY, 0.0f};
         v1.u = 1.0f;
         v1.v = 1.0f;
-        v1.r = r; v1.g = g; v1.b = b; v1.a = a;
+        v1.color = {r, g, b};
+        v1.alpha = a;
 
-        SceneVertex v2{};
+        pp::SceneVertex v2{};
         v2.position = {q.ndcMaxX, q.ndcMaxY, 0.0f};
         v2.u = 1.0f;
         v2.v = 0.0f;
-        v2.r = r; v2.g = g; v2.b = b; v2.a = a;
+        v2.color = {r, g, b};
+        v2.alpha = a;
 
-        SceneVertex v3{};
+        pp::SceneVertex v3{};
         v3.position = {q.ndcMinX, q.ndcMaxY, 0.0f};
         v3.u = 0.0f;
         v3.v = 0.0f;
-        v3.r = r; v3.g = g; v3.b = b; v3.a = a;
+        v3.color = {r, g, b};
+        v3.alpha = a;
 
         vertices.push_back(v0);
         vertices.push_back(v1);
@@ -455,9 +595,12 @@ HRESULT HudD3D11Overlay::draw(d3d11::D3D11Renderer& renderer,
         indices.push_back(base + 2u);
         indices.push_back(base + 3u);
         ++lastSubmittedQuadCount_;
+        if (isTextured) {
+            ++lastTexturedQuadCount_;
+        }
     }
 
-    return flushGroup(activeMode);
+    return flushGroup(activeSrv, activeMode);
 }
 
 #endif // _WIN32 && _WIN64 && PP_HUD_ENABLE_D3D11
