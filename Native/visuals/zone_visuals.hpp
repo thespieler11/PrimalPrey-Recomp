@@ -258,7 +258,7 @@ inline const VisualFrameState& refreshSessionSkyForMinute(
     std::int32_t minuteOfDay,
     const WindState& wind = WindState{}) {
     const VisualFrameState& frame =
-        session.rig.step(minuteOfDay, 0.0f, wind, 1.0f);
+        session.rig.step(minuteOfDay, 0.0f, sanitizeWindState(wind), 1.0f);
     session.skyboxBaseName = resolveSkyboxStemFromFrame(
         session.rig.sky, frame.sky, session.skyboxBaseName);
     return frame;

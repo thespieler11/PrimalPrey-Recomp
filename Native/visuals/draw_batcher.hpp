@@ -610,10 +610,14 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     const double wrappedRipple = std::fmod(static_cast<double>(safeRipplePhase), kTwoPi);
     const double wrappedMesh =
         std::fmod(static_cast<double>(desc.meshId) * 0.73, kTwoPi);
-    const float instancePhase = static_cast<float>(wrappedRipple + wrappedMesh);
-    const float clampedWind =
-        (std::isfinite(windSpeedMps) && windSpeedMps > 0.0f) ? windSpeedMps : 0.0f;
-    out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
+    const double instancePhase = wrappedRipple + wrappedMesh;
+    const double sinPhase = std::sin(instancePhase);
+    const double clampedWind =
+        (std::isfinite(windSpeedMps) && windSpeedMps > 0.0f)
+            ? static_cast<double>(windSpeedMps)
+            : 0.0;
+    const double windSwayD = sinPhase * clampedWind * 0.015;
+    out.windSwayOffset = std::isfinite(windSwayD) ? static_cast<float>(windSwayD) : 0.0f;
     if (!std::isfinite(out.windSwayOffset)) {
         out.windSwayOffset = 0.0f;
     }
@@ -649,7 +653,8 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
         out.shorelineFoam = placement.shorelineFoam;
         out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
         if (out.floatingOnWater) {
-            out.waveBobOffsetRaw = std::sin(instancePhase) * safeRippleAmplitude;
+            const double waveBobD = sinPhase * static_cast<double>(safeRippleAmplitude);
+            out.waveBobOffsetRaw = std::isfinite(waveBobD) ? static_cast<float>(waveBobD) : 0.0f;
             if (!std::isfinite(out.waveBobOffsetRaw)) {
                 out.waveBobOffsetRaw = 0.0f;
             }
@@ -1725,7 +1730,7 @@ struct SubmissionInvariantReport {
             item.drawState.alphaReference >= 0.0f &&
             item.drawState.alphaReference <= 1.0f;
         const std::uint8_t unpackedAlphaRef = alphaRefFinite
-            ? static_cast<std::uint8_t>(std::lround(item.drawState.alphaReference * 255.0f))
+            ? static_cast<std::uint8_t>(std::lround(static_cast<double>(item.drawState.alphaReference) * 255.0))
             : 0u;
         const bool itemClampAddress =
             item.drawState.addressU == AddressMode::Clamp &&
@@ -1789,7 +1794,8 @@ struct SubmissionInvariantReport {
     const VisualFrameUniforms& u = submission.uniforms;
     const VisualFrameUniforms expectedUniforms = extractFrameUniforms(submission.frame);
     const auto eqF = [](float a, float b) noexcept {
-        return std::isfinite(a) && std::isfinite(b) && std::fabs(a - b) <= 1e-6f;
+        return std::isfinite(a) && std::isfinite(b) &&
+               std::fabs(static_cast<double>(a) - static_cast<double>(b)) <= 1e-6;
     };
     const auto eqF3 = [&](const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept {
         return eqF(a[0], b[0]) && eqF(a[1], b[1]) && eqF(a[2], b[2]);
@@ -1849,19 +1855,25 @@ struct SubmissionInvariantReport {
         return v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f;
     };
     const auto isUnitDir3 = [](const std::array<float, 3>& v) noexcept {
-        const float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        return std::isfinite(lenSq) && std::fabs(lenSq - 1.0f) <= 1e-2f;
+        const double vx = static_cast<double>(v[0]);
+        const double vy = static_cast<double>(v[1]);
+        const double vz = static_cast<double>(v[2]);
+        const double lenSq = vx * vx + vy * vy + vz * vz;
+        return std::isfinite(lenSq) && std::fabs(lenSq - 1.0) <= 1e-2;
     };
     const auto isAntipodal3 = [](const std::array<float, 3>& a,
                                  const std::array<float, 3>& b) noexcept {
-        return std::fabs(a[0] + b[0]) <= 1e-4f &&
-               std::fabs(a[1] + b[1]) <= 1e-4f &&
-               std::fabs(a[2] + b[2]) <= 1e-4f;
+        return std::fabs(static_cast<double>(a[0]) + static_cast<double>(b[0])) <= 1e-4 &&
+               std::fabs(static_cast<double>(a[1]) + static_cast<double>(b[1])) <= 1e-4 &&
+               std::fabs(static_cast<double>(a[2]) + static_cast<double>(b[2])) <= 1e-4;
     };
-    constexpr float kMaxElevationRad = kPiF * 0.5f + 1e-4f;
-    const float expectedCosEl = std::cos(u.lighting.sunElevationRad);
-    const float expectedDaylight =
-        std::clamp((u.lighting.sunDirection[1] + 0.12f) / 0.62f, 0.0f, 1.0f);
+    constexpr double kMaxElevationRad = static_cast<double>(kPiF) * 0.5 + 1e-4;
+    const double sunElD = static_cast<double>(u.lighting.sunElevationRad);
+    const double sunAzD = static_cast<double>(u.lighting.sunAzimuthRad);
+    const double moonElD = static_cast<double>(u.lighting.moonElevationRad);
+    const double expectedCosEl = std::cos(sunElD);
+    const double expectedDaylight =
+        std::clamp((static_cast<double>(u.lighting.sunDirection[1]) + 0.12) / 0.62, 0.0, 1.0);
     const bool sunVisibilityMismatch =
         (u.lighting.sunVisible && u.lighting.sunDirection[1] < -0.05f - 1e-4f) ||
         (!u.lighting.sunVisible && u.lighting.sunDirection[1] > -0.05f + 1e-4f);
@@ -1887,30 +1899,31 @@ struct SubmissionInvariantReport {
         isZeroDir3(u.lighting.sunDirection) ||
         !isUnitDir3(u.lighting.sunDirection) ||
         !std::isfinite(u.lighting.sunElevationRad) ||
-        std::fabs(u.lighting.sunElevationRad) > kMaxElevationRad ||
-        std::fabs(std::sin(u.lighting.sunElevationRad) - u.lighting.sunDirection[1]) > 1e-3f ||
+        std::fabs(sunElD) > kMaxElevationRad ||
+        std::fabs(std::sin(sunElD) - static_cast<double>(u.lighting.sunDirection[1])) > 1e-3 ||
         !std::isfinite(u.lighting.sunAzimuthRad) ||
-        u.lighting.sunAzimuthRad < -1e-4f ||
-        u.lighting.sunAzimuthRad > kTwoPiF + 1e-4f ||
-        std::fabs(u.lighting.sunDirection[0] * std::cos(u.lighting.sunAzimuthRad) -
-                  u.lighting.sunDirection[2] * std::sin(u.lighting.sunAzimuthRad)) > 1e-3f ||
-        std::fabs(std::hypot(u.lighting.sunDirection[0], u.lighting.sunDirection[2]) -
-                  std::fabs(expectedCosEl)) > 1e-3f ||
+        sunAzD < -1e-4 ||
+        sunAzD > static_cast<double>(kTwoPiF) + 1e-4 ||
+        std::fabs(static_cast<double>(u.lighting.sunDirection[0]) * std::cos(sunAzD) -
+                  static_cast<double>(u.lighting.sunDirection[2]) * std::sin(sunAzD)) > 1e-3 ||
+        std::fabs(std::hypot(static_cast<double>(u.lighting.sunDirection[0]),
+                             static_cast<double>(u.lighting.sunDirection[2])) -
+                  std::fabs(expectedCosEl)) > 1e-3 ||
         !allFinite3(u.lighting.moonDirection) ||
         isZeroDir3(u.lighting.moonDirection) ||
         !isUnitDir3(u.lighting.moonDirection) ||
         !isAntipodal3(u.lighting.sunDirection, u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.moonElevationRad) ||
-        std::fabs(u.lighting.moonElevationRad) > kMaxElevationRad ||
-        std::fabs(u.lighting.moonElevationRad + u.lighting.sunElevationRad) > 1e-4f ||
-        std::fabs(std::sin(u.lighting.moonElevationRad) - u.lighting.moonDirection[1]) > 1e-3f ||
+        std::fabs(moonElD) > kMaxElevationRad ||
+        std::fabs(moonElD + sunElD) > 1e-4 ||
+        std::fabs(std::sin(moonElD) - static_cast<double>(u.lighting.moonDirection[1])) > 1e-3 ||
         sunVisibilityMismatch ||
         moonVisibilityMismatch ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
         u.lighting.daylightFactor < 0.0f || u.lighting.daylightFactor > 1.0f ||
-        std::fabs(u.lighting.daylightFactor - expectedDaylight) > 1e-3f ||
+        std::fabs(static_cast<double>(u.lighting.daylightFactor) - expectedDaylight) > 1e-3 ||
         !allUnitColor3(u.lighting.sunColor) ||
         !allUnitColor3(u.lighting.ambientColor) ||
         !allUnitColor3(u.lighting.clearColor) ||

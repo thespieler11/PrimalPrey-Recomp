@@ -11919,6 +11919,74 @@ void testWindAndCelestialDoublePromotionSynthetic() {
           "evaluateCelestialArc places sun at zenith at noon");
 }
 
+void testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. evaluateAndSubmitFloraInstance computes phase sin/sway/bob in double.
+    VisualMaterialCache cache;
+    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("branches", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n}\n");
+    cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+    cache.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+
+    VisualFrameState frame{};
+    frame.sky.lighting = evaluateTimeOfDayLighting(720);
+    frame.sky.celestial = evaluateCelestialArc(720);
+    frame.water.elevationRaw = 5.0f;
+    frame.water.ripplePhaseRad = 1.25f;
+    frame.water.rippleAmplitude = 0.2f;
+    frame.water.shorelineFoamWidthRaw = 0.5f;
+
+    RenderDrawBatcher batcher;
+    FloraInstanceDesc lily{};
+    lily.modelStem = "Lilly_pad.SSM";
+    lily.meshId = 1000003u;
+    lily.cameraDistanceRaw = 10.0f;
+    lily.groundYRaw = 4.0f;
+    lily.candidateWaterRaw = 5.0f;
+    lily.surfaceCode = pp::kVegetationSurfaceMaskWater;
+
+    const EvaluatedFloraInstance eval =
+        evaluateAndSubmitFloraInstance(batcher, frame, cache, lily, 12.0f);
+    constexpr double kTwoPi = 6.283185307179586476925286766559;
+    const double expectedPhase =
+        std::fmod(1.25, kTwoPi) + std::fmod(static_cast<double>(lily.meshId) * 0.73, kTwoPi);
+    const double expectedSin = std::sin(expectedPhase);
+    check(eval.visible && eval.floatingOnWater,
+          "evaluateAndSubmitFloraInstance places submerged lily on water");
+    check(approx(eval.windSwayOffset, static_cast<float>(expectedSin * 12.0 * 0.015), 1e-6f),
+          "evaluateAndSubmitFloraInstance windSwayOffset matches double phase");
+    check(approx(eval.waveBobOffsetRaw, static_cast<float>(expectedSin * 0.2), 1e-6f),
+          "evaluateAndSubmitFloraInstance waveBobOffsetRaw matches double phase");
+
+    // 2. validateVisualSubmission detects extreme non-unit sunDirection via double lenSq.
+    VisualDrawSubmission sub = buildDefaultSceneBatch(frame, cache, "day");
+    check(validateVisualSubmission(sub).ok(),
+          "validateVisualSubmission accepts clean default scene submission");
+    sub.frame.sky.lighting.sunDirection = {1e20f, 0.0f, 0.0f};
+    sub.uniforms = extractFrameUniforms(sub.frame);
+    const SubmissionInvariantReport badReport = validateVisualSubmission(sub);
+    check(!badReport.ok() && badReport.has(SubmissionInvariantIssue::NonFiniteUniform),
+          "validateVisualSubmission flags extreme non-unit sunDirection");
+
+    // 3. advanceSessionTimeOfDay sanitizes non-finite/unwrapped wind before stepping rig.
+    VisualAssetPack pack{};
+    pack.materials = cache;
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, {}, "wind_san_zone");
+    WindState badWind{};
+    badWind.directionDeg = -45.0f;
+    badWind.speedMph = std::numeric_limits<float>::quiet_NaN();
+    badWind.speedMps = std::numeric_limits<float>::infinity();
+    (void)advanceSessionTimeOfDay(session, 15, badWind);
+    check(std::isfinite(session.rig.sky.weather.wind.directionDeg) &&
+              approx(session.rig.sky.weather.wind.directionDeg, 315.0f) &&
+              std::isfinite(session.rig.sky.weather.wind.speedMph) &&
+              session.rig.sky.weather.wind.speedMph == 0.0f &&
+              std::isfinite(session.rig.sky.weather.wind.speedMps) &&
+              session.rig.sky.weather.wind.speedMps == 0.0f,
+          "advanceSessionTimeOfDay sanitizes non-finite and negative wind fields");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12071,6 +12139,7 @@ int main(int argc, char** argv) {
         testEquipSetWeaponOverlayClearSynthetic();
         testEquipTimerDoublePromotionSynthetic();
         testWindAndCelestialDoublePromotionSynthetic();
+        testDrawBatcherDoublePromotionAndSessionWindSanitizeSynthetic();
     }
 
     if (g_failures != 0) {
