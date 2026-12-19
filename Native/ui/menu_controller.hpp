@@ -979,6 +979,82 @@ public:
         return diff.valid && !diff.equal;
     }
 
+    // Persists the currently active hunter profile to disk via the pre-validated
+    // saveProfileState() path. Keeps currentScreen() unchanged.
+    TransitionResult saveActiveHunter(bool updateLastHunter = true) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "save_active_hunter", {},
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        try {
+            profile::saveProfileState(store_, *active, updateLastHunter);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "save_active_hunter", name, ex.what());
+        }
+        lastStatus_ = "Saved hunter " + name;
+        recordTrace(cur, cur, "save_active_hunter", name, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Reloads the currently active hunter profile from disk, discarding unsaved
+    // in-memory changes (and any stale selected contract/briefing).
+    TransitionResult reloadActiveHunter() {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "reload_active_hunter", {},
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        std::optional<HunterProfileState> loaded;
+        try {
+            loaded = profile::loadProfileState(store_, name);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "reload_active_hunter", name, ex.what());
+        }
+        if (!loaded.has_value()) {
+            return failAndTrace(cur, cur, "reload_active_hunter", name,
+                                "active profile not found on disk: " + name);
+        }
+        const TransitionResult res = flow_.selectProfile(std::move(*loaded));
+        if (!res.ok) {
+            return failAndTrace(cur, flow_.currentScreen(), "reload_active_hunter", name,
+                                res.error);
+        }
+        lastStatus_ = "Reloaded hunter " + name;
+        recordTrace(cur, flow_.currentScreen(), "reload_active_hunter", name, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Creates a backup snapshot of the currently active hunter profile.
+    TransitionResult backupActiveHunter(std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "backup_active_hunter", snapshotName,
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return backupHunter(name, snapshotName);
+    }
+
+    // Restores a backup snapshot over the currently active hunter profile and
+    // reloads the active in-memory state on success.
+    TransitionResult restoreActiveHunterBackup(std::string_view snapshotName,
+                                               bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        const auto& active = flow_.activeProfile();
+        if (!active.has_value()) {
+            return failAndTrace(cur, cur, "restore_active_hunter_backup", snapshotName,
+                                "no active hunter profile");
+        }
+        const std::string name = active->name;
+        return restoreHunterBackup(snapshotName, name, overwriteExisting);
+    }
+
     // Builds a diff view model comparing the persisted on-disk active profile
     // against its in-memory state. Returns std::nullopt when no profile is active.
     std::optional<ScreenViewModel> buildActiveProfileUnsavedDiffViewModel(
@@ -4037,6 +4113,18 @@ public:
         }
         if (actionId == "clear_hunter_backups" && cur == ScreenId::ProfileSelect) {
             return clearHunterBackups();
+        }
+        if (actionId == "save_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return saveActiveHunter();
+        }
+        if (actionId == "reload_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return reloadActiveHunter();
+        }
+        if (actionId == "backup_active_hunter" && cur == ScreenId::ProfileSelect) {
+            return backupActiveHunter(payload);
+        }
+        if (actionId == "restore_active_hunter_backup" && cur == ScreenId::ProfileSelect) {
+            return restoreActiveHunterBackup(payload);
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);

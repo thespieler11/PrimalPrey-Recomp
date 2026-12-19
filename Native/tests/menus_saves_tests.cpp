@@ -11358,6 +11358,99 @@ void testActiveUnsavedDiffAndLoadConfig() {
                 "loadcfg: buildConfigDefaultsDiffViewModel falls back on corrupt config.cfg");
 }
 
+void testActiveSaveReloadAndBackupActions() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::MenuController;
+    using pp::ui::ScreenFlowTrace;
+    using pp::ui::ScreenId;
+    using pp::ui::StoreItem;
+
+    ScopedTempDir tmp("active_save_reload_backup");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    StoreItem rifle;
+    rifle.kind = StoreItem::Kind::Weapon;
+    rifle.id = "TrankProj";
+    rifle.displayName = "Tranq Rifle";
+    rifle.price = 100;
+    rifle.baseEpisode = 1;
+    rifle.subEpisode = 1;
+    catalog.weapons.push_back(rifle);
+
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // No active profile: all four helpers fail cleanly and record trace entries.
+    pp::require(!ctrl.saveActiveHunter().ok,
+                "activeops: saveActiveHunter fails without active profile");
+    pp::require(!ctrl.reloadActiveHunter().ok,
+                "activeops: reloadActiveHunter fails without active profile");
+    pp::require(!ctrl.backupActiveHunter("snap0").ok,
+                "activeops: backupActiveHunter fails without active profile");
+    pp::require(!ctrl.restoreActiveHunterBackup("snap0").ok,
+                "activeops: restoreActiveHunterBackup fails without active profile");
+
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "activeops: enter ProfileSelect");
+    pp::require(ctrl.createHunter("ActiveOne", true).ok,
+                "activeops: createHunter ActiveOne");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: clean after create");
+
+    // Mutate in memory and persist via dispatchAction("save_active_hunter").
+    const auto initialCredits = ctrl.flow().activeProfile()->credits;
+    ctrl.flow().activeProfile()->credits = initialCredits + 250;
+    pp::require(ctrl.flow().purchaseItem(catalog, StoreItem::Kind::Weapon, "TrankProj").ok,
+                "activeops: purchase TrankProj in memory");
+    pp::require(ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: dirty before save_active_hunter");
+    pp::require(ctrl.dispatchAction("save_active_hunter").ok,
+                "activeops: dispatch save_active_hunter");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: clean after save_active_hunter");
+    const auto savedCredits = ctrl.flow().activeProfile()->credits;
+
+    // Backup active profile via dispatchAction("backup_active_hunter").
+    pp::require(ctrl.dispatchAction("backup_active_hunter", "snap1").ok,
+                "activeops: dispatch backup_active_hunter");
+    pp::require(store.profileBackupExists("snap1"),
+                "activeops: backup snap1 exists");
+
+    // Mutate in memory and discard via dispatchAction("reload_active_hunter").
+    ctrl.flow().activeProfile()->credits = savedCredits + 999;
+    pp::require(ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: dirty before reload_active_hunter");
+    pp::require(ctrl.dispatchAction("reload_active_hunter").ok,
+                "activeops: dispatch reload_active_hunter");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: clean after reload_active_hunter");
+    pp::require(ctrl.flow().activeProfile()->credits == savedCredits,
+                "activeops: credits reverted on reload_active_hunter");
+    pp::require(ctrl.currentScreen() == ScreenId::ProfileSelect,
+                "activeops: reload_active_hunter preserves currentScreen");
+
+    // Mutate, save, then restore snap1 over active profile via dispatchAction.
+    ctrl.flow().activeProfile()->credits = savedCredits + 500;
+    pp::require(ctrl.saveActiveHunter().ok, "activeops: save modified state");
+    pp::require(ctrl.dispatchAction("restore_active_hunter_backup", "snap1").ok,
+                "activeops: dispatch restore_active_hunter_backup");
+    pp::require(ctrl.flow().activeProfile()->credits == savedCredits,
+                "activeops: credits restored from snap1");
+    pp::require(!ctrl.hasActiveProfileUnsavedChanges(),
+                "activeops: clean after restore_active_hunter_backup");
+
+    // Deleted on disk: reloadActiveHunter fails cleanly.
+    pp::require(store.deleteProfile("ActiveOne"), "activeops: delete ActiveOne on disk");
+    pp::require(!ctrl.reloadActiveHunter().ok,
+                "activeops: reloadActiveHunter fails when deleted on disk");
+    pp::require(trace.failureCount() >= 5u,
+                "activeops: failures recorded in flow trace");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11459,6 +11552,7 @@ int main(int argc, char** argv) {
         testProfileSummaryLoadersAndActiveSummary();
         testActiveDiffAndBackupLoaders();
         testActiveUnsavedDiffAndLoadConfig();
+        testActiveSaveReloadAndBackupActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
