@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5594` (`Run-AppShell.ps1 -Action build -Num 5594`): `Exit=0`, `12.11s`.
-- Full CTest `5595` (`Run-AppShell.ps1 -Action test -Num 5595`): `Exit=0`, `81/81` tests passed (`100%`, `21.17s` elapsed / `21.10s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5597` (`Run-AppShell.ps1 -Action build -Num 5597`): `Exit=0`, `11.53s`.
+- Full CTest `5598` (`Run-AppShell.ps1 -Action test -Num 5598`): `Exit=0`, `81/81` tests passed (`100%`, `21.16s` elapsed / `21.09s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying bounded cue history eviction (`maxHistory = 4`) across multi-stage load failure -> retry -> `LiveHunt` -> `HuntRestarted` from dirty `PauseMenu` settings.
-2. Add a `settings_menu_model.hpp` + `shell_settings_presets.hpp` + `app_settings.hpp` test verifying `rebind*WithReport` conflict clearing across weapon slots and `Pause`/`Cancel` followed by `revert`, `apply`, and INI round-trip preserving shared bindings via `setAll`.
-3. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `chooseClosestDisplayMode` exact-res vs refresh/bpp tie-breaks, negative-origin multi-monitor `computeWindowRect` fallback order, and `formatShutdownSummary` across `saved`/`failed`/`skipped` settings states.
+1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatShellHudStatusLine`, `formatPauseSettingsFooter`, and `weaponSlotBarText` across `KeyboardMouse` / `Gamepad` when `Pause`/`Cancel` are rebound and `settingsDiffSummary` includes `aspect_override` + clip planes.
+2. Add a `win32_input.hpp` + `win32_window_pump.hpp` test verifying `WM_MOUSEWHEEL` remainder reset on direction flip, `WM_CAPTURECHANGED` clearing pointer state without dropping focus/keys, and `WM_KILLFOCUS` clearing `WM_SYSKEY*` modifier state and raw mouse scale clamping.
+3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-bit `dino_species_mask` decoding, `filterContractsBySpecies` / `filterTrophyHunts`, `formatBriefingTimeLimit`, and `buildTrophyCard` outcome/objective/species formatting.

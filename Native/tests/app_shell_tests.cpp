@@ -20666,6 +20666,316 @@ void testFieldSessionBridgeEdgesAndWeaponGatingAcrossDynamicRefreshWithFocusLoss
     }
 }
 
+void testAudioCueBoundedRingLoadFailureRetryAndDirtyPauseRestart() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    driver.setAutoBeginLoadOnEnter(false);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_retry_01";
+    entry.selection.title = "Cue Retry Hunt";
+    entry.selection.zoneFile = "retry.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+    CHECK(tracker.maxHistory() == 4);
+    CHECK(tracker.history().empty());
+
+    // Enter Loading from ContractBriefing without auto-begin.
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    const auto enterLoadStep = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto enterLoadCues = tracker.collectAndRecord(driver, enterLoadStep);
+    CHECK(!enterLoadCues.empty());
+    CHECK(enterLoadCues.back().id == ShellAudioCueId::StateEnterLoading);
+
+    // Multi-stage load: ZoneGeometry -> CatalogAssets -> fail back to ContractBriefing.
+    CHECK(driver.beginLoad("Loading zone"));
+    auto s1 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c1 = tracker.collectAndRecord(driver, s1);
+    CHECK(!c1.empty() && c1.back().id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(c1.back().loadStage == LoadStage::ZoneGeometry);
+
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    auto s2 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto c2 = tracker.collectAndRecord(driver, s2);
+    CHECK(!c2.empty() && c2.back().id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(c2.back().loadStage == LoadStage::CatalogAssets);
+
+    CHECK(driver.failLoad("missing catalog asset"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    auto sFail = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto cFail = tracker.collectAndRecord(driver, sFail);
+    bool sawBriefing = false;
+    bool sawLoadFailed = false;
+    for (const auto& ev : cFail) {
+        if (ev.id == ShellAudioCueId::StateEnterBriefing) sawBriefing = true;
+        if (ev.id == ShellAudioCueId::LoadFailed) {
+            sawLoadFailed = true;
+            CHECK(ev.detail == "missing catalog asset");
+        }
+    }
+    CHECK(sawBriefing && sawLoadFailed);
+    CHECK(tracker.history().size() <= 4);
+
+    // Retry load to completion -> LiveHunt.
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.beginLoad("Retrying zone"));
+    auto sRetry = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sRetry);
+    CHECK(driver.loader().advanceStage(driver.controller())); // CatalogAssets
+    CHECK(driver.loader().advanceStage(driver.controller())); // SessionEntities
+    CHECK(driver.loader().advanceStage(driver.controller())); // Finalize
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    auto sLive = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto cLive = tracker.collectAndRecord(driver, sLive);
+    bool sawLive = false;
+    bool sawCompleted = false;
+    for (const auto& ev : cLive) {
+        if (ev.id == ShellAudioCueId::StateEnterLiveHunt) sawLive = true;
+        if (ev.id == ShellAudioCueId::LoadCompleted) sawCompleted = true;
+    }
+    CHECK(sawLive && sawCompleted);
+    CHECK(tracker.history().size() == 4);
+
+    // Pause -> open settings -> dirty edit -> restartHunt() clears dirty overlay and emits HuntRestarted.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    auto sPause = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sPause);
+    CHECK(driver.openSettings());
+    auto sOpen = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sOpen);
+    driver.settingsModel().setVerticalFovDegrees(84.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    CHECK(driver.restartHunt());
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 60.0f, 1e-3f));
+
+    auto sRestart = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    auto cRestart = tracker.collectAndRecord(driver, sRestart);
+    bool sawRestarted = false;
+    bool sawClosed = false;
+    for (const auto& ev : cRestart) {
+        if (ev.id == ShellAudioCueId::SettingsClosed) sawClosed = true;
+        if (ev.id == ShellAudioCueId::HuntRestarted) {
+            sawRestarted = true;
+            CHECK(ev.detail == "cue_retry_01");
+        }
+    }
+    CHECK(sawClosed && sawRestarted);
+
+    // Ring must stay strictly bounded to maxHistory = 4 and keep the most recent HuntRestarted cue.
+    CHECK(tracker.history().size() == 4);
+    bool ringHasRestart = false;
+    for (const auto& ev : tracker.history()) {
+        if (ev.id == ShellAudioCueId::HuntRestarted) ringHasRestart = true;
+    }
+    CHECK(ringHasRestart);
+    const std::string formatted = formatShellAudioCueHistory(tracker.history(), true);
+    CHECK(formatted.find("HuntRestarted(cue_retry_01)") != std::string::npos);
+}
+
+void testSettingsRebindConflictClearingAcrossWeaponSlotsAndSharedBindingsIniRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    // Configure intentional shared Pause/Cancel binding on Escape via setAll.
+    auto sharedBindings = shell.controls().bindings().all();
+    auto& pauseBind = sharedBindings[static_cast<std::size_t>(AppAction::Pause)];
+    auto& cancelBind = sharedBindings[static_cast<std::size_t>(AppAction::Cancel)];
+    pauseBind.primaryKey = AppKey::Escape;
+    pauseBind.secondaryKey = AppKey::None;
+    cancelBind.primaryKey = AppKey::Escape;
+    cancelBind.secondaryKey = AppKey::None;
+    shell.controls().bindings().setAll(sharedBindings);
+
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+
+    // Rebind Slot1 to Digit2 (conflicts with Slot2 primary key).
+    const auto kRep = model.rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2, false);
+    CHECK(kRep.ok && kRep.hadConflict());
+    bool sawSlot2Conflict = false;
+    for (const auto& c : kRep.conflicts) {
+        if (c.action == AppAction::Slot2 && c.slot == SettingsRebindSlot::PrimaryKey) {
+            sawSlot2Conflict = true;
+        }
+    }
+    CHECK(sawSlot2Conflict);
+    CHECK(model.isDirty());
+
+    // Conflict clearing must have removed Digit2 from Slot2.
+    const auto& slot1 = model.working().bindings[static_cast<std::size_t>(AppAction::Slot1)];
+    const auto& slot2 = model.working().bindings[static_cast<std::size_t>(AppAction::Slot2)];
+    CHECK(slot1.primaryKey == AppKey::Digit2);
+    CHECK(slot2.primaryKey == AppKey::None);
+
+    // Apply preset on top of dirty edits, then revert back to committed shared Pause/Cancel state.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    CHECK(model.working().display.vsync);
+    CHECK(approxEq(model.working().display.verticalFovDegrees, 68.0f, 1e-3f));
+
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+
+    // Re-apply preset + explicit weapon slot rebinds, commit, and INI round-trip.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2, false).hadConflict());
+    const auto kClean = model.rebindKeyWithReport(AppAction::Slot6, AppKey::Digit1, false);
+    CHECK(kClean.ok && !kClean.hadConflict());
+    const auto mRep = model.rebindMouseWithReport(AppAction::Slot3, AppMouseBtn::Middle);
+    CHECK(mRep.ok && mRep.hadConflict());
+    const auto pRep = model.rebindPadWithReport(AppAction::Slot4, AppPadBtn::DPadUp);
+    CHECK(pRep.ok && pRep.hadConflict());
+
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    const AppSettings captured = captureSettings(shell);
+    CHECK(captured.bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(captured.bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+    CHECK(captured.bindings[static_cast<std::size_t>(AppAction::Slot6)].primaryKey == AppKey::Digit1);
+    CHECK(captured.bindings[static_cast<std::size_t>(AppAction::Slot3)].mouse == AppMouseBtn::Middle);
+    CHECK(captured.bindings[static_cast<std::size_t>(AppAction::Slot4)].pad == AppPadBtn::DPadUp);
+
+    const std::filesystem::path iniPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_shared_bindings_rt.ini";
+    CHECK(saveAppSettingsFile(iniPath.string(), captured));
+
+    AppSettings loaded{};
+    const auto loadRes = loadAppSettingsFile(iniPath.string(), loaded);
+    CHECK(loadRes.ok && loadRes.malformedLines == 0);
+    CHECK(loaded.display.vsync);
+    CHECK(approxEq(loaded.display.verticalFovDegrees, 68.0f, 1e-3f));
+    CHECK(loaded.bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+    CHECK(loaded.bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::Escape);
+    CHECK(loaded.bindings[static_cast<std::size_t>(AppAction::Slot6)].primaryKey == AppKey::Digit1);
+    CHECK(loaded.bindings[static_cast<std::size_t>(AppAction::Slot3)].mouse == AppMouseBtn::Middle);
+    CHECK(loaded.bindings[static_cast<std::size_t>(AppAction::Slot4)].pad == AppPadBtn::DPadUp);
+
+    // Apply loaded settings to a fresh shell and verify shared bindings survive via setAll().
+    AppShell fresh;
+    applySettings(fresh, loaded);
+    CHECK(fresh.controls().bindings().get(AppAction::Pause).primaryKey == AppKey::Escape);
+    CHECK(fresh.controls().bindings().get(AppAction::Cancel).primaryKey == AppKey::Escape);
+    CHECK(fresh.controls().bindings().get(AppAction::Slot6).primaryKey == AppKey::Digit1);
+    CHECK(fresh.controls().bindings().get(AppAction::Slot3).mouse == AppMouseBtn::Middle);
+    CHECK(fresh.controls().bindings().get(AppAction::Slot4).pad == AppPadBtn::DPadUp);
+
+    std::error_code ec;
+    std::filesystem::remove(iniPath, ec);
+}
+
+void testWin32DisplayTieBreaksNegativeMonitorFallbackAndShutdownStates() {
+    using namespace pp::app;
+
+    // 1. chooseClosestDisplayMode exact-res vs refresh delta, refresh tie-break, bpp tie-break, <16bpp rejection.
+    {
+        DisplayModeDesc best{};
+        const std::vector<DisplayModeDesc> modes{
+            {1920, 1080, 144, 8},  // rejected (<16 bpp)
+            {1920, 1080, 60, 32},  // exact res
+            {1920, 1072, 144, 32}, // 8px off res, exact refresh
+        };
+        CHECK(chooseClosestDisplayMode(modes, 1920, 1080, 144, best));
+        CHECK(best.width == 1920 && best.height == 1080 && best.refreshHz == 60 && best.bitsPerPixel == 32);
+
+        const std::vector<DisplayModeDesc> refreshTie{
+            {2560, 1440, 120, 32},
+            {2560, 1440, 168, 32},
+        };
+        CHECK(chooseClosestDisplayMode(refreshTie, 2560, 1440, 144, best));
+        CHECK(best.refreshHz == 168);
+
+        const std::vector<DisplayModeDesc> bppTie{
+            {1280, 720, 120, 16},
+            {1280, 720, 120, 32},
+        };
+        CHECK(chooseClosestDisplayMode(bppTie, 1280, 720, 120, best));
+        CHECK(best.bitsPerPixel == 32);
+
+        const std::vector<DisplayModeDesc> onlyLowBpp{
+            {1920, 1080, 60, 8},
+            {1920, 1080, 120, 15},
+        };
+        CHECK(!chooseClosestDisplayMode(onlyLowBpp, 1920, 1080, 60, best));
+    }
+
+    // 2. Negative-origin multi-monitor computeWindowRect fallback order.
+    {
+        DisplayConfig windowed{};
+        windowed.mode = DisplayMode::Windowed;
+        windowed.width = 1280;
+        windowed.height = 720;
+
+        DisplayConfig borderless = windowed;
+        borderless.mode = DisplayMode::BorderlessFullscreen;
+
+        const RectPx leftBounds{-1920, 0, 0, 1080};
+        const RectPx leftWork{-1920, 40, 0, 1040};
+        const RectPx invalid{0, 0, 0, 0};
+
+        // Windowed uses valid workArea centered on negative-origin monitor.
+        const RectPx w1 = computeWindowRect(windowed, leftWork, leftBounds);
+        CHECK(w1.left == -1600 && w1.top == 180 && w1.width() == 1280 && w1.height() == 720);
+
+        // Windowed falls back to monitorBounds when workArea is invalid.
+        const RectPx w2 = computeWindowRect(windowed, invalid, leftBounds);
+        CHECK(w2.left == -1600 && w2.top == 180 && w2.width() == 1280 && w2.height() == 720);
+
+        // Windowed falls back to {0, 0, width, height} when both rects are invalid.
+        const RectPx w3 = computeWindowRect(windowed, invalid, invalid);
+        CHECK(w3.left == 0 && w3.top == 0 && w3.width() == 1280 && w3.height() == 720);
+
+        // Borderless prefers monitorBounds, then workArea, then {0, 0, width, height}.
+        const RectPx b1 = computeWindowRect(borderless, leftWork, leftBounds);
+        CHECK(b1.left == -1920 && b1.top == 0 && b1.width() == 1920 && b1.height() == 1080);
+        const RectPx b2 = computeWindowRect(borderless, leftWork, invalid);
+        CHECK(b2.left == -1920 && b2.top == 40 && b2.width() == 1920 && b2.height() == 1000);
+        const RectPx b3 = computeWindowRect(borderless, invalid, invalid);
+        CHECK(b3.left == 0 && b3.top == 0 && b3.width() == 1280 && b3.height() == 720);
+    }
+
+    // 3. AppShellWin32Host::formatShutdownSummary across saved / failed / skipped states.
+    {
+        AppShellWin32Host host;
+        DisplayConfig disp = host.driver().controller().shell().display();
+        disp.width = 1920;
+        disp.height = 1080;
+        disp.refreshHz = 144;
+        host.driver().controller().shell().setDisplay(disp);
+
+        // Empty settingsPath -> always "skipped".
+        host.hostSession().startup.settingsPath.clear();
+        CHECK(host.formatShutdownSummary(true, true).find("settings=skipped") != std::string::npos);
+        CHECK(host.formatShutdownSummary(false, true).find("settings=skipped") != std::string::npos);
+
+        // Non-empty settingsPath: saved / failed / skipped based on persistRequested & savedSettings.
+        host.hostSession().startup.settingsPath = "dummy_settings.ini";
+        const std::string savedLine = host.formatShutdownSummary(true, true);
+        const std::string failedLine = host.formatShutdownSummary(false, true);
+        const std::string skippedLine = host.formatShutdownSummary(true, false);
+        CHECK(savedLine.find("shutdown settings=saved ") != std::string::npos);
+        CHECK(savedLine.find("res=1920x1080@144Hz") != std::string::npos);
+        CHECK(failedLine.find("shutdown settings=failed ") != std::string::npos);
+        CHECK(skippedLine.find("shutdown settings=skipped ") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -20880,6 +21190,9 @@ int main(int argc, char** argv) {
             testWin32CoalescedDisplayDpiAndMinimizeRestoreDiagnostics();
             testCliPresetOverridesOverPartialMalformedIniAndFailedParsePreserves();
             testFieldSessionBridgeEdgesAndWeaponGatingAcrossDynamicRefreshWithFocusLoss();
+            testAudioCueBoundedRingLoadFailureRetryAndDirtyPauseRestart();
+            testSettingsRebindConflictClearingAcrossWeaponSlotsAndSharedBindingsIniRoundTrip();
+            testWin32DisplayTieBreaksNegativeMonitorFallbackAndShutdownStates();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
