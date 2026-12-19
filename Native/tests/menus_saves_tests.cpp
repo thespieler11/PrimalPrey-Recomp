@@ -7832,6 +7832,92 @@ void testLayoutRecordHelpersAndGameConfig() {
                  "quote in quoted target throws");
 }
 
+void testMenuControllerLayoutDirectives() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("controller_layouts");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.layoutCount() == 0u, "initially no layouts");
+    pp::require(ctrl.activeLayouts().empty(), "activeLayouts empty initially");
+    pp::require(!ctrl.layoutForTarget("screen:mainmenu").has_value(),
+                "layoutForTarget returns nullopt initially");
+
+    // Seed a cvar and a bind so we can verify layout operations preserve them.
+    pp::require(ctrl.setSettingInt("cl_fov", 85).ok, "seed cl_fov");
+    pp::require(ctrl.setControlBind("f", "+attack").ok, "seed bind");
+
+    // Direct controller APIs.
+    pp::require(ctrl.setLayoutDirective("s", "screen:mainmenu", "mainmenu.scr").ok,
+                "setLayoutDirective mainmenu ok");
+    pp::require(ctrl.setLayoutDirective("sm", "dialog:entername", "screens.scr:GetHunterName").ok,
+                "setLayoutDirective sm mode ok");
+    pp::require(ctrl.layoutCount() == 2u, "layoutCount is 2 after inserts");
+    const auto enterName = ctrl.layoutForTarget("dialog:entername");
+    pp::require(enterName.has_value() && enterName->mode == "sm" &&
+                    enterName->screenRef == "screens.scr:GetHunterName",
+                "layoutForTarget returns sm layout");
+
+    // Validation failures.
+    pp::require(!ctrl.setLayoutDirective("", "screen:x", "screens.scr:x").ok,
+                "empty mode fails");
+    pp::require(!ctrl.setLayoutDirective("s", "   ", "screens.scr:x").ok,
+                "whitespace target fails");
+    pp::require(!ctrl.setLayoutDirective("s", "screen:x", "").ok,
+                "empty screenRef fails");
+    pp::require(!ctrl.removeLayoutDirective("").ok, "empty removeLayoutDirective fails");
+    pp::require(!ctrl.removeLayoutDirective("screen:missing").ok,
+                "missing target removeLayoutDirective fails");
+    pp::require(!ctrl.layoutForTarget("   ").has_value(),
+                "whitespace layoutForTarget returns nullopt");
+
+    // dispatchAction shortcuts on MainMenu.
+    pp::require(ctrl.dispatchAction("set_layout",
+                                    "gameinfo=s|screens.scr:trophyroominfo").ok,
+                "dispatch set_layout ok");
+    pp::require(ctrl.layoutCount() == 3u, "layoutCount is 3 after dispatch set_layout");
+    pp::require(!ctrl.dispatchAction("set_layout", "missing_eq").ok,
+                "dispatch set_layout rejects missing '='");
+    pp::require(!ctrl.dispatchAction("set_layout", "gameinfo=missing_pipe").ok,
+                "dispatch set_layout rejects missing '|'");
+    pp::require(!ctrl.dispatchAction("set_layout", "gameinfo= |screens.scr:x").ok,
+                "dispatch set_layout rejects blank mode");
+
+    pp::require(ctrl.dispatchAction("remove_layout", "screen:mainmenu").ok,
+                "dispatch remove_layout ok");
+    pp::require(ctrl.layoutCount() == 2u, "layoutCount is 2 after remove_layout");
+    pp::require(!ctrl.layoutForTarget("screen:mainmenu").has_value(),
+                "removed layout no longer found");
+
+    pp::require(ctrl.dispatchAction("clear_layouts").ok, "dispatch clear_layouts ok");
+    pp::require(ctrl.layoutCount() == 0u, "layoutCount is 0 after clear_layouts");
+    pp::require(ctrl.loadSettings().fov == 85, "clear_layouts preserves cl_fov cvar");
+    pp::require(ctrl.hasControlBind("f"), "clear_layouts preserves bind");
+
+    // Idempotent second clear.
+    pp::require(ctrl.clearLayoutDirectives().ok, "second clearLayoutDirectives ok");
+    pp::require(ctrl.lastStatusMessage() == "No layout directives to clear",
+                "second clearLayoutDirectives reports nothing to clear");
+
+    // Verify trace recorded layout actions.
+    bool sawSetLayout = false;
+    bool sawRemoveLayout = false;
+    bool sawClearLayouts = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "set_layout" && entry.ok) sawSetLayout = true;
+        if (entry.actionId == "remove_layout" && entry.ok) sawRemoveLayout = true;
+        if (entry.actionId == "clear_layouts" && entry.ok) sawClearLayouts = true;
+    }
+    pp::require(sawSetLayout && sawRemoveLayout && sawClearLayouts,
+                "trace recorded set_layout, remove_layout, and clear_layouts");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -7907,6 +7993,7 @@ int main(int argc, char** argv) {
         testMenuControllerSetSettingIntAndSettingsDispatch();
         testSandboxBindHelpersAndControllerBindings();
         testLayoutRecordHelpersAndGameConfig();
+        testMenuControllerLayoutDirectives();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
