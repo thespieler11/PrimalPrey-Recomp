@@ -201,6 +201,26 @@ public:
         return out;
     }
 
+    const TrophyRoomSign* heaviest() const noexcept {
+        const TrophyRoomSign* best = nullptr;
+        for (const auto& s : signs_) {
+            if (!best || s.trophy.weight > best->trophy.weight) {
+                best = &s;
+            }
+        }
+        return best;
+    }
+
+    const TrophyRoomSign* lightest() const noexcept {
+        const TrophyRoomSign* best = nullptr;
+        for (const auto& s : signs_) {
+            if (!best || s.trophy.weight < best->trophy.weight) {
+                best = &s;
+            }
+        }
+        return best;
+    }
+
     const TrophyRoomSign* heaviestForSpecies(std::string_view species) const noexcept {
         if (!hasNonWhitespace(species)) return nullptr;
         const TrophyRoomSign* best = nullptr;
@@ -233,22 +253,16 @@ public:
         for (const auto& s : signs_) {
             out.push_back(&s);
         }
-        if (order == TrophySortOrder::WeightDescending) {
-            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
-                if (a->trophy.weight != b->trophy.weight) {
-                    return a->trophy.weight > b->trophy.weight;
-                }
-                return a->slotIndex < b->slotIndex;
-            });
-        } else if (order == TrophySortOrder::SpeciesAscending) {
-            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
-                const std::string ka = toLowerKey(a->trophy.species);
-                const std::string kb = toLowerKey(b->trophy.species);
-                if (ka != kb) return ka < kb;
-                if (a->trophy.weight != b->trophy.weight) return a->trophy.weight > b->trophy.weight;
-                return a->slotIndex < b->slotIndex;
-            });
-        }
+        sortSignPointers(out, order);
+        return out;
+    }
+
+    std::vector<const TrophyRoomSign*> filteredSigns(TrophySortOrder order,
+                                                     std::string_view species = {},
+                                                     std::string_view sex = {},
+                                                     std::int32_t minWeight = 0) const {
+        std::vector<const TrophyRoomSign*> out = filter(species, sex, minWeight);
+        sortSignPointers(out, order);
         return out;
     }
 
@@ -280,6 +294,25 @@ public:
     }
 
 private:
+    static void sortSignPointers(std::vector<const TrophyRoomSign*>& out, TrophySortOrder order) {
+        if (order == TrophySortOrder::WeightDescending) {
+            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
+                if (a->trophy.weight != b->trophy.weight) {
+                    return a->trophy.weight > b->trophy.weight;
+                }
+                return a->slotIndex < b->slotIndex;
+            });
+        } else if (order == TrophySortOrder::SpeciesAscending) {
+            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
+                const std::string ka = toLowerKey(a->trophy.species);
+                const std::string kb = toLowerKey(b->trophy.species);
+                if (ka != kb) return ka < kb;
+                if (a->trophy.weight != b->trophy.weight) return a->trophy.weight > b->trophy.weight;
+                return a->slotIndex < b->slotIndex;
+            });
+        }
+    }
+
     static TrophyRoomInfoCard makeInfoCard(const TrophyRoomSign& sign) {
         TrophyRoomInfoCard card;
         card.slotIndex = sign.slotIndex;

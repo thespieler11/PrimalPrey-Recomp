@@ -257,6 +257,120 @@ public:
         return TrophyRoomGallery::build(state->trophies).exportInfoText(sort, speciesFilter);
     }
 
+    // Returns the Trophy Room info card for the overall heaviest trophy in the
+    // active in-memory profile, or std::nullopt if inactive or empty.
+    std::optional<TrophyRoomInfoCard> heaviestActiveTrophy() const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return heaviestTrophyIn(*flow_.activeProfile());
+    }
+
+    // Returns the Trophy Room info card for the overall heaviest trophy in a
+    // persisted hunter profile without mutating active state.
+    std::optional<TrophyRoomInfoCard> heaviestHunterTrophy(std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return heaviestTrophyIn(*state);
+    }
+
+    // Returns the Trophy Room info card for the overall heaviest trophy in a
+    // persisted profile backup snapshot without mutating active state.
+    std::optional<TrophyRoomInfoCard> heaviestProfileBackupTrophy(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return heaviestTrophyIn(*state);
+    }
+
+    // Returns the Trophy Room info card for the overall lightest trophy in the
+    // active in-memory profile, or std::nullopt if inactive or empty.
+    std::optional<TrophyRoomInfoCard> lightestActiveTrophy() const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return lightestTrophyIn(*flow_.activeProfile());
+    }
+
+    // Returns the Trophy Room info card for the overall lightest trophy in a
+    // persisted hunter profile without mutating active state.
+    std::optional<TrophyRoomInfoCard> lightestHunterTrophy(std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return lightestTrophyIn(*state);
+    }
+
+    // Returns the Trophy Room info card for the overall lightest trophy in a
+    // persisted profile backup snapshot without mutating active state.
+    std::optional<TrophyRoomInfoCard> lightestProfileBackupTrophy(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return lightestTrophyIn(*state);
+    }
+
+    // Builds a filtered and sorted Trophy Room view model (species, sex, and
+    // minimum weight) for the active in-memory profile. Returns std::nullopt
+    // if no active profile is loaded.
+    std::optional<ScreenViewModel> buildActiveTrophyFilteredViewModel(
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view title = "Filtered Trophies") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyFilteredViewModelFor(
+            active, "active_trophy_filtered", title, "Hunter: ", active.name,
+            speciesFilter, sexFilter, minWeight, sort);
+    }
+
+    // Builds a filtered and sorted Trophy Room view model for a persisted
+    // hunter profile without mutating active state.
+    std::optional<ScreenViewModel> buildHunterTrophyFilteredViewModel(
+        std::string_view hunterName,
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view title = "Filtered Trophies") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyFilteredViewModelFor(
+            *state, "profile_trophy_filtered", title, "Hunter: ", state->name,
+            speciesFilter, sexFilter, minWeight, sort);
+    }
+
+    // Builds a filtered and sorted Trophy Room view model for a persisted
+    // profile backup snapshot without mutating active state.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyFilteredViewModel(
+        std::string_view snapshotName,
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view title = "Backup Filtered Trophies") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyFilteredViewModelFor(
+            *state, "profile_backup_trophy_filtered", title, "Snapshot: ", snapshotName,
+            speciesFilter, sexFilter, minWeight, sort);
+    }
+
     // Returns the Trophy Room info card for the heaviest trophy of the given
     // species in the active in-memory profile, or std::nullopt if inactive,
     // species is blank/whitespace, or no matching trophy exists.
@@ -5263,6 +5377,86 @@ private:
         }
         if (bests.empty()) {
             vm.summaryLines.push_back("No trophies recorded.");
+        }
+        return vm;
+    }
+
+    static std::optional<TrophyRoomInfoCard> heaviestTrophyIn(const HunterProfileState& state) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const TrophyRoomSign* sign = gallery.heaviest();
+        if (!sign) {
+            return std::nullopt;
+        }
+        return gallery.buildInfoCard(sign->slotIndex);
+    }
+
+    static std::optional<TrophyRoomInfoCard> lightestTrophyIn(const HunterProfileState& state) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const TrophyRoomSign* sign = gallery.lightest();
+        if (!sign) {
+            return std::nullopt;
+        }
+        return gallery.buildInfoCard(sign->slotIndex);
+    }
+
+    ScreenViewModel buildTrophyFilteredViewModelFor(const HunterProfileState& state,
+                                                    std::string_view screenKey,
+                                                    std::string_view title,
+                                                    std::string_view ownerLabel,
+                                                    std::string_view ownerName,
+                                                    std::string_view speciesFilter,
+                                                    std::string_view sexFilter,
+                                                    std::int32_t minWeight,
+                                                    TrophySortOrder sort) const {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const auto matched = gallery.filteredSigns(sort, speciesFilter, sexFilter, minWeight);
+
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::TrophyRoom;
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.creditsBadge = formatCreditsBadge(state.credits);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
+
+        std::string activeFilters;
+        if (hasNonWhitespace(speciesFilter)) {
+            activeFilters += "species=" + std::string(speciesFilter);
+        }
+        if (hasNonWhitespace(sexFilter)) {
+            if (!activeFilters.empty()) activeFilters += ", ";
+            activeFilters += "sex=" + std::string(sexFilter);
+        }
+        if (minWeight > 0) {
+            if (!activeFilters.empty()) activeFilters += ", ";
+            activeFilters += "minWeight=" + std::to_string(minWeight);
+        }
+        if (!activeFilters.empty()) {
+            vm.summaryLines.push_back("Filters: " + activeFilters);
+        }
+        vm.summaryLines.push_back("Showing: " + std::to_string(matched.size()) + " of " +
+                                  std::to_string(gallery.totalCount()));
+        vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
+
+        vm.rows.reserve(matched.size());
+        for (const TrophyRoomSign* sign : matched) {
+            ScreenRow row;
+            row.id = sign->actorName;
+            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
+            if (hasNonWhitespace(sign->missionLabel)) {
+                row.subtitle += " | " + sign->missionLabel;
+            }
+            row.value = sign->weightLabel;
+            row.badge = sign->isPersonalBestForSpecies ? "PB" : "";
+            row.previewAssetKey = sign->signAssetKey;
+            vm.rows.push_back(std::move(row));
+        }
+        if (gallery.totalCount() == 0) {
+            vm.summaryLines.push_back("No trophies recorded.");
+        } else if (matched.empty()) {
+            vm.summaryLines.push_back("No matching trophies.");
         }
         return vm;
     }

@@ -12904,6 +12904,151 @@ void testTrophyRoomLightestAndRecent() {
                 "trlr: corrupt backup recent view model returns nullopt");
 }
 
+void testTrophyRoomExtremesAndFilteredView() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("trophy_extremes_filtered");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog cat;
+    MenuController ctrl(store, cat);
+
+    // 1) Empty gallery extremes and filteredSigns.
+    const auto emptyGallery = TrophyRoomGallery::build({});
+    pp::require(emptyGallery.heaviest() == nullptr, "tref: empty heaviest is nullptr");
+    pp::require(emptyGallery.lightest() == nullptr, "tref: empty lightest is nullptr");
+    pp::require(emptyGallery.filteredSigns(TrophySortOrder::WeightDescending).empty(),
+                "tref: empty filteredSigns is empty");
+
+    // 2) Inactive controller guards.
+    pp::require(!ctrl.heaviestActiveTrophy().has_value(), "tref: inactive heaviest returns nullopt");
+    pp::require(!ctrl.lightestActiveTrophy().has_value(), "tref: inactive lightest returns nullopt");
+    pp::require(!ctrl.buildActiveTrophyFilteredViewModel().has_value(),
+                "tref: inactive filtered vm returns nullopt");
+
+    // 3) Blank / missing hunter and backup guards.
+    pp::require(!ctrl.heaviestHunterTrophy("   ").has_value(), "tref: blank hunter heaviest nullopt");
+    pp::require(!ctrl.lightestHunterTrophy("missing").has_value(),
+                "tref: missing hunter lightest nullopt");
+    pp::require(!ctrl.heaviestProfileBackupTrophy("").has_value(),
+                "tref: blank backup heaviest nullopt");
+    pp::require(!ctrl.lightestProfileBackupTrophy("missing_snap").has_value(),
+                "tref: missing backup lightest nullopt");
+    pp::require(!ctrl.buildHunterTrophyFilteredViewModel("missing").has_value(),
+                "tref: missing hunter filtered vm nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyFilteredViewModel("missing_snap").has_value(),
+                "tref: missing backup filtered vm nullopt");
+
+    // 4) Gallery overall extremes and filteredSigns sorting.
+    const std::vector<TrophyRecord> trophies = {
+        {"Raptor", "male", 320, "Map1", "Mission11"},
+        {"Trex", "female", 12000, "Map2", "Mission12"},
+        {"Raptor", "female", 480, "Map1", "Mission13"},
+        {"Stego", "male", 6100, "Map3", "Mission14"},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.heaviest() != nullptr && gallery.heaviest()->trophy.species == "Trex" &&
+                    gallery.heaviest()->trophy.weight == 12000,
+                "tref: gallery heaviest picks Trex 12000");
+    pp::require(gallery.lightest() != nullptr && gallery.lightest()->trophy.species == "Raptor" &&
+                    gallery.lightest()->trophy.weight == 320,
+                "tref: gallery lightest picks Raptor 320");
+    const auto filteredRaptors =
+        gallery.filteredSigns(TrophySortOrder::WeightDescending, "raptor", "  ", 300);
+    pp::require(filteredRaptors.size() == 2u &&
+                    filteredRaptors[0]->trophy.weight == 480 &&
+                    filteredRaptors[1]->trophy.weight == 320,
+                "tref: filteredSigns matches case-insensitive species and sorts by weight desc");
+    const auto filteredFemales =
+        gallery.filteredSigns(TrophySortOrder::SpeciesAscending, "", "FEMALE", 400);
+    pp::require(filteredFemales.size() == 2u &&
+                    filteredFemales[0]->trophy.species == "Raptor" &&
+                    filteredFemales[1]->trophy.species == "Trex",
+                "tref: filteredSigns matches sex + minWeight and sorts by species asc");
+
+    // 5) Active profile empty trophy room.
+    pp::require(ctrl.createHunter("ExtHunter").ok, "tref: create ExtHunter");
+    pp::require(!ctrl.heaviestActiveTrophy().has_value(), "tref: empty active heaviest nullopt");
+    pp::require(!ctrl.lightestActiveTrophy().has_value(), "tref: empty active lightest nullopt");
+    const auto emptyVm = ctrl.buildActiveTrophyFilteredViewModel("raptor", "male", 100);
+    pp::require(emptyVm.has_value() && emptyVm->rows.empty() &&
+                    emptyVm->screenKey == "active_trophy_filtered",
+                "tref: empty active filtered vm has zero rows");
+    pp::require(!emptyVm->summaryLines.empty() &&
+                    emptyVm->summaryLines.back() == "No trophies recorded.",
+                "tref: empty active filtered vm reports no trophies recorded");
+
+    // 6) Seed trophies, persist, backup, and verify active/hunter/backup helpers.
+    ctrl.flow().activeProfile()->trophies = trophies;
+    pp::require(ctrl.saveActiveHunter().ok, "tref: save ExtHunter trophies");
+    pp::require(ctrl.backupActiveHunter("snap_ef").ok, "tref: backup snap_ef");
+
+    const auto heavyAct = ctrl.heaviestActiveTrophy();
+    const auto lightAct = ctrl.lightestActiveTrophy();
+    pp::require(heavyAct.has_value() && heavyAct->species == "Trex" &&
+                    heavyAct->weightLabel == "12000 lbs",
+                "tref: active heaviest is Trex 12000 lbs");
+    pp::require(lightAct.has_value() && lightAct->species == "Raptor" &&
+                    lightAct->weightLabel == "320 lbs",
+                "tref: active lightest is Raptor 320 lbs");
+
+    const auto vmAct = ctrl.buildActiveTrophyFilteredViewModel(
+        {}, "male", 500, TrophySortOrder::WeightDescending);
+    pp::require(vmAct.has_value() && vmAct->rows.size() == 1u &&
+                    vmAct->rows[0].title == "Stego" && vmAct->rows[0].value == "6100 lbs",
+                "tref: active filtered vm matches male >= 500");
+
+    const auto vmNoMatch = ctrl.buildActiveTrophyFilteredViewModel("trike", {}, 0);
+    pp::require(vmNoMatch.has_value() && vmNoMatch->rows.empty() &&
+                    !vmNoMatch->summaryLines.empty() &&
+                    vmNoMatch->summaryLines.back() == "No matching trophies.",
+                "tref: active filtered vm reports no matching trophies");
+
+    // Named hunter query without mutating active profile.
+    ctrl.flow().activeProfile()->trophies.clear();
+    const auto heavyHunt = ctrl.heaviestHunterTrophy("ExtHunter");
+    const auto lightHunt = ctrl.lightestHunterTrophy("ExtHunter");
+    pp::require(heavyHunt.has_value() && heavyHunt->species == "Trex" &&
+                    lightHunt.has_value() && lightHunt->species == "Raptor" &&
+                    ctrl.flow().activeProfile()->trophies.empty(),
+                "tref: named hunter extremes do not mutate active profile");
+    const auto vmHunt = ctrl.buildHunterTrophyFilteredViewModel(
+        "ExtHunter", "raptor", "female", 400, TrophySortOrder::SlotIndex);
+    pp::require(vmHunt.has_value() && vmHunt->rows.size() == 1u &&
+                    vmHunt->rows[0].value == "480 lbs" &&
+                    vmHunt->screenKey == "profile_trophy_filtered",
+                "tref: hunter filtered vm matches raptor female >= 400");
+
+    // Backup isolation after clearing live hunter on disk.
+    pp::require(ctrl.saveActiveHunter().ok, "tref: save cleared ExtHunter");
+    pp::require(!ctrl.heaviestHunterTrophy("ExtHunter").has_value(),
+                "tref: cleared live hunter has no heaviest");
+    const auto heavyBak = ctrl.heaviestProfileBackupTrophy("snap_ef");
+    const auto lightBak = ctrl.lightestProfileBackupTrophy("snap_ef");
+    pp::require(heavyBak.has_value() && heavyBak->species == "Trex" &&
+                    lightBak.has_value() && lightBak->species == "Raptor",
+                "tref: backup retains extremes after live clear");
+    const auto vmBak = ctrl.buildProfileBackupTrophyFilteredViewModel(
+        "snap_ef", {}, "female", 0, TrophySortOrder::WeightDescending);
+    pp::require(vmBak.has_value() && vmBak->rows.size() == 2u &&
+                    vmBak->rows[0].title == "Trex" && vmBak->rows[1].title == "Raptor" &&
+                    vmBak->screenKey == "profile_backup_trophy_filtered",
+                "tref: backup filtered vm matches female trophies sorted desc");
+
+    // Corrupt backup DinoPrefs.txt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_ef",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.heaviestProfileBackupTrophy("snap_ef").has_value(),
+                "tref: corrupt backup heaviest returns nullopt");
+    pp::require(!ctrl.lightestProfileBackupTrophy("snap_ef").has_value(),
+                "tref: corrupt backup lightest returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyFilteredViewModel("snap_ef").has_value(),
+                "tref: corrupt backup filtered vm returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13017,6 +13162,7 @@ int main(int argc, char** argv) {
         testTrophyRoomZoneAndMissionSummary();
         testTrophyRoomSexSummaryAndOverview();
         testTrophyRoomLightestAndRecent();
+        testTrophyRoomExtremesAndFilteredView();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
