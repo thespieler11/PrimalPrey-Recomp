@@ -1,5 +1,22 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port mission pay formatter, rescue credit cost, star evaluator, and `kMaxStarMissionIndex` from original binary)
+- **Original binary evidence (`_local_disasm/helium_extra19.txt`..`helium_extra23.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `getWinTime()` (`0x004AC41D`) reads `[mission+0x7c]`; `getWinWeight()` (`0x004AC437`) reads `[mission+0x78]`; `getEpisode()` (`0x004AC556`) reads `[mission+0x10]`; `getMissionIndex()` (`0x004AC570`) reads `[mission+0x14]`.
+  - `formatPayString()` (`0x004AC681..0x004AC752`): `[mission+0x8] == 1` -> `"%d each"` (`0x005FAA58`), `[mission+0x8] == 4` -> `"%d / ton"` (`0x005FAA60`, NOT per pound), `byte[mission+0x82] != 0` -> `"%d each"` (`0x005FAA6C`), otherwise `"%d"` (`0x005FAA74`).
+  - Rescue/bailout cost (`0x00420A9D..0x00420B06` and `0x00433FA5..0x00433FF3`, `"will cost %d Credits."`): `pay == 0 ? episode * 1000 : pay / 2`.
+  - Star/medal evaluator (`0x0048F34D..0x0048F43A`): `weightStar = (totalWeight >= getWinWeight())`, `timeStar = (elapsed != -1 && elapsed <= getWinTime())`.
+  - Standard star missions bound (`0x00421848`, `0x0048D2BD`): `cmp eax, 6` (`missionIndex <= 6`).
+- **Changed:**
+  - `Native/core/field_objectives.hpp`: updated `special == 4` comment to `"%d / ton"`, and added `kMaxStarMissionIndex`, `formatMissionPayString()`, `computeRescueCreditCost()`, `MissionStarResult`, and `evaluateMissionStars()`.
+  - `Native/tests/field_objectives_tests.cpp`: added `testOriginalMissionScoringHelpers()` covering all four pay formats, rescue cost fallback/halving, and star thresholds including the `-1` sentinel.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3244` (`x64 Release build`): `Exit=0`, `25.96s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3245` (`x64 Release test`): `Exit=0`, `20.86s` (`20.79s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3246` (`Win32 Release build`): `Exit=0`, `9.86s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3247` (`Win32 Release test`): `Exit=0`, `1.09s` (`1.02s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Exact runtime rounding/formula for `special == 4` ton payout; semantic meaning/consumer of `[this+0xa0]` in `SDW*` ctors; wiring `kOriginalWeaponSpecs` into active weapon presets; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SClientPhysics` gravity/slope/water limits.
+
 ## 2026-12-19 (Port 10 `SDW*` weapon constructor defaults and `SRailTrail` ctor `0x00464190` citation)
 - **Original binary evidence (`_local_disasm/helium_extra7.txt`, `helium_extra8.txt`, `helium_extra17.txt`, `helium_extra18.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SRailTrail::SRailTrail()` (`0x00464190..0x00464511`, `vt=0x005C21C8`): sets name `"RailTrailTempActor"`, loads `"ModelFiles"/"Weapons"/"rail_trail"`, plays anim `"Normal"` at speed `1.0f`, stores `GetTickCount()` at `[+0x1ac]` and `-1` at `[+0x1b0]`, and preloads 11 textures (`"RailTrail-rail_trail0000--24-0"`..`"RailTrail-rail_trail0010--24-0"`) into `[+0x1b4]`.

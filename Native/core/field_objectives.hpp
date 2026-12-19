@@ -726,13 +726,14 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         }
         obj.reward = static_cast<std::int64_t>(trig.pay);
 
-        // Verified Missions.sss special flags (lines 8-9):
-        //   1 = egg mission (e.g. Mission15)
-        //   4 = pay-by-the-pound special (scoring formula pending exe verification)
+        // Verified Missions.sss special flags (lines 8-9) and original binary pay formatter (0x004AC681..0x004AC752):
+        //   1 = egg mission (e.g. Mission15); pay formats as "%d each" (0x005FAA58)
+        //   4 = pay-by-weight special; pay formats as "%d / ton" (0x004AC6F8..0x004AC713, 0x005FAA60)
+        //       (exact runtime ton-payout rounding still pending exe verification)
         if (trig.special == static_cast<std::int32_t>(MissionSpecialKind::EggMission)) {
             obj.filter.groupTag = "egg";
         } else if (trig.special == static_cast<std::int32_t>(MissionSpecialKind::PayByPound)) {
-            // Recognized flag; pay-by-the-pound reward calculation pending exe verification.
+            // Recognized flag: formats as "%d / ton" per 0x004AC6F8..0x004AC713; payout math pending exe verification.
         } else if (trig.special != 0) {
             out.warnings.push_back("trigger '" + obj.id + "' carries unmapped special=" +
                                    std::to_string(trig.special));
@@ -1421,6 +1422,49 @@ inline constexpr ClaimPortalAction stepClaimPortal(bool animPlaying,
         return ClaimPortalAction::StartAnim;
     }
     return ClaimPortalAction::ClaimAndRemoveTarget;
+}
+
+// Original binary mission scoring/payout helpers (SHA-256 4FE6AEB8...B6278):
+//   - kMaxStarMissionIndex: 0x00421848 / 0x0048D2BD (`cmp eax, 6; jg/jle` on [mission+0x14])
+//   - formatMissionPayString: 0x004AC681..0x004AC752 (`[+0x8]==1` -> "%d each", `[+0x8]==4` -> "%d / ton",
+//     `byte[+0x82]!=0` -> "%d each", else "%d")
+//   - computeRescueCreditCost: 0x00420A9D..0x00420AEB & 0x00433FA5..0x00433FF3 (`pay==0 ? episode*1000 : pay/2`)
+//   - evaluateMissionStars: 0x0048F34D..0x0048F43A (`totalWeight>=winWeight`, `elapsed!=-1 && elapsed<=winTime`)
+inline constexpr std::int32_t kMaxStarMissionIndex = 6;
+
+inline std::string formatMissionPayString(std::int32_t pay, std::int32_t special, bool perTakeFlag) {
+    if (special == static_cast<std::int32_t>(MissionSpecialKind::EggMission)) {
+        return std::to_string(pay) + " each";
+    }
+    if (special == static_cast<std::int32_t>(MissionSpecialKind::PayByPound)) {
+        return std::to_string(pay) + " / ton";
+    }
+    if (perTakeFlag) {
+        return std::to_string(pay) + " each";
+    }
+    return std::to_string(pay);
+}
+
+inline std::int32_t computeRescueCreditCost(std::int32_t missionPay, std::int32_t episodeNumber) {
+    if (missionPay == 0) {
+        return episodeNumber * 1000;
+    }
+    return missionPay / 2;
+}
+
+struct MissionStarResult {
+    bool weightStar = false;
+    bool timeStar = false;
+};
+
+inline MissionStarResult evaluateMissionStars(std::int32_t totalWeightLbs,
+                                              std::int32_t winWeightLbs,
+                                              std::int32_t elapsedSeconds,
+                                              std::int32_t winTimeSeconds) {
+    MissionStarResult out{};
+    out.weightStar = (totalWeightLbs >= winWeightLbs);
+    out.timeStar = (elapsedSeconds != -1 && elapsedSeconds <= winTimeSeconds);
+    return out;
 }
 
 } // namespace pp

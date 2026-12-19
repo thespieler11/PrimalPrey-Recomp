@@ -1150,6 +1150,34 @@ void testWinWeightAndWinTimePropagation() {
     }
 }
 
+void testOriginalMissionScoringHelpers() {
+    FO_REQUIRE(pp::kMaxStarMissionIndex == 6);
+
+    // formatMissionPayString (0x004AC681..0x004AC752)
+    FO_REQUIRE(pp::formatMissionPayString(500, 1, false) == "500 each");
+    FO_REQUIRE(pp::formatMissionPayString(1200, 4, false) == "1200 / ton");
+    FO_REQUIRE(pp::formatMissionPayString(750, 0, true) == "750 each");
+    FO_REQUIRE(pp::formatMissionPayString(3000, 0, false) == "3000");
+
+    // computeRescueCreditCost (0x00420A9D..0x00420AEB & 0x00433FA5..0x00433FF3)
+    FO_REQUIRE(pp::computeRescueCreditCost(0, 3) == 3000);
+    FO_REQUIRE(pp::computeRescueCreditCost(5000, 2) == 2500);
+    FO_REQUIRE(pp::computeRescueCreditCost(5001, 2) == 2500);
+
+    // evaluateMissionStars (0x0048F34D..0x0048F43A)
+    const auto exact = pp::evaluateMissionStars(10000, 10000, 300, 300);
+    FO_REQUIRE(exact.weightStar);
+    FO_REQUIRE(exact.timeStar);
+
+    const auto miss = pp::evaluateMissionStars(9999, 10000, 301, 300);
+    FO_REQUIRE(!miss.weightStar);
+    FO_REQUIRE(!miss.timeStar);
+
+    const auto sentinel = pp::evaluateMissionStars(12000, 10000, -1, 300);
+    FO_REQUIRE(sentinel.weightStar);
+    FO_REQUIRE(!sentinel.timeStar);
+}
+
 } // namespace
 
 int main() {
@@ -1161,6 +1189,7 @@ int main() {
         testHuntAdapterAndShotTraceBridge();
         testValidationAndFailClosed();
         testWinWeightAndWinTimePropagation();
+        testOriginalMissionScoringHelpers();
         std::cout << "field_objectives_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {
