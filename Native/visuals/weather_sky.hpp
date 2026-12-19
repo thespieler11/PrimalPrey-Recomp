@@ -613,8 +613,11 @@ inline void stepWeatherState(WeatherSimulationState& state,
     if (!std::isfinite(state.elapsedSec) || state.elapsedSec < 0.0f) {
         state.elapsedSec = 0.0f;
     }
-    const float nextElapsed = state.elapsedSec + dt;
-    state.elapsedSec = std::isfinite(nextElapsed) ? nextElapsed : std::numeric_limits<float>::max();
+    const double nextElapsed = static_cast<double>(state.elapsedSec) + static_cast<double>(dt);
+    constexpr double kMaxFloatD = static_cast<double>(std::numeric_limits<float>::max());
+    state.elapsedSec = (std::isfinite(nextElapsed) && nextElapsed <= kMaxFloatD)
+        ? static_cast<float>(nextElapsed)
+        : std::numeric_limits<float>::max();
     state.precipitation = std::isfinite(state.precipitation)
         ? std::clamp(state.precipitation, 0.0f, 1.0f)
         : 0.0f;
@@ -622,12 +625,20 @@ inline void stepWeatherState(WeatherSimulationState& state,
     if (!std::isfinite(state.lightningFlash)) {
         state.lightningFlash = 0.0f;
     } else if (state.lightningFlash > 0.0f) {
-        state.lightningFlash = std::max(0.0f, state.lightningFlash - kPlaceholderLightningDecayPerSec * dt);
+        const double nextFlash = static_cast<double>(state.lightningFlash) -
+            static_cast<double>(kPlaceholderLightningDecayPerSec) * static_cast<double>(dt);
+        state.lightningFlash =
+            (std::isfinite(nextFlash) && nextFlash > 0.0) ? static_cast<float>(nextFlash) : 0.0f;
     }
     if (!std::isfinite(state.thunderCooldownSec)) {
         state.thunderCooldownSec = 0.0f;
     } else if (state.thunderCooldownSec > 0.0f) {
-        state.thunderCooldownSec = std::max(0.0f, state.thunderCooldownSec - dt);
+        const double nextCooldown =
+            static_cast<double>(state.thunderCooldownSec) - static_cast<double>(dt);
+        state.thunderCooldownSec =
+            (std::isfinite(nextCooldown) && nextCooldown > 0.0)
+                ? static_cast<float>(nextCooldown)
+                : 0.0f;
     }
 
     if (!activeSpec) {
@@ -678,24 +689,29 @@ inline void stepWeatherState(WeatherSimulationState& state,
         state.wetSurface = activeSpec->isWet;
     }
 
-    // Wind-coupled horizontal drift scaled by dragFactor.
+    // Wind-coupled horizontal drift scaled by dragFactor (promoted to double to
+    // avoid intermediate float overflow when large wind speeds are paired with small dt).
     const auto windXZ = state.wind.sanitized().velocityXZ();
     const float dragScale = std::isfinite(activeSpec->dragFactor)
         ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
         : 0.0f;
-    const float dX = windXZ[0] * dragScale * dt;
-    const float dZ = windXZ[1] * dragScale * dt;
+    const double dX =
+        static_cast<double>(windXZ[0]) * static_cast<double>(dragScale) * static_cast<double>(dt);
+    const double dZ =
+        static_cast<double>(windXZ[1]) * static_cast<double>(dragScale) * static_cast<double>(dt);
     if (!std::isfinite(state.particleDriftXZ[0])) {
         state.particleDriftXZ[0] = 0.0f;
     }
     if (!std::isfinite(state.particleDriftXZ[1])) {
         state.particleDriftXZ[1] = 0.0f;
     }
-    if (std::isfinite(dX) && std::isfinite(state.particleDriftXZ[0] + dX)) {
-        state.particleDriftXZ[0] += dX;
+    const double nextDriftX = static_cast<double>(state.particleDriftXZ[0]) + dX;
+    const double nextDriftZ = static_cast<double>(state.particleDriftXZ[1]) + dZ;
+    if (std::isfinite(nextDriftX) && std::fabs(nextDriftX) <= kMaxFloatD) {
+        state.particleDriftXZ[0] = static_cast<float>(nextDriftX);
     }
-    if (std::isfinite(dZ) && std::isfinite(state.particleDriftXZ[1] + dZ)) {
-        state.particleDriftXZ[1] += dZ;
+    if (std::isfinite(nextDriftZ) && std::fabs(nextDriftZ) <= kMaxFloatD) {
+        state.particleDriftXZ[1] = static_cast<float>(nextDriftZ);
     }
 }
 
@@ -768,10 +784,17 @@ inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& st
             ? std::clamp(1.0f - activeSpec->dragFactor, 0.0f, 1.0f)
             : 0.0f;
         if (out.fallRateMps > 0.0f) {
-            const float sx = (out.windVelocityXZ[0] * dragScale) / out.fallRateMps;
-            const float sz = (out.windVelocityXZ[1] * dragScale) / out.fallRateMps;
-            out.streakSlopeXZ[0] = std::isfinite(sx) ? sx : 0.0f;
-            out.streakSlopeXZ[1] = std::isfinite(sz) ? sz : 0.0f;
+            constexpr double kMaxFloatD = static_cast<double>(std::numeric_limits<float>::max());
+            const double dFall = static_cast<double>(out.fallRateMps);
+            const double dDrag = static_cast<double>(dragScale);
+            const double sx = (static_cast<double>(out.windVelocityXZ[0]) * dDrag) / dFall;
+            const double sz = (static_cast<double>(out.windVelocityXZ[1]) * dDrag) / dFall;
+            out.streakSlopeXZ[0] = (std::isfinite(sx) && std::fabs(sx) <= kMaxFloatD)
+                ? static_cast<float>(sx)
+                : 0.0f;
+            out.streakSlopeXZ[1] = (std::isfinite(sz) && std::fabs(sz) <= kMaxFloatD)
+                ? static_cast<float>(sz)
+                : 0.0f;
         }
         out.active = (out.activeParticles > 0);
     }

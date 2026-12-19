@@ -71,15 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4637`: `Exit=0`, `Elapsed=7.01s` (`PreyVisualParityTests` rebuilt cleanly; `4635` built, `4636` caught `testSessionAndFxWrapBoundsSynthetic` expecting float-overflowed `buildFootprintDecalFromStepEvent` yaw sums to sanitize to `0.0f`).
-- Full CTest `4638`: **81/81 passed (100%)** in `21.67s` (`Exit=0 Elapsed=21.74`).
-- Hardened `impact_fx.hpp` overflow, precision, and yaw-wrap handling:
-  - Added `#include <limits>` to `impact_fx.hpp`.
-  - `TransientVisualFx::elapsedSec()`: promoted `initialLifeSec - remainingLifeSec` to `double` and saturated to `[0.0f, float::max()]`.
-  - `TransientVisualFx::progress01()` / `opacity()`: handled `remainingLifeSec <= 0.0f` and `remainingLifeSec >= initialLifeSec` before dividing and promoted division to `double` so tiny finite `initialLifeSec` values do not invert to `1.0f`/`0.0f`.
-  - `buildFootprintDecalFromStepEvent()`: promoted `scale` product to `double` and saturated to `[0.01f, float::max()]`; promoted yaw sum to `double`, preserving `0.0f` sanitization for float-overflowing sums while wrapping finite sums into `[-pi, pi]` via `std::remainder`.
-  - `evaluateRailTrailFrame()`: promoted `elapsedSec / durationSec` ratio calculation to `double`.
-  - `visual_parity_tests.cpp`: added `testImpactFxOverflowAndWrapSynthetic()`.
+- Build `4641`: `Exit=0`, `Elapsed=7.57s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4642`: **81/81 passed (100%)** in `21.12s` (`Exit=0 Elapsed=21.18`).
+- Hardened `weather_sky.hpp` double-precision intermediate math:
+  - `stepWeatherState()`: promoted `elapsedSec` accumulation, `lightningFlash` decay, `thunderCooldownSec` decay, and wind-coupled `particleDriftXZ` deltas/sums to `double` with `float::max()` saturation/bounds checks so large wind speeds paired with small `dt` preserve finite drift instead of overflowing intermediate `float` products.
+  - `buildWeatherRenderDesc()`: promoted `streakSlopeXZ` ratio calculation to `double`, zeroing only when the final ratio is non-finite or exceeds `float::max()`.
+  - `visual_parity_tests.cpp`: added `testWeatherDriftAndStreakDoublePromotionSynthetic()`.
+- Previous: Build `4637` / full CTest `4638` (**81/81 passed**, `21.67s`) — hardened `impact_fx.hpp` life ratios, scale saturation, and footprint yaw wrap.
 - Previous: Build `4630` / full CTest `4631` (**81/81 passed**, `20.52s`) — hardened weather particle endpoints and shoreline foam depth overflow in `weather_sky.hpp` and `water_anim.hpp`.
 - Previous: Build `4627` / full CTest `4628` (**81/81 passed**, `20.74s`) — hardened wrap bounds and yaw sanitization in `zone_visuals.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`.
 - Previous: Build `4623` / full CTest `4624` (**81/81 passed**, `21.02s`) — hardened wrap-boundary math in `weather_sky.hpp` and `water_anim.hpp`.

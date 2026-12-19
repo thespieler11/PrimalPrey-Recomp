@@ -11680,6 +11680,48 @@ void testImpactFxOverflowAndWrapSynthetic() {
           "evaluateRailTrailFrame clamps to last frame when ratio overflows in double");
 }
 
+void testWeatherDriftAndStreakDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+    const float maxF = std::numeric_limits<float>::max();
+
+    WeatherElementSpec spec{};
+    spec.name = "HeavyRain";
+    spec.minElements = 1;
+    spec.maxElements = 10;
+    spec.dragFactor = 0.0f;
+    spec.fallRate = 1e-10f;
+
+    // 1. stepWeatherState promotes elapsedSec, lightning decay, and thunder cooldown to double.
+    WeatherSimulationState state{};
+    state.elapsedSec = maxF;
+    state.precipitation = 1.0f;
+    state.lightningFlash = 0.5f;
+    state.thunderCooldownSec = 2.0f;
+    state.wind.directionDeg = 90.0f; // +X
+    state.wind.speedMps = 1e38f;
+    stepWeatherState(state, &spec, 0.01f);
+    check(state.elapsedSec == maxF && std::isfinite(state.elapsedSec),
+          "stepWeatherState saturates elapsedSec to float::max");
+    check(std::isfinite(state.lightningFlash) && state.lightningFlash < 0.5f && state.lightningFlash >= 0.0f,
+          "stepWeatherState decays lightningFlash cleanly in double");
+    check(std::isfinite(state.thunderCooldownSec) && std::fabs(state.thunderCooldownSec - 1.99f) < 1e-4f,
+          "stepWeatherState decays thunderCooldownSec cleanly in double");
+    check(std::isfinite(state.particleDriftXZ[0]) && state.particleDriftXZ[0] > 0.0f,
+          "stepWeatherState preserves finite driftXZ when wind*dragScale*dt fits in float");
+
+    // 2. buildWeatherRenderDesc sanitizes streakSlopeXZ on extreme ratio overflow in double.
+    WeatherRenderDesc desc = buildWeatherRenderDesc(state, &spec, nullptr);
+    check(std::isfinite(desc.streakSlopeXZ[0]) && desc.streakSlopeXZ[0] == 0.0f,
+          "buildWeatherRenderDesc zeros streakSlopeXZ when double ratio exceeds float::max");
+
+    // 3. Moderate finite slope still computes accurately in double.
+    spec.fallRate = 10.0f;
+    state.wind.speedMps = 25.0f;
+    desc = buildWeatherRenderDesc(state, &spec, nullptr);
+    check(std::isfinite(desc.streakSlopeXZ[0]) && std::fabs(desc.streakSlopeXZ[0] - 2.5f) < 1e-4f,
+          "buildWeatherRenderDesc computes exact finite streakSlopeXZ in double");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11827,6 +11869,7 @@ int main(int argc, char** argv) {
         testWeatherParticlesAndShorelineOverflowSynthetic();
         testFloraWaterElevationOverflowSynthetic();
         testImpactFxOverflowAndWrapSynthetic();
+        testWeatherDriftAndStreakDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {
