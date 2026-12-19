@@ -18773,6 +18773,88 @@ void testProfileAdapterCaseInsensitiveDedupAndCanonicalization() {
     std::filesystem::remove_all(dir);
 }
 
+void testDiffAndSessionBridgeCaseInsensitive() {
+    pp::ui::HunterProfileState base;
+    base.name = "  Alice ";
+    base.credits = 500;
+    base.totalEarned = 700;
+    base.equippedWeaponId = " Rifle ";
+    base.equippedWeaponIds = {"Rifle", "rifle", "Pistol", "  "};
+    base.ownedWeapons = {"Rifle", "rifle", "Pistol"};
+    base.ownedEquipment = {"Binocs", "binocs", "Lure"};
+    base.equippedEquipmentIds = {"Binocs", "BINOCS"};
+    base.completedMissions = {"Mission1", "mission1"};
+
+    pp::ui::HunterProfileState other;
+    other.name = "Alice";
+    other.credits = 500;
+    other.totalEarned = 700;
+    other.equippedWeaponId = "rifle";
+    other.equippedWeaponIds = {"RIFLE", "pistol", "PISTOL"};
+    other.ownedWeapons = {"pistol", "RIFLE", "Shotgun"};
+    other.ownedEquipment = {"lure", "BINOCS"};
+    other.equippedEquipmentIds = {"binocs", "LURE"};
+    other.completedMissions = {"MISSION1"};
+
+    const pp::profile::ProfileDiff diff = pp::profile::diffProfileStates(
+        base, other, {"ep11.dat", "EP11.DAT"}, {"EP11.dat", "ep12.dat"});
+    pp::require(!diff.equippedWeaponChanged, "diff-ci: equippedWeaponId equal ignoring case");
+    pp::require(!diff.equippedWeaponsChanged, "diff-ci: equippedWeaponIds equal ignoring case/dedup");
+    pp::require(diff.baseEquippedWeaponIds.size() == 2u &&
+                    diff.baseEquippedWeaponIds[0] == "Rifle" &&
+                    diff.baseEquippedWeaponIds[1] == "Pistol",
+                "diff-ci: baseEquippedWeaponIds trimmed and deduped");
+    pp::require(diff.addedWeapons.size() == 1u && diff.addedWeapons[0] == "Shotgun",
+                "diff-ci: addedWeapons contains only Shotgun");
+    pp::require(diff.removedWeapons.empty(), "diff-ci: removedWeapons empty");
+    pp::require(diff.addedEquipment.empty() && diff.removedEquipment.empty(),
+                "diff-ci: equipment sets equal ignoring case");
+    pp::require(diff.addedEquippedEquipment.size() == 1u &&
+                    diff.addedEquippedEquipment[0] == "LURE" &&
+                    diff.removedEquippedEquipment.empty(),
+                "diff-ci: equippedEquipment diff ignores case");
+    pp::require(diff.addedMissions.empty() && diff.removedMissions.empty(),
+                "diff-ci: completedMissions equal ignoring case");
+    pp::require(diff.addedEpisodeMarkers.size() == 1u &&
+                    diff.addedEpisodeMarkers[0] == "ep12.dat" &&
+                    diff.removedEpisodeMarkers.empty(),
+                "diff-ci: episode markers diff ignores case");
+    pp::require(!diff.equal, "diff-ci: diff not equal due to added items/markers");
+
+    pp::ui::HunterProfileState same;
+    same.name = "alice";
+    same.credits = 500;
+    same.totalEarned = 700;
+    same.equippedWeaponId = "rifle";
+    same.equippedWeaponIds = {"rifle", "PISTOL"};
+    same.ownedWeapons = {"pistol", "RIFLE"};
+    same.ownedEquipment = {"lure", "binocs"};
+    same.equippedEquipmentIds = {"BINOCS"};
+    same.completedMissions = {"mission1"};
+    const pp::profile::ProfileDiff eqDiff = pp::profile::diffProfileStates(
+        base, same, {"ep11.dat"}, {"EP11.DAT"});
+    pp::require(eqDiff.equal, "diff-ci: profiles equal ignoring case and duplicates");
+
+    pp::ui::HuntBriefingData briefing;
+    briefing.hunterName = "Alice";
+    briefing.contractObjectName = "Mission1";
+    briefing.mapName = "Zone1";
+    briefing.equippedWeaponId = " Rifle ";
+    briefing.equippedWeaponIds = {"Rifle", "rifle", "Pistol", "PISTOL", "  "};
+    briefing.equippedEquipmentIds = {"Binocs", "binocs", "Lure", "lure"};
+    const pp::ui::HuntLaunchDescriptor desc =
+        pp::ui::CareerSessionBridge::buildDescriptor(briefing);
+    pp::require(desc.isValid(), "bridge-ci: descriptor valid");
+    pp::require(desc.equippedWeaponIds.size() == 2u &&
+                    desc.equippedWeaponIds[0] == "Rifle" &&
+                    desc.equippedWeaponIds[1] == "Pistol",
+                "bridge-ci: equippedWeaponIds deduped case-insensitively first-wins");
+    pp::require(desc.equippedEquipmentIds.size() == 2u &&
+                    desc.equippedEquipmentIds[0] == "Binocs" &&
+                    desc.equippedEquipmentIds[1] == "Lure",
+                "bridge-ci: equippedEquipmentIds deduped case-insensitively first-wins");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18951,6 +19033,7 @@ int main(int argc, char** argv) {
         testScreenModelsDinopediaDedup();
         testCareerFlowCaseInsensitiveMutations();
         testProfileAdapterCaseInsensitiveDedupAndCanonicalization();
+        testDiffAndSessionBridgeCaseInsensitive();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

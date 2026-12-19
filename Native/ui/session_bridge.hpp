@@ -57,8 +57,10 @@ public:
         for (const auto& wid : briefing.equippedWeaponIds) {
             const std::string_view trimmed = trimAscii(wid);
             if (!trimmed.empty() &&
-                std::find(desc.equippedWeaponIds.begin(), desc.equippedWeaponIds.end(), trimmed) ==
-                    desc.equippedWeaponIds.end()) {
+                std::find_if(desc.equippedWeaponIds.begin(), desc.equippedWeaponIds.end(),
+                             [trimmed](const std::string& existing) {
+                                 return ::pp::detail::hunt::iequalsAscii(existing, trimmed);
+                             }) == desc.equippedWeaponIds.end()) {
                 desc.equippedWeaponIds.emplace_back(trimmed);
             }
         }
@@ -72,8 +74,10 @@ public:
         for (const auto& eid : briefing.equippedEquipmentIds) {
             const std::string_view trimmed = trimAscii(eid);
             if (!trimmed.empty() &&
-                std::find(desc.equippedEquipmentIds.begin(), desc.equippedEquipmentIds.end(), trimmed) ==
-                    desc.equippedEquipmentIds.end()) {
+                std::find_if(desc.equippedEquipmentIds.begin(), desc.equippedEquipmentIds.end(),
+                             [trimmed](const std::string& existing) {
+                                 return ::pp::detail::hunt::iequalsAscii(existing, trimmed);
+                             }) == desc.equippedEquipmentIds.end()) {
                 desc.equippedEquipmentIds.emplace_back(trimmed);
             }
         }

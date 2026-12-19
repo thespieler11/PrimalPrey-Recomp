@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -716,43 +717,61 @@ namespace detail {
 
 inline std::vector<std::string> trimStringVector(const std::vector<std::string>& items) {
     std::vector<std::string> out;
+    std::set<std::string> seenLower;
     out.reserve(items.size());
     for (const auto& item : items) {
         const std::string_view trimmed = ui::trimAscii(item);
-        if (!trimmed.empty()) {
+        if (trimmed.empty()) {
+            continue;
+        }
+        if (seenLower.insert(toLowerKeyAscii(trimmed)).second) {
             out.emplace_back(trimmed);
         }
     }
     return out;
 }
 
-inline std::set<std::string> trimStringSet(const std::set<std::string>& items) {
-    std::set<std::string> out;
+inline std::map<std::string, std::string> normalizeStringSetCaseInsensitive(
+    const std::set<std::string>& items) {
+    std::map<std::string, std::string> out;
     for (const auto& item : items) {
         const std::string_view trimmed = ui::trimAscii(item);
         if (!trimmed.empty()) {
-            out.emplace(trimmed);
+            out.try_emplace(toLowerKeyAscii(trimmed), trimmed);
         }
     }
     return out;
+}
+
+inline bool vectorsEqualCaseInsensitive(const std::vector<std::string>& a,
+                                        const std::vector<std::string>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (toLowerKeyAscii(a[i]) != toLowerKeyAscii(b[i])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 inline void computeSetDiff(const std::set<std::string>& rawBase,
                            const std::set<std::string>& rawOther,
                            std::vector<std::string>& added,
                            std::vector<std::string>& removed) {
-    const std::set<std::string> base = trimStringSet(rawBase);
-    const std::set<std::string> other = trimStringSet(rawOther);
+    const std::map<std::string, std::string> base = normalizeStringSetCaseInsensitive(rawBase);
+    const std::map<std::string, std::string> other = normalizeStringSetCaseInsensitive(rawOther);
     added.clear();
     removed.clear();
-    for (const auto& item : other) {
-        if (base.find(item) == base.end()) {
-            added.push_back(item);
+    for (const auto& [key, display] : other) {
+        if (base.find(key) == base.end()) {
+            added.push_back(display);
         }
     }
-    for (const auto& item : base) {
-        if (other.find(item) == other.end()) {
-            removed.push_back(item);
+    for (const auto& [key, display] : base) {
+        if (other.find(key) == other.end()) {
+            removed.push_back(display);
         }
     }
 }
@@ -806,11 +825,15 @@ inline ProfileDiff diffProfileStates(const ui::HunterProfileState& base,
 
     diff.baseEquippedWeaponId = std::string(ui::trimAscii(base.equippedWeaponId));
     diff.otherEquippedWeaponId = std::string(ui::trimAscii(other.equippedWeaponId));
-    diff.equippedWeaponChanged = (diff.baseEquippedWeaponId != diff.otherEquippedWeaponId);
+    diff.equippedWeaponChanged =
+        (detail::toLowerKeyAscii(diff.baseEquippedWeaponId) !=
+         detail::toLowerKeyAscii(diff.otherEquippedWeaponId));
 
     diff.baseEquippedWeaponIds = detail::trimStringVector(base.equippedWeaponIds);
     diff.otherEquippedWeaponIds = detail::trimStringVector(other.equippedWeaponIds);
-    diff.equippedWeaponsChanged = (diff.baseEquippedWeaponIds != diff.otherEquippedWeaponIds);
+    diff.equippedWeaponsChanged =
+        !detail::vectorsEqualCaseInsensitive(diff.baseEquippedWeaponIds,
+                                             diff.otherEquippedWeaponIds);
 
     detail::computeSetDiff(base.ownedWeapons, other.ownedWeapons,
                            diff.addedWeapons, diff.removedWeapons);
