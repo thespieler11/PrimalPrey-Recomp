@@ -213,6 +213,9 @@ struct WindState {
         if (directionDeg < 0.0f) {
             directionDeg += 360.0f;
         }
+        if (directionDeg >= 360.0f) {
+            directionDeg = 0.0f;
+        }
         speedMph = (std::isfinite(mph) && mph > 0.0f) ? mph : 0.0f;
         speedMps = speedMph * kMphToMps;
     }
@@ -221,6 +224,9 @@ struct WindState {
         directionDeg = std::isfinite(dirDeg) ? std::fmod(dirDeg, 360.0f) : 0.0f;
         if (directionDeg < 0.0f) {
             directionDeg += 360.0f;
+        }
+        if (directionDeg >= 360.0f) {
+            directionDeg = 0.0f;
         }
         speedMps = (std::isfinite(mps) && mps > 0.0f) ? mps : 0.0f;
         const double mph = static_cast<double>(speedMps) / static_cast<double>(kMphToMps);
@@ -844,18 +850,19 @@ inline float wrapSignedBox(float value, float boxSize) noexcept {
     if (!std::isfinite(value) || !std::isfinite(boxSize) || boxSize <= 0.0f) {
         return 0.0f;
     }
-    const float half = boxSize * 0.5f;
-    if (!std::isfinite(half) || !std::isfinite(value + half)) {
-        return 0.0f;
-    }
-    float w = std::fmod(value + half, boxSize);
+    const double boxD = static_cast<double>(boxSize);
+    const double halfD = boxD * 0.5;
+    double w = std::fmod(static_cast<double>(value) + halfD, boxD);
     if (!std::isfinite(w)) {
         return 0.0f;
     }
-    if (w < 0.0f) {
-        w += boxSize;
+    if (w < 0.0) {
+        w += boxD;
     }
-    return w - half;
+    if (w >= boxD) {
+        w = 0.0;
+    }
+    return static_cast<float>(w - halfD);
 }
 
 inline std::uint8_t clampRgbDelta(std::uint8_t base, std::int32_t delta) noexcept {
@@ -985,15 +992,25 @@ struct CloudPlaneState {
         const float vz = std::isfinite(v[1]) ? v[1] : 0.0f;
         const float baseU = std::isfinite(uvOffsetU) ? uvOffsetU : 0.0f;
         const float baseV = std::isfinite(uvOffsetV) ? uvOffsetV : 0.0f;
-        const float nextU = baseU + vx * safeScroll * dt;
-        const float nextV = baseV + vz * safeScroll * dt;
-        uvOffsetU = std::isfinite(nextU) ? std::fmod(nextU, 1.0f) : 0.0f;
-        uvOffsetV = std::isfinite(nextV) ? std::fmod(nextV, 1.0f) : 0.0f;
-        if (uvOffsetU < 0.0f) {
-            uvOffsetU += 1.0f;
+        const double nextU = static_cast<double>(baseU) +
+            static_cast<double>(vx) * static_cast<double>(safeScroll) * static_cast<double>(dt);
+        const double nextV = static_cast<double>(baseV) +
+            static_cast<double>(vz) * static_cast<double>(safeScroll) * static_cast<double>(dt);
+        double remU = std::isfinite(nextU) ? std::fmod(nextU, 1.0) : 0.0;
+        double remV = std::isfinite(nextV) ? std::fmod(nextV, 1.0) : 0.0;
+        if (remU < 0.0) {
+            remU += 1.0;
         }
-        if (uvOffsetV < 0.0f) {
-            uvOffsetV += 1.0f;
+        if (remV < 0.0) {
+            remV += 1.0;
+        }
+        uvOffsetU = static_cast<float>(remU);
+        uvOffsetV = static_cast<float>(remV);
+        if (uvOffsetU >= 1.0f) {
+            uvOffsetU = 0.0f;
+        }
+        if (uvOffsetV >= 1.0f) {
+            uvOffsetV = 0.0f;
         }
     }
 };

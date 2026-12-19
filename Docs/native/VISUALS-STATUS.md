@@ -71,12 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4621`: `Exit=0`, `Elapsed=6.96s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4622`: **81/81 passed (100%)** in `20.88s` (`Exit=0 Elapsed=20.94`).
-- Hardened `DinoAnimMachine::step`, `WeaponAnimMachine::step`, and `stepWeatherState`:
-  - `water_anim.hpp`: saturated `DinoAnimMachine::step` `dt * speedScale` overflow to `FLT_MAX` instead of dropping to `0.0f`; promoted looping wrap arithmetic in both `DinoAnimMachine::step` and `WeaponAnimMachine::step` (`Idle`) to `double` so large finite `dt` wraps cleanly into `[0, dur)` and preserves `wrappedLoopThisStep`.
-  - `weather_sky.hpp`: reset negative or non-finite `WeatherSimulationState::elapsedSec` to `0.0f` before advancing `dt` in `stepWeatherState`.
-  - `visual_parity_tests.cpp`: added `testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic()`.
+- Build `4623`: `Exit=0`, `Elapsed=6.93s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4624`: **81/81 passed (100%)** in `21.02s` (`Exit=0 Elapsed=21.09`).
+- Hardened wrap-boundary math in `weather_sky.hpp` and `water_anim.hpp`:
+  - `weather_sky.hpp`: clamped `WindState::setFromMph`/`setFromMps` so tiny negative angles stay strictly in `[0, 360)`; promoted `detail::wrapSignedBox` and `CloudPlaneState::step` wrap arithmetic to `double` with upper-bound guards against rounding up to `boxSize` / `1.0f`.
+  - `water_anim.hpp`: promoted `WaterSurfaceState::step` UV and ripple-phase wrap arithmetic to `double` with upper-bound guards against rounding up to `1.0f` / `kTwoPiF`.
+  - `visual_parity_tests.cpp`: added `testWrapBoundaryDoublePromotionSynthetic()`.
+- Previous: Build `4621` / full CTest `4622` (**81/81 passed**, `20.88s`) — hardened `DinoAnimMachine::step`, `WeaponAnimMachine::step`, and `stepWeatherState`.
 - Previous: Build `4619` / full CTest `4620` (**81/81 passed**, `21.75s`) — saturated `ShrinkArcVisualState::step` and `AnimPlaybackBridge::step` timers on float overflow.
 - Previous: Build `4615` / full CTest `4616` (**81/81 passed**, `20.70s`) — hardened rangefinder wrap-around and `CallBoxVisualState::step` `Stand` elapsed overflow.
 - Previous: Build `4611` / full CTest `4612` (**81/81 passed**, `20.44s`) — hardened `WaterSurfaceState::step`.

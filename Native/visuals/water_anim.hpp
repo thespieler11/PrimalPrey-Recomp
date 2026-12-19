@@ -76,15 +76,27 @@ struct WaterSurfaceState {
         const auto v = wind.velocityXZ();
         const float vx = std::isfinite(v[0]) ? v[0] : 0.0f;
         const float vz = std::isfinite(v[1]) ? v[1] : 0.0f;
-        const float nextU = baseU + (vx * safeWindScroll + 0.02f) * dt;
-        const float nextV = baseV + (vz * safeWindScroll + 0.01f) * dt;
-        uvOffsetU = std::isfinite(nextU) ? std::fmod(nextU, 1.0f) : 0.0f;
-        uvOffsetV = std::isfinite(nextV) ? std::fmod(nextV, 1.0f) : 0.0f;
-        if (uvOffsetU < 0.0f) {
-            uvOffsetU += 1.0f;
+        const double nextU = static_cast<double>(baseU) +
+            (static_cast<double>(vx) * static_cast<double>(safeWindScroll) + 0.02) *
+                static_cast<double>(dt);
+        const double nextV = static_cast<double>(baseV) +
+            (static_cast<double>(vz) * static_cast<double>(safeWindScroll) + 0.01) *
+                static_cast<double>(dt);
+        double remU = std::isfinite(nextU) ? std::fmod(nextU, 1.0) : 0.0;
+        double remV = std::isfinite(nextV) ? std::fmod(nextV, 1.0) : 0.0;
+        if (remU < 0.0) {
+            remU += 1.0;
         }
-        if (uvOffsetV < 0.0f) {
-            uvOffsetV += 1.0f;
+        if (remV < 0.0) {
+            remV += 1.0;
+        }
+        uvOffsetU = static_cast<float>(remU);
+        uvOffsetV = static_cast<float>(remV);
+        if (uvOffsetU >= 1.0f) {
+            uvOffsetU = 0.0f;
+        }
+        if (uvOffsetV >= 1.0f) {
+            uvOffsetV = 0.0f;
         }
 
         const float safeWindSpeed = (std::isfinite(wind.speedMps) && wind.speedMps >= 0.0f)
@@ -93,13 +105,19 @@ struct WaterSurfaceState {
         const float safePrecip = std::isfinite(precipitation)
             ? std::clamp(precipitation, 0.0f, 1.0f)
             : 0.0f;
-        const float windBoost = 1.0f + safeWindSpeed * 0.2f;
-        const float rainBoost = 1.0f + safePrecip * 1.5f;
+        const double windBoost = 1.0 + static_cast<double>(safeWindSpeed) * 0.2;
+        const double rainBoost = 1.0 + static_cast<double>(safePrecip) * 1.5;
         const float basePhase = std::isfinite(ripplePhaseRad) ? ripplePhaseRad : 0.0f;
-        const float nextPhase = basePhase + dt * 2.2f * windBoost * rainBoost;
-        ripplePhaseRad = std::isfinite(nextPhase) ? std::fmod(nextPhase, kTwoPiF) : 0.0f;
-        if (ripplePhaseRad < 0.0f) {
-            ripplePhaseRad += kTwoPiF;
+        const double nextPhase = static_cast<double>(basePhase) +
+            static_cast<double>(dt) * 2.2 * windBoost * rainBoost;
+        constexpr double kTwoPiD = 6.28318530717958647692;
+        double remPhase = std::isfinite(nextPhase) ? std::fmod(nextPhase, kTwoPiD) : 0.0;
+        if (remPhase < 0.0) {
+            remPhase += kTwoPiD;
+        }
+        ripplePhaseRad = static_cast<float>(remPhase);
+        if (ripplePhaseRad >= kTwoPiF) {
+            ripplePhaseRad = 0.0f;
         }
     }
 

@@ -11443,6 +11443,52 @@ void testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic() {
           "stepWeatherState recovers from NaN elapsedSec before advancing dt");
 }
 
+void testWrapBoundaryDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. WindState::setFromMph / setFromMps keep tiny negative angles strictly in [0, 360).
+    WindState wind{};
+    wind.setFromMph(-1e-6f, 10.0f);
+    check(std::isfinite(wind.directionDeg) && wind.directionDeg >= 0.0f &&
+              wind.directionDeg < 360.0f,
+          "WindState::setFromMph keeps tiny negative angle strictly in [0, 360)");
+
+    wind.setFromMps(-1e-6f, 5.0f);
+    check(std::isfinite(wind.directionDeg) && wind.directionDeg >= 0.0f &&
+              wind.directionDeg < 360.0f,
+          "WindState::setFromMps keeps tiny negative angle strictly in [0, 360)");
+
+    // 2. detail::wrapSignedBox wraps FLT_MAX cleanly into [-box/2, box/2).
+    const float wrappedBox = detail::wrapSignedBox(std::numeric_limits<float>::max(), 40.0f);
+    check(std::isfinite(wrappedBox) && wrappedBox >= -20.0f && wrappedBox < 20.0f,
+          "detail::wrapSignedBox wraps FLT_MAX cleanly into [-20, 20)");
+
+    // 3. CloudPlaneState::step wraps huge dt and tiny negative UV offsets strictly into [0, 1).
+    wind.setFromMps(90.0f, 10.0f);
+    CloudPlaneState clouds{};
+    clouds.uvOffsetU = -1e-8f;
+    clouds.uvOffsetV = -1e-8f;
+    clouds.step(wind, std::numeric_limits<float>::max());
+    check(std::isfinite(clouds.uvOffsetU) && clouds.uvOffsetU >= 0.0f && clouds.uvOffsetU < 1.0f,
+          "CloudPlaneState::step wraps uvOffsetU into [0, 1) on FLT_MAX dt");
+    check(std::isfinite(clouds.uvOffsetV) && clouds.uvOffsetV >= 0.0f && clouds.uvOffsetV < 1.0f,
+          "CloudPlaneState::step wraps uvOffsetV into [0, 1) on FLT_MAX dt");
+
+    // 4. WaterSurfaceState::step wraps huge dt and tiny negative UVs/phase strictly into bounds.
+    WaterSurfaceState water{};
+    water.uvOffsetU = -1e-8f;
+    water.uvOffsetV = -1e-8f;
+    water.ripplePhaseRad = -1e-8f;
+    water.step(wind, 0.8f, std::numeric_limits<float>::max());
+    check(std::isfinite(water.uvOffsetU) && water.uvOffsetU >= 0.0f && water.uvOffsetU < 1.0f,
+          "WaterSurfaceState::step wraps uvOffsetU into [0, 1) on FLT_MAX dt");
+    check(std::isfinite(water.uvOffsetV) && water.uvOffsetV >= 0.0f && water.uvOffsetV < 1.0f,
+          "WaterSurfaceState::step wraps uvOffsetV into [0, 1) on FLT_MAX dt");
+    check(std::isfinite(water.ripplePhaseRad) && water.ripplePhaseRad >= 0.0f &&
+              water.ripplePhaseRad < kTwoPiF,
+          "WaterSurfaceState::step wraps ripplePhaseRad into [0, 2pi) on FLT_MAX dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11585,6 +11631,7 @@ int main(int argc, char** argv) {
         testRangefinderWrapAndCallBoxOverflowSynthetic();
         testShrinkArcAndAnimBridgeOverflowSynthetic();
         testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic();
+        testWrapBoundaryDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {
