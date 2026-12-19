@@ -25812,6 +25812,430 @@ void testSettingsDisplayAuditMinimizeRestoreAcrossStatesAndRepeatedHostInit() {
     }
 }
 
+void testWin32InputPumpRepeatedShutdownAndPromptHudAudit() {
+    using namespace pp::app;
+
+    auto packSignedPair = [](std::int16_t lo, std::int16_t hi) -> std::intptr_t {
+        const std::uint32_t packed =
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(lo))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(hi)) << 16);
+        return static_cast<std::intptr_t>(packed);
+    };
+
+    // 1. win32_input.hpp, win32_raw_input_reg.hpp, and win32_window_pump.hpp edge cases.
+    {
+        Win32WindowPump pump;
+        CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+
+        // Signed 16-bit negative WM_MOUSEMOVE coordinates unpack cleanly with +Y up.
+        CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0, packSignedPair(-20, -10)).handled);
+        CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0, packSignedPair(10, 5)).handled);
+        const RawFrameInput mv = pump.consumeFrameInput();
+        CHECK(approxEq(mv.mouseDeltaX, 30.0, 1e-4));
+        CHECK(approxEq(mv.mouseDeltaY, -15.0, 1e-4));
+
+        // rawMouseScale clamps finite extremes and resets non-finite values to 1.0f.
+        pump.accumulator().setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(pump.accumulator().rawMouseScale(), 1.0, 1e-6));
+        pump.accumulator().setRawMouseScale(std::numeric_limits<float>::infinity());
+        CHECK(approxEq(pump.accumulator().rawMouseScale(), 1.0, 1e-6));
+        pump.accumulator().setRawMouseScale(0.001f);
+        CHECK(approxEq(pump.accumulator().rawMouseScale(), 0.05, 1e-6));
+        pump.accumulator().setRawMouseScale(99.0f);
+        CHECK(approxEq(pump.accumulator().rawMouseScale(), 10.0, 1e-6));
+        pump.accumulator().setRawMouseScale(1.0f);
+
+        // INT32_MIN raw counts negate safely without signed overflow UB.
+        pump.accumulator().addWin32RawMouseCounts(
+            std::numeric_limits<std::int32_t>::min(),
+            std::numeric_limits<std::int32_t>::min());
+        const RawFrameInput extremeRaw = pump.consumeFrameInput();
+        CHECK(std::isfinite(extremeRaw.mouseDeltaX));
+        CHECK(std::isfinite(extremeRaw.mouseDeltaY));
+        CHECK(extremeRaw.mouseDeltaX < 0.0f);
+        CHECK(extremeRaw.mouseDeltaY > 0.0f);
+
+        // computeRawMouseFlags enforces RIDEV_NOLEGACY with captureMouse and ignores opts on remove.
+        RawMouseRegistrationOptions opts{};
+        opts.captureMouse = true;
+        opts.disableLegacyMouseMessages = false;
+        opts.inputSink = true;
+        const std::uint32_t regFlags = computeRawMouseFlags(true, opts);
+        CHECK((regFlags & win32_raw_input::kFlagCaptureMouse) != 0u);
+        CHECK((regFlags & win32_raw_input::kFlagNoLegacy) != 0u);
+        CHECK((regFlags & win32_raw_input::kFlagInputSink) != 0u);
+        CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+
+        // Partial-zero WM_DISPLAYCHANGE normalizes to 0x0; partial-zero WM_SIZE sets minimized.
+        const auto dispZero = pump.dispatchMessage(
+            win32_window_msg::kDisplayChange, 32, packSignedPair(1920, 0));
+        CHECK(dispZero.displayChanged);
+        CHECK(dispZero.width == 0 && dispZero.height == 0);
+
+        const auto sizePartial = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSignedPair(0, 720));
+        CHECK(sizePartial.sizeChanged);
+        CHECK(sizePartial.minimized);
+
+        const auto sizeMax = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packSignedPair(1920, 1080));
+        CHECK(sizeMax.sizeChanged && !sizeMax.minimized);
+        CHECK(sizeMax.width == 1920 && sizeMax.height == 1080);
+    }
+
+    // 2. AppShellWin32Host repeated WM_CLOSE/WM_DESTROY and shutdownShellHost persistence failure.
+    {
+        const std::filesystem::path dirPath = std::filesystem::temp_directory_path();
+        const std::string dirStr = dirPath.string();
+
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--headless"};
+        const auto initRes = host.startup(2, argv);
+        CHECK(initRes.ok && !initRes.exitEarly);
+
+        // Simulate held key while focused, then repeated WM_CLOSE + WM_DESTROY.
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        const auto close1 = host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+        const auto close2 = host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+        const auto destroy1 = host.dispatchWindowMessage(win32_window_msg::kDestroy, 0, 0);
+        CHECK(close1.closeRequested && close2.closeRequested && destroy1.destroyReceived);
+        CHECK(host.shouldQuit());
+        CHECK(!host.windowPump().isFocused());
+        CHECK(host.driver().controller().shell().router().state() == AppState::Exiting);
+        const RawFrameInput afterDestroy = host.windowPump().consumeFrameInput();
+        CHECK(!afterDestroy.focused);
+        CHECK(!afterDestroy.hasKey(AppKey::W));
+
+        // Point settingsPath at a directory so saveAppSettingsFile fails on shutdown(true).
+        host.hostSession().startup.settingsPath = dirStr;
+        CHECK(!host.shutdown(true));
+        CHECK(host.lastShutdownSummary().find("settings=failed") != std::string::npos);
+
+        // Direct shutdownShellHost failure & skip checks.
+        ShellHostSession session;
+        session.startup.settingsPath = dirStr;
+        CHECK(!shutdownShellHost(session, true));
+        CHECK(session.controller.shell().router().isExiting());
+        CHECK(shutdownShellHost(session, false));
+    }
+
+    // 3. shell_input_prompt_hints.hpp and shell_hud_bridge.hpp across all PromptDeviceFamily values.
+    {
+        auto setBinding = [](ActionBindingTable& table, AppAction action, const ActionBinding& b) {
+            auto all = table.all();
+            all[static_cast<std::size_t>(action)] = b;
+            table.setAll(all);
+        };
+        ActionBindingTable bindings;
+
+        // Completely unbound action shows "Unbound" across all device families.
+        ActionBinding empty{};
+        setBinding(bindings, AppAction::Reload, empty);
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::KeyboardMouse).preferredLabel == "Unbound");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Gamepad).preferredLabel == "Unbound");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Auto).preferredLabel == "Unbound");
+
+        // Keyboard-only binding falls back cleanly on Gamepad family.
+        ActionBinding kbOnly{};
+        kbOnly.primaryKey = AppKey::R;
+        setBinding(bindings, AppAction::Reload, kbOnly);
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::KeyboardMouse).preferredLabel == "R");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Auto).preferredLabel == "R");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Gamepad).preferredLabel == "R");
+
+        // Gamepad-only binding shows "Unbound" on KeyboardMouse and "X" on Gamepad/Auto.
+        ActionBinding padOnly{};
+        padOnly.pad = AppPadBtn::West;
+        setBinding(bindings, AppAction::Reload, padOnly);
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::KeyboardMouse).preferredLabel == "Unbound");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Auto).preferredLabel == "X");
+        CHECK(buildActionPromptHint(bindings, AppAction::Reload, "Reload", PromptDeviceFamily::Gamepad).preferredLabel == "X");
+
+        // formatPromptBarText skips blank entries and deduplicates identical (preferredLabel, label).
+        std::vector<ActionPromptHint> customHints;
+        customHints.push_back(ActionPromptHint{AppAction::Reload, "", "", "", ""});
+        customHints.push_back(ActionPromptHint{AppAction::Reload, "Reload", "", "X", "X"});
+        customHints.push_back(ActionPromptHint{AppAction::Reload, "Reload", "", "X", "X"});
+        customHints.push_back(ActionPromptHint{AppAction::Confirm, "OK", "", "", ""});
+        CHECK(formatPromptBarText(customHints, " | ") == "[X] Reload | OK");
+
+        // ShellHudViewState reflects Gamepad prompts and weapon slot bar in LiveHunt.
+        ShellSessionDriver driver;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "hud_pad_audit";
+        c.selection.title = "HUD Pad Audit";
+        c.selection.zoneFile = "flat.z";
+        driver.controller().setCatalog({c});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        setBinding(driver.controller().shell().controls().bindings(), AppAction::Reload, padOnly);
+
+        const ShellHudViewState hudPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(hudPad.state == AppState::LiveHunt);
+        CHECK(hudPad.promptBarText.find("[X] Reload") != std::string::npos);
+        CHECK(hudPad.weaponSlotHints.size() == 6);
+        CHECK(!hudPad.weaponSlotBarText.empty());
+        const std::string statusLine = formatShellHudStatusLine(hudPad);
+        CHECK(statusLine.find("state=LiveHunt") != std::string::npos);
+        const std::string overlayLine = formatShellHudOverlaySummary(hudPad);
+        CHECK(overlayLine.find("[X] Reload") != std::string::npos);
+    }
+}
+
+void testRouterDriverHostSettingsSyncAndLoaderCueAudit() {
+    using namespace pp::app;
+
+    // 1. GameStateRouter history cap at kMaxHistory, selectContract in briefing, and Exiting invariants.
+    {
+        GameStateRouter router;
+        ContractSelection c1{};
+        c1.contractId = "audit_c1";
+        c1.title = "Audit Contract 1";
+        c1.zoneFile = "audit1.zon";
+        ContractSelection c2{};
+        c2.contractId = "audit_c2";
+        c2.title = "Audit Contract 2";
+        c2.zoneFile = "audit2.zon";
+
+        CHECK(router.selectContract(c1) == TransitionResult::Ok);
+        CHECK(router.startLoad() == TransitionResult::Ok);
+        CHECK(router.failLoad("simulated_io_err") == TransitionResult::Ok);
+        CHECK(router.state() == AppState::ContractBriefing);
+        CHECK(router.lastError() == "simulated_io_err");
+        // Re-selecting a contract in ContractBriefing clears lastError and returns IgnoredSameState.
+        CHECK(router.selectContract(c2) == TransitionResult::IgnoredSameState);
+        CHECK(router.selectedContract().contractId == "audit_c2");
+        CHECK(router.lastError().empty());
+
+        // Push > kMaxHistory transitions and verify cap holds.
+        for (std::size_t i = 0; i < GameStateRouter::kMaxHistory + 10; ++i) {
+            CHECK(router.startLoad() == TransitionResult::Ok);
+            CHECK(router.completeLoad() == TransitionResult::Ok);
+            CHECK(router.requestPause() == TransitionResult::Ok);
+            CHECK(router.resume() == TransitionResult::Ok);
+            CHECK(router.backToMenu() == TransitionResult::Ok);
+            CHECK(router.selectContract(c2) == TransitionResult::Ok);
+        }
+        CHECK(router.history().size() == GameStateRouter::kMaxHistory);
+        CHECK(router.history().back().to == AppState::ContractBriefing);
+
+        // Terminal Exiting rejects every transition.
+        CHECK(router.requestExit() == TransitionResult::Ok);
+        CHECK(router.isExiting());
+        CHECK(router.selectContract(c1) == TransitionResult::TerminalState);
+        CHECK(router.startLoad() == TransitionResult::TerminalState);
+        CHECK(router.completeLoad() == TransitionResult::TerminalState);
+        CHECK(router.failLoad("nope") == TransitionResult::TerminalState);
+        CHECK(router.requestPause() == TransitionResult::TerminalState);
+        CHECK(router.resume() == TransitionResult::TerminalState);
+        CHECK(router.completeHunt(pp::HuntSummary{}) == TransitionResult::TerminalState);
+        CHECK(router.restartHunt() == TransitionResult::TerminalState);
+        CHECK(router.backToMenu() == TransitionResult::TerminalState);
+        CHECK(router.requestExit() == TransitionResult::TerminalState);
+    }
+
+    // 2. AppShell non-finite / negative dt resilience.
+    {
+        AppShell shell;
+        ContractSelection c{};
+        c.contractId = "nan_dt";
+        c.zoneFile = "nan.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        int steps = 0;
+        RawFrameInput raw{};
+        raw.focused = true;
+        auto stepFn = [&](double, const FrameInputSnapshot&) { ++steps; };
+
+        const AppFrameReport rNan = shell.advanceFrame(
+            std::numeric_limits<double>::quiet_NaN(), raw, stepFn);
+        const AppFrameReport rNeg = shell.advanceFrame(-0.5, raw, stepFn);
+        CHECK(rNan.stepsExecuted == 0);
+        CHECK(rNeg.stepsExecuted == 0);
+        CHECK(steps == 0);
+        CHECK(std::isfinite(shell.router().totalAppTimeSeconds()));
+        CHECK(std::isfinite(shell.diagnostics().accumulatedClampedDtSeconds));
+        CHECK(shell.diagnostics().framesProcessed == 2);
+    }
+
+    // 3. ShellSessionDriver orphaned active loader reset via activateMenuItemId
+    //    and idempotent openSettings() preserving dirty edits.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "orphan_loader";
+        entry.selection.title = "Orphan Loader";
+        entry.selection.zoneFile = "orphan.zon";
+        driver.controller().setCatalog({entry});
+
+        // Open settings on MainMenu, dirty a value, call openSettings() again -> preserved.
+        CHECK(driver.openSettings());
+        driver.settingsModel().setRefreshHz(144);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.openSettings());
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.settingsModel().working().display.refreshHz == 144);
+        driver.controller().closeSettings();
+        driver.revertSettings();
+        CHECK(!driver.settingsModel().isDirty());
+
+        // Enter Loading so loader is active, externally jump back to MainMenu (orphan loader),
+        // then call activateMenuItemId("select_contract") -> orphan loader must be reset.
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().isActive());
+        CHECK(driver.controller().shell().router().backToMenu() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.loader().isActive());
+        CHECK(driver.activateMenuItemId("select_contract"));
+        CHECK(!driver.loader().isActive());
+    }
+
+    // 4. AppShellWin32Host applyWorkingSettings() & syncFrameLimiterFromDisplay()
+    //    across vsync and refreshHz changes during LiveHunt and PauseMenu.
+    {
+        AppShellWin32Host host;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "host_sync";
+        entry.selection.title = "Host Sync";
+        entry.selection.zoneFile = "sync.zon";
+        host.driver().controller().setCatalog({entry});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // LiveHunt: 60 -> 144 Hz, vsync off.
+        host.driver().settingsModel().syncFromShell(host.driver().controller().shell());
+        host.driver().settingsModel().setRefreshHz(144);
+        host.driver().settingsModel().setVsync(false);
+        CHECK(host.applyWorkingSettings());
+        CHECK(!host.driver().settingsModel().isDirty());
+        CHECK(host.driver().controller().shell().display().refreshHz == 144);
+        CHECK(!host.driver().controller().shell().display().vsync);
+        CHECK(host.hostSession().settings.display.refreshHz == 144);
+        CHECK(!host.hostSession().settings.display.vsync);
+        const FramePaceDecision p144 = host.frameLimiter().evaluate(0.002);
+        CHECK(p144.active);
+        CHECK(approxEq(p144.targetFrameSeconds, 1.0 / 144.0, 1e-6));
+
+        // PauseMenu: 144 -> 240 Hz, vsync on via openSettings + applyWorkingSettings.
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().openSettings());
+        host.driver().settingsModel().setRefreshHz(240);
+        host.driver().settingsModel().setVsync(true);
+        CHECK(host.applyWorkingSettings());
+        CHECK(host.driver().controller().shell().display().refreshHz == 240);
+        CHECK(host.driver().controller().shell().display().vsync);
+        CHECK(host.hostSession().settings.display.refreshHz == 240);
+        CHECK(host.hostSession().settings.display.vsync);
+        const FramePaceDecision p240 = host.frameLimiter().evaluate(0.001);
+        CHECK(!p240.active);
+        CHECK(host.frameLimiter().config().vsyncEnabled);
+        CHECK(host.frameLimiter().config().targetFps == 0);
+
+        // Direct display mutation + syncFrameLimiterFromDisplay() back to 60 Hz, vsync off.
+        DisplayConfig d60 = host.driver().controller().shell().display();
+        d60.refreshHz = 60;
+        d60.vsync = false;
+        host.driver().controller().shell().setDisplay(d60);
+        host.syncFrameLimiterFromDisplay();
+        const FramePaceDecision p60 = host.frameLimiter().evaluate(0.005);
+        CHECK(p60.active);
+        CHECK(approxEq(p60.targetFrameSeconds, 1.0 / 60.0, 1e-6));
+    }
+
+    // 5. LoadingCoordinator multi-stage failure/retry + ShellAudioCueTracker repeated errors & ring resizing.
+    {
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(false);
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "cue_retry";
+        entry.selection.title = "Cue Retry";
+        entry.selection.zoneFile = "cue.zon";
+        driver.controller().setCatalog({entry});
+
+        ShellAudioCueTracker tracker;
+        tracker.reset(driver);
+        tracker.setMaxHistory(4);
+
+        // Enter Loading manually, progress stage, fail with err_1.
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.beginLoad("initial"));
+        CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets,
+                                          std::numeric_limits<float>::quiet_NaN()));
+        CHECK(approxEq(driver.loader().progress(), loadStageBaseProgress(LoadStage::CatalogAssets), 1e-5f));
+        CHECK(driver.failLoad("err_1"));
+        CHECK(driver.loader().stage() == LoadStage::Failed);
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+        ShellSessionStepReport step1{};
+        step1.loadStatus = driver.loader().status();
+        const auto cues1 = tracker.collectAndRecord(driver, step1);
+        CHECK(!cues1.empty());
+        CHECK(cues1.back().id == ShellAudioCueId::LoadFailed);
+        CHECK(cues1.back().detail == "err_1");
+
+        // Second failure directly from Failed stage with a different error emits LoadFailed again.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.failLoad("err_2")); // direct fail without begin()
+        ShellSessionStepReport step2{};
+        step2.loadStatus = driver.loader().status();
+        const auto cues2 = tracker.collectAndRecord(driver, step2);
+        CHECK(!cues2.empty());
+        CHECK(cues2.back().id == ShellAudioCueId::LoadFailed);
+        CHECK(cues2.back().detail == "err_2");
+
+        // Successful retry via advanceStage() through Completed.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.beginLoad("retry"));
+        CHECK(driver.advanceLoadStage()); // -> CatalogAssets
+        CHECK(driver.advanceLoadStage()); // -> SessionEntities
+        CHECK(driver.advanceLoadStage()); // -> Finalize
+        CHECK(driver.advanceLoadStage()); // -> Completed
+        CHECK(driver.loader().stage() == LoadStage::Completed);
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+        // Ring exact-fit and overflow without overshoot, plus shrink and zeroing.
+        std::vector<ShellAudioCueEvent> batch;
+        for (int i = 0; i < 6; ++i) {
+            batch.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::MenuMove,
+                AppState::MainMenu,
+                LoadStage::Idle,
+                std::to_string(i)});
+        }
+        tracker.recordHistory(batch);
+        CHECK(tracker.history().size() == 4);
+        CHECK(tracker.history().front().detail == "2");
+        CHECK(tracker.history().back().detail == "5");
+
+        tracker.setMaxHistory(2);
+        CHECK(tracker.history().size() == 2);
+        CHECK(tracker.history().front().detail == "4");
+        CHECK(tracker.history().back().detail == "5");
+
+        // Exact fit (events.size() == maxHistory).
+        std::vector<ShellAudioCueEvent> exact{
+            {ShellAudioCueId::MenuConfirm, AppState::MainMenu, LoadStage::Idle, "a"},
+            {ShellAudioCueId::MenuCancel, AppState::MainMenu, LoadStage::Idle, "b"},
+        };
+        tracker.recordHistory(exact);
+        CHECK(tracker.history().size() == 2);
+        CHECK(tracker.history().front().detail == "a");
+        CHECK(tracker.history().back().detail == "b");
+
+        tracker.setMaxHistory(0);
+        CHECK(tracker.history().empty());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -26107,6 +26531,8 @@ int main(int argc, char** argv) {
             testCatalogMenuPauseControllerDriverLoaderAudit();
             testTrophyFailureDetailsHostCliAuditAndManualLoadRestarts();
             testSettingsDisplayAuditMinimizeRestoreAcrossStatesAndRepeatedHostInit();
+            testWin32InputPumpRepeatedShutdownAndPromptHudAudit();
+            testRouterDriverHostSettingsSyncAndLoaderCueAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
