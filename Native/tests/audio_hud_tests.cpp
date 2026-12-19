@@ -7263,10 +7263,17 @@ void testPlayerDamageHurtDeathParity() {
               near(stunHit.normalizedDamage, 0.25f) && near(stunHit.newHealth, 0.75f),
           "vtable[27] damageType==3 halves damage and sets 30s stun timer");
 
-    // Lethal hit triggers death only if not already dead.
+    // Lethal hit triggers death only if not already dead (<= 0.0f or NaN per 0x004B60BA..0x004B60C5).
+    const auto exactZeroHit = evaluatePlayerProjectileDamage(0.25f, 1, false, 500.0f, 0);
+    check(exactZeroHit.triggeredDeath && near(exactZeroHit.newHealth, 0.0f),
+          "vtable[27] exact 0.0f health triggers death when alive");
     const auto lethalHit = evaluatePlayerProjectileDamage(0.2f, 1, false, 600.0f, 0);
     check(lethalHit.triggeredDeath && lethalHit.newHealth <= 0.0f,
           "vtable[27] lethal hit triggers death when alive");
+    const auto nanHit = evaluatePlayerProjectileDamage(
+        0.5f, 1, false, std::numeric_limits<float>::quiet_NaN(), 0);
+    check(nanHit.applied && nanHit.triggeredDeath && std::isnan(nanHit.newHealth),
+          "vtable[27] NaN health triggers death matching fcomp/test ah,0x41/je");
     const auto overkill = evaluatePlayerProjectileDamage(0.2f, 7, false, 600.0f, 0);
     check(!overkill.triggeredDeath,
           "vtable[27] lethal hit does not re-trigger death when already dead");

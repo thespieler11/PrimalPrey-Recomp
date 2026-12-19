@@ -2239,3 +2239,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 124)
 - Build `2576` (`Run-AudioHud.ps1 -Action build -Num 2576`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
 - Full CTest `2577` (no filter, 82 tests): `82/82` passed (`100%`, `20.76 sec`, `Exit=0`).
+
+## Implemented (Turn 125)
+- `Native/audio/hud_audio_bridge.cpp`:
+  - Fixed `evaluatePlayerProjectileDamage()` death-trigger comparison from `newHealth <= 0.0f` to `!(newHealth > 0.0f)` matching `SPlayer::vtable[27]` (`0x004B60BA..0x004B60C5`): `fcomp dword ptr [0x5c0f10]` (`0.0f`) followed by `fnstsw ax; test ah, 0x41; je`, so both `<= 0.0f` and `NaN` trigger death when not already dead.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added exact `0.0f` and `NaN` death-trigger assertions for `evaluatePlayerProjectileDamage()`.
+
+## Verification (Turn 125)
+- Build `2578` (`Run-AudioHud.ps1 -Action build -Num 2578`): built Release x64 targets cleanly (`Exit=0`, `4.51s`).
+- Full CTest `2579` (no filter, 82 tests): `82/82` passed (`100%`, `21.05 sec`, `Exit=0`).

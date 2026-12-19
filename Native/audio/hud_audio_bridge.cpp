@@ -731,7 +731,10 @@ PlayerDamageResult evaluatePlayerProjectileDamage(float currentHealth,
     out.applied = true;
     out.normalizedDamage = dmg;
     out.newHealth = currentHealth - dmg;
-    out.triggeredDeath = (out.newHealth <= 0.0f) && !isPlayerDeadState(currentState);
+    // SPlayer::vtable[27] (0x004B60BA..0x004B60C5):
+    //   fcomp dword ptr [0x5c0f10] (0.0f); fnstsw ax; test ah, 0x41; je -> skips death only when > 0.0f
+    //   (<= 0.0f and NaN both trigger death when not already dead).
+    out.triggeredDeath = !(out.newHealth > 0.0f) && !isPlayerDeadState(currentState);
     return out;
 }
 
