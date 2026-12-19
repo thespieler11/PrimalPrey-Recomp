@@ -729,12 +729,47 @@ public:
         return true;
     }
 
+    bool setFootprintDecalSrvForSpecies(DinosaurSpecies species,
+                                        d3d11::ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (!srv || species == DinosaurSpecies::Unknown) {
+            return false;
+        }
+        const std::size_t slot = footprintSpeciesSlot(species);
+        if (slot == 0u) {
+            return false;
+        }
+        footprintDecalSpeciesSrvs_[slot] = std::move(srv);
+        return true;
+    }
+
+    void clearFootprintDecalSpeciesSrvs() noexcept {
+        for (auto& srv : footprintDecalSpeciesSrvs_) {
+            srv.reset();
+        }
+    }
+
     void clearFootprintDecalSrv() noexcept {
         footprintDecalSrv_.reset();
+        clearFootprintDecalSpeciesSrvs();
+    }
+
+    bool hasFootprintDecalSrvForSpecies(DinosaurSpecies species) const noexcept {
+        const std::size_t slot = footprintSpeciesSlot(species);
+        return slot != 0u && static_cast<bool>(footprintDecalSpeciesSrvs_[slot]);
+    }
+
+    std::size_t loadedFootprintDecalSrvCount() const noexcept {
+        std::size_t count = 0u;
+        for (std::size_t i = 1u; i < kMaxDinosaurSpeciesSlot; ++i) {
+            if (footprintDecalSpeciesSrvs_[i]) {
+                ++count;
+            }
+        }
+        return count;
     }
 
     bool hasFootprintDecalSrv() const noexcept {
-        return static_cast<bool>(footprintDecalSrv_);
+        return static_cast<bool>(footprintDecalSrv_) || loadedFootprintDecalSrvCount() > 0u;
     }
 
     // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
@@ -1101,13 +1136,15 @@ public:
     }
 
     // Submits accumulated FieldRuntime footprint decals (Dinosaurs.sss FootPrintScale)
-    // as a single alpha-blended, read-only-depth DrawBatch when a decal SRV is bound.
+    // grouped by DinosaurSpecies when per-species SRVs are bound, falling back to
+    // the single default footprintDecalSrv_ otherwise.
     template <class SubmitterT>
     HRESULT submitFootprintDecals(SubmitterT& submitter,
                                   const d3d11::OffscreenPassTarget& target,
                                   const FogParams& fog = {},
                                   const FootprintDecalBatchOptions* overrides = nullptr) noexcept {
-        if (!hasFrameCamera_ || !footprintDecalSrv_ || runtime_.footprintDecals().empty()) {
+        const auto& decals = runtime_.footprintDecals();
+        if (!hasFrameCamera_ || decals.empty() || !hasFootprintDecalSrv()) {
             return S_OK;
         }
         try {
@@ -1117,17 +1154,53 @@ public:
             opts.fog = fog;
             opts.enableDepthTest = (target.depthTarget != nullptr);
             opts.texture.bound = true;
-            if (!runtime_.buildFootprintDecalBatch(opts, footprintBatchScratch_)) {
-                return S_OK;
+
+            if (loadedFootprintDecalSrvCount() == 0u) {
+                if (!footprintDecalSrv_ ||
+                    !runtime_.buildFootprintDecalBatch(opts, footprintBatchScratch_)) {
+                    return S_OK;
+                }
+                const HRESULT hr =
+                    submitter.submitBatch(target, footprintBatchScratch_, footprintDecalSrv_.get());
+                if (SUCCEEDED(hr)) {
+                    ++stats_.footprintDecalDrawCalls;
+                    stats_.footprintDecalsSubmitted +=
+                        static_cast<std::uint64_t>(footprintBatchScratch_.indices.size() / 6u);
+                }
+                return hr;
             }
-            const HRESULT hr =
-                submitter.submitBatch(target, footprintBatchScratch_, footprintDecalSrv_.get());
-            if (SUCCEEDED(hr)) {
+
+            std::array<bool, kMaxDinosaurSpeciesSlot> present{};
+            for (const FieldFootprintEvent& fp : decals) {
+                present[footprintSpeciesSlot(fp.species)] = true;
+            }
+
+            HRESULT lastHr = S_OK;
+            for (std::size_t slot = 0u; slot < kMaxDinosaurSpeciesSlot; ++slot) {
+                if (!present[slot]) {
+                    continue;
+                }
+                ID3D11ShaderResourceView* srv =
+                    (slot != 0u && footprintDecalSpeciesSrvs_[slot])
+                        ? footprintDecalSpeciesSrvs_[slot].get()
+                        : footprintDecalSrv_.get();
+                if (!srv) {
+                    continue;
+                }
+                const DinosaurSpecies sp = static_cast<DinosaurSpecies>(slot);
+                if (!runtime_.buildFootprintDecalBatchForSpecies(sp, opts, footprintBatchScratch_)) {
+                    continue;
+                }
+                const HRESULT hr = submitter.submitBatch(target, footprintBatchScratch_, srv);
+                if (FAILED(hr)) {
+                    return hr;
+                }
+                lastHr = hr;
                 ++stats_.footprintDecalDrawCalls;
                 stats_.footprintDecalsSubmitted +=
                     static_cast<std::uint64_t>(footprintBatchScratch_.indices.size() / 6u);
             }
-            return hr;
+            return lastHr;
         } catch (...) {
             return E_OUTOFMEMORY;
         }
@@ -1878,8 +1951,9 @@ public:
            << " footprint_decals=" << stats_.footprintDecalsSubmitted
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
            << " footprint_srv=" << (hasFootprintDecalSrv() ? 1 : 0)
+           << " footprint_species_srvs=" << loadedFootprintDecalSrvCount()
 #else
-           << " footprint_srv=0"
+           << " footprint_srv=0 footprint_species_srvs=0"
 #endif
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
@@ -2124,6 +2198,8 @@ private:
     d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv_;
     DrawBatch bloodDropBatchScratch_{};
     d3d11::ComRef<ID3D11ShaderResourceView> footprintDecalSrv_;
+    std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kMaxDinosaurSpeciesSlot>
+        footprintDecalSpeciesSrvs_{};
     DrawBatch footprintBatchScratch_{};
     d3d11::FieldReticleHitTimer hitTimer_{};
     d3d11::FieldScreenFlashTimer hurtFlashTimer_{};

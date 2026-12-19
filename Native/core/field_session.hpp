@@ -516,6 +516,7 @@ struct FieldFootprintEvent {
     float yawRad = 0.0f;
     float scale = 0.0f;
     bool leftFoot = false;
+    DinosaurSpecies species = DinosaurSpecies::Unknown;
 };
 
 struct FieldSessionStepResult {
@@ -1493,6 +1494,7 @@ public:
                         // PLACEHOLDER: pending PrimalPrey.exe parity (FootPrintScale 100 = full size normalization).
                         fp.scale = actorScale * (rawFootScale * 0.01f);
                         fp.leftFoot = (wStep.footstepSlot & 1u) != 0u;
+                        fp.species = animal.identity.species;
                         result.footprints.push_back(fp);
                     }
                 }

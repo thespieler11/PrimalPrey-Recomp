@@ -6953,6 +6953,7 @@ OBJECT Quetzalcoatlus:Dinosaur
         for (const auto& fp : rtFp.footprintDecals()) {
             FR_REQUIRE(std::fabs(fp.scale - 1.2f) < 1e-4f);
             FR_REQUIRE(std::isfinite(fp.yawRad));
+            FR_REQUIRE(fp.species == pp::DinosaurSpecies::TRex);
         }
         const std::uint64_t fpEmittedBeforeClear = rtFp.stats().footprintsEmitted;
         rtFp.clearFootprintDecals();

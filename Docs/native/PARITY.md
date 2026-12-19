@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Add per-species `footprint_*.stx` lookup and SRV binding)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\stx`, `Dinosaurs.sss`):**
+  - Stock corpus footprint textures: `0034-footprint_gastonia.stx`, `0035-footprint_hunter.stx`, `0036-footprint_iguanadon.stx` (stock spelling), `0037-footprint_lambeosaurus.stx`, `0038-footprint_raptor.stx`, `0039-footprint_styrachosaurus.stx` (stock spelling), `0040-footprint_trex.stx`, `0041-footprint_triceratops.stx`, `0042-footprint_troodon.stx`, `0043-footprint_utahraptor.stx`.
+  - `Quetzalcoatlus` sets `FootSound00 "none"` in `Dinosaurs.sss` and has no stock footprint texture.
+- **Changed:**
+  - `Native/core/field_session.hpp`: added `DinosaurSpecies species = DinosaurSpecies::Unknown` to `FieldFootprintEvent` and populated it from `animal.identity.species` in `FieldSession::step`.
+  - `Native/renderer/footprint_decals.hpp`: added `footprintTextureLabelForSpecies(...)`, `speciesFromFootprintTextureLabel(...)` (handling stock spellings `footprint_styrachosaurus.stx` and `footprint_iguanadon.stx`), `kMaxDinosaurSpeciesSlot`, `footprintSpeciesSlot(...)`, `buildFootprintDecalBatchFiltered(...)`, and `buildFootprintDecalBatchForSpecies(...)`.
+  - `Native/renderer/field_runtime.hpp`: added `FieldRuntime::buildFootprintDecalBatchForSpecies(...)`.
+  - `Native/renderer/field_bridge.hpp`: added per-species SRV array `footprintDecalSpeciesSrvs_`, `setFootprintDecalSrvForSpecies(...)`, `clearFootprintDecalSpeciesSrvs()`, `hasFootprintDecalSrvForSpecies(...)`, `loadedFootprintDecalSrvCount()`, grouped submission by `DinosaurSpecies` in `submitFootprintDecals(...)` (with fallback to `footprintDecalSrv_`), and `footprint_species_srvs` logging in `logStart`.
+  - `Native/renderer/zone_capture.cpp`: replaced single placeholder `"footprint_*"` binding with per-species loading of all 8 walking species' stock `footprint_*.stx` corpus entries (plus fallback only when no species SRVs load) and logged `footprint_srv_loaded`/`footprint_species_srvs`.
+  - `Native/tests/field_runtime_tests.cpp`: asserted `fp.species == pp::DinosaurSpecies::TRex` on emitted footprint events.
+  - `Native/tests/boundary_render_tests.cpp`: added mapping round-trip checks (all 8 walking species, stock spellings, `Quetzalcoatlus` exclusion, `footprint_hunter.stx`/`footprint_raptor.stx` returning `Unknown`) and `buildFootprintDecalBatchForSpecies` filtering checks.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3155` (`x64 Release build`): `Exit=0`, `25.39s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3156` (`x64 Release test`): `Exit=0`, `21.06s` (`20.98s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3157` (`Win32 Release build`): `Exit=0`, `9.66s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3158` (`Win32 Release test`): `Exit=0`, `1.07s` (`1.00s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture verifying `blood_drop_srv_loaded=1` and `footprint_srv_loaded=1 footprint_species_srvs=8`; exact exe footprint decal spawner VA, `FootPrintScale` normalization, pool cap, lift offset, quad radius, and tint/alpha; `0x004500F7` blood-drop decal spawner; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Add footprint event/decal pipeline driven by `Dinosaurs.sss` `FootPrintScale`)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\stx`, `Dinosaurs.sss`):**
   - Stock corpus includes 10 footprint textures (`footprint_gastonia.stx`, `footprint_hunter.stx`, `footprint_iguanadon.stx`, `footprint_lambeosaurus.stx`, `footprint_raptor.stx`, `footprint_styrachosaurus.stx`, `footprint_trex.stx`, `footprint_triceratops.stx`, `footprint_troodon.stx`, `footprint_utahraptor.stx`).

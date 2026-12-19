@@ -12133,6 +12133,46 @@ void testFootprintDecalBatchBuilder() {
     opts.enableDepthTest = false;
     BR_REQUIRE(pp::buildFootprintDecalBatch(prints, opts, batch));
     BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
+
+    // Per-species stock texture mapping round-trip (incl. stock spellings & flyer exclusion).
+    const pp::DinosaurSpecies kWalkingSpecies[] = {
+        pp::DinosaurSpecies::Gastonia,
+        pp::DinosaurSpecies::Utahraptor,
+        pp::DinosaurSpecies::Styracosaurus,
+        pp::DinosaurSpecies::Iguanodon,
+        pp::DinosaurSpecies::Troodon,
+        pp::DinosaurSpecies::Triceratops,
+        pp::DinosaurSpecies::Lambeosaurus,
+        pp::DinosaurSpecies::TRex,
+    };
+    for (pp::DinosaurSpecies sp : kWalkingSpecies) {
+        const char* label = pp::footprintTextureLabelForSpecies(sp);
+        BR_REQUIRE(label != nullptr);
+        BR_REQUIRE(pp::speciesFromFootprintTextureLabel(label) == sp);
+    }
+    BR_REQUIRE(std::string_view(pp::footprintTextureLabelForSpecies(pp::DinosaurSpecies::Styracosaurus)) ==
+               "footprint_styrachosaurus.stx");
+    BR_REQUIRE(std::string_view(pp::footprintTextureLabelForSpecies(pp::DinosaurSpecies::Iguanodon)) ==
+               "footprint_iguanadon.stx");
+    BR_REQUIRE(pp::footprintTextureLabelForSpecies(pp::DinosaurSpecies::Quetzalcoatlus) == nullptr);
+    BR_REQUIRE(pp::speciesFromFootprintTextureLabel("footprint_hunter.stx") == pp::DinosaurSpecies::Unknown);
+    BR_REQUIRE(pp::speciesFromFootprintTextureLabel("footprint_raptor.stx") == pp::DinosaurSpecies::Unknown);
+
+    // Species-filtered batch emission.
+    prints.push_back(pp::FieldFootprintEvent{
+        6u, 2u, pp::Point{0.f, 0.f, 0.f}, 0.f, 1.0f, false, pp::DinosaurSpecies::TRex});
+    prints.push_back(pp::FieldFootprintEvent{
+        7u, 3u, pp::Point{2.f, 0.f, 0.f}, 0.f, 1.0f, true, pp::DinosaurSpecies::Gastonia});
+    BR_REQUIRE(pp::buildFootprintDecalBatchForSpecies(
+        prints, pp::DinosaurSpecies::TRex, opts, batch));
+    BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
+    BR_REQUIRE(pp::buildFootprintDecalBatchForSpecies(
+        prints, pp::DinosaurSpecies::Gastonia, opts, batch));
+    BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
+    BR_REQUIRE(batch.vertices[0].u == 1.f);
+    BR_REQUIRE(!pp::buildFootprintDecalBatchForSpecies(
+        prints, pp::DinosaurSpecies::Triceratops, opts, batch));
+    BR_REQUIRE(batch.vertices.empty() && batch.indices.empty());
 }
 
 void testFootprintDecalBatchWarp(WarpHarness& harness) {

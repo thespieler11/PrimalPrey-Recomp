@@ -7,9 +7,52 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace pp {
+
+// Maps a DinosaurSpecies to its exact stock footprint STX corpus label.
+// Derived from H:\PP-scratch\native\verify-1215\stx (0034..0043-footprint_*.stx).
+// Note stock spellings: "footprint_styrachosaurus.stx" and "footprint_iguanadon.stx".
+// Quetzalcoatlus is a flyer (Dinosaurs.sss FootSound00 = "none") and has no footprint STX.
+inline constexpr const char* footprintTextureLabelForSpecies(DinosaurSpecies species) noexcept {
+    switch (species) {
+        case DinosaurSpecies::Gastonia:       return "footprint_gastonia.stx";
+        case DinosaurSpecies::Utahraptor:     return "footprint_utahraptor.stx";
+        case DinosaurSpecies::Styracosaurus:  return "footprint_styrachosaurus.stx";
+        case DinosaurSpecies::Iguanodon:      return "footprint_iguanadon.stx";
+        case DinosaurSpecies::Troodon:        return "footprint_troodon.stx";
+        case DinosaurSpecies::Triceratops:    return "footprint_triceratops.stx";
+        case DinosaurSpecies::Lambeosaurus:   return "footprint_lambeosaurus.stx";
+        case DinosaurSpecies::TRex:           return "footprint_trex.stx";
+        case DinosaurSpecies::Quetzalcoatlus:
+        case DinosaurSpecies::Unknown:        break;
+    }
+    return nullptr;
+}
+
+// Inverse mapping from a lowercased corpus STX indexLabel to DinosaurSpecies.
+// Returns DinosaurSpecies::Unknown for non-species textures (e.g. footprint_hunter.stx,
+// footprint_raptor.stx, or unrelated textures).
+inline DinosaurSpecies speciesFromFootprintTextureLabel(std::string_view lowerLabel) noexcept {
+    if (lowerLabel == "footprint_gastonia.stx")       return DinosaurSpecies::Gastonia;
+    if (lowerLabel == "footprint_utahraptor.stx")     return DinosaurSpecies::Utahraptor;
+    if (lowerLabel == "footprint_styrachosaurus.stx") return DinosaurSpecies::Styracosaurus;
+    if (lowerLabel == "footprint_iguanadon.stx")      return DinosaurSpecies::Iguanodon;
+    if (lowerLabel == "footprint_troodon.stx")        return DinosaurSpecies::Troodon;
+    if (lowerLabel == "footprint_triceratops.stx")    return DinosaurSpecies::Triceratops;
+    if (lowerLabel == "footprint_lambeosaurus.stx")   return DinosaurSpecies::Lambeosaurus;
+    if (lowerLabel == "footprint_trex.stx")           return DinosaurSpecies::TRex;
+    return DinosaurSpecies::Unknown;
+}
+
+inline constexpr std::size_t kMaxDinosaurSpeciesSlot = 11u;
+
+inline std::size_t footprintSpeciesSlot(DinosaurSpecies species) noexcept {
+    const std::size_t idx = static_cast<std::size_t>(species);
+    return (idx < kMaxDinosaurSpeciesSlot) ? idx : 0u;
+}
 
 // Batch-builder options for ground-projected footprint decals driven by
 // Dinosaurs.sss FootPrintScale (100 = full size) and stock footprint_*.stx textures.
@@ -31,12 +74,15 @@ struct FootprintDecalBatchOptions {
 
 // Builds a single indexed DrawBatch containing one yaw-oriented horizontal quad per
 // valid FieldFootprintEvent (finite position, finite yawRad, finite positive scale).
+// If `filterBySpecies` is true, only decals whose `species` equals `speciesFilter` are emitted.
 // Yaw matches core convention: yaw = 0 faces +Z, +yaw turns +Z toward +X.
 // Left footprints mirror U horizontally (u0=1, u1=0).
 // Returns false and leaves `out` cleared when no valid decals are emitted.
-inline bool buildFootprintDecalBatch(const std::vector<FieldFootprintEvent>& decals,
-                                     const FootprintDecalBatchOptions& options,
-                                     DrawBatch& out) {
+inline bool buildFootprintDecalBatchFiltered(const std::vector<FieldFootprintEvent>& decals,
+                                             const FootprintDecalBatchOptions& options,
+                                             bool filterBySpecies,
+                                             DinosaurSpecies speciesFilter,
+                                             DrawBatch& out) {
     out = DrawBatch{};
     if (decals.empty()) {
         return false;
@@ -66,6 +112,9 @@ inline bool buildFootprintDecalBatch(const std::vector<FieldFootprintEvent>& dec
 
     std::size_t emitted = 0u;
     for (const FieldFootprintEvent& fp : decals) {
+        if (filterBySpecies && fp.species != speciesFilter) {
+            continue;
+        }
         if (!std::isfinite(fp.position.x) || !std::isfinite(fp.position.y) ||
             !std::isfinite(fp.position.z) || !std::isfinite(fp.yawRad) ||
             !std::isfinite(fp.scale) || !(fp.scale > 0.0f)) {
@@ -116,6 +165,20 @@ inline bool buildFootprintDecalBatch(const std::vector<FieldFootprintEvent>& dec
         return false;
     }
     return true;
+}
+
+inline bool buildFootprintDecalBatch(const std::vector<FieldFootprintEvent>& decals,
+                                     const FootprintDecalBatchOptions& options,
+                                     DrawBatch& out) {
+    return buildFootprintDecalBatchFiltered(
+        decals, options, false, DinosaurSpecies::Unknown, out);
+}
+
+inline bool buildFootprintDecalBatchForSpecies(const std::vector<FieldFootprintEvent>& decals,
+                                               DinosaurSpecies species,
+                                               const FootprintDecalBatchOptions& options,
+                                               DrawBatch& out) {
+    return buildFootprintDecalBatchFiltered(decals, options, true, species, out);
 }
 
 } // namespace pp
