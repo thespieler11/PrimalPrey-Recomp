@@ -410,6 +410,29 @@ bool WasapiAudioBackend::setVoicePositional(VoiceHandle handle,
     return mixer_.setVoicePositional(handle, positional);
 }
 
+bool WasapiAudioBackend::setVoiceRange(VoiceHandle handle,
+                                       float minDistance,
+                                       float maxDistance,
+                                       float rolloffFactor) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoiceRange(handle, minDistance, maxDistance, rolloffFactor);
+}
+
+float WasapiAudioBackend::voiceMinDistance(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.voiceMinDistance(handle);
+}
+
+float WasapiAudioBackend::voiceMaxDistance(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.voiceMaxDistance(handle);
+}
+
+float WasapiAudioBackend::voiceRolloffFactor(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.voiceRolloffFactor(handle);
+}
+
 bool WasapiAudioBackend::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.setVoicePositionSec(handle, seconds);

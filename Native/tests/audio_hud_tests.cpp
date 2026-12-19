@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -5185,6 +5186,140 @@ static void testVoicePosition() {
           "sound help documents 3D command");
 }
 
+static void testVoiceRange() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(!nullBackend.setVoiceRange(1, 2.0f, 50.0f, 1.0f),
+          "NullAudioBackend setVoiceRange returns false");
+    check(near(nullBackend.voiceMinDistance(1), 0.0f, 1e-6f),
+          "NullAudioBackend voiceMinDistance returns 0");
+    check(near(nullBackend.voiceMaxDistance(1), 0.0f, 1e-6f),
+          "NullAudioBackend voiceMaxDistance returns 0");
+    check(near(nullBackend.voiceRolloffFactor(1), 0.0f, 1e-6f),
+          "NullAudioBackend voiceRolloffFactor returns 0");
+
+    SoftwareAudioMixer mixer(44100);
+    AudioClip dc = makeConstClip("range_dc", 44100, 1024, 16384);
+    ListenerState listener{};
+    listener.position = Vec3{0.0f, 0.0f, 0.0f};
+    listener.forward = Vec3{0.0f, 0.0f, 1.0f};
+    listener.right = Vec3{1.0f, 0.0f, 0.0f};
+    mixer.setListener(listener);
+
+    SpatialSoundParams p{};
+    p.positional = true;
+    p.loop = true;
+    p.position = Vec3{0.0f, 0.0f, 20.0f};
+    p.minDistance = 2.0f;
+    p.maxDistance = 100.0f;
+    p.rolloffFactor = 1.0f;
+    p.baseGain = 1.0f;
+
+    const VoiceHandle h = mixer.play(dc, p);
+    check(h != kInvalidVoice, "range voice started");
+    check(near(mixer.voiceMinDistance(h), 2.0f, 1e-5f), "initial minDistance is 2");
+    check(near(mixer.voiceMaxDistance(h), 100.0f, 1e-5f), "initial maxDistance is 100");
+    check(near(mixer.voiceRolloffFactor(h), 1.0f, 1e-5f), "initial rolloffFactor is 1");
+
+    // Validation checks
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    check(!mixer.setVoiceRange(kInvalidVoice, 2.0f, 50.0f, 1.0f),
+          "setVoiceRange rejects kInvalidVoice");
+    check(!mixer.setVoiceRange(999999, 2.0f, 50.0f, 1.0f),
+          "setVoiceRange rejects unknown handle");
+    check(!mixer.setVoiceRange(h, nan, 50.0f, 1.0f),
+          "setVoiceRange rejects NaN minDistance");
+    check(!mixer.setVoiceRange(h, 2.0f, inf, 1.0f),
+          "setVoiceRange rejects Inf maxDistance");
+    check(!mixer.setVoiceRange(h, 2.0f, 50.0f, nan),
+          "setVoiceRange rejects NaN rolloffFactor");
+    check(!mixer.setVoiceRange(h, -1.0f, 50.0f, 1.0f),
+          "setVoiceRange rejects negative minDistance");
+    check(!mixer.setVoiceRange(h, 50.0f, 50.0f, 1.0f),
+          "setVoiceRange rejects maxDistance == minDistance");
+    check(!mixer.setVoiceRange(h, 60.0f, 50.0f, 1.0f),
+          "setVoiceRange rejects maxDistance < minDistance");
+    check(!mixer.setVoiceRange(h, 2.0f, 50.0f, -0.5f),
+          "setVoiceRange rejects negative rolloffFactor");
+
+    std::vector<float> buf;
+    mixer.mixFloat(8, buf);
+    const float initialEnergy = buf[0] + buf[1];
+    check(initialEnergy > 0.0f, "voice audible at z=20 within maxDistance=100");
+
+    // Shrink maxDistance below source distance (20): should silence immediately
+    check(mixer.setVoiceRange(h, 1.0f, 10.0f, 1.0f),
+          "setVoiceRange shrinking maxDistance succeeds");
+    check(near(mixer.voiceMinDistance(h), 1.0f, 1e-5f) &&
+          near(mixer.voiceMaxDistance(h), 10.0f, 1e-5f),
+          "updated min/max distance read back");
+    mixer.mixFloat(8, buf);
+    check(near(buf[0], 0.0f, 1e-5f) && near(buf[1], 0.0f, 1e-5f),
+          "voice silenced when maxDistance < distance");
+
+    // Expand minDistance to cover source (20) with higher rolloff: louder than initial
+    check(mixer.setVoiceRange(h, 25.0f, 100.0f, 2.0f),
+          "setVoiceRange expanding minDistance succeeds");
+    check(near(mixer.voiceRolloffFactor(h), 2.0f, 1e-5f),
+          "updated rolloffFactor read back");
+    mixer.mixFloat(8, buf);
+    check(buf[0] + buf[1] > initialEnergy,
+          "voice louder when minDistance covers source");
+
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 &&
+          near(snaps[0].minDistance, 25.0f, 1e-5f) &&
+          near(snaps[0].maxDistance, 100.0f, 1e-5f) &&
+          near(snaps[0].rolloffFactor, 2.0f, 1e-5f),
+          "VoiceSnapshot exposes range fields");
+
+    // Console command integration: sound range, sound info range, sound help
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(dc);
+    runtime.cues().bind("range_dc", "range_dc");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play range_dc 0 0 10 1.0 1", &msg),
+          "sound play range_dc succeeds");
+    snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1, "one active voice for sound range");
+    const std::string idStr = std::to_string(snaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound range " + idStr + " 5 50", &msg),
+          "sound range (default rolloff) succeeds");
+    check(msg.find("min=5.00 max=50.00 rolloff=1.00") != std::string::npos,
+          "sound range formats default rolloff");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound range " + idStr + " 3 80 1.5", &msg),
+          "sound range (explicit rolloff) succeeds");
+    check(msg.find("min=3.00 max=80.00 rolloff=1.50") != std::string::npos,
+          "sound range formats explicit rolloff");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound info " + idStr, &msg),
+          "sound info succeeds for ranged voice");
+    check(msg.find("range=(3.00..80.00,r=1.50)") != std::string::npos,
+          "sound info includes range tuple");
+
+    check(!runtime.executeConsoleCommand("sound range 999999 2 40", &msg),
+          "sound range rejects unknown handle");
+    check(!runtime.executeConsoleCommand("sound range " + idStr + " 40 20", &msg),
+          "sound range rejects max <= min");
+    check(!runtime.executeConsoleCommand("sound range " + idStr + " bad 40", &msg),
+          "sound range rejects invalid min");
+    check(!runtime.executeConsoleCommand("sound range " + idStr + " 2 40 bad", &msg),
+          "sound range rejects invalid rolloff");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("RANGE <id> <min> <max> [rolloff]") != std::string::npos,
+          "sound help documents RANGE command");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5218,6 +5353,7 @@ int main(int argc, char** argv) {
         testVoiceGainAndLoop();
         testVoiceFade();
         testVoicePosition();
+        testVoiceRange();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

@@ -1039,6 +1039,7 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " LOOP <id> <on|off> - Enables or disables looping on a playing sound\n"
        << " POS <id> <x> <y> <z> - Moves a playing sound in 3D world space\n"
        << " 3D <id> <on|off> - Toggles 3D positional processing on a playing sound\n"
+       << " RANGE <id> <min> <max> [rolloff] - Sets 3D attenuation range and rolloff\n"
        << " SEEK <id> <sec> - Seeks a playing sound to a position in seconds\n"
        << " INFO <id> - Shows detailed playback state for a playing sound";
     return ss.str();
@@ -2034,6 +2035,40 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
+        if ((tokens.size() == 5 || tokens.size() == 6) && tokens[1] == "range") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                float minDist = 0.0f;
+                float maxDist = 0.0f;
+                float rolloff = 1.0f;
+                const bool rolloffOk = (tokens.size() == 5) || parseFloatToken(tokens[5], rolloff);
+                if (consumed == idStr.size() &&
+                    parseFloatToken(tokens[3], minDist) &&
+                    parseFloatToken(tokens[4], maxDist) &&
+                    rolloffOk) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoiceRange(handle, minDist, maxDist, rolloff)) {
+                        if (outMessage) {
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound range: #" << idStr
+                               << " min=" << minDist
+                               << " max=" << maxDist
+                               << " rolloff=" << rolloff;
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
         if (tokens.size() == 4 && tokens[1] == "seek") {
             try {
                 std::size_t consumed = 0;
@@ -2087,7 +2122,9 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                                     ss << " dist=" << v.gains.distance
                                        << " pan=" << v.gains.pan
                                        << " xyz=(" << v.position.x << "," << v.position.y
-                                       << "," << v.position.z << ")";
+                                       << "," << v.position.z << ")"
+                                       << " range=(" << v.minDistance << ".." << v.maxDistance
+                                       << ",r=" << v.rolloffFactor << ")";
                                 }
                                 if (v.loop) ss << " [loop]";
                                 if (v.paused) ss << " [paused]";

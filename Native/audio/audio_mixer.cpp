@@ -620,6 +620,59 @@ bool SoftwareAudioMixer::setVoicePositional(VoiceHandle handle,
     return false;
 }
 
+bool SoftwareAudioMixer::setVoiceRange(VoiceHandle handle,
+                                       float minDistance,
+                                       float maxDistance,
+                                       float rolloffFactor) noexcept {
+    if (handle == kInvalidVoice ||
+        !std::isfinite(minDistance) || !std::isfinite(maxDistance) ||
+        !std::isfinite(rolloffFactor) ||
+        minDistance < 0.0f || maxDistance <= minDistance ||
+        rolloffFactor < 0.0f) {
+        return false;
+    }
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.minDistance = minDistance;
+            v.params.maxDistance = maxDistance;
+            v.params.rolloffFactor = rolloffFactor;
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            return true;
+        }
+    }
+    return false;
+}
+
+float SoftwareAudioMixer::voiceMinDistance(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0f;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.minDistance;
+        }
+    }
+    return 0.0f;
+}
+
+float SoftwareAudioMixer::voiceMaxDistance(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0f;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.maxDistance;
+        }
+    }
+    return 0.0f;
+}
+
+float SoftwareAudioMixer::voiceRolloffFactor(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0f;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.rolloffFactor;
+        }
+    }
+    return 0.0f;
+}
+
 bool SoftwareAudioMixer::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     if (handle == kInvalidVoice || !std::isfinite(seconds)) return false;
     for (auto& v : voices_) {
@@ -682,6 +735,9 @@ std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
         snap.baseGain = v.params.baseGain;
         snap.playbackRate = v.params.playbackRate;
         snap.position = v.params.position;
+        snap.minDistance = v.params.minDistance;
+        snap.maxDistance = v.params.maxDistance;
+        snap.rolloffFactor = v.params.rolloffFactor;
         snap.gains = v.cachedGains;
         snap.frameCursor = v.frameCursor;
         snap.totalFrames = v.clip->pcm.size();

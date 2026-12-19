@@ -1378,3 +1378,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 72)
 - Build `2417` (`Run-AudioHud.ps1 -Action build -Num 2417`): built Release x64 targets cleanly (`Exit=0`, `11.61s`).
 - Full CTest `2418` (no filter, 82 tests): `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
+
+## Implemented (Turn 73)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setVoiceRange(handle, minDistance, maxDistance, rolloffFactor)`, `voiceMinDistance(handle)`, `voiceMaxDistance(handle)`, and `voiceRolloffFactor(handle)` with default no-op implementations, plus `VoiceSnapshot::minDistance`, `VoiceSnapshot::maxDistance`, and `VoiceSnapshot::rolloffFactor`.
+- Implemented live 3D attenuation range and rolloff updates in `SoftwareAudioMixer` (rejects `kInvalidVoice`, non-finite values, `minDistance < 0`, `maxDistance <= minDistance`, `rolloffFactor < 0`, and unknown handles; immediately recomputes `cachedGains` via `computeSpatialGains`). Forwarded all four methods under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND RANGE <id> <min> <max> [rolloff]` console command in `SoundRuntime::executeConsoleCommand()`, updated `formatSoundHelp()`, and emitted `range=(min..max,r=rolloff)` for positional voices in `SOUND INFO <id>`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoiceRange()` covering `NullAudioBackend` no-ops, input validation, live attenuation silence when shrinking `maxDistance`, loudness boost when expanding `minDistance`, `VoiceSnapshot` range fields, and `SoundRuntime` `sound range` / `sound info range` / `sound help` commands and error handling.
+
+## Verification (Turn 73)
+- Build `2420` (`Run-AudioHud.ps1 -Action build -Num 2420`): built Release x64 targets cleanly (`Exit=0`, `3.6s`).
+- Full CTest `2421` (no filter, 82 tests): `82/82` passed (`100%`, `23.50 sec`, `Exit=0`).

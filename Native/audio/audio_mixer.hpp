@@ -198,6 +198,9 @@ struct VoiceSnapshot {
     float baseGain = 0.0f;
     float playbackRate = 1.0f;
     Vec3 position{};
+    float minDistance = 2.0f;
+    float maxDistance = 120.0f;
+    float rolloffFactor = 1.0f;
     SpatialGainResult gains{};
     double frameCursor = 0.0;
     std::size_t totalFrames = 0;
@@ -279,6 +282,24 @@ public:
         return false;
     }
 
+    // Update 3D attenuation range [minDistance, maxDistance] and rolloffFactor
+    // on a live voice and recompute spatial gains immediately.
+    virtual bool setVoiceRange(VoiceHandle /*handle*/,
+                               float /*minDistance*/,
+                               float /*maxDistance*/,
+                               float /*rolloffFactor*/ = 1.0f) noexcept {
+        return false;
+    }
+    virtual float voiceMinDistance(VoiceHandle /*handle*/) const noexcept {
+        return 0.0f;
+    }
+    virtual float voiceMaxDistance(VoiceHandle /*handle*/) const noexcept {
+        return 0.0f;
+    }
+    virtual float voiceRolloffFactor(VoiceHandle /*handle*/) const noexcept {
+        return 0.0f;
+    }
+
     // Seek a live voice to a playback position in seconds (clamped for non-looping,
     // wrapped modulo clip length for looping).
     virtual bool setVoicePositionSec(VoiceHandle /*handle*/, double /*seconds*/) noexcept {
@@ -353,6 +374,13 @@ public:
     bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
     Vec3 voicePosition(VoiceHandle handle) const noexcept override;
     bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
+    bool setVoiceRange(VoiceHandle handle,
+                       float minDistance,
+                       float maxDistance,
+                       float rolloffFactor = 1.0f) noexcept override;
+    float voiceMinDistance(VoiceHandle handle) const noexcept override;
+    float voiceMaxDistance(VoiceHandle handle) const noexcept override;
+    float voiceRolloffFactor(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;

@@ -72,6 +72,13 @@ public:
     bool setVoicePosition(VoiceHandle handle, const Vec3& position) noexcept override;
     Vec3 voicePosition(VoiceHandle handle) const noexcept override;
     bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
+    bool setVoiceRange(VoiceHandle handle,
+                       float minDistance,
+                       float maxDistance,
+                       float rolloffFactor = 1.0f) noexcept override;
+    float voiceMinDistance(VoiceHandle handle) const noexcept override;
+    float voiceMaxDistance(VoiceHandle handle) const noexcept override;
+    float voiceRolloffFactor(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;
