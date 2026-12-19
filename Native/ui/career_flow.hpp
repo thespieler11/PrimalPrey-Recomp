@@ -447,6 +447,7 @@ public:
         if (!hasNonWhitespace(profile.name)) {
             return TransitionResult::fail("hunter name must not be empty");
         }
+        profile.name = std::string(trimAscii(profile.name));
         profile.unlockedEpisode.clamp();
         profile.equippedWeaponId = std::string(trimAscii(profile.equippedWeaponId));
         std::vector<std::string> cleanWeaponIds;
@@ -649,13 +650,13 @@ public:
             return TransitionResult::fail("no contract selected");
         }
         HuntBriefingData b;
-        b.hunterName = activeProfile_->name;
-        b.contractObjectName = selectedContract_->objectName;
-        b.contractDisplayName = selectedContract_->displayName;
-        b.description = selectedContract_->description;
-        b.dinoDesc = selectedContract_->dinoDesc;
-        b.mapName = selectedContract_->mapName;
-        b.timeOfDay = selectedContract_->timeOfDay;
+        b.hunterName = std::string(trimAscii(activeProfile_->name));
+        b.contractObjectName = std::string(trimAscii(selectedContract_->objectName));
+        b.contractDisplayName = std::string(trimAscii(selectedContract_->displayName));
+        b.description = std::string(trimAscii(selectedContract_->description));
+        b.dinoDesc = std::string(trimAscii(selectedContract_->dinoDesc));
+        b.mapName = std::string(trimAscii(selectedContract_->mapName));
+        b.timeOfDay = std::string(trimAscii(selectedContract_->timeOfDay));
         b.rewardCredits = selectedContract_->rewardCredits;
         b.winTimeSeconds = selectedContract_->winTime;
         b.equippedWeaponId = std::string(trimAscii(activeProfile_->equippedWeaponId));
@@ -689,6 +690,7 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
+        outcome.missionObjectName = std::string(trimAscii(outcome.missionObjectName));
         if (outcome.succeeded) {
             if (outcome.prizeMoney > 0) {
                 constexpr std::int64_t kMaxI64 = std::numeric_limits<std::int64_t>::max();
@@ -702,20 +704,18 @@ public:
                         ? kMaxI64
                         : activeProfile_->totalEarned + prize;
             }
-            if (const std::string_view missionTrimmed = trimAscii(outcome.missionObjectName);
-                !missionTrimmed.empty()) {
-                activeProfile_->completedMissions.emplace(missionTrimmed);
+            if (!outcome.missionObjectName.empty()) {
+                activeProfile_->completedMissions.insert(outcome.missionObjectName);
             }
         }
         if (outcome.trophy.has_value() && hasNonWhitespace(outcome.trophy->species)) {
-            TrophyRecord trophy = *outcome.trophy;
-            trophy.species = std::string(trimAscii(trophy.species));
-            trophy.sex = hasNonWhitespace(trophy.sex)
-                             ? std::string(trimAscii(trophy.sex))
-                             : std::string("unknown");
-            trophy.mapName = std::string(trimAscii(trophy.mapName));
-            trophy.missionName = std::string(trimAscii(trophy.missionName));
-            activeProfile_->trophies.push_back(std::move(trophy));
+            outcome.trophy->species = std::string(trimAscii(outcome.trophy->species));
+            outcome.trophy->sex = hasNonWhitespace(outcome.trophy->sex)
+                                      ? std::string(trimAscii(outcome.trophy->sex))
+                                      : std::string("unknown");
+            outcome.trophy->mapName = std::string(trimAscii(outcome.trophy->mapName));
+            outcome.trophy->missionName = std::string(trimAscii(outcome.trophy->missionName));
+            activeProfile_->trophies.push_back(*outcome.trophy);
         }
         lastOutcome_ = std::move(outcome);
         return transitionTo(ScreenId::PostHuntSummary);

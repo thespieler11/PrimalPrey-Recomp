@@ -15790,6 +15790,75 @@ void testDiffProfileStatesAsciiTrimming() {
                 "profile-diff-trim: real additions are reported trimmed");
 }
 
+void testCareerFlowAsciiTrimming() {
+    using pp::ui::CareerCatalog;
+    using pp::ui::CareerFlow;
+    using pp::ui::ContractEntry;
+    using pp::ui::HunterProfileState;
+    using pp::ui::PostHuntOutcome;
+    using pp::ui::ScreenId;
+    using pp::ui::TrophyRecord;
+
+    CareerCatalog catalog;
+    ContractEntry contract;
+    contract.objectName = "  Mission11  ";
+    contract.displayName = "   \t  ";
+    contract.description = "  Hunt a raptor  ";
+    contract.dinoDesc = "\tVelociraptor\r\n";
+    contract.mapName = "  Jungle  ";
+    contract.timeOfDay = "  06:30  ";
+    contract.rewardCredits = 300;
+    contract.winTime = 120;
+    catalog.contracts.push_back(contract);
+
+    CareerFlow flow;
+    HunterProfileState hunter;
+    hunter.name = "  Dakota  ";
+    hunter.ownedWeapons.insert("rifle_1");
+    hunter.equippedWeaponId = "  rifle_1  ";
+    pp::require(flow.selectProfile(hunter).ok, "career-trim: selectProfile succeeds");
+    pp::require(flow.activeProfile()->name == "Dakota",
+                "career-trim: activeProfile name is trimmed");
+
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok,
+                "career-trim: enter ContractSelect");
+    pp::require(flow.selectContract(catalog, "Mission11").ok,
+                "career-trim: selectContract finds padded contract");
+    pp::require(flow.enterHuntBriefing().ok, "career-trim: enterHuntBriefing succeeds");
+
+    const auto& briefing = *flow.currentBriefing();
+    pp::require(briefing.hunterName == "Dakota" &&
+                    briefing.contractObjectName == "Mission11" &&
+                    briefing.contractDisplayName.empty() &&
+                    briefing.description == "Hunt a raptor" &&
+                    briefing.dinoDesc == "Velociraptor" &&
+                    briefing.mapName == "Jungle" &&
+                    briefing.timeOfDay == "06:30",
+                "career-trim: HuntBriefingData strings trimmed and blank displayName cleared");
+
+    pp::require(flow.transitionTo(ScreenId::Loading).ok &&
+                    flow.transitionTo(ScreenId::InHunt).ok,
+                "career-trim: advance to InHunt");
+
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "  Mission11  ";
+    outcome.prizeMoney = 300;
+    outcome.trophy = TrophyRecord{"  Raptor  ", "  \t  ", 180, "  Jungle  ", "  Mission11  "};
+    pp::require(flow.finishHunt(outcome).ok, "career-trim: finishHunt succeeds");
+
+    pp::require(flow.lastOutcome()->missionObjectName == "Mission11",
+                "career-trim: lastOutcome missionObjectName trimmed");
+    pp::require(flow.activeProfile()->completedMissions.count("Mission11") == 1u,
+                "career-trim: completedMissions stores trimmed mission name");
+    pp::require(flow.lastOutcome()->trophy.has_value() &&
+                    flow.lastOutcome()->trophy->species == "Raptor" &&
+                    flow.lastOutcome()->trophy->sex == "unknown" &&
+                    flow.lastOutcome()->trophy->mapName == "Jungle" &&
+                    flow.lastOutcome()->trophy->missionName == "Mission11",
+                "career-trim: lastOutcome trophy fields trimmed and blank sex defaulted");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15932,6 +16001,7 @@ int main(int argc, char** argv) {
         testTrophyViewModelAsciiTrimming();
         testTrophyRoomExportAndInfoCardAsciiTrimming();
         testDiffProfileStatesAsciiTrimming();
+        testCareerFlowAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

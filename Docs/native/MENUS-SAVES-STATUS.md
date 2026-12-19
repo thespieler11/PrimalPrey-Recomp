@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6054`: all targets compiled and linked cleanly (`Exit=0`, `11.00s`).
+- Full CTest run `6055`: **81/81 passed (100%)** (`21.74 sec`; `menus_saves_synthetic` `2.99 sec`).
+- Earlier runs: `6052` (build OK, `10.88s`), `6053` (`menus_saves_synthetic` failed: caught existing test expecting `contractDisplayName` to remain empty when blank so `buildHuntBriefingView` falls back to `"Hunt Briefing"`; removed fallback from `CareerFlow::enterHuntBriefing` while keeping ASCII trimming before `6054`).
 - Build `6050`: all targets compiled and linked cleanly (`Exit=0`, `11.23s`).
 - Full CTest run `6051`: **81/81 passed (100%)** (`23.29 sec`; `menus_saves_synthetic` `2.91 sec`).
 - Build `6048`: all targets compiled and linked cleanly (`Exit=0`, `10.64s`).
