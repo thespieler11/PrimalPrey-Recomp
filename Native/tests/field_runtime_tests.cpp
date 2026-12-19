@@ -5689,6 +5689,10 @@ OBJECT TestDino:Dinosaur
     //     0x004C5A0C), AudioCueRouter::computeVoiceSpatialGain, and FootSound cap helper (0x0044A4B6).
     {
         const pp::AudioSpatialParams defParams{};
+        FR_REQUIRE(defParams.minDistance == pp::kOriginalSound3DMinDistance);
+        FR_REQUIRE(defParams.minDistance == 1.0f);
+        FR_REQUIRE(pp::kOriginalSound3DMaxDistance == 1.0e9f);
+        FR_REQUIRE(pp::kOriginalSound3DConeAngleDeg == 360);
         FR_REQUIRE(defParams.maxDistance == pp::kSoundCullDistance);
         FR_REQUIRE(defParams.maxDistance == 400.0f);
 
@@ -6143,6 +6147,13 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(activeParams.g, pp::d3d11::kNightVisionOverlayG, 1e-6f);
         FR_REQUIRE_NEAR(activeParams.b, pp::d3d11::kNightVisionOverlayB, 1e-6f);
         FR_REQUIRE_NEAR(activeParams.alpha, pp::d3d11::kNightVisionOverlayAlpha, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionOverlayR, 0.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionOverlayG, 1.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionOverlayB, 0.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionLightR, 0.5f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionLightG, 1.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionLightB, 0.5f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::d3d11::kNightVisionLightRange, 500.0f, 1e-6f);
 #endif
 
         const pp::ZoneMap map = buildSyntheticOutdoorZone();

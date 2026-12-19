@@ -546,13 +546,24 @@ inline bool isValidFieldScreenFlashParams(const FieldScreenFlashParams& p) noexc
     return inUnit(p.r) && inUnit(p.g) && inUnit(p.b) && inUnit(p.alpha);
 }
 
-// PLACEHOLDER: pending PrimalPrey.exe parity — exact SDENightVision tint/alpha curve not yet
-// recovered from the original binary; SPlayer::vtable[22] (0x004B3D1A, vt=0x005C43A0) activates
-// optics vision mode 2 ([player+0x270]) when NightVisionBinocs are active during hour < 5.0f ||
-// hour > 18.0f.
-inline constexpr float kNightVisionOverlayR = 0.08f;
-inline constexpr float kNightVisionOverlayG = 0.85f;
-inline constexpr float kNightVisionOverlayB = 0.16f;
+// SDENightVision::vtable[13] (0x0044291D, vt=0x005C1C24) calls SD3D6Parser::vtable[135]
+// (0x005131F0, vt=0x005C4AE4) to enable night vision and vtable[136] (0x005132A0) to disable it.
+// vtable[135] saves [this+0x268..0x270] into [this+0x4854..0x485c] and forces the renderer tint
+// RGB to pure green (0.0f, 1.0f, 0.0f) (0x00513281..0x00513291), sets [this+0x472f9] = 1 and
+// [this+0x472f8] = 0x00 (restored to 0x80 at 0x005132DD), and submits a downward directional light
+// (type 3, dir (0, -1, 0), range 500.0f, RGB (0.5f, 1.0f, 0.5f)) via vtable[0x1a8]
+// (0x00513219..0x00513251).
+inline constexpr float kNightVisionOverlayR = 0.0f;
+inline constexpr float kNightVisionOverlayG = 1.0f;
+inline constexpr float kNightVisionOverlayB = 0.0f;
+// Directional light constants submitted by SD3D6Parser::vtable[135] (0x00513219..0x00513241).
+inline constexpr float kNightVisionLightR = 0.5f;
+inline constexpr float kNightVisionLightG = 1.0f;
+inline constexpr float kNightVisionLightB = 0.5f;
+inline constexpr float kNightVisionLightRange = 500.0f;
+// PLACEHOLDER: pending PrimalPrey.exe parity — original binary overrides the renderer RGB tint
+// and adds a directional light rather than drawing a translucent alpha quad; alpha is kept for
+// our full-screen overlay approximation until the tint/light path is hooked into scene lighting.
 inline constexpr float kNightVisionOverlayAlpha = 0.28f;
 
 inline FieldScreenFlashParams makeNightVisionOverlayParams(bool nightVisionActive,

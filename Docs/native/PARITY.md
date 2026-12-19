@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SD3D6Parser` night-vision tint/light constants & `SDXSound3DBuffer` 3D defaults)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDENightVision::vtable[13]` (`0x0044291D`, vt `0x005C1C24`) dispatches through `0x0047094F()->0x00408DB0()` (`[this+0x10]`) to `SD3D6Parser::vtable[135]` (`0x005131F0`, vt `0x005C4AE4`) to enable night vision and `vtable[136]` (`0x005132A0`) to disable it.
+  - `SD3D6Parser::vtable[135]` (`0x005131F0..0x0051329C`): sets `[this+0x472f9] = 1`, `[this+0x472f8] = 0x00`, saves `[this+0x268..0x270]` into `[this+0x4854..0x485c]`, forces renderer tint RGB to `(0.0f, 1.0f, 0.0f)` (`0x00513281..0x00513291`), and submits a directional light (type `3`, dir `(0, -1, 0)`, range `500.0f`, RGB `(0.5f, 1.0f, 0.5f)`) via `vtable[0x1a8]` (`0x00513219..0x00513251`). `vtable[136]` restores `[this+0x268..0x270]`, sets `[this+0x472f9] = 0`, removes the light via `vtable[0x1ac]`, and restores `[this+0x472f8] = 0x80`.
+  - `SDXSound3DBuffer` constructor (`0x005922D0`, vt `0x005C7B6C`): sets `[this+0x9c] = 360` (`0x168`) inside cone angle deg (`0x005922EC`), `[this+0xa0] = 360` outside cone angle deg (`0x00592315`), `[this+0xa8] = 1.0e9f` (`0x4e6e6b28`, `DS3D_DEFAULTMAXDISTANCE`, `0x0059231B`), and `[this+0xac] = 1.0f` (`0x3f800000`, `DS3D_DEFAULTMINDISTANCE`, `0x00592325`).
+  - Also noted in `SClientPhysics` (`0x0042AEBD..0x0042B3BE`, for follow-up): `[ebp-0x20]=10.0f` (`0x5c16b8`), `[ebp-0x10]=5.0f` (`0x5c16b4`), `Crouching` (`0x411000`) scales lean/tilt factor to `0.3f` vs `0.5f` with `40.0f` rate (`0x0042AF90..0x0042AFB1`), and water depth helper `0x0042B29F` ramps between `50.0f` and `70.0f` (`100*0.7f`).
+- **Changed:**
+  - `Native/renderer/field_reticle.hpp`: replaced placeholder `kNightVisionOverlayR/G/B` (`0.08, 0.85, 0.16`) with `(0.0f, 1.0f, 0.0f)` and added `kNightVisionLightR/G/B` (`0.5f, 1.0f, 0.5f`) and `kNightVisionLightRange` (`500.0f`). Kept `kNightVisionOverlayAlpha` (`0.28f`) marked as placeholder for the translucent overlay approximation.
+  - `Native/core/audio_router.hpp`: added `kOriginalSound3DMinDistance` (`1.0f`), `kOriginalSound3DMaxDistance` (`1.0e9f`), and `kOriginalSound3DConeAngleDeg` (`360`); replaced `AudioSpatialParams::minDistance` placeholder (`8.0f`) with `kOriginalSound3DMinDistance` (`1.0f`). Kept `rolloffFactor` (`1.0f`) marked as placeholder pending `SetRolloffFactor` call-site isolation.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions for `kNightVisionOverlayR/G/B`, `kNightVisionLightR/G/B/Range`, and default `AudioSpatialParams::minDistance` / cone / max constants.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3054` (`x64 Release build`): `Exit=0`, `25.04s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3055` (`x64 Release test`): `Exit=0`, `21.13s` (`21.06s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Win32 `Release` build/test deferred this turn due to sibling-lane `unity.lock` contention (`pp-audio-hud`); live hardware night-vision tint/light rendering parity and `SetRolloffFactor` call site remain open.
+
 ## 2026-12-19 (Port `SDinosaur::vtable[37]` foam & tranq slowdown multipliers + Win32 `3046`/`3047` baseline)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SDinosaur::vtable[36]` (`0x00449BA1`): `"TranqPoints"` -> `int [this+0x38c]` (`0x00449C57..0x00449C72`), `"FoamPoints"` -> `int [this+0x394]` (`0x00449D38..0x00449D53`).

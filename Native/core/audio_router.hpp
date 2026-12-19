@@ -117,14 +117,24 @@ struct AudioListenerState {
     }
 };
 
+// SDXSound3DBuffer constructor defaults (exe 0x005922D0, vt=0x005C7B6C):
+//   [this+0x9c] = 360 (0x168) inside cone angle deg (0x005922EC)
+//   [this+0xa0] = 360 (0x168) outside cone angle deg (0x00592315)
+//   [this+0xa8] = 1.0e9f (0x4e6e6b28, DS3D_DEFAULTMAXDISTANCE) (0x0059231B)
+//   [this+0xac] = 1.0f   (0x3f800000, DS3D_DEFAULTMINDISTANCE) (0x00592325)
+inline constexpr float kOriginalSound3DMinDistance = 1.0f;
+inline constexpr float kOriginalSound3DMaxDistance = 1.0e9f;
+inline constexpr int kOriginalSound3DConeAngleDeg = 360;
+
 struct AudioSpatialParams {
-    // PLACEHOLDER: pending PrimalPrey.exe parity — DirectSound3D SetMinDistance / rolloffFactor
-    // values not yet extracted from binary.
-    float minDistance = 8.0f;
+    // Matches SDXSound3DBuffer default [this+0xac] = 1.0f (exe 0x00592325).
+    float minDistance = kOriginalSound3DMinDistance;
     // Aligned with kSoundCullDistance (400.0f, exe 0x004C59C0 / 0x004C5A0C, .rdata 0x005C1634)
     // and SSound::Create3DBuffer DSBCAPS_MUTE3DATMAXDISTANCE (0x004C48DB) so default spatial
     // attenuation does not hard-mute voices inside (240, 400] before dispatch culling.
     float maxDistance = kSoundCullDistance;
+    // PLACEHOLDER: pending PrimalPrey.exe parity — SetRolloffFactor call site not yet isolated;
+    // 1.0f matches DirectSound3D default DS3D_DEFAULTROLLOFFFACTOR.
     float rolloffFactor = 1.0f;
 };
 
