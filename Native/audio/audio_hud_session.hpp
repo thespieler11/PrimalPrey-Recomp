@@ -52,6 +52,10 @@ struct AudioHudStepResult {
     pp::hud::HudFrameOutput hudFrame{};
     std::vector<CuePlayResult> soundEvents;
     std::vector<CuePlayResult> callBoxSoundEvents;
+    float hurtFlashRemainingSec = 0.0f;
+    float stunTimerSec = 0.0f;
+    const char* itemUsedDialogKey = nullptr;
+    std::uint32_t itemUsedDialogMs = 0u;
 };
 
 // Unified headless M5 Audio + HUD session coordinator tying together:

@@ -2157,3 +2157,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2555`: failed compile (`CuePlayResult` has no `cueName` member).
 - Build `2556` (`Run-AudioHud.ps1 -Action build -Num 2556`): rebuilt cleanly checking `!isEquipped()` and `deadStep.callBoxSoundEvents.empty()` (`Exit=0`, `4.03s`).
 - Full CTest `2557` (no filter, 82 tests): `82/82` passed (`100%`, `22.57 sec`, `Exit=0`).
+
+## Implemented (Turn 118)
+- `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`:
+  - Exposed `hurtFlashRemainingSec`, `stunTimerSec`, `itemUsedDialogKey`, and `itemUsedDialogMs` directly on `AudioHudStepResult` and populated them at the end of `AudioHudSession::step()` so callers get a single complete frame snapshot without polling four separate getters.
+  - Gated `AudioHudSession::reclaimDinoBait()` and `AudioHudSession::reclaimStasisMine()` on `isPlayerDeadState(playerAnimState_)` (returning `ReclaimResult{0, -1, 0u, remainingCount}` without mutating state or incrementing `stats_.deployablesReclaimed`), matching `deployDinoBait()` / `deployStasisMine()`. Left `detonateStasisMine()` ungated so an already-armed mine can still detonate in the world after player death.
+  - Added live timer fields (`stun=`, `flash=`, `itemUsedMs=`) to `AudioHudSession::formatStatus()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify `AudioHudStepResult` dialog decay/expiry/death-clear fields, `formatStatus()` timer fields, dead-state reclaim gating for both bait and stasis mine, and post-death detonation of an already-armed stasis mine.
+
+## Verification (Turn 118)
+- Build `2560` (`Run-AudioHud.ps1 -Action build -Num 2560`): built Release x64 targets cleanly (`Exit=0`, `4.61s`).
+- Full CTest `2561` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).

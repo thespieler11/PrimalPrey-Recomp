@@ -7729,14 +7729,18 @@ void testSessionDeployableLifecycle() {
               session.lastItemUsedDialogKey() != nullptr,
           "lifecycle opens itemuseddialog on empty mine deploy");
 
-    session.step(snap, 2.0);
+    const auto stepDecay = session.step(snap, 2.0);
     check(session.lastItemUsedDialogMs() == 3000u &&
-              session.lastItemUsedDialogKey() != nullptr,
+              session.lastItemUsedDialogKey() != nullptr &&
+              stepDecay.itemUsedDialogMs == 3000u &&
+              stepDecay.itemUsedDialogKey != nullptr,
           "lifecycle decays itemuseddialog timer by elapsed dt");
 
-    session.step(snap, 3.5);
+    const auto stepExpire = session.step(snap, 3.5);
     check(session.lastItemUsedDialogMs() == 0u &&
-              session.lastItemUsedDialogKey() == nullptr,
+              session.lastItemUsedDialogKey() == nullptr &&
+              stepExpire.itemUsedDialogMs == 0u &&
+              stepExpire.itemUsedDialogKey == nullptr,
           "lifecycle clears itemuseddialog when timer expires");
 
     // 3. Detonate clears handle/timer/position and plays ws-mine-explosion once.
@@ -7775,8 +7779,11 @@ void testSessionDeployableLifecycle() {
     check(!emptyBeforeDeath.plan.allowed && session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs,
           "lifecycle opens itemuseddialog before lethal hit check");
     const std::string statusMineArmed = session.formatStatus();
-    check(statusMineArmed.find("mineArmed=1") != std::string::npos,
-          "lifecycle formatStatus reports mineArmed=1 when deployed");
+    check(statusMineArmed.find("mineArmed=1") != std::string::npos &&
+              statusMineArmed.find("stun=") != std::string::npos &&
+              statusMineArmed.find("flash=") != std::string::npos &&
+              statusMineArmed.find("itemUsedMs=5000") != std::string::npos,
+          "lifecycle formatStatus reports mineArmed=1 and live timer fields");
 
     session.applyPlayerProjectileHit(0.1f, false, 1000.0f, 0, true, 0, 0);
     check(isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
@@ -7792,6 +7799,17 @@ void testSessionDeployableLifecycle() {
               session.lastItemUsedDialogKey() == nullptr,
           "lifecycle gates bait and stasis mine deploys when player is dead");
 
+    const std::size_t reclaimedBeforeDead = session.stats().deployablesReclaimed;
+    const auto deadReclaimBait = session.reclaimDinoBait(0xAAAAu);
+    const auto deadReclaimMine = session.reclaimStasisMine();
+    check(deadReclaimBait.returnValue == 0 &&
+              deadReclaimBait.newCount == 2 &&
+              deadReclaimMine.returnValue == 0 &&
+              deadReclaimMine.newCount == 0 &&
+              session.stasisMineState().handle == 0x9999u &&
+              session.stats().deployablesReclaimed == reclaimedBeforeDead,
+          "lifecycle gates bait and stasis mine reclaim when player is dead");
+
     const std::size_t beepsBeforeDeadStep = session.stats().stasisMineBeeps;
     session.executeConsoleCommand("usecallbox 1");
     session.executeConsoleCommand("callbox use");
@@ -7804,9 +7822,19 @@ void testSessionDeployableLifecycle() {
               deadStep.hudFrame.equipmentUseEvents.empty() &&
               !session.hud().callBox().isEquipped() &&
               deadStep.callBoxSoundEvents.empty() &&
+              deadStep.hurtFlashRemainingSec == 0.0f &&
+              deadStep.stunTimerSec == 0.0f &&
+              deadStep.itemUsedDialogMs == 0u &&
+              deadStep.itemUsedDialogKey == nullptr &&
               session.stats().stasisMineBeeps == beepsBeforeDeadStep &&
               !session.sound().weaponLoop().isActive(),
           "lifecycle gates HUD equipment, triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
+
+    // An armed stasis mine stays armed in the world and can still detonate after player death.
+    const auto postDeathDet = session.detonateStasisMine(minePos);
+    check(postDeathDet.size() == 1 && postDeathDet[0].ok() &&
+              session.stasisMineState().handle == 0u,
+          "lifecycle allows already-armed stasis mine to detonate after player death");
 
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&

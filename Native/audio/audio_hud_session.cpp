@@ -186,6 +186,10 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         }
     }
 
+    out.hurtFlashRemainingSec = playerHurtFlashRemainingSec_;
+    out.stunTimerSec = playerStunTimerSec_;
+    out.itemUsedDialogKey = lastItemUsedDialogKey_;
+    out.itemUsedDialogMs = lastItemUsedDialogMs_;
     return out;
 }
 
@@ -366,12 +370,18 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
 }
 
 pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHandle) noexcept {
+    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+        return pp::hud::ReclaimResult{0, -1, 0u, dinoBait_.remainingCount};
+    }
     const pp::hud::ReclaimResult res = pp::hud::reclaimDinoBait(dinoBait_, targetHandle);
     ++stats_.deployablesReclaimed;
     return res;
 }
 
 pp::hud::ReclaimResult AudioHudSession::reclaimStasisMine() noexcept {
+    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+        return pp::hud::ReclaimResult{0, -1, 0u, stasisMine_.remainingCount};
+    }
     const pp::hud::ReclaimResult res = pp::hud::reclaimStasisMine(stasisMine_);
     stasisMinePosition_ = Vec3{};
     stasisMineBeepTimerSec_ = 0.0f;
@@ -511,7 +521,10 @@ std::string AudioHudSession::formatStatus() const {
     oss << "AudioHudSession: " << formatStats()
         << " bait=" << dinoBait_.remainingCount
         << " mines=" << stasisMine_.remainingCount
-        << " mineArmed=" << (stasisMine_.handle != 0u ? 1 : 0) << "\n";
+        << " mineArmed=" << (stasisMine_.handle != 0u ? 1 : 0)
+        << " stun=" << playerStunTimerSec_
+        << " flash=" << playerHurtFlashRemainingSec_
+        << " itemUsedMs=" << lastItemUsedDialogMs_ << "\n";
     oss << hud_.formatStatus() << "\n";
     oss << sound_.formatSoundStatus();
     return oss.str();
