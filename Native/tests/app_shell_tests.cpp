@@ -8380,6 +8380,197 @@ void testShellHostMalformedIniFallbackWithPresetAndCli() {
     fs::remove(badIni, ec);
 }
 
+void testShellControllerPauseSettingsDistinctBindingsPreservesDirtyEdits() {
+    using namespace pp::app;
+
+    ShellController ctrl;
+    ContractSelection c{};
+    c.contractId = "pause_distinct_dirty";
+    c.title = "Pause Distinct Dirty";
+    c.zoneFile = "PauseZone.zon";
+    CHECK(ctrl.shell().router().selectContract(c) == TransitionResult::Ok);
+    CHECK(ctrl.shell().router().startLoad() == TransitionResult::Ok);
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    CHECK(ctrl.shell().router().consumeInputRelease());
+    ctrl.syncAfterExternalTransition();
+
+    // Configure distinct Pause (Start) and Cancel (East) bindings with no shared keys.
+    auto& binds = ctrl.shell().controls().bindings();
+    binds.bindKey(AppAction::Pause, AppKey::None, false);
+    binds.bindKey(AppAction::Pause, AppKey::None, true);
+    binds.bindMouse(AppAction::Pause, AppMouseBtn::None);
+    binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+    binds.bindKey(AppAction::Cancel, AppKey::None, false);
+    binds.bindKey(AppAction::Cancel, AppKey::None, true);
+    binds.bindMouse(AppAction::Cancel, AppMouseBtn::None);
+    binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+    CHECK(!ctrl.pauseAndCancelShareBinding());
+
+    // Enter PauseMenu via Pause action.
+    RawFrameInput pauseDown{};
+    pauseDown.focused = true;
+    pauseDown.padConnected = true;
+    pauseDown.setPad(AppPadBtn::Start, true);
+    const auto enterPause = ctrl.advanceFrame(1.0 / 60.0, pauseDown, [](double, const FrameInputSnapshot&) {});
+    CHECK(enterPause.stateAfter == AppState::PauseMenu);
+    CHECK(!ctrl.isSettingsOpen());
+
+    // Release Start before opening settings overlay.
+    RawFrameInput idle{};
+    idle.focused = true;
+    (void)ctrl.advanceFrame(1.0 / 60.0, idle, [](double, const FrameInputSnapshot&) {});
+
+    // Open settings overlay and create a dirty SettingsMenuModel edit.
+    CHECK(ctrl.activateMenuItemId("settings"));
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(ctrl.shouldSuppressPauseToggle());
+
+    SettingsMenuModel model;
+    model.syncFromShell(ctrl.shell());
+    const float origFov = ctrl.shell().display().verticalFovDegrees;
+    model.setVerticalFovDegrees(origFov + 10.0f);
+    CHECK(model.isDirty());
+
+    // Pressing distinct Pause (Start) while settings overlay is open is suppressed
+    // and must neither unpause nor trigger Cancel nor clear dirty edits.
+    const auto suppressed = ctrl.advanceFrame(1.0 / 60.0, pauseDown, [](double, const FrameInputSnapshot&) {});
+    CHECK(suppressed.pauseToggleSuppressed);
+    CHECK(!suppressed.cancelled);
+    CHECK(suppressed.stateAfter == AppState::PauseMenu);
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(model.isDirty());
+
+    // Pressing Cancel (East) closes the settings overlay while staying in PauseMenu
+    // and preserves external SettingsMenuModel dirty edits until explicit apply/revert.
+    RawFrameInput cancelDown{};
+    cancelDown.focused = true;
+    cancelDown.padConnected = true;
+    cancelDown.setPad(AppPadBtn::East, true);
+    const auto closed = ctrl.advanceFrame(1.0 / 60.0, cancelDown, [](double, const FrameInputSnapshot&) {});
+    CHECK(closed.cancelled);
+    CHECK(closed.stateAfter == AppState::PauseMenu);
+    CHECK(!ctrl.isSettingsOpen());
+    CHECK(model.isDirty());
+    CHECK(approxEq(ctrl.shell().display().verticalFovDegrees, origFov));
+
+    // Explicit revert discards dirty edits; explicit apply commits a new edit.
+    model.revert();
+    CHECK(!model.isDirty());
+    model.setVerticalFovDegrees(origFov + 15.0f);
+    CHECK(model.isDirty());
+    CHECK(model.apply(ctrl.shell()));
+    CHECK(!model.isDirty());
+    CHECK(approxEq(ctrl.shell().display().verticalFovDegrees, origFov + 15.0f));
+
+    // Now that the overlay is closed, pressing Pause resumes LiveHunt.
+    (void)ctrl.advanceFrame(1.0 / 60.0, idle, [](double, const FrameInputSnapshot&) {});
+    const auto resumed = ctrl.advanceFrame(1.0 / 60.0, pauseDown, [](double, const FrameInputSnapshot&) {});
+    CHECK(!resumed.pauseToggleSuppressed);
+    CHECK(resumed.stateAfter == AppState::LiveHunt);
+}
+
+void testWin32RawMouseCountsScaleAndMouseMoveIndependence() {
+    using namespace pp::app;
+
+    Win32InputAccumulator acc;
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+    // Reject NaN/Inf by resetting to 1.0f and clamp out-of-range scales to [0.05, 10.0].
+    acc.setRawMouseScale(0.001f);
+    CHECK(approxEq(acc.rawMouseScale(), 0.05f));
+    acc.setRawMouseScale(250.0f);
+    CHECK(approxEq(acc.rawMouseScale(), 10.0f));
+    acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+    acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+    acc.setRawMouseScale(-std::numeric_limits<float>::infinity());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+    auto packMousePos = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        const std::uint32_t ux = static_cast<std::uint16_t>(x);
+        const std::uint32_t uy = static_cast<std::uint16_t>(y);
+        return static_cast<std::intptr_t>(ux | (uy << 16u));
+    };
+
+    // Anchor WM_MOUSEMOVE at (100, 100); first move records anchor without adding delta.
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(100, 100)));
+
+    // Raw mouse counts are scaled by rawMouseScale (2.0f) and flip Y (+Y down -> +Y up).
+    acc.setRawMouseScale(2.0f);
+    acc.addWin32RawMouseCounts(20, -10);
+
+    // Subsequent WM_MOUSEMOVE adds unscaled relative delta (+15, +10) independently.
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0u, packMousePos(115, 90)));
+
+    // Non-finite raw deltas are ignored.
+    acc.addRawMouseDelta(std::numeric_limits<float>::quiet_NaN(),
+                         std::numeric_limits<float>::infinity());
+
+    const RawFrameInput out = acc.consumeFrameInput();
+    CHECK(approxEq(out.mouseDeltaX, 55.0f)); // 20*2 + 15
+    CHECK(approxEq(out.mouseDeltaY, 30.0f)); // 10*2 + 10
+
+    // Consuming clears per-frame deltas.
+    const RawFrameInput cleared = acc.consumeFrameInput();
+    CHECK(approxEq(cleared.mouseDeltaX, 0.0f));
+    CHECK(approxEq(cleared.mouseDeltaY, 0.0f));
+}
+
+void testWin32DisplayMultiMonitorFallbackAndBppRejection() {
+    using namespace pp::app;
+
+    DisplayConfig cfg{};
+    cfg.width = 1280;
+    cfg.height = 720;
+    cfg.mode = DisplayMode::Windowed;
+
+    const RectPx negWork{-1920, 40, 0, 1080};
+    const RectPx negBounds{-1920, 0, 0, 1080};
+    const RectPx invalidRect{0, 0, 0, 0};
+
+    // 1. Windowed placement centered on negative-origin secondary monitor work area.
+    const RectPx wNeg = computeWindowRect(cfg, negWork, negBounds);
+    CHECK(wNeg.left == -1600 && wNeg.top == 200 && wNeg.width() == 1280 && wNeg.height() == 720);
+
+    // 2. Windowed fallback: invalid workArea -> monitorBounds.
+    const RectPx wBoundsFallback = computeWindowRect(cfg, invalidRect, RectPx{-2560, 0, 0, 1440});
+    CHECK(wBoundsFallback.left == -1920 && wBoundsFallback.top == 360 &&
+          wBoundsFallback.width() == 1280 && wBoundsFallback.height() == 720);
+
+    // 3. Windowed fallback: invalid workArea & monitorBounds -> {0, 0, w, h}.
+    const RectPx wDefaultFallback = computeWindowRect(cfg, invalidRect, invalidRect);
+    CHECK(wDefaultFallback.left == 0 && wDefaultFallback.top == 0 &&
+          wDefaultFallback.width() == 1280 && wDefaultFallback.height() == 720);
+
+    // 4. BorderlessFullscreen prefers monitorBounds, falls back to workArea, then {0, 0, w, h}.
+    cfg.mode = DisplayMode::BorderlessFullscreen;
+    const RectPx fsBounds = computeWindowRect(cfg, negWork, negBounds);
+    CHECK(fsBounds.left == -1920 && fsBounds.top == 0 && fsBounds.width() == 1920 && fsBounds.height() == 1080);
+    const RectPx fsWork = computeWindowRect(cfg, negWork, invalidRect);
+    CHECK(fsWork.left == -1920 && fsWork.top == 40 && fsWork.width() == 1920 && fsWork.height() == 1040);
+    const RectPx fsDefault = computeWindowRect(cfg, invalidRect, invalidRect);
+    CHECK(fsDefault.left == 0 && fsDefault.top == 0 && fsDefault.width() == 1280 && fsDefault.height() == 720);
+
+    // 5. chooseClosestDisplayMode rejects modes with <16 bpp.
+    DisplayModeDesc best{};
+    const std::vector<DisplayModeDesc> lowBppOnly{
+        {1920, 1080, 144, 8},
+        {1920, 1080, 60, 15},
+    };
+    CHECK(!chooseClosestDisplayMode(lowBppOnly, 1920, 1080, 144, best));
+    CHECK(dedupeDisplayModes(lowBppOnly).empty());
+
+    const std::vector<DisplayModeDesc> mixedModes{
+        {1920, 1080, 144, 8},
+        {1920, 1080, 144, 15},
+        {1920, 1080, 120, 16},
+        {1920, 1080, 120, 32},
+    };
+    CHECK(chooseClosestDisplayMode(mixedModes, 1920, 1080, 144, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 120, 32}));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -8453,6 +8644,9 @@ int main(int argc, char** argv) {
             testPauseAndTrophyHoverOverrideWithEdgesAndDisabledSkip();
             testZoneWalkBridgeDropsDeltasOnFocusLossAndReleased144Hz();
             testShellHostMalformedIniFallbackWithPresetAndCli();
+            testShellControllerPauseSettingsDistinctBindingsPreservesDirtyEdits();
+            testWin32RawMouseCountsScaleAndMouseMoveIndependence();
+            testWin32DisplayMultiMonitorFallbackAndBppRejection();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

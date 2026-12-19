@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5340` (`Run-AppShell.ps1 -Action build -Num 5340`): `Exit=0`, `7.97s`.
-- Full CTest `5341` (`Run-AppShell.ps1 -Action test -Num 5341`): `Exit=0`, `81/81` tests passed (`100%`, `20.57s` elapsed / `20.51s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5346` (`Run-AppShell.ps1 -Action build -Num 5346`): `Exit=0`, `8.15s`.
+- Full CTest `5347` (`Run-AppShell.ps1 -Action test -Num 5347`): `Exit=0`, `81/81` tests passed (`100%`, `20.15s` elapsed / `20.08s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellController` test verifying `PauseMenu` settings overlay with distinct `Pause`/`Cancel` bindings suppresses `Pause` while `Cancel` closes the overlay and preserves dirty edits until explicit `apply`/`revert`.
-2. Add a `Win32InputAccumulator` test verifying `addWin32RawMouseCounts` rejects `NaN`/`Inf` scales, clamps out-of-range scales to `[0.05, 10.0]`, and accumulates relative counts independently from `WM_MOUSEMOVE`.
-3. Add a `win32_display` test verifying `computeWindowRect` multi-monitor negative-origin placement and `monitorWorkArea` -> `monitorBounds` -> `{0,0,w,h}` fallback alongside `chooseClosestDisplayMode` `<16 bpp` rejection.
+1. Add a `ShellSessionDriver` test verifying `PauseMenu` settings overlay auto-reverts dirty edits when dismissed via `Cancel` (contrasting with `ShellController` preserving external `SettingsMenuModel` edits), and that `openSettings()` re-syncs from live shell.
+2. Add a `win32_input` test verifying `resetCursorAnchor()` clears the `WM_MOUSEMOVE` anchor without dropping held keys or buttons, and `WM_SYSKEYDOWN`/`WM_SYSKEYUP` track modifier keys alongside `WM_KILLFOCUS`.
+3. Add a `LoadingCoordinator` / `ShellSessionDriver` test verifying `failLoad(...)` transitions back to `ContractBriefing`, clears progress, and allows a clean retry into `Loading -> LiveHunt` with `ShellAudioCueTracker` events in order.
