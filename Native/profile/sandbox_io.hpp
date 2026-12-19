@@ -2747,6 +2747,172 @@ public:
         return names;
     }
 
+    bool profileExists(std::string_view hunterName) const {
+        SandboxRoot::validateComponent(hunterName);
+        const auto dir = root_.resolveNested({"profiles", hunterName});
+        std::error_code ec;
+        return std::filesystem::is_directory(dir, ec) && !ec;
+    }
+
+    // Lists sorted valid episode marker basenames (ep11.dat..ep43.dat) present
+    // inside profiles/<hunterName>/.
+    std::vector<std::string> listProfileEpisodeMarkers(std::string_view hunterName) const {
+        SandboxRoot::validateComponent(hunterName);
+        const auto dir = root_.resolveNested({"profiles", hunterName});
+        std::vector<std::string> markers;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec) || ec) {
+            return markers;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec) break;
+            std::error_code entryEc;
+            if (!entry.is_regular_file(entryEc) || entryEc) {
+                continue;
+            }
+            const std::string fileName = entry.path().filename().string();
+            if (fileName.size() == 8u &&
+                fileName[0] == 'e' && fileName[1] == 'p' &&
+                fileName[2] >= '1' && fileName[2] <= '4' &&
+                fileName[3] >= '1' && fileName[3] <= '3' &&
+                fileName.compare(4u, 4u, ".dat") == 0) {
+                markers.push_back(fileName);
+            }
+        }
+        std::sort(markers.begin(), markers.end());
+        return markers;
+    }
+
+    // Validates and copies a profile directory's DinoPrefs.txt, trophies.txt, and
+    // ep*.dat markers to a new hunter profile name inside the sandbox. Returns
+    // false if sourceName does not exist. Throws if destName already exists (when
+    // destName != sourceName) or if any known source save file is corrupt.
+    bool copyProfile(std::string_view sourceName, std::string_view destName) const {
+        SandboxRoot::validateComponent(sourceName);
+        SandboxRoot::validateComponent(destName);
+        const auto srcDir = root_.resolveNested({"profiles", sourceName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(srcDir, ec) || ec) {
+            return false;
+        }
+        if (sourceName != destName && profileExists(destName)) {
+            throw std::runtime_error("destination profile already exists: " + std::string(destName));
+        }
+
+        // Pre-read and validate all known save artifacts before creating destDir.
+        std::optional<std::string> prefsSerialized;
+        if (auto prefsText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", sourceName, kDinoPrefsFileName}))) {
+            SaveScript prefs = parseSaveScript(*prefsText);
+            if (sourceName != destName && getLastSetValue(prefs, "hunter_name").has_value()) {
+                upsertSetRecord(prefs, "hunter_name", destName, true);
+            }
+            prefsSerialized = serializeSaveScript(prefs);
+        }
+        std::optional<std::string> trophiesSerialized;
+        if (auto trophiesText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", sourceName, kTrophiesFileName}))) {
+            const TrophyDocument doc = parseTrophies(*trophiesText);
+            (void)doc;
+            trophiesSerialized = *trophiesText;
+        }
+        std::vector<std::pair<std::string, std::string>> markerPayloads;
+        for (const auto& base : listProfileEpisodeMarkers(sourceName)) {
+            auto markerText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", sourceName, base}));
+            if (!markerText) continue;
+            const EpisodeMarker parsed = parseEpisodeMarker(base, *markerText);
+            markerPayloads.emplace_back(base, serializeEpisodeMarker(parsed));
+        }
+
+        if (sourceName == destName) {
+            return true;
+        }
+
+        const auto dstDir = root_.resolveNested({"profiles", destName});
+        const auto dstPrefsPath = root_.resolveNested({"profiles", destName, kDinoPrefsFileName});
+        const auto dstTrophiesPath = root_.resolveNested({"profiles", destName, kTrophiesFileName});
+        auto requireNotDir = [](const std::filesystem::path& target) {
+            std::error_code dirEc;
+            if (std::filesystem::is_directory(target, dirEc) && !dirEc) {
+                throw std::runtime_error("profile target is a directory: " +
+                                         target.filename().string());
+            }
+        };
+        if (prefsSerialized) requireNotDir(dstPrefsPath);
+        if (trophiesSerialized) requireNotDir(dstTrophiesPath);
+        for (const auto& [base, _] : markerPayloads) {
+            requireNotDir(root_.resolveNested({"profiles", destName, base}));
+        }
+
+        root_.ensureDirectoryExists(dstDir);
+        if (prefsSerialized) {
+            root_.writeTextFileAtomic(dstPrefsPath, *prefsSerialized);
+        }
+        if (trophiesSerialized) {
+            root_.writeTextFileAtomic(dstTrophiesPath, *trophiesSerialized);
+        }
+        for (const auto& [base, payload] : markerPayloads) {
+            root_.writeTextFileAtomic(root_.resolveNested({"profiles", destName, base}), payload);
+        }
+        return true;
+    }
+
+    // Validates and renames a hunter profile directory inside the sandbox.
+    // Returns false if oldName does not exist. Throws if newName already exists
+    // (when newName != oldName) or if any known source save file is corrupt.
+    bool renameProfile(std::string_view oldName, std::string_view newName) const {
+        SandboxRoot::validateComponent(oldName);
+        SandboxRoot::validateComponent(newName);
+        const auto oldDir = root_.resolveNested({"profiles", oldName});
+        std::error_code ec;
+        if (!std::filesystem::is_directory(oldDir, ec) || ec) {
+            return false;
+        }
+        if (oldName != newName && profileExists(newName)) {
+            throw std::runtime_error("destination profile already exists: " + std::string(newName));
+        }
+
+        // Pre-validate known save artifacts before renaming.
+        std::optional<std::string> updatedPrefsSerialized;
+        if (auto prefsText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", oldName, kDinoPrefsFileName}))) {
+            SaveScript prefs = parseSaveScript(*prefsText);
+            if (oldName != newName && getLastSetValue(prefs, "hunter_name").has_value()) {
+                upsertSetRecord(prefs, "hunter_name", newName, true);
+                updatedPrefsSerialized = serializeSaveScript(prefs);
+            }
+        }
+        if (auto trophiesText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", oldName, kTrophiesFileName}))) {
+            (void)parseTrophies(*trophiesText);
+        }
+        for (const auto& base : listProfileEpisodeMarkers(oldName)) {
+            auto markerText = root_.readTextFileIfExists(
+                root_.resolveNested({"profiles", oldName, base}));
+            if (markerText) {
+                (void)parseEpisodeMarker(base, *markerText);
+            }
+        }
+
+        if (oldName == newName) {
+            return true;
+        }
+
+        const auto newDir = root_.resolveNested({"profiles", newName});
+        std::filesystem::rename(oldDir, newDir, ec);
+        if (ec) {
+            throw std::runtime_error("failed to rename profile '" + std::string(oldName) +
+                                     "' to '" + std::string(newName) + "': " + ec.message());
+        }
+        if (updatedPrefsSerialized) {
+            root_.writeTextFileAtomic(
+                root_.resolveNested({"profiles", newName, kDinoPrefsFileName}),
+                *updatedPrefsSerialized);
+        }
+        return true;
+    }
+
     void createProfile(std::string_view hunterName) const {
         SandboxRoot::validateComponent(hunterName);
         const auto dir = root_.resolveNested({"profiles", hunterName});

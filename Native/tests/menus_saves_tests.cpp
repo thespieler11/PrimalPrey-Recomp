@@ -9849,6 +9849,175 @@ void testConfigBackupManagementAndDispatchActions() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testProfileCopyRenameAndEpisodeMarkers() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("profile_copy_rename");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+
+    pp::require(!store.profileExists("Missing"), "profile: missing does not exist");
+    pp::require(store.listProfileEpisodeMarkers("Missing").empty(),
+                "profile: missing has no episode markers");
+    pp::require(!store.copyProfile("Missing", "Clone"),
+                "profile: copy missing returns false");
+    pp::require(!store.renameProfile("Missing", "Renamed"),
+                "profile: rename missing returns false");
+
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.createHunter("Alpha").ok, "profile: create Alpha");
+    pp::require(store.profileExists("Alpha"), "profile: Alpha exists");
+
+    // Seed trophies, episode markers, and a stray non-episode file.
+    pp::TrophyObserved trophy;
+    trophy.header = {1, 2, 3};
+    trophy.firstWord = "Rex";
+    trophy.secondWord = "male";
+    trophy.rowValues = {10, 20, 30, 40, 50, 60, 70, 80, 90};
+    trophy.subsequentLines = {"1200.5", "Mission11"};
+    store.saveTrophies("Alpha", trophy);
+
+    pp::EpisodeMarker m21;
+    m21.firstDigit = 2;
+    m21.secondDigit = 1;
+    m21.token = "BCDEF";
+    store.saveEpisodeMarker("Alpha", m21);
+    pp::EpisodeMarker m12;
+    m12.firstDigit = 1;
+    m12.secondDigit = 2;
+    m12.token = "ABCDE";
+    store.saveEpisodeMarker("Alpha", m12);
+    // Stray file should be ignored by listProfileEpisodeMarkers.
+    root.writeTextFileAtomic(root.resolveNested({"profiles", "Alpha", "notes.txt"}), "ignore");
+    root.writeTextFileAtomic(root.resolveNested({"profiles", "Alpha", "ep99.dat"}), "BAD!!");
+
+    const auto markers = store.listProfileEpisodeMarkers("Alpha");
+    pp::require(markers.size() == 2u && markers[0] == "ep12.dat" && markers[1] == "ep21.dat",
+                "profile: sorted valid episode markers only");
+
+    // Self-copy and self-rename validate and return true.
+    pp::require(store.copyProfile("Alpha", "Alpha"), "profile: self-copy succeeds");
+    pp::require(store.renameProfile("Alpha", "Alpha"), "profile: self-rename succeeds");
+
+    // Dispatch copy_hunter via ProfileSelect.
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "profile: transition to ProfileSelect");
+    const auto badCopy = ctrl.dispatchAction("copy_hunter", "Alpha");
+    pp::require(!badCopy.ok &&
+                    badCopy.error.find("expected '<sourceName>=<destName>'") != std::string::npos,
+                "profile: malformed copy_hunter rejected");
+    const auto badCopyEmpty = ctrl.dispatchAction("copy_hunter", "Alpha=   ");
+    pp::require(!badCopyEmpty.ok, "profile: whitespace dest copy_hunter rejected");
+
+    const std::size_t beforeCopy = trace.entries().size();
+    pp::require(ctrl.dispatchAction("copy_hunter", "Alpha=Beta").ok,
+                "profile: dispatch copy_hunter Alpha=Beta");
+    pp::require(trace.entries().size() == beforeCopy + 1u &&
+                    trace.entries().back().actionId == "copy_hunter" &&
+                    trace.entries().back().ok,
+                "profile: copy_hunter records single trace entry");
+    pp::require(store.profileExists("Beta"), "profile: Beta created");
+
+    const auto betaLoaded = pp::profile::loadProfileState(store, "Beta");
+    pp::require(betaLoaded.has_value() && betaLoaded->name == "Beta",
+                "profile: copied DinoPrefs hunter_name updated to Beta");
+    const auto betaTrophies = store.loadTrophies("Beta");
+    pp::require(betaTrophies.has_value() && betaTrophies->observed.has_value() &&
+                    betaTrophies->observed->firstWord == "Rex",
+                "profile: copied trophies.txt preserved");
+    const auto betaMarkers = store.listProfileEpisodeMarkers("Beta");
+    pp::require(betaMarkers.size() == 2u && betaMarkers[0] == "ep12.dat" && betaMarkers[1] == "ep21.dat",
+                "profile: copied episode markers preserved");
+
+    // Existing destination collision is rejected for both copy and rename.
+    bool copyCollided = false;
+    try {
+        (void)store.copyProfile("Alpha", "Beta");
+    } catch (const std::exception&) {
+        copyCollided = true;
+    }
+    pp::require(copyCollided, "profile: copy refuses existing destination");
+
+    bool renameCollided = false;
+    try {
+        (void)store.renameProfile("Alpha", "Beta");
+    } catch (const std::exception&) {
+        renameCollided = true;
+    }
+    pp::require(renameCollided, "profile: rename refuses existing destination");
+
+    // Select Alpha, arm delete confirmation, then rename Alpha -> Gamma via dispatchAction.
+    pp::require(ctrl.selectHunter("Alpha").ok, "profile: select Alpha");
+    pp::require(store.loadConfig().lastHunter() == "Alpha", "profile: last_hunter is Alpha");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "profile: back to ProfileSelect");
+    pp::require(ctrl.requestDeleteHunter("Alpha").ok, "profile: arm pending delete for Alpha");
+
+    const auto badRename = ctrl.dispatchAction("rename_hunter", "Alpha");
+    pp::require(!badRename.ok &&
+                    badRename.error.find("expected '<oldName>=<newName>'") != std::string::npos,
+                "profile: malformed rename_hunter rejected");
+
+    const std::size_t beforeRename = trace.entries().size();
+    pp::require(ctrl.dispatchAction("rename_hunter", "Alpha=Gamma").ok,
+                "profile: dispatch rename_hunter Alpha=Gamma");
+    pp::require(trace.entries().size() == beforeRename + 1u &&
+                    trace.entries().back().actionId == "rename_hunter" &&
+                    trace.entries().back().ok,
+                "profile: rename_hunter records single trace entry");
+    pp::require(!store.profileExists("Alpha") && store.profileExists("Gamma"),
+                "profile: Alpha moved to Gamma");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "Gamma",
+                "profile: activeProfile name updated to Gamma");
+    pp::require(store.loadConfig().lastHunter() == "Gamma",
+                "profile: config.cfg last_hunter updated to Gamma");
+    const auto gammaLoaded = pp::profile::loadProfileState(store, "Gamma");
+    pp::require(gammaLoaded.has_value() && gammaLoaded->name == "Gamma",
+                "profile: renamed DinoPrefs hunter_name updated to Gamma");
+
+    // Pending delete target followed the rename so confirmDeleteHunter deletes Gamma.
+    pp::require(ctrl.confirmDeleteHunter().ok, "profile: confirmDeleteHunter deletes renamed Gamma");
+    pp::require(!store.profileExists("Gamma"), "profile: Gamma deleted");
+
+    // Corrupt DinoPrefs.txt blocks both copyProfile and renameProfile cleanly.
+    store.createProfile("Corrupt");
+    root.writeTextFileAtomic(root.resolveNested({"profiles", "Corrupt", "DinoPrefs.txt"}),
+                             "set \"unterminated\n");
+    bool copyCorruptThrew = false;
+    try {
+        (void)store.copyProfile("Corrupt", "CorruptCopy");
+    } catch (const std::exception&) {
+        copyCorruptThrew = true;
+    }
+    pp::require(copyCorruptThrew && !store.profileExists("CorruptCopy"),
+                "profile: corrupt copy rejected without creating destination");
+
+    bool renameCorruptThrew = false;
+    try {
+        (void)store.renameProfile("Corrupt", "CorruptMoved");
+    } catch (const std::exception&) {
+        renameCorruptThrew = true;
+    }
+    pp::require(renameCorruptThrew && store.profileExists("Corrupt") &&
+                    !store.profileExists("CorruptMoved"),
+                "profile: corrupt rename rejected leaving source intact");
+
+    // Directory target squatting at destination DinoPrefs.txt blocks copyProfile.
+    std::filesystem::create_directories(root.resolveNested({"profiles", "Squat", "DinoPrefs.txt"}));
+    bool copyDirThrew = false;
+    try {
+        (void)store.copyProfile("Beta", "Squat");
+    } catch (const std::exception&) {
+        copyDirThrew = true;
+    }
+    pp::require(copyDirThrew, "profile: copy refuses existing destination profile dir");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9938,6 +10107,7 @@ int main(int argc, char** argv) {
         testUnifiedConfigDiffMerge();
         testConfigBackupsAndRestore();
         testConfigBackupManagementAndDispatchActions();
+        testProfileCopyRenameAndEpisodeMarkers();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

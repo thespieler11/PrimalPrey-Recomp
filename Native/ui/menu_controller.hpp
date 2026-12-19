@@ -268,6 +268,107 @@ public:
         return TransitionResult::success();
     }
 
+    // Copies a hunter profile inside the sandbox after validating both names and
+    // source save artifacts. Updates hunter_name in the copied DinoPrefs.txt if present.
+    TransitionResult copyHunter(std::string_view sourceName, std::string_view destName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(sourceName)) {
+            return failAndTrace(cur, cur, "copy_hunter", sourceName,
+                                "source hunter name must not be empty");
+        }
+        if (!hasNonWhitespace(destName)) {
+            return failAndTrace(cur, cur, "copy_hunter", destName,
+                                "destination hunter name must not be empty");
+        }
+        try {
+            profile::SandboxRoot::validateComponent(sourceName);
+            profile::SandboxRoot::validateComponent(destName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_hunter", destName, ex.what());
+        }
+        bool copied = false;
+        try {
+            copied = store_.copyProfile(sourceName, destName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_hunter", destName, ex.what());
+        }
+        if (!copied) {
+            return failAndTrace(cur, cur, "copy_hunter", sourceName,
+                                "profile not found: " + std::string(sourceName));
+        }
+        lastStatus_ = "Copied hunter " + std::string(sourceName) + " to " + std::string(destName);
+        recordTrace(cur, cur, "copy_hunter", destName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Renames a hunter profile inside the sandbox, updating hunter_name in DinoPrefs.txt,
+    // config.cfg last_hunter, pending delete confirmation, and active profile state if matched.
+    TransitionResult renameHunter(std::string_view oldName, std::string_view newName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldName)) {
+            return failAndTrace(cur, cur, "rename_hunter", oldName,
+                                "source hunter name must not be empty");
+        }
+        if (!hasNonWhitespace(newName)) {
+            return failAndTrace(cur, cur, "rename_hunter", newName,
+                                "destination hunter name must not be empty");
+        }
+        try {
+            profile::SandboxRoot::validateComponent(oldName);
+            profile::SandboxRoot::validateComponent(newName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+        }
+
+        // Pre-load and pre-validate config.cfg before renaming the profile directory.
+        std::optional<std::string> updatedConfigText;
+        std::optional<std::filesystem::path> configPath;
+        if (oldName != newName) {
+            try {
+                profile::GameConfig cfg = store_.loadConfig();
+                if (cfg.lastHunter() == oldName) {
+                    cfg.setLastHunter(newName);
+                    updatedConfigText = profile::serializeSaveScript(cfg.script);
+                    configPath = store_.root().resolveChild(profile::kConfigFileName);
+                    profile::detail::requireWriteTargetNotDirectory(*configPath);
+                }
+            } catch (const std::exception& ex) {
+                return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+            }
+        }
+
+        bool renamed = false;
+        try {
+            renamed = store_.renameProfile(oldName, newName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "rename_hunter", newName, ex.what());
+        }
+        if (!renamed) {
+            return failAndTrace(cur, cur, "rename_hunter", oldName,
+                                "profile not found: " + std::string(oldName));
+        }
+
+        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == oldName) {
+            flow_.activeProfile()->name = std::string(newName);
+        }
+        if (pendingDeleteHunter_.has_value() && *pendingDeleteHunter_ == oldName) {
+            pendingDeleteHunter_ = std::string(newName);
+        }
+        if (updatedConfigText.has_value()) {
+            try {
+                store_.root().writeTextFileAtomic(*configPath, *updatedConfigText);
+            } catch (const std::exception& ex) {
+                return failAndTrace(cur, cur, "rename_hunter", newName,
+                                    "renamed profile '" + std::string(oldName) + "' to '" +
+                                        std::string(newName) +
+                                        "', but failed to update config.cfg: " + ex.what());
+            }
+        }
+        lastStatus_ = "Renamed hunter " + std::string(oldName) + " to " + std::string(newName);
+        recordTrace(cur, cur, "rename_hunter", newName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     TransitionResult selectContract(std::string_view contractObjectName) {
         const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.selectContract(catalog_, contractObjectName, enforceEpisodeGate_);
@@ -2834,6 +2935,34 @@ public:
         }
         if (actionId == "load_last_hunter" && cur == ScreenId::ProfileSelect) {
             return loadLastHunterImpl(true);
+        }
+        if (actionId == "copy_hunter" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<sourceName>=<destName>' payload for copy_hunter");
+            }
+            const std::string_view srcName = payload.substr(0u, eq);
+            const std::string_view dstName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(srcName) || !hasNonWhitespace(dstName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<sourceName>=<destName>' payload for copy_hunter");
+            }
+            return copyHunter(srcName, dstName);
+        }
+        if (actionId == "rename_hunter" && cur == ScreenId::ProfileSelect) {
+            const std::size_t eq = payload.find('=');
+            if (eq == std::string_view::npos) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<oldName>=<newName>' payload for rename_hunter");
+            }
+            const std::string_view oldName = payload.substr(0u, eq);
+            const std::string_view newName = payload.substr(eq + 1u);
+            if (!hasNonWhitespace(oldName) || !hasNonWhitespace(newName)) {
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "expected '<oldName>=<newName>' payload for rename_hunter");
+            }
+            return renameHunter(oldName, newName);
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);
