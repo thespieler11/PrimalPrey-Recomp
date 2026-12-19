@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,9 @@ struct RebindResult {
 };
 
 inline bool settingsApproxEq(float a, float b, float eps = 1e-5f) noexcept {
+    if (!std::isfinite(a) || !std::isfinite(b)) {
+        return (std::isnan(a) && std::isnan(b)) || (a == b);
+    }
     return std::fabs(a - b) <= eps;
 }
 
@@ -138,7 +143,8 @@ public:
     void cycleDisplayMode(int dir = 1) noexcept {
         const int count = 3;
         const int cur = static_cast<int>(working_.display.mode);
-        const int next = ((cur + dir) % count + count) % count;
+        const int step = dir % count;
+        const int next = (cur + step + count) % count;
         working_.display.mode = static_cast<DisplayMode>(next);
     }
 

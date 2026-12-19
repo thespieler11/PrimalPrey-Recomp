@@ -21808,6 +21808,172 @@ void testDirtyPauseSettingsResetAndRestartHudAudioConsistency() {
     }
 }
 
+void testShellControllerUnfocusedHoverAndShrunkMenu() {
+    using namespace pp::app;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Unfocused frame ignores hoveredMenuIndex and menuConfirmClick.
+    {
+        ShellController ctrl;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "hover_focus_01";
+        entry.selection.title = "Focus Gate Hunt";
+        entry.selection.zoneFile = "focus.zon";
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        RawFrameInput unfocused{};
+        unfocused.focused = false;
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, unfocused, noop, 1.0f, 1.0f, 2, true);
+        CHECK(rep.stateAfter == AppState::MainMenu);
+        CHECK(rep.activatedItemId.empty());
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        // Focused frame accepts the same hover+click on index 1 ("settings").
+        RawFrameInput focused{};
+        focused.focused = true;
+        const auto repOk = ctrl.advanceFrame(1.0 / 60.0, focused, noop, 1.0f, 1.0f, 1, true);
+        CHECK(repOk.activatedItemId == "settings");
+        CHECK(repOk.settingsOpen);
+    }
+
+    // 2. All-disabled menu leaves selection at -1 and ignores hover/confirm.
+    {
+        MenuNavigator nav({
+            {"a", "A", false},
+            {"b", "B", false},
+        });
+        CHECK(nav.selectedIndex() == -1);
+        MenuNavInput in{};
+        in.hoveredIndex = 0;
+        in.confirmClick = true;
+        in.moveNextPressed = true;
+        in.confirmPressed = true;
+        const auto res = nav.step(in);
+        CHECK(res.selectedIndex == -1);
+        CHECK(!res.activated());
+        CHECK(!res.selectionChanged);
+    }
+
+    // 3. Shrunk menu list safely ignores stale out-of-bounds hoveredIndex.
+    {
+        MenuNavigator nav({
+            {"a", "A", true},
+            {"b", "B", true},
+            {"c", "C", true},
+            {"d", "D", true},
+        });
+        CHECK(nav.selectIndex(3));
+        nav.setItems({
+            {"x", "X", true},
+            {"y", "Y", true},
+        });
+        CHECK(nav.selectedIndex() == 0);
+        MenuNavInput staleHover{};
+        staleHover.hoveredIndex = 3;
+        staleHover.confirmClick = true;
+        const auto res = nav.step(staleHover);
+        CHECK(res.selectedIndex == 0);
+        CHECK(!res.activated());
+        CHECK(!res.selectionChanged);
+    }
+}
+
+void testSettingsMenuCycleDisplayModeAndNonFiniteApproxEq() {
+    using namespace pp::app;
+
+    // 1. settingsApproxEq handles NaN and +/-Inf consistently.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK(settingsApproxEq(nan, nan));
+    CHECK(settingsApproxEq(inf, inf));
+    CHECK(settingsApproxEq(-inf, -inf));
+    CHECK(!settingsApproxEq(inf, -inf));
+    CHECK(!settingsApproxEq(nan, 1.0f));
+    CHECK(!settingsApproxEq(inf, 1.0f));
+
+    // 2. cycleDisplayMode handles INT_MIN and INT_MAX without signed overflow.
+    SettingsMenuModel model;
+    model.setDisplayMode(DisplayMode::Windowed);
+    model.cycleDisplayMode(std::numeric_limits<int>::min());
+    const int afterMin = static_cast<int>(model.working().display.mode);
+    CHECK(afterMin >= 0 && afterMin < 3);
+    model.cycleDisplayMode(std::numeric_limits<int>::max());
+    const int afterMax = static_cast<int>(model.working().display.mode);
+    CHECK(afterMax >= 0 && afterMax < 3);
+
+    // 3. Non-finite and out-of-bounds aspectOverride / nearClip / farClip produce clean bounded diffs.
+    model.setDisplayMode(DisplayMode::BorderlessFullscreen);
+    model.setAspectOverride(10.0f);
+    CHECK(std::fabs(model.working().display.aspectOverride - 6.0f) < 1e-5f);
+    model.setClipPlanes(-1.0f, nan);
+    CHECK(std::fabs(model.working().display.nearClip - 0.01f) < 1e-5f);
+    CHECK(std::fabs(model.working().display.farClip - 100.01f) < 1e-4f);
+    const std::string diff = formatSettingsDiff(model);
+    CHECK(diff.find("display.aspect_override:") != std::string::npos);
+    CHECK(diff.find("-> 6.0") != std::string::npos);
+    CHECK(diff.find("display.near_clip:") != std::string::npos);
+    CHECK(diff.find("display.far_clip:") != std::string::npos);
+    CHECK(diff.find("nan") == std::string::npos);
+    CHECK(diff.find("inf") == std::string::npos);
+}
+
+void testPromptHintsAllDevicesUnboundAndPauseSuppressed() {
+    using namespace pp::app;
+
+    ActionBindingTable bindings;
+    // Unbind Reload completely across all slots.
+    bindings.bindKey(AppAction::Reload, AppKey::None, false);
+    bindings.bindKey(AppAction::Reload, AppKey::None, true);
+    bindings.bindMouse(AppAction::Reload, AppMouseBtn::None);
+    bindings.bindPad(AppAction::Reload, AppPadBtn::None);
+
+    const std::array<PromptDeviceFamily, 3> families = {
+        PromptDeviceFamily::KeyboardMouse,
+        PromptDeviceFamily::Gamepad,
+        PromptDeviceFamily::Auto,
+    };
+    const std::array<AppState, 7> states = {
+        AppState::MainMenu,
+        AppState::ContractBriefing,
+        AppState::Loading,
+        AppState::LiveHunt,
+        AppState::PauseMenu,
+        AppState::TrophySummary,
+        AppState::Exiting,
+    };
+
+    for (const auto fam : families) {
+        const auto reloadHint = buildActionPromptHint(bindings, AppAction::Reload, {}, fam);
+        CHECK(reloadHint.preferredLabel == "Unbound");
+        for (const auto st : states) {
+            const auto hints = buildStatePromptHints(bindings, st, fam);
+            const std::string bar = formatPromptBarText(hints);
+            if (st == AppState::Loading || st == AppState::Exiting) {
+                CHECK(hints.empty());
+                CHECK(bar.empty());
+            } else {
+                CHECK(!hints.empty());
+                CHECK(!bar.empty());
+                for (const auto& h : hints) {
+                    CHECK(!h.preferredLabel.empty());
+                    CHECK(!h.label.empty());
+                }
+            }
+        }
+    }
+
+    // Pause settings prompt hints: shared vs distinct Pause/Cancel.
+    const auto sharedHints = buildPauseSettingsPromptHints(bindings, true, PromptDeviceFamily::Gamepad);
+    CHECK(sharedHints.size() == 1);
+    CHECK(sharedHints[0].label == "Close");
+
+    const auto distinctHints = buildPauseSettingsPromptHints(bindings, false, PromptDeviceFamily::Gamepad);
+    CHECK(distinctHints.size() == 2);
+    CHECK(distinctHints[0].label == "Close");
+    CHECK(distinctHints[1].label == "Pause (Suppressed)");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22037,6 +22203,9 @@ int main(int argc, char** argv) {
             testContractCatalogOverflowAndTrophyExtremeElapsed();
             testCliEmptyInlineValuesAndDuplicateFlagPrecedence();
             testDirtyPauseSettingsResetAndRestartHudAudioConsistency();
+            testShellControllerUnfocusedHoverAndShrunkMenu();
+            testSettingsMenuCycleDisplayModeAndNonFiniteApproxEq();
+            testPromptHintsAllDevicesUnboundAndPauseSuppressed();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

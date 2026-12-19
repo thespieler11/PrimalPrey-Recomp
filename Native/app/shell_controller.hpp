@@ -329,8 +329,8 @@ public:
                     ? shellInput
                     : rawInput;
             MenuNavInput navIn = edgeTracker_.sample(navRaw, shell_.controls().bindings());
-            navIn.hoveredIndex = hoveredMenuIndex;
-            navIn.confirmClick = menuConfirmClick;
+            navIn.hoveredIndex = rawInput.focused ? hoveredMenuIndex : -1;
+            navIn.confirmClick = rawInput.focused && menuConfirmClick;
             const MenuNavResult navRes = menu_.step(navIn);
 
             if (navRes.cancelled) {
