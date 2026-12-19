@@ -10783,6 +10783,257 @@ void testMainMenuSettingsOverlayEscapePreservesContractAndBlurResetsNav() {
     CHECK(ctrl.shell().router().selectedContract().contractId == "mm_c1");
 }
 
+void testShellSessionDriverMainMenuSettingsCancelAndResetToMainMenu() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "mm_dirty_01";
+    entry.selection.title = "Dirty Settings Hunt";
+    entry.selection.zoneFile = "dirty.z";
+
+    ShellSessionDriver driver;
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    // Baseline shell state on MainMenu.
+    const float baseFov = driver.controller().shell().display().verticalFovDegrees;
+    const float baseYawSens = driver.controller().shell().controls().settings().mouseYawDegPerCount;
+    const float basePitchSens = driver.controller().shell().controls().settings().mousePitchDegPerCount;
+    const bool baseInvert = driver.controller().shell().controls().settings().invertMouseY;
+
+    // 1. Open MainMenu settings overlay, dirty working copy, then cancel via Escape.
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    driver.settingsModel().setVerticalFovDegrees(baseFov + 12.0f);
+    driver.settingsModel().setMouseSensitivity(baseYawSens + 0.05f, basePitchSens + 0.05f);
+    driver.settingsModel().setInvertMouseY(!baseInvert);
+    CHECK(driver.settingsModel().isDirty());
+
+    // Advance one neutral frame while overlay is open: dirty edits remain intact.
+    const auto openRep = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(openRep.settingsDirty);
+    CHECK(driver.controller().isSettingsOpen());
+
+    // Cancel via MenuNav Escape: overlay closes, dirty edits auto-revert & resync.
+    RawFrameInput esc{};
+    esc.focused = true;
+    esc.setKey(AppKey::Escape, true);
+    const auto cancelRep = driver.advanceFrame(1.0 / 60.0, esc, noop);
+    CHECK(cancelRep.controller.cancelled);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(cancelRep.settingsSynced);
+    CHECK(!cancelRep.settingsDirty);
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, baseFov, 1e-4));
+    CHECK(approxEq(driver.controller().shell().controls().settings().mouseYawDegPerCount, baseYawSens, 1e-4));
+    CHECK(approxEq(driver.controller().shell().controls().settings().mousePitchDegPerCount, basePitchSens, 1e-4));
+    CHECK(driver.controller().shell().controls().settings().invertMouseY == baseInvert);
+
+    // 2. Re-open MainMenu settings, apply edits, verify shell resyncs cleanly.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(baseFov + 7.5f);
+    driver.settingsModel().setInvertMouseY(!baseInvert);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.applySettings());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, baseFov + 7.5f, 1e-4));
+    CHECK(driver.controller().shell().controls().settings().invertMouseY == !baseInvert);
+
+    // 3. Enter PauseMenu settings overlay, dirty edits, then resetToMainMenu().
+    //    Committed applied settings remain, unsaved overlay edits are discarded.
+    driver.controller().closeSettings();
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(baseFov + 25.0f);
+    driver.settingsModel().setMouseSensitivity(baseYawSens + 0.2f, basePitchSens + 0.2f);
+    CHECK(driver.settingsModel().isDirty());
+
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, baseFov + 7.5f, 1e-4));
+    CHECK(approxEq(driver.controller().shell().controls().settings().mouseYawDegPerCount, baseYawSens, 1e-4));
+    CHECK(approxEq(driver.controller().shell().controls().settings().mousePitchDegPerCount, basePitchSens, 1e-4));
+    CHECK(driver.controller().shell().controls().settings().invertMouseY == !baseInvert);
+}
+
+void testWin32DisplayChangeThenDpiChangedInPauseMenuPreservesStateAndFocus() {
+    using namespace pp::app;
+
+    auto packU16Pair = [](std::uint16_t lo, std::uint16_t hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
+    };
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pause_disp_dpi";
+    entry.selection.title = "Pause Display DPI";
+    entry.selection.zoneFile = "dpi.z";
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell_pause_dpi", "--refresh", "144", "--no-vsync"};
+    CHECK(host.startup(4, argv).ok);
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(host.windowPump().isFocused());
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+
+    // Queue WM_DISPLAYCHANGE followed by WM_DPICHANGED while paused and focused.
+    const auto dispRes = host.dispatchWindowMessage(
+        win32_window_msg::kDisplayChange,
+        32,
+        static_cast<std::intptr_t>(packU16Pair(2560, 1440)));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+    CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+
+    const auto dpiRes = host.dispatchWindowMessage(
+        win32_window_msg::kDpiChanged,
+        packU16Pair(144, 144),
+        0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged);
+    CHECK(dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+
+    // Step one frame: diagnostics capture both transitions, PauseMenu & focus stay intact.
+    const auto rep = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(rep.displayChanged);
+    CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
+    CHECK(rep.dpiChanged);
+    CHECK(rep.prevDpi == 96 && rep.dpiX == 144 && rep.dpiY == 144);
+    CHECK(rep.session.controller.stateAfter == AppState::PauseMenu);
+    CHECK(rep.session.controller.frame.stepsExecuted == 0);
+    CHECK(host.windowPump().isFocused());
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+    const std::string diag = host.formatFrameDiagnostics(rep, PromptDeviceFamily::KeyboardMouse);
+    CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(diag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+    CHECK(diag.find("PauseMenu") != std::string::npos);
+
+    // Next frame clears single-frame flags while keeping DPI, PauseMenu, and focus.
+    const auto next = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(!next.displayChanged);
+    CHECK(!next.dpiChanged);
+    CHECK(next.session.controller.stateAfter == AppState::PauseMenu);
+    CHECK(host.windowPump().isFocused());
+    CHECK(host.windowDpi() == 144);
+    const std::string nextDiag = host.formatFrameDiagnostics(next, PromptDeviceFamily::KeyboardMouse);
+    CHECK(nextDiag.find("displayChanged=") == std::string::npos);
+    CHECK(nextDiag.find("dpi=") == std::string::npos);
+}
+
+void testFieldSessionBridgeExtremeDtClampAndZoomSensitivityAcrossPause() {
+    using namespace pp::app;
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_dt_zoom_pause";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    sCfg.mission.objectives.push_back(obj);
+
+    ContractSelection contract{};
+    contract.contractId = "bridge_dt_zoom_pause";
+    contract.title = "DT Zoom Pause";
+    contract.zoneFile = "dtzoom.zon";
+
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 240;
+    disp.vsync = false;
+    shell.setDisplay(disp);
+    shell.clock().reset();
+
+    pp::GroundWalkState walk{};
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+    CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    // Step once in Loading to consume the startLoad() release flag.
+    advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 240.0, RawFrameInput{}, flatSampler);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    // 1. Extreme dt spike (5.0s) is clamped to maxFrameDtSeconds / maxStepsPerFrame.
+    RawFrameInput spikeIn{};
+    spikeIn.focused = true;
+    spikeIn.mouseDeltaX = 12.0f;
+    const auto spikeRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 5.0, spikeIn, flatSampler, pp::GroundWalkConfig{}, false, false, 0.0f);
+    CHECK(spikeRes.frame.state == AppState::LiveHunt);
+    CHECK(spikeRes.frame.clampedDtSeconds <= shell.clock().config().maxFrameDtSeconds + 1e-9);
+    CHECK(spikeRes.frame.stepsExecuted <= shell.clock().config().maxStepsPerFrame);
+    CHECK(spikeRes.frame.interpolationAlpha >= 0.0);
+    CHECK(spikeRes.frame.interpolationAlpha < 1.0);
+    CHECK(spikeRes.steppedSessionThisFrame);
+
+    // 2. Compare unzoomed look sensitivity vs zoomed look sensitivity across PauseMenu round-trip.
+    const float yawAfterSpike = walk.yaw;
+    RawFrameInput lookUnzoomed{};
+    lookUnzoomed.focused = true;
+    lookUnzoomed.mouseDeltaX = 20.0f;
+    const auto unzoomRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 60.0, lookUnzoomed, flatSampler, pp::GroundWalkConfig{}, false, false, 0.0f);
+    CHECK(unzoomRes.walkedThisFrame);
+    const float unzoomedDeltaYaw = std::fabs(walk.yaw - yawAfterSpike);
+    CHECK(unzoomedDeltaYaw > 1e-5f);
+
+    // Pause and verify zero fixed steps and delta drop.
+    const float yawBeforePause = walk.yaw;
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    pauseIn.mouseDeltaX = 60.0f;
+    const auto pauseRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 60.0, pauseIn, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+    CHECK(pauseRes.frame.state == AppState::PauseMenu);
+    CHECK(!pauseRes.steppedSessionThisFrame);
+    CHECK(approxEq(walk.yaw, yawBeforePause, 1e-5f));
+
+    // Resume (release edge consumes mouse delta safely).
+    RawFrameInput resumeIn{};
+    resumeIn.focused = true;
+    resumeIn.setKey(AppKey::Escape, true);
+    resumeIn.mouseDeltaX = 40.0f;
+    const auto resumeRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 60.0, resumeIn, flatSampler, pp::GroundWalkConfig{}, false, false, 0.0f);
+    CHECK(resumeRes.frame.state == AppState::LiveHunt);
+    CHECK(resumeRes.frame.inputReleased);
+    CHECK(approxEq(walk.yaw, yawBeforePause, 1e-5f));
+
+    // Post-resume frame applies identical zoom-scaled sensitivity cleanly.
+    const float yawAfterResume = walk.yaw;
+    const auto postRes = advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 60.0, lookUnzoomed, flatSampler, pp::GroundWalkConfig{}, false, false, 0.0f);
+    CHECK(postRes.walkedThisFrame);
+    const float postResumeDeltaYaw = std::fabs(walk.yaw - yawAfterResume);
+    CHECK(approxEq(postResumeDeltaYaw, unzoomedDeltaYaw, 1e-5f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -10889,6 +11140,9 @@ int main(int argc, char** argv) {
             testShellHostCliDisplayOverridesPersistAcrossReload();
             testLoadingCoordinatorMultiStageFailureRecoveryAudioCues();
             testMainMenuSettingsOverlayEscapePreservesContractAndBlurResetsNav();
+            testShellSessionDriverMainMenuSettingsCancelAndResetToMainMenu();
+            testWin32DisplayChangeThenDpiChangedInPauseMenuPreservesStateAndFocus();
+            testFieldSessionBridgeExtremeDtClampAndZoomSensitivityAcrossPause();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

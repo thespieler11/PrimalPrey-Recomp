@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5391` (`Run-AppShell.ps1 -Action build -Num 5391`): `Exit=0`, `9.27s`.
-- Full CTest `5392` (`Run-AppShell.ps1 -Action test -Num 5392`): `Exit=0`, `81/81` tests passed (`100%`, `20.64s` elapsed / `20.58s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5396` (`Run-AppShell.ps1 -Action build -Num 5396`): `Exit=0`, `9.37s`.
+- Full CTest `5397` (`Run-AppShell.ps1 -Action test -Num 5397`): `Exit=0`, `81/81` tests passed (`100%`, `20.32s` elapsed / `20.26s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellSessionDriver` + `SettingsMenuModel` test verifying `MainMenu` settings overlay dirty edits are preserved or cleanly reverted on `MenuNav` cancel / `resetToMainMenu()` and resynced into `AppShell`.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` followed by `WM_DPICHANGED` updates `formatFrameDiagnostics` resize/display/DPI fields without losing active `PauseMenu` state or held focus.
-3. Add a `field_session_bridge.hpp` test verifying `advanceAppShellWithFieldSession` clamps extreme high-refresh `dt` spikes cleanly and preserves zoom sensitivity scaling across pause/resume transitions.
+1. Add a `ShellHostSession` + `app_settings.hpp` test verifying malformed/out-of-range INI `cl_fov`, `refresh_hz`, and `mouse_sens` values are sanitized cleanly before `ShellSettingsPreset` / CLI overrides apply.
+2. Add a `Win32WindowPump` + `win32_input.hpp` test verifying `WM_MOUSEWHEEL` high-DPI accumulation paired with `WM_SYSKEYDOWN` Alt-key release keeps weapon slot cycling deterministic across `WM_KILLFOCUS`.
+3. Add a `ZoneWalkFieldBridgeResult` test verifying `advanceAppShellWithZoneWalkSession` drops stale look/reload/`zoomDelta` edges on `PauseMenu` -> `LiveHunt` resume and preserves fixed-step interpolation alpha bounds at `144 Hz`.
