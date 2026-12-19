@@ -474,6 +474,9 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.sound3DSoftware()) s.sound3DSoftware = (*v != 0);
     if (auto v = cfg.inputAimingNoLoad()) s.inputAimingNoLoad = (*v != 0);
     if (auto v = cfg.inputSlopeEnabled()) s.inputSlopeEnabled = (*v != 0);
+    if (auto v = cfg.leftGunImage()) s.leftGunImage = (*v != 0);
+    if (auto v = cfg.systemProfile()) s.systemProfile = *v;
+    if (auto v = cfg.gameProjectilesEnabled()) s.gameProjectilesEnabled = (*v != 0);
     return s;
 }
 
@@ -501,6 +504,9 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setSound3DSoftware(s.sound3DSoftware);
     cfg.setInputAimingNoLoad(s.inputAimingNoLoad);
     cfg.setInputSlopeEnabled(s.inputSlopeEnabled);
+    cfg.setLeftGunImage(s.leftGunImage);
+    cfg.setSystemProfile(s.systemProfile);
+    cfg.setGameProjectilesEnabled(s.gameProjectilesEnabled);
 }
 
 } // namespace pp::profile

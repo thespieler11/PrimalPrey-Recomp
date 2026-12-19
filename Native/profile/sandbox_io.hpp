@@ -641,6 +641,9 @@ struct GameConfig {
     //   snd_3dsoftware   VA 0x0060241C
     //   inp_aiming_nload VA 0x006095B4
     //   inp_slope        VA 0x00609680
+    //   cl_lgunimage     VA 0x005EEE24
+    //   cfg_sysprofile   VA 0x0060005C
+    //   game_projectiles VA 0x005EEBC0
     SaveScript script;
 
     std::string lastHunter() const {
@@ -756,6 +759,24 @@ struct GameConfig {
     }
     void setInputSlopeEnabled(bool enabled) {
         upsertSetInt(script, "inp_slope", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> leftGunImage() const {
+        return getLastSetInt(script, "cl_lgunimage");
+    }
+    void setLeftGunImage(bool enabled) {
+        upsertSetInt(script, "cl_lgunimage", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> systemProfile() const {
+        return getLastSetInt(script, "cfg_sysprofile");
+    }
+    void setSystemProfile(std::int32_t profile) {
+        upsertSetInt(script, "cfg_sysprofile", profile, false);
+    }
+    std::optional<std::int32_t> gameProjectilesEnabled() const {
+        return getLastSetInt(script, "game_projectiles");
+    }
+    void setGameProjectilesEnabled(bool enabled) {
+        upsertSetInt(script, "game_projectiles", enabled ? 1 : 0, false);
     }
 };
 

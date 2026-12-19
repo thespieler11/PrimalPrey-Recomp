@@ -991,6 +991,9 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 //   0x0060241C  snd_3dsoftware
 //   0x006095B4  inp_aiming_nload
 //   0x00609680  inp_slope
+//   0x005EEE24  cl_lgunimage
+//   0x0060005C  cfg_sysprofile
+//   0x005EEBC0  game_projectiles
 struct SettingsSnapshot {
     std::string lastHunter;
     std::string lastMission;
@@ -1008,11 +1011,15 @@ struct SettingsSnapshot {
     bool ambientAnimalsEnabled = true;
     bool fastScopesEnabled = false;
     // PLACEHOLDER: pending PrimalPrey.exe parity for default values of
-    // snd_3dresolution, snd_3dsoftware, inp_aiming_nload, and inp_slope.
+    // snd_3dresolution, snd_3dsoftware, inp_aiming_nload, inp_slope,
+    // cl_lgunimage, cfg_sysprofile, and game_projectiles.
     std::int32_t sound3DResolution = 0;
     bool sound3DSoftware = false;
     bool inputAimingNoLoad = false;
     bool inputSlopeEnabled = true;
+    bool leftGunImage = false;
+    std::int32_t systemProfile = 0;
+    bool gameProjectilesEnabled = true;
 };
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
@@ -1137,6 +1144,35 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
         slopeRow.selectable = true;
         slopeRow.selected = s.inputSlopeEnabled;
         vm.rows.push_back(std::move(slopeRow));
+    }
+    {
+        ScreenRow lgunRow;
+        lgunRow.id = "cl_lgunimage";
+        lgunRow.title = "Left-Hand Gun Image";
+        lgunRow.subtitle = "Display left-handed weapon image";
+        lgunRow.value = s.leftGunImage ? "On" : "Off";
+        lgunRow.selectable = true;
+        lgunRow.selected = s.leftGunImage;
+        vm.rows.push_back(std::move(lgunRow));
+    }
+    {
+        ScreenRow sysProfileRow;
+        sysProfileRow.id = "cfg_sysprofile";
+        sysProfileRow.title = "System Profile";
+        sysProfileRow.subtitle = "Hardware configuration profile";
+        sysProfileRow.value = std::to_string(s.systemProfile);
+        sysProfileRow.selectable = true;
+        vm.rows.push_back(std::move(sysProfileRow));
+    }
+    {
+        ScreenRow projectilesRow;
+        projectilesRow.id = "game_projectiles";
+        projectilesRow.title = "Game Projectiles";
+        projectilesRow.subtitle = "Enable physical projectile simulation";
+        projectilesRow.value = s.gameProjectilesEnabled ? "On" : "Off";
+        projectilesRow.selectable = true;
+        projectilesRow.selected = s.gameProjectilesEnabled;
+        vm.rows.push_back(std::move(projectilesRow));
     }
 
     vm.actions.push_back({"save_settings", "Save Settings", true, std::nullopt, {},

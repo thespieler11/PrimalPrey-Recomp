@@ -2008,7 +2008,7 @@ void testMenuControllerAndSettings() {
                     !loaded.autoReloadEnabled,
                 "settings cvars round-trip through config.cfg");
     const auto settingsVm = buildSettingsView(loaded);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 17u &&
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 20u &&
                     settingsVm.findRow("cl_fov")->value == "75" &&
                     settingsVm.findRow("game_autoreload")->value == "Off" &&
                     settingsVm.findRow("interfacemusic")->value == "On" &&
@@ -2020,7 +2020,10 @@ void testMenuControllerAndSettings() {
                     settingsVm.findRow("snd_3dresolution")->value == "0" &&
                     settingsVm.findRow("snd_3dsoftware")->value == "Off" &&
                     settingsVm.findRow("inp_aiming_nload")->value == "Off" &&
-                    settingsVm.findRow("inp_slope")->value == "On",
+                    settingsVm.findRow("inp_slope")->value == "On" &&
+                    settingsVm.findRow("cl_lgunimage")->value == "Off" &&
+                    settingsVm.findRow("cfg_sysprofile")->value == "0" &&
+                    settingsVm.findRow("game_projectiles")->value == "On",
                 "settings view-model reflects loaded cvars");
 
     // Disabled MainMenu action before profile exists.
@@ -3638,7 +3641,7 @@ void testMenuControllerAllScreensWithoutProfile() {
 
     const SettingsSnapshot defaults;
     const auto settingsVm = buildSettingsView(defaults);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 17u,
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 20u,
                 "Settings view valid without profile");
 }
 
@@ -6949,6 +6952,44 @@ void testControlsViewAndMenuConfigCvars() {
                     extVm2.findRow("inp_aiming_nload")->value == "Off" &&
                     extVm2.findRow("inp_slope")->value == "On",
                 "settings view: extended audio/input cvars updated");
+
+    // 5) GameConfig cl_lgunimage / cfg_sysprofile / game_projectiles round-trip.
+    GameConfig miscCfg;
+    pp::require(!miscCfg.leftGunImage().has_value() && !miscCfg.systemProfile().has_value() &&
+                    !miscCfg.gameProjectilesEnabled().has_value(),
+                "game config: cl_lgunimage/cfg_sysprofile/game_projectiles default to unset");
+    miscCfg.setLeftGunImage(true);
+    miscCfg.setSystemProfile(3);
+    miscCfg.setGameProjectilesEnabled(false);
+    store.saveConfig(miscCfg);
+    const GameConfig miscLoaded = store.loadConfig();
+    pp::require(miscLoaded.leftGunImage() == 1 && miscLoaded.systemProfile() == 3 &&
+                    miscLoaded.gameProjectilesEnabled() == 0,
+                "game config: cl_lgunimage/cfg_sysprofile/game_projectiles round-trip");
+
+    SettingsSnapshot miscSnap = toSettingsSnapshot(miscLoaded);
+    pp::require(miscSnap.leftGunImage && miscSnap.systemProfile == 3 &&
+                    !miscSnap.gameProjectilesEnabled,
+                "settings snapshot: reads cl_lgunimage/cfg_sysprofile/game_projectiles");
+    const auto miscVm = buildSettingsView(miscSnap);
+    pp::require(miscVm.findRow("cl_lgunimage")->value == "On" &&
+                    miscVm.findRow("cfg_sysprofile")->value == "3" &&
+                    miscVm.findRow("game_projectiles")->value == "Off",
+                "settings view: cl_lgunimage/cfg_sysprofile/game_projectiles rendered");
+
+    miscSnap.leftGunImage = false;
+    miscSnap.systemProfile = 1;
+    miscSnap.gameProjectilesEnabled = true;
+    GameConfig miscCfgUpdated;
+    applySettingsSnapshot(miscCfgUpdated, miscSnap);
+    pp::require(miscCfgUpdated.leftGunImage() == 0 && miscCfgUpdated.systemProfile() == 1 &&
+                    miscCfgUpdated.gameProjectilesEnabled() == 1,
+                "settings snapshot: applySettingsSnapshot writes cl_lgunimage/cfg_sysprofile/game_projectiles");
+    const auto miscVm2 = buildSettingsView(toSettingsSnapshot(miscCfgUpdated));
+    pp::require(miscVm2.findRow("cl_lgunimage")->value == "Off" &&
+                    miscVm2.findRow("cfg_sysprofile")->value == "1" &&
+                    miscVm2.findRow("game_projectiles")->value == "On",
+                "settings view: cl_lgunimage/cfg_sysprofile/game_projectiles updated");
 }
 
 int main(int argc, char** argv) {
