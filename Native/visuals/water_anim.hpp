@@ -889,14 +889,17 @@ inline std::vector<DinoTriggeredEvent> evaluateDinoAnimEvents(
         !std::isfinite(prevTimeSec) || !std::isfinite(currTimeSec)) {
         return out;
     }
-    auto crossed = [&](float t) noexcept -> bool {
+    auto crossed = [&](double t) noexcept -> bool {
         if (!std::isfinite(t)) {
             return false;
         }
+        const double prevD = static_cast<double>(prevTimeSec);
+        const double currD = static_cast<double>(currTimeSec);
+        const double durD = static_cast<double>(spec.durationSec);
         if (!wrappedLoop) {
-            return (t > prevTimeSec && t <= currTimeSec);
+            return (t > prevD && t <= currD);
         }
-        return (t > prevTimeSec && t <= spec.durationSec) || (t >= 0.0f && t <= currTimeSec);
+        return (t > prevD && t <= durD) || (t >= 0.0 && t <= currD);
     };
 
     const std::string& activeClip = profile.clipNameForState(state);
@@ -905,21 +908,23 @@ inline std::vector<DinoTriggeredEvent> evaluateDinoAnimEvents(
             if (sf.animName != activeClip) {
                 continue;
             }
-            const float eventTime = spec.durationSec *
-                (static_cast<float>(sf.frameIndex) / static_cast<float>(spec.keyCount));
-            if (crossed(eventTime)) {
+            const double eventTimeD =
+                static_cast<double>(spec.durationSec) *
+                (static_cast<double>(sf.frameIndex) / static_cast<double>(spec.keyCount));
+            if (crossed(eventTimeD) &&
+                std::abs(eventTimeD) <= static_cast<double>(std::numeric_limits<float>::max())) {
                 out.push_back(DinoTriggeredEvent{
                     DinoTriggeredEvent::Kind::StepFrame,
                     state,
                     sf.frameIndex,
-                    eventTime,
+                    static_cast<float>(eventTimeD),
                     sf.scalePct,
                 });
             }
         }
     }
 
-    if (state == DinoAnimState::Death && crossed(profile.deathDropSoundDelaySec)) {
+    if (state == DinoAnimState::Death && crossed(static_cast<double>(profile.deathDropSoundDelaySec))) {
         out.push_back(DinoTriggeredEvent{
             DinoTriggeredEvent::Kind::DeathDrop,
             state,
@@ -1352,8 +1357,11 @@ inline DinoHitDamageResult computeDinoHitDamage(const DinoHitDamageInput& in) no
         : kStockDinoDefaultDamageScale;
     out.damageScale = std::isfinite(rawScale) ? rawScale : kStockDinoDefaultDamageScale;
     const float safeBase = std::isfinite(in.baseDamage) ? in.baseDamage : 0.0f;
-    const float scaled = out.damageScale * safeBase;
-    out.finalDamage = std::isfinite(scaled) ? scaled : 0.0f;
+    const double scaledD = static_cast<double>(out.damageScale) * static_cast<double>(safeBase);
+    out.finalDamage = (std::isfinite(scaledD) &&
+                       std::abs(scaledD) <= static_cast<double>(std::numeric_limits<float>::max()))
+        ? static_cast<float>(scaledD)
+        : 0.0f;
     out.triggersBrainReact = in.hasBrain && (out.finalDamage > kStockDinoHitReactDamageThreshold);
     return out;
 }
@@ -1498,8 +1506,11 @@ inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
     }
     const float safeBase = std::isfinite(in.baseSpeedFactor) ? in.baseSpeedFactor : 0.0f;
     const float safeScale = std::isfinite(in.instanceScale) ? in.instanceScale : 0.0f;
-    const float effScale = safeBase * safeScale;
-    out.effectiveScale = std::isfinite(effScale) ? effScale : 0.0f;
+    const double effScaleD = static_cast<double>(safeBase) * static_cast<double>(safeScale);
+    out.effectiveScale = (std::isfinite(effScaleD) &&
+                          std::abs(effScaleD) <= static_cast<double>(std::numeric_limits<float>::max()))
+        ? static_cast<float>(effScaleD)
+        : 0.0f;
     const float safeWalk = std::isfinite(in.walkSpeed) ? in.walkSpeed : 0.0f;
     const float safeRun = std::isfinite(in.runSpeed) ? in.runSpeed : 0.0f;
     const float safeMoveMag = std::isfinite(in.moveInputMag) ? in.moveInputMag : 0.0f;

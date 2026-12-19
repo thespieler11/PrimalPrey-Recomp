@@ -12263,6 +12263,73 @@ static void testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic() {
           "CoverScentVisualState::effectiveScentPct rejects non-finite base scent");
 }
 
+void testDinoEventsDamageAndLocomotionDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. evaluateDinoAnimEvents computes eventTime and interval comparisons in double.
+    DinoAnimProfile profile{};
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Walk)] = "walk";
+    DinoStepFrameEvent sf{};
+    sf.animName = "walk";
+    sf.frameIndex = 5;
+    sf.scalePct = 100.0f;
+    profile.stepFrames.push_back(sf);
+    DinoAnimClipSpec spec{};
+    spec.durationSec = 2.0f;
+    spec.keyCount = 10;
+    spec.looping = true;
+    const auto evs = evaluateDinoAnimEvents(profile, DinoAnimState::Walk, spec, 0.9999f, 1.0001f, false);
+    check(evs.size() == 1u && evs[0].frameIndex == 5 && approx(evs[0].eventTimeSec, 1.0f),
+          "evaluateDinoAnimEvents fires step frame using double eventTime");
+    const auto wrapEvs = evaluateDinoAnimEvents(profile, DinoAnimState::Walk, spec, 1.8f, 1.0f, true);
+    check(wrapEvs.size() == 1u && wrapEvs[0].frameIndex == 5,
+          "evaluateDinoAnimEvents fires step frame across loop wrap");
+    // Very large duration with small frameIndex should not overflow intermediate math.
+    spec.durationSec = std::numeric_limits<float>::max();
+    spec.keyCount = 2;
+    const auto hugeEvs = evaluateDinoAnimEvents(profile, DinoAnimState::Walk, spec, 0.0f, 1.0f, false);
+    check(hugeEvs.empty(),
+          "evaluateDinoAnimEvents skips overflowing eventTime cleanly");
+
+    // 2. computeDinoHitDamage computes scaled damage in double with float overflow guard.
+    DinoHitDamageInput dmgIn{};
+    dmgIn.hasHitInfo = true;
+    dmgIn.hasBrain = true;
+    dmgIn.hasDamageScaleOverride = true;
+    dmgIn.damageScaleOverride = 2.0f;
+    dmgIn.baseDamage = 15.0f;
+    const DinoHitDamageResult dmgOk = computeDinoHitDamage(dmgIn);
+    check(approx(dmgOk.finalDamage, 30.0f) && dmgOk.triggersBrainReact,
+          "computeDinoHitDamage scales damage accurately in double");
+    dmgIn.baseDamage = std::numeric_limits<float>::max();
+    dmgIn.damageScaleOverride = 2.0f;
+    const DinoHitDamageResult dmgOverflow = computeDinoHitDamage(dmgIn);
+    check(dmgOverflow.finalDamage == 0.0f && !dmgOverflow.triggersBrainReact,
+          "computeDinoHitDamage guards float overflow to 0.0f");
+    dmgIn.baseDamage = std::numeric_limits<float>::max();
+    dmgIn.damageScaleOverride = 0.5f;
+    const DinoHitDamageResult dmgScaledMax = computeDinoHitDamage(dmgIn);
+    check(std::isfinite(dmgScaledMax.finalDamage) && dmgScaledMax.finalDamage > 0.0f,
+          "computeDinoHitDamage scales FLT_MAX down finitely in double");
+
+    // 3. computeDinoLocomotionSpeed matches computeDinoMaxRunSpeed double promotion and overflow guard.
+    DinoLocomotionSpeedInput locIn{};
+    locIn.hasAnimData = true;
+    locIn.walkSpeed = 4.0f;
+    locIn.runSpeed = 10.0f;
+    locIn.rawState = 4;
+    locIn.baseSpeedFactor = 1.0e20f;
+    locIn.instanceScale = 1.0e-20f;
+    const DinoLocomotionSpeedResult locRes = computeDinoLocomotionSpeed(locIn);
+    check(approx(locRes.effectiveScale, 1.0f) && approx(locRes.targetSpeed, 10.0f),
+          "computeDinoLocomotionSpeed cancels extreme scale factors in double");
+    locIn.baseSpeedFactor = std::numeric_limits<float>::max();
+    locIn.instanceScale = 2.0f;
+    const DinoLocomotionSpeedResult locOverflow = computeDinoLocomotionSpeed(locIn);
+    check(locOverflow.effectiveScale == 0.0f && computeDinoMaxRunSpeed(locIn) == 0.0f,
+          "computeDinoLocomotionSpeed guards effectiveScale overflow to 0.0f");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12420,6 +12487,7 @@ int main(int argc, char** argv) {
         testCelestialAndTodLightingDoublePromotionSynthetic();
         testWeatherParticleBoxAndFxStepDoublePromotionSynthetic();
         testDinoStepDragScaleAndCoverScentDoublePromotionSynthetic();
+        testDinoEventsDamageAndLocomotionDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {
