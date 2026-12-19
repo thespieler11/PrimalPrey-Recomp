@@ -7186,6 +7186,353 @@ void testHighRefreshClockAlphaMonotonicityAndPauseZeroDrift() {
     }
 }
 
+void testAudioCueLifecycleOrderingAndMaxHistoryOne() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_lifecycle_order";
+    entry.selection.title = "Cue Lifecycle Order";
+    entry.selection.zoneFile = "ZoneLifecycle.zon";
+    driver.controller().setCatalog({entry});
+
+    // Helper verifying exact cue ID sequence and maxHistory=1 eviction on every step.
+    auto checkCuesAndMaxOne = [](ShellAudioCueTracker& fullTracker,
+                                 ShellAudioCueTracker& singleTracker,
+                                 const ShellSessionDriver& drv,
+                                 const ShellSessionStepReport& step,
+                                 const std::vector<ShellAudioCueId>& expectedIds) {
+        const auto got = fullTracker.collectAndRecord(drv, step);
+        const auto gotSingle = singleTracker.collectAndRecord(drv, step);
+        CHECK(got.size() == expectedIds.size());
+        CHECK(gotSingle.size() == expectedIds.size());
+        for (std::size_t i = 0; i < expectedIds.size() && i < got.size(); ++i) {
+            CHECK(got[i].id == expectedIds[i]);
+            CHECK(gotSingle[i].id == expectedIds[i]);
+        }
+        if (!expectedIds.empty()) {
+            CHECK(singleTracker.history().size() == 1);
+            CHECK(singleTracker.history()[0].id == expectedIds.back());
+        }
+    };
+
+    ShellAudioCueTracker fullTracker;
+    fullTracker.setMaxHistory(32);
+    fullTracker.reset(driver);
+
+    ShellAudioCueTracker singleTracker;
+    singleTracker.setMaxHistory(1);
+    singleTracker.reset(driver);
+    CHECK(singleTracker.maxHistory() == 1);
+
+    // 1. MainMenu -> SettingsOpened.
+    CHECK(driver.openSettings());
+    ShellSessionStepReport openStep{};
+    openStep.controller.stateAfter = AppState::MainMenu;
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, openStep,
+                       {ShellAudioCueId::SettingsOpened});
+
+    // 2. SettingsApplied + SettingsReverted synthetic cues recorded via recordHistory.
+    driver.settingsModel().setVerticalFovDegrees(85.0f);
+    CHECK(driver.applySettings());
+    const std::vector<ShellAudioCueEvent> appliedCue{
+        ShellAudioCueTracker::makeSettingsAppliedCue(AppState::MainMenu, "fov=85")};
+    fullTracker.recordHistory(appliedCue);
+    singleTracker.recordHistory(appliedCue);
+    CHECK(singleTracker.history().size() == 1);
+    CHECK(singleTracker.history()[0].id == ShellAudioCueId::SettingsApplied);
+
+    driver.settingsModel().setVerticalFovDegrees(70.0f);
+    driver.revertSettings();
+    const std::vector<ShellAudioCueEvent> revertedCue{
+        ShellAudioCueTracker::makeSettingsRevertedCue(AppState::MainMenu, "fov")};
+    fullTracker.recordHistory(revertedCue);
+    singleTracker.recordHistory(revertedCue);
+    CHECK(singleTracker.history().size() == 1);
+    CHECK(singleTracker.history()[0].id == ShellAudioCueId::SettingsReverted);
+
+    // 3. SettingsClosed.
+    driver.controller().closeSettings();
+    ShellSessionStepReport closeStep{};
+    closeStep.controller.stateAfter = AppState::MainMenu;
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, closeStep,
+                       {ShellAudioCueId::SettingsClosed});
+
+    // 4. MainMenu -> ContractBriefing.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    ShellSessionStepReport briefStep{};
+    briefStep.controller.activatedItemId = "select_contract";
+    briefStep.controller.stateAfter = driver.controller().shell().router().state();
+    CHECK(briefStep.controller.stateAfter == AppState::ContractBriefing);
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, briefStep,
+                       {ShellAudioCueId::MenuConfirm, ShellAudioCueId::StateEnterBriefing});
+
+    // 5. ContractBriefing -> Loading.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    ShellSessionStepReport loadStartStep{};
+    loadStartStep.controller.activatedItemId = "start_hunt";
+    loadStartStep.controller.stateAfter = driver.controller().shell().router().state();
+    CHECK(loadStartStep.controller.stateAfter == AppState::Loading);
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, loadStartStep,
+                       {ShellAudioCueId::MenuConfirm,
+                        ShellAudioCueId::StateEnterLoading,
+                        ShellAudioCueId::LoadStageAdvanced});
+
+    // 6. Loading -> LiveHunt.
+    CHECK(driver.completeLoad());
+    ShellSessionStepReport loadDoneStep{};
+    loadDoneStep.controller.stateAfter = driver.controller().shell().router().state();
+    CHECK(loadDoneStep.controller.stateAfter == AppState::LiveHunt);
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, loadDoneStep,
+                       {ShellAudioCueId::StateEnterLiveHunt, ShellAudioCueId::LoadCompleted});
+
+    // 7. LiveHunt -> PauseMenu via Escape.
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    const auto pauseStep = driver.advanceFrame(1.0 / 60.0, pauseIn, noopStep);
+    CHECK(pauseStep.controller.stateAfter == AppState::PauseMenu);
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, pauseStep,
+                       {ShellAudioCueId::StateEnterPauseMenu});
+
+    // 8. PauseMenu -> restart_hunt -> Loading (HuntRestarted).
+    CHECK(driver.activateMenuItemId("restart_hunt"));
+    ShellSessionStepReport restartStep{};
+    restartStep.controller.activatedItemId = "restart_hunt";
+    restartStep.controller.stateAfter = driver.controller().shell().router().state();
+    CHECK(restartStep.controller.stateAfter == AppState::Loading);
+    checkCuesAndMaxOne(fullTracker, singleTracker, driver, restartStep,
+                       {ShellAudioCueId::MenuConfirm,
+                        ShellAudioCueId::StateEnterLoading,
+                        ShellAudioCueId::HuntRestarted,
+                        ShellAudioCueId::LoadStageAdvanced});
+
+    // Verify full ordered cue history string contains the expected sequence in order.
+    const std::string hist = formatShellAudioCueHistory(fullTracker.history(), false);
+    const char* orderedTokens[] = {
+        "SettingsOpened",
+        "SettingsApplied",
+        "SettingsReverted",
+        "SettingsClosed",
+        "StateEnterBriefing",
+        "StateEnterLoading",
+        "StateEnterLiveHunt",
+        "LoadCompleted",
+        "StateEnterPauseMenu",
+        "HuntRestarted",
+    };
+    std::size_t cursor = 0;
+    for (const char* tok : orderedTokens) {
+        const std::size_t pos = hist.find(tok, cursor);
+        CHECK(pos != std::string::npos);
+        if (pos != std::string::npos) {
+            cursor = pos + std::strlen(tok);
+        }
+    }
+
+    // singleTracker still holds only the final cue and clears cleanly.
+    CHECK(singleTracker.history().size() == 1);
+    CHECK(singleTracker.history()[0].id == ShellAudioCueId::LoadStageAdvanced);
+    singleTracker.clearHistory();
+    CHECK(singleTracker.history().empty());
+}
+
+void testWin32DirtyPauseOverlayDpiDisplayMinimizeConsistency() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    const char* argv[] = {
+        "app_shell", "--width=1280", "--height=720", "--refresh=120", "--no-vsync"};
+    CHECK(host.startup(5, argv).ok);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pause_dirty_dpi";
+    entry.selection.title = "Pause Dirty DPI";
+    entry.selection.zoneFile = "ZoneDpi.zon";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+
+    // Open PauseMenu settings overlay and dirty vertical FOV (without applying yet).
+    CHECK(host.driver().openSettings());
+    host.driver().settingsModel().setVerticalFovDegrees(88.0f);
+    CHECK(host.driver().settingsModel().isDirty());
+    const std::string expectedDiff = host.driver().settingsModel().diffSummaryLine();
+    CHECK(!expectedDiff.empty());
+
+    // Deliver WM_DPICHANGED + WM_DISPLAYCHANGE + WM_SIZE(minimized) while PauseMenu settings are dirty.
+    const std::uintptr_t wParamDpi144 = (static_cast<std::uintptr_t>(144) << 16) | 144u;
+    const std::intptr_t lParam2560x1440 = (static_cast<std::intptr_t>(1440) << 16) | 2560;
+    const std::intptr_t lParam1600x900 = (static_cast<std::intptr_t>(900) << 16) | 1600;
+
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, wParamDpi144, 0);
+    host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lParam2560x1440);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+    CHECK(host.isMinimized());
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    const auto minRep = host.stepFrame(1.0 / 120.0, 0.003, noopStep);
+    CHECK(minRep.dpiChanged);
+    CHECK(minRep.displayChanged);
+    CHECK(!minRep.displayResized);
+    CHECK(host.isMinimized());
+
+    const std::string minDispSummary =
+        formatDisplaySummaryLine(host.driver().controller().shell().display());
+    const std::string minDiag = host.formatFrameDiagnostics(minRep);
+    CHECK(minDiag.find(minDispSummary) != std::string::npos);
+    CHECK(minDiag.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+    CHECK(minDiag.find("displayChanged=1(2560x1440)") != std::string::npos);
+
+    const auto minView = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+    CHECK(minView.settingsOpen);
+    CHECK(minView.settingsDirty);
+    CHECK(minView.settingsDiffSummary == expectedDiff);
+    CHECK(minView.pause.pendingSettingsDiff == expectedDiff);
+    const std::string minOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+    CHECK(minOverlay.find(expectedDiff) != std::string::npos);
+
+    // Restore window to 1600x900: display summary updates canonically while dirty diff persists.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1600x900);
+    CHECK(!host.isMinimized());
+    const auto restoreRep = host.stepFrame(1.0 / 120.0, 0.003, noopStep);
+    CHECK(restoreRep.displayResized);
+    CHECK(restoreRep.prevClientWidth == 1280 && restoreRep.prevClientHeight == 720);
+    CHECK(restoreRep.clientWidth == 1600 && restoreRep.clientHeight == 900);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+    CHECK(host.driver().settingsModel().isDirty());
+
+    const std::string restoreDispSummary =
+        formatDisplaySummaryLine(host.driver().controller().shell().display());
+    CHECK(restoreDispSummary.find("res=1600x900@120Hz") != std::string::npos);
+    const std::string restoreDiag = host.formatFrameDiagnostics(restoreRep);
+    CHECK(restoreDiag.find(restoreDispSummary) != std::string::npos);
+    CHECK(restoreDiag.find("resized=1600x900(from 1280x720)") != std::string::npos);
+    const auto restoreView = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+    CHECK(restoreView.settingsDirty);
+    CHECK(restoreView.settingsDiffSummary == expectedDiff);
+}
+
+void testSettingsPresetsResetDefaultsAndIniRoundTrip() {
+    using namespace pp::app;
+
+    const ShellSettingsPreset presets[] = {
+        ShellSettingsPreset::HighRefreshCompetitive,
+        ShellSettingsPreset::ControllerCouch,
+    };
+
+    for (ShellSettingsPreset preset : presets) {
+        // Seed base shell with an intentionally shared binding (Pause == Cancel == Escape)
+        // and an unbound secondary action (ToggleRadar = None).
+        AppShell baseShell;
+        auto seeded = baseShell.controls().bindings().all();
+        const auto pauseIdx = static_cast<std::size_t>(AppAction::Pause);
+        const auto cancelIdx = static_cast<std::size_t>(AppAction::Cancel);
+        const auto radarIdx = static_cast<std::size_t>(AppAction::ToggleRadar);
+        seeded[pauseIdx] = ActionBinding{AppAction::Pause, AppKey::Escape, AppKey::None, AppMouseBtn::None, AppPadBtn::Start};
+        seeded[cancelIdx] = ActionBinding{AppAction::Cancel, AppKey::Escape, AppKey::None, AppMouseBtn::None, AppPadBtn::East};
+        seeded[radarIdx] = ActionBinding{AppAction::ToggleRadar, AppKey::None, AppKey::None, AppMouseBtn::None, AppPadBtn::None};
+        baseShell.controls().bindings().setAll(seeded);
+
+        SettingsMenuModel model;
+        model.syncFromShell(baseShell);
+        CHECK(!model.isDirty());
+
+        // Apply preset -> verify non-empty diff matching buildShellSettingsPreset()
+        // and verify shared/unbound action slots were not mutated.
+        applySettingsPreset(model, preset);
+        CHECK(model.isDirty());
+        const AppSettings expectedTarget = buildShellSettingsPreset(preset, model.committed());
+        const auto diffAfterPreset = collectSettingsDiff(model);
+        SettingsMenuModel expectedModel;
+        AppShell expectedShell;
+        applySettings(expectedShell, model.committed());
+        expectedModel.syncFromShell(expectedShell);
+        expectedModel.setDisplayMode(expectedTarget.display.mode);
+        expectedModel.setResolution(expectedTarget.display.width, expectedTarget.display.height);
+        expectedModel.setRefreshHz(expectedTarget.display.refreshHz);
+        expectedModel.setVsync(expectedTarget.display.vsync);
+        expectedModel.setVerticalFovDegrees(expectedTarget.display.verticalFovDegrees);
+        expectedModel.setMouseSensitivity(expectedTarget.sensitivity.mouseYawDegPerCount,
+                                          expectedTarget.sensitivity.mousePitchDegPerCount);
+        expectedModel.setScopeZoomSensitivityMultiplier(
+            expectedTarget.sensitivity.scopeZoomSensMultiplier);
+        expectedModel.setDeadzones(expectedTarget.sensitivity.moveDeadzone,
+                                   expectedTarget.sensitivity.lookDeadzone);
+        expectedModel.setToggleCrouch(expectedTarget.sensitivity.toggleCrouch);
+        expectedModel.setToggleSprint(expectedTarget.sensitivity.toggleSprint);
+        expectedModel.setAutoReload(expectedTarget.sensitivity.autoReload);
+        const auto expectedDiff = collectSettingsDiff(expectedModel);
+        CHECK(!diffAfterPreset.empty());
+        CHECK(diffAfterPreset.size() == expectedDiff.size());
+        for (std::size_t i = 0; i < diffAfterPreset.size() && i < expectedDiff.size(); ++i) {
+            CHECK(diffAfterPreset[i].key == expectedDiff[i].key);
+            CHECK(diffAfterPreset[i].fromValue == expectedDiff[i].fromValue);
+            CHECK(diffAfterPreset[i].toValue == expectedDiff[i].toValue);
+        }
+
+        const auto& presetBindings = model.working().bindings;
+        CHECK(presetBindings[pauseIdx].primaryKey == AppKey::Escape);
+        CHECK(presetBindings[cancelIdx].primaryKey == AppKey::Escape);
+        CHECK(presetBindings[pauseIdx].pad == AppPadBtn::Start);
+        CHECK(presetBindings[cancelIdx].pad == AppPadBtn::East);
+        CHECK(presetBindings[radarIdx].primaryKey == AppKey::None);
+        CHECK(presetBindings[radarIdx].secondaryKey == AppKey::None);
+        CHECK(presetBindings[radarIdx].mouse == AppMouseBtn::None);
+        CHECK(presetBindings[radarIdx].pad == AppPadBtn::None);
+
+        // Apply to shell and INI round-trip into a fresh shell & model.
+        CHECK(model.apply(baseShell));
+        CHECK(!model.isDirty());
+        const std::string iniText = serializeAppSettings(captureSettings(baseShell));
+        AppSettings parsed{};
+        const auto parseRes = parseAppSettings(iniText, parsed);
+        CHECK(parseRes.ok);
+
+        AppShell reloadedShell;
+        applySettings(reloadedShell, parsed);
+        SettingsMenuModel compareModel;
+        compareModel.syncFromShell(baseShell);
+        SettingsMenuModel reloadedVerifyModel;
+        reloadedVerifyModel.syncFromShell(reloadedShell);
+        CHECK(collectSettingsDiff(compareModel).empty());
+        CHECK(serializeAppSettings(captureSettings(baseShell)) ==
+              serializeAppSettings(captureSettings(reloadedShell)));
+
+        // Reset working copy to factory defaults -> diff matches AppSettings{} exactly.
+        SettingsMenuModel reloadedModel;
+        reloadedModel.syncFromShell(reloadedShell);
+        reloadedModel.resetWorkingToDefaults();
+        CHECK(reloadedModel.isDirty());
+        const AppSettings factoryDefaults = sanitizeAppSettings(AppSettings{});
+        const auto resetDiff = collectSettingsDiff(reloadedModel);
+        CHECK(!resetDiff.empty());
+        CHECK(reloadedModel.working().display.refreshHz == factoryDefaults.display.refreshHz);
+        CHECK(reloadedModel.working().display.mode == factoryDefaults.display.mode);
+        CHECK(reloadedModel.working().display.vsync == factoryDefaults.display.vsync);
+        CHECK(approxEq(reloadedModel.working().display.verticalFovDegrees,
+                       factoryDefaults.display.verticalFovDegrees, 1e-5f));
+
+        // Confirm default reset restores ToggleRadar back to its default key binding.
+        CHECK(reloadedModel.working().bindings[radarIdx].primaryKey ==
+              factoryDefaults.bindings[radarIdx].primaryKey);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -7247,6 +7594,9 @@ int main(int argc, char** argv) {
             testHudStatusAndOverlayPendingDiffAlignment();
             testWin32HighDpiWheelFlipAndCaptureChanged();
             testHighRefreshClockAlphaMonotonicityAndPauseZeroDrift();
+            testAudioCueLifecycleOrderingAndMaxHistoryOne();
+            testWin32DirtyPauseOverlayDpiDisplayMinimizeConsistency();
+            testSettingsPresetsResetDefaultsAndIniRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

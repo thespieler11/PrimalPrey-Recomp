@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5304` (`Run-AppShell.ps1 -Action build -Num 5304`): `Exit=0`, `7.73s`.
-- Full CTest `5305` (`Run-AppShell.ps1 -Action test -Num 5305`): `Exit=0`, `81/81` tests passed (`100%`, `20.28s` elapsed / `20.22s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5313` (`Run-AppShell.ps1 -Action build -Num 5313`): `Exit=0`, `7.86s`.
+- Full CTest `5314` (`Run-AppShell.ps1 -Action test -Num 5314`): `Exit=0`, `81/81` tests passed (`100%`, `20.04s` elapsed / `19.97s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellAudioCueTracker` + `ShellSessionDriver` test covering `MainMenu` -> `SettingsOpen` -> `SettingsApplied` / `SettingsReverted` -> `ContractBriefing` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `HuntRestarted` cue ordering and bounded ring eviction when `maxHistory` is set to 1.
-2. Add a `DisplayConfig` + `AppShellWin32Host` test covering `WM_DPICHANGED` + `WM_DISPLAYCHANGE` + `WM_SIZE` minimize/restore while `PauseMenu` settings overlay is dirty, verifying `windowDpi()`, `windowDpiScale()`, `isMinimized()`, and canonical `formatDisplaySummaryLine(...)` remain consistent.
-3. Add a `SettingsMenuModel` + `AppSettings` test covering `applySettingsPreset(...)` -> `resetWorkingToDefaults()` -> INI round-trip for `HighRefreshCompetitive` and `ControllerCouch`, confirming exact `collectSettingsDiff(...)` parity and zero unintended mutation of unbound/shared action slots.
+1. Add a `ShellHudViewState` + `formatPauseSettingsFooter(...)` test verifying keyboard/mouse vs gamepad device switching while `PauseMenu` settings are dirty and `Pause`/`Cancel` are rebound to distinct keys/buttons, confirming exact footer/prompt parity.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test covering `WM_KILLFOCUS` followed by `WM_CAPTURECHANGED` and `WM_SETFOCUS` during active `LiveHunt` firing/aiming, ensuring zero sticky mouse buttons, zero residual wheel remainder, and router pause/release coherence.
+3. Add a `ShellHostSession` + `FrameLimiter` test covering `--preset=high_refresh_competitive` and `--preset=controller_couch` overridden by `--fps-cap` / `--vsync`, confirming `startupSummary` and `FrameLimiter` pacing target match the effective override.
