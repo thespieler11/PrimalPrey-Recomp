@@ -1764,7 +1764,7 @@ struct LiveGameApp {
     }
 
     void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch) {
-        if (!launch.isValid() || homePath.empty()) {
+        if (!launch.isValid()) {
             return;
         }
         const std::string targetZoneAscii = fs::path(launch.zoneName).filename().string();
@@ -1816,6 +1816,18 @@ struct LiveGameApp {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
                 applyActiveWeaponToFieldRuntime(targetWeaponLower);
+            } else {
+                syncAudioHudWeaponDisplay();
+            }
+            return;
+        }
+        if (homePath.empty()) {
+            if (weaponChanged) {
+                buildWeaponViewmodel(targetWeaponLower);
+                uploadWeaponViewmodelTextures();
+                applyActiveWeaponToFieldRuntime(targetWeaponLower);
+            } else {
+                syncAudioHudWeaponDisplay();
             }
             return;
         }
@@ -2108,6 +2120,25 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     "audioHud adapter did not step");
             require(app.appShellHook.inputMergedFrames() >= 1u,
                     "appShell adapter did not merge controller input");
+
+            // Verify same-contract loadout change updates HUD weapon slot readout.
+            {
+                pp::ui::HuntLaunchDescriptor loadoutLaunch{};
+                loadoutLaunch.zoneName = app.activeZoneName;
+                loadoutLaunch.contractObjectName =
+                    app.activeMissionName.empty() ? "Hunt_TRex_01" : app.activeMissionName;
+                loadoutLaunch.weaponId = "rifleproj";
+                loadoutLaunch.equippedWeaponIds = {"rifleproj", "shotgunproj"};
+                app.activeWeaponId = "rifleproj";
+                app.equippedWeaponIds = {"rifleproj"};
+                app.activeWeaponSlot = 0u;
+                app.syncAudioHudWeaponDisplay();
+                require(app.audioHudHook.activeWeaponLabel() == "Rifle",
+                        "single-weapon HUD label mismatch");
+                app.reloadWorldForLaunch(loadoutLaunch);
+                require(app.audioHudHook.activeWeaponLabel() == "[1/2] Rifle",
+                        "reloadWorldForLaunch did not refresh multi-slot HUD label");
+            }
 
             // In-hunt weapon slot switching between equipped loadout weapons.
             app.equippedWeaponIds = {"rifleproj", "shotgunproj"};
