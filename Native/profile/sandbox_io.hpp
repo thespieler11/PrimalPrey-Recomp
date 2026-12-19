@@ -794,6 +794,63 @@ inline bool clearSecondaryBind(SaveScript& script, std::string_view key) {
     return false;
 }
 
+// Returns true if the active (last-wins) bind record for <key> has a non-empty
+// secondary command.
+inline bool hasSecondaryBind(const SaveScript& script, std::string_view key) {
+    if (key.empty()) {
+        return false;
+    }
+    const auto rec = getLastBindRecord(script, key);
+    return rec.has_value() && !rec->secondaryCommand.empty();
+}
+
+// Updates only the secondary command slot of the last-wins bind record for <key>.
+// Returns false if <key> is empty or has no binding. Validates <secondaryCommand>
+// against line breaks, NUL, and quotes (when the existing slot is quoted).
+inline bool setSecondaryBind(SaveScript& script,
+                             std::string_view key,
+                             std::string_view secondaryCommand) {
+    if (key.empty()) {
+        return false;
+    }
+    detail::validateNoLineBreakOrNull(secondaryCommand,
+                                      "bind secondary command contains illegal character");
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
+            it->args[0].text == key) {
+            if (it->args[2].quoted) {
+                for (unsigned char c : secondaryCommand) {
+                    require(c != '"', "bind secondary command must not contain quotes");
+                }
+            }
+            it->args[2].text = std::string(secondaryCommand);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Promotes the secondary command slot of the last-wins bind record for <key> to
+// the primary slot and clears the secondary slot. Returns false if <key> is empty,
+// has no binding, or has an empty secondary command.
+inline bool promoteSecondaryBind(SaveScript& script, std::string_view key) {
+    if (key.empty()) {
+        return false;
+    }
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::bind && it->args.size() == 3u &&
+            it->args[0].text == key) {
+            if (it->args[2].text.empty()) {
+                return false;
+            }
+            it->args[1].text = std::move(it->args[2].text);
+            it->args[2].text.clear();
+            return true;
+        }
+    }
+    return false;
+}
+
 // Replaces all occurrences of <oldCommand> with <newCommand> across bind
 // primary and secondary command slots. Returns the number of slots updated.
 // Validates <newCommand> before mutating entries so no partial update occurs.
@@ -1204,6 +1261,15 @@ struct GameConfig {
     }
     bool clearSecondaryBind(std::string_view key) {
         return pp::profile::clearSecondaryBind(script, key);
+    }
+    bool hasSecondaryBind(std::string_view key) const {
+        return pp::profile::hasSecondaryBind(script, key);
+    }
+    bool setSecondaryBind(std::string_view key, std::string_view secondaryCommand) {
+        return pp::profile::setSecondaryBind(script, key, secondaryCommand);
+    }
+    bool promoteSecondaryBind(std::string_view key) {
+        return pp::profile::promoteSecondaryBind(script, key);
     }
     std::size_t replaceBindCommand(std::string_view oldCommand, std::string_view newCommand) {
         return pp::profile::replaceBindCommand(script, oldCommand, newCommand);

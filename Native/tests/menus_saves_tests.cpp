@@ -7645,6 +7645,83 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!ctrl.dispatchAction("clear_secondary_bind", "").ok,
                 "dispatchAction clear_secondary_bind rejects empty key");
 
+    // GameConfig::hasSecondaryBind / setSecondaryBind / promoteSecondaryBind unit tests.
+    {
+        pp::profile::GameConfig secCfg;
+        secCfg.setBind("f", "reload", "");
+        pp::require(!secCfg.hasSecondaryBind(""), "hasSecondaryBind false for empty key");
+        pp::require(!secCfg.hasSecondaryBind("missing"),
+                    "hasSecondaryBind false for unbound key");
+        pp::require(!secCfg.hasSecondaryBind("f"),
+                    "hasSecondaryBind false when secondary is empty");
+        pp::require(!secCfg.setSecondaryBind("", "crouch"),
+                    "setSecondaryBind false for empty key");
+        pp::require(!secCfg.setSecondaryBind("missing", "crouch"),
+                    "setSecondaryBind false for unbound key");
+        bool badSecCmd = false;
+        try {
+            (void)secCfg.setSecondaryBind("f", "bad\"cmd");
+        } catch (const std::exception&) {
+            badSecCmd = true;
+        }
+        pp::require(badSecCmd, "setSecondaryBind rejects quotes for quoted bind slot");
+        pp::require(secCfg.setSecondaryBind("f", "crouch"),
+                    "setSecondaryBind updates existing bind");
+        pp::require(secCfg.hasSecondaryBind("f"),
+                    "hasSecondaryBind true after setSecondaryBind");
+        pp::require(secCfg.bindForKey("f")->primaryCommand == "reload" &&
+                        secCfg.bindForKey("f")->secondaryCommand == "crouch",
+                    "setSecondaryBind preserved primary and updated secondary");
+        pp::require(!secCfg.promoteSecondaryBind(""),
+                    "promoteSecondaryBind false for empty key");
+        pp::require(!secCfg.promoteSecondaryBind("missing"),
+                    "promoteSecondaryBind false for unbound key");
+        pp::require(secCfg.promoteSecondaryBind("f"),
+                    "promoteSecondaryBind true when secondary exists");
+        pp::require(secCfg.bindForKey("f")->primaryCommand == "crouch" &&
+                        secCfg.bindForKey("f")->secondaryCommand.empty(),
+                    "promoteSecondaryBind promoted secondary to primary and cleared secondary");
+        pp::require(!secCfg.promoteSecondaryBind("f"),
+                    "promoteSecondaryBind false when secondary already empty");
+    }
+
+    // MenuController::hasSecondaryControlBind / setSecondaryControlBind / promoteSecondaryControlBind.
+    pp::require(ctrl.setControlBind("j", "reload", "").ok,
+                "setControlBind j without secondary ok");
+    pp::require(!ctrl.hasSecondaryControlBind("j"),
+                "hasSecondaryControlBind false before set_secondary_bind");
+    pp::require(ctrl.dispatchAction("set_secondary_bind", "j=crouch").ok,
+                "dispatchAction set_secondary_bind j=crouch ok");
+    pp::require(ctrl.hasSecondaryControlBind("j"),
+                "hasSecondaryControlBind true after set_secondary_bind");
+    pp::require(ctrl.bindForKey("j")->primaryCommand == "reload" &&
+                    ctrl.bindForKey("j")->secondaryCommand == "crouch",
+                "set_secondary_bind updated only secondary slot");
+    pp::require(ctrl.dispatchAction("promote_secondary_bind", "j").ok,
+                "dispatchAction promote_secondary_bind j ok");
+    pp::require(!ctrl.hasSecondaryControlBind("j"),
+                "hasSecondaryControlBind false after promote_secondary_bind");
+    pp::require(ctrl.bindForKey("j")->primaryCommand == "crouch" &&
+                    ctrl.bindForKey("j")->secondaryCommand.empty(),
+                "promote_secondary_bind moved secondary to primary");
+    pp::require(!ctrl.promoteSecondaryControlBind("j").ok,
+                "promoteSecondaryControlBind fails when secondary is empty");
+    pp::require(!ctrl.promoteSecondaryControlBind(" ").ok,
+                "promoteSecondaryControlBind rejects whitespace key");
+    pp::require(!ctrl.setSecondaryControlBind(" ", "crouch").ok,
+                "setSecondaryControlBind rejects whitespace key");
+    pp::require(!ctrl.setSecondaryControlBind("j", "").ok,
+                "setSecondaryControlBind rejects empty secondary command");
+    pp::require(!ctrl.setSecondaryControlBind("unbound_key", "crouch").ok,
+                "setSecondaryControlBind fails for unbound key");
+    pp::require(!ctrl.dispatchAction("set_secondary_bind", "missing_equals").ok,
+                "dispatchAction set_secondary_bind rejects missing '='");
+    pp::require(!ctrl.dispatchAction("set_secondary_bind", "j=").ok,
+                "dispatchAction set_secondary_bind rejects empty secondary command");
+    pp::require(!ctrl.dispatchAction("promote_secondary_bind", "").ok,
+                "dispatchAction promote_secondary_bind rejects empty key");
+    pp::require(ctrl.removeControlBind("j").ok, "removeControlBind j cleanup ok");
+
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
     pp::require(!ctrl.setControlBind("", "reload").ok, "empty key fails");

@@ -558,6 +558,73 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns true if <key> has an active bind with a non-empty secondary command.
+    bool hasSecondaryControlBind(std::string_view key) const {
+        if (!hasNonWhitespace(key)) {
+            return false;
+        }
+        const auto b = bindForKey(key);
+        return b.has_value() && hasNonWhitespace(b->secondaryCommand);
+    }
+
+    // Updates only the secondary command slot of an existing bind for <key> in sandbox config.cfg.
+    TransitionResult setSecondaryControlBind(std::string_view key,
+                                             std::string_view secondaryCommand) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "set_secondary_bind", key,
+                                "bind key must not be empty");
+        }
+        if (!hasNonWhitespace(secondaryCommand)) {
+            return failAndTrace(cur, cur, "set_secondary_bind", key,
+                                "secondary bind command must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool updated = false;
+        try {
+            cfg = store_.loadConfig();
+            updated = cfg.setSecondaryBind(key, secondaryCommand);
+            if (!updated) {
+                return failAndTrace(cur, cur, "set_secondary_bind", key,
+                                    "bind not found for key: " + std::string(key));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_secondary_bind", key, ex.what());
+        }
+        lastStatus_ = "Set secondary bind for " + std::string(key) + " to " +
+                      std::string(secondaryCommand);
+        recordTrace(cur, cur, "set_secondary_bind", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Promotes the secondary command of <key> to primary and clears secondary in sandbox config.cfg.
+    TransitionResult promoteSecondaryControlBind(std::string_view key) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "promote_secondary_bind", key,
+                                "bind key must not be empty");
+        }
+        profile::GameConfig cfg;
+        bool promoted = false;
+        try {
+            cfg = store_.loadConfig();
+            promoted = cfg.promoteSecondaryBind(key);
+            if (promoted) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "promote_secondary_bind", key, ex.what());
+        }
+        if (!promoted) {
+            return failAndTrace(cur, cur, "promote_secondary_bind", key,
+                                "no secondary bind to promote for key: " + std::string(key));
+        }
+        lastStatus_ = "Promoted secondary bind for " + std::string(key);
+        recordTrace(cur, cur, "promote_secondary_bind", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Returns the number of unique active `bind` entries in sandbox config.cfg.
     std::size_t controlBindCount() const {
         return activeControlBinds().size();
@@ -1026,6 +1093,25 @@ public:
             }
             if (actionId == "clear_secondary_bind") {
                 return clearSecondaryControlBind(payload);
+            }
+            if (actionId == "set_secondary_bind") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<key>=<cmd2>' payload for set_secondary_bind");
+                }
+                const std::string_view key = payload.substr(0, eq);
+                const std::string_view cmd2 = payload.substr(eq + 1);
+                if (!hasNonWhitespace(key) || !hasNonWhitespace(cmd2)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<key>=<cmd2>' payload for set_secondary_bind");
+                }
+                return setSecondaryControlBind(key, cmd2);
+            }
+            if (actionId == "promote_secondary_bind") {
+                return promoteSecondaryControlBind(payload);
             }
             if (actionId == "clear_binds") {
                 return clearControlBinds();
