@@ -299,8 +299,34 @@ std::size_t LiveVisualsPipeline::consumeFieldEvents(
 
     if (outFired) {
         (void)fireSessionWeapon(sess);
+        // Place muzzle flash forward of the camera eye so it is not clipped by the near plane.
+        std::array<float, 3> fwd{0.0f, 0.0f, 1.0f};
+        if (input.hasCameraForward) {
+            const float lenSq = input.cameraForward[0] * input.cameraForward[0] +
+                                input.cameraForward[1] * input.cameraForward[1] +
+                                input.cameraForward[2] * input.cameraForward[2];
+            if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+                const float invLen = 1.0f / std::sqrt(lenSq);
+                fwd = {input.cameraForward[0] * invLen,
+                       input.cameraForward[1] * invLen,
+                       input.cameraForward[2] * invLen};
+            }
+        } else {
+            const float cp = std::cos(input.cameraPitchRad);
+            fwd = {std::sin(input.cameraYawRad) * cp,
+                   std::sin(input.cameraPitchRad),
+                   std::cos(input.cameraYawRad) * cp};
+        }
+        constexpr float kMuzzleForwardOffsetMeters = 0.85f;
+        constexpr float kMuzzleDownOffsetMeters = 0.08f;
+        const std::array<float, 3> muzzlePos{
+            input.cameraPos[0] + fwd[0] * kMuzzleForwardOffsetMeters,
+            input.cameraPos[1] + fwd[1] * kMuzzleForwardOffsetMeters - kMuzzleDownOffsetMeters,
+            input.cameraPos[2] + fwd[2] * kMuzzleForwardOffsetMeters,
+        };
         spawned += emitWeaponFireFx(
-            sess, weaponKey, input.cameraPos, input.cameraYawRad, 1.0f, true, 0.0f);
+            sess, weaponKey, muzzlePos, input.cameraYawRad, 1.0f, true,
+            kMuzzleForwardOffsetMeters);
 
         if (tick.sim.weapon.shotResolved) {
             const auto& trace = tick.sim.weapon.shot.trace;

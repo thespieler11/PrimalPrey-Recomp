@@ -214,7 +214,8 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     const pp::TextureRef& texture,
     float ribbonHalfWidth,
     std::size_t maxParticles,
-    pp::DrawBatch& outBatch) {
+    pp::DrawBatch& outBatch,
+    const std::array<float, 3>* cameraRight = nullptr) {
     outBatch = pp::DrawBatch{};
     if (particles.empty() || maxParticles == 0u) {
         return false;
@@ -235,6 +236,18 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
     outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
     outBatch.vertices.reserve(count * 4u);
     outBatch.indices.reserve(count * 6u);
+
+    std::array<float, 3> side{halfW, 0.0f, 0.0f};
+    if (cameraRight != nullptr) {
+        const float rx = (*cameraRight)[0];
+        const float ry = (*cameraRight)[1];
+        const float rz = (*cameraRight)[2];
+        const float lenSq = rx * rx + ry * ry + rz * rz;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = halfW / std::sqrt(lenSq);
+            side = {rx * invLen, ry * invLen, rz * invLen};
+        }
+    }
 
     for (std::size_t i = 0u; i < count; ++i) {
         const WeatherParticleInstance& p = particles[i];
@@ -257,10 +270,10 @@ inline HRESULT submitViewmodelBatchWithVisualFrame(
             outBatch.vertices.push_back(pp::SceneVertex{{cx + s, cy + s, cz}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
             outBatch.vertices.push_back(pp::SceneVertex{{cx - s, cy + s, cz}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
         } else {
-            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] - halfW, p.tailPos[1], p.tailPos[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] + halfW, p.tailPos[1], p.tailPos[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] + halfW, p.headPos[1], p.headPos[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
-            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] - halfW, p.headPos[1], p.headPos[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] - side[0], p.tailPos[1] - side[1], p.tailPos[2] - side[2]}, 0.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.tailPos[0] + side[0], p.tailPos[1] + side[1], p.tailPos[2] + side[2]}, 1.0f, 1.0f, tailRgb, p.tailRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] + side[0], p.headPos[1] + side[1], p.headPos[2] + side[2]}, 1.0f, 0.0f, headRgb, p.headRgba[3]});
+            outBatch.vertices.push_back(pp::SceneVertex{{p.headPos[0] - side[0], p.headPos[1] - side[1], p.headPos[2] - side[2]}, 0.0f, 0.0f, headRgb, p.headRgba[3]});
         }
 
         outBatch.indices.push_back(base + 0u);
@@ -285,10 +298,12 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
     ID3D11ShaderResourceView* textureSrv,
     float ribbonHalfWidth = 0.015f,
     std::size_t maxParticles = 256u,
-    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Additive) noexcept {
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Additive,
+    const std::array<float, 3>* cameraRight = nullptr) noexcept {
     pp::DrawBatch batch{};
     if (!buildWeatherParticleBatch(
-            particles, viewProjection, texture, ribbonHalfWidth, maxParticles, batch)) {
+            particles, viewProjection, texture, ribbonHalfWidth, maxParticles, batch,
+            cameraRight)) {
         return S_OK;
     }
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
@@ -951,7 +966,7 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             submitter, target, binding, frame.weatherParticles, input.viewProjection,
             input.weatherTexture, input.weatherSrv,
             input.weatherRibbonHalfWidth, input.maxWeatherParticles,
-            pp::d3d11::BlendMode::Additive);
+            pp::d3d11::BlendMode::Additive, &input.cameraRight);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;

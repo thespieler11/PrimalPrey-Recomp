@@ -55,6 +55,13 @@ namespace pp::visuals {
         in.cameraPos = {ws.currentEye.x, ws.currentEye.y, ws.currentEye.z};
         in.cameraYawRad = ws.currentYawRadians;
         in.cameraPitchRad = ws.currentPitchRadians;
+        const Point lookDir = ctx.walk->currentFrame().cameraPose.lookDirection;
+        const float lenSq = lookDir.x * lookDir.x + lookDir.y * lookDir.y + lookDir.z * lookDir.z;
+        if (std::isfinite(lenSq) && lenSq > 1e-6f) {
+            const float invLen = 1.0f / std::sqrt(lenSq);
+            in.cameraForward = {lookDir.x * invLen, lookDir.y * invLen, lookDir.z * invLen};
+            in.hasCameraForward = true;
+        }
         in.boundaryCameraXZ = BoundaryPoint2D{ws.currentEye.x, ws.currentEye.z};
     }
 

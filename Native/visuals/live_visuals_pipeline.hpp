@@ -121,6 +121,8 @@ struct LiveVisualsFrameInput {
     std::array<float, 3> cameraPos{0.0f, 1.7f, 0.0f};
     float cameraYawRad = 0.0f;
     float cameraPitchRad = 0.0f;
+    bool hasCameraForward = false;
+    std::array<float, 3> cameraForward{0.0f, 0.0f, 1.0f};
     float farClip = 0.0f; // <= 0 falls back to config.defaultFarClip
     float playerMoveSpeedMps = 0.0f;
     std::string_view weaponKey{};

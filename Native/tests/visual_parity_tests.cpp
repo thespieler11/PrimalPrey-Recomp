@@ -758,6 +758,20 @@ object WeatherElementRain:WeatherElement
                   "submitLiveVisualsFrame skips only sub-passes missing SRVs");
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame partial-SRV WARP render produced non-zero pixels");
+
+            // Rain streak ribbon orientation follows cameraRight so streaks stay visible along +/-X.
+            WeatherParticleInstance rainP{};
+            rainP.isSprite = false;
+            rainP.headPos = {0.0f, 1.0f, 0.0f};
+            rainP.tailPos = {0.0f, 2.0f, 0.0f};
+            pp::DrawBatch rainBatch{};
+            const std::array<float, 3> sideZ{0.0f, 0.0f, 1.0f};
+            check(buildWeatherParticleBatch({rainP}, pp::identityMatrix(), pp::TextureRef{}, 0.05f, 4u,
+                                            rainBatch, &sideZ) &&
+                      rainBatch.vertices.size() == 4u &&
+                      std::abs(rainBatch.vertices[0].position.z - (-0.05f)) < 1e-5f &&
+                      std::abs(rainBatch.vertices[1].position.z - 0.05f) < 1e-5f,
+                  "buildWeatherParticleBatch billboards rain streaks along cameraRight");
         }
     }
     } catch (const std::exception& e) {
@@ -13672,6 +13686,18 @@ object TRex:Carnivore
     const LiveVisualsFrameOutput out2 = pipeline.stepFromFieldRuntime(runtime, tick2, frameIn);
     check(out2.weaponFiredThisFrame, "LiveVisualsPipeline frame 2 detects real weapon fire");
     check(out2.fxSpawnedThisFrame > 0u, "LiveVisualsPipeline frame 2 spawns muzzle/impact FX");
+    bool foundForwardMuzzleFlash = false;
+    for (const TransientVisualFx& fx : pipeline.session().transientFx.active()) {
+        if (fx.kind == TransientFxKind::MuzzleFlash) {
+            const float dx = fx.position[0] - frameIn.cameraPos[0];
+            const float dy = fx.position[1] - frameIn.cameraPos[1];
+            const float dz = fx.position[2] - frameIn.cameraPos[2];
+            foundForwardMuzzleFlash = (dx * dx + dy * dy + dz * dz) > 0.25f;
+            break;
+        }
+    }
+    check(foundForwardMuzzleFlash,
+          "LiveVisualsPipeline spawns muzzle flash forward of camera eye (not clipped at origin)");
     check(out2.viewmodel.recoilPitchRad > 0.0f, "LiveVisualsPipeline frame 2 applies recoil pitch kick");
     check(out2.viewmodel.recoilOffsetZ < 0.0f, "LiveVisualsPipeline frame 2 applies recoil Z kick");
     check(validateVisualSubmission(out2.submission).ok(), "LiveVisualsPipeline frame 2 submission passes invariants");
