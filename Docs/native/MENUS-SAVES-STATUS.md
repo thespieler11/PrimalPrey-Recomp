@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6046`: all targets compiled and linked cleanly (`Exit=0`, `11.13s`).
+- Full CTest run `6047`: **81/81 passed (100%)** (`20.90 sec`; `menus_saves_synthetic` `2.57 sec`).
+- Earlier runs: `6043` (build failed: `TrophyRecord::id` / `missionObjectName` typos in new test; fixed to `missionName`), `6044` (build OK, `10.93s`), `6045` (`menus_saves_synthetic` failed: `saveProfileState` skips whitespace-only species; switched test to `ctrl.flow().selectProfile(state)` before `6046`).
 - Build `6041`: all targets compiled and linked cleanly (`Exit=0`, `11.49s`).
 - Full CTest run `6042`: **81/81 passed (100%)** (`20.91 sec`; `menus_saves_synthetic` `2.73 sec`).
 - Earlier runs: `6037` (build failed: test typos `MenuController` arg order / `loadGameConfig`), `6038` (build failed: test helper names `makeTempSandboxDir` / `makeSyntheticCatalog` / `findLayout`), `6039` (build OK, `10.81s`), `6040` (`menus_saves_synthetic` failed on `dispatchAction("settings")` in new test because bind/layout/backup actions run on `MainMenu`; fixed before `6041`).

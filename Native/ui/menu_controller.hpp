@@ -6339,12 +6339,14 @@ private:
 
         vm.rows.reserve(bests.size());
         for (const TrophyRoomSign* sign : bests) {
+            const std::string_view species = trimAscii(sign->trophy.species);
+            const std::string_view missionLabel = trimAscii(sign->missionLabel);
             ScreenRow row;
             row.id = sign->actorName;
-            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.title = species.empty() ? std::string("Unknown") : std::string(species);
             row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
-            if (hasNonWhitespace(sign->missionLabel)) {
-                row.subtitle += " | " + sign->missionLabel;
+            if (!missionLabel.empty()) {
+                row.subtitle += " | " + std::string(missionLabel);
             }
             row.value = sign->weightLabel;
             row.badge = "PB";
@@ -6397,12 +6399,14 @@ private:
         vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
 
         std::string activeFilters;
-        if (hasNonWhitespace(speciesFilter)) {
-            activeFilters += "species=" + std::string(speciesFilter);
+        const std::string_view trimmedSpeciesFilter = trimAscii(speciesFilter);
+        if (!trimmedSpeciesFilter.empty()) {
+            activeFilters += "species=" + std::string(trimmedSpeciesFilter);
         }
-        if (hasNonWhitespace(sexFilter)) {
+        const std::string_view trimmedSexFilter = trimAscii(sexFilter);
+        if (!trimmedSexFilter.empty()) {
             if (!activeFilters.empty()) activeFilters += ", ";
-            activeFilters += "sex=" + std::string(sexFilter);
+            activeFilters += "sex=" + std::string(trimmedSexFilter);
         }
         if (minWeight > 0) {
             if (!activeFilters.empty()) activeFilters += ", ";
@@ -6417,12 +6421,14 @@ private:
 
         vm.rows.reserve(matched.size());
         for (const TrophyRoomSign* sign : matched) {
+            const std::string_view species = trimAscii(sign->trophy.species);
+            const std::string_view missionLabel = trimAscii(sign->missionLabel);
             ScreenRow row;
             row.id = sign->actorName;
-            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.title = species.empty() ? std::string("Unknown") : std::string(species);
             row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
-            if (hasNonWhitespace(sign->missionLabel)) {
-                row.subtitle += " | " + sign->missionLabel;
+            if (!missionLabel.empty()) {
+                row.subtitle += " | " + std::string(missionLabel);
             }
             row.value = sign->weightLabel;
             row.badge = sign->isPersonalBestForSpecies ? "PB" : "";
@@ -6484,12 +6490,14 @@ private:
         vm.rows.reserve(shown);
         for (std::size_t i = 0; i < shown; ++i) {
             const TrophyRoomSign& sign = signs[total - 1 - i];
+            const std::string_view species = trimAscii(sign.trophy.species);
+            const std::string_view missionLabel = trimAscii(sign.missionLabel);
             ScreenRow row;
             row.id = sign.actorName;
-            row.title = hasNonWhitespace(sign.trophy.species) ? sign.trophy.species : "Unknown";
+            row.title = species.empty() ? std::string("Unknown") : std::string(species);
             row.subtitle = sign.weightLabel + " | " + sign.sexLabel;
-            if (hasNonWhitespace(sign.missionLabel)) {
-                row.subtitle += " | " + sign.missionLabel;
+            if (!missionLabel.empty()) {
+                row.subtitle += " | " + std::string(missionLabel);
             }
             row.value = sign.weightLabel;
             row.badge = "#" + std::to_string(sign.slotIndex + 1);
@@ -6524,14 +6532,15 @@ private:
         for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
             if (!sign) continue;
+            const std::string_view missionLabel = trimAscii(sign->missionLabel);
             ScreenRow row;
             row.id = b.key;
             row.title = b.label;
             row.subtitle = "Count: " + std::to_string(b.stats.count) +
                            " | Best: " + sign->weightLabel +
                            " | " + sign->sexLabel;
-            if (hasNonWhitespace(sign->missionLabel)) {
-                row.subtitle += " | " + sign->missionLabel;
+            if (!missionLabel.empty()) {
+                row.subtitle += " | " + std::string(missionLabel);
             }
             row.value = sign->weightLabel;
             row.badge = std::to_string(b.stats.count) + "x";
@@ -6662,8 +6671,9 @@ private:
         for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
             if (!sign) continue;
+            const std::string_view trimmedSpecies = trimAscii(sign->trophy.species);
             const std::string bestSpecies =
-                hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+                trimmedSpecies.empty() ? std::string("Unknown") : std::string(trimmedSpecies);
             ScreenRow row;
             row.id = b.key;
             row.title = b.label;
@@ -6707,8 +6717,9 @@ private:
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
-        if (hasNonWhitespace(query)) {
-            vm.summaryLines.push_back(std::string(label) + std::string(query));
+        const std::string_view trimmedQuery = trimAscii(query);
+        if (!trimmedQuery.empty()) {
+            vm.summaryLines.push_back(std::string(label) + std::string(trimmedQuery));
         }
         vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
         vm.summaryLines.push_back("Showing: " + std::to_string(matched.size()) + " of " +
@@ -6717,15 +6728,18 @@ private:
 
         vm.rows.reserve(matched.size());
         for (const TrophyRoomSign* sign : matched) {
+            const std::string_view species = trimAscii(sign->trophy.species);
+            const std::string_view missionLabel = trimAscii(sign->missionLabel);
+            const std::string_view mapName = trimAscii(sign->trophy.mapName);
             ScreenRow row;
             row.id = sign->actorName;
-            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.title = species.empty() ? std::string("Unknown") : std::string(species);
             row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
-            if (hasNonWhitespace(sign->missionLabel)) {
-                row.subtitle += " | " + sign->missionLabel;
+            if (!missionLabel.empty()) {
+                row.subtitle += " | " + std::string(missionLabel);
             }
-            if (hasNonWhitespace(sign->trophy.mapName)) {
-                row.subtitle += " | " + sign->trophy.mapName;
+            if (!mapName.empty()) {
+                row.subtitle += " | " + std::string(mapName);
             }
             row.value = sign->weightLabel;
             row.badge = sign->isPersonalBestForSpecies ? "PB" : "";
@@ -6840,14 +6854,16 @@ private:
         if (heaviest && lightest) {
             auto pushExtremeRow = [&vm](std::string id, std::string label,
                                         std::string badge, const TrophyRoomSign& sign) {
+                const std::string_view species = trimAscii(sign.trophy.species);
+                const std::string_view missionLabel = trimAscii(sign.missionLabel);
                 const std::string sp =
-                    hasNonWhitespace(sign.trophy.species) ? sign.trophy.species : "Unknown";
+                    species.empty() ? std::string("Unknown") : std::string(species);
                 ScreenRow row;
                 row.id = std::move(id);
                 row.title = std::move(label);
                 row.subtitle = sp + " " + sign.weightLabel + " | " + sign.sexLabel;
-                if (hasNonWhitespace(sign.missionLabel)) {
-                    row.subtitle += " | " + sign.missionLabel;
+                if (!missionLabel.empty()) {
+                    row.subtitle += " | " + std::string(missionLabel);
                 }
                 row.value = sign.weightLabel;
                 row.badge = std::move(badge);

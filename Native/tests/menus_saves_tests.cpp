@@ -15561,6 +15561,123 @@ void testMenuControllerDelimitedDispatchAsciiTrimming() {
                 "delim-trim: delete_active_episode_marker");
 }
 
+void testTrophyViewModelAsciiTrimming() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    ScopedTempDir tmp("trophy_vm_trim");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    pp::require(ctrl.createHunter("Rex", true).ok, "trophy-vm-trim: createHunter");
+    HunterProfileState state;
+    state.name = "Rex";
+    TrophyRecord t1;
+    t1.species = "  Velociraptor  ";
+    t1.sex = "  male  ";
+    t1.weight = 420;
+    t1.missionName = "  M1  ";
+    t1.mapName = "  ZoneA  ";
+    state.trophies.push_back(t1);
+
+    TrophyRecord t2;
+    t2.species = "   ";
+    t2.sex = "  female  ";
+    t2.weight = 180;
+    t2.missionName = "   ";
+    t2.mapName = "   ";
+    state.trophies.push_back(t2);
+
+    pp::require(ctrl.flow().selectProfile(state).ok, "trophy-vm-trim: selectProfile");
+
+    const auto pbs = ctrl.buildActiveTrophyPersonalBestsViewModel();
+    pp::require(pbs.has_value() && pbs->rows.size() == 2u,
+                "trophy-vm-trim: personal bests rows");
+    pp::require(pbs->rows[0].title == "Velociraptor",
+                "trophy-vm-trim: pb species trimmed");
+    pp::require(pbs->rows[0].subtitle == "420 lbs | male | M1",
+                "trophy-vm-trim: pb subtitle trimmed");
+    pp::require(pbs->rows[1].title == "Unknown",
+                "trophy-vm-trim: pb blank species falls back to Unknown");
+    pp::require(pbs->rows[1].subtitle == "180 lbs | female",
+                "trophy-vm-trim: pb blank mission omitted");
+
+    const auto filtered = ctrl.buildActiveTrophyFilteredViewModel(
+        "  Velociraptor  ", "  male  ", 100, TrophySortOrder::SlotIndex);
+    pp::require(filtered.has_value() && filtered->rows.size() == 1u,
+                "trophy-vm-trim: filtered row count");
+    pp::require(filtered->rows[0].title == "Velociraptor" &&
+                    filtered->rows[0].subtitle == "420 lbs | male | M1",
+                "trophy-vm-trim: filtered row fields trimmed");
+    bool sawFilterLine = false;
+    for (const auto& line : filtered->summaryLines) {
+        if (line == "Filters: species=Velociraptor, sex=male, minWeight=100") {
+            sawFilterLine = true;
+        }
+    }
+    pp::require(sawFilterLine, "trophy-vm-trim: filtered summary line trimmed");
+
+    const auto recent = ctrl.buildActiveTrophyRecentViewModel(2u);
+    pp::require(recent.has_value() && recent->rows.size() == 2u,
+                "trophy-vm-trim: recent row count");
+    pp::require(recent->rows[0].title == "Unknown" &&
+                    recent->rows[0].subtitle == "180 lbs | female",
+                "trophy-vm-trim: recent blank row trimmed");
+    pp::require(recent->rows[1].title == "Velociraptor" &&
+                    recent->rows[1].subtitle == "420 lbs | male | M1",
+                "trophy-vm-trim: recent named row trimmed");
+
+    const auto speciesSummary = ctrl.buildActiveTrophySpeciesSummaryViewModel();
+    pp::require(speciesSummary.has_value() && speciesSummary->rows.size() == 2u,
+                "trophy-vm-trim: species summary row count");
+    bool sawRaptorSummary = false;
+    for (const auto& row : speciesSummary->rows) {
+        if (row.title == "Velociraptor") {
+            sawRaptorSummary = (row.subtitle == "Count: 1 | Best: 420 lbs | male | M1");
+        }
+    }
+    pp::require(sawRaptorSummary, "trophy-vm-trim: species summary subtitle trimmed");
+
+    const auto zoneSummary = ctrl.buildActiveTrophyZoneSummaryViewModel();
+    pp::require(zoneSummary.has_value() && zoneSummary->rows.size() == 2u,
+                "trophy-vm-trim: zone summary row count");
+    bool sawZoneBestSpecies = false;
+    for (const auto& row : zoneSummary->rows) {
+        if (row.title == "ZoneA") {
+            sawZoneBestSpecies =
+                (row.subtitle == "Count: 1 | Best: Velociraptor 420 lbs | male");
+        }
+    }
+    pp::require(sawZoneBestSpecies, "trophy-vm-trim: zone summary bestSpecies trimmed");
+
+    const auto zoneView = ctrl.buildActiveTrophyZoneViewModel("  ZoneA  ");
+    pp::require(zoneView.has_value() && zoneView->rows.size() == 1u,
+                "trophy-vm-trim: zone view row count");
+    bool sawZoneLine = false;
+    for (const auto& line : zoneView->summaryLines) {
+        if (line == "Zone: ZoneA") {
+            sawZoneLine = true;
+        }
+    }
+    pp::require(sawZoneLine, "trophy-vm-trim: zone query summary line trimmed");
+    pp::require(zoneView->rows[0].title == "Velociraptor" &&
+                    zoneView->rows[0].subtitle == "420 lbs | male | M1 | ZoneA",
+                "trophy-vm-trim: zone view row trimmed");
+
+    const auto overview = ctrl.buildActiveTrophyOverviewViewModel();
+    pp::require(overview.has_value(), "trophy-vm-trim: overview present");
+    const ScreenRow* heaviestRow = overview->findRow("overview_heaviest");
+    const ScreenRow* lightestRow = overview->findRow("overview_lightest");
+    pp::require(heaviestRow != nullptr &&
+                    heaviestRow->subtitle == "Velociraptor 420 lbs | male | M1",
+                "trophy-vm-trim: overview heaviest trimmed");
+    pp::require(lightestRow != nullptr &&
+                    lightestRow->subtitle == "Unknown 180 lbs | female",
+                "trophy-vm-trim: overview lightest trimmed");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15700,6 +15817,7 @@ int main(int argc, char** argv) {
         testSettingsSnapshotAndConfigViewsAsciiTrimming();
         testDinopediaAsciiTrimming();
         testMenuControllerDelimitedDispatchAsciiTrimming();
+        testTrophyViewModelAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
