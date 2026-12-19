@@ -171,6 +171,12 @@ public:
         working_.display = sanitizeDisplayConfig(working_.display);
     }
 
+    void setClipPlanes(float nearClip, float farClip) noexcept {
+        working_.display.nearClip = nearClip;
+        working_.display.farClip = farClip;
+        working_.display = sanitizeDisplayConfig(working_.display);
+    }
+
     // --- Sensitivity & toggle setters ---
     void setMouseSensitivity(float yawDegPerCount, float pitchDegPerCount) noexcept {
         working_.sensitivity.mouseYawDegPerCount = yawDegPerCount;
@@ -440,6 +446,12 @@ inline std::vector<SettingsDiffEntry> collectSettingsDiff(const SettingsMenuMode
     }
     if (!settingsApproxEq(c.display.aspectOverride, w.display.aspectOverride)) {
         push("display.aspect_override", settings_diff_detail::fmtFloat(c.display.aspectOverride), settings_diff_detail::fmtFloat(w.display.aspectOverride));
+    }
+    if (!settingsApproxEq(c.display.nearClip, w.display.nearClip)) {
+        push("display.near_clip", settings_diff_detail::fmtFloat(c.display.nearClip), settings_diff_detail::fmtFloat(w.display.nearClip));
+    }
+    if (!settingsApproxEq(c.display.farClip, w.display.farClip)) {
+        push("display.far_clip", settings_diff_detail::fmtFloat(c.display.farClip), settings_diff_detail::fmtFloat(w.display.farClip));
     }
 
     // Sensitivity & toggles

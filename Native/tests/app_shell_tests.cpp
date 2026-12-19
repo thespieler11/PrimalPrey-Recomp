@@ -12356,6 +12356,352 @@ void testAudioCuePauseSettingsDistinctPauseCancelSuppressionOrdering() {
           "SettingsOpened -> MenuCancel -> SettingsClosed");
 }
 
+void testSettingsMenuClipPlanesSanitizationAndIniRoundTrip() {
+    using namespace pp::app;
+    namespace fs = std::filesystem;
+
+    // 1. Direct DisplayConfig + AppSettings sanitization for non-finite and inverted bounds.
+    const float qNan = std::numeric_limits<float>::quiet_NaN();
+    const float pInf = std::numeric_limits<float>::infinity();
+    const float nInf = -std::numeric_limits<float>::infinity();
+
+    DisplayConfig badDisp{};
+    badDisp.nearClip = qNan;
+    badDisp.farClip = pInf;
+    DisplayConfig cleanDisp = sanitizeDisplayConfig(badDisp);
+    CHECK(approxEq(cleanDisp.nearClip, 0.01f, 1e-6f));
+    CHECK(approxEq(cleanDisp.farClip, 100.01f, 1e-4f));
+
+    badDisp.nearClip = nInf;
+    badDisp.farClip = nInf;
+    cleanDisp = sanitizeDisplayConfig(badDisp);
+    CHECK(approxEq(cleanDisp.nearClip, 0.01f, 1e-6f));
+    CHECK(approxEq(cleanDisp.farClip, 100.01f, 1e-4f));
+
+    // Inverted/too-close bounds: farClip <= nearClip + 1.0 resets farClip to nearClip + 100.0.
+    badDisp.nearClip = 5.0f;
+    badDisp.farClip = 6.0f; // exactly nearClip + 1.0 -> sanitized
+    cleanDisp = sanitizeDisplayConfig(badDisp);
+    CHECK(approxEq(cleanDisp.nearClip, 5.0f, 1e-6f));
+    CHECK(approxEq(cleanDisp.farClip, 105.0f, 1e-4f));
+
+    badDisp.nearClip = 10.0f;
+    badDisp.farClip = 2.0f;
+    cleanDisp = sanitizeDisplayConfig(badDisp);
+    CHECK(approxEq(cleanDisp.nearClip, 10.0f, 1e-6f));
+    CHECK(approxEq(cleanDisp.farClip, 110.0f, 1e-4f));
+
+    // Valid nearClip/farClip (> nearClip + 1.0) pass through unchanged.
+    badDisp.nearClip = 0.5f;
+    badDisp.farClip = 2200.0f;
+    cleanDisp = sanitizeDisplayConfig(badDisp);
+    CHECK(approxEq(cleanDisp.nearClip, 0.5f, 1e-6f));
+    CHECK(approxEq(cleanDisp.farClip, 2200.0f, 1e-4f));
+
+    // 2. SettingsMenuModel::setClipPlanes sanitizes, marks dirty, and emits diff keys.
+    SettingsMenuModel model;
+    CHECK(!model.isDirty());
+    model.setClipPlanes(qNan, -5.0f);
+    CHECK(approxEq(model.working().display.nearClip, 0.01f, 1e-6f));
+    CHECK(approxEq(model.working().display.farClip, 100.01f, 1e-4f));
+    CHECK(model.isDirty());
+
+    const auto diff = collectSettingsDiff(model);
+    bool sawNear = false;
+    bool sawFar = false;
+    for (const auto& entry : diff) {
+        if (entry.key == "display.near_clip") sawNear = true;
+        if (entry.key == "display.far_clip") sawFar = true;
+    }
+    CHECK(sawNear && sawFar);
+
+    model.setClipPlanes(2.0f, 2.5f); // inverted/narrow -> farClip = 102.0
+    CHECK(approxEq(model.working().display.nearClip, 2.0f, 1e-6f));
+    CHECK(approxEq(model.working().display.farClip, 102.0f, 1e-4f));
+
+    model.setClipPlanes(0.75f, 1800.0f);
+    AppShell shell;
+    model.apply(shell);
+    CHECK(!model.isDirty());
+    CHECK(approxEq(shell.display().nearClip, 0.75f, 1e-6f));
+    CHECK(approxEq(shell.display().farClip, 1800.0f, 1e-4f));
+
+    // 3. INI reload with valid, inverted, and non-finite clip bounds.
+    const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_clip_planes_test.ini";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+    CHECK(saveAppSettingsFile(iniPath.string(), captureSettings(shell)));
+
+    AppSettings reloaded{};
+    CHECK(loadAppSettingsFile(iniPath.string(), reloaded).ok);
+    CHECK(approxEq(reloaded.display.nearClip, 0.75f, 1e-6f));
+    CHECK(approxEq(reloaded.display.farClip, 1800.0f, 1e-4f));
+
+    const std::string badIni =
+        "[display]\n"
+        "nearClip=8.0\n"
+        "farClip=8.5\n";
+    AppSettings parsedInverted{};
+    const auto invRes = parseAppSettings(badIni, parsedInverted);
+    CHECK(invRes.ok);
+    CHECK(approxEq(parsedInverted.display.nearClip, 8.0f, 1e-6f));
+    CHECK(approxEq(parsedInverted.display.farClip, 108.0f, 1e-4f));
+
+    const std::string nonFiniteIni =
+        "[display]\n"
+        "nearClip=NaN\n"
+        "farClip=inf\n";
+    AppSettings parsedNonFinite{};
+    const auto nfRes = parseAppSettings(nonFiniteIni, parsedNonFinite);
+    CHECK(nfRes.ok);
+    CHECK(nfRes.ignoredKeys == 2);
+    CHECK(approxEq(parsedNonFinite.display.nearClip, DisplayConfig{}.nearClip, 1e-6f));
+    CHECK(approxEq(parsedNonFinite.display.farClip, DisplayConfig{}.farClip, 1e-4f));
+
+    fs::remove(iniPath, ec);
+}
+
+void testShellHostPresetFpsCapFovContractSwitchPersist() {
+    using namespace pp::app;
+    namespace fs = std::filesystem;
+
+    const fs::path tempDir = fs::temp_directory_path();
+    const fs::path iniPath = tempDir / "pp_app_shell_preset_switch_test.ini";
+    const fs::path sssPath = tempDir / "pp_app_shell_preset_switch_missions.sss";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+    fs::remove(sssPath, ec);
+
+    // Minimal valid Missions.sss catalog with two selectable contracts.
+    {
+        std::ofstream ofs(sssPath, std::ios::binary | std::ios::trunc);
+        CHECK(ofs.is_open());
+        ofs << "object Mission\n"
+               "{\n"
+               "    set name \"Base Template\"\n"
+               "}\n"
+               "object hunt_alpha:Mission\n"
+               "{\n"
+               "    set name \"Alpha Basin Hunt\"\n"
+               "    set mapname \"alpha.zon\"\n"
+               "    set trigger1 \"Utahraptor 1500 M 0 2 0 600 0 0 0 1 0\"\n"
+               "}\n"
+               "object hunt_bravo:Mission\n"
+               "{\n"
+               "    set name \"Bravo Ridge Hunt\"\n"
+               "    set mapname \"bravo.zon\"\n"
+               "    set trigger1 \"TRex 4200 F 1 1 0 900 0 0 4 2 7000\"\n"
+               "}\n";
+    }
+
+    const std::string iniStr = iniPath.string();
+    const std::string sssStr = sssPath.string();
+
+    // Launch #1: ControllerCouch preset + --fps-cap + --fov + --contract.
+    {
+        const char* argv1[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--sss", sssStr.c_str(),
+            "--preset", "controller_couch",
+            "--fps-cap", "60",
+            "--fov", "68",
+            "--contract", "hunt_alpha",
+        };
+        ShellHostSession host1{};
+        const auto start1 = initializeShellHost(host1, 13, argv1);
+        CHECK(start1.ok && !start1.exitEarly);
+        CHECK(start1.loadedCatalog);
+        CHECK(start1.selectedInitialContract);
+        CHECK(start1.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(start1.effectiveFpsCap == 60);
+        CHECK(approxEq(host1.controller.shell().display().verticalFovDegrees, 68.0f, 1e-4f));
+        CHECK(host1.controller.shell().controls().settings().toggleCrouch);
+        CHECK(host1.controller.shell().controls().settings().autoReload);
+        CHECK(host1.controller.shell().router().state() == AppState::ContractBriefing);
+        CHECK(host1.controller.shell().router().selectedContract().contractId == "hunt_alpha");
+        CHECK(start1.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(start1.startupSummary.find("fpsCap=60") != std::string::npos);
+        CHECK(start1.startupSummary.find("fov=68.0") != std::string::npos);
+        CHECK(start1.startupSummary.find("catalog=loaded") != std::string::npos);
+        CHECK(shutdownShellHost(host1, true));
+    }
+
+    // Launch #2: Reload persisted INI, switch to HighRefreshCompetitive + new fps-cap/fov/contract.
+    {
+        const char* argv2[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--sss", sssStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--fps-cap", "240",
+            "--fov", "75",
+            "--contract", "hunt_bravo",
+        };
+        ShellHostSession host2{};
+        const auto start2 = initializeShellHost(host2, 13, argv2);
+        CHECK(start2.ok && !start2.exitEarly);
+        CHECK(start2.loadedSettings);
+        CHECK(start2.loadedCatalog);
+        CHECK(start2.selectedInitialContract);
+        CHECK(start2.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(start2.effectiveFpsCap == 240);
+        CHECK(host2.frameLimiter.isActive());
+        CHECK(host2.frameLimiter.config().targetFps == 240);
+        CHECK(approxEq(host2.controller.shell().display().verticalFovDegrees, 75.0f, 1e-4f));
+        CHECK(!host2.controller.shell().display().vsync);
+        CHECK(!host2.controller.shell().controls().settings().toggleCrouch);
+        CHECK(!host2.controller.shell().controls().settings().autoReload);
+        CHECK(host2.controller.shell().router().state() == AppState::ContractBriefing);
+        CHECK(host2.controller.shell().router().selectedContract().contractId == "hunt_bravo");
+        CHECK(start2.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(start2.startupSummary.find("fpsCap=240") != std::string::npos);
+        CHECK(start2.startupSummary.find("fov=75.0") != std::string::npos);
+        CHECK(start2.startupSummary.find("settings=loaded") != std::string::npos);
+        CHECK(start2.startupSummary.find("catalog=loaded") != std::string::npos);
+        CHECK(shutdownShellHost(host2, true));
+    }
+
+    // Verify INI on disk reflects HighRefreshCompetitive + fov=75 after shutdownShellHost.
+    AppSettings persisted{};
+    CHECK(loadAppSettingsFile(iniStr, persisted).ok);
+    CHECK(approxEq(persisted.display.verticalFovDegrees, 75.0f, 1e-4f));
+    CHECK(!persisted.display.vsync);
+    CHECK(!persisted.sensitivity.toggleCrouch);
+    CHECK(!persisted.sensitivity.autoReload);
+
+    fs::remove(iniPath, ec);
+    fs::remove(sssPath, ec);
+}
+
+void testFieldSessionBridgeInvertYAndScopeZoomAcrossRefreshTransition() {
+    using namespace pp::app;
+
+    auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample g{};
+        g.valid = true;
+        g.groundY = 0.0f;
+        g.hasNormal = true;
+        g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return g;
+    };
+
+    auto makeSession = [](const char* id) {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = id;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_zoom";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        return pp::FieldSession(sCfg);
+    };
+
+    // 1. Direct toGroundWalkInput + toFieldWeaponInput sign/scaling check with invertMouseY & invertStickY.
+    {
+        ControlsState controls;
+        SensitivitySettings sens = controls.settings();
+        sens.mouseYawDegPerCount = 0.1f;
+        sens.mousePitchDegPerCount = 0.1f;
+        sens.stickYawDegPerSec = 100.0f;
+        sens.stickPitchDegPerSec = 100.0f;
+        sens.invertMouseY = true;
+        sens.invertStickY = true;
+        sens.scopeZoomSensMultiplier = 0.4f;
+        controls.setSettings(sens);
+
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.padConnected = true;
+        raw.mouseDeltaX = 10.0f;
+        raw.mouseDeltaY = 10.0f; // +Y up -> inverted => negative lookPitchDeltaRad => positive GroundWalkInput::mouseY
+        raw.lookStickY = 1.0f;   // +Y up -> inverted => negative lookPitchDeltaRad contribution
+        raw.setMouse(AppMouseBtn::Right, true);
+
+        const FrameInputSnapshot snapUnzoomed = controls.update(raw, 1.0 / 60.0, true, 1.0f);
+        const FrameInputSnapshot snapZoomed = controls.update(raw, 1.0 / 60.0, true, 0.25f);
+
+        const pp::GroundWalkInput walkUnzoomed = toGroundWalkInput(snapUnzoomed, 1.0f);
+        const pp::GroundWalkInput walkZoomed = toGroundWalkInput(snapZoomed, 1.0f);
+        CHECK(walkUnzoomed.mouseX > 0.0f);
+        CHECK(walkUnzoomed.mouseY > 0.0f); // inverted up-mouse + up-stick yields positive pitch-down input
+        // Zoomed sensitivity scales down strictly by externalZoomScale when aiming.
+        CHECK(approxEq(walkZoomed.mouseX, walkUnzoomed.mouseX * 0.25f, 1e-4f));
+        CHECK(approxEq(walkZoomed.mouseY, walkUnzoomed.mouseY * 0.25f, 1e-4f));
+
+        const pp::FieldWeaponInput weapZoomed = toFieldWeaponInput(snapZoomed, true, 1.0f);
+        CHECK(weapZoomed.focused);
+        CHECK(weapZoomed.aimHeld);
+        CHECK(approxEq(weapZoomed.zoomDelta, 1.0f, 1e-6f));
+    }
+
+    // 2. Full bridge step across a 60 -> 144 Hz display refresh transition during live zoom.
+    {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = 60;
+        shell.setDisplay(disp);
+
+        SensitivitySettings sens = shell.controls().settings();
+        sens.invertMouseY = true;
+        sens.invertStickY = true;
+        sens.scopeZoomSensMultiplier = 0.5f;
+        shell.controls().setSettings(sens);
+
+        CHECK(shell.router().selectContract(ContractSelection{"zoom_60_144", "Zoom 60-144", "flat.z"}) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        pp::GroundWalkState walk{};
+        pp::FieldSession session = makeSession("zoom_60_144");
+        CHECK(session.isValid());
+
+        RawFrameInput aimAndLook{};
+        aimAndLook.focused = true;
+        aimAndLook.padConnected = true;
+        aimAndLook.mouseDeltaX = 6.0f;
+        aimAndLook.mouseDeltaY = 8.0f;  // +Y up -> inverted downward
+        aimAndLook.lookStickY = 0.5f;   // +Y up -> inverted downward
+        aimAndLook.setMouse(AppMouseBtn::Right, true);
+
+        // Flush the one-shot input release emitted by the Loading -> LiveHunt transition.
+        const auto warmup = advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, RawFrameInput{}, flatGround);
+        CHECK(warmup.frame.inputReleased);
+        CHECK(approxEq(walk.pitch, 0.0f, 1e-6f));
+
+        // First active frame at 60 Hz with zoomDelta=1.0
+        const auto r60 = advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, aimAndLook, flatGround,
+            pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(r60.walkedThisFrame && r60.steppedSessionThisFrame);
+        CHECK(r60.frame.stepsExecuted == 1);
+        const float pitchAfter60 = walk.pitch;
+        CHECK(pitchAfter60 < 0.0f); // inverted mouse+stick up pitches down
+
+        // Transition display refresh rate 60 -> 144 Hz mid-hunt while continuing zoomed look.
+        disp.refreshHz = 144;
+        shell.setDisplay(disp);
+        CHECK(shell.display().isHighRefresh());
+
+        double totalDt = 0.0;
+        int totalSteps144 = 0;
+        for (int i = 0; i < 6; ++i) {
+            const auto r144 = advanceAppShellWithFieldSession(
+                shell, walk, session, 1.0 / 144.0, aimAndLook, flatGround,
+                pp::GroundWalkConfig{}, false, false, 0.0f);
+            totalDt += r144.frame.clampedDtSeconds;
+            totalSteps144 += r144.frame.stepsExecuted;
+            CHECK(r144.frame.interpolationAlpha >= 0.0 &&
+                  r144.frame.interpolationAlpha < 1.0);
+        }
+        CHECK(totalDt > 0.0);
+        CHECK(totalSteps144 >= 2);
+        CHECK(walk.pitch < pitchAfter60);
+        CHECK(walk.yaw > 0.0f);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -12480,6 +12826,9 @@ int main(int argc, char** argv) {
             testSettingsMenuAspectOverrideRoundTripAndShellHostIni();
             testWin32DisplayChangeThenMinimizeRestoreInLiveHunt();
             testAudioCuePauseSettingsDistinctPauseCancelSuppressionOrdering();
+            testSettingsMenuClipPlanesSanitizationAndIniRoundTrip();
+            testShellHostPresetFpsCapFovContractSwitchPersist();
+            testFieldSessionBridgeInvertYAndScopeZoomAcrossRefreshTransition();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
