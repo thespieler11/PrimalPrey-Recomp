@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port equipment vtable[5/6/10/14] overrides and add `eitherTriggerOutcome` for `Missions.sss` `aliveFlag == 0`)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
+  - `SDEStasisMine::vtable[6]` (`0x0044317F`, `vt=0x005C1C78`): returns signed int32 `[this+0x16c]` directly (remaining mine count).
+  - `SDECrosshair::vtable[6]` / `SDEMap::vtable[6]` (`0x0043F7E0`, `vt=0x005C1B30` / `0x005C1BE8`): returns fixed constant `0x0a` (`10`).
+  - `vtable[5]` (`0x0043F7C0` `SDW*`, `0x00441EE3` `SDEDinoBait`, `0x0044319A` `SDEStasisMine`): returns `1`.
+  - `vtable[10]` (`0x0043F800` `SDECrosshair`/`SDEMap`/`SDW*`, `0x00441F20` `SDEDinoBait`, `0x00443DD0` `SDEStasisMine`): returns `1`.
+  - `vtable[14]` (`0x00462A62` shared `SDEBinoc`/`SDEDinoBait`/`SDEStasisMine`/`SDW*`): returns `1`.
+  - `Missions.sss` trigger `aliveFlag == 0` (e.g. `Mission43`: `Lambeosaurus 1200 dontCare 0 0 37 600 0 0 0 2 0`): represents either alive or dead. Added `eitherTriggerOutcome` (defaulting to `DefeatedOnly` to preserve existing shell tests) and `failOnWrongOutcomeForEitherTriggers = false` so callers can select `ObjectiveOutcomeReq::Any`.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: added `kCrosshairOrMapDisplayCount`, `kEquipmentVtable5Flag`, `kEquipmentVtable10Flag`, `kEquipmentVtable14Flag`, and `getStasisMineDisplayCount`.
+  - `Native/core/field_objectives.hpp`: added `eitherTriggerOutcome` and `failOnWrongOutcomeForEitherTriggers` to `HuntMissionAdapterOptions` and branched explicitly on `aliveFlag == 1`, `== 2`, and `0`.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions for `getStasisMineDisplayCount` and equipment vtable[5/6/10/14] constants.
+  - `Native/tests/field_objectives_tests.cpp`: added `Mission43` (`aliveFlag == 0`) test verifying default `DefeatedOnly` and `eitherTriggerOutcome = ObjectiveOutcomeReq::Any` accepting both `Sedated` and `Defeated`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3109` (`x64 Release build`): `Exit=0`, `25.87s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3110` (`x64 Release test`): `Exit=0`, `20.99s` (`20.91s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3111` (`Win32 Release build`): `Exit=0`, `9.61s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3112` (`Win32 Release test`): `Exit=0`, `1.21s` (`1.14s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom) not yet in `_local_disasm/` (`original-1.0.0.1.bin` is outside the sandbox); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Support stock `Missions.sss` `quantity == 0` open-ended/multikill/egg missions)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
   - Stock `quantity == 0` missions represent open-ended pay-per-take contracts with no fixed kill/egg completion cap:

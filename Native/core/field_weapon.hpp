@@ -231,6 +231,24 @@ inline std::int32_t getEquipmentDisplayCount(std::int32_t mode,
     return static_cast<std::int32_t>(chargeValue * kEquipmentChargeDisplayScale);
 }
 
+// PrimalPrey.exe equipment/weapon per-class vtable[5/6/10/14] overrides:
+//   - SDEStasisMine::vtable[6] (0x0044317F, vt=0x005C1C78):
+//       returns signed int32 [this+0x16c] directly (remaining mine count).
+//   - SDECrosshair::vtable[6] / SDEMap::vtable[6] (0x0043F7E0, vt=0x005C1B30 / 0x005C1BE8):
+//       returns fixed constant 0x0a (10).
+//   - vtable[5] (0x0043F7C0 SDW*, 0x00441EE3 SDEDinoBait, 0x0044319A SDEStasisMine): returns 1.
+//   - vtable[10] (0x0043F800 SDECrosshair/SDEMap/SDW*, 0x00441F20 SDEDinoBait,
+//                 0x00443DD0 SDEStasisMine): returns 1.
+//   - vtable[14] (0x00462A62 shared SDEBinoc/SDEDinoBait/SDEStasisMine/SDW*): returns 1.
+inline constexpr std::int32_t kCrosshairOrMapDisplayCount = 10; // 0x0a @ 0x0043F7EE
+inline constexpr std::int32_t kEquipmentVtable5Flag = 1;        // 0x0043F7CE / 0x00441EF1 / 0x004431A8
+inline constexpr std::int32_t kEquipmentVtable10Flag = 1;       // 0x0043F80B / 0x00441F2E / 0x00443DDE
+inline constexpr std::int32_t kEquipmentVtable14Flag = 1;       // 0x00462A70
+
+inline constexpr std::int32_t getStasisMineDisplayCount(std::int32_t remainingCount) noexcept {
+    return remainingCount;
+}
+
 // PrimalPrey.exe shared equipment/weapon vtable[4] (0x0045FF5E..0x00460115;
 // SDEDinoBait, SDEStasisMine, SDWFoam, +6 more):
 //   - 5 timer channels at [this+0x144..0x154] compared against durations at [this+0x158..0x168].

@@ -252,8 +252,12 @@ struct HuntMissionAdapterOptions {
     bool normalizeSpeciesAliases = true;
     ObjectiveOutcomeReq lethalTriggerOutcome = ObjectiveOutcomeReq::DefeatedOnly;
     ObjectiveOutcomeReq aliveTriggerOutcome = ObjectiveOutcomeReq::SedatedOnly;
+    // Stock Missions.sss aliveFlag == 0 (e.g. Mission43) accepts either outcome;
+    // defaults to DefeatedOnly to preserve existing shell adapter expectations.
+    ObjectiveOutcomeReq eitherTriggerOutcome = ObjectiveOutcomeReq::DefeatedOnly;
     bool failOnWrongOutcomeForAliveTriggers = true;
     bool failOnWrongOutcomeForLethalTriggers = false;
+    bool failOnWrongOutcomeForEitherTriggers = false;
     double timeLimitUnitSeconds = 1.0;    // Multiplier for positive MissionTrigger::timeLimit (0 disables)
     double missionTimeLimitOverrideSeconds = 0.0;
     bool applyWeightReqAsMinimum = true;
@@ -687,11 +691,17 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         // Stock Missions.sss trigger alive flag:
         //   1 = alive/tranquilized required (e.g. Mission11, Mission12, Mission21, Mission45)
         //   2 = dead/corpse/trophy (e.g. Mission13, Mission14, Mission16, Mission23, Mission44)
-        //   0 = either (e.g. Mission43) -> falls back to options.lethalTriggerOutcome
-        const bool aliveRequired = (trig.aliveFlag == 1);
-        obj.outcomeReq = aliveRequired ? options.aliveTriggerOutcome : options.lethalTriggerOutcome;
-        obj.failOnWrongOutcome = aliveRequired ? options.failOnWrongOutcomeForAliveTriggers
-                                               : options.failOnWrongOutcomeForLethalTriggers;
+        //   0 = either (e.g. Mission43) -> options.eitherTriggerOutcome
+        if (trig.aliveFlag == 1) {
+            obj.outcomeReq = options.aliveTriggerOutcome;
+            obj.failOnWrongOutcome = options.failOnWrongOutcomeForAliveTriggers;
+        } else if (trig.aliveFlag == 2) {
+            obj.outcomeReq = options.lethalTriggerOutcome;
+            obj.failOnWrongOutcome = options.failOnWrongOutcomeForLethalTriggers;
+        } else {
+            obj.outcomeReq = options.eitherTriggerOutcome;
+            obj.failOnWrongOutcome = options.failOnWrongOutcomeForEitherTriggers;
+        }
         obj.openEnded = isOpenEnded;
         obj.targetCount = isOpenEnded ? 0u : static_cast<std::uint32_t>(trig.quantity);
         if (trig.timeLimit > 0 && options.timeLimitUnitSeconds > 0.0) {

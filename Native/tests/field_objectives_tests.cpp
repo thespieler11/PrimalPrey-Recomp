@@ -904,6 +904,38 @@ void testHuntAdapterAndShotTraceBridge() {
     FO_REQUIRE(m46Res.ok);
     FO_REQUIRE(m46Res.config.objectives[0].openEnded);
     FO_REQUIRE_NEAR(m46Res.config.objectives[0].timeLimitSeconds, 0.0, 1e-6);
+
+    // Stock Missions.sss aliveFlag == 0 (e.g. Mission43) uses eitherTriggerOutcome.
+    const std::string m43Sss =
+        "object MissionBase\n"
+        "{\n"
+        "    set mapname \"cretaceous24.zon\"\n"
+        "}\n"
+        "object Mission43:MissionBase\n"
+        "{\n"
+        "    set name \"Lambeosaurus Multikill\"\n"
+        "    set trigger1 \"Lambeosaurus 1200 dontCare 0 0 37 600 0 0 0 2 0\"\n"
+        "}\n";
+    const pp::MissionScript m43Script = pp::parseMissionScript(m43Sss);
+    const auto m43Default = pp::adaptHuntMissionByName(m43Script, "Mission43");
+    FO_REQUIRE(m43Default.ok);
+    FO_REQUIRE(m43Default.config.objectives[0].outcomeReq == pp::ObjectiveOutcomeReq::DefeatedOnly);
+
+    pp::HuntMissionAdapterOptions anyEitherOpts{};
+    anyEitherOpts.eitherTriggerOutcome = pp::ObjectiveOutcomeReq::Any;
+    const auto m43Any = pp::adaptHuntMissionByName(m43Script, "Mission43", anyEitherOpts);
+    FO_REQUIRE(m43Any.ok);
+    FO_REQUIRE(m43Any.config.objectives[0].outcomeReq == pp::ObjectiveOutcomeReq::Any);
+    FO_REQUIRE(!m43Any.config.objectives[0].failOnWrongOutcome);
+    pp::FieldMissionTracker m43Tracker(m43Any.config);
+    FO_REQUIRE(m43Tracker.recordTargetEvent(
+                   makeEvent(201u, "Lambeosaurus", pp::TargetSex::Male, 16000.0f, pp::TargetOutcome::Sedated))
+                   .creditedObjectiveIndices.size() == 1u);
+    FO_REQUIRE(m43Tracker.recordTargetEvent(
+                   makeEvent(202u, "Lambeosaurus", pp::TargetSex::Female, 16000.0f, pp::TargetOutcome::Defeated))
+                   .creditedObjectiveIndices.size() == 1u);
+    FO_REQUIRE(m43Tracker.summary().objectives[0].currentCount == 2u);
+    FO_REQUIRE(m43Tracker.summary().earnedReward == 2400);
 }
 
 void testValidationAndFailClosed() {

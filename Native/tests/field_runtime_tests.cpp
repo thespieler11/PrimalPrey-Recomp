@@ -4707,6 +4707,17 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::getEquipmentDisplayCount(pp::kEquipmentModeDiscrete, 0, 9.9f) == 0);
         FR_REQUIRE(pp::getEquipmentDisplayCount(pp::kEquipmentModeDiscrete, -3, 9.9f) == 0);
 
+        // Per-class equipment vtable[5/6/10/14] overrides:
+        //   SDEStasisMine::vtable[6] (0x0044317F), SDECrosshair/SDEMap::vtable[6] (0x0043F7E0),
+        //   vtable[5] (0x0043F7C0/0x00441EE3/0x0044319A),
+        //   vtable[10] (0x0043F800/0x00441F20/0x00443DD0), vtable[14] (0x00462A62).
+        FR_REQUIRE(pp::getStasisMineDisplayCount(3) == 3);
+        FR_REQUIRE(pp::getStasisMineDisplayCount(0) == 0);
+        FR_REQUIRE(pp::kCrosshairOrMapDisplayCount == 10);
+        FR_REQUIRE(pp::kEquipmentVtable5Flag == 1);
+        FR_REQUIRE(pp::kEquipmentVtable10Flag == 1);
+        FR_REQUIRE(pp::kEquipmentVtable14Flag == 1);
+
         // Charge/float mode ([+0x174] != 1): trunc(charge * 10.0f) (.rdata 0x005C0FBC).
         FR_REQUIRE_NEAR(pp::kEquipmentChargeDisplayScale, 10.0, 1e-6);
         FR_REQUIRE(pp::getEquipmentDisplayCount(0, 99, 1.29f) == 12);
