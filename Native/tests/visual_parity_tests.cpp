@@ -8467,6 +8467,36 @@ void testValidateVisualSubmissionSynthetic() {
             badAlphaRef.sortedItems[0].drawState.alphaReference = 1.5f;
             check(validateVisualSubmission(badAlphaRef).has(SubmissionInvariantIssue::NonFiniteDrawItem),
                   "detects out-of-range item alphaReference");
+
+            VisualDrawSubmission badOpaqueBlend = valid;
+            badOpaqueBlend.sortedItems[0].drawState.alpha = pp::AlphaMode::Opaque;
+            badOpaqueBlend.sortedItems[0].blendModeCode = 1u;
+            check(validateVisualSubmission(badOpaqueBlend).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects Opaque draw item with non-zero blendModeCode");
+
+            VisualDrawSubmission badAlphaBlendZero = valid;
+            badAlphaBlendZero.sortedItems[0].drawState.alpha = pp::AlphaMode::AlphaBlend;
+            badAlphaBlendZero.sortedItems[0].blendModeCode = 0u;
+            check(validateVisualSubmission(badAlphaBlendZero).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects AlphaBlend draw item with zero blendModeCode");
+        }
+
+        // RenderDrawBatcher::submit sanitizes non-finite cameraDistance to 0.0f
+        {
+            RenderDrawBatcher batcher{};
+            batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 1u, 0u,
+                           std::numeric_limits<float>::quiet_NaN());
+            batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 2u, 0u,
+                           std::numeric_limits<float>::infinity());
+            batcher.submit(VisualDrawPass::WorldOpaque, cache, "bark", 3u, 0u, 12.0f);
+            check(batcher.items.size() == 3u &&
+                      batcher.items[0].cameraDistance == 0.0f &&
+                      batcher.items[1].cameraDistance == 0.0f &&
+                      batcher.items[2].cameraDistance == 12.0f,
+                  "RenderDrawBatcher::submit sanitizes non-finite cameraDistance");
+            const VisualDrawSubmission sanitized = finalizeVisualSubmission(valid.frame, batcher);
+            check(validateVisualSubmission(sanitized).ok(),
+                  "sanitized non-finite cameraDistance batch passes validation");
         }
 
         VisualDrawSubmission badMinute = valid;
