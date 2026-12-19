@@ -18354,6 +18354,121 @@ void testMenuControllerTrophyViewModelTitleTrimming() {
                 "mc-trophy-title-trim: padded mission location title trimmed");
 }
 
+void testScreenModelsContractAndStoreDedup() {
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    ContractEntry blankContract;
+    blankContract.objectName = "   \t ";
+    blankContract.displayName = "Blank Contract";
+    catalog.contracts.push_back(blankContract);
+
+    ContractEntry c1;
+    c1.objectName = "  Mission11  ";
+    c1.displayName = "  First Hunt  ";
+    c1.mapName = "ZoneA";
+    c1.rewardCredits = 100;
+    c1.requiredBaseEpisode = 1;
+    c1.requiredSubEpisode = 1;
+    catalog.contracts.push_back(c1);
+
+    ContractEntry c1Dup;
+    c1Dup.objectName = "Mission11";
+    c1Dup.displayName = "Duplicate First Hunt";
+    c1Dup.mapName = "ZoneB";
+    c1Dup.rewardCredits = 999;
+    c1Dup.requiredBaseEpisode = 1;
+    c1Dup.requiredSubEpisode = 1;
+    catalog.contracts.push_back(c1Dup);
+
+    StoreItem blankWeapon;
+    blankWeapon.kind = StoreItem::Kind::Weapon;
+    blankWeapon.id = "   ";
+    blankWeapon.displayName = "Blank Weapon";
+    catalog.weapons.push_back(blankWeapon);
+
+    StoreItem w1;
+    w1.kind = StoreItem::Kind::Weapon;
+    w1.id = "  TranqPistol ";
+    w1.displayName = "  Tranq Pistol ";
+    w1.price = 100;
+    w1.baseEpisode = 1;
+    w1.subEpisode = 1;
+    catalog.weapons.push_back(w1);
+
+    StoreItem w1Dup;
+    w1Dup.kind = StoreItem::Kind::Weapon;
+    w1Dup.id = "TranqPistol";
+    w1Dup.displayName = "Duplicate Pistol";
+    w1Dup.price = 500;
+    w1Dup.baseEpisode = 1;
+    w1Dup.subEpisode = 1;
+    catalog.weapons.push_back(w1Dup);
+
+    StoreItem blankEquip;
+    blankEquip.kind = StoreItem::Kind::Equipment;
+    blankEquip.id = "\t ";
+    blankEquip.displayName = "Blank Equip";
+    catalog.equipment.push_back(blankEquip);
+
+    StoreItem e1;
+    e1.kind = StoreItem::Kind::Equipment;
+    e1.id = " Binoculars ";
+    e1.displayName = " Binoculars ";
+    e1.price = 50;
+    e1.baseEpisode = 1;
+    e1.subEpisode = 1;
+    catalog.equipment.push_back(e1);
+
+    StoreItem e1Dup;
+    e1Dup.kind = StoreItem::Kind::Equipment;
+    e1Dup.id = "Binoculars";
+    e1Dup.displayName = "Duplicate Binoculars";
+    e1Dup.price = 200;
+    e1Dup.baseEpisode = 1;
+    e1Dup.subEpisode = 1;
+    catalog.equipment.push_back(e1Dup);
+
+    HunterProfileState profile;
+    profile.name = "DedupHunter";
+    profile.credits = 500;
+    profile.unlockedEpisode = EpisodeRank{1, 1};
+    profile.completedMissions.insert("Mission11");
+    profile.ownedWeapons.insert("TranqPistol");
+    profile.equippedWeaponId = "TranqPistol";
+    profile.equippedWeaponIds = {"TranqPistol"};
+    profile.ownedEquipment.insert("Binoculars");
+    profile.equippedEquipmentIds.insert("Binoculars");
+
+    CareerFlow flow;
+    pp::require(flow.selectProfile(profile).ok, "contract/store dedup: select profile");
+
+    // Contract view skips blank objectName, deduplicates trimmed id (first-wins),
+    // and matches trimmed completedMissions.
+    const ScreenViewModel contractVm = buildContractSelectView(flow, catalog, true);
+    pp::require(contractVm.rows.size() == 1u, "contract/store dedup: 1 contract row");
+    pp::require(contractVm.rows[0].id == "Mission11" &&
+                    contractVm.rows[0].title == "First Hunt" &&
+                    contractVm.rows[0].subtitle == "ZoneA" &&
+                    contractVm.rows[0].badge == "Completed",
+                "contract/store dedup: trimmed first-wins contract row and completed match");
+
+    // Store view skips blank ids, deduplicates trimmed ids per section (first-wins),
+    // and matches trimmed owned/equipped sets.
+    const ScreenViewModel storeVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(storeVm.rows.size() == 2u, "contract/store dedup: 1 weapon + 1 equipment row");
+    pp::require(storeVm.rows[0].id == "TranqPistol" &&
+                    storeVm.rows[0].title == "Tranq Pistol" &&
+                    storeVm.rows[0].badge == "Equipped" &&
+                    storeVm.rows[0].selected,
+                "contract/store dedup: trimmed first-wins weapon row and equipped match");
+    pp::require(storeVm.rows[1].id == "Binoculars" &&
+                    storeVm.rows[1].title == "Binoculars" &&
+                    storeVm.rows[1].badge == "Equipped" &&
+                    storeVm.rows[1].selected,
+                "contract/store dedup: trimmed first-wins equipment row and equipped match");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18528,6 +18643,7 @@ int main(int argc, char** argv) {
         testMenuControllerDiffAndConfigSummaryTrimming();
         testMenuControllerProfileSummaryTrimming();
         testMenuControllerTrophyViewModelTitleTrimming();
+        testScreenModelsContractAndStoreDedup();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

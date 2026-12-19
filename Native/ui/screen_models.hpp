@@ -571,10 +571,21 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
     }
 
+    std::vector<std::string_view> seenContracts;
+    const std::string_view selectedObjectName =
+        selected.has_value() ? trimAscii(selected->objectName) : std::string_view{};
     for (const auto& c : catalog.contracts) {
+        const std::string_view objectName = trimAscii(c.objectName);
+        if (objectName.empty()) {
+            continue;
+        }
+        if (std::find(seenContracts.begin(), seenContracts.end(), objectName) !=
+            seenContracts.end()) {
+            continue;
+        }
+        seenContracts.push_back(objectName);
         ScreenRow row;
         const std::string_view displayName = trimAscii(c.displayName);
-        const std::string_view objectName = trimAscii(c.objectName);
         const std::string_view mapName = trimAscii(c.mapName);
         row.id.assign(objectName);
         row.title = !displayName.empty() ? std::string(displayName) : std::string(objectName);
@@ -582,12 +593,14 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
                            ? std::string(kRandomHuntSubtitle)
                            : std::string(mapName);
         row.value = std::to_string(c.rewardCredits) + " Credits";
-        row.selected = (selected.has_value() && selected->objectName == c.objectName);
+        row.selected = (!selectedObjectName.empty() && selectedObjectName == objectName);
         row.previewAssetKey = missionPreviewAssetKey(c);
         row.tooltip = std::string(contractRowTooltip(c));
 
         const bool completed = profile.has_value() &&
-                               profile->completedMissions.count(c.objectName) > 0;
+                               (profile->completedMissions.count(c.objectName) > 0 ||
+                                (objectName.size() != c.objectName.size() &&
+                                 profile->completedMissions.count(std::string(objectName)) > 0));
         const bool unlocked = !enforceEpisodeGate ||
                               (profile.has_value() &&
                                profile->unlockedEpisode.meets(c.requiredBaseEpisode,
@@ -715,14 +728,45 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         vm.rows.push_back(std::move(row));
     };
 
+    std::vector<std::string_view> seenWeapons;
     for (const auto& w : catalog.weapons) {
-        const bool owned = profile.has_value() && profile->ownedWeapons.count(w.id) > 0;
-        const bool equipped = profile.has_value() && profile->isWeaponEquipped(w.id);
+        const std::string_view itemId = trimAscii(w.id);
+        if (itemId.empty()) {
+            continue;
+        }
+        if (std::find(seenWeapons.begin(), seenWeapons.end(), itemId) != seenWeapons.end()) {
+            continue;
+        }
+        seenWeapons.push_back(itemId);
+        const bool owned = profile.has_value() &&
+                           (profile->ownedWeapons.count(w.id) > 0 ||
+                            (itemId.size() != w.id.size() &&
+                             profile->ownedWeapons.count(std::string(itemId)) > 0));
+        const bool equipped = profile.has_value() &&
+                              (profile->isWeaponEquipped(w.id) ||
+                               (itemId.size() != w.id.size() &&
+                                profile->isWeaponEquipped(itemId)));
         appendItem(w, owned, equipped);
     }
+    std::vector<std::string_view> seenEquipment;
     for (const auto& e : catalog.equipment) {
-        const bool owned = profile.has_value() && profile->ownedEquipment.count(e.id) > 0;
-        const bool equipped = profile.has_value() && profile->equippedEquipmentIds.count(e.id) > 0;
+        const std::string_view itemId = trimAscii(e.id);
+        if (itemId.empty()) {
+            continue;
+        }
+        if (std::find(seenEquipment.begin(), seenEquipment.end(), itemId) !=
+            seenEquipment.end()) {
+            continue;
+        }
+        seenEquipment.push_back(itemId);
+        const bool owned = profile.has_value() &&
+                           (profile->ownedEquipment.count(e.id) > 0 ||
+                            (itemId.size() != e.id.size() &&
+                             profile->ownedEquipment.count(std::string(itemId)) > 0));
+        const bool equipped = profile.has_value() &&
+                              (profile->equippedEquipmentIds.count(e.id) > 0 ||
+                               (itemId.size() != e.id.size() &&
+                                profile->equippedEquipmentIds.count(std::string(itemId)) > 0));
         appendItem(e, owned, equipped);
     }
 
