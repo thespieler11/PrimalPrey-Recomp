@@ -1901,3 +1901,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 102)
 - Build `2501` (`Run-AudioHud.ps1 -Action build -Num 2501`): built Release x64 targets cleanly (`Exit=0`, `6.41s`).
 - Full CTest `2502` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).
+
+
+## Implemented (Turn 103)
+
+### 1. Shared Equipment Vtable[12/14/15/16/17/18] Stubs & `SRailTrail::vtable[24]` (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared equipment constant-return virtual stubs:
+  - `dispatchEquipSharedVtable12()` (`0x0043BF40`, returns `0`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +8 more).
+  - `dispatchEquipSharedVtable14()` (`0x00462A62`, returns `1`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +8 more).
+  - `dispatchEquipSharedVtable15()` (`0x0043BF60`, returns `0`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +7 more).
+  - `dispatchEquipSharedVtable16()` (`0x0043BF80`, returns `0`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +7 more).
+  - `dispatchEquipSharedVtable17()` (`0x0043BFA0`, returns `0`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +6 more).
+  - `dispatchEquipSharedVtable18()` (`0x0043BFC0`, returns `0`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +6 more).
+- Grounded `SRailTrail::vtable[24]` (`0x00464520..0x0046460E`, `vt=0x005C21C8`):
+  - Added `kRailTrailFrameMs = 100u` (`0x64`), `kRailTrailMaxFrames = 11u` (`0x0B`), `kRailTrailStartMsOffset = 0x1ACu`, `kRailTrailLastFrameOffset = 0x1B0u`, `kRailTrailTableOffset = 0x1B4u`, `kRailTrailTextureName = "rail_trail"` (`0x005F3FE8`).
+  - Added `RailTrailTickPlan` and `planRailTrailTick(nowMs, startMs, lastFrame)`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `dispatchEquipSharedVtable12/14/15/16/17/18` and `planRailTrailTick` (unchanged frame no-op, frame advance, final frame `10`, and removal at `step >= 11`).
+
+## Verification (Turn 103)
+- Build `2503` (`Run-AudioHud.ps1 -Action build -Num 2503`): built Release x64 targets cleanly (`Exit=0`, `6.13s`).
+- Full CTest `2504` (no filter, 82 tests): `82/82` passed (`100%`, `20.48 sec`, `Exit=0`).

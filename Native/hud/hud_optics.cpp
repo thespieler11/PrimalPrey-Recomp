@@ -534,6 +534,58 @@ ShrinkProjectileSpawnPlan planShrinkProjectileSpawn(bool allocOk,
     return plan;
 }
 
+int dispatchEquipSharedVtable12() noexcept {
+    // Mirrors shared equipment vtable[12] (0x0043BF40).
+    return 0;
+}
+
+int dispatchEquipSharedVtable14() noexcept {
+    // Mirrors shared equipment vtable[14] (0x00462A62).
+    return 1;
+}
+
+int dispatchEquipSharedVtable15() noexcept {
+    // Mirrors shared equipment vtable[15] (0x0043BF60).
+    return 0;
+}
+
+int dispatchEquipSharedVtable16() noexcept {
+    // Mirrors shared equipment vtable[16] (0x0043BF80).
+    return 0;
+}
+
+int dispatchEquipSharedVtable17() noexcept {
+    // Mirrors shared equipment vtable[17] (0x0043BFA0).
+    return 0;
+}
+
+int dispatchEquipSharedVtable18() noexcept {
+    // Mirrors shared equipment vtable[18] (0x0043BFC0).
+    return 0;
+}
+
+RailTrailTickPlan planRailTrailTick(std::uint32_t nowMs,
+                                    std::uint32_t startMs,
+                                    std::uint32_t lastFrame) noexcept {
+    // Mirrors SRailTrail::vtable[24] (0x00464520..0x0046460E).
+    const std::uint32_t step = (nowMs - startMs) / kRailTrailFrameMs;
+    RailTrailTickPlan plan;
+    plan.frameIndex = step;
+    plan.nextLastFrame = lastFrame;
+    if (step == lastFrame) {
+        plan.unchanged = true;
+        return plan;
+    }
+    if (step < kRailTrailMaxFrames) {
+        plan.emitFrame = true;
+        plan.nextLastFrame = step;
+        plan.textureName = kRailTrailTextureName;
+        return plan;
+    }
+    plan.removeTrail = true;
+    return plan;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

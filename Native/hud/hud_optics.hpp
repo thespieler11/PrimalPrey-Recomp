@@ -520,6 +520,48 @@ ShrinkProjectileSpawnPlan planShrinkProjectileSpawn(bool allocOk,
                                                     std::string_view modelClass,
                                                     std::string_view modelName) noexcept;
 
+// Disassembly-grounded shared equipment constant-return virtual stubs
+// (PrimalPrey.exe, SHA-256 4FE6AEB8...B6278):
+// - vtable[12] (0x0043BF40): returns 0 across SDEBinoc, SDEDinoBait, SDEStasisMine (+8 more).
+// - vtable[14] (0x00462A62): returns 1 across SDEBinoc, SDEDinoBait, SDEStasisMine (+8 more).
+// - vtable[15] (0x0043BF60): returns 0 across SDEBinoc, SDEDinoBait, SDEStasisMine (+7 more).
+// - vtable[16] (0x0043BF80): returns 0 across SDEBinoc, SDEDinoBait, SDEStasisMine (+7 more).
+// - vtable[17] (0x0043BFA0): returns 0 across SDEBinoc, SDEDinoBait, SDEStasisMine (+6 more).
+// - vtable[18] (0x0043BFC0): returns 0 across SDEBinoc, SDEDinoBait, SDEStasisMine (+6 more).
+int dispatchEquipSharedVtable12() noexcept;
+int dispatchEquipSharedVtable14() noexcept;
+int dispatchEquipSharedVtable15() noexcept;
+int dispatchEquipSharedVtable16() noexcept;
+int dispatchEquipSharedVtable17() noexcept;
+int dispatchEquipSharedVtable18() noexcept;
+
+// Disassembly-grounded SRailTrail::vtable[24] (0x00464520..0x0046460E, vt=0x005C21C8):
+// - step = (nowMs - [this + 0x1AC]) / 100 (0x64 ms per frame).
+// - Compares against cached [this + 0x1B0]:
+//     * if step == lastFrame: no-op.
+//     * if step < 11 (0x0B): emits texture/effect "rail_trail" (0x005F3FE8) using
+//       frame index step from table [this + 0x1B4] and updates [this + 0x1B0] = step.
+//     * if step >= 11 (0x0B): marks trail for removal (call 0x4112e0(this, 1)).
+inline constexpr std::uint32_t kRailTrailFrameMs = 100u;
+inline constexpr std::uint32_t kRailTrailMaxFrames = 11u;
+inline constexpr std::size_t kRailTrailStartMsOffset = 0x1ACu;
+inline constexpr std::size_t kRailTrailLastFrameOffset = 0x1B0u;
+inline constexpr std::size_t kRailTrailTableOffset = 0x1B4u;
+inline constexpr const char* kRailTrailTextureName = "rail_trail";
+
+struct RailTrailTickPlan {
+    std::uint32_t frameIndex = 0;
+    bool unchanged = false;
+    bool emitFrame = false;
+    bool removeTrail = false;
+    std::uint32_t nextLastFrame = 0;
+    const char* textureName = nullptr;
+};
+
+RailTrailTickPlan planRailTrailTick(std::uint32_t nowMs,
+                                    std::uint32_t startMs,
+                                    std::uint32_t lastFrame) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

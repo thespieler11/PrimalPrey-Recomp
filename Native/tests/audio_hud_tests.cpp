@@ -2877,6 +2877,41 @@ void testHudOptics() {
                   shrinkOk.modelClass == "Projectiles" &&
                   shrinkOk.modelName == "shrink_bolt",
               "SDWShrink::vtable[15] populates 0x1F0 alloc, owner copy, and model init");
+
+        // Shared equipment constant-return virtual stubs.
+        check(dispatchEquipSharedVtable12() == 0 &&
+                  dispatchEquipSharedVtable14() == 1 &&
+                  dispatchEquipSharedVtable15() == 0 &&
+                  dispatchEquipSharedVtable16() == 0 &&
+                  dispatchEquipSharedVtable17() == 0 &&
+                  dispatchEquipSharedVtable18() == 0,
+              "shared equipment vtable[12/14/15/16/17/18] stubs match 0x0043BF40..0x00462A62");
+
+        // SRailTrail::vtable[24] (0x00464520, vt=0x005C21C8).
+        check(kRailTrailFrameMs == 100u &&
+                  kRailTrailMaxFrames == 11u &&
+                  kRailTrailStartMsOffset == 0x1ACu &&
+                  kRailTrailLastFrameOffset == 0x1B0u &&
+                  kRailTrailTableOffset == 0x1B4u &&
+                  std::string(kRailTrailTextureName) == "rail_trail",
+              "SRailTrail::vtable[24] constants and offsets match 0x00464520");
+        const auto trailSame = planRailTrailTick(1250u, 1000u, 2u);
+        check(trailSame.unchanged && !trailSame.emitFrame && !trailSame.removeTrail &&
+                  trailSame.frameIndex == 2u && trailSame.nextLastFrame == 2u,
+              "SRailTrail::vtable[24] no-ops when frame index is unchanged");
+        const auto trailAdvance = planRailTrailTick(1350u, 1000u, 2u);
+        check(!trailAdvance.unchanged && trailAdvance.emitFrame && !trailAdvance.removeTrail &&
+                  trailAdvance.frameIndex == 3u && trailAdvance.nextLastFrame == 3u &&
+                  std::string(trailAdvance.textureName) == "rail_trail",
+              "SRailTrail::vtable[24] emits rail_trail frame when step < 11");
+        const auto trailLast = planRailTrailTick(2099u, 1000u, 9u);
+        check(trailLast.emitFrame && !trailLast.removeTrail &&
+                  trailLast.frameIndex == 10u && trailLast.nextLastFrame == 10u,
+              "SRailTrail::vtable[24] emits final frame index 10");
+        const auto trailDone = planRailTrailTick(2100u, 1000u, 10u);
+        check(!trailDone.unchanged && !trailDone.emitFrame && trailDone.removeTrail &&
+                  trailDone.frameIndex == 11u && trailDone.nextLastFrame == 10u,
+              "SRailTrail::vtable[24] removes trail when step >= 11");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
