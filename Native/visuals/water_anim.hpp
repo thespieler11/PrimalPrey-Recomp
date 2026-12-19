@@ -2164,12 +2164,11 @@ struct AnimPlaybackBridge {
 
     void step(float dtSec, float dinoSpeedScale = 1.0f) {
         const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
-        const float nextElapsed = elapsedSec + dt;
-        if (std::isfinite(nextElapsed)) {
-            elapsedSec = nextElapsed;
-        } else if (!std::isfinite(elapsedSec)) {
+        if (!std::isfinite(elapsedSec) || elapsedSec < 0.0f) {
             elapsedSec = 0.0f;
         }
+        const float nextElapsed = elapsedSec + dt;
+        elapsedSec = std::isfinite(nextElapsed) ? nextElapsed : std::numeric_limits<float>::max();
         dinoTriggeredCountThisStep = 0;
 
         const DinoAnimState dinoBefore = dino.current;

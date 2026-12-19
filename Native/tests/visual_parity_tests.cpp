@@ -11365,6 +11365,39 @@ void testRangefinderWrapAndCallBoxOverflowSynthetic() {
           "CallBoxVisualState::step saturates Stand elapsedInStateSec at FLT_MAX on overflow");
 }
 
+void testShrinkArcAndAnimBridgeOverflowSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. ShrinkArcVisualState::step saturates arcElapsedSec at FLT_MAX on float overflow.
+    ShrinkArcVisualState shrink{};
+    shrink.weaponState = 2;
+    shrink.inputFlags = 1u;
+    shrink.arcElapsedSec = std::numeric_limits<float>::max();
+    shrink.step(std::numeric_limits<float>::max());
+    check(shrink.arcActive && std::isfinite(shrink.arcElapsedSec) &&
+              shrink.arcElapsedSec == std::numeric_limits<float>::max(),
+          "ShrinkArcVisualState::step saturates arcElapsedSec at FLT_MAX on overflow");
+
+    // 2. AnimPlaybackBridge::step saturates elapsedSec at FLT_MAX on float overflow.
+    AnimPlaybackBridge bridge{};
+    bridge.elapsedSec = std::numeric_limits<float>::max() * 0.5f;
+    bridge.step(std::numeric_limits<float>::max());
+    check(std::isfinite(bridge.elapsedSec) &&
+              bridge.elapsedSec == std::numeric_limits<float>::max(),
+          "AnimPlaybackBridge::step saturates elapsedSec at FLT_MAX on overflow");
+
+    // 3. AnimPlaybackBridge::step recovers from negative or NaN elapsedSec.
+    bridge.elapsedSec = -5.0f;
+    bridge.step(0.25f);
+    check(approx(bridge.elapsedSec, 0.25f),
+          "AnimPlaybackBridge::step resets negative elapsedSec before advancing dt");
+
+    bridge.elapsedSec = std::numeric_limits<float>::quiet_NaN();
+    bridge.step(0.5f);
+    check(approx(bridge.elapsedSec, 0.5f),
+          "AnimPlaybackBridge::step recovers from NaN elapsedSec before advancing dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11505,6 +11538,7 @@ int main(int argc, char** argv) {
         testTimeOfDayLightingWeatherSanitizationSynthetic();
         testWaterSurfaceStepSanitizationSynthetic();
         testRangefinderWrapAndCallBoxOverflowSynthetic();
+        testShrinkArcAndAnimBridgeOverflowSynthetic();
     }
 
     if (g_failures != 0) {

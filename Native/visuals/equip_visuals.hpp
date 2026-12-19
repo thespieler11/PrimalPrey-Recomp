@@ -648,7 +648,7 @@ struct ShrinkArcVisualState {
                 arcElapsedSec = 0.0f;
             }
             const float next = arcElapsedSec + dtSec;
-            arcElapsedSec = std::isfinite(next) ? next : 0.0f;
+            arcElapsedSec = std::isfinite(next) ? next : std::numeric_limits<float>::max();
         }
     }
 

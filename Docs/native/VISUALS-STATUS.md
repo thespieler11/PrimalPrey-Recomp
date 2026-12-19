@@ -71,11 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4615`: `Exit=0`, `Elapsed=6.82s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4616`: **81/81 passed (100%)** in `20.70s` (`Exit=0 Elapsed=20.76`).
-- Hardened `CrosshairVisualState::canQueryRangefinder` and `CallBoxVisualState::step`:
-  - `equip_visuals.hpp`: switched `canQueryRangefinder` to wrap-safe unsigned delta `static_cast<std::uint32_t>(nowMs - lastRangefinderQueryMs) > kStockCrosshairRangefinderCooldownMs`; saturated `CallBoxVisualState::step` `Stand` `elapsedInStateSec` to `FLT_MAX` on float overflow instead of resetting to `0.0f`.
-  - `visual_parity_tests.cpp`: added `testRangefinderWrapAndCallBoxOverflowSynthetic()`.
+- Build `4619`: `Exit=0`, `Elapsed=7.11s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4620`: **81/81 passed (100%)** in `21.75s` (`Exit=0 Elapsed=21.81`).
+- Hardened `ShrinkArcVisualState::step` and `AnimPlaybackBridge::step`:
+  - `equip_visuals.hpp`: saturated `ShrinkArcVisualState::step` `arcElapsedSec` to `FLT_MAX` on float overflow instead of resetting to `0.0f`.
+  - `water_anim.hpp`: saturated `AnimPlaybackBridge::step` `elapsedSec` to `FLT_MAX` on float overflow and reset negative/non-finite `elapsedSec` to `0.0f` before advancing `dt`.
+  - `visual_parity_tests.cpp`: added `testShrinkArcAndAnimBridgeOverflowSynthetic()`.
+- Previous: Build `4615` / full CTest `4616` (**81/81 passed**, `20.70s`) — hardened rangefinder wrap-around and `CallBoxVisualState::step` `Stand` elapsed overflow.
 - Previous: Build `4611` / full CTest `4612` (**81/81 passed**, `20.44s`) — hardened `WaterSurfaceState::step`.
 - Previous: Build `4607` / full CTest `4608` (**81/81 passed**, `20.37s`) — sanitized TOD lighting weather inputs.
 - Previous: Build `4603` / full CTest `4604` (**81/81 passed**, `20.95s`) — hardened deployable bait/mine state and dino vocal timer.
