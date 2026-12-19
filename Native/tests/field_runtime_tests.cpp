@@ -5827,6 +5827,126 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(silentTuning.splashSounds.empty());
     }
 
+    // 70. Opt-in dinosaur footstep/splash cue emission from moving wildlife agents into
+    //     FieldSession::audioCues and AudioCueRouter (respecting water surface and 400.0f cull).
+    {
+        auto makeFlatGround = [](bool hasWater, float waterDepth) {
+            return [hasWater, waterDepth](float /*x*/, float /*z*/) {
+                pp::GroundSample gs{};
+                gs.valid = true;
+                gs.groundY = 0.0f;
+                gs.hasNormal = true;
+                gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+                gs.hasWater = hasWater;
+                gs.waterY = waterDepth;
+                return gs;
+            };
+        };
+
+        pp::WildlifeSpeciesTuning dinoSpecies{};
+        dinoSpecies.footSounds = {"As-footstep-big01", "As-footstep-big02"};
+        dinoSpecies.splashSounds = {"As-footstep-big-water01", "As-footstep-big-water02"};
+        dinoSpecies.emitFootstepAudioCues = true;
+        dinoSpecies.footstepStrideMeters = 0.9f;
+        dinoSpecies.idleMinSeconds = 0.0f;
+        dinoSpecies.idleMaxSeconds = 0.0f;
+        dinoSpecies.wanderSpeed = 4.0f;
+        dinoSpecies.fleeSpeed = 4.0f;
+        dinoSpecies.wanderMinSeconds = 5.0f;
+        dinoSpecies.wanderMaxSeconds = 5.0f;
+        dinoSpecies.maxWaterDepth = 10.0f;
+
+        pp::WildlifeMissionTuning mission{};
+        mission.maxDtSeconds = 0.25f;
+
+        pp::FieldSessionConfig cfg{};
+        cfg.wildlife = mission;
+        cfg.player.invulnerable = true;
+        cfg.freezeSimulationOnMissionEnd = false;
+
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 42u;
+        spawn.position = pp::Point{0.0f, 0.0f, 10.0f};
+        spawn.species = dinoSpecies;
+
+        pp::FieldSessionInput tick{};
+        tick.player.present = false;
+        const auto dryGround = makeFlatGround(false, 0.0f);
+
+        auto stepUntilCue = [&](pp::FieldSession& session, const auto& ground) {
+            std::vector<pp::FieldAudioCueEvent> cues;
+            for (int step = 0; step < 12 && cues.empty(); ++step) {
+                const auto res = session.step(tick, 0.25f, ground);
+                for (const auto& c : res.audioCues) {
+                    cues.push_back(c);
+                }
+            }
+            return cues;
+        };
+
+        // Dry ground: emits DinoFootSounds cycling 0 -> 1.
+        pp::FieldSession drySession(cfg);
+        FR_REQUIRE(drySession.addAnimal(spawn) == 42u);
+        const auto dryCues1 = stepUntilCue(drySession, dryGround);
+        FR_REQUIRE(dryCues1.size() == 1u);
+        FR_REQUIRE(dryCues1[0].actorId == 42u);
+        FR_REQUIRE(std::string(dryCues1[0].soundGroup) == pp::kDinosaurFootSoundGroup);
+        FR_REQUIRE(std::string(dryCues1[0].soundName) == "As-footstep-big01");
+        FR_REQUIRE(dryCues1[0].soundSlot == 0u);
+
+        const auto dryCues2 = stepUntilCue(drySession, dryGround);
+        FR_REQUIRE(dryCues2.size() == 1u);
+        FR_REQUIRE(std::string(dryCues2[0].soundGroup) == pp::kDinosaurFootSoundGroup);
+        FR_REQUIRE(std::string(dryCues2[0].soundName) == "As-footstep-big02");
+        FR_REQUIRE(dryCues2[0].soundSlot == 1u);
+
+        // Route near dry footstep cue through AudioCueRouter with distance culling enabled.
+        pp::AudioCueRouter router{};
+        router.setDistanceCullEnabled(true);
+        router.setListenerState(pp::AudioListenerState::fromYaw(pp::Point{0.0f, 0.0f, 0.0f}, 0.0f));
+        const auto nearRec = router.submitCue(dryCues1[0]);
+        FR_REQUIRE(!nearRec.culledByDistance);
+        FR_REQUIRE(nearRec.voiceId != 0u);
+        FR_REQUIRE(router.stats().dinosaurFootstepCues == 1u);
+        FR_REQUIRE(router.stats().cuesCulledByDistance == 0u);
+
+        // Same cue beyond 400.0f cull distance is culled.
+        pp::FieldAudioCueEvent farCue = dryCues1[0];
+        farCue.position = pp::Point{0.0f, 0.0f, pp::kSoundCullDistance + 10.0f};
+        const auto farRec = router.submitCue(farCue);
+        FR_REQUIRE(farRec.culledByDistance);
+        FR_REQUIRE(farRec.voiceId == 0u);
+        FR_REQUIRE(router.stats().dinosaurFootstepCues == 2u);
+        FR_REQUIRE(router.stats().cuesCulledByDistance == 1u);
+
+        // Water ground: emits DinoSplashSounds.
+        pp::FieldSession wetSession(cfg);
+        FR_REQUIRE(wetSession.addAnimal(spawn) == 42u);
+        const auto wetCues = stepUntilCue(wetSession, makeFlatGround(true, 0.5f));
+        FR_REQUIRE(wetCues.size() == 1u);
+        FR_REQUIRE(std::string(wetCues[0].soundGroup) == pp::kDinosaurSplashSoundGroup);
+        FR_REQUIRE(std::string(wetCues[0].soundName) == "As-footstep-big-water01");
+
+        // Water ground with empty splashSounds falls back to footSounds.
+        pp::FieldSession fallbackSession(cfg);
+        pp::FieldAnimalSpawn fbSpawn = spawn;
+        fbSpawn.species.splashSounds.clear();
+        FR_REQUIRE(fallbackSession.addAnimal(fbSpawn) == 42u);
+        const auto fbCues = stepUntilCue(fallbackSession, makeFlatGround(true, 0.5f));
+        FR_REQUIRE(fbCues.size() == 1u);
+        FR_REQUIRE(std::string(fbCues[0].soundGroup) == pp::kDinosaurFootSoundGroup);
+        FR_REQUIRE(std::string(fbCues[0].soundName) == "As-footstep-big01");
+
+        // Silent species (empty footSounds & splashSounds) emits zero cues.
+        pp::FieldSession silentSession(cfg);
+        pp::FieldAnimalSpawn silentSpawn = spawn;
+        silentSpawn.species.footSounds.clear();
+        silentSpawn.species.splashSounds.clear();
+        FR_REQUIRE(silentSession.addAnimal(silentSpawn) == 42u);
+        const auto silentCues = stepUntilCue(silentSession, dryGround);
+        FR_REQUIRE(silentCues.empty());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

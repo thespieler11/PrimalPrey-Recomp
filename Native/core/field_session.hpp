@@ -1375,6 +1375,24 @@ public:
                 result.audioCues.push_back(cue);
             }
 
+            if (wStep.emittedFootstep) {
+                const std::vector<std::string>& pool =
+                    wStep.footstepIsSplash ? animal.species.splashSounds : animal.species.footSounds;
+                if (wStep.footstepSlot < pool.size() && !pool[wStep.footstepSlot].empty()) {
+                    FieldAudioCueEvent footCue{};
+                    footCue.actorId = animal.agent.id;
+                    footCue.animalIndex = i;
+                    footCue.position = animal.agent.position;
+                    footCue.pitchScale = 1.0f;
+                    footCue.soundGroup = wStep.footstepIsSplash
+                                             ? kDinosaurSplashSoundGroup
+                                             : kDinosaurFootSoundGroup;
+                    footCue.soundName = pool[wStep.footstepSlot].c_str();
+                    footCue.soundSlot = wStep.footstepSlot;
+                    result.audioCues.push_back(footCue);
+                }
+            }
+
             if (wStep.fellAsleep) {
                 FieldTargetEvent ev{};
                 ev.target = animal.identity;

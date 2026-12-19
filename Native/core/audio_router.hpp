@@ -60,6 +60,12 @@ inline bool isPlayerFootstepCue(const char* soundGroup, std::uint32_t soundSlot)
     return isPlayerSoundGroup(soundGroup) && isPlayerFootstepSoundSlot(soundSlot);
 }
 
+inline bool isDinosaurFootstepSoundGroup(const char* soundGroup) noexcept {
+    return soundGroup != nullptr &&
+           (std::strcmp(soundGroup, kDinosaurFootSoundGroup) == 0 ||
+            std::strcmp(soundGroup, kDinosaurSplashSoundGroup) == 0);
+}
+
 inline bool sameCStrOrNull(const char* a, const char* b) noexcept {
     if (a == b) return true;
     if (a == nullptr || b == nullptr) return false;
@@ -230,6 +236,7 @@ struct AudioRouterStats {
     std::uint64_t playerHurtCues = 0u;
     std::uint64_t playerDeathCues = 0u;
     std::uint64_t playerFootstepCues = 0u;
+    std::uint64_t dinosaurFootstepCues = 0u;
     std::uint64_t dinosaurCallCues = 0u;
     std::uint64_t weaponLoopCues = 0u;
     std::uint64_t voicesRetired = 0u;
@@ -381,6 +388,8 @@ public:
             ++stats_.playerDeathCues;
         } else if (isPlayerFootstepCue(cue.soundGroup, cue.soundSlot)) {
             ++stats_.playerFootstepCues;
+        } else if (isDinosaurFootstepSoundGroup(cue.soundGroup)) {
+            ++stats_.dinosaurFootstepCues;
         } else if (cue.soundGroup == nullptr && cue.soundName == nullptr) {
             ++stats_.dinosaurCallCues;
         }

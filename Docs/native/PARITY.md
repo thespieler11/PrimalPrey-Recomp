@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Emit dinosaur FootSound/SplashSound cues from moving wildlife into FieldSession & AudioCueRouter)
+- **Changed:**
+  - `Native/core/sound_refs.hpp`: added `kDinosaurFootSoundGroup` (`"DinoFootSounds"`) and `kDinosaurSplashSoundGroup` (`"DinoSplashSounds"`) for spatialized dinosaur footstep/splash audio cues (`SDinosaur` FootSound loader `0x0044A430..0x0044A5F7`, strings `0x005F2AC0..0x005F2B04`).
+  - `Native/core/wildlife.hpp`:
+    - Added opt-in `WildlifeSpeciesTuning::emitFootstepAudioCues` (default `false`) and `footstepStrideMeters` (`2.0f`, placeholder pending original exe parity).
+    - Added `WildlifeAgent` state fields (`footstepDistanceAccum`, `footstepSoundIndex`, `onWaterSurface`, `waterDepth`) and `WildlifeStepResult` outputs (`emittedFootstep`, `footstepIsSplash`, `footstepSlot`).
+    - In `stepWildlifeAgent`, samples water surface (`waterDepth = max(0, waterY - groundY)`) when `emitFootstepAudioCues && result.moved && result.horizontalDistance > 0.0f` for awake/non-defeated agents, selecting `splashSounds` when in water (with fallback to `footSounds` when `splashSounds` is empty) and cycling deterministically through the resolved pool.
+  - `Native/core/field_session.hpp`: emitted `FieldAudioCueEvent` from `wStep.emittedFootstep` with `kDinosaurSplashSoundGroup` / `kDinosaurFootSoundGroup`, `soundName`, and `soundSlot`.
+  - `Native/core/audio_router.hpp`: added `isDinosaurFootstepSoundGroup`, `AudioRouterStats::dinosaurFootstepCues`, and counting in `AudioCueRouter::submitCue`. Both groups remain spatialized (`isVoiceSpatialized == true`) so `distanceCullEnabled` culls them at `>= kSoundCullDistance` (`400.0f`, `0x004C59C0` / `0x004C5A0C`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 70 verifying dry `DinoFootSounds` cycling (`0 -> 1`), water `DinoSplashSounds`, empty-`splashSounds` fallback to `footSounds`, silent species (`Quetzalcoatlus`-style empty vectors) emitting zero cues, and `AudioCueRouter` counting near cues vs culling at `>= 400.0f`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2987` (`x64 Release build`): failed on `GroundSample::waterDepth` typo (fixed to `max(0.0f, gs.waterY - gs.groundY)`).
+  - `2988` (`x64 Release build`): failed on test block 70 `FieldSession::step` / `AudioCueRouter::setListenerState` names (fixed).
+  - `2989` (`x64 Release build`): `Exit=0`, `10.39s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2990` (`x64 Release test`): `Exit=0`, `21.23s` (`21.16s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2991` (`Win32 Release build`): `Exit=0`, `12.12s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2992` (`Win32 Release test`): `Exit=0`, `3.26s` (`3.18s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Corpus test reading `Dinosaurs.sss` directly was not added because sandbox access denied `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`. Hardware XAudio2 endpoint and original exe stride/anim-event timing remain pending.
+
 ## 2026-12-19 (Parse `Dinosaurs.sss` `FootSound00..03` / `SplashSound00..01` into `DinosaurSpec` & `WildlifeSpeciesTuning`)
 - **Changed:**
   - `Native/core/sound_refs.cpp`: removed duplicate `#include <algorithm>`.

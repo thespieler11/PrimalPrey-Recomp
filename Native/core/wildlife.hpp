@@ -335,6 +335,8 @@ struct WildlifeSpeciesTuning {
     // SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6): FootSound00..03 (max 4) & SplashSound00..01.
     std::vector<std::string> footSounds{};
     std::vector<std::string> splashSounds{};
+    bool emitFootstepAudioCues = false; // Opt-in: emits FootSound/SplashSound cues during horizontal travel
+    float footstepStrideMeters = 2.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity — SDinosaur anim/stride trigger
     bool immuneToDamage = false;
     bool immuneToSleep = false;
 
@@ -557,6 +559,10 @@ struct WildlifeAgent {
     std::uint32_t targetAnimFlags = kDinosaurAnimFlagInterruptible;
     std::int32_t animStateId = 0;
     DinosaurTickGateState tickGate{};
+    float footstepDistanceAccum = 0.0f;
+    std::uint32_t footstepSoundIndex = 0u;
+    bool onWaterSurface = false;
+    float waterDepth = 0.0f;
 };
 
 struct WildlifeStepResult {
@@ -576,6 +582,9 @@ struct WildlifeStepResult {
     bool emittedCall = false;
     float callScale = 0.0f;
     bool callDeactivated = false;
+    bool emittedFootstep = false;
+    bool footstepIsSplash = false;
+    std::uint32_t footstepSlot = 0u;
     GroundRejectReason rejectReason = GroundRejectReason::None;
     float clampedDtSeconds = 0.0f;
     float horizontalDistance = 0.0f;
@@ -1767,6 +1776,41 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         result.emittedCall = callRes.emittedCall;
         result.callScale = callRes.callScale;
         result.callDeactivated = callRes.deactivated;
+    }
+
+    // 5.55. Opt-in dinosaur footstep/splash cue emitter (FootSound00..03 / SplashSound00..01,
+    // exe 0x0044A430..0x0044A5F7, 0x005F2AC0..0x005F2B04).
+    if (species.emitFootstepAudioCues && result.moved && result.horizontalDistance > 0.0f &&
+        agent.behavior != WildlifeBehaviorState::Asleep &&
+        agent.behavior != WildlifeBehaviorState::Defeated) {
+        const GroundSample gs = sampler(agent.position.x, agent.position.z);
+        const float waterDepth =
+            (gs.valid && gs.hasWater) ? std::max(0.0f, gs.waterY - gs.groundY) : 0.0f;
+        const bool inWater = gs.valid && gs.hasWater && waterDepth > 0.0f;
+        agent.onWaterSurface = inWater;
+        agent.waterDepth = waterDepth;
+
+        const double stride = dw::sanitizeNonNegativeD(species.footstepStrideMeters);
+        if (stride > 0.0) {
+            const double accum = dw::sanitizeNonNegativeD(agent.footstepDistanceAccum) +
+                                 dw::sanitizeNonNegativeD(result.horizontalDistance);
+            if (accum >= stride) {
+                const bool useSplash = inWater && !species.splashSounds.empty();
+                const std::vector<std::string>& pool =
+                    useSplash ? species.splashSounds : species.footSounds;
+                if (!pool.empty()) {
+                    const std::size_t idx =
+                        static_cast<std::size_t>(agent.footstepSoundIndex) % pool.size();
+                    result.emittedFootstep = true;
+                    result.footstepIsSplash = useSplash;
+                    result.footstepSlot = static_cast<std::uint32_t>(idx);
+                    agent.footstepSoundIndex = static_cast<std::uint32_t>((idx + 1u) % pool.size());
+                }
+                agent.footstepDistanceAccum = dw::safeNarrowF(std::fmod(accum, stride));
+            } else {
+                agent.footstepDistanceAccum = dw::safeNarrowF(accum);
+            }
+        }
     }
 
     // 5.6. Terrain pitch slew (SDinosaur::vtable[45], 0x0044F73A).

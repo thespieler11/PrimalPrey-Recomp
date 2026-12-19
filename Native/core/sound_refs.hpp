@@ -186,6 +186,11 @@ std::vector<SoundReference> collectDinoFootSoundReferences(
     const std::vector<SoundReference>& refs,
     std::string_view objectName);
 
+// Sound group identifiers for spatialized dinosaur footstep/splash audio cues
+// (SDinosaur FootSound00..03 / SplashSound00..01, exe 0x0044A430..0x0044A5F7).
+inline constexpr const char* kDinosaurFootSoundGroup = "DinoFootSounds";
+inline constexpr const char* kDinosaurSplashSoundGroup = "DinoSplashSounds";
+
 // PrimalPrey.exe "PlayerSounds" slot-to-name table ([SPlayer+0x1ac], 0x004B0B75..0x004B153C,
 // .data 0x005FAC64..0x005FAE1C). Exact slot indices verified from code xrefs:
 //   0..7 footsteps, 8 quicksand, 9 death, 10 bone crunch, 11..13 pain (matches vtable[37]).
