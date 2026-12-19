@@ -75,6 +75,14 @@ public:
     bool setVoicePositional(VoiceHandle handle, bool positional) noexcept override;
     bool isVoicePositional(VoiceHandle handle) const noexcept override;
     std::size_t stopStem(std::string_view stem) override;
+    std::size_t setStemPaused(std::string_view stem, bool paused) override;
+    std::size_t fadeStem(std::string_view stem,
+                         float targetGain,
+                         double durationSec,
+                         bool stopAtEnd = false) override;
+    std::size_t fadeAllVoices(float targetGain,
+                              double durationSec,
+                              bool stopAtEnd = false) override;
     bool setVoiceRange(VoiceHandle handle,
                        float minDistance,
                        float maxDistance,

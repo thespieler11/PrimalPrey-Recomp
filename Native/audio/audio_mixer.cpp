@@ -653,6 +653,89 @@ std::size_t SoftwareAudioMixer::stopStem(std::string_view stem) {
     return stopped;
 }
 
+std::size_t SoftwareAudioMixer::setStemPaused(std::string_view stem, bool paused) {
+    if (stem.empty()) return 0;
+    const std::string target = normalizeAsciiLower(stem);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            v.paused = paused;
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+std::size_t SoftwareAudioMixer::fadeStem(std::string_view stem,
+                                         float targetGain,
+                                         double durationSec,
+                                         bool stopAtEnd) {
+    if (stem.empty() || !std::isfinite(targetGain) ||
+        !std::isfinite(durationSec) || durationSec < 0.0) {
+        return 0;
+    }
+    const std::string target = normalizeAsciiLower(stem);
+    const float clampedTarget = clampf(targetGain, 0.0f, 2.0f);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+            if (durationSec == 0.0) {
+                v.fadeActive = false;
+                v.fadeStopAtEnd = false;
+                if (stopAtEnd) {
+                    v = Voice{};
+                } else {
+                    v.params.baseGain = clampedTarget;
+                    v.cachedGains = computeSpatialGains(listener_, v.params);
+                }
+            } else {
+                v.fadeActive = true;
+                v.fadeStopAtEnd = stopAtEnd;
+                v.fadeStartGain = v.params.baseGain;
+                v.fadeTargetGain = clampedTarget;
+                v.fadeElapsedSec = 0.0;
+                v.fadeDurationSec = durationSec;
+            }
+            ++updated;
+        }
+    }
+    return updated;
+}
+
+std::size_t SoftwareAudioMixer::fadeAllVoices(float targetGain,
+                                              double durationSec,
+                                              bool stopAtEnd) {
+    if (!std::isfinite(targetGain) || !std::isfinite(durationSec) ||
+        durationSec < 0.0) {
+        return 0;
+    }
+    const float clampedTarget = clampf(targetGain, 0.0f, 2.0f);
+    std::size_t updated = 0;
+    for (auto& v : voices_) {
+        if (v.active) {
+            if (durationSec == 0.0) {
+                v.fadeActive = false;
+                v.fadeStopAtEnd = false;
+                if (stopAtEnd) {
+                    v = Voice{};
+                } else {
+                    v.params.baseGain = clampedTarget;
+                    v.cachedGains = computeSpatialGains(listener_, v.params);
+                }
+            } else {
+                v.fadeActive = true;
+                v.fadeStopAtEnd = stopAtEnd;
+                v.fadeStartGain = v.params.baseGain;
+                v.fadeTargetGain = clampedTarget;
+                v.fadeElapsedSec = 0.0;
+                v.fadeDurationSec = durationSec;
+            }
+            ++updated;
+        }
+    }
+    return updated;
+}
+
 bool SoftwareAudioMixer::setVoiceRange(VoiceHandle handle,
                                        float minDistance,
                                        float maxDistance,

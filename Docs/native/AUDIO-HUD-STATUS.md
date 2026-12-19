@@ -1412,3 +1412,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 74)
 - Build `2423` (`Run-AudioHud.ps1 -Action build -Num 2423`): built Release x64 targets cleanly (`Exit=0`, `5.04s`).
 - Full CTest `2424` (no filter, 82 tests): `82/82` passed (`100%`, `24.43 sec`, `Exit=0`).
+
+## Implemented (Turn 75)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setStemPaused(stem, paused)`, `fadeStem(stem, targetGain, durationSec, stopAtEnd)`, and `fadeAllVoices(targetGain, durationSec, stopAtEnd)` with default no-op implementations returning `0`.
+- Implemented all three in `SoftwareAudioMixer` (case-insensitive stem matching, rejecting empty stems, non-finite targets/durations, and negative durations; supporting zero-duration immediate apply/`stopAtEnd`). Forwarded all three under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND PAUSE <id|all|stem>` and `SOUND RESUME <id|all|stem>` to pause/resume all active voices matching a non-numeric stem (case-insensitive).
+- Extended `SOUND FADE <id|all|stem> <gain> <sec> [stop]` to fade all active voices or all active voices matching a stem (case-insensitive).
+- Updated `formatSoundHelp()` entries for `PAUSE`, `RESUME`, and `FADE`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testStemFadeAndPause()` covering `NullAudioBackend` defaults, `setStemPaused`, `fadeStem`, `fadeAllVoices` (case-insensitive matching, validation, zero-duration apply/`stopAtEnd`), and `SoundRuntime` `sound pause <stem>`, `sound resume <stem>`, `sound fade <stem>`, `sound fade all ... stop`, and `sound help`.
+- Updated `sound help` assertions in `testVoiceFade()` and `testVoiceQueriesAndBulkControls()`.
+
+## Verification (Turn 75)
+- Build `2427` (`Run-AudioHud.ps1 -Action build -Num 2427`): built Release x64 targets cleanly (`Exit=0`, `3.58s`). (Initial build `2425` succeeded in `12.02s`; test `2426` passed `81/82` and caught the old `FADE <id> <gain> <sec> [stop]` assertion in `testVoiceFade()`, fixed in `2427`.)
+- Full CTest `2428` (no filter, 82 tests): `82/82` passed (`100%`, `21.52 sec`, `Exit=0`).

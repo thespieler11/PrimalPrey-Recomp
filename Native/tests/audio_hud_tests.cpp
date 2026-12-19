@@ -5042,7 +5042,7 @@ static void testVoiceFade() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("FADE <id> <gain> <sec> [stop]") != std::string::npos,
+    check(msg.find("FADE <id|all|stem> <gain> <sec> [stop]") != std::string::npos,
           "sound help documents FADE command");
 }
 
@@ -5438,10 +5438,132 @@ static void testVoiceQueriesAndBulkControls() {
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
     check(msg.find("STOP [id|stem]") != std::string::npos,
           "sound help documents STOP [id|stem]");
-    check(msg.find("PAUSE <id|all>") != std::string::npos,
-          "sound help documents PAUSE <id|all>");
-    check(msg.find("RESUME <id|all>") != std::string::npos,
-          "sound help documents RESUME <id|all>");
+    check(msg.find("PAUSE <id|all|stem>") != std::string::npos,
+          "sound help documents PAUSE <id|all|stem>");
+    check(msg.find("RESUME <id|all|stem>") != std::string::npos,
+          "sound help documents RESUME <id|all|stem>");
+    check(msg.find("FADE <id|all|stem>") != std::string::npos,
+          "sound help documents FADE <id|all|stem>");
+}
+
+static void testStemFadeAndPause() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(nullBackend.setStemPaused("tone", true) == 0,
+          "NullAudioBackend setStemPaused returns 0");
+    check(nullBackend.fadeStem("tone", 0.5f, 1.0, false) == 0,
+          "NullAudioBackend fadeStem returns 0");
+    check(nullBackend.fadeAllVoices(0.5f, 1.0, false) == 0,
+          "NullAudioBackend fadeAllVoices returns 0");
+
+    SoftwareAudioMixer mixer(44100);
+    AudioClip clipA;
+    clipA.stem = "Stem_Alpha";
+    clipA.basename = "Stem_Alpha.wav";
+    clipA.sampleRate = 44100;
+    clipA.channels = 1;
+    clipA.pcm.assign(44100, 10000);
+    clipA.decodedFrames = clipA.pcm.size();
+
+    AudioClip clipB;
+    clipB.stem = "Stem_Beta";
+    clipB.basename = "Stem_Beta.wav";
+    clipB.sampleRate = 44100;
+    clipB.channels = 1;
+    clipB.pcm.assign(44100, 10000);
+    clipB.decodedFrames = clipB.pcm.size();
+
+    SpatialSoundParams params{};
+    params.positional = false;
+    params.baseGain = 1.0f;
+    params.loop = true;
+
+    const VoiceHandle hA1 = mixer.play(clipA, params);
+    const VoiceHandle hA2 = mixer.play(clipA, params);
+    const VoiceHandle hB = mixer.play(clipB, params);
+
+    // setStemPaused validation and case-insensitive matching.
+    check(mixer.setStemPaused("", true) == 0, "setStemPaused ignores empty stem");
+    check(mixer.setStemPaused("missing", true) == 0, "setStemPaused returns 0 for unknown stem");
+    check(mixer.setStemPaused("stem_alpha", true) == 2,
+          "setStemPaused pauses matching voices case-insensitively");
+    check(mixer.isVoicePaused(hA1) && mixer.isVoicePaused(hA2) && !mixer.isVoicePaused(hB),
+          "setStemPaused only pauses matching voices");
+    check(mixer.setStemPaused("STEM_ALPHA", false) == 2,
+          "setStemPaused resumes matching voices case-insensitively");
+    check(!mixer.isVoicePaused(hA1) && !mixer.isVoicePaused(hA2),
+          "setStemPaused cleared pause flags");
+
+    // fadeStem validation and execution.
+    check(mixer.fadeStem("", 0.5f, 1.0, false) == 0, "fadeStem ignores empty stem");
+    check(mixer.fadeStem("stem_alpha", std::numeric_limits<float>::quiet_NaN(), 1.0, false) == 0,
+          "fadeStem rejects NaN target");
+    check(mixer.fadeStem("stem_alpha", 0.5f, -1.0, false) == 0,
+          "fadeStem rejects negative duration");
+    check(mixer.fadeStem("stem_alpha", 0.25f, 0.5, false) == 2,
+          "fadeStem fades all matching voices case-insensitively");
+    check(mixer.isVoiceFading(hA1) && mixer.isVoiceFading(hA2) && !mixer.isVoiceFading(hB),
+          "fadeStem only fades matching voices");
+
+    // fadeAllVoices validation, clamping, and zero-duration immediate stop.
+    check(mixer.fadeAllVoices(0.5f, std::numeric_limits<double>::infinity(), false) == 0,
+          "fadeAllVoices rejects infinite duration");
+    check(mixer.fadeAllVoices(0.0f, 0.0, false) == 3,
+          "fadeAllVoices zero-duration sets gain immediately");
+    check(near(mixer.voiceGain(hA1), 0.0f, 1e-5f) &&
+              near(mixer.voiceGain(hA2), 0.0f, 1e-5f) &&
+              near(mixer.voiceGain(hB), 0.0f, 1e-5f),
+          "fadeAllVoices zero-duration updated all gains");
+    check(mixer.fadeAllVoices(0.0f, 0.0, true) == 3,
+          "fadeAllVoices zero-duration stopAtEnd stops all voices");
+    check(mixer.activeVoiceCount() == 0,
+          "fadeAllVoices zero-duration stopAtEnd cleared active voices");
+
+    // SoundRuntime console commands: PAUSE/RESUME <stem>, FADE <stem|all>
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+    runtime.cues().bind("stem_alpha", "stem_alpha");
+    runtime.cues().bind("stem_beta", "stem_beta");
+
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play Stem_Alpha 0 0 0 1 1", &msg),
+          "play Stem_Alpha #1 for stem fade/pause");
+    check(runtime.executeConsoleCommand("sound play Stem_Alpha 0 0 0 1 1", &msg),
+          "play Stem_Alpha #2 for stem fade/pause");
+    check(runtime.executeConsoleCommand("sound play Stem_Beta 0 0 0 1 1", &msg),
+          "play Stem_Beta for stem fade/pause");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound pause stem_alpha", &msg),
+          "sound pause <stem> succeeds");
+    check(msg.find("2 voice(s): stem_alpha") != std::string::npos,
+          "sound pause <stem> reports count and stem");
+    check(!runtime.executeConsoleCommand("sound pause unknown_stem", &msg),
+          "sound pause <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound resume stem_alpha", &msg),
+          "sound resume <stem> succeeds");
+    check(msg.find("2 voice(s): stem_alpha") != std::string::npos,
+          "sound resume <stem> reports count and stem");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound fade stem_alpha 0.5 1.0", &msg),
+          "sound fade <stem> succeeds");
+    check(msg.find("2 voice(s): stem_alpha target=0.50 dur=1.00s") != std::string::npos,
+          "sound fade <stem> formats count, stem, target, duration");
+    check(!runtime.executeConsoleCommand("sound fade unknown_stem 0.5 1.0", &msg),
+          "sound fade <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound fade all 0.0 0.0 stop", &msg),
+          "sound fade all 0 0 stop succeeds");
+    check(msg.find("3 voice(s) target=0.00 dur=0.00s [stop]") != std::string::npos,
+          "sound fade all formats count and [stop]");
+    check(runtime.backend().activeVoiceCount() == 0,
+          "sound fade all 0 0 stop cleared active voices");
 }
 
 int main(int argc, char** argv) {
@@ -5479,6 +5601,7 @@ int main(int argc, char** argv) {
         testVoicePosition();
         testVoiceRange();
         testVoiceQueriesAndBulkControls();
+        testStemFadeAndPause();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
