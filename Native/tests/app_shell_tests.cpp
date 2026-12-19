@@ -3863,6 +3863,112 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         CHECK(host.shutdown(false));
     }
+
+    // Corpus-backed LiveGameHost E2E integration: real Missions.sss + CareerSessionBridge
+    // HuntLaunchDescriptor + FieldRuntime + AudioHudSession + ShellAudioCueTracker +
+    // cursor-clip/optics release across Pause/Resume/FocusLoss/Post-Hunt/Shutdown.
+    if (!catalog.empty()) {
+        const auto& realContract = (m11 != nullptr) ? *m11 : catalog[0];
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.enableCursorClip = true;
+        cfg.targetRefreshHz = 144;
+        cfg.cliArgs = {
+            "app_shell",
+            "--sss=" + missionsPath.string(),
+            "--contract=" + realContract.selection.contractId,
+            "--preset=high_refresh_competitive",
+            "--headless",
+        };
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+        CHECK(host.isInitialized());
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        const auto launchDesc = host.buildActiveLaunchDescriptor("CorpusHunter");
+        CHECK(launchDesc.has_value());
+        CHECK(launchDesc->isValid());
+        CHECK(launchDesc->contractObjectName == realContract.selection.contractId);
+
+        CHECK(host.host().driver().activateMenuItemId("start_hunt"));
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        constexpr double dt = 1.0 / 60.0;
+        RawFrameInput idle{};
+        idle.focused = true;
+        // Consume the router's one-shot Loading -> LiveHunt input-release frame.
+        (void)host.stepFrame(dt, 0.002, &idle);
+
+        RawFrameInput moveFireAds{};
+        moveFireAds.focused = true;
+        moveFireAds.setKey(AppKey::W, true);
+        moveFireAds.setMouse(AppMouseBtn::Left, true);
+        moveFireAds.setMouse(AppMouseBtn::Right, true);
+        moveFireAds.mouseDeltaX = 14.0f;
+
+        const auto f1 = host.stepFrame(dt, 0.002, &moveFireAds);
+        CHECK(f1.stateAfter == AppState::LiveHunt);
+        CHECK(f1.fieldStepped);
+        CHECK(f1.cursorClipped);
+        CHECK(f1.opticsScopeActive);
+        CHECK(f1.shellHud.state == AppState::LiveHunt);
+
+        // Pause via Escape -> cursor clip and ADS scope MUST release cleanly,
+        // and ShellAudioCueTracker MUST record StateEnterPauseMenu.
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        const auto pauseStep = host.stepFrame(dt, 0.002, &pauseIn);
+        CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+        CHECK(!pauseStep.cursorClipped);
+        CHECK(!pauseStep.opticsScopeActive);
+        bool sawPauseCue = false;
+        for (const auto& cue : pauseStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                sawPauseCue = true;
+            }
+        }
+        CHECK(sawPauseCue);
+
+        // Open and close settings overlay from PauseMenu -> verify audio cues flow through.
+        CHECK(host.host().driver().activateMenuItemId("settings"));
+        const auto openSetStep = host.stepFrame(dt, 0.002, &idle);
+        bool sawSettingsOpened = false;
+        for (const auto& cue : openSetStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::SettingsOpened) {
+                sawSettingsOpened = true;
+            }
+        }
+        CHECK(sawSettingsOpened);
+
+        CHECK(host.host().driver().activateMenuItemId("settings"));
+        const auto closeSetStep = host.stepFrame(dt, 0.002, &idle);
+        bool sawSettingsClosed = false;
+        for (const auto& cue : closeSetStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::SettingsClosed) {
+                sawSettingsClosed = true;
+            }
+        }
+        CHECK(sawSettingsClosed);
+
+        CHECK(host.host().driver().activateMenuItemId("resume"));
+        const auto resumeStep = host.stepFrame(dt, 0.002, &idle);
+        CHECK(resumeStep.stateAfter == AppState::LiveHunt);
+        CHECK(resumeStep.cursorClipped);
+
+        const auto endStep = host.stepFrame(dt, 0.002, &idle, 0.0f, true, false);
+        CHECK(endStep.missionCompletedThisFrame);
+        CHECK(endStep.stateAfter == AppState::TrophySummary);
+        CHECK(!endStep.cursorClipped);
+
+        const LiveGameHostResult shut = host.shutdown(false);
+        CHECK(shut.started);
+        CHECK(shut.finalState == AppState::Exiting);
+    }
 }
 
 } // namespace
@@ -31762,7 +31868,7 @@ void testLiveAppHostEndToEnd() {
         CHECK(padStep.fieldStepped);
         host.clearExternalControllerInput();
 
-        // Pause via Escape -> cursor clip MUST release cleanly
+        // Pause via Escape -> cursor clip MUST release cleanly and StateEnterPauseMenu cue fires.
         RawFrameInput pauseIn{};
         pauseIn.focused = true;
         pauseIn.setKey(AppKey::Escape, true);
@@ -31770,6 +31876,14 @@ void testLiveAppHostEndToEnd() {
         CHECK(pauseStep.stateAfter == AppState::PauseMenu);
         CHECK(!pauseStep.cursorClipped);
         CHECK(!host.isCursorClipped());
+        CHECK(!pauseStep.opticsScopeActive);
+        bool sawPauseCue = false;
+        for (const auto& cue : pauseStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                sawPauseCue = true;
+            }
+        }
+        CHECK(sawPauseCue);
 
         // Release Escape, then resume via menu action -> cursor clip restored
         RawFrameInput releaseIn{};

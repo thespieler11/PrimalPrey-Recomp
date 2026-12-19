@@ -56,11 +56,11 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Configure `6115` (`Run-AppShell.ps1 -Action configure -Num 6115`): `Exit=0`, `0.82s`.
-- Build `6123` (`Run-AppShell.ps1 -Action build -Num 6123`): `Exit=0`, `26.97s` (`PreyAppShell.lib` and `PreyAppShellTests.exe`).
-- Full CTest `6124` (`Run-AppShell.ps1 -Action test -Num 6124`): `Exit=0`, `88/88` tests passed (`100%`, `20.47s` elapsed / `20.41s` CTest), including `app_shell_synthetic` (`testLiveAppHostEndToEnd`) and `app_shell_corpus`.
+- Build `6204` (`Run-AppShell.ps1 -Action build -Num 6204`): `Exit=0`, `28.22s` (`PreyAppShell.lib` and `PreyAppShellTests.exe`).
+- Full CTest `6205` (`Run-AppShell.ps1 -Action test -Num 6205`): `Exit=0`, `88/88` tests passed (`100%`, `21.26s` elapsed / `21.19s` CTest), including `app_shell_synthetic` and corpus-backed `LiveGameHost` E2E in `app_shell_corpus`.
+- Prior runs: configure `6115` (`Exit=0`), build `6123` (`Exit=0`), full CTest `6124` (`88/88`, `Exit=0`); build `6201` (`Exit=0`), CTest `6202`/`6203` caught and verified the `Loading -> LiveHunt` one-shot release frame and `PauseMenu` settings toggle.
 
 ## Next 3 Steps
 1. Wire `Native/main.cpp` to invoke `pp::app::RunLiveGameHost(...)` with a real Win32 window, D3D11 swapchain/render hook, and live audio backend.
-2. Add corpus-backed `LiveGameHost` integration tests loading real `Missions.sss`, `*.zon`, `VisualAssetPack`, and `AudioHudSession` assets (headless).
-3. Wire live `ZoneVisualSession` sky/weather/water/FX state updates per frame from `LiveGameHost::stepFrame(...)` into the renderer.
+2. Wire live `ZoneVisualSession` sky/weather/water/FX state updates per frame from `LiveGameHost::stepFrame(...)` into the renderer.
+3. Add headless `LiveGameHost` tests loading real `*.zon`, `VisualAssetPack`, and `AudioHudSession` assets once those corpus paths are exposed to the app-shell test target.

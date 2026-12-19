@@ -644,7 +644,9 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 
     // Route combinedInput directly through ShellSessionDriver so injected/XInput state
     // drives AppShellWin32Host identically whether or not a raw Win32 message arrived.
-    host_.driver().advanceFrame(
+    // Capture the full ShellSessionStepReport so ShellAudioCueTracker receives menu,
+    // settings, loading, and restart edges instead of losing them.
+    out.hostReport.session = host_.driver().advanceFrame(
         safeDt,
         combinedInput,
         onFixedStep,
@@ -654,14 +656,15 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         menuConfirmClick);
 
     out.hostReport.pace = host_.hostSession().frameLimiter.evaluate(safeWork);
-    out.hostReport.session.controller.stateBefore = out.stateBefore;
-    out.hostReport.session.controller.stateAfter = host_.driver().controller().shell().router().state();
-    out.hostReport.session.controller.settingsOpen = host_.driver().controller().isSettingsOpen();
-    out.hostReport.session.settingsDirty = host_.driver().settingsModel().isDirty();
-    out.hostReport.session.loadStatus = host_.driver().loader().status();
     out.hostReport.shouldQuit = host_.shouldQuit();
 
     out.stateAfter = out.hostReport.session.controller.stateAfter;
+    if (opticsScopeActive_ &&
+        (out.stateAfter != AppState::LiveHunt || !combinedInput.focused ||
+         host_.driver().controller().isSettingsOpen())) {
+        opticsScopeActive_ = false;
+        applyOpticsToHud(opticsBinocActive_, false);
+    }
     out.fieldStepped = fieldStepped;
     out.missionCompletedThisFrame = missionCompleted;
     out.fieldTick = std::move(lastFieldTick);
@@ -761,27 +764,42 @@ LiveGameHostResult RunLiveGameHost(const LiveGameHostConfig& config) {
     }
 
     const std::size_t limit = config.maxFrames;
+    double prevWorkSeconds = 0.0;
+    auto prevFrameStart = std::chrono::steady_clock::now();
     for (std::size_t i = 0; limit == 0 || i < limit; ++i) {
         const auto frameStart = std::chrono::steady_clock::now();
+        double frameDt = host.host().driver().controller().shell().display().refreshHz > 0
+                             ? 1.0 / static_cast<double>(
+                                         host.host().driver().controller().shell().display().refreshHz)
+                             : (1.0 / 60.0);
+        if (!config.headless && i > 0) {
+            const double measuredDt =
+                std::chrono::duration<double>(frameStart - prevFrameStart).count();
+            if (std::isfinite(measuredDt) && measuredDt > 0.0) {
+                frameDt = measuredDt;
+            }
+        }
+        prevFrameStart = frameStart;
 #ifdef _WIN32
         if (!config.headless) {
             host.host().pumpPendingMessages(nullptr, true);
         }
 #endif
-        const double targetDt = host.host().driver().controller().shell().display().refreshHz > 0
-                                    ? 1.0 / static_cast<double>(
-                                                host.host().driver().controller().shell().display().refreshHz)
-                                    : (1.0 / 60.0);
-        const LiveGameHostFrameResult step = host.stepFrame(targetDt, 0.0);
+        const LiveGameHostFrameResult step = host.stepFrame(frameDt, prevWorkSeconds);
+        const auto frameEnd = std::chrono::steady_clock::now();
+        const double workSeconds =
+            std::chrono::duration<double>(frameEnd - frameStart).count();
+        prevWorkSeconds = (std::isfinite(workSeconds) && workSeconds > 0.0) ? workSeconds : 0.0;
 #ifdef _WIN32
         if (!config.headless) {
-            AppShellWin32Host::paceFrame(step.hostReport.pace);
+            const FramePaceDecision pace =
+                host.host().hostSession().frameLimiter.evaluate(prevWorkSeconds);
+            AppShellWin32Host::paceFrame(pace);
         }
 #endif
         if (step.exitRequested) {
             break;
         }
-        (void)frameStart;
     }
 
     return host.shutdown(config.persistSettingsOnShutdown);
