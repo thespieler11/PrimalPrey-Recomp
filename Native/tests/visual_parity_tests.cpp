@@ -8226,6 +8226,64 @@ void testValidateVisualSubmissionSynthetic() {
         badFlash.uniforms.weather.lightningFlash = -0.5f;
         check(validateVisualSubmission(badFlash).has(SubmissionInvariantIssue::NonFiniteUniform),
               "detects negative lightningFlash");
+
+        VisualDrawSubmission badRipple = valid;
+        badRipple.uniforms.water.rippleAmplitude = -0.01f;
+        check(validateVisualSubmission(badRipple).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative water rippleAmplitude");
+
+        VisualDrawSubmission badFoam = valid;
+        badFoam.uniforms.water.shorelineFoamWidthRaw = -0.25f;
+        check(validateVisualSubmission(badFoam).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative shorelineFoamWidthRaw");
+
+        VisualDrawSubmission badParticles = valid;
+        badParticles.uniforms.weather.activeParticles = -1;
+        check(validateVisualSubmission(badParticles).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects negative uniforms.weather.activeParticles");
+
+        VisualDrawSubmission badFogColor = valid;
+        badFogColor.uniforms.fog.colorRgb[0] = 1.2f;
+        check(validateVisualSubmission(badFogColor).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects out-of-range fog.colorRgb");
+
+        VisualDrawSubmission badWaterColor = valid;
+        badWaterColor.uniforms.water.waterFogRgb[2] = -0.05f;
+        check(validateVisualSubmission(badWaterColor).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects out-of-range water.waterFogRgb");
+
+        VisualDrawSubmission badSunColor = valid;
+        badSunColor.uniforms.lighting.sunColor[1] = std::numeric_limits<float>::quiet_NaN();
+        check(validateVisualSubmission(badSunColor).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects non-finite lighting.sunColor");
+
+        VisualDrawSubmission badLightningFlag = valid;
+        badLightningFlag.uniforms.weather.lightningFlash = 0.75f;
+        badLightningFlag.uniforms.weather.lightningActive = false;
+        check(validateVisualSubmission(badLightningFlag).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects lightningActive/lightningFlash mismatch");
+
+        // Digest sensitivity to WaterUniforms fields
+        const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
+        VisualDrawSubmission waterRippleShift = valid;
+        waterRippleShift.uniforms.water.rippleAmplitude += 0.01f;
+        check(!(computeSubmissionDigest(waterRippleShift) == baseDigest),
+              "computeSubmissionDigest detects water.rippleAmplitude drift");
+
+        VisualDrawSubmission waterFoamShift = valid;
+        waterFoamShift.uniforms.water.shorelineFoamWidthRaw += 0.1f;
+        check(!(computeSubmissionDigest(waterFoamShift) == baseDigest),
+              "computeSubmissionDigest detects water.shorelineFoamWidthRaw drift");
+
+        VisualDrawSubmission waterReflectShift = valid;
+        waterReflectShift.uniforms.water.reflectivity += 0.05f;
+        check(!(computeSubmissionDigest(waterReflectShift) == baseDigest),
+              "computeSubmissionDigest detects water.reflectivity drift");
+
+        VisualDrawSubmission waterFogShift = valid;
+        waterFogShift.uniforms.water.waterFogRgb[0] += 0.05f;
+        check(!(computeSubmissionDigest(waterFogShift) == baseDigest),
+              "computeSubmissionDigest detects water.waterFogRgb drift");
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {

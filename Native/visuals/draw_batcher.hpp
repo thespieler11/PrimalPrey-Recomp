@@ -1304,6 +1304,12 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixFloatQ(fh, u.water.uvOffsetU);
     detail::fnv1aMixFloatQ(fh, u.water.uvOffsetV);
     detail::fnv1aMixFloatQ(fh, u.water.ripplePhaseRad);
+    detail::fnv1aMixFloatQ(fh, u.water.rippleAmplitude);
+    detail::fnv1aMixFloatQ(fh, u.water.shorelineFoamWidthRaw);
+    detail::fnv1aMixFloatQ(fh, u.water.reflectivity);
+    for (float c : u.water.waterFogRgb) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
     detail::fnv1aMixI32(fh, u.weather.activeParticles);
     detail::fnv1aMixI32(fh, u.weather.loopVolumeDb100);
     detail::fnv1aMixFloatQ(fh, u.weather.lightningFlash);
@@ -1521,16 +1527,23 @@ struct SubmissionInvariantReport {
     const auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
         return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
     };
+    const auto allUnitColor3 = [](const std::array<float, 3>& v) noexcept {
+        return std::isfinite(v[0]) && v[0] >= 0.0f && v[0] <= 1.0f &&
+               std::isfinite(v[1]) && v[1] >= 0.0f && v[1] <= 1.0f &&
+               std::isfinite(v[2]) && v[2] >= 0.0f && v[2] <= 1.0f;
+    };
     if (!std::isfinite(u.fog.start) ||
         !std::isfinite(u.fog.end) ||
         u.fog.end < u.fog.start ||
+        !allUnitColor3(u.fog.colorRgb) ||
+        !allUnitColor3(u.fog.waterFogRgb) ||
         !allFinite3(u.lighting.sunDirection) ||
         !allFinite3(u.lighting.moonDirection) ||
         !std::isfinite(u.lighting.daylightFactor) ||
         u.lighting.daylightFactor < 0.0f || u.lighting.daylightFactor > 1.0f ||
-        !allFinite3(u.lighting.sunColor) ||
-        !allFinite3(u.lighting.ambientColor) ||
-        !allFinite3(u.lighting.clearColor) ||
+        !allUnitColor3(u.lighting.sunColor) ||
+        !allUnitColor3(u.lighting.ambientColor) ||
+        !allUnitColor3(u.lighting.clearColor) ||
         !std::isfinite(u.clouds.altitude) ||
         !std::isfinite(u.clouds.uvOffsetU) ||
         !std::isfinite(u.clouds.uvOffsetV) ||
@@ -1539,11 +1552,16 @@ struct SubmissionInvariantReport {
         !std::isfinite(u.water.uvOffsetV) ||
         !std::isfinite(u.water.ripplePhaseRad) ||
         !std::isfinite(u.water.rippleAmplitude) ||
+        u.water.rippleAmplitude < 0.0f ||
         !std::isfinite(u.water.shorelineFoamWidthRaw) ||
+        u.water.shorelineFoamWidthRaw < 0.0f ||
         !std::isfinite(u.water.reflectivity) ||
         u.water.reflectivity < 0.0f || u.water.reflectivity > 1.0f ||
+        !allUnitColor3(u.water.waterFogRgb) ||
+        u.weather.activeParticles < 0 ||
         !std::isfinite(u.weather.lightningFlash) ||
-        u.weather.lightningFlash < 0.0f) {
+        u.weather.lightningFlash < 0.0f ||
+        u.weather.lightningActive != (u.weather.lightningFlash > 0.0f)) {
         report.record(SubmissionInvariantIssue::NonFiniteUniform, 0u);
     }
 
