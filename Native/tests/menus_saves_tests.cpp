@@ -17672,6 +17672,56 @@ void testScreenModelsBlankBindAndLayoutDiffs() {
                 "blank-diff: summary diff counts exclude both-blank binds and layouts");
 }
 
+void testScreenModelsBlankCvarDiffs() {
+    using namespace pp::ui;
+
+    CvarDiffEntry bothBlankCvar{"last_hunter", std::string("   "), std::string("\t")};
+    CvarDiffEntry nulloptAndBlankCvar{"last_mission", std::nullopt, std::string("  ")};
+    CvarDiffEntry changedToBlankCvar{"cl_fov", std::string(" 90 "), std::string("   ")};
+    CvarDiffEntry changedFromBlankCvar{"cl_hud", std::string(""), std::string(" 1 ")};
+    CvarDiffEntry addedTrimmedCvar{"custom_add", std::nullopt, std::string("  foo  ")};
+    CvarDiffEntry removedTrimmedCvar{"custom_rem", std::string("  bar  "), std::nullopt};
+
+    const ScreenViewModel vm = buildCvarsDiffView({
+        bothBlankCvar,
+        nulloptAndBlankCvar,
+        changedToBlankCvar,
+        changedFromBlankCvar,
+        addedTrimmedCvar,
+        removedTrimmedCvar,
+    });
+    pp::require(vm.rows.size() == 4u &&
+                    vm.findRow("last_hunter") == nullptr &&
+                    vm.findRow("last_mission") == nullptr,
+                "blank-cvar-diff: skips both-blank and nullopt+blank entries");
+
+    const ScreenRow* fovRow = vm.findRow("cl_fov");
+    const ScreenRow* hudRow = vm.findRow("cl_hud");
+    const ScreenRow* addRow = vm.findRow("custom_add");
+    const ScreenRow* remRow = vm.findRow("custom_rem");
+    pp::require(fovRow != nullptr && fovRow->subtitle == "90 -> <unset>" &&
+                    fovRow->value.empty(),
+                "blank-cvar-diff: renders <unset> and trims value for blank otherValue");
+    pp::require(hudRow != nullptr && hudRow->subtitle == "<unset> -> 1" &&
+                    hudRow->value == "1",
+                "blank-cvar-diff: renders <unset> and trims value for blank baseValue");
+    pp::require(addRow != nullptr && addRow->subtitle == "<unset> -> foo" &&
+                    addRow->value == "foo",
+                "blank-cvar-diff: trims Added value");
+    pp::require(remRow != nullptr && remRow->subtitle == "bar -> <unset>" &&
+                    remRow->value == "bar",
+                "blank-cvar-diff: trims Removed value");
+
+    const ScreenViewModel summaryVm = buildConfigDiffSummaryView(
+        {bothBlankCvar, nulloptAndBlankCvar, changedToBlankCvar, changedFromBlankCvar},
+        {},
+        {});
+    pp::require(summaryVm.rows.size() == 2u &&
+                    summaryVm.summaryLines[0] == "Total: 2" &&
+                    summaryVm.summaryLines[1] == "Settings: 2, Binds: 0, Layouts: 0",
+                "blank-cvar-diff: summary diff excludes both-blank cvar entries");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17833,6 +17883,7 @@ int main(int argc, char** argv) {
         testScreenModelsControlDiffAndStoreLockReasonParity();
         testScreenModelsBlankBindsAndNulloptDiffParity();
         testScreenModelsBlankBindAndLayoutDiffs();
+        testScreenModelsBlankCvarDiffs();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

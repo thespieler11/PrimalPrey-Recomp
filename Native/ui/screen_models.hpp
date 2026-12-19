@@ -1746,7 +1746,11 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
         if (key.empty()) {
             continue;
         }
-        if (!diff.baseValue.has_value() && !diff.otherValue.has_value()) {
+        const std::string_view baseText =
+            diff.baseValue.has_value() ? trimAscii(*diff.baseValue) : std::string_view{};
+        const std::string_view otherText =
+            diff.otherValue.has_value() ? trimAscii(*diff.otherValue) : std::string_view{};
+        if (baseText.empty() && otherText.empty()) {
             continue;
         }
         ScreenRow row;
@@ -1754,18 +1758,20 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
         row.title.assign(key);
         if (!diff.baseValue.has_value() && diff.otherValue.has_value()) {
             row.badge = "Added";
-            row.subtitle = "<unset> -> " + *diff.otherValue;
-            row.value = *diff.otherValue;
+            row.subtitle = "<unset> -> " + std::string(otherText);
+            row.value.assign(otherText);
             ++addedCount;
         } else if (diff.baseValue.has_value() && !diff.otherValue.has_value()) {
             row.badge = "Removed";
-            row.subtitle = *diff.baseValue + " -> <unset>";
-            row.value = *diff.baseValue;
+            row.subtitle = std::string(baseText) + " -> <unset>";
+            row.value.assign(baseText);
             ++removedCount;
         } else {
             row.badge = "Changed";
-            row.subtitle = diff.baseValue.value_or("") + " -> " + diff.otherValue.value_or("");
-            row.value = diff.otherValue.value_or("");
+            row.subtitle = (baseText.empty() ? std::string("<unset>") : std::string(baseText)) +
+                           " -> " +
+                           (otherText.empty() ? std::string("<unset>") : std::string(otherText));
+            row.value.assign(otherText);
             ++changedCount;
         }
         if (const VerifiedCvarEntry* known = findVerifiedCvar(key)) {
