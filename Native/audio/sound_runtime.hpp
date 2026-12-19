@@ -169,22 +169,40 @@ inline constexpr std::string_view kMsgSoundEmitterInvalidParams =
     "[SSoundEmitter::GetSoundFilePath] : Invalid Params";                         // 0x0060BCA0
 inline constexpr std::string_view kMsgWaveOpenFailedPrefix =
     "[SWave::Load] : Unable to open file.(";                                      // 0x0060BDD8 ("%s)")
+inline constexpr std::string_view kMsgWaveLoadFindResourceFailed =
+    "[SWave::Load] : Unable to find resource.";                                   // 0x0060BE0C
+inline constexpr std::string_view kMsgWaveLoadResourceFailed =
+    "[SWave::Load] : Unable to load resource.";                                   // 0x0060BE38
+inline constexpr std::string_view kMsgWaveLoadOpenResourceFailed =
+    "[SWave::Load] : Unable to open resource.";                                   // 0x0060BE64
 inline constexpr std::string_view kMsgWaveGetFormatInvalid =
     "[SWave::GetWaveFormat] : Wave file handle is Invalid.";                      // 0x0060BE90
 inline constexpr std::string_view kMsgWaveGetFormatNoWave =
     "[SWave::GetWaveFormat] : Unable to find WAVE chunck.";                       // 0x0060BED8
 inline constexpr std::string_view kMsgWaveGetFormatNoFmt =
     "[SWave::GetWaveFormat] : Unable to find fmt chunck.";                        // 0x0060BF10
+inline constexpr std::string_view kMsgWaveGetFormatReadError =
+    "[SWave::GetWaveFormat] : Error reading Format Info.";                        // 0x0060BF48
 inline constexpr std::string_view kMsgWaveGetFormatLengthInvalid =
     "[SWave::GetWaveFormatLength] : Wave file handle is Invalid.";                // 0x0060BF80
+inline constexpr std::string_view kMsgWaveGetFormatLengthNoWave =
+    "[SWave::GetWaveFormatLength] : Unable to find WAVE chunck.";                 // 0x0060BFD0
 inline constexpr std::string_view kMsgWaveGetFormatLengthNoFmt =
     "[SWave::GetWaveFormatLength] : Unable to find fmt chunck.";                  // 0x0060C00C
 inline constexpr std::string_view kMsgWaveGetFormatLengthReadError =
     "[SWave::GetWaveFormatLength] : Error reading Format Info.";                  // 0x0060C048
 inline constexpr std::string_view kMsgWaveGetDataLengthInvalid =
     "[SWave::GetWaveDataLength] : Wave file handle is Invalid.";                  // 0x0060C084
+inline constexpr std::string_view kMsgWaveGetDataLengthNoWave =
+    "[SWave::GetWaveDataLength] : Unable to find WAVE chunck.";                   // 0x0060C0D0
+inline constexpr std::string_view kMsgWaveGetDataLengthNoFmt =
+    "[SWave::GetWaveDataLength] : Unable to find fmt chunck.";                    // 0x0060C10C
 inline constexpr std::string_view kMsgWaveGetDataInvalid =
     "[SWave::GetWaveData] : Wave file handle is Invalid.";                        // 0x0060C148
+inline constexpr std::string_view kMsgWaveGetDataNoWave =
+    "[SWave::GetWaveData] : Unable to find WAVE chunck.";                         // 0x0060C190
+inline constexpr std::string_view kMsgWaveGetDataNoFmt =
+    "[SWave::GetWaveData] : Unable to find fmt chunck.";                          // 0x0060C1C4
 inline constexpr std::string_view kMsgWaveGetDataInconsistent =
     "[SWave::GetWaveData] : Inconsistent data lengths returned.";                 // 0x0060C1F8
 inline constexpr std::string_view kMsgWaveGetDataAllocFailed =
@@ -467,6 +485,11 @@ public:
     // and PCM16 output metadata for loaded clips.
     bool formatWaveConvertReport(std::string_view stem, std::string* outMessage = nullptr) const;
 
+    // Format authentic `SWave` RIFF/WAVE/fmt/data chunk diagnostics for a clip stem,
+    // emitting VAs 0x0060BE0C / 0x0060BED8 / 0x0060BFD0 / 0x0060C0D0 / 0x0060C190
+    // / 0x0060C1C4 on missing or invalid clips.
+    bool formatWaveChunkReport(std::string_view stem, std::string* outMessage = nullptr) const;
+
     // Resolve a registered map emitter's sound file path matching
     // `[SSoundEmitter::GetSoundFilePath]` (VA 0x0060BCA0) and
     // `[SDinoSound::_GetActualPath]` (VA 0x005FBD8C).
@@ -495,6 +518,7 @@ public:
     //   "sound wave <stem>"
     //   "sound waveload <stem>"
     //   "sound waveconvert <stem>"
+    //   "sound wavechunks <stem>"
     //   "sound emitterpath <id>"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"

@@ -3373,11 +3373,31 @@ void testSoundRuntimeConsoleAndToggles() {
                           diag.find(kMsgWaveConvertStreamSize) == 0 &&
                           diag.find(kMsgWaveConvertFailed) != std::string::npos,
                       "sound waveconvert reports stream size/convert error for empty PCM clip");
+                check(drvRt.executeConsoleCommand("sound wavechunks dur_clip", &diag) &&
+                          diag.find("SWave chunks stem=dur_clip") == 0 &&
+                          diag.find("RIFF=44136") != std::string::npos &&
+                          diag.find("WAVE=4") != std::string::npos &&
+                          diag.find("fmt=16") != std::string::npos &&
+                          diag.find("data=44100") != std::string::npos,
+                      "sound wavechunks reports RIFF/WAVE/fmt/data chunk sizes for loaded clip");
+                check(!drvRt.executeConsoleCommand("sound wavechunks no_such_clip", &diag) &&
+                          diag.find(kMsgWaveLoadFindResourceFailed) == 0 &&
+                          diag.find(kMsgWaveGetFormatNoWave) != std::string::npos,
+                      "sound wavechunks reports missing resource and WAVE chunk for missing clip");
+                check(!drvRt.executeConsoleCommand("sound wavechunks zero_rate", &diag) &&
+                          diag.find(kMsgWaveGetFormatLengthNoWave) == 0 &&
+                          diag.find(kMsgWaveGetFormatReadError) != std::string::npos,
+                      "sound wavechunks reports WAVE/fmt read error for zero-rate clip");
+                check(!drvRt.executeConsoleCommand("sound wavechunks empty_pcm", &diag) &&
+                          diag.find(kMsgWaveGetDataNoWave) == 0 &&
+                          diag.find(kMsgWaveGetDataNoFmt) != std::string::npos,
+                      "sound wavechunks reports missing WAVE/fmt chunk for empty PCM clip");
             }
             check(drvRt.executeConsoleCommand("sound help", &diag) &&
                       diag.find("WAVELOAD <stem>") != std::string::npos &&
-                      diag.find("WAVECONVERT <stem>") != std::string::npos,
-                  "sound help lists WAVELOAD and WAVECONVERT commands");
+                      diag.find("WAVECONVERT <stem>") != std::string::npos &&
+                      diag.find("WAVECHUNKS <stem>") != std::string::npos,
+                  "sound help lists WAVELOAD, WAVECONVERT, and WAVECHUNKS commands");
             check(!drvRt.executeConsoleCommand("sound emitterpath missing_em", &diag) &&
                       diag == kMsgSoundEmitterInvalidParams,
                   "sound emitterpath reports Invalid Params for unknown emitter");

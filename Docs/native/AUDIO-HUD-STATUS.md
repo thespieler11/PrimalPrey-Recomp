@@ -1153,3 +1153,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 59)
 - Build `2380` (`Run-AudioHud.ps1 -Action build -Num 2380`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.47s` (`Exit=0`).
 - Full CTest `2381` (no filter, 82 tests): `82/82` passed (`100%`, `20.29 sec`, `Exit=0`).
+
+## Implemented (Turn 60)
+
+### 1. Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added the remaining 9 `PrimalPrey.exe` `strings_gameplay.txt` `SWave` resource and chunk diagnostics (completing all `SWave` strings in `strings_gameplay.txt`):
+  - `kMsgWaveLoadFindResourceFailed` (`0x0060BE0C`), `kMsgWaveLoadResourceFailed` (`0x0060BE38`), `kMsgWaveLoadOpenResourceFailed` (`0x0060BE64`).
+  - `kMsgWaveGetFormatReadError` (`0x0060BF48`), `kMsgWaveGetFormatLengthNoWave` (`0x0060BFD0`).
+  - `kMsgWaveGetDataLengthNoWave` (`0x0060C0D0`), `kMsgWaveGetDataLengthNoFmt` (`0x0060C10C`).
+  - `kMsgWaveGetDataNoWave` (`0x0060C190`), `kMsgWaveGetDataNoFmt` (`0x0060C1C4`).
+- Added `SoundRuntime::formatWaveChunkReport()` reporting `RIFF`/`WAVE`/`fmt`/`data` chunk sizes for loaded clips and emitting authentic `SWave` missing-resource/chunk diagnostics on missing, zero-rate, or empty PCM clips.
+- Routed `sound wavechunks <stem>` through `SoundRuntime::executeConsoleCommand()`, and added `WAVECHUNKS <stem>` to `SoundRuntime::formatSoundHelp()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests for `sound wavechunks <stem>` covering loaded clip chunk sizes (`RIFF=44136`, `WAVE=4`, `fmt=16`, `data=44100`), missing clip, zero-rate clip, empty PCM clip, and `sound help` listing.
+
+## Verification (Turn 60)
+- Build `2382` (`Run-AudioHud.ps1 -Action build -Num 2382`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.32s` (`Exit=0`).
+- Full CTest `2383` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).

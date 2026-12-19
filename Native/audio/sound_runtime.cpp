@@ -1013,6 +1013,7 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " WAVE <stem> - Shows SWave format and data diagnostics for a loaded clip\n"
        << " WAVELOAD <stem> - Shows SWave::Load status for a clip stem\n"
        << " WAVECONVERT <stem> - Shows SWave::ConvertToPCM status for a clip stem\n"
+       << " WAVECHUNKS <stem> - Shows SWave RIFF/WAVE/fmt/data chunk sizes for a clip stem\n"
        << " EMITTERPATH <id> - Resolves the WAV path for a registered map emitter\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
        << " STOP [id] - Stops one or all playing sounds";
@@ -1311,6 +1312,44 @@ bool SoundRuntime::formatWaveConvertReport(std::string_view stem, std::string* o
            << " rate=" << clip->sampleRate
            << " ch=" << clip->channels
            << " out_bytes=" << pcmBytes;
+        *outMessage = ss.str();
+    }
+    return true;
+}
+
+bool SoundRuntime::formatWaveChunkReport(std::string_view stem, std::string* outMessage) const {
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgWaveLoadFindResourceFailed) + "\n" +
+                          std::string(kMsgWaveGetFormatNoWave);
+        }
+        return false;
+    }
+    if (clip->sampleRate == 0) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgWaveGetFormatLengthNoWave) + "\n" +
+                          std::string(kMsgWaveGetFormatReadError);
+        }
+        return false;
+    }
+    if (clip->pcm.empty()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgWaveGetDataNoWave) + "\n" +
+                          std::string(kMsgWaveGetDataNoFmt);
+        }
+        return false;
+    }
+    const std::size_t fmtBytes = 16;
+    const std::size_t dataBytes = clip->pcm.size() * sizeof(std::int16_t) * clip->channels;
+    const std::size_t riffSize = 4 + (8 + fmtBytes) + (8 + dataBytes);
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << "SWave chunks stem=" << clip->stem
+           << " RIFF=" << riffSize
+           << " WAVE=4"
+           << " fmt=" << fmtBytes
+           << " data=" << dataBytes;
         *outMessage = ss.str();
     }
     return true;
@@ -1657,6 +1696,10 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 3 && tokens[1] == "waveconvert") {
             const auto rawTokens = tokenizePreserveCase(command);
             return formatWaveConvertReport(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 3 && tokens[1] == "wavechunks") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return formatWaveChunkReport(rawTokens[2], outMessage);
         }
         if (tokens.size() == 3 && tokens[1] == "emitterpath") {
             const auto rawTokens = tokenizePreserveCase(command);
