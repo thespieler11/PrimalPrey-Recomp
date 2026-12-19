@@ -4600,6 +4600,118 @@ void testHudRuntimeDiagnostics() {
           "hud sprites rejects extra arguments");
 }
 
+static void testVoicePauseAndPlaybackRate() {
+    using namespace pp::audio;
+
+    // NullAudioBackend rejects pause/rate queries safely.
+    NullAudioBackend nullBackend;
+    check(!nullBackend.setVoicePaused(1, true), "NullAudioBackend::setVoicePaused returns false");
+    check(!nullBackend.isVoicePaused(1), "NullAudioBackend::isVoicePaused returns false");
+    check(!nullBackend.setVoicePlaybackRate(1, 2.0f),
+          "NullAudioBackend::setVoicePlaybackRate returns false");
+
+    // 44.1 kHz constant DC-like clip so paused vs active output is unambiguous.
+    AudioClip clip{};
+    clip.stem = "rate-test";
+    clip.basename = "rate-test.wav";
+    clip.formatTag = 1;
+    clip.channels = 1;
+    clip.sampleRate = 44100;
+    clip.decodedFrames = 200;
+    clip.category = AudioCueCategory::UiClick;
+    clip.pcm.assign(200, 16384);
+
+    SoftwareAudioMixer mixer(44100);
+    SpatialSoundParams params{};
+    params.positional = false;
+    params.baseGain = 1.0f;
+    params.loop = true;
+    params.playbackRate = 2.0f;
+
+    const VoiceHandle h = mixer.play(clip, params);
+    check(h != kInvalidVoice, "SoftwareAudioMixer::play with playbackRate=2.0 succeeds");
+    check(!mixer.isVoicePaused(h), "new voice starts unpaused");
+
+    // Mix 10 frames at 2.0x rate -> cursor advances 20.0 frames.
+    std::vector<float> buf;
+    mixer.mixFloat(10, buf);
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1, "one active voice snapshot before pause");
+    check(near(snaps[0].playbackRate, 2.0f, 1e-4f), "VoiceSnapshot reports playbackRate=2.0");
+    check(!snaps[0].paused, "VoiceSnapshot reports paused=false");
+    check(near(static_cast<float>(snaps[0].frameCursor), 20.0f, 1e-3f),
+          "2.0x playbackRate advances cursor 20 frames in 10 output frames");
+
+    // Extreme playback rates clamp to [kMinPlaybackRate, kMaxPlaybackRate].
+    check(mixer.setVoicePlaybackRate(h, 99.0f), "setVoicePlaybackRate accepts high value");
+    snaps = mixer.activeVoiceSnapshots();
+    check(near(snaps[0].playbackRate, kMaxPlaybackRate, 1e-4f),
+          "high playbackRate clamps to kMaxPlaybackRate");
+    check(mixer.setVoicePlaybackRate(h, 0.01f), "setVoicePlaybackRate accepts low value");
+    snaps = mixer.activeVoiceSnapshots();
+    check(near(snaps[0].playbackRate, kMinPlaybackRate, 1e-4f),
+          "low playbackRate clamps to kMinPlaybackRate");
+
+    // Pause freezes cursor and outputs silence without freeing voice.
+    check(mixer.setVoicePaused(h, true), "setVoicePaused(true) succeeds");
+    check(mixer.isVoicePaused(h), "isVoicePaused returns true after pausing");
+    const double cursorBeforePause = mixer.activeVoiceSnapshots()[0].frameCursor;
+    mixer.mixFloat(16, buf);
+    float peak = 0.0f;
+    for (float s : buf) peak = std::max(peak, std::fabs(s));
+    check(peak == 0.0f, "paused voice outputs silence");
+    snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 && snaps[0].paused, "paused voice remains active with paused=true");
+    check(near(static_cast<float>(snaps[0].frameCursor),
+                 static_cast<float>(cursorBeforePause), 1e-4f),
+          "paused voice preserves frameCursor");
+
+    // Resume advances again.
+    check(mixer.setVoicePaused(h, false), "setVoicePaused(false) succeeds");
+    check(mixer.setVoicePlaybackRate(h, 1.0f), "setVoicePlaybackRate(1.0) succeeds");
+    mixer.mixFloat(10, buf);
+    snaps = mixer.activeVoiceSnapshots();
+    check(near(static_cast<float>(snaps[0].frameCursor),
+                 static_cast<float>(cursorBeforePause + 10.0), 1e-3f),
+          "resumed voice advances frameCursor by 10 frames at 1.0x");
+
+    // SoundRuntime console commands: sound pause / resume / rate / queued.
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clip);
+    runtime.cues().bind("rate-cue", "rate-test");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play rate-cue", &msg),
+          "sound play rate-cue succeeds");
+    const auto activeSnaps = mixer.activeVoiceSnapshots();
+    check(activeSnaps.size() == 1, "runtime play created one voice");
+    const std::string idStr = std::to_string(activeSnaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound rate " + idStr + " 1.5", &msg),
+          "sound rate command succeeds");
+    check(msg.find("rate=1.50") != std::string::npos, "sound rate formats new rate");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound pause " + idStr, &msg),
+          "sound pause command succeeds");
+    check(mixer.isVoicePaused(activeSnaps[0].handle), "sound pause pauses voice");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound queued", &msg), "sound queued succeeds");
+    check(msg.find("[paused]") != std::string::npos && msg.find("rate=1.50") != std::string::npos,
+          "sound queued displays [paused] and rate=1.50");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound resume " + idStr, &msg),
+          "sound resume command succeeds");
+    check(!mixer.isVoicePaused(activeSnaps[0].handle), "sound resume unpauses voice");
+    check(!runtime.executeConsoleCommand("sound pause 999999", &msg),
+          "sound pause rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound rate 999999 1.2", &msg),
+          "sound rate rejects unknown voice handle");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -4628,6 +4740,7 @@ int main(int argc, char** argv) {
         testLiveTargetAndEmitterLifecycle();
         testWeaponLoopController();
         testSoundRuntimeWeaponLoop();
+        testVoicePauseAndPlaybackRate();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

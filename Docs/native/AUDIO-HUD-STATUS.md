@@ -1294,3 +1294,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 67)
 - Build `2403` (`Run-AudioHud.ps1 -Action build -Num 2403`): built Release x64 targets cleanly (`Exit=0`, `4.37s`).
 - Full CTest `2404` (no filter, 82 tests): `82/82` passed (`100%`, `20.89 sec`, `Exit=0`).
+
+## Implemented (Turn 68)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added per-voice `playbackRate` (`kMinPlaybackRate = 0.25f`, `kMaxPlaybackRate = 4.0f`, default `1.0f`) at the end of `SpatialSoundParams` (preserving positional aggregate initialization compatibility).
+- Added `paused` and `playbackRate` to `VoiceSnapshot`, plus virtual `IAudioBackend::setVoicePaused`, `isVoicePaused`, and `setVoicePlaybackRate` with default no-op implementations.
+- Implemented pause/resume and live playback-rate scaling in `SoftwareAudioMixer` (pausing outputs silence while preserving `frameCursor`; `mixFloat()` multiplies the resampling step by clamped `playbackRate`) and forwarded all three under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND PAUSE <id>`, `SOUND RESUME <id>`, and `SOUND RATE <id> <rate>` console commands in `SoundRuntime::executeConsoleCommand()` and documented them in `formatSoundHelp()`.
+- Updated `SoundRuntime::formatQueuedSounds()` to display `[paused]` and `rate=<r>` when a voice deviates from `1.0f` beyond `kSoundDistanceEpsilon001` (`0x005C1FC0`).
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoicePauseAndPlaybackRate()` covering `NullAudioBackend` no-ops, `2.0x` cursor advance, `[kMinPlaybackRate, kMaxPlaybackRate]` clamping, silent pause preserving `frameCursor`, resume from exact cursor, and `SoundRuntime` `sound pause` / `sound resume` / `sound rate` / `sound queued` commands and error handling.
+
+## Verification (Turn 68)
+- Build `2408` (`Run-AudioHud.ps1 -Action build -Num 2408`): built Release x64 targets cleanly (`Exit=0`, `10.84s`).
+- Full CTest `2409` (no filter, 82 tests): `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).

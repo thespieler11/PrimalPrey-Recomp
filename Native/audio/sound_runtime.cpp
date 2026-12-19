@@ -966,6 +966,13 @@ std::string SoundRuntime::formatQueuedSounds() const {
         if (v.loop) {
             ss << " [loop]";
         }
+        if (v.paused) {
+            ss << " [paused]";
+        }
+        if (v.playbackRate < 1.0f - kSoundDistanceEpsilon001 ||
+            v.playbackRate > 1.0f + kSoundDistanceEpsilon001) {
+            ss << " rate=" << v.playbackRate;
+        }
     }
     if (sound3DSoftware_) {
         ss << "\n" << kMsgCreate3DBufferSwFallback;
@@ -1017,7 +1024,10 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " WAVECHUNKS <stem> - Shows SWave RIFF/WAVE/fmt/data chunk sizes for a clip stem\n"
        << " EMITTERPATH <id> - Resolves the WAV path for a registered map emitter\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
-       << " STOP [id] - Stops one or all playing sounds";
+       << " STOP [id] - Stops one or all playing sounds\n"
+       << " PAUSE <id> - Pauses a playing sound\n"
+       << " RESUME <id> - Resumes a paused sound\n"
+       << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound";
     return ss.str();
 }
 
@@ -1818,6 +1828,54 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         }
         if (tokens.size() == 3 && tokens[1] == "stop") {
             return parseHandleAndStop(tokens[2]);
+        }
+        if (tokens.size() == 3 && (tokens[1] == "pause" || tokens[1] == "resume")) {
+            const bool pauseFlag = (tokens[1] == "pause");
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                if (consumed == idStr.size()) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoicePaused(handle, pauseFlag)) {
+                        if (outMessage) {
+                            *outMessage = (pauseFlag ? "Sound paused: #" : "Sound resumed: #") + idStr;
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 4 && tokens[1] == "rate") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                float rate = 1.0f;
+                if (consumed == idStr.size() && parseFloatToken(tokens[3], rate)) {
+                    const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoicePlaybackRate(handle, clamped)) {
+                        if (outMessage) {
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound rate: #" << idStr << " rate=" << clamped;
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
         }
         if (tokens.size() >= 3 && tokens[1] == "play") {
             return parseAndPlay(2);

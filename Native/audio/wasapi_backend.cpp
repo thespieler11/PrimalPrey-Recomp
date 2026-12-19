@@ -345,6 +345,21 @@ bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,
     return mixer_.updateVoiceParams(handle, params);
 }
 
+bool WasapiAudioBackend::setVoicePaused(VoiceHandle handle, bool paused) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoicePaused(handle, paused);
+}
+
+bool WasapiAudioBackend::isVoicePaused(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.isVoicePaused(handle);
+}
+
+bool WasapiAudioBackend::setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoicePlaybackRate(handle, rate);
+}
+
 std::vector<VoiceSnapshot> WasapiAudioBackend::activeVoiceSnapshots() const {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.activeVoiceSnapshots();

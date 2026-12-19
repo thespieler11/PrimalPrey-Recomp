@@ -72,6 +72,9 @@ struct ListenerState {
     Vec3 up{0.0f, 1.0f, 0.0f};
 };
 
+inline constexpr float kMinPlaybackRate = 0.25f;
+inline constexpr float kMaxPlaybackRate = 4.0f;
+
 struct SpatialSoundParams {
     Vec3 position{};
     float minDistance = 2.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -80,6 +83,7 @@ struct SpatialSoundParams {
     float baseGain = 1.0f;
     bool positional = true;
     bool loop = false;
+    float playbackRate = 1.0f; // pitch/speed multiplier clamped to [kMinPlaybackRate, kMaxPlaybackRate]
 };
 
 struct SpatialGainResult {
@@ -189,7 +193,9 @@ struct VoiceSnapshot {
     std::string stem;
     bool positional = false;
     bool loop = false;
+    bool paused = false;
     float baseGain = 0.0f;
+    float playbackRate = 1.0f;
     SpatialGainResult gains{};
     double frameCursor = 0.0;
     std::size_t totalFrames = 0;
@@ -214,6 +220,18 @@ public:
     // backend supports live updates and the handle is currently active.
     virtual bool updateVoiceParams(VoiceHandle /*handle*/,
                                    const SpatialSoundParams& /*params*/) noexcept {
+        return false;
+    }
+
+    // Pause or resume a live voice without discarding its playback cursor.
+    virtual bool setVoicePaused(VoiceHandle /*handle*/, bool /*paused*/) noexcept {
+        return false;
+    }
+    virtual bool isVoicePaused(VoiceHandle /*handle*/) const noexcept {
+        return false;
+    }
+    // Adjust a live voice's playback speed/pitch multiplier.
+    virtual bool setVoicePlaybackRate(VoiceHandle /*handle*/, float /*rate*/) noexcept {
         return false;
     }
 
@@ -264,6 +282,9 @@ public:
     float masterGain() const noexcept override { return masterGain_; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
+    bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
+    bool isVoicePaused(VoiceHandle handle) const noexcept override;
+    bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
     std::vector<VoiceSnapshot> activeVoiceSnapshots() const override;
 
     // Mixes `frames` stereo frames (2 * frames floats) into `outInterleaved`.
@@ -275,6 +296,7 @@ public:
 private:
     struct Voice {
         bool active = false;
+        bool paused = false;
         VoiceHandle handle = kInvalidVoice;
         const AudioClip* clip = nullptr;
         SpatialSoundParams params{};

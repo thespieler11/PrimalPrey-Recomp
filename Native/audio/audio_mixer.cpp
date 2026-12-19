@@ -394,10 +394,12 @@ VoiceHandle SoftwareAudioMixer::play(const AudioClip& clip,
 
     Voice& v = voices_[slotIndex];
     v.active = true;
+    v.paused = false;
     v.handle = nextHandle_++;
     if (nextHandle_ == kInvalidVoice) nextHandle_ = 1;
     v.clip = &clip;
     v.params = params;
+    v.params.playbackRate = clampf(params.playbackRate, kMinPlaybackRate, kMaxPlaybackRate);
     v.frameCursor = 0.0;
     v.cachedGains = computeSpatialGains(listener_, params);
     return v.handle;
@@ -450,7 +452,40 @@ bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
     for (auto& v : voices_) {
         if (v.active && v.handle == handle) {
             v.params = params;
+            v.params.playbackRate = clampf(params.playbackRate, kMinPlaybackRate, kMaxPlaybackRate);
             v.cachedGains = computeSpatialGains(listener_, params);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SoftwareAudioMixer::setVoicePaused(VoiceHandle handle, bool paused) noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.paused = paused;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SoftwareAudioMixer::isVoicePaused(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.paused;
+        }
+    }
+    return false;
+}
+
+bool SoftwareAudioMixer::setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.playbackRate = clampf(rate, kMinPlaybackRate, kMaxPlaybackRate);
             return true;
         }
     }
@@ -467,7 +502,9 @@ std::vector<VoiceSnapshot> SoftwareAudioMixer::activeVoiceSnapshots() const {
         snap.stem = v.clip->stem;
         snap.positional = v.params.positional;
         snap.loop = v.params.loop;
+        snap.paused = v.paused;
         snap.baseGain = v.params.baseGain;
+        snap.playbackRate = v.params.playbackRate;
         snap.gains = v.cachedGains;
         snap.frameCursor = v.frameCursor;
         snap.totalFrames = v.clip->pcm.size();
@@ -500,11 +537,16 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
             v = Voice{};
             continue;
         }
+        if (v.paused) {
+            continue;
+        }
 
         const auto& pcm = v.clip->pcm;
         const std::size_t srcLen = pcm.size();
-        const double step = static_cast<double>(v.clip->sampleRate) /
-                            static_cast<double>(outputSampleRate_);
+        const float rate = clampf(v.params.playbackRate, kMinPlaybackRate, kMaxPlaybackRate);
+        const double step = (static_cast<double>(v.clip->sampleRate) /
+                             static_cast<double>(outputSampleRate_)) *
+                            static_cast<double>(rate);
         const float lGain = v.cachedGains.leftGain * masterGain_;
         const float rGain = v.cachedGains.rightGain * masterGain_;
 
