@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -704,5 +705,103 @@ struct CrosshairSlotPair {
     void setSlotA(std::uint32_t value) noexcept { slotA = value; }
     void setSlotB(std::uint32_t value) noexcept { slotB = value; }
 };
+
+// ---------------------------------------------------------------------------
+// Verified shared weapon/equipment HUD query, tick timers & fire/use gate
+//   - SDEBinoc/SDEDinoBait/SDEStasisMine/SDW*::vtable[2] (0x00461156):
+//       "maxammo?"  (0x005F3908): ([this+0x174] == 1) ? [this+0x16c] : 10
+//       "solidbar?" (0x005F3914): [this+0x174]
+//       "numclips?" (0x005F3920): [this+0x180]
+//       "cliptype?" (0x005F392C): [this+0x184]
+//   - SDEDinoBait/SDEStasisMine/SDW*::vtable[4] (0x0045FF5E):
+//       if ([this+0x4] == 0) return;
+//       for each timer slot i in 0..4 ([+0x144..+0x154] vs [+0x158..+0x168]):
+//         if (timer[i] <= limit[i]) timer[i] += dt;
+//         else                      timer[i] = FLT_MAX (0x7f7fffff);
+//   - SDEBinoc/SDW*::vtable[13] (0x00461E14):
+//       if ([this+0x174] == 1): blocked if [+0x144] < [+0x13c] || [+0x170] <= 0
+//       else:                   blocked if [+0x144] < [+0x13c] || [+0x138] < [+0x12c]
+//   - SDW*::vtable[5] (0x0043F7C0), SDEDinoBait::vtable[5] (0x00441EE3),
+//     SDEStasisMine::vtable[5] (0x0044319A): return 1 (has HUD bar).
+//   - SDEBinoc/SDEDinoBait/SDEStasisMine/SDW*::vtable[14] (0x00462A62):
+//     return 1 (supports use).
+//   - SDEDinoBait::vtable[6] (0x00441EC8) / SDEStasisMine::vtable[6] (0x0044317F):
+//     return [this+0x16c].
+// ---------------------------------------------------------------------------
+inline constexpr std::int32_t kStockEquipHasHudBar = 1;    // 0x0043F7CE / 0x00441EF1 / 0x004431A8
+inline constexpr std::int32_t kStockEquipSupportsUse = 1; // 0x00462A70
+
+struct EquipHudQueryState {
+    std::int32_t solidBar = 0;  // [this+0x174]
+    std::int32_t maxAmmo = 0;   // [this+0x16c]
+    std::int32_t numClips = 0;  // [this+0x180]
+    std::int32_t clipType = 0;  // [this+0x184]
+};
+
+struct EquipHudQueryResult {
+    bool handled = false;
+    std::int32_t value = 0;
+};
+
+inline EquipHudQueryResult evaluateEquipHudQuery(
+    std::string_view cmd,
+    const EquipHudQueryState& state) noexcept {
+    if (cmd == "maxammo?") {
+        return {true, (state.solidBar == 1) ? state.maxAmmo : kStockCrosshairBarSlotCount};
+    }
+    if (cmd == "solidbar?") {
+        return {true, state.solidBar};
+    }
+    if (cmd == "numclips?") {
+        return {true, state.numClips};
+    }
+    if (cmd == "cliptype?") {
+        return {true, state.clipType};
+    }
+    return {false, 0};
+}
+
+inline std::int32_t computeItemMaxCountBarLevel(std::int32_t maxCount) noexcept {
+    return maxCount;
+}
+
+struct EquipCooldownTimers {
+    bool active = false;                    // [this+0x4] != 0
+    std::array<float, 5> elapsed{};         // [this+0x144..+0x154]
+    std::array<float, 5> limits{};          // [this+0x158..+0x168]
+};
+
+inline void stepEquipCooldownTimers(EquipCooldownTimers& timers, float dtSec) noexcept {
+    if (!timers.active) {
+        return;
+    }
+    constexpr float kStockTimerMax = std::numeric_limits<float>::max(); // 0x7f7fffff
+    for (std::size_t i = 0; i < timers.elapsed.size(); ++i) {
+        if (timers.elapsed[i] <= timers.limits[i]) {
+            timers.elapsed[i] += dtSec;
+        } else {
+            timers.elapsed[i] = kStockTimerMax;
+        }
+    }
+}
+
+struct EquipFireGateInput {
+    std::int32_t solidBar = 0;      // [this+0x174]
+    float fireTimer = 0.0f;         // [this+0x144]
+    float fireCooldown = 0.0f;      // [this+0x13c]
+    std::int32_t currentAmmo = 0;   // [this+0x170]
+    float currentCharge = 0.0f;     // [this+0x138]
+    float shotChargeCost = 0.0f;    // [this+0x12c]
+};
+
+inline bool isEquipFireOrUseBlocked(const EquipFireGateInput& in) noexcept {
+    if (in.fireTimer < in.fireCooldown) {
+        return true;
+    }
+    if (in.solidBar == 1) {
+        return in.currentAmmo <= 0;
+    }
+    return in.currentCharge < in.shotChargeCost;
+}
 
 } // namespace pp::visuals

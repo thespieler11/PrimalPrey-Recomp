@@ -6242,6 +6242,68 @@ void testEquipBarMeterAndCrosshairVtableSynthetic() {
           "crosshair slot pair setters match vtable[7]/[9] offsets");
 }
 
+void testEquipHudQueryTimersAndFireGateSynthetic() {
+    using namespace pp::visuals;
+
+    // Shared vtable[5]/[14] constants and SDEDinoBait/SDEStasisMine vtable[6]
+    check(kStockEquipHasHudBar == 1 && kStockEquipSupportsUse == 1,
+          "shared equip vtable[5]/[14] flags equal 1");
+    check(computeItemMaxCountBarLevel(4) == 4,
+          "item max count bar level returns [this+0x16c]");
+
+    // SDEBinoc/SDEDinoBait/SDEStasisMine/SDW*::vtable[2] (0x00461156) HUD queries
+    const EquipHudQueryState discrete{1, 6, 3, 2};
+    const auto qMaxDiscrete = evaluateEquipHudQuery("maxammo?", discrete);
+    check(qMaxDiscrete.handled && qMaxDiscrete.value == 6,
+          "maxammo? returns maxAmmo when solidBar==1");
+    const auto qSolid = evaluateEquipHudQuery("solidbar?", discrete);
+    check(qSolid.handled && qSolid.value == 1,
+          "solidbar? returns [this+0x174]");
+    const auto qClips = evaluateEquipHudQuery("numclips?", discrete);
+    check(qClips.handled && qClips.value == 3,
+          "numclips? returns [this+0x180]");
+    const auto qType = evaluateEquipHudQuery("cliptype?", discrete);
+    check(qType.handled && qType.value == 2,
+          "cliptype? returns [this+0x184]");
+
+    const EquipHudQueryState charge{0, 25, 0, 0};
+    const auto qMaxCharge = evaluateEquipHudQuery("maxammo?", charge);
+    check(qMaxCharge.handled && qMaxCharge.value == kStockCrosshairBarSlotCount,
+          "maxammo? returns 10 when solidBar!=1");
+    check(!evaluateEquipHudQuery("unknown?", charge).handled,
+          "unknown HUD query is unhandled");
+
+    // SDEDinoBait/SDEStasisMine/SDW*::vtable[4] (0x0045FF5E) cooldown timers
+    EquipCooldownTimers timers{};
+    timers.active = false;
+    timers.elapsed = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f};
+    timers.limits = {1.0f, 0.15f, 1.0f, 0.4f, 1.0f};
+    stepEquipCooldownTimers(timers, 0.25f);
+    check(std::fabs(timers.elapsed[0] - 0.1f) < 1e-6f,
+          "inactive equip cooldown timers do not advance");
+
+    timers.active = true;
+    stepEquipCooldownTimers(timers, 0.25f);
+    check(std::fabs(timers.elapsed[0] - 0.35f) < 1e-6f,
+          "equip cooldown timer below limit advances by dt");
+    check(timers.elapsed[1] == std::numeric_limits<float>::max(),
+          "equip cooldown timer above limit saturates to FLT_MAX (0x7f7fffff)");
+    check(std::fabs(timers.elapsed[3] - 0.65f) < 1e-6f,
+          "equip cooldown timer equal to limit advances by dt");
+
+    // SDEBinoc/SDW*::vtable[13] (0x00461E14) fire/use gate
+    check(isEquipFireOrUseBlocked({1, 0.1f, 0.5f, 5, 0.0f, 0.0f}),
+          "discrete fire gate blocks while fireTimer < fireCooldown");
+    check(isEquipFireOrUseBlocked({1, 0.5f, 0.5f, 0, 0.0f, 0.0f}),
+          "discrete fire gate blocks when currentAmmo <= 0");
+    check(!isEquipFireOrUseBlocked({1, 0.5f, 0.5f, 1, 0.0f, 0.0f}),
+          "discrete fire gate allows when cooled down and ammo > 0");
+    check(isEquipFireOrUseBlocked({0, 0.5f, 0.5f, 0, 0.1f, 0.25f}),
+          "charge fire gate blocks when currentCharge < shotChargeCost");
+    check(!isEquipFireOrUseBlocked({0, 0.5f, 0.5f, 0, 0.25f, 0.25f}),
+          "charge fire gate allows when cooled down and charge >= cost");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6337,6 +6399,7 @@ int main(int argc, char** argv) {
         testDinoSpeciesSkinSwapAndStatsSynthetic();
         testDinoTickDamageAndCommandsSynthetic();
         testEquipBarMeterAndCrosshairVtableSynthetic();
+        testEquipHudQueryTimersAndFireGateSynthetic();
     }
 
     if (g_failures != 0) {
