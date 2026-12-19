@@ -6731,6 +6731,90 @@ void testTsuAndCoverScentVisualStateSynthetic() {
           "CoverScentVisualState reset restores defaults");
 }
 
+void testEquipVisualRigSynthetic() {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache;
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("tsu",
+                      "Object Tags\n{\n    set TXT-SortType \"Overlay\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("crosshair",
+                      "Object Tags\n{\n    set TXT-SortType \"Overlay\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+
+    EquipVisualRig rig;
+    check(rig.activeOptic() == OpticsOverlayKind::None,
+          "EquipVisualRig starts with no active optic");
+
+    // Mutually exclusive optics vs TSU vs CallBox vs Scope.
+    check(rig.handleCommand("usebinoculars") == 1 &&
+              rig.binoc.activeOptic == OpticsOverlayKind::Binoculars &&
+              rig.crosshair.isBinoculars &&
+              rig.activeOptic() == OpticsOverlayKind::Binoculars,
+          "EquipVisualRig activates binoculars and syncs crosshair");
+
+    check(rig.handleCommand("set weapon TSU") == 1 &&
+              rig.tsu.active && !rig.binoc.isActive() && !rig.crosshair.isBinoculars &&
+              rig.activeOptic() == OpticsOverlayKind::None,
+          "EquipVisualRig switches cleanly from binoculars to TSU");
+
+    check(rig.handleCommand("usecallbox", "TRex") == 1 &&
+              rig.callBox.beamVisible && !rig.tsu.active &&
+              rig.callBox.selectedDinoName == "TRex",
+          "EquipVisualRig switches cleanly from TSU to CallBox");
+
+    check(rig.handleCommand("loadscope") == 1 &&
+              rig.scope.scopeLoaded &&
+              rig.handleCommand("usescope") == 1 &&
+              rig.scope.zoomed && rig.crosshair.isScope &&
+              !rig.callBox.beamVisible &&
+              rig.activeOptic() == OpticsOverlayKind::WeaponScope,
+          "EquipVisualRig switches cleanly from CallBox to WeaponScope");
+
+    // Deployables & timers.
+    check(rig.handleCommand("usebait") == 1 && rig.dinoBait.deployedCount() == 1,
+          "EquipVisualRig routes usebait to DinoBaitVisualState");
+    check(rig.handleCommand("usestasismine") == 1 && rig.stasisMine.deployedCount == 1,
+          "EquipVisualRig routes usestasismine to StasisMineVisualState");
+    rig.coverScent.activate(10.0f);
+    rig.shrinkArc.weaponState = 2;
+    rig.shrinkArc.inputFlags = 1u;
+    rig.step(1.5f);
+    check(rig.shrinkArc.arcActive &&
+              rig.stasisMine.beepCount >= 1u &&
+              approx(rig.coverScent.remainingDurationSec, 8.5f),
+          "EquipVisualRig steps shrinkArc, stasisMine, and coverScent");
+
+    // Combined submission: shrinkArc (1) + WeaponScope overlay (1).
+    RenderDrawBatcher batcher;
+    std::uint32_t nextMeshId = 100u;
+    const std::size_t submitted = rig.submitActiveTo(batcher, cache, nextMeshId, 2.0f, 1.0f);
+    batcher.sort();
+    check(submitted == 2u && batcher.items.size() == 2u,
+          "EquipVisualRig submits active shrinkArc and WeaponScope overlay");
+
+    // CallBox + TSU + shrinkArc combined submission (via direct state check).
+    rig.scope.deactivate();
+    rig.tsu.setActive(true);
+    rig.callBox.beginCall("Raptor");
+    RenderDrawBatcher batcher2;
+    nextMeshId = 200u;
+    const std::size_t submitted2 = rig.submitActiveTo(batcher2, cache, nextMeshId, 2.0f, 1.0f);
+    batcher2.sort();
+    check(submitted2 == 4u && batcher2.items.size() == 4u,
+          "EquipVisualRig submits callBox beam + TSU hologram/map + shrinkArc");
+
+    check(rig.handleCommand("unknown_visual_cmd") == 0,
+          "EquipVisualRig ignores unknown commands");
+
+    rig.reset();
+    check(rig.activeOptic() == OpticsOverlayKind::None &&
+              !rig.tsu.active && !rig.callBox.beamVisible &&
+              !rig.shrinkArc.arcActive && !rig.coverScent.active &&
+              rig.dinoBait.deployedCount() == 0 && rig.stasisMine.deployedCount == 0,
+          "EquipVisualRig reset clears all sub-controllers");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6834,6 +6918,7 @@ int main(int argc, char** argv) {
         testBinocAndEquipCmdSynthetic();
         testDeployableEquipVisualStateSynthetic();
         testTsuAndCoverScentVisualStateSynthetic();
+        testEquipVisualRigSynthetic();
     }
 
     if (g_failures != 0) {

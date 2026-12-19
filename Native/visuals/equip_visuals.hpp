@@ -1517,4 +1517,163 @@ struct CoverScentVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Unified EquipVisualRig coordinating all 9/9 Equip.sss controllers plus
+// crosshair, scoped weapon overlay, and shrink-ray arc visual states.
+// ---------------------------------------------------------------------------
+struct EquipVisualRig {
+    CrosshairVisualState crosshair{};
+    ScopedWeaponVisualState scope{};
+    ShrinkArcVisualState shrinkArc{};
+    CallBoxVisualState callBox{};
+    BinocVisualState binoc{};
+    DinoBaitVisualState dinoBait{};
+    StasisMineVisualState stasisMine{};
+    TsuVisualState tsu{};
+    CoverScentVisualState coverScent{};
+
+    OpticsOverlayKind activeOptic() const noexcept {
+        if (binoc.isActive()) {
+            return binoc.activeOptic;
+        }
+        if (scope.zoomed) {
+            return OpticsOverlayKind::WeaponScope;
+        }
+        return OpticsOverlayKind::None;
+    }
+
+    // Dispatches verified equip/optics/crosshair/scope console commands and
+    // enforces mutually exclusive active view overlays (Binoc/NV/Thermal vs
+    // WeaponScope vs TSU vs CallBox).
+    std::int32_t handleCommand(std::string_view cmd, std::string_view arg = {}) {
+        const std::string low = detail::toLowerAscii(cmd);
+
+        if (low == kStockBinocUseCmd ||
+            low == kStockBinocNightVisionCmd ||
+            low == kStockBinocThermalCmd) {
+            const std::int32_t rc = binoc.handleCommand(low);
+            if (binoc.isActive()) {
+                scope.zoomed = false;
+                tsu.setActive(false);
+                callBox.stopCall();
+            }
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return rc;
+        }
+
+        if (low == detail::toLowerAscii(kStockSetWeaponTsuCmd)) {
+            const std::int32_t rc = tsu.handleCommand(low);
+            if (tsu.active) {
+                binoc.activeOptic = OpticsOverlayKind::None;
+                scope.zoomed = false;
+                callBox.stopCall();
+                binoc.syncToCrosshair(crosshair);
+                scope.syncToCrosshair(crosshair);
+            }
+            return rc;
+        }
+
+        if (low == detail::toLowerAscii(kStockSetWeaponCallBoxCmd)) {
+            binoc.activeOptic = OpticsOverlayKind::None;
+            scope.zoomed = false;
+            tsu.setActive(false);
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return 1;
+        }
+
+        if (low == "usecallbox") {
+            binoc.activeOptic = OpticsOverlayKind::None;
+            scope.zoomed = false;
+            tsu.setActive(false);
+            callBox.beginCall(arg);
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return 1;
+        }
+
+        if (low == "usebait" || low == detail::toLowerAscii("set weapon bait")) {
+            return dinoBait.handleCommand(low);
+        }
+
+        if (low == "usestasismine" ||
+            low == detail::toLowerAscii(kStockSetWeaponStasisMineCmd)) {
+            return stasisMine.handleCommand(low);
+        }
+
+        if (low == "loadscope" || low == "usescope" || low == "unusescope" ||
+            low == "zoomfov" || low == "zoomed") {
+            const std::int32_t rc = scope.handleCommand(low, arg);
+            if (scope.zoomed) {
+                binoc.activeOptic = OpticsOverlayKind::None;
+                tsu.setActive(false);
+                callBox.stopCall();
+            }
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return rc;
+        }
+
+        if (low == "showweapon" || low == "setscopefov" ||
+            low == "setbinoc" || low == "setscope") {
+            return crosshair.handleCommand(low, arg);
+        }
+
+        return 0;
+    }
+
+    void step(float dtSec) noexcept {
+        shrinkArc.step(dtSec);
+        callBox.step(dtSec);
+        stasisMine.step(dtSec);
+        coverScent.step(dtSec);
+        binoc.syncToCrosshair(crosshair);
+        scope.syncToCrosshair(crosshair);
+    }
+
+    std::size_t submitActiveTo(RenderDrawBatcher& batcher,
+                               const VisualMaterialCache& cache,
+                               std::uint32_t& nextMeshId,
+                               float cameraDistance = 1.0f,
+                               float opticsIntensity01 = 1.0f) const {
+        std::size_t submitted = 0u;
+        if (callBox.beamVisible) {
+            batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                           nextMeshId++, 501u, cameraDistance);
+            ++submitted;
+        }
+        if (tsu.active) {
+            const std::uint32_t base = nextMeshId;
+            tsu.submitTo(batcher, cache, base, cameraDistance);
+            const std::uint32_t tsuCount = tsu.hologramVisible ? 2u : 1u;
+            nextMeshId += tsuCount;
+            submitted += tsuCount;
+        }
+        if (shrinkArc.arcActive) {
+            batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                           nextMeshId++, 502u, cameraDistance);
+            ++submitted;
+        }
+        const OpticsOverlayKind optic = activeOptic();
+        if (optic != OpticsOverlayKind::None &&
+            submitOpticsOverlay(batcher, cache, optic, opticsIntensity01, nextMeshId)) {
+            ++submitted;
+        }
+        return submitted;
+    }
+
+    void reset() {
+        crosshair = CrosshairVisualState{};
+        scope = ScopedWeaponVisualState{};
+        shrinkArc.reset();
+        callBox.reset();
+        binoc.reset();
+        dinoBait.reset();
+        stasisMine.reset();
+        tsu.reset();
+        coverScent.reset();
+    }
+};
+
 } // namespace pp::visuals
