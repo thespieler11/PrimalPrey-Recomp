@@ -327,6 +327,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
 // Builds an indexed quad DrawBatch for a single TransientVisualFx entry.
 // Horizontal decals/footprints/ripples/shadows lie on the XZ plane; particles,
 // muzzle flashes, rail beams, arcs, and flares orient toward the camera basis.
+// When hasTextureSrv is false, applies semantic fallback tinting (blood red,
+// dirt tan, water aqua) so untextured FX remain legible on live frames.
 // Returns false if the FX is expired or has non-positive scale.
 [[nodiscard]] inline bool buildTransientFxBatch(
     const TransientVisualFx& fx,
@@ -334,7 +336,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
     const std::array<float, 3>& cameraRight,
     const std::array<float, 3>& cameraUp,
     const pp::TextureRef& texture,
-    pp::DrawBatch& outBatch) {
+    pp::DrawBatch& outBatch,
+    bool hasTextureSrv = true) {
     outBatch = pp::DrawBatch{};
     if (!fx.isAlive()) {
         return false;
@@ -365,6 +368,18 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         rgb = {24u, 24u, 28u};
         break;
     default:
+        if (!hasTextureSrv) {
+            const std::string stemLow = detail::toLowerAscii(fx.textureStem);
+            if (stemLow.find("blood") != std::string::npos) {
+                rgb = {196u, 28u, 28u};
+            } else if (fx.kind == TransientFxKind::WaterSplash ||
+                       fx.kind == TransientFxKind::WaterRipple) {
+                rgb = {190u, 225u, 245u};
+            } else if (stemLow.find("dirt") != std::string::npos ||
+                       stemLow.find("dust") != std::string::npos) {
+                rgb = {168u, 138u, 102u};
+            }
+        }
         break;
     }
 
@@ -419,7 +434,9 @@ inline HRESULT submitTransientFxWithVisualFrame(
     const pp::TextureRef& texture,
     ID3D11ShaderResourceView* textureSrv) noexcept {
     pp::DrawBatch batch{};
-    if (!buildTransientFxBatch(fx, viewProjection, cameraRight, cameraUp, texture, batch)) {
+    if (!buildTransientFxBatch(
+            fx, viewProjection, cameraRight, cameraUp, texture, batch,
+            textureSrv != nullptr)) {
         return S_OK;
     }
     const bool fogEnabled = !isUnfoggedTransientFxKind(fx.kind);
@@ -572,6 +589,144 @@ inline HRESULT submitOpticsOverlayWithVisualFrame(
     return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
 }
 
+// Builds a wind-scrolled horizontal cloud plane quad centered over cameraPos at altitudeMeters.
+// Returns false if altitude or extent are non-positive.
+[[nodiscard]] inline bool buildCloudPlaneBatch(
+    const D3D11VisualFrameBinding& binding,
+    const std::array<float, 3>& cameraPos,
+    const pp::Matrix& viewProjection,
+    const pp::TextureRef& texture,
+    float altitudeMeters,
+    float halfExtentMeters,
+    float uvTileScale,
+    pp::DrawBatch& outBatch) {
+    outBatch = pp::DrawBatch{};
+    if (!std::isfinite(altitudeMeters) || altitudeMeters <= 0.0f ||
+        !std::isfinite(halfExtentMeters) || halfExtentMeters <= 1.0f) {
+        return false;
+    }
+    const float tile = (std::isfinite(uvTileScale) && uvTileScale > 0.01f) ? uvTileScale : 4.0f;
+    const float du = std::isfinite(binding.cloudUvOffset[0]) ? binding.cloudUvOffset[0] : 0.0f;
+    const float dv = std::isfinite(binding.cloudUvOffset[1]) ? binding.cloudUvOffset[1] : 0.0f;
+    const float y = cameraPos[1] + altitudeMeters;
+    const float cx = cameraPos[0];
+    const float cz = cameraPos[2];
+    const float daylight = std::clamp(binding.daylightFactor, 0.15f, 1.0f);
+    const std::array<std::uint8_t, 3> rgb{
+        static_cast<std::uint8_t>(std::lround(235.0f * daylight)),
+        static_cast<std::uint8_t>(std::lround(240.0f * daylight)),
+        static_cast<std::uint8_t>(std::lround(248.0f * daylight)),
+    };
+    const std::uint8_t alpha = 140u;
+
+    outBatch.source = pp::BatchSourceKind::Custom;
+    outBatch.texture = texture;
+    outBatch.world = pp::identityMatrix();
+    outBatch.viewProjection = viewProjection;
+    outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+    outBatch.state.depth = pp::DepthMode::ReadOnly;
+    outBatch.state.cull = pp::CullMode::None;
+    outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+    outBatch.vertices = {
+        pp::SceneVertex{{cx - halfExtentMeters, y, cz - halfExtentMeters}, du, dv, rgb, alpha},
+        pp::SceneVertex{{cx + halfExtentMeters, y, cz - halfExtentMeters}, du + tile, dv, rgb, alpha},
+        pp::SceneVertex{{cx + halfExtentMeters, y, cz + halfExtentMeters}, du + tile, dv + tile, rgb, alpha},
+        pp::SceneVertex{{cx - halfExtentMeters, y, cz + halfExtentMeters}, du, dv + tile, rgb, alpha},
+    };
+    outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return true;
+}
+
+// Submits the wind-scrolled cloud plane through ProductionD3D11Submitter.
+inline HRESULT submitCloudPlaneWithVisualFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const D3D11VisualFrameBinding& binding,
+    const std::array<float, 3>& cameraPos,
+    const pp::Matrix& viewProjection,
+    const pp::TextureRef& texture,
+    ID3D11ShaderResourceView* textureSrv,
+    float altitudeMeters = 55.0f,
+    float halfExtentMeters = 120.0f,
+    float uvTileScale = 4.0f) noexcept {
+    pp::DrawBatch batch{};
+    if (!buildCloudPlaneBatch(
+            binding, cameraPos, viewProjection, texture,
+            altitudeMeters, halfExtentMeters, uvTileScale, batch)) {
+        return S_OK;
+    }
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
+    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    return submitter.submitBatch(clampedTarget, batch, textureSrv, pp::d3d11::BlendMode::Standard);
+}
+
+// Builds a local-space row-vector matrix from LiveDinoPoseOffset (scaleY, rollZ, pitchX, translation).
+[[nodiscard]] inline pp::Matrix composeDinoPoseLocalMatrix(
+    const LiveDinoPoseOffset& pose) noexcept {
+    pp::Matrix scaleM = pp::identityMatrix();
+    scaleM[1][1] = std::isfinite(pose.scaleY) && pose.scaleY > 0.1f ? pose.scaleY : 1.0f;
+
+    const float cp = std::cos(pose.pitchRad);
+    const float sp = std::sin(pose.pitchRad);
+    const float cr = std::cos(pose.rollRad);
+    const float sr = std::sin(pose.rollRad);
+
+    pp::Matrix rotZ = pp::identityMatrix();
+    rotZ[0][0] = cr;
+    rotZ[0][1] = sr;
+    rotZ[1][0] = -sr;
+    rotZ[1][1] = cr;
+
+    pp::Matrix rotX = pp::identityMatrix();
+    rotX[1][1] = cp;
+    rotX[1][2] = sp;
+    rotX[2][1] = -sp;
+    rotX[2][2] = cp;
+
+    pp::Matrix local = multiplyRowMajor(scaleM, multiplyRowMajor(rotZ, rotX));
+    local[3][0] = pose.offsetLocal[0];
+    local[3][1] = pose.offsetLocal[1];
+    local[3][2] = pose.offsetLocal[2];
+    return local;
+}
+
+// Applies procedural dinosaur animation pose offset onto a DrawBatch's world matrix.
+inline void applyDinoAnimTransformToBatch(pp::DrawBatch& batch,
+                                          const LiveDinoAnimInstance& inst) noexcept {
+    const LiveDinoPoseOffset pose = computeDinoAnimPoseOffset(inst);
+    batch.world = multiplyRowMajor(composeDinoPoseLocalMatrix(pose), batch.world);
+}
+
+// Submits a single 3D dinosaur DrawBatch with frame fog and optional procedural animation pose.
+inline HRESULT submitDinoBatchWithVisualFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const D3D11VisualFrameBinding& binding,
+    const pp::DrawBatch& batch,
+    ID3D11ShaderResourceView* textureSrv,
+    const LiveDinoAnimInstance* animInstance,
+    const std::string& materialStem,
+    const VisualMaterialCache& materials) noexcept {
+    pp::DrawBatch submitted = batch;
+    if (animInstance != nullptr) {
+        applyDinoAnimTransformToBatch(submitted, *animInstance);
+    }
+    const bool materialFogEnabled = materials.isFogEnabled(materialStem);
+    binding.applyFogToBatch(submitted, /*respectMaterialFog=*/true, materialFogEnabled);
+    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    return submitter.submitBatch(clampedTarget, submitted, textureSrv, pp::d3d11::BlendMode::Standard);
+}
+
+// Per-actor batch entry for visible 3D dinosaurs submitted through submitLiveVisualsFrame.
+struct LiveDinoBatchEntry {
+    ActorId actorId = kInvalidActorId;
+    const pp::DrawBatch* batch = nullptr;
+    ID3D11ShaderResourceView* textureSrv = nullptr;
+    std::string materialStem = "bark";
+    const LiveDinoAnimInstance* animInstance = nullptr;
+};
+
 // Per-item batch entry for caller-supplied world or flora geometry submitted through
 // submitLiveVisualsFrame in deterministic pass order.
 struct LiveSceneBatchEntry {
@@ -600,6 +755,14 @@ struct LiveVisualsFramePassInput {
     WindState wind{};
 
     const std::vector<LiveSceneBatchEntry>* sceneBatches = nullptr;
+    const std::vector<LiveDinoBatchEntry>* dinoBatches = nullptr;
+
+    pp::TextureRef cloudTexture{};
+    ID3D11ShaderResourceView* cloudSrv = nullptr;
+    bool submitCloudPlane = false;
+    float cloudAltitudeMeters = 55.0f;
+    float cloudHalfExtentMeters = 120.0f;
+    float cloudUvTileScale = 4.0f;
 
     const pp::DrawBatch* waterBatch = nullptr;
     ID3D11ShaderResourceView* waterSrv = nullptr;
@@ -636,6 +799,8 @@ struct LiveVisualsFramePassResult {
     std::size_t celestialSubmitted = 0u;
     std::size_t sceneSubmitted = 0u;
     std::size_t floraSubmitted = 0u;
+    std::size_t dinoSubmitted = 0u;
+    bool cloudSubmitted = false;
     bool waterSubmitted = false;
     bool weatherSubmitted = false;
     std::size_t fxSubmitted = 0u;
@@ -694,6 +859,19 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
         }
     }
 
+    // 2b. Wind-scrolled cloud plane.
+    if (input.submitCloudPlane) {
+        hr = submitCloudPlaneWithVisualFrame(
+            submitter, target, binding, input.cameraPos, input.viewProjection,
+            input.cloudTexture, input.cloudSrv,
+            input.cloudAltitudeMeters, input.cloudHalfExtentMeters, input.cloudUvTileScale);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        result.cloudSubmitted = true;
+    }
+
     // 3. World & flora batches.
     if (input.sceneBatches != nullptr) {
         for (const LiveSceneBatchEntry& entry : *input.sceneBatches) {
@@ -720,6 +898,23 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
                 }
                 ++result.sceneSubmitted;
             }
+        }
+    }
+
+    // 3b. Animated 3D dinosaur batches.
+    if (input.dinoBatches != nullptr) {
+        for (const LiveDinoBatchEntry& entry : *input.dinoBatches) {
+            if (entry.batch == nullptr) {
+                continue;
+            }
+            hr = submitDinoBatchWithVisualFrame(
+                submitter, target, binding, *entry.batch, entry.textureSrv,
+                entry.animInstance, entry.materialStem, materials);
+            if (FAILED(hr)) {
+                result.firstError = hr;
+                return result;
+            }
+            ++result.dinoSubmitted;
         }
     }
 

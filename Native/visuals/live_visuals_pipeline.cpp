@@ -598,8 +598,100 @@ LiveViewmodelTransform computeViewmodelTransform(
     out.offsetLocal[2] = vm.recoilOffsetZ;
     out.pitchRad = vm.recoilPitchRad;
     out.rollRad = vm.recoilRollRad;
+
+    // Reload dip/tilt motion: smooth lower -> hold -> raise curve driven by
+    // FieldTickResult reloadProgress01, or by WeaponAnimMachine state/normalizedTime.
+    float reloadDip = 0.0f;
+    if (vm.reloading) {
+        const float p = clamp01(vm.reloadProgress01);
+        constexpr float kPi = 3.14159265358979323846f;
+        reloadDip = std::sin(p * kPi);
+    } else if (vm.animState == WeaponAnimState::ReloadLower) {
+        reloadDip = clamp01(vm.normalizedTime);
+    } else if (vm.animState == WeaponAnimState::Load) {
+        reloadDip = 1.0f;
+    } else if (vm.animState == WeaponAnimState::ReloadRaise) {
+        reloadDip = 1.0f - clamp01(vm.normalizedTime);
+    }
+    if (reloadDip > 0.0f) {
+        out.offsetLocal[1] -= 0.12f * reloadDip;
+        out.offsetLocal[2] -= 0.03f * reloadDip;
+        out.pitchRad -= 0.45f * reloadDip;
+        out.rollRad += 0.18f * reloadDip;
+    }
+
     const float zoom = (std::isfinite(vm.aimZoom) && vm.aimZoom > 1.0f) ? vm.aimZoom : 1.0f;
     out.fovScale = 1.0f / zoom;
+    return out;
+}
+
+LiveDinoPoseOffset computeDinoAnimPoseOffset(
+    const LiveDinoAnimInstance& inst) noexcept {
+    LiveDinoPoseOffset out{};
+    constexpr float kTwoPi = 6.28318530717958647692f;
+    constexpr float kPi = 3.14159265358979323846f;
+    const float t = clamp01(inst.machine.normalizedTime());
+
+    switch (inst.machine.current) {
+    case DinoAnimState::Idle: {
+        const float breath = std::sin(t * kTwoPi);
+        out.scaleY = 1.0f + 0.02f * breath;
+        out.pitchRad = 0.015f * breath;
+        break;
+    }
+    case DinoAnimState::Walk: {
+        const float stride = std::sin(t * kTwoPi);
+        out.offsetLocal[1] = 0.06f * std::abs(stride);
+        out.rollRad = 0.035f * stride;
+        break;
+    }
+    case DinoAnimState::Run: {
+        const float stride = std::sin(t * kTwoPi * 2.0f);
+        out.offsetLocal[1] = 0.14f * std::abs(stride);
+        out.pitchRad = 0.08f + 0.05f * stride;
+        out.rollRad = 0.05f * std::cos(t * kTwoPi);
+        break;
+    }
+    case DinoAnimState::Roar: {
+        const float env = std::sin(t * kPi);
+        out.pitchRad = -0.22f * env;
+        out.offsetLocal[1] = 0.08f * env;
+        out.scaleY = 1.0f + 0.04f * env;
+        break;
+    }
+    case DinoAnimState::Attack: {
+        const float lunge = std::sin(t * kPi);
+        out.offsetLocal[2] = 0.35f * lunge;
+        out.pitchRad = 0.25f * lunge;
+        break;
+    }
+    case DinoAnimState::Hurt: {
+        const float flinch = std::sin(t * kPi);
+        out.pitchRad = -0.18f * flinch;
+        out.rollRad = 0.12f * flinch;
+        break;
+    }
+    case DinoAnimState::Stunned: {
+        const float sway = std::sin(t * kTwoPi);
+        out.rollRad = 0.10f * sway;
+        out.offsetLocal[1] = -0.05f;
+        break;
+    }
+    case DinoAnimState::Sleep: {
+        const float breath = std::sin(t * kTwoPi);
+        out.offsetLocal[1] = -0.12f;
+        out.rollRad = 0.35f;
+        out.scaleY = 0.96f + 0.02f * breath;
+        break;
+    }
+    case DinoAnimState::Death: {
+        const float drop = std::min(1.0f, t * 1.4f);
+        out.offsetLocal[1] = -0.35f * drop;
+        out.rollRad = 1.35f * drop;
+        out.scaleY = 1.0f - 0.12f * drop;
+        break;
+    }
+    }
     return out;
 }
 
