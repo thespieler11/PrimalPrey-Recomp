@@ -1135,3 +1135,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 58)
 - Build `2374` (`Run-AudioHud.ps1 -Action build -Num 2374`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.27s` (`Exit=0`).
 - Full CTest `2375` (no filter, 82 tests): `82/82` passed (`100%`, `20.36 sec`, `Exit=0`).
+
+## Implemented (Turn 59)
+
+### 1. Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SDinoSound::Initialize` bit-depth failure, `SDinoSound::_GetActualPath` exception, and `SWave` format-length/data/ACM conversion diagnostics:
+  - `kMsgDinoSoundInit8BitFailed` (`0x005FBA50`), `kMsgDinoSoundInit16BitFailed` (`0x005FBA90`), `kMsgGetActualPathExceptionPrefix` (`0x005FBDD8`).
+  - `kMsgWaveGetFormatLengthInvalid` (`0x0060BF80`), `kMsgWaveGetFormatLengthNoFmt` (`0x0060C00C`), `kMsgWaveGetFormatLengthReadError` (`0x0060C048`).
+  - `kMsgWaveGetDataInconsistent` (`0x0060C1F8`), `kMsgWaveGetDataAllocFailed` (`0x0060C234`), `kMsgWaveGetDataReadError` (`0x0060C268`).
+  - `kMsgWaveConvertSuggestedFormat` (`0x0060C2D0`), `kMsgWaveConvertDriverDetails` (`0x0060C33C`), `kMsgWaveConvertStreamSize` (`0x0060C374`), `kMsgWaveConvertPrepareHeader` (`0x0060C3AC`), `kMsgWaveConvertUnprepareHeader` (`0x0060C41C`).
+- Added `SoundRuntime::formatWaveLoadReport()` and `SoundRuntime::formatWaveConvertReport()`.
+- Routed `sound waveload <stem>` and `sound waveconvert <stem>` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests for `sound waveload <stem>` and `sound waveconvert <stem>` covering loaded clip, missing clip, zero-rate clip, empty PCM clip, and `sound help` listing.
+
+## Verification (Turn 59)
+- Build `2380` (`Run-AudioHud.ps1 -Action build -Num 2380`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.47s` (`Exit=0`).
+- Full CTest `2381` (no filter, 82 tests): `82/82` passed (`100%`, `20.29 sec`, `Exit=0`).

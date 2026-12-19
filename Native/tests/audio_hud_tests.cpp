@@ -3326,6 +3326,58 @@ void testSoundRuntimeConsoleAndToggles() {
                       diag.find(kMsgWaveGetFormatInvalid) == 0 &&
                       diag.find(kMsgWaveGetDataLengthInvalid) != std::string::npos,
                   "sound wave reports invalid handle diagnostics for missing clip");
+            check(drvRt.executeConsoleCommand("sound waveload dur_clip", &diag) &&
+                      diag.find("SWave::Load ok file=dur_clip.wav") == 0 &&
+                      diag.find("fmt_ok=1") != std::string::npos &&
+                      diag.find("data_bytes=44100") != std::string::npos &&
+                      diag.find("frames=22050") != std::string::npos,
+                  "sound waveload reports SWave::Load ok for loaded clip");
+            check(!drvRt.executeConsoleCommand("sound waveload no_such_clip", &diag) &&
+                      diag == std::string(kMsgWaveOpenFailedPrefix) + "no_such_clip.wav)",
+                  "sound waveload reports Unable to open file for missing clip");
+            check(drvRt.executeConsoleCommand("sound waveconvert dur_clip", &diag) &&
+                      diag.find("SWave::ConvertToPCM ok stem=dur_clip") == 0 &&
+                      diag.find("out_fmt=PCM16") != std::string::npos &&
+                      diag.find("rate=22050") != std::string::npos &&
+                      diag.find("out_bytes=44100") != std::string::npos,
+                  "sound waveconvert reports PCM16 output metadata for loaded clip");
+            check(!drvRt.executeConsoleCommand("sound waveconvert no_such_clip", &diag) &&
+                      diag.find(kMsgWaveConvertOpenStream) == 0 &&
+                      diag.find("no_such_clip.wav") != std::string::npos,
+                  "sound waveconvert reports MM stream open failure for missing clip");
+            {
+                AudioClip zeroRate;
+                zeroRate.stem = "zero_rate";
+                zeroRate.sampleRate = 0;
+                zeroRate.channels = 1;
+                zeroRate.pcm.assign(16, 0);
+                drvRt.bank().addClip(std::move(zeroRate));
+                AudioClip emptyPcm;
+                emptyPcm.stem = "empty_pcm";
+                emptyPcm.sampleRate = 22050;
+                emptyPcm.channels = 1;
+                drvRt.bank().addClip(std::move(emptyPcm));
+                check(!drvRt.executeConsoleCommand("sound waveload zero_rate", &diag) &&
+                          diag.find(kMsgWaveGetFormatLengthInvalid) == 0 &&
+                          diag.find(kMsgWaveGetFormatLengthNoFmt) != std::string::npos,
+                      "sound waveload reports invalid format length for zero-rate clip");
+                check(!drvRt.executeConsoleCommand("sound waveload empty_pcm", &diag) &&
+                          diag.find(kMsgWaveGetDataInvalid) == 0 &&
+                          diag.find(kMsgWaveGetDataInconsistent) != std::string::npos,
+                      "sound waveload reports invalid/inconsistent data for empty PCM clip");
+                check(!drvRt.executeConsoleCommand("sound waveconvert zero_rate", &diag) &&
+                          diag.find(kMsgWaveConvertAcmMetrics) == 0 &&
+                          diag.find(kMsgWaveConvertSuggestedFormat) != std::string::npos,
+                      "sound waveconvert reports ACM metrics/format error for zero-rate clip");
+                check(!drvRt.executeConsoleCommand("sound waveconvert empty_pcm", &diag) &&
+                          diag.find(kMsgWaveConvertStreamSize) == 0 &&
+                          diag.find(kMsgWaveConvertFailed) != std::string::npos,
+                      "sound waveconvert reports stream size/convert error for empty PCM clip");
+            }
+            check(drvRt.executeConsoleCommand("sound help", &diag) &&
+                      diag.find("WAVELOAD <stem>") != std::string::npos &&
+                      diag.find("WAVECONVERT <stem>") != std::string::npos,
+                  "sound help lists WAVELOAD and WAVECONVERT commands");
             check(!drvRt.executeConsoleCommand("sound emitterpath missing_em", &diag) &&
                       diag == kMsgSoundEmitterInvalidParams,
                   "sound emitterpath reports Invalid Params for unknown emitter");

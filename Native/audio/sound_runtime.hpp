@@ -83,6 +83,10 @@ inline constexpr std::string_view kMsgDinoSoundInitSelectedDriver =
     "[SDinoSound::Initialize] : Attempting to load selected sound driver";        // 0x005FB9C4
 inline constexpr std::string_view kMsgDinoSoundInitDefaultDriver =
     "[SDinoSound::Initialize] : Attempting to load default sound driver";         // 0x005FBA0C
+inline constexpr std::string_view kMsgDinoSoundInit8BitFailed =
+    "[SDinoSound::Initialize] : 8 bit Sound Initialization failed";               // 0x005FBA50
+inline constexpr std::string_view kMsgDinoSoundInit16BitFailed =
+    "[SDinoSound::Initialize] : 16 bit Sound Initialization failed";              // 0x005FBA90
 inline constexpr std::string_view kMsgDinoSoundInitSunstorm3D =
     "[SDinoSound::Initialize] : DirectSound 3D NOT Selected - using Sunstorm 3D Sound"; // 0x005FBAFC
 inline constexpr std::string_view kMsgDinoSoundInitMaxHwBuffers =
@@ -171,18 +175,42 @@ inline constexpr std::string_view kMsgWaveGetFormatNoWave =
     "[SWave::GetWaveFormat] : Unable to find WAVE chunck.";                       // 0x0060BED8
 inline constexpr std::string_view kMsgWaveGetFormatNoFmt =
     "[SWave::GetWaveFormat] : Unable to find fmt chunck.";                        // 0x0060BF10
+inline constexpr std::string_view kMsgWaveGetFormatLengthInvalid =
+    "[SWave::GetWaveFormatLength] : Wave file handle is Invalid.";                // 0x0060BF80
+inline constexpr std::string_view kMsgWaveGetFormatLengthNoFmt =
+    "[SWave::GetWaveFormatLength] : Unable to find fmt chunck.";                  // 0x0060C00C
+inline constexpr std::string_view kMsgWaveGetFormatLengthReadError =
+    "[SWave::GetWaveFormatLength] : Error reading Format Info.";                  // 0x0060C048
 inline constexpr std::string_view kMsgWaveGetDataLengthInvalid =
     "[SWave::GetWaveDataLength] : Wave file handle is Invalid.";                  // 0x0060C084
 inline constexpr std::string_view kMsgWaveGetDataInvalid =
     "[SWave::GetWaveData] : Wave file handle is Invalid.";                        // 0x0060C148
+inline constexpr std::string_view kMsgWaveGetDataInconsistent =
+    "[SWave::GetWaveData] : Inconsistent data lengths returned.";                 // 0x0060C1F8
+inline constexpr std::string_view kMsgWaveGetDataAllocFailed =
+    "[SWave::GetWaveData] : Unable to allocate memory.";                          // 0x0060C234
+inline constexpr std::string_view kMsgWaveGetDataReadError =
+    "[SWave::GetWaveData] : Error reading Wave Data.";                            // 0x0060C268
 inline constexpr std::string_view kMsgWaveConvertAcmMetrics =
     "[SWave::ConvertToPCM] Could not get acm metrics";                            // 0x0060C29C
+inline constexpr std::string_view kMsgWaveConvertSuggestedFormat =
+    "[SWave::ConvertToPCM] Could not get a suggested format";                     // 0x0060C2D0
 inline constexpr std::string_view kMsgWaveConvertOpenStream =
     "[SWave::ConvertToPCM] Could not open a MM stream";                           // 0x0060C308
+inline constexpr std::string_view kMsgWaveConvertDriverDetails =
+    "[SWave::ConvertToPCM] Could not get the driver details";                     // 0x0060C33C
+inline constexpr std::string_view kMsgWaveConvertStreamSize =
+    "[SWave::ConvertToPCM] Could not get the stream size";                        // 0x0060C374
+inline constexpr std::string_view kMsgWaveConvertPrepareHeader =
+    "[SWave::ConvertToPCM] Could not prepare the stream header";                  // 0x0060C3AC
 inline constexpr std::string_view kMsgWaveConvertFailed =
     "[SWave::ConvertToPCM] Could not convert the stream";                         // 0x0060C3E8
+inline constexpr std::string_view kMsgWaveConvertUnprepareHeader =
+    "[SWave::ConvertToPCM] Could not unprepare the header";                       // 0x0060C41C
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
+inline constexpr std::string_view kMsgGetActualPathExceptionPrefix =
+    "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBDD8 ("%s) failed [exception caught]")
 
 struct SoundRuntimeStats {
     std::size_t updateCalls = 0;
@@ -429,6 +457,16 @@ public:
     // emitting VAs 0x0060BE90 / 0x0060C084 when the stem is not loaded.
     bool formatWaveInfo(std::string_view stem, std::string* outMessage = nullptr) const;
 
+    // Format authentic `SWave::Load` diagnostics for a clip stem, emitting
+    // VA 0x0060BDD8 ("[SWave::Load] : Unable to open file.(%s)") when missing,
+    // VA 0x0060BF80 when format is invalid, or VA 0x0060C148 when PCM data is empty.
+    bool formatWaveLoadReport(std::string_view stem, std::string* outMessage = nullptr) const;
+
+    // Format authentic `SWave::ConvertToPCM` status for a clip stem, emitting
+    // VA 0x0060C29C / 0x0060C308 / 0x0060C3E8 diagnostics on missing/invalid clips
+    // and PCM16 output metadata for loaded clips.
+    bool formatWaveConvertReport(std::string_view stem, std::string* outMessage = nullptr) const;
+
     // Resolve a registered map emitter's sound file path matching
     // `[SSoundEmitter::GetSoundFilePath]` (VA 0x0060BCA0) and
     // `[SDinoSound::_GetActualPath]` (VA 0x005FBD8C).
@@ -455,6 +493,8 @@ public:
     //   "sound 3dbuffer <stem>"
     //   "sound error [code]"
     //   "sound wave <stem>"
+    //   "sound waveload <stem>"
+    //   "sound waveconvert <stem>"
     //   "sound emitterpath <id>"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
