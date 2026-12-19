@@ -2583,3 +2583,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 147)
 - Build `2668` (`Run-AudioHud.ps1 -Action build -Num 2668`): built Release x64 targets cleanly (`Exit=0`, `5.47s`).
 - Full CTest `2669` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).
+
+## Implemented (Turn 148)
+- `Native/hud/hud_runtime.hpp`:
+  - Included `<cmath>` and sanitized `HudRuntime::setHudDepth()` to store `0.0f` for non-finite inputs.
+- `Native/hud/hud_runtime.cpp`:
+  - Added `finiteOr()` and `nonNegFinite()` helpers for HUD runtime state and diagnostic formatting.
+  - Updated `HudRuntime::update()` to treat `NaN` health (`!(effective.vitals.health > 0.0f)`) as dead for optics/callbox/equipment reset, clamp `dtSec` to finite non-negative before `callBox_.update()`, fall back individual invalid `dialogContent.font` fields (`glyphWidth`, `glyphHeight`, `advanceX`, `lineSpacing`) to `smallFont_.fallbackMetrics()`, and emit `finiteOr(clHudDepth_)`.
+  - Sanitized `formatStatus()`, `formatCvars()`, `formatAnchors()`, `formatFonts()`, `formatRadar()`, and `formatEquipment()` so mutated non-finite/negative `config()` fields or `clHudDepth_` do not leak `nan`/`inf`/negative values.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `HudRuntime::setHudDepth()`, `NaN` health reset, partial invalid `dialogContent.font` fallback, and `formatAnchors()`/`formatFonts()`/`formatRadar()` sanitization.
+
+## Verification (Turn 148)
+- Build `2670` (`Run-AudioHud.ps1 -Action build -Num 2670`): built Release x64 targets cleanly (`Exit=0`, `5.72s`).
+- Full CTest `2671` (no filter, 82 tests): `82/82` passed (`100%`, `20.95 sec`, `Exit=0`).

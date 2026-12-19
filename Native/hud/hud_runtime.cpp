@@ -100,6 +100,14 @@ void appendTexts(std::vector<HudTextCommand>& dst,
     dst.insert(dst.end(), src.begin(), src.end());
 }
 
+float finiteOr(float v, float fallback = 0.0f) noexcept {
+    return std::isfinite(v) ? v : fallback;
+}
+
+float nonNegFinite(float v, float fallback = 0.0f) noexcept {
+    return (std::isfinite(v) && v >= 0.0f) ? v : fallback;
+}
+
 } // namespace
 
 const char* equipmentUseKindName(EquipmentUseKind kind) noexcept {
@@ -137,15 +145,16 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
     HudFrameOutput out{};
     HudSnapshot effective = snapshot;
 
-    // Cancel active optics and callbox when player is dead (health <= 0).
-    if (effective.vitals.health <= 0.0f) {
+    // Cancel active optics and callbox when player is dead (health <= 0 or NaN).
+    if (!(effective.vitals.health > 0.0f)) {
         optics_.clearOptics();
         callBox_.unequip(&screens_);
         effective.callboxActive = false;
         pendingEquipmentEvents_.clear();
     } else {
         // Advance callbox timer before draining events.
-        callBox_.update(dtSec);
+        const double safeDt = (std::isfinite(dtSec) && dtSec > 0.0) ? dtSec : 0.0;
+        callBox_.update(safeDt);
         out.equipmentUseEvents.swap(pendingEquipmentEvents_);
         stats_.drainedEquipmentEvents += out.equipmentUseEvents.size();
     }
@@ -202,8 +211,18 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
     // Optional gameinfo modal/panel dialog.
     if (inputs.showGameInfoDialog) {
         HudDialogContent content = inputs.dialogContent;
+        const BitmapFontMetrics fallback = smallFont_.fallbackMetrics();
         if (!std::isfinite(content.font.glyphWidth) || content.font.glyphWidth <= 0.0f) {
-            content.font = smallFont_.fallbackMetrics();
+            content.font.glyphWidth = fallback.glyphWidth;
+        }
+        if (!std::isfinite(content.font.glyphHeight) || content.font.glyphHeight <= 0.0f) {
+            content.font.glyphHeight = fallback.glyphHeight;
+        }
+        if (!std::isfinite(content.font.advanceX) || content.font.advanceX <= 0.0f) {
+            content.font.advanceX = fallback.advanceX;
+        }
+        if (!std::isfinite(content.font.lineSpacing) || content.font.lineSpacing <= 0.0f) {
+            content.font.lineSpacing = fallback.lineSpacing;
         }
         if (std::isfinite(inputs.dialogElapsedSeconds) && inputs.dialogElapsedSeconds > 0.0f) {
             content.elapsedSeconds = inputs.dialogElapsedSeconds;
@@ -222,7 +241,7 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
     sortHudSpritesByLayer(out.mergedSprites);
 
     out.activeFovDeg = optics_.effectiveFovDeg();
-    out.hudDepth = clHudDepth_;
+    out.hudDepth = finiteOr(clHudDepth_);
 
     ++stats_.updateCalls;
     stats_.mergedSpriteCount = out.mergedSprites.size();
@@ -473,7 +492,7 @@ std::string HudRuntime::formatStatus() const {
         << " ammo=" << (config_.clAmmoString ? 1 : 0)
         << " wind=" << (config_.clShowWind ? 1 : 0)
         << " lgun=" << (config_.clLgunImage ? 1 : 0)
-        << " depth=" << clHudDepth_
+        << " depth=" << finiteOr(clHudDepth_)
         << " optics=" << opticsModeName(optics_.mode())
         << " fov=" << optics_.effectiveFovDeg()
         << " callbox=" << callBoxPhaseName(callBox_.phase())
@@ -518,7 +537,7 @@ std::string HudRuntime::formatCvars() const {
     oss << std::fixed << std::setprecision(2)
         << kCvarClHud << "=" << (config_.clHud ? 1 : 0) << " (0x005EECFC)\n"
         << kCvarClAmmoString << "=" << (config_.clAmmoString ? 1 : 0) << " (0x005EED28)\n"
-        << kCvarClHudDepth << "=" << clHudDepth_ << " (0x005EED4C)\n"
+        << kCvarClHudDepth << "=" << finiteOr(clHudDepth_) << " (0x005EED4C)\n"
         << kCvarClShowWind << "=" << (config_.clShowWind ? 1 : 0) << " (0x005EEE04)\n"
         << kCvarClLgunImage << "=" << (config_.clLgunImage ? 1 : 0) << " (0x005EEE24)\n"
         << kCvarClFov << "=" << optics_.baseFovDeg() << " (0x005EEE5C)\n"
@@ -574,9 +593,11 @@ std::string HudRuntime::formatAudit() const {
 std::string HudRuntime::formatAnchors() const {
     const HudScreenAnchors a = computeHudScreenAnchors(config_.viewportWidth,
                                                        config_.viewportHeight);
+    const float safeW = nonNegFinite(config_.viewportWidth);
+    const float safeH = nonNegFinite(config_.viewportHeight);
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(1)
-        << "viewport=" << config_.viewportWidth << "x" << config_.viewportHeight
+        << "viewport=" << safeW << "x" << safeH
         << " binocRes=" << (a.binocHighRes ? "hires" : "lowres")
         << "\n"
         << " hudweapon: x=" << a.hudWeapon.x << " y=" << a.hudWeapon.y
@@ -606,9 +627,10 @@ std::string HudRuntime::formatFonts() const {
         << smallFont_.fallbackMetrics().glyphHeight
         << " adv=" << smallFont_.fallbackMetrics().advanceX
         << " line=" << smallFont_.fallbackMetrics().lineSpacing << "\n"
-        << "config.font=" << config_.font.glyphWidth << "x" << config_.font.glyphHeight
-        << " adv=" << config_.font.advanceX
-        << " line=" << config_.font.lineSpacing
+        << "config.font=" << nonNegFinite(config_.font.glyphWidth) << "x"
+        << nonNegFinite(config_.font.glyphHeight)
+        << " adv=" << nonNegFinite(config_.font.advanceX)
+        << " line=" << nonNegFinite(config_.font.lineSpacing)
         << " catalogSprites=" << catalog_.size();
     return oss.str();
 }
@@ -716,7 +738,7 @@ std::string HudRuntime::formatRadar() const {
     oss << std::fixed << std::setprecision(1)
         << "cl_hud=" << (config_.clHud ? 1 : 0)
         << " showRadarDisc=" << (config_.showRadarDisc ? 1 : 0)
-        << " range=" << config_.radarRange
+        << " range=" << nonNegFinite(config_.radarRange)
         << " cl_showwind=" << (config_.clShowWind ? 1 : 0)
         << " tsu_key=" << (showTsuKeyLegend_ ? 1 : 0)
         << " sprites=" << present << "/" << total;
@@ -729,7 +751,7 @@ std::string HudRuntime::formatRadar() const {
 std::string HudRuntime::formatEquipment() const {
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(2)
-        << "cl_huddepth=" << clHudDepth_
+        << "cl_huddepth=" << finiteOr(clHudDepth_)
         << " cl_lgunimage=" << (config_.clLgunImage ? 1 : 0)
         << " cl_fov=" << optics_.baseFovDeg()
         << " tsu_key=" << (showTsuKeyLegend_ ? 1 : 0)

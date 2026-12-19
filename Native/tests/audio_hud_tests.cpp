@@ -8899,6 +8899,74 @@ object HexDino
         check(allFinite,
               "buildGameInfoPanel emits finite bounds and text coords on bad metrics/stats");
     }
+
+    // HudRuntime hardening: setHudDepth, NaN health reset, partial bad dialog font,
+    // and diagnostic formatter sanitization on mutated config fields.
+    {
+        pp::hud::HudRuntime rt;
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float posInf = std::numeric_limits<float>::infinity();
+        rt.setHudDepth(nanVal);
+        check(rt.hudDepth() == 0.0f, "HudRuntime::setHudDepth sanitizes NaN to 0.0");
+        rt.setHudDepth(posInf);
+        check(rt.hudDepth() == 0.0f, "HudRuntime::setHudDepth sanitizes +Inf to 0.0");
+        rt.setHudDepth(1.5f);
+        check(std::fabs(rt.hudDepth() - 1.5f) < 1e-4f,
+              "HudRuntime::setHudDepth preserves finite values");
+
+        // NaN health must trigger dead-player reset (clear optics/callbox/pending equip).
+        rt.executeConsoleCommand("usebinoculars 1");
+        rt.executeConsoleCommand("callbox on");
+        rt.executeConsoleCommand("usebait");
+        pp::hud::HudSnapshot nanHealthSnap;
+        nanHealthSnap.vitals.health = nanVal;
+        const pp::hud::HudFrameOutput deadOut = rt.update(nanHealthSnap, 0.1);
+        check(rt.optics().mode() == pp::hud::OpticsMode::None,
+              "HudRuntime::update clears optics when health is NaN");
+        check(!rt.callBox().isEquipped(),
+              "HudRuntime::update unequips callbox when health is NaN");
+        check(deadOut.equipmentUseEvents.empty(),
+              "HudRuntime::update clears pending equipment events when health is NaN");
+
+        // Partial bad dialog font (valid glyphWidth, bad height/advanceX/lineSpacing).
+        pp::hud::HudSnapshot aliveSnap;
+        aliveSnap.vitals.health = 100.0f;
+        pp::hud::HudRuntimeInputs badDialogInputs;
+        badDialogInputs.showGameInfoDialog = true;
+        badDialogInputs.dialogContent.title = "PARTIAL";
+        badDialogInputs.dialogContent.bodyLines = {"Hello world"};
+        badDialogInputs.dialogContent.font.glyphWidth = 7.0f;
+        badDialogInputs.dialogContent.font.glyphHeight = -4.0f;
+        badDialogInputs.dialogContent.font.advanceX = nanVal;
+        badDialogInputs.dialogContent.font.lineSpacing = posInf;
+        const pp::hud::HudFrameOutput dlgOut = rt.update(aliveSnap, 0.1, badDialogInputs);
+        bool dlgFinite = dlgOut.hasDialogPanel &&
+                         std::isfinite(dlgOut.dialogPanel.bounds.w) &&
+                         std::isfinite(dlgOut.dialogPanel.bounds.h);
+        for (const auto& t : dlgOut.dialogPanel.texts) {
+            if (!std::isfinite(t.x) || !std::isfinite(t.y)) dlgFinite = false;
+        }
+        check(dlgFinite,
+              "HudRuntime::update sanitizes partial bad dialogContent.font fields");
+
+        // Mutated config fields must not leak nan/inf/negative values into formatters.
+        rt.config().viewportWidth = nanVal;
+        rt.config().viewportHeight = -10.0f;
+        rt.config().radarRange = posInf;
+        rt.config().font.glyphWidth = -2.0f;
+        rt.config().font.glyphHeight = nanVal;
+        rt.config().font.advanceX = posInf;
+        rt.config().font.lineSpacing = -8.0f;
+        const std::string anchorsStr = rt.formatAnchors();
+        const std::string fontsStr = rt.formatFonts();
+        const std::string radarStr = rt.formatRadar();
+        check(anchorsStr.find("viewport=0.0x0.0") != std::string::npos,
+              "HudRuntime::formatAnchors sanitizes non-finite/negative viewport");
+        check(fontsStr.find("config.font=0.00x0.00 adv=0.00 line=0.00") != std::string::npos,
+              "HudRuntime::formatFonts sanitizes non-finite/negative config.font");
+        check(radarStr.find("range=0.0") != std::string::npos,
+              "HudRuntime::formatRadar sanitizes non-finite radarRange");
+    }
 }
 
 int main(int argc, char** argv) {

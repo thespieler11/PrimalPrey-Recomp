@@ -6,6 +6,7 @@
 #include "hud/hud_optics.hpp"
 #include "hud/hud_screens.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -103,7 +104,7 @@ public:
     //   "usestasismine" / "usebait" -> queued EquipmentUseKind drained in update()
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
-    void setHudDepth(float depth) noexcept { clHudDepth_ = depth; }
+    void setHudDepth(float depth) noexcept { clHudDepth_ = std::isfinite(depth) ? depth : 0.0f; }
     float hudDepth() const noexcept { return clHudDepth_; }
 
     void setShowTsuKeyLegend(bool show) noexcept { showTsuKeyLegend_ = show; }
