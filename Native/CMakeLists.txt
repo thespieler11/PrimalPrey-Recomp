@@ -616,3 +616,67 @@ if(BUILD_TESTING)
         add_test(NAME projectiles_corpus COMMAND PreyProjectilesTests --sss "${PREY_SSS_ROOT}")
     endif()
 endif()
+
+# M5 portable Audio mixer/cue table and HUD layout model tests
+option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" OFF)
+if(BUILD_TESTING)
+    add_executable(PreyAudioHudTests
+        tests/audio_hud_tests.cpp
+        audio/audio_bus.cpp
+        audio/audio_hud_session.cpp
+        audio/audio_mixer.cpp
+        audio/hud_audio_bridge.cpp
+        audio/script_audio.cpp
+        audio/sound_runtime.cpp
+        audio/sound_scene.cpp
+        audio/wasapi_backend.cpp
+        audio/weather_audio.cpp
+        hud/hud_callbox.cpp
+        hud/hud_font.cpp
+        hud/hud_layout.cpp
+        hud/hud_optics.cpp
+        hud/hud_runtime.cpp
+        hud/hud_screens.cpp)
+    target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
+    if(WIN32)
+        target_compile_definitions(PreyAudioHudTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+        if(PREY_AUDIO_ENABLE_WASAPI)
+            target_compile_definitions(PreyAudioHudTests PRIVATE PP_AUDIO_ENABLE_WASAPI=1)
+            target_link_libraries(PreyAudioHudTests PRIVATE ole32 uuid)
+        endif()
+    endif()
+    if(MSVC)
+        target_compile_options(PreyAudioHudTests PRIVATE /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(PreyAudioHudTests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME audio_hud_synthetic COMMAND PreyAudioHudTests)
+    if(PREY_WAVE_ROOT AND PREY_SSS_ROOT AND PREY_TEXTURE_ROOT)
+        add_test(NAME audio_hud_corpus COMMAND PreyAudioHudTests
+            --waves "${PREY_WAVE_ROOT}"
+            --sss "${PREY_SSS_ROOT}"
+            --textures "${PREY_TEXTURE_ROOT}")
+        set_tests_properties(audio_hud_corpus PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(WIN32)
+        add_library(PreyAudioWasapiCheck STATIC
+            audio/audio_mixer.cpp
+            audio/wasapi_backend.cpp)
+        target_link_libraries(PreyAudioWasapiCheck PRIVATE PreyCore ole32 uuid)
+        target_compile_definitions(PreyAudioWasapiCheck PRIVATE
+            WIN32_LEAN_AND_MEAN NOMINMAX PP_AUDIO_ENABLE_WASAPI=1)
+        if(MSVC)
+            target_compile_options(PreyAudioWasapiCheck PRIVATE /fp:strict)
+        endif()
+
+        add_executable(PreyAudioWasapiSmoke tests/audio_hud_tests.cpp)
+        target_link_libraries(PreyAudioWasapiSmoke PRIVATE PreyAudioWasapiCheck PreyCore ole32 uuid)
+        target_compile_definitions(PreyAudioWasapiSmoke PRIVATE
+            WIN32_LEAN_AND_MEAN NOMINMAX PP_AUDIO_ENABLE_WASAPI=1 PP_AUDIO_WASAPI_SMOKE_ONLY=1)
+        if(MSVC)
+            target_compile_options(PreyAudioWasapiSmoke PRIVATE /fp:strict)
+        endif()
+        add_test(NAME audio_hud_wasapi_smoke COMMAND PreyAudioWasapiSmoke)
+    endif()
+endif()
