@@ -2612,6 +2612,29 @@ void testHudOptics() {
               "rangefinder throttle resets window from last sample tick");
     }
 
+    // SDECrosshair::vtable[1] (0x0043FB67) init defaults, vtable[5]/[7]/[9]/[11],
+    // and SDEDinoBait/SDEStasisMine::vtable[5] (0x00441EE3 / 0x0044319A).
+    {
+        auto ch = initCrosshairState();
+        check(std::string_view(ch.modelSource) == "ModelFiles" &&
+                  std::string_view(ch.modelClass) == "Weapons" &&
+                  std::string_view(ch.modelName) == "Crosshair" &&
+                  std::string_view(ch.initialAnim) == "Normal",
+              "initCrosshairState matches ModelFiles/Weapons/Crosshair & Normal anim");
+        check(ch.modelScale == 16.0f && ch.defaultAlpha == 1.0f &&
+                  ch.handle == -1 && isCrosshairFlagActive(ch.flags) &&
+                  ch.slotA4 == 0u && ch.slotA8 == 0u,
+              "initCrosshairState matches scale 16.0f, alpha 1.0f, handle -1, active flag");
+        ch.setSlotA4(0x1234u);
+        ch.setSlotA8(0x5678u);
+        check(ch.slotA4 == 0x1234u && ch.slotA8 == 0x5678u,
+              "CrosshairInitState slotA4/slotA8 setters mirror vtable[7]/[9]");
+        check(computeCrosshairVtable5() == 0 &&
+                  computeDeployableVtable5() == 1 &&
+                  !isEquipSharedVtable11(),
+              "crosshair/deployable vtable[5] (0 vs 1) and shared vtable[11] (false)");
+    }
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

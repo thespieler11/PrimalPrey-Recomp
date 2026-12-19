@@ -1774,3 +1774,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 95)
 - Build `2486` (`Run-AudioHud.ps1 -Action build -Num 2486`): built Release x64 targets cleanly (`Exit=0`, `6.22s`).
 - Full CTest `2487` (no filter, 82 tests): `82/82` passed (`100%`, `20.25 sec`, `Exit=0`).
+
+## Implemented (Turn 96)
+
+### 1. Crosshair Init & Vtable[5]/[7]/[9]/[11] Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDECrosshair::vtable[1]` (`0x0043FB67..0x0043FCCC`):
+  - Added `kCrosshairModelSource = "ModelFiles"` (`0x005F1B0C`), `kCrosshairModelClass = "Weapons"` (`0x005F1B04`), `kCrosshairModelName = "Crosshair"` (`0x005F1AF8`), `kCrosshairInitialAnim = "Normal"` (`0x005F1B18`).
+  - Added `kCrosshairInitModelScale = 16.0f` (`0x41800000` at `0x0043FBF2`), `kCrosshairInitDefaultAlpha = 1.0f` (`0x3F800000` at `0x0043FC9B`, `[this + 0x50]`), `kCrosshairInitInvalidHandle = -1` (`0xFFFFFFFF` at `0x0043FC37`, `[this + 0x5c]`).
+  - Added `CrosshairInitState` and `initCrosshairState()` including `slotA4`/`slotA8` setters mirroring `SDECrosshair::vtable[7]` (`0x00441880..0x0044189D`) and `SDECrosshair::vtable[9]` (`0x004418A0..0x004418BD`).
+- Grounded `SDECrosshair::vtable[5]` (`0x00441860`, returns `0`), `SDEDinoBait::vtable[5]` (`0x00441EE3`, returns `1`), `SDEStasisMine::vtable[5]` (`0x0044319A`, returns `1`), and shared `vtable[11]` (`0x0043F820`, returns `false`): added `computeCrosshairVtable5()`, `computeDeployableVtable5()`, and `isEquipSharedVtable11()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `initCrosshairState()` strings, scale/alpha/handle/active-flag defaults, `slotA4`/`slotA8` setters, `computeCrosshairVtable5() == 0`, `computeDeployableVtable5() == 1`, and `!isEquipSharedVtable11()`.
+
+## Verification (Turn 96)
+- Build `2488` (`Run-AudioHud.ps1 -Action build -Num 2488`): built Release x64 targets cleanly (`Exit=0`, `6.16s`).
+- Full CTest `2489` (no filter, 82 tests): `82/82` passed (`100%`, `20.34 sec`, `Exit=0`).

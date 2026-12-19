@@ -85,17 +85,60 @@ inline constexpr const char* kDeployableItemUsedDialog = "screens.scr:itemuseddi
 inline constexpr std::uint32_t kDeployableItemUsedDialogMs = 5000u;
 inline constexpr int kDinoBaitMaxCount = 3;
 
-// Crosshair rangefinder & flag constants grounded in PrimalPrey.exe
-// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// Crosshair init, vtable[5]/[7]/[9]/[11], and rangefinder/flag constants
+// grounded in PrimalPrey.exe (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDECrosshair::vtable[1]  (0x0043FB67..0x0043FCCC):
+//     0x0043FB9A..0x0043FBA4: "ModelFiles" (0x005F1B0C), "Weapons" (0x005F1B04),
+//                             "Crosshair" (0x005F1AF8).
+//     0x0043FBF2: model scale 16.0f (0x41800000).
+//     0x0043FC08: initial animation "Normal" (0x005F1B18).
+//     0x0043FC37: [this + 0x5c] = -1 (0xFFFFFFFF).
+//     0x0043FC9B: [this + 0x50] = 1.0f (0x3F800000).
+//     0x0043FCCC: [this + 0x14] = 1 (active flag).
+// - SDECrosshair::vtable[5]  (0x00441860..0x00441873): returns 0.
+// - SDECrosshair::vtable[7]  (0x00441880..0x0044189D): sets [this + 0xa4].
+// - SDECrosshair::vtable[9]  (0x004418A0..0x004418BD): sets [this + 0xa8].
+// - Shared vtable[11]        (0x0043F820..0x0043F833): returns false (xor al, al)
+//                            across SDECrosshair, SDEDinoBait, SDEMap (+9 more).
+// - SDEDinoBait::vtable[5]   (0x00441EE3..0x00441EF9): returns 1.
+// - SDEStasisMine::vtable[5] (0x0044319A..0x004431B0): returns 1.
 // - SDECrosshair::vtable[13] (0x004400E9..0x00440104): returns (([this + 0x14] & 1) != 0).
 // - SDECrosshair::vtable[14] (0x004413AD..0x0044151C):
 //     0x0044143D: writes sentinel -1.0f (0xBF800000) to out-distance before check.
 //     0x00441443..0x00441452: skips raycast if nowMs <= lastTickMs + 0xFA (250 ms).
 //     0x004414EB: max rangefinder ray distance 1024.0f (0x44800000).
+inline constexpr const char* kCrosshairModelSource = "ModelFiles";
+inline constexpr const char* kCrosshairModelClass = "Weapons";
+inline constexpr const char* kCrosshairModelName = "Crosshair";
+inline constexpr const char* kCrosshairInitialAnim = "Normal";
+inline constexpr float kCrosshairInitModelScale = 16.0f;
+inline constexpr float kCrosshairInitDefaultAlpha = 1.0f;
+inline constexpr int kCrosshairInitInvalidHandle = -1;
 inline constexpr std::uint32_t kCrosshairFlagActive = 0x01u;
 inline constexpr std::uint32_t kCrosshairRangefinderThrottleMs = 250u;
 inline constexpr float kCrosshairRangefinderMaxDistance = 1024.0f;
 inline constexpr float kCrosshairRangefinderNoTarget = -1.0f;
+
+struct CrosshairInitState {
+    const char* modelSource = kCrosshairModelSource;
+    const char* modelClass = kCrosshairModelClass;
+    const char* modelName = kCrosshairModelName;
+    const char* initialAnim = kCrosshairInitialAnim;
+    float modelScale = kCrosshairInitModelScale;      // 0x0043FBF2
+    float defaultAlpha = kCrosshairInitDefaultAlpha;  // [this + 0x50], 0x0043FC9B
+    int handle = kCrosshairInitInvalidHandle;         // [this + 0x5c], 0x0043FC37
+    std::uint32_t flags = kCrosshairFlagActive;       // [this + 0x14], 0x0043FCCC
+    std::uint32_t slotA4 = 0;                         // [this + 0xa4], vtable[7]
+    std::uint32_t slotA8 = 0;                         // [this + 0xa8], vtable[9]
+
+    void setSlotA4(std::uint32_t value) noexcept { slotA4 = value; }
+    void setSlotA8(std::uint32_t value) noexcept { slotA8 = value; }
+};
+
+CrosshairInitState initCrosshairState() noexcept;
+int computeCrosshairVtable5() noexcept;
+int computeDeployableVtable5() noexcept;
+bool isEquipSharedVtable11() noexcept;
 
 struct CrosshairRangefinderThrottle {
     bool initialized = false;

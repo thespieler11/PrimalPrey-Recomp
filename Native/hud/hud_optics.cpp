@@ -195,6 +195,38 @@ DeployableUseResult tryConsumeDeployableItem(int& remainingCount,
     return result;
 }
 
+CrosshairInitState initCrosshairState() noexcept {
+    // Mirrors SDECrosshair::vtable[1] (0x0043FB67..0x0043FCCC).
+    CrosshairInitState state;
+    state.modelSource = kCrosshairModelSource;
+    state.modelClass = kCrosshairModelClass;
+    state.modelName = kCrosshairModelName;
+    state.initialAnim = kCrosshairInitialAnim;
+    state.modelScale = kCrosshairInitModelScale;
+    state.defaultAlpha = kCrosshairInitDefaultAlpha;
+    state.handle = kCrosshairInitInvalidHandle;
+    state.flags = kCrosshairFlagActive;
+    state.slotA4 = 0;
+    state.slotA8 = 0;
+    return state;
+}
+
+int computeCrosshairVtable5() noexcept {
+    // Mirrors SDECrosshair::vtable[5] (0x00441860..0x00441873).
+    return 0;
+}
+
+int computeDeployableVtable5() noexcept {
+    // Mirrors SDEDinoBait::vtable[5] (0x00441EE3..0x00441EF9) and
+    // SDEStasisMine::vtable[5] (0x0044319A..0x004431B0).
+    return 1;
+}
+
+bool isEquipSharedVtable11() noexcept {
+    // Mirrors shared vtable[11] (0x0043F820..0x0043F833).
+    return false;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)
