@@ -32375,6 +32375,25 @@ static void testWin32WindowAdapterFullscreenBorderlessToggle() {
     CHECK(host.host().driver().controller().shell().display().width == 1280);
     CHECK(host.host().driver().controller().shell().display().height == 720);
 
+    // Manual OS resize in Windowed mode must sync lastApplied/savedWindowed so
+    // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
+    const std::size_t appliesBeforeResize = adapter.displayApplyCount();
+    adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1600, 900));
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+    CHECK(adapter.savedWindowedWidth() == 1600);
+    CHECK(adapter.savedWindowedHeight() == 900);
+    CHECK(!adapter.syncDisplayIfChanged(host.host().driver().controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == appliesBeforeResize);
+
+    // Borderless round-trip after manual resize restores 1600x900.
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.toggleFullscreenBorderless(false));
+    CHECK(adapter.lastDisplayMode() == DisplayMode::Windowed);
+    CHECK(adapter.lastAppliedWidth() == 1600);
+    CHECK(adapter.lastAppliedHeight() == 900);
+
     adapter.destroy();
     host.shutdown(false);
 }

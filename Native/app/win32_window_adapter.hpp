@@ -73,6 +73,27 @@ public:
         if (attachedHost_ != nullptr) {
             res = attachedHost_->dispatchWindowMessage(msg, wParam, lParam);
         }
+        if (res.sizeChanged && !res.minimized && res.width > 0 && res.height > 0) {
+            // Keep applied dimensions in sync with OS-driven WM_SIZE resizes so
+            // syncDisplayIfChanged() does not call SetWindowPos and snap the window back.
+            if (attachedHost_ != nullptr) {
+                const DisplayConfig clean = sanitizeDisplayConfig(
+                    attachedHost_->host().driver().controller().shell().display());
+                lastAppliedWidth_ = clean.width;
+                lastAppliedHeight_ = clean.height;
+                if (clean.mode == DisplayMode::Windowed && clean.width > 0 && clean.height > 0) {
+                    savedWindowedWidth_ = clean.width;
+                    savedWindowedHeight_ = clean.height;
+                }
+            } else {
+                lastAppliedWidth_ = res.width;
+                lastAppliedHeight_ = res.height;
+                if (lastDisplayMode_ == DisplayMode::Windowed) {
+                    savedWindowedWidth_ = res.width;
+                    savedWindowedHeight_ = res.height;
+                }
+            }
+        }
         if (res.dpiChanged) {
             const std::int32_t nextDpi = res.dpiX > 0 ? res.dpiX : res.dpiY;
             if (nextDpi > 0) {
