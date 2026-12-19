@@ -1063,7 +1063,7 @@ inline DinoVocalTimerStepResult stepDinoVocalTimer(
     float volumeRand01,
     float intervalRand01) noexcept {
     DinoVocalTimerStepResult out{};
-    if (!state.active || !std::isfinite(dtSec)) {
+    if (!state.active || !std::isfinite(dtSec) || dtSec <= 0.0f) {
         return out;
     }
     const double scaledDtMs = static_cast<double>(dtSec) * static_cast<double>(kStockDinoMsScale);

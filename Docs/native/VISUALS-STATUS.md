@@ -71,13 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4597`: `Exit=0`, `Elapsed=7.07s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4598`: **81/81 passed (100%)** in `21.65s` (`Exit=0 Elapsed=21.73`).
-- Hardened deployable equipment, shrink-arc elapsed time, and dino step-frame cursor bounds:
-  - `equip_visuals.hpp`: changed `evaluateStasisMineDeploy` to clamp `remainingCount <= 0` (preventing negative infinite deploys and `INT32_MIN` underflow) and reset negative/non-finite `arcElapsedSec` before advancing in `ShrinkArcVisualState::step`.
-  - `water_anim.hpp`: widened `evaluateStepFramesForCursor` frame-index comparison to `int64_t` so `frameIndex > INT32_MAX` cannot wrap negative and trigger falsely.
-  - `visual_parity_tests.cpp`: added `testEquipDeployAndStepFrameCursorSanitizationSynthetic()`.
-- Previous: Build `4594` / full CTest `4595` (**81/81 passed**, `21.37s`) — hardened dino vocal timer and look-track angle helpers against integer/float overflow.
+- Build `4603`: `Exit=0`, `Elapsed=6.94s` (`PreyVisualParityTests` rebuilt cleanly; prior build `4601`: `Exit=0`, `Elapsed=7.14s`).
+- Full CTest `4604`: **81/81 passed (100%)** in `20.95s` (`Exit=0 Elapsed=21.02`).
+- Hardened deployable bait/mine state and dino vocal timer:
+  - `equip_visuals.hpp`: fixed `evaluateDinoBaitDeploy` to decrement `remainingAfter` when `remainingCount > 0` and clamp `remainingAfter` to `0` when `remainingCount <= 0` (matching `evaluateStasisMineDeploy`), updated `DinoBaitVisualState::deploy()` to assign `res.remainingAfter`, clamped negative `initialCount` to `0` in `DinoBaitVisualState::reset` / `StasisMineVisualState::reset`, and saturated `StasisMineVisualState::deployedCount` at `INT32_MAX`.
+  - `water_anim.hpp`: rejected negative `dtSec` (`dtSec <= 0.0f`) in `stepDinoVocalTimer` so backward dt cannot inflate vocal timers.
+  - `visual_parity_tests.cpp`: added `testDinoBaitDeployAndVocalTimerSanitizationSynthetic()` and aligned `testEquipDeployParitySynthetic()` with clamped `remainingAfter == 0`.
+- Previous: Build `4597` / full CTest `4598` (**81/81 passed**, `21.65s`) — hardened stasis mine deploy, shrink arc timer, and step-frame cursor bounds.
 - Prior: Build `4590` / full CTest `4591` (**81/81 passed**, `21.24s`) — sanitized weather simulation drift/wind, render descriptor output, thunder cue gating, and box wrap helpers.
 - Prior: Build `4586` / full CTest `4587` (**81/81 passed**, `20.45s`) — sanitized draw-batcher camera distances, flora billboard alpha, and dino effective speed.
 - Prior: Build `4582` / full CTest `4583` (**81/81 passed**, `20.55s`) — sanitized equip and model submission camera distances.

@@ -981,11 +981,12 @@ struct EquipDeployResult {
 
 inline constexpr EquipDeployResult evaluateDinoBaitDeploy(std::int32_t remainingCount) noexcept {
     EquipDeployResult out{};
-    out.remainingAfter = remainingCount;
     if (remainingCount <= 0) {
+        out.remainingAfter = 0;
         return out;
     }
     out.deployed = true;
+    out.remainingAfter = remainingCount - 1;
     out.slotIndex = kStockDinoBaitMaxSlots - remainingCount;
     out.forwardDistance = kStockEquipDeployForwardDistance;
     out.dropParam = kStockDinoBaitDropParam;
@@ -1290,8 +1291,8 @@ struct DinoBaitVisualState {
 
     EquipDeployResult deploy() noexcept {
         const EquipDeployResult res = evaluateDinoBaitDeploy(remainingCount);
+        remainingCount = res.remainingAfter;
         if (res.deployed) {
-            --remainingCount;
             if (res.slotIndex >= 0 && res.slotIndex < kStockDinoBaitMaxSlots) {
                 slotDeployed[static_cast<std::size_t>(res.slotIndex)] = true;
             }
@@ -1311,7 +1312,7 @@ struct DinoBaitVisualState {
     }
 
     void reset(std::int32_t initialCount = kStockDinoBaitMaxSlots) noexcept {
-        remainingCount = initialCount;
+        remainingCount = (initialCount > 0) ? initialCount : 0;
         slotDeployed.fill(false);
         lastSlotIndex = -1;
         lastForwardDistance = 0.0f;
@@ -1337,7 +1338,9 @@ struct StasisMineVisualState {
         const EquipDeployResult res = evaluateStasisMineDeploy(remainingCount);
         remainingCount = res.remainingAfter;
         if (res.deployed) {
-            ++deployedCount;
+            if (deployedCount < std::numeric_limits<std::int32_t>::max()) {
+                ++deployedCount;
+            }
             lastSoundKey = kStockStasisMineBeepSound;
         } else if (res.showUsedDialog) {
             showingUsedDialog = true;
@@ -1397,7 +1400,7 @@ struct StasisMineVisualState {
     }
 
     void reset(std::int32_t initialCount = kStockDinoBaitMaxSlots) noexcept {
-        remainingCount = initialCount;
+        remainingCount = (initialCount > 0) ? initialCount : 0;
         deployedCount = 0;
         showingUsedDialog = false;
         usedDialogRemainingMs = 0u;

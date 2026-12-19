@@ -6410,7 +6410,7 @@ void testEquipDeployParitySynthetic() {
           "SDEDinoBait deploy does nothing when remaining <= 0");
 
     const EquipDeployResult baitNeg = evaluateDinoBaitDeploy(-1);
-    check(!baitNeg.deployed && baitNeg.remainingAfter == -1,
+    check(!baitNeg.deployed && baitNeg.remainingAfter == 0,
           "SDEDinoBait deploy rejects negative remaining count");
 
     const EquipDeployResult bait3 = evaluateDinoBaitDeploy(3);
@@ -11226,6 +11226,57 @@ void testEquipDeployAndStepFrameCursorSanitizationSynthetic() {
           "evaluateStepFramesForCursor does not wrap frameIndex > INT32_MAX into a false trigger");
 }
 
+void testDinoBaitDeployAndVocalTimerSanitizationSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. evaluateDinoBaitDeploy decrements remainingAfter on success and clamps <= 0 to 0.
+    const auto ok = evaluateDinoBaitDeploy(3);
+    check(ok.deployed && ok.slotIndex == 0 && ok.remainingAfter == 2,
+          "evaluateDinoBaitDeploy(3) returns deployed=true, slotIndex=0, remainingAfter=2");
+    const auto zero = evaluateDinoBaitDeploy(0);
+    check(!zero.deployed && zero.remainingAfter == 0,
+          "evaluateDinoBaitDeploy(0) returns deployed=false, remainingAfter=0");
+    const auto neg = evaluateDinoBaitDeploy(-5);
+    check(!neg.deployed && neg.remainingAfter == 0,
+          "evaluateDinoBaitDeploy(-5) clamps remainingAfter to 0");
+
+    // 2. DinoBaitVisualState::reset clamps negative initialCount to 0 and deploy uses remainingAfter.
+    DinoBaitVisualState bait{};
+    bait.reset(-2);
+    check(bait.remainingCount == 0, "DinoBaitVisualState::reset(-2) clamps remainingCount to 0");
+    bait.reset(2);
+    const auto b1 = bait.deploy();
+    check(b1.deployed && bait.remainingCount == 1 && b1.remainingAfter == 1,
+          "DinoBaitVisualState::deploy decrements remainingCount via remainingAfter");
+    const auto b2 = bait.deploy();
+    check(b2.deployed && bait.remainingCount == 0 && b2.remainingAfter == 0,
+          "DinoBaitVisualState::deploy reaches 0 cleanly");
+    const auto b3 = bait.deploy();
+    check(!b3.deployed && bait.remainingCount == 0,
+          "DinoBaitVisualState::deploy refuses deploy at 0");
+
+    // 3. StasisMineVisualState::reset clamps negative initialCount and saturates deployedCount.
+    StasisMineVisualState mine{};
+    mine.reset(-3);
+    check(mine.remainingCount == 0, "StasisMineVisualState::reset(-3) clamps remainingCount to 0");
+    mine.reset(1);
+    mine.deployedCount = std::numeric_limits<std::int32_t>::max();
+    const auto m1 = mine.deploy();
+    check(m1.deployed && mine.remainingCount == 0 &&
+              mine.deployedCount == std::numeric_limits<std::int32_t>::max(),
+          "StasisMineVisualState::deploy saturates deployedCount at INT32_MAX");
+
+    // 4. stepDinoVocalTimer ignores negative dtSec instead of inflating timers.
+    DinoVocalTimerState vocal{};
+    vocal.active = true;
+    vocal.nextIntervalMs = 500;
+    vocal.remainingDurationMs = 1500;
+    const auto res = stepDinoVocalTimer(vocal, -2.0f, 1.0f, 0.5f, 0.5f);
+    check(!res.triggeredSound && !res.ended && vocal.active &&
+              vocal.nextIntervalMs == 500 && vocal.remainingDurationMs == 1500,
+          "stepDinoVocalTimer ignores negative dtSec");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11362,6 +11413,7 @@ int main(int argc, char** argv) {
         testWeatherStateAndThunderSanitizationSynthetic();
         testDinoVocalTimerAndLookTrackSanitizationSynthetic();
         testEquipDeployAndStepFrameCursorSanitizationSynthetic();
+        testDinoBaitDeployAndVocalTimerSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
