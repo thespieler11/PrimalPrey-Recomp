@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5465` (`Run-AppShell.ps1 -Action build -Num 5465`): `Exit=0`, `10.38s` (prior: `5461` caught `isKeyDown` -> `hasKey` typo; `5462` built clean; `5463`–`5464` caught `version=1` counted as ignored under `[unknownSection]` in noisy INI test).
-- Full CTest `5466` (`Run-AppShell.ps1 -Action test -Num 5466`): `Exit=0`, `81/81` tests passed (`100%`, `22.13s` elapsed / `22.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5474` (`Run-AppShell.ps1 -Action build -Num 5474`): `Exit=0`, `10.45s` (prior: `5471` built clean; `5472`–`5473` caught `" | LiveHunt"` vs `" || LiveHunt"` separator in `formatFrameDiagnostics` assertion).
+- Full CTest `5475` (`Run-AppShell.ps1 -Action test -Num 5475`): `Exit=0`, `81/81` tests passed (`100%`, `20.29s` elapsed / `20.23s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_SETFOCUS`/`WM_KILLFOCUS` interleaving with `WM_SIZE` minimize/restore and `formatFrameDiagnostics` output stability.
-2. Add a `shell_hud_bridge.hpp` + `settings_menu_model.hpp` test verifying `formatShellHudStatusLine` and `formatPauseSettingsFooter` when `aspectOverride`, `nearClip`, and `farClip` are modified together.
-3. Add a `contract_catalog.hpp` + `briefing_card.hpp` test verifying `filterContractsBySpecies` and `filterTrophyHunts` combined with `buildBriefingCard` and `formatBriefingCardText` on multi-objective synthetic entries.
+1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `chooseClosestDisplayMode` with ultrawide/portrait aspect candidates and `formatShutdownSummary` across `saved`, `skipped`, and `failed` states.
+2. Add a `shell_input_prompt_hints.hpp` + `shell_hud_bridge.hpp` test verifying `buildWeaponSlotPromptHints` / `formatWeaponSlotPromptBar` when slots `1..6` include unbound (`None`) actions across keyboard and gamepad families.
+3. Add a `field_session_bridge.hpp` + `shell_session_driver.hpp` test verifying `advanceAppShellWithZoneWalkSession` transitions cleanly to `TrophySummary` on mission completion with `PauseSnapshot` cleared.

@@ -14609,6 +14609,279 @@ void testAudioCueHistoryFormattingLoadRetriesAndTeardown() {
     (void)noopStep;
 }
 
+void testWin32FocusMinimizeInterleavingAndDiagnosticsStability() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Win32WindowPump interleaving WM_SETFOCUS / WM_KILLFOCUS with WM_SIZE minimize/restore.
+    {
+        Win32WindowPump pump;
+        CHECK(pump.isFocused());
+
+        // Hold W and add pointer delta while focused.
+        CHECK(pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0).handled);
+        pump.accumulator().addRawMouseDelta(14.0f, -6.0f);
+
+        // Minimize while unfocused: WM_KILLFOCUS clears keys & raw delta; WM_SIZE sets minimized flag.
+        CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0, 0).handled);
+        CHECK(!pump.isFocused());
+        const auto minRes = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+
+        const RawFrameInput minFrame = pump.consumeFrameInput();
+        CHECK(!minFrame.focused);
+        CHECK(minFrame.keyMask == 0);
+        CHECK(approxEq(minFrame.mouseDeltaX, 0.0f, 1e-6f));
+        CHECK(approxEq(minFrame.mouseDeltaY, 0.0f, 1e-6f));
+
+        // Restore with WM_SIZE then regain focus with WM_SETFOCUS.
+        const std::intptr_t lParam1600x900 = (static_cast<std::intptr_t>(900) << 16) | 1600;
+        const auto restRes = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1600x900);
+        CHECK(restRes.handled && restRes.sizeChanged && !restRes.minimized);
+        CHECK(restRes.width == 1600 && restRes.height == 900);
+        CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+        CHECK(pump.isFocused());
+
+        const RawFrameInput restFrame = pump.consumeFrameInput();
+        CHECK(restFrame.focused);
+        CHECK(restFrame.keyMask == 0);
+    }
+
+    // 2. AppShellWin32Host focus/minimize interleaving and formatFrameDiagnostics stability.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell_focus_min", "--width=1280", "--height=720", "--refresh=120", "--no-vsync"};
+        CHECK(host.startup(5, argv).ok);
+        CHECK(!host.isMinimized());
+
+        // Enter LiveHunt so focus loss exercises real input release.
+        ContractCatalogEntry c{};
+        c.selection.contractId = "focus_min_diag";
+        c.selection.title = "Focus Min Diag";
+        c.selection.zoneFile = "FocusMin.zon";
+        host.driver().controller().setCatalog({c});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        host.resetBudgetStats();
+
+        // Frame 1: steady baseline while focused.
+        const auto f1 = host.stepFrame(1.0 / 120.0, 0.004, noopStep);
+        CHECK(!f1.displayResized && !f1.displayChanged && !f1.dpiChanged);
+        const std::string d1 = host.formatFrameDiagnostics(f1);
+        CHECK(d1.find("resized=") == std::string::npos);
+        CHECK(d1.find("displayChanged=") == std::string::npos);
+        CHECK(d1.find("dpi=") == std::string::npos);
+        CHECK(d1.find("budget=0/1(") != std::string::npos);
+        CHECK(d1.find("res=1280x720@120Hz") != std::string::npos);
+
+        // Interleave key press -> WM_KILLFOCUS -> WM_SIZE(minimize) before Frame 2.
+        host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(host.isMinimized());
+
+        const auto f2 = host.stepFrame(1.0 / 120.0, 0.003, noopStep);
+        CHECK(!f2.displayResized);
+        CHECK(f2.session.controller.frame.inputReleased);
+        CHECK(host.driver().controller().shell().display().width == 1280);
+        CHECK(host.driver().controller().shell().display().height == 720);
+        const std::string d2 = host.formatFrameDiagnostics(f2);
+        CHECK(d2.find("resized=") == std::string::npos);
+        CHECK(d2.find("budget=0/2(") != std::string::npos);
+
+        // Restore to 1920x1080 and regain focus before Frame 3.
+        const std::intptr_t lParam1920x1080 = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1920x1080);
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(!host.isMinimized());
+
+        const auto f3 = host.stepFrame(1.0 / 120.0, 0.003, noopStep);
+        CHECK(f3.displayResized);
+        CHECK(f3.prevClientWidth == 1280 && f3.prevClientHeight == 720);
+        CHECK(f3.clientWidth == 1920 && f3.clientHeight == 1080);
+        const std::string d3 = host.formatFrameDiagnostics(f3);
+        CHECK(d3.find("resized=1920x1080(from 1280x720)") != std::string::npos);
+        CHECK(d3.find("res=1920x1080@120Hz") != std::string::npos);
+
+        // Frame 4: single-frame resize flag is cleared and diagnostics return to stable steady format.
+        const auto f4 = host.stepFrame(1.0 / 120.0, 0.003, noopStep);
+        CHECK(!f4.displayResized);
+        const std::string d4 = host.formatFrameDiagnostics(f4);
+        CHECK(d4.find("resized=") == std::string::npos);
+        CHECK(d4.find("budget=0/4(") != std::string::npos);
+        CHECK(d4.find("res=1920x1080@120Hz") != std::string::npos);
+        CHECK(d4.find(" || LiveHunt") != std::string::npos);
+    }
+}
+
+void testHudStatusAndPauseFooterWithAspectAndClipChanges() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_clip_aspect";
+    entry.selection.title = "Clip Aspect Test";
+    entry.selection.zoneFile = "ClipAspect.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+
+    // Modify aspectOverride, nearClip, and farClip together in the working copy.
+    driver.settingsModel().setAspectOverride(2.38889f); // ~21:9 ultrawide override
+    driver.settingsModel().setClipPlanes(0.25f, 4500.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const ShellHudViewState dirtyView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(dirtyView.hasActivePause && dirtyView.settingsOpen && dirtyView.settingsDirty);
+    CHECK(dirtyView.settingsDiffSummary.find("display.aspect_override:") != std::string::npos);
+    CHECK(dirtyView.settingsDiffSummary.find("display.near_clip:") != std::string::npos);
+    CHECK(dirtyView.settingsDiffSummary.find("display.far_clip:") != std::string::npos);
+
+    const std::string statusLine = formatShellHudStatusLine(dirtyView);
+    CHECK(statusLine.find("state=PauseMenu") != std::string::npos);
+    CHECK(statusLine.find("settings=open/dirty") != std::string::npos);
+    CHECK(statusLine.find("pending=[") != std::string::npos);
+    CHECK(statusLine.find("display.aspect_override:") != std::string::npos);
+    CHECK(statusLine.find("display.near_clip:") != std::string::npos);
+    CHECK(statusLine.find("display.far_clip:") != std::string::npos);
+
+    const std::string footer = formatPauseSettingsFooter(dirtyView);
+    CHECK(footer.find("Apply / Revert (") != std::string::npos);
+    CHECK(footer.find("display.aspect_override:") != std::string::npos);
+    CHECK(footer.find("display.near_clip:") != std::string::npos);
+    CHECK(footer.find("display.far_clip:") != std::string::npos);
+
+    // Reverting clears dirty flag and removes pending diff from both status line and footer.
+    driver.settingsModel().revert();
+    CHECK(!driver.settingsModel().isDirty());
+    const ShellHudViewState revertedView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(revertedView.settingsDiffSummary.empty());
+    CHECK(formatShellHudStatusLine(revertedView).find("pending=[") == std::string::npos);
+    CHECK(formatPauseSettingsFooter(revertedView).find("Apply / Revert") == std::string::npos);
+
+    // Modifying again and applying commits aspectOverride/nearClip/farClip to AppShell display config.
+    driver.settingsModel().setAspectOverride(2.5f);
+    driver.settingsModel().setClipPlanes(0.5f, 3200.0f);
+    CHECK(driver.applySettings());
+    CHECK(!driver.settingsModel().isDirty());
+
+    const DisplayConfig& liveDisp = driver.controller().shell().display();
+    CHECK(approxEq(liveDisp.aspectOverride, 2.5f, 1e-4f));
+    CHECK(approxEq(liveDisp.aspectRatio(), 2.5f, 1e-4f));
+    CHECK(approxEq(liveDisp.nearClip, 0.5f, 1e-4f));
+    CHECK(approxEq(liveDisp.farClip, 3200.0f, 1e-4f));
+    const ShellHudViewState cleanView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(formatShellHudStatusLine(cleanView).find("settings=open/clean") != std::string::npos);
+    CHECK(formatPauseSettingsFooter(cleanView).find("Apply / Revert") == std::string::npos);
+}
+
+void testContractCatalogFilteringAndBriefingCardMultiObjective() {
+    using namespace pp::app;
+
+    auto makeEntry = [](
+        const char* id,
+        const char* title,
+        const char* zone,
+        const char* species,
+        const char* gender,
+        std::int32_t pay,
+        std::int32_t qty,
+        std::int32_t weightReq,
+        std::int32_t timeSec,
+        std::int32_t otherMask,
+        bool alive,
+        bool trophy,
+        bool payByPound,
+        std::int32_t special) {
+        ContractCatalogEntry e{};
+        e.selection.contractId = id;
+        e.selection.title = title;
+        e.selection.zoneFile = zone;
+        e.timeOfDay = "07:30";
+        e.isTrophyHunt = trophy;
+        e.hasParsedTrigger1 = true;
+        e.parsedTrigger1.species = species;
+        e.parsedTrigger1.gender = gender;
+        e.parsedTrigger1.pay = pay;
+        e.parsedTrigger1.quantity = qty;
+        e.parsedTrigger1.weightReqPounds = weightReq;
+        e.parsedTrigger1.timeSeconds = timeSec;
+        e.parsedTrigger1.otherDinosMask = otherMask;
+        e.parsedTrigger1.aliveRequired = alive;
+        e.parsedTrigger1.special = special;
+        if (payByPound && e.parsedTrigger1.special == 0) {
+            e.parsedTrigger1.special = 2; // pay-by-pound flag in MissionTrigger1
+        }
+        return e;
+    };
+
+    const std::vector<ContractCatalogEntry> catalog = {
+        makeEntry("m_trex_trophy", "Apex Trophy", "Apex.zon", "TRex", "Male", 5000, 1, 9000, 600,
+                  dino_species_mask::kUtahraptor | dino_species_mask::kTroodon | dino_species_mask::kTRex,
+                  false, true, false, 0),
+        makeEntry("m_raptor_alive", "Live Raptor Pair", "Canyon.zon", "Utahraptor", "Female", 2400, 2, 0, 0,
+                  dino_species_mask::kGastonia | dino_species_mask::kIguanodon,
+                  true, false, true, 0),
+        makeEntry("m_trex_egg", "Nest Retrieval", "Crater.zon", "TRex", "Any", 1800, 3, 0, 305,
+                  dino_species_mask::kQuetzalcoatlus,
+                  false, false, false, 1), // egg mission flag
+    };
+
+    // filterContractsBySpecies: case-insensitive match, empty/unknown return empty.
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+    CHECK(filterContractsBySpecies(catalog, "Stegosaurus").empty());
+    const auto trexHits = filterContractsBySpecies(catalog, "trex");
+    CHECK(trexHits.size() == 2);
+    CHECK(trexHits[0]->selection.contractId == "m_trex_trophy");
+    CHECK(trexHits[1]->selection.contractId == "m_trex_egg");
+
+    const auto raptorHits = filterContractsBySpecies(catalog, "UTAHRAPTOR");
+    CHECK(raptorHits.size() == 1);
+    CHECK(raptorHits[0]->selection.contractId == "m_raptor_alive");
+
+    // filterTrophyHunts returns only entries marked isTrophyHunt.
+    const auto trophies = filterTrophyHunts(catalog);
+    CHECK(trophies.size() == 1);
+    CHECK(trophies[0]->selection.contractId == "m_trex_trophy");
+
+    // BriefingCard formatting on trophy hunt with multi-species mask & weight requirement.
+    const BriefingCard trophyCard = buildBriefingCard(*trophies[0]);
+    CHECK(trophyCard.valid());
+    CHECK(trophyCard.isTrophyHunt);
+    CHECK(!trophyCard.isEggMission);
+    CHECK(trophyCard.otherSpecies.size() == 3);
+    const std::string trophyText = formatBriefingCardText(trophyCard);
+    CHECK(trophyText.find("Contract: Apex Trophy (m_trex_trophy)") != std::string::npos);
+    CHECK(trophyText.find("Zone: Apex.zon  Time: 07:30") != std::string::npos);
+    CHECK(trophyText.find("Target: TRex [Male] (Any)") != std::string::npos);
+    CHECK(trophyText.find("Pay: $5000  Limit: 10:00") != std::string::npos);
+    CHECK(trophyText.find("Min Weight: 9000 lb") != std::string::npos);
+    CHECK(trophyText.find("Other Wildlife: Utahraptor, Troodon, TRex") != std::string::npos);
+    CHECK(trophyText.find("Type: Trophy Hunt") != std::string::npos);
+
+    // BriefingCard formatting on alive multi-quantity unlimited-time contract.
+    const BriefingCard raptorCard = buildBriefingCard(*raptorHits[0]);
+    const std::string raptorText = formatBriefingCardText(raptorCard);
+    CHECK(raptorText.find("Target: Utahraptor x2 [Female] (Alive)") != std::string::npos);
+    CHECK(raptorText.find("Limit: Unlimited") != std::string::npos);
+    CHECK(raptorText.find("Other Wildlife: Gastonia, Iguanodon") != std::string::npos);
+
+    // BriefingCard formatting on egg retrieval contract with 305s (5:05) time limit.
+    const BriefingCard eggCard = buildBriefingCard(*trexHits[1]);
+    CHECK(eggCard.isEggMission);
+    const std::string eggText = formatBriefingCardText(eggCard);
+    CHECK(eggText.find("Limit: 5:05") != std::string::npos);
+    CHECK(eggText.find("Type: Egg Retrieval") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -14757,6 +15030,9 @@ int main(int argc, char** argv) {
             testWin32VirtualKeyCoverageAndSettingsParserEdgeCases();
             testExternalTransitionSnapshotClearingAcrossHuntCycles();
             testAudioCueHistoryFormattingLoadRetriesAndTeardown();
+            testWin32FocusMinimizeInterleavingAndDiagnosticsStability();
+            testHudStatusAndPauseFooterWithAspectAndClipChanges();
+            testContractCatalogFilteringAndBriefingCardMultiObjective();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
