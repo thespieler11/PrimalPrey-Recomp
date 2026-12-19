@@ -20109,6 +20109,24 @@ void testMenuD3D11RasterizerAndNavigationPixels() {
                     initialBatch.vertices.size() == initialBatch.quadCount * 6u,
                 "MainMenu batch must contain solid quads and text glyphs");
 
+    // Fullscreen "backdrop" ImageQuad must not render centered fallback text ("Image"/"Loading").
+    {
+        UiDrawList bgDl;
+        bgDl.viewportW = kW;
+        bgDl.viewportH = kH;
+        UiDrawPrimitive bg;
+        bg.kind = UiPrimitiveKind::ImageQuad;
+        bg.rect = {0.0f, 0.0f, kW, kH};
+        bg.borderColor = {120, 140, 130, 255};
+        bg.text = "Image";
+        bg.assetKey = "main_menu:pp_upsell_for_e1";
+        bg.itemId = "backdrop";
+        bgDl.primitives.push_back(bg);
+        const MenuRasterBatch bgBatch = buildMenuRasterBatch(bgDl, kW, kH);
+        pp::require(bgBatch.quadCount == 1u && bgBatch.textGlyphCount == 0u,
+                    "fullscreen backdrop ImageQuad must not emit fallback label text");
+    }
+
 #if defined(_WIN32) && defined(_WIN64)
     // 2) Headless D3D11 WARP offscreen verification: render & compare real pixels.
     ID3D11Device* device = nullptr;

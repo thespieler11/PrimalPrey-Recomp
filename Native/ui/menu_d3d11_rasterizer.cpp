@@ -395,12 +395,15 @@ MenuRasterBatch buildMenuRasterBatch(const UiDrawList& drawList,
                 break;
             }
             case UiPrimitiveKind::ImageQuad: {
-                const UiColor cardBg{24, 34, 38, 225};
+                const bool isBackdrop = (p.itemId == "backdrop");
+                const UiColor cardBg = isBackdrop ? UiColor{18, 24, 28, 180} : UiColor{24, 34, 38, 225};
                 pushSolidRect(batch, p.rect.x, p.rect.y, p.rect.w, p.rect.h, cardBg);
-                const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
-                pushBorderRect(batch, p.rect, border, p.focused ? 2.0f : 1.0f);
-                if (!p.text.empty() && p.rect.w >= 28.0f && p.rect.h >= 16.0f) {
-                    pushTextRun(batch, p.rect, p.text, border, 11.0f, true, true);
+                if (!isBackdrop) {
+                    const UiColor border = (p.borderColor.a > 0u) ? p.borderColor : UiColor{120, 140, 130, 255};
+                    pushBorderRect(batch, p.rect, border, p.focused ? 2.0f : 1.0f);
+                    if (!p.text.empty() && p.rect.w >= 28.0f && p.rect.h >= 16.0f) {
+                        pushTextRun(batch, p.rect, p.text, border, 11.0f, true, true);
+                    }
                 }
                 break;
             }
