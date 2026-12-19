@@ -15906,6 +15906,321 @@ void testSettingsMalformedPartialIniAndAllBindingsRoundTrip() {
     }
 }
 
+void testWin32CloseDestroyDuringPauseSettingsOverlayShutdown() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto tmpDir = std::filesystem::temp_directory_path() / "pp_app_shell_pause_close_destroy";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    auto runCase = [&](bool useDestroy, bool persistSettings, const char* fileName) {
+        const auto iniPath = tmpDir / fileName;
+        const std::string iniArg = iniPath.string();
+        const char* argv[] = {
+            "app_shell",
+            "--settings",
+            iniArg.c_str(),
+            "--refresh",
+            "120",
+            "--no-vsync",
+            "--fov",
+            "70"
+        };
+
+        AppShellWin32Host host;
+        const auto start = host.startup(8, argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(approxEq(host.driver().controller().shell().display().verticalFovDegrees, 70.0, 1e-4));
+
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "pause_close_destroy";
+        entry.selection.title = "Pause Close Destroy";
+        entry.selection.zoneFile = "flat.z";
+        host.driver().controller().setCatalog({entry});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+
+        // Step one frame so budgetStats has paced frames.
+        const auto paced = host.stepFrame(1.0 / 120.0, 0.003, noop);
+        CHECK(!paced.shouldQuit);
+
+        // Open PauseMenu settings overlay and stage an UNAPPLIED dirty edit.
+        CHECK(host.driver().openSettings());
+        host.driver().settingsModel().setVerticalFovDegrees(88.0f);
+        CHECK(host.driver().controller().isSettingsOpen());
+        CHECK(host.driver().settingsModel().isDirty());
+
+        // Hold a key so we verify transient state is cleared on close/destroy.
+        host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+
+        // Dispatch WM_CLOSE or WM_DESTROY while overlay is open and dirty.
+        const std::uint32_t msg = useDestroy ? win32_window_msg::kDestroy : win32_window_msg::kClose;
+        const auto wmRes = host.dispatchWindowMessage(msg, 0, 0);
+        CHECK(useDestroy ? wmRes.destroyReceived : wmRes.closeRequested);
+        CHECK(host.shouldQuit());
+        CHECK(host.driver().controller().shell().router().state() == AppState::Exiting);
+
+        const auto afterClose = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        CHECK(afterClose.shouldQuit);
+
+        const bool saved = host.shutdown(persistSettings);
+        const std::string summary = host.lastShutdownSummary();
+        CHECK(summary.find(formatDisplaySummaryLine(host.driver().controller().shell().display())) !=
+              std::string::npos);
+        CHECK(summary.find("budget=") != std::string::npos);
+        if (persistSettings) {
+            CHECK(saved);
+            CHECK(summary.find("shutdown settings=saved ") == 0);
+            CHECK(std::filesystem::exists(iniPath, ec));
+            AppSettings reloaded{};
+            CHECK(loadAppSettingsFile(iniPath.string(), reloaded).ok);
+            // Must persist the applied shell FOV (70), NOT the unapplied dirty edit (88).
+            CHECK(approxEq(reloaded.display.verticalFovDegrees, 70.0, 1e-4));
+        } else {
+            CHECK(saved);
+            CHECK(summary.find("shutdown settings=skipped ") == 0);
+            CHECK(!std::filesystem::exists(iniPath, ec));
+        }
+    };
+
+    runCase(false, false, "wm_close_skip.ini");
+    runCase(true, true, "wm_destroy_save.ini");
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
+void testLoadingFailRetryCompleteCueOrderingAndRollover() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "fail_retry_rollover";
+    entry.selection.title = "Fail Retry Rollover";
+    entry.selection.zoneFile = "rollover.z";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker fullCues;
+    ShellAudioCueTracker ringCues;
+    ringCues.setMaxHistory(6u);
+    fullCues.reset(driver);
+    ringCues.reset(driver);
+
+    std::vector<ShellAudioCueEvent> allEvents;
+    auto recordStep = [&](const ShellSessionStepReport& step) {
+        const auto evs = fullCues.collect(driver, step);
+        allEvents.insert(allEvents.end(), evs.begin(), evs.end());
+        (void)ringCues.collectAndRecord(driver, step);
+    };
+
+    // Attempt 1: Briefing -> Loading -> CatalogAssets -> Fail back to Briefing.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    {
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        recordStep(step);
+    }
+    CHECK(driver.loader().advanceStage(driver.controller())); // CatalogAssets
+    {
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        recordStep(step);
+    }
+    CHECK(driver.failLoad("missing texture"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().stage() == LoadStage::Failed);
+    {
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        recordStep(step);
+    }
+
+    // Attempt 2: Retry -> walk all stages -> Completed -> LiveHunt.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    {
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        recordStep(step);
+    }
+    for (int i = 0; i < 4; ++i) {
+        CHECK(driver.loader().advanceStage(driver.controller()));
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        recordStep(step);
+    }
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(driver.loader().stage() == LoadStage::Completed);
+
+    // Exact expected cue ordering across fail -> retry -> complete.
+    const std::vector<ShellAudioCueId> expectedIds = {
+        ShellAudioCueId::StateEnterLoading,
+        ShellAudioCueId::LoadStageAdvanced,   // ZoneGeometry
+        ShellAudioCueId::LoadStageAdvanced,   // CatalogAssets
+        ShellAudioCueId::StateEnterBriefing,
+        ShellAudioCueId::LoadFailed,
+        ShellAudioCueId::StateEnterLoading,
+        ShellAudioCueId::LoadStageAdvanced,   // ZoneGeometry (retry)
+        ShellAudioCueId::LoadStageAdvanced,   // CatalogAssets
+        ShellAudioCueId::LoadStageAdvanced,   // SessionEntities
+        ShellAudioCueId::LoadStageAdvanced,   // Finalize
+        ShellAudioCueId::StateEnterLiveHunt,
+        ShellAudioCueId::LoadCompleted,
+    };
+    CHECK(allEvents.size() == expectedIds.size());
+    for (std::size_t i = 0; i < expectedIds.size() && i < allEvents.size(); ++i) {
+        CHECK(allEvents[i].id == expectedIds[i]);
+    }
+    // Check failure detail preserved.
+    CHECK(allEvents[4].detail == "missing texture");
+
+    // Bounded ring keeps only the last 6 events verbatim.
+    const auto& ring = ringCues.history();
+    CHECK(ring.size() == 6u);
+    const std::size_t offset = allEvents.size() - ring.size();
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        CHECK(ring[i].id == allEvents[offset + i].id);
+        CHECK(ring[i].detail == allEvents[offset + i].detail);
+    }
+    CHECK(formatShellAudioCueHistory(ring, true) ==
+          "LoadStageAdvanced(ZoneGeometry) -> LoadStageAdvanced(CatalogAssets) -> "
+          "LoadStageAdvanced(SessionEntities) -> LoadStageAdvanced(Finalize) -> "
+          "StateEnterLiveHunt(LiveHunt) -> LoadCompleted(Load complete)");
+}
+
+void testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz() {
+    using namespace pp::app;
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    auto makeSession = [](const char* id) {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = id;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        return pp::FieldSession(sCfg);
+    };
+
+    auto runAtRefresh = [&](int refreshHz, bool invertY, bool aimZoom) {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = refreshHz;
+        shell.setDisplay(disp);
+
+        SensitivitySettings sens = shell.controls().settings();
+        sens.invertMouseY = invertY;
+        sens.scopeZoomSensMultiplier = 0.5f;
+        shell.controls().setSettings(sens);
+
+        CHECK(shell.router().selectContract(ContractSelection{"bridge_inv_zoom", "Bridge Inv Zoom", "flat.z"}) ==
+              TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        shell.clock().reset();
+
+        pp::GroundWalkState walkState{};
+        pp::FieldSession session = makeSession("bridge_inv_zoom");
+        CHECK(session.isValid());
+
+        const double dt = 1.0 / static_cast<double>(refreshHz);
+        const int framesPerQuarterSec = refreshHz / 4; // 30 @ 120Hz, 60 @ 240Hz
+
+        // Phase 1: crouch + sprint held simultaneously (crouch must override sprint).
+        for (int i = 0; i < framesPerQuarterSec; ++i) {
+            RawFrameInput in{};
+            in.focused = true;
+            in.setKey(AppKey::W, true);
+            in.setKey(AppKey::C, true);
+            in.setKey(AppKey::LeftShift, true);
+            if (aimZoom) {
+                in.setMouse(AppMouseBtn::Right, true);
+            }
+            if (i == 0) {
+                in.mouseDeltaX = 20.0f;
+                in.mouseDeltaY = 10.0f;
+            }
+            (void)advanceAppShellWithFieldSession(shell, walkState, session, dt, in, flatSampler);
+        }
+        const float yawAfterP1 = walkState.yaw;
+        const float pitchAfterP1 = walkState.pitch;
+        const float zAfterP1 = walkState.z;
+
+        // Pause -> send held input + look delta -> verify completely dropped / frozen.
+        CHECK(shell.router().requestPause() == TransitionResult::Ok);
+        RawFrameInput pausedIn{};
+        pausedIn.focused = true;
+        pausedIn.setKey(AppKey::W, true);
+        pausedIn.setKey(AppKey::C, true);
+        pausedIn.mouseDeltaX = 100.0f;
+        pausedIn.mouseDeltaY = 50.0f;
+        const auto pausedRes = advanceAppShellWithFieldSession(shell, walkState, session, dt, pausedIn, flatSampler);
+        CHECK(pausedRes.frame.stepsExecuted == 0);
+        CHECK(!pausedRes.walkedThisFrame);
+        CHECK(approxEq(walkState.yaw, yawAfterP1, 1e-6));
+        CHECK(approxEq(walkState.pitch, pitchAfterP1, 1e-6));
+        CHECK(approxEq(walkState.z, zAfterP1, 1e-6));
+
+        // Resume and step another 0.25s.
+        CHECK(shell.router().resume() == TransitionResult::Ok);
+        for (int i = 0; i < framesPerQuarterSec; ++i) {
+            RawFrameInput in{};
+            in.focused = true;
+            in.setKey(AppKey::W, true);
+            in.setKey(AppKey::C, true);
+            in.setKey(AppKey::LeftShift, true);
+            if (aimZoom) {
+                in.setMouse(AppMouseBtn::Right, true);
+            }
+            if (i == 0) {
+                in.mouseDeltaX = 20.0f;
+                in.mouseDeltaY = 10.0f;
+            }
+            (void)advanceAppShellWithFieldSession(shell, walkState, session, dt, in, flatSampler);
+        }
+        return std::tuple<float, float, float, bool, bool>{
+            walkState.yaw, walkState.pitch, walkState.z,
+            walkState.stance == pp::GroundStance::Crouching,
+            walkState.stance == pp::GroundStance::Sprinting};
+    };
+
+    const auto [yaw120, pitch120, z120, crouch120, sprint120] = runAtRefresh(120, false, false);
+    const auto [yaw240, pitch240, z240, crouch240, sprint240] = runAtRefresh(240, false, false);
+    CHECK(crouch120 && crouch240);
+    CHECK(!sprint120 && !sprint240);
+    CHECK(approxEq(yaw120, yaw240, 1e-4));
+    CHECK(approxEq(pitch120, pitch240, 1e-4));
+    CHECK(approxEq(z120, z240, 1e-4));
+
+    // invertMouseY flips pitch sign exactly.
+    const auto [yawInv, pitchInv, _zInv, _cInv, _sInv] = runAtRefresh(120, true, false);
+    CHECK(approxEq(yawInv, yaw120, 1e-5));
+    CHECK(approxEq(pitchInv, -pitch120, 1e-5));
+
+    // SecondaryAim applies scopeZoomSensMultiplier (0.5x) identically at 120 Hz and 240 Hz.
+    const auto [yawZoom120, pitchZoom120, _zZ120, _cZ120, _sZ120] = runAtRefresh(120, false, true);
+    const auto [yawZoom240, pitchZoom240, _zZ240, _cZ240, _sZ240] = runAtRefresh(240, false, true);
+    CHECK(approxEq(yawZoom120, yawZoom240, 1e-4));
+    CHECK(approxEq(pitchZoom120, pitchZoom240, 1e-4));
+    CHECK(approxEq(yawZoom120, yaw120 * 0.5, 1e-4));
+    CHECK(approxEq(pitchZoom120, pitch120 * 0.5, 1e-4));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -16069,6 +16384,9 @@ int main(int argc, char** argv) {
             testWin32DpiDisplayMinimizeDuringPauseSettingsOverlay();
             testHudViewStateAndStatusLineAcrossAllStatesAndDevices();
             testSettingsMalformedPartialIniAndAllBindingsRoundTrip();
+            testWin32CloseDestroyDuringPauseSettingsOverlayShutdown();
+            testLoadingFailRetryCompleteCueOrderingAndRollover();
+            testFieldSessionBridgeCrouchSprintInvertYAndScopeZoomAcrossPause120And240Hz();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

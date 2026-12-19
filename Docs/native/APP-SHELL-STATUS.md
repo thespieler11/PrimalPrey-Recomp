@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5496` (`Run-AppShell.ps1 -Action build -Num 5496`): `Exit=0`, `10.5s`.
-- Full CTest `5497` (`Run-AppShell.ps1 -Action test -Num 5497`): `Exit=0`, `81/81` tests passed (`100%`, `20.94s` elapsed / `20.88s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5503` (`Run-AppShell.ps1 -Action build -Num 5503`): `Exit=0`, `10.34s`.
+- Full CTest `5504` (`Run-AppShell.ps1 -Action test -Num 5504`): `Exit=0`, `81/81` tests passed (`100%`, `20.9s` elapsed / `20.83s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_CLOSE` and `WM_DESTROY` during an active `PauseMenu` settings overlay preserve clean shutdown summaries and persist settings only when explicitly requested.
-2. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `failLoad()` followed by retry and `completeLoad()` produces exact cue ordering with bounded ring rollover.
-3. Add a `field_session_bridge.hpp` + `input_controls.hpp` test verifying `crouch`/`sprint` override, `invertMouseY`, and `scopeZoomSensMultiplier` stay deterministic across pause/resume at 120 Hz and 240 Hz.
+1. Add a `win32_input.hpp` + `win32_raw_input_reg.hpp` test verifying `WM_INPUT` raw-mouse delta accumulation with `WM_CAPTURECHANGED` and `WM_KILLFOCUS` preserves key state appropriately while resetting pointer deltas.
+2. Add a `shell_settings_presets.hpp` + `shell_cli_args.hpp` test verifying `--preset` + `--refresh` + `--aspect` / FOV CLI overrides apply cleanly over a `ControllerCouch` INI without leaving stale dirty state.
+3. Add a `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-objective contracts with time limits and mixed species outcomes format cleanly for both `ContractBriefing` and `TrophySummary`.
