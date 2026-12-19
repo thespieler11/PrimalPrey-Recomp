@@ -207,7 +207,7 @@ struct CareerCatalog {
         const std::string_view trimmed = trimAscii(objectName);
         if (trimmed.empty()) return nullptr;
         for (const auto& c : contracts) {
-            if (detail::hunt::iequalsAscii(c.objectName, trimmed)) return &c;
+            if (detail::hunt::iequalsAscii(trimAscii(c.objectName), trimmed)) return &c;
         }
         return nullptr;
     }
@@ -216,7 +216,7 @@ struct CareerCatalog {
         const std::string_view trimmed = trimAscii(id);
         if (trimmed.empty()) return nullptr;
         for (const auto& w : weapons) {
-            if (detail::hunt::iequalsAscii(w.id, trimmed)) return &w;
+            if (detail::hunt::iequalsAscii(trimAscii(w.id), trimmed)) return &w;
         }
         return nullptr;
     }
@@ -225,7 +225,7 @@ struct CareerCatalog {
         const std::string_view trimmed = trimAscii(id);
         if (trimmed.empty()) return nullptr;
         for (const auto& e : equipment) {
-            if (detail::hunt::iequalsAscii(e.id, trimmed)) return &e;
+            if (detail::hunt::iequalsAscii(trimAscii(e.id), trimmed)) return &e;
         }
         return nullptr;
     }
@@ -357,14 +357,19 @@ struct HunterProfileState {
     std::vector<TrophyRecord> trophies;
 
     bool isWeaponEquipped(std::string_view weaponId) const noexcept {
-        if (!hasNonWhitespace(weaponId)) {
+        const std::string_view target = trimAscii(weaponId);
+        if (target.empty()) {
             return false;
         }
-        if (equippedWeaponId == weaponId) {
+        if (trimAscii(equippedWeaponId) == target) {
             return true;
         }
-        return std::find(equippedWeaponIds.begin(), equippedWeaponIds.end(), weaponId) !=
-               equippedWeaponIds.end();
+        for (const auto& wid : equippedWeaponIds) {
+            if (trimAscii(wid) == target) {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
@@ -443,16 +448,21 @@ public:
             return TransitionResult::fail("hunter name must not be empty");
         }
         profile.unlockedEpisode.clamp();
-        profile.equippedWeaponIds.erase(
-            std::remove_if(profile.equippedWeaponIds.begin(), profile.equippedWeaponIds.end(),
-                           [](const std::string& wid) { return !hasNonWhitespace(wid); }),
-            profile.equippedWeaponIds.end());
-        if (profile.equippedWeaponIds.empty() && hasNonWhitespace(profile.equippedWeaponId)) {
-            profile.equippedWeaponIds.push_back(profile.equippedWeaponId);
-        } else if (!profile.equippedWeaponIds.empty() &&
-                   !hasNonWhitespace(profile.equippedWeaponId)) {
-            profile.equippedWeaponId = profile.equippedWeaponIds.front();
+        profile.equippedWeaponId = std::string(trimAscii(profile.equippedWeaponId));
+        std::vector<std::string> cleanWeaponIds;
+        cleanWeaponIds.reserve(profile.equippedWeaponIds.size() + 1u);
+        for (const auto& wid : profile.equippedWeaponIds) {
+            const std::string_view trimmed = trimAscii(wid);
+            if (!trimmed.empty()) {
+                cleanWeaponIds.emplace_back(trimmed);
+            }
         }
+        if (cleanWeaponIds.empty() && !profile.equippedWeaponId.empty()) {
+            cleanWeaponIds.push_back(profile.equippedWeaponId);
+        } else if (!cleanWeaponIds.empty() && profile.equippedWeaponId.empty()) {
+            profile.equippedWeaponId = cleanWeaponIds.front();
+        }
+        profile.equippedWeaponIds = std::move(cleanWeaponIds);
         activeProfile_ = std::move(profile);
         selectedContract_.reset();
         briefing_.reset();
@@ -556,13 +566,13 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(weaponId);
+        const std::string key(trimAscii(weaponId));
         if (activeProfile_->ownedWeapons.count(key) == 0) {
             return TransitionResult::fail("weapon not owned: " + key);
         }
         auto& slots = activeProfile_->equippedWeaponIds;
         if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
-            slots.push_back(activeProfile_->equippedWeaponId);
+            slots.push_back(std::string(trimAscii(activeProfile_->equippedWeaponId)));
         }
         auto it = std::find(slots.begin(), slots.end(), key);
         if (it != slots.end()) {
@@ -580,10 +590,10 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(weaponId);
+        const std::string key(trimAscii(weaponId));
         auto& slots = activeProfile_->equippedWeaponIds;
         if (slots.empty() && hasNonWhitespace(activeProfile_->equippedWeaponId)) {
-            slots.push_back(activeProfile_->equippedWeaponId);
+            slots.push_back(std::string(trimAscii(activeProfile_->equippedWeaponId)));
         }
         if (equipped) {
             if (activeProfile_->ownedWeapons.count(key) == 0) {
@@ -602,7 +612,7 @@ public:
             }
         } else {
             slots.erase(std::remove(slots.begin(), slots.end(), key), slots.end());
-            if (activeProfile_->equippedWeaponId == key) {
+            if (trimAscii(activeProfile_->equippedWeaponId) == key) {
                 activeProfile_->equippedWeaponId = slots.empty() ? std::string{} : slots.front();
             }
         }
@@ -613,7 +623,7 @@ public:
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
-        const std::string key(equipmentId);
+        const std::string key(trimAscii(equipmentId));
         if (equipped) {
             if (activeProfile_->ownedEquipment.count(key) == 0) {
                 return TransitionResult::fail("equipment not owned: " + key);
@@ -648,20 +658,26 @@ public:
         b.timeOfDay = selectedContract_->timeOfDay;
         b.rewardCredits = selectedContract_->rewardCredits;
         b.winTimeSeconds = selectedContract_->winTime;
-        b.equippedWeaponId = activeProfile_->equippedWeaponId;
-        b.equippedWeaponIds = activeProfile_->equippedWeaponIds;
-        if (b.equippedWeaponIds.empty() && hasNonWhitespace(b.equippedWeaponId)) {
-            b.equippedWeaponIds.push_back(b.equippedWeaponId);
-        } else if (!hasNonWhitespace(b.equippedWeaponId)) {
-            for (const auto& wid : b.equippedWeaponIds) {
-                if (hasNonWhitespace(wid)) {
-                    b.equippedWeaponId = wid;
-                    break;
-                }
+        b.equippedWeaponId = std::string(trimAscii(activeProfile_->equippedWeaponId));
+        b.equippedWeaponIds.reserve(activeProfile_->equippedWeaponIds.size() + 1u);
+        for (const auto& wid : activeProfile_->equippedWeaponIds) {
+            const std::string_view trimmed = trimAscii(wid);
+            if (!trimmed.empty()) {
+                b.equippedWeaponIds.emplace_back(trimmed);
             }
         }
-        b.equippedEquipmentIds.assign(activeProfile_->equippedEquipmentIds.begin(),
-                                      activeProfile_->equippedEquipmentIds.end());
+        if (b.equippedWeaponIds.empty() && !b.equippedWeaponId.empty()) {
+            b.equippedWeaponIds.push_back(b.equippedWeaponId);
+        } else if (b.equippedWeaponId.empty() && !b.equippedWeaponIds.empty()) {
+            b.equippedWeaponId = b.equippedWeaponIds.front();
+        }
+        b.equippedEquipmentIds.reserve(activeProfile_->equippedEquipmentIds.size());
+        for (const auto& eid : activeProfile_->equippedEquipmentIds) {
+            const std::string_view trimmed = trimAscii(eid);
+            if (!trimmed.empty()) {
+                b.equippedEquipmentIds.emplace_back(trimmed);
+            }
+        }
         briefing_ = std::move(b);
         return transitionTo(ScreenId::HuntBriefing);
     }
@@ -686,15 +702,19 @@ public:
                         ? kMaxI64
                         : activeProfile_->totalEarned + prize;
             }
-            if (hasNonWhitespace(outcome.missionObjectName)) {
-                activeProfile_->completedMissions.insert(outcome.missionObjectName);
+            if (const std::string_view missionTrimmed = trimAscii(outcome.missionObjectName);
+                !missionTrimmed.empty()) {
+                activeProfile_->completedMissions.emplace(missionTrimmed);
             }
         }
         if (outcome.trophy.has_value() && hasNonWhitespace(outcome.trophy->species)) {
             TrophyRecord trophy = *outcome.trophy;
-            if (!hasNonWhitespace(trophy.sex)) {
-                trophy.sex = "unknown";
-            }
+            trophy.species = std::string(trimAscii(trophy.species));
+            trophy.sex = hasNonWhitespace(trophy.sex)
+                             ? std::string(trimAscii(trophy.sex))
+                             : std::string("unknown");
+            trophy.mapName = std::string(trimAscii(trophy.mapName));
+            trophy.missionName = std::string(trimAscii(trophy.missionName));
             activeProfile_->trophies.push_back(std::move(trophy));
         }
         lastOutcome_ = std::move(outcome);

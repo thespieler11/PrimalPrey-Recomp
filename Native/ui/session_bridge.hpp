@@ -45,25 +45,33 @@ public:
                                                 const ContractEntry* contract = nullptr,
                                                 const SettingsSnapshot* settings = nullptr) {
         HuntLaunchDescriptor desc;
-        desc.hunterName = briefing.hunterName;
-        desc.contractObjectName = briefing.contractObjectName;
-        desc.contractDisplayName = briefing.contractDisplayName;
-        desc.zoneName = briefing.mapName;
-        desc.timeOfDay = briefing.timeOfDay;
-        desc.weaponId = briefing.equippedWeaponId;
+        desc.hunterName = std::string(trimAscii(briefing.hunterName));
+        desc.contractObjectName = std::string(trimAscii(briefing.contractObjectName));
+        desc.contractDisplayName = std::string(trimAscii(briefing.contractDisplayName));
+        desc.zoneName = std::string(trimAscii(briefing.mapName));
+        desc.timeOfDay = std::string(trimAscii(briefing.timeOfDay));
+        desc.weaponId = std::string(trimAscii(briefing.equippedWeaponId));
         desc.equippedWeaponIds.clear();
         desc.equippedWeaponIds.reserve(briefing.equippedWeaponIds.size() + 1u);
         for (const auto& wid : briefing.equippedWeaponIds) {
-            if (hasNonWhitespace(wid)) {
-                desc.equippedWeaponIds.push_back(wid);
+            const std::string_view trimmed = trimAscii(wid);
+            if (!trimmed.empty()) {
+                desc.equippedWeaponIds.emplace_back(trimmed);
             }
         }
-        if (desc.equippedWeaponIds.empty() && hasNonWhitespace(desc.weaponId)) {
+        if (desc.equippedWeaponIds.empty() && !desc.weaponId.empty()) {
             desc.equippedWeaponIds.push_back(desc.weaponId);
-        } else if (!hasNonWhitespace(desc.weaponId) && !desc.equippedWeaponIds.empty()) {
+        } else if (desc.weaponId.empty() && !desc.equippedWeaponIds.empty()) {
             desc.weaponId = desc.equippedWeaponIds.front();
         }
-        desc.equippedEquipmentIds = briefing.equippedEquipmentIds;
+        desc.equippedEquipmentIds.clear();
+        desc.equippedEquipmentIds.reserve(briefing.equippedEquipmentIds.size());
+        for (const auto& eid : briefing.equippedEquipmentIds) {
+            const std::string_view trimmed = trimAscii(eid);
+            if (!trimmed.empty()) {
+                desc.equippedEquipmentIds.emplace_back(trimmed);
+            }
+        }
         desc.rewardCredits = briefing.rewardCredits;
         desc.winTimeSeconds = briefing.winTimeSeconds;
 
@@ -71,24 +79,24 @@ public:
             desc.winWeight = contract->winWeight;
             desc.isTrophyHunt = contract->isTrophyHunt;
             desc.isRandom = contract->isRandom;
-            if (!hasNonWhitespace(desc.contractObjectName)) {
-                desc.contractObjectName = contract->objectName;
+            if (desc.contractObjectName.empty()) {
+                desc.contractObjectName = std::string(trimAscii(contract->objectName));
             }
-            if (!hasNonWhitespace(desc.contractDisplayName)) {
-                desc.contractDisplayName = hasNonWhitespace(contract->displayName)
-                                               ? contract->displayName
-                                               : contract->objectName;
+            if (desc.contractDisplayName.empty()) {
+                const std::string_view disp = trimAscii(contract->displayName);
+                desc.contractDisplayName = !disp.empty()
+                                               ? std::string(disp)
+                                               : std::string(trimAscii(contract->objectName));
             }
-            if (!hasNonWhitespace(desc.zoneName)) {
-                desc.zoneName = contract->mapName;
+            if (desc.zoneName.empty()) {
+                desc.zoneName = std::string(trimAscii(contract->mapName));
             }
-            if (!hasNonWhitespace(desc.timeOfDay)) {
-                desc.timeOfDay = contract->timeOfDay;
+            if (desc.timeOfDay.empty()) {
+                desc.timeOfDay = std::string(trimAscii(contract->timeOfDay));
             }
         }
 
-        if (!hasNonWhitespace(desc.contractDisplayName) &&
-            hasNonWhitespace(desc.contractObjectName)) {
+        if (desc.contractDisplayName.empty() && !desc.contractObjectName.empty()) {
             desc.contractDisplayName = desc.contractObjectName;
         }
 

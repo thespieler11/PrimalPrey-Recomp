@@ -14836,15 +14836,15 @@ void testSessionBridgeBlankVectorBackfillAndSingleTokenTrim() {
                     desc1.weaponId == "rifle_1",
                 "session-bridge: blank-only equippedWeaponIds backfills weaponId");
 
-    // 2. Mixed blank + valid entries keep only valid entries and backfill missing weaponId.
+    // 2. Mixed blank + valid entries keep only trimmed valid entries and backfill missing weaponId.
     briefing.equippedWeaponId = "   ";
     briefing.equippedWeaponIds = {"", " shotgun_2 ", "  ", "trank_3"};
     const auto desc2 = pp::ui::CareerSessionBridge::buildDescriptor(briefing);
     pp::require(desc2.equippedWeaponIds.size() == 2u &&
-                    desc2.equippedWeaponIds[0] == " shotgun_2 " &&
+                    desc2.equippedWeaponIds[0] == "shotgun_2" &&
                     desc2.equippedWeaponIds[1] == "trank_3" &&
-                    desc2.weaponId == " shotgun_2 ",
-                "session-bridge: filters blank entries and backfills weaponId");
+                    desc2.weaponId == "shotgun_2",
+                "session-bridge: filters blank entries, trims, and backfills weaponId");
 
     // 3. singleTokenOrDefault trims leading/trailing ASCII whitespace before replacing inner spaces.
     pp::require(pp::profile::detail::singleTokenOrDefault("  T Rex \t", "Unknown") == "T_Rex",
@@ -14925,6 +14925,128 @@ void testTrophyRoomAndAdapterAsciiTrimming() {
                     parsed->mapName == "zone02" &&
                     parsed->missionName == "Mission05",
                 "adapter-trim: parseTrophyEntry trims fields and defaults blank sex");
+}
+
+void testSessionBridgeCareerFlowStoreAndDinopediaTrimming() {
+    using pp::ui::CareerCatalog;
+    using pp::ui::CareerFlow;
+    using pp::ui::CareerSessionBridge;
+    using pp::ui::ContractEntry;
+    using pp::ui::HuntBriefingData;
+    using pp::ui::HunterProfileState;
+    using pp::ui::PostHuntOutcome;
+    using pp::ui::ScreenId;
+    using pp::ui::StatRange8;
+    using pp::ui::StoreAssetCheck;
+    using pp::ui::StoreAssetReport;
+    using pp::ui::StoreItem;
+    using pp::ui::TrophyRecord;
+
+    // 1. CareerSessionBridge trims all briefing/contract strings and skips blank equipment IDs.
+    HuntBriefingData briefing;
+    briefing.hunterName = "  Alex \t";
+    briefing.contractObjectName = "   ";
+    briefing.contractDisplayName = "\t  ";
+    briefing.mapName = "  ";
+    briefing.timeOfDay = "  ";
+    briefing.equippedWeaponId = "  ";
+    briefing.equippedWeaponIds = {"  ", " \tRifle ", "Pistol "};
+    briefing.equippedEquipmentIds = {"   ", " CoverScent\t", "\n"};
+    ContractEntry contract;
+    contract.objectName = " Mission11 ";
+    contract.displayName = " First Hunt ";
+    contract.mapName = " zone01 ";
+    contract.timeOfDay = " 06:30 ";
+    const auto desc = CareerSessionBridge::buildDescriptor(briefing, &contract);
+    pp::require(desc.isValid() &&
+                    desc.hunterName == "Alex" &&
+                    desc.contractObjectName == "Mission11" &&
+                    desc.contractDisplayName == "First Hunt" &&
+                    desc.zoneName == "zone01" &&
+                    desc.timeOfDay == "06:30" &&
+                    desc.weaponId == "Rifle" &&
+                    desc.equippedWeaponIds.size() == 2u &&
+                    desc.equippedWeaponIds[0] == "Rifle" &&
+                    desc.equippedWeaponIds[1] == "Pistol" &&
+                    desc.equippedEquipmentIds.size() == 1u &&
+                    desc.equippedEquipmentIds[0] == "CoverScent",
+                "bridge-trim: descriptor trims fields and filters blank equipment");
+
+    // 2. StoreAssetReport::find trims both stored itemId and query.
+    StoreAssetReport report;
+    StoreAssetCheck check;
+    check.itemId = "  Rifle  ";
+    report.checks.push_back(check);
+    pp::require(report.find(" \tRIFLE ") != nullptr,
+                "store-trim: StoreAssetReport::find trims stored and query itemId");
+
+    // 3. CareerCatalog lookups trim stored IDs.
+    CareerCatalog cat;
+    cat.contracts.push_back(contract);
+    StoreItem weapon;
+    weapon.kind = StoreItem::Kind::Weapon;
+    weapon.id = " Rifle ";
+    cat.weapons.push_back(weapon);
+    StoreItem eq;
+    eq.kind = StoreItem::Kind::Equipment;
+    eq.id = " CoverScent ";
+    cat.equipment.push_back(eq);
+    pp::require(cat.findContract(" mission11 ") != nullptr &&
+                    cat.findWeapon(" rifle ") != nullptr &&
+                    cat.findEquipment(" coverscent ") != nullptr,
+                "catalog-trim: lookups trim stored ids");
+
+    // 4. CareerFlow weapon/equipment/briefing/finishHunt trim ASCII whitespace.
+    HunterProfileState profile;
+    profile.name = "Alex";
+    profile.ownedWeapons.insert("Rifle");
+    profile.ownedWeapons.insert("Pistol");
+    profile.ownedEquipment.insert("CoverScent");
+    profile.equippedWeaponId = "  Rifle ";
+    CareerFlow flow;
+    pp::require(flow.selectProfile(profile).ok, "career-trim: selectProfile");
+    pp::require(flow.activeProfile()->isWeaponEquipped("  Rifle\t"),
+                "career-trim: isWeaponEquipped trims both sides");
+    pp::require(flow.equipWeaponSlot(" Pistol ", true).ok,
+                "career-trim: equipWeaponSlot trims id");
+    pp::require(flow.equipWeapon(" Pistol ").ok,
+                "career-trim: equipWeapon trims id");
+    pp::require(flow.activeProfile()->equippedWeaponId == "Pistol" &&
+                    flow.activeProfile()->equippedWeaponIds.size() == 2u &&
+                    flow.activeProfile()->equippedWeaponIds[0] == "Pistol" &&
+                    flow.activeProfile()->equippedWeaponIds[1] == "Rifle",
+                "career-trim: equipped weapon ids are canonical");
+    pp::require(flow.equipEquipment(" CoverScent ", true).ok &&
+                    flow.activeProfile()->equippedEquipmentIds.count("CoverScent") == 1u,
+                "career-trim: equipEquipment trims id");
+    pp::require(flow.selectContract(cat, "Mission11").ok, "career-trim: selectContract");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "career-trim: enter ContractSelect");
+    pp::require(flow.enterHuntBriefing().ok, "career-trim: enterHuntBriefing");
+    pp::require(flow.currentBriefing()->equippedWeaponId == "Pistol" &&
+                    flow.currentBriefing()->equippedEquipmentIds.size() == 1u &&
+                    flow.currentBriefing()->equippedEquipmentIds[0] == "CoverScent",
+                "career-trim: briefing loadout trimmed");
+    pp::require(flow.transitionTo(ScreenId::Loading).ok &&
+                    flow.transitionTo(ScreenId::InHunt).ok,
+                "career-trim: enter InHunt");
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "  Mission11 \t";
+    outcome.trophy = TrophyRecord{"  TRex  ", "  ", 4200, "  zone01 ", "  Mission11 "};
+    pp::require(flow.finishHunt(outcome).ok, "career-trim: finishHunt");
+    pp::require(flow.activeProfile()->completedMissions.count("Mission11") == 1u,
+                "career-trim: completedMissions trimmed");
+    pp::require(flow.activeProfile()->trophies.size() == 1u &&
+                    flow.activeProfile()->trophies[0].species == "TRex" &&
+                    flow.activeProfile()->trophies[0].sex == "unknown" &&
+                    flow.activeProfile()->trophies[0].mapName == "zone01" &&
+                    flow.activeProfile()->trophies[0].missionName == "Mission11",
+                "career-trim: finishHunt trophy fields trimmed");
+
+    // 5. StatRange8::parse remains strict and rejects ASCII whitespace.
+    const StatRange8 range = StatRange8::parse(" 1 : 2 : 3 : 4 : 5 : 6 : 7 : 8 \t");
+    pp::require(!range.valid,
+                "dinopedia-trim: StatRange8::parse stays strict on whitespace");
 }
 
 int main(int argc, char** argv) {
@@ -15059,6 +15181,7 @@ int main(int argc, char** argv) {
         testLookupTrimmingAndFinishHuntTrophySexNormalization();
         testSessionBridgeBlankVectorBackfillAndSingleTokenTrim();
         testTrophyRoomAndAdapterAsciiTrimming();
+        testSessionBridgeCareerFlowStoreAndDinopediaTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

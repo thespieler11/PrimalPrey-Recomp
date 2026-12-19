@@ -143,7 +143,9 @@ struct StoreAssetReport {
         const std::string_view trimmed = detail::store_assets::trimAscii(itemId);
         if (trimmed.empty()) return nullptr;
         for (const auto& c : checks) {
-            if (::pp::detail::hunt::iequalsAscii(c.itemId, trimmed)) return &c;
+            if (::pp::detail::hunt::iequalsAscii(detail::store_assets::trimAscii(c.itemId), trimmed)) {
+                return &c;
+            }
         }
         return nullptr;
     }
