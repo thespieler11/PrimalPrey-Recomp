@@ -1251,6 +1251,82 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
             CHECK(hostRoll.shutdown(false));
         }
 
+        // Corpus-backed full lifecycle: contract selection -> staged load -> pause settings edit
+        // -> preset apply & frame limiter sync -> resume -> trophy summary -> shutdown(true) & reload.
+        {
+            const auto lifecycleIni =
+                std::filesystem::temp_directory_path() / "pp_app_shell_corpus_lifecycle.ini";
+            std::filesystem::remove(lifecycleIni, ec);
+            const std::string iniStr = lifecycleIni.string();
+
+            AppShellWin32Host host;
+            const char* argv[] = {
+                "app_shell_corpus_lifecycle",
+                "--sss", sssArg.c_str(),
+                "--settings", iniStr.c_str(),
+                "--refresh", "60",
+                "--no-vsync",
+            };
+            const auto start = host.startup(8, argv);
+            CHECK(start.ok && !start.exitEarly);
+            CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+            CHECK(!host.driver().controller().catalog().empty());
+
+            // Select contract -> ContractBriefing -> start_hunt -> staged Loading -> LiveHunt.
+            CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+            CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+            CHECK(host.driver().loader().isActive());
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+            // PauseMenu -> open settings -> apply HighRefreshCompetitive preset -> sync limiter.
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+            CHECK(host.driver().openSettings());
+            CHECK(host.driver().controller().isSettingsOpen());
+            applySettingsPreset(host.driver().settingsModel(),
+                                ShellSettingsPreset::HighRefreshCompetitive);
+            CHECK(host.driver().settingsModel().isDirty());
+            CHECK(host.applyWorkingSettings());
+            CHECK(!host.driver().settingsModel().isDirty());
+            CHECK(host.driver().controller().shell().display().refreshHz == 240);
+            CHECK(!host.driver().controller().shell().display().vsync);
+            CHECK(approxEq(host.frameLimiter().evaluate(0.001).targetFrameSeconds, 1.0 / 240.0, 1e-6));
+            host.driver().controller().closeSettings();
+
+            // Resume -> complete hunt -> TrophySummary -> shutdown(true).
+            CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+            pp::HuntSummary summary{};
+            summary.status = pp::MissionStatus::Succeeded;
+            summary.elapsedSeconds = 42.5f;
+            CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+            CHECK(host.driver().controller().trophyCard().status == pp::MissionStatus::Succeeded);
+
+            CHECK(host.shutdown(true));
+            CHECK(!host.lastShutdownSummary().empty());
+            CHECK(host.lastShutdownSummary().find("240Hz") != std::string::npos);
+
+            // Reload persisted INI and verify preset values survived round-trip.
+            AppSettings reloaded{};
+            const auto parseRes = loadAppSettingsFile(lifecycleIni, reloaded);
+            CHECK(parseRes.ok);
+            CHECK(parseRes.malformedLines == 0);
+            CHECK(reloaded.display.refreshHz == 240);
+            CHECK(!reloaded.display.vsync);
+            CHECK(approxEq(reloaded.display.verticalFovDegrees, 90.0f, 1e-4f));
+            CHECK(!reloaded.sensitivity.autoReload);
+
+            std::filesystem::remove(lifecycleIni, ec);
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 }
@@ -26236,6 +26312,174 @@ void testRouterDriverHostSettingsSyncAndLoaderCueAudit() {
     }
 }
 
+void testSettingsPresetsCliAndFieldBridgeAudit() {
+    using namespace pp::app;
+
+    // 1. Symmetric display mode parsing across INI & CLI, version sanitization,
+    //    malformed section headers, and trailing extra binding comma rejection.
+    {
+        DisplayMode mode = DisplayMode::Windowed;
+        CHECK(parseDisplayMode("win", mode) && mode == DisplayMode::Windowed);
+        CHECK(parseDisplayMode("borderless_fullscreen", mode) &&
+              mode == DisplayMode::BorderlessFullscreen);
+        CHECK(parseDisplayMode("borderless-fullscreen", mode) &&
+              mode == DisplayMode::BorderlessFullscreen);
+        CHECK(parseDisplayMode("exclusive_fullscreen", mode) &&
+              mode == DisplayMode::ExclusiveFullscreen);
+
+        const char* cliModeArgv[] = {
+            "app_shell", "--mode", "borderlessfullscreen", "--fps-cap", "0"
+        };
+        const ShellCliArgs cliMode = parseShellCliArgs(5, cliModeArgv);
+        CHECK(cliMode.ok);
+        CHECK(cliMode.displayMode.has_value() &&
+              *cliMode.displayMode == DisplayMode::BorderlessFullscreen);
+        CHECK(cliMode.fpsCap.has_value() && *cliMode.fpsCap == 0);
+
+        DisplayConfig disp{};
+        disp.mode = DisplayMode::Windowed;
+        int fpsCap = 144;
+        applyCliOverrides(cliMode, disp, fpsCap);
+        CHECK(disp.mode == DisplayMode::BorderlessFullscreen);
+        CHECK(fpsCap == 0);
+
+        // Failed CLI parse must not mutate display or fpsCap.
+        const char* badArgv[] = {"app_shell", "--width", "1920", "--fps-cap", "99999"};
+        const ShellCliArgs badCli = parseShellCliArgs(5, badArgv);
+        CHECK(!badCli.ok);
+        disp.width = 1280;
+        fpsCap = 120;
+        applyCliOverrides(badCli, disp, fpsCap);
+        CHECK(disp.width == 1280);
+        CHECK(fpsCap == 120);
+
+        AppSettings parsed{};
+        const std::string ini =
+            "version=999\n"
+            "[display] trailing\n"
+            "[display]\n"
+            "aspectOverride=100.0\n"
+            "cl_fov=500.0\n"
+            "nearClip=0.0\n"
+            "[bindings]\n"
+            "Reload=R,None,None,West,Extra\n";
+        const auto res = parseAppSettings(ini, parsed);
+        CHECK(res.ok);
+        CHECK(res.malformedLines == 1);
+        CHECK(res.ignoredKeys == 1);
+        CHECK(parsed.version == kAppSettingsVersion);
+        CHECK(approxEq(parsed.display.aspectOverride, 6.0f, 1e-4f));
+        CHECK(approxEq(parsed.display.verticalFovDegrees, 120.0f, 1e-4f));
+        CHECK(parsed.display.nearClip > 0.0f);
+    }
+
+    // 2. parseShellSettingsPreset whitespace trimming + case-insensitivity,
+    //    and preset application preserving custom bindings and revert semantics.
+    {
+        ShellSettingsPreset p = ShellSettingsPreset::Default;
+        CHECK(parseShellSettingsPreset("  High_Refresh_Competitive \t", p) &&
+              p == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(parseShellSettingsPreset("  CONTROLLER_COUCH\n", p) &&
+              p == ShellSettingsPreset::ControllerCouch);
+        CHECK(!parseShellSettingsPreset("   ", p));
+
+        AppShell shell;
+        shell.controls().bindings().bindKey(AppAction::Reload, AppKey::F);
+        SettingsMenuModel model;
+        model.syncFromShell(shell);
+        applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+        CHECK(model.isDirty());
+        CHECK(model.working().display.refreshHz == 60);
+        CHECK(model.working().display.vsync);
+        CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey ==
+              AppKey::F);
+        model.revert();
+        CHECK(!model.isDirty());
+    }
+
+    // 3. Field session bridge: zero/NaN walkMouseSensitivity guard, multi-step zoomDelta
+    //    and reloadPressed single-consumption, and PauseMenu <-> LiveHunt re-latching.
+    {
+        using namespace pp;
+
+        FrameInputSnapshot snap{};
+        snap.lookYawDeltaRad = 0.25f;
+        snap.lookPitchDeltaRad = 0.1f;
+        const GroundWalkInput gwZero = toGroundWalkInput(snap, 0.0f);
+        CHECK(approxEq(gwZero.mouseX, 0.25f, 1e-5f));
+        CHECK(approxEq(gwZero.mouseY, -0.1f, 1e-5f));
+        const GroundWalkInput gwNaN =
+            toGroundWalkInput(snap, std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(gwNaN.mouseX, 0.25f, 1e-5f));
+
+        AppShell shell;
+        ContractSelection sel{};
+        sel.contractId = "bridge_audit";
+        sel.title = "Bridge Audit";
+        sel.zoneFile = "bridge.zon";
+        CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        GroundWalkState walk{};
+        FieldSessionConfig cfg{};
+        cfg.mission.missionId = "bridge_audit";
+        FieldObjectiveSpec obj{};
+        obj.id = "obj_1";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        cfg.mission.objectives.push_back(obj);
+        FieldSession session(cfg);
+        CHECK(session.isValid());
+        auto flatSampler = [](float, float) noexcept -> GroundSample {
+            GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            s.hasNormal = true;
+            s.normal = Point{0.0f, 1.0f, 0.0f};
+            return s;
+        };
+
+        // Consume the Loading -> LiveHunt input-release frame before testing multi-step look deltas.
+        RawFrameInput settleIn{};
+        settleIn.focused = true;
+        (void)advanceAppShellWithFieldSession(shell, walk, session, 1.0 / 60.0, settleIn, flatSampler);
+
+        // Multi-step frame (dt = 3/60 s): look/reload/zoomDelta consumed once on tick 1.
+        RawFrameInput in{};
+        in.focused = true;
+        in.mouseDeltaX = 10.0f;
+        in.setKey(AppKey::R, true);
+        const float startYaw = walk.yaw;
+        const auto br1 = advanceAppShellWithFieldSession(
+            shell, walk, session, 3.0 / 60.0, in, flatSampler, GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(br1.walkedThisFrame);
+        CHECK(br1.steppedSessionThisFrame);
+        CHECK(br1.frame.stepsExecuted >= 2);
+        const float deltaYaw = walk.yaw - startYaw;
+        const float expectedSingleYaw =
+            10.0f * shell.controls().settings().mouseYawDegPerCount *
+            (3.14159265358979323846f / 180.0f);
+        CHECK(approxEq(deltaYaw, expectedSingleYaw, 1e-4f));
+
+        // Pause -> Resume while R is still held: no spurious reload edge on resume.
+        in.mouseDeltaX = 0.0f;
+        in.setKey(AppKey::Escape, true);
+        const auto brPause = advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, in, flatSampler);
+        CHECK(brPause.frame.state == AppState::PauseMenu);
+        CHECK(!brPause.walkedThisFrame);
+
+        in.setKey(AppKey::Escape, false);
+        (void)advanceAppShellWithFieldSession(shell, walk, session, 1.0 / 60.0, in, flatSampler);
+        in.setKey(AppKey::Escape, true);
+        const auto brResume = advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, in, flatSampler);
+        CHECK(brResume.frame.state == AppState::LiveHunt);
+        CHECK(!brResume.frame.input.reloadPressed);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -26533,6 +26777,7 @@ int main(int argc, char** argv) {
             testSettingsDisplayAuditMinimizeRestoreAcrossStatesAndRepeatedHostInit();
             testWin32InputPumpRepeatedShutdownAndPromptHudAudit();
             testRouterDriverHostSettingsSyncAndLoaderCueAudit();
+            testSettingsPresetsCliAndFieldBridgeAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

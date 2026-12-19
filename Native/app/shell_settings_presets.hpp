@@ -44,10 +44,18 @@ inline const char* shellSettingsPresetDescription(ShellSettingsPreset preset) no
 }
 
 inline bool parseShellSettingsPreset(std::string_view name, ShellSettingsPreset& out) noexcept {
+    std::size_t start = 0;
+    while (start < name.size() && std::isspace(static_cast<unsigned char>(name[start]))) {
+        ++start;
+    }
+    std::size_t end = name.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(name[end - 1]))) {
+        --end;
+    }
     std::string lower;
-    lower.reserve(name.size());
-    for (unsigned char ch : name) {
-        lower.push_back(static_cast<char>(std::tolower(ch)));
+    lower.reserve(end - start);
+    for (std::size_t i = start; i < end; ++i) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(name[i]))));
     }
     if (lower == "default" || lower == "factory") {
         out = ShellSettingsPreset::Default;

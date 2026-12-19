@@ -126,15 +126,17 @@ inline std::array<std::string_view, 4> splitComma4(std::string_view sv) {
 
 inline bool parseDisplayMode(std::string_view name, DisplayMode& out) noexcept {
     const std::string low = settings_detail::toLower(settings_detail::trim(name));
-    if (low == "windowed" || low == "0") {
+    if (low == "windowed" || low == "win" || low == "0") {
         out = DisplayMode::Windowed;
         return true;
     }
-    if (low == "borderlessfullscreen" || low == "borderless" || low == "1") {
+    if (low == "borderlessfullscreen" || low == "borderless_fullscreen" ||
+        low == "borderless-fullscreen" || low == "borderless" || low == "1") {
         out = DisplayMode::BorderlessFullscreen;
         return true;
     }
-    if (low == "exclusivefullscreen" || low == "fullscreen" || low == "exclusive" || low == "2") {
+    if (low == "exclusivefullscreen" || low == "exclusive_fullscreen" ||
+        low == "fullscreen" || low == "exclusive" || low == "2") {
         out = DisplayMode::ExclusiveFullscreen;
         return true;
     }
