@@ -3257,12 +3257,14 @@ public:
     // Returns all active keys bound (as primary or secondary) to <command>.
     std::vector<std::string> boundKeysForCommand(std::string_view command) const {
         std::vector<std::string> keys;
-        if (!hasNonWhitespace(command)) {
+        const std::string_view trimmed = trimAscii(command);
+        if (trimmed.empty()) {
             return keys;
         }
         for (const auto& b : activeControlBinds()) {
             if (hasNonWhitespace(b.key) &&
-                (b.primaryCommand == command || b.secondaryCommand == command)) {
+                (trimAscii(b.primaryCommand) == trimmed ||
+                 trimAscii(b.secondaryCommand) == trimmed)) {
                 keys.push_back(b.key);
             }
         }
@@ -4399,32 +4401,33 @@ public:
     // value while preserving all unrelated `set`, `bind`, and `layout` records.
     TransitionResult resetSingleSetting(std::string_view key) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(key)) {
+        const std::string_view trimmedKey = trimAscii(key);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "reset_setting", key,
                                 "setting key must not be empty");
         }
         profile::GameConfig defaultsCfg;
         profile::applySettingsSnapshot(defaultsCfg, SettingsSnapshot{});
-        const auto defaultVal = profile::getLastSetValue(defaultsCfg.script, key);
+        const auto defaultVal = profile::getLastSetValue(defaultsCfg.script, trimmedKey);
         if (!defaultVal.has_value()) {
-            return failAndTrace(cur, cur, "reset_setting", key,
-                                "unknown or non-defaulted setting: " + std::string(key));
+            return failAndTrace(cur, cur, "reset_setting", trimmedKey,
+                                "unknown or non-defaulted setting: " + std::string(trimmedKey));
         }
         profile::GameConfig cfg;
         try {
             cfg = store_.loadConfig();
-            const auto defaultInt = profile::getLastSetInt(defaultsCfg.script, key);
+            const auto defaultInt = profile::getLastSetInt(defaultsCfg.script, trimmedKey);
             if (defaultInt.has_value()) {
-                profile::upsertSetInt(cfg.script, key, *defaultInt, false);
+                profile::upsertSetInt(cfg.script, trimmedKey, *defaultInt, false);
             } else {
-                profile::upsertSetRecord(cfg.script, key, *defaultVal, true);
+                profile::upsertSetRecord(cfg.script, trimmedKey, *defaultVal, true);
             }
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "reset_setting", key, ex.what());
+            return failAndTrace(cur, cur, "reset_setting", trimmedKey, ex.what());
         }
-        lastStatus_ = "Reset " + std::string(key) + " to default";
-        recordTrace(cur, cur, "reset_setting", key, true, lastStatus_);
+        lastStatus_ = "Reset " + std::string(trimmedKey) + " to default";
+        recordTrace(cur, cur, "reset_setting", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -5189,7 +5192,8 @@ public:
     // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
     TransitionResult toggleSetting(std::string_view cvarKey) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(cvarKey)) {
+        const std::string_view trimmedKey = trimAscii(cvarKey);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "toggle_setting", cvarKey,
                                 "setting key must not be empty");
         }
@@ -5197,74 +5201,75 @@ public:
         try {
             cfg = store_.loadConfig();
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "toggle_setting", cvarKey, ex.what());
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey, ex.what());
         }
         SettingsSnapshot s = profile::toSettingsSnapshot(cfg);
         bool newValue = false;
-        if (cvarKey == "cl_hud") {
+        if (trimmedKey == "cl_hud") {
             s.hudEnabled = !s.hudEnabled;
             newValue = s.hudEnabled;
-        } else if (cvarKey == "cl_ammostring") {
+        } else if (trimmedKey == "cl_ammostring") {
             s.ammoStringEnabled = !s.ammoStringEnabled;
             newValue = s.ammoStringEnabled;
-        } else if (cvarKey == "cl_showwind") {
+        } else if (trimmedKey == "cl_showwind") {
             s.showWindEnabled = !s.showWindEnabled;
             newValue = s.showWindEnabled;
-        } else if (cvarKey == "game_autoreload") {
+        } else if (trimmedKey == "game_autoreload") {
             s.autoReloadEnabled = !s.autoReloadEnabled;
             newValue = s.autoReloadEnabled;
-        } else if (cvarKey == "interfacemusic") {
+        } else if (trimmedKey == "interfacemusic") {
             s.interfaceMusicEnabled = !s.interfaceMusicEnabled;
             newValue = s.interfaceMusicEnabled;
-        } else if (cvarKey == "quickexitmenu") {
+        } else if (trimmedKey == "quickexitmenu") {
             s.quickExitMenuEnabled = !s.quickExitMenuEnabled;
             newValue = s.quickExitMenuEnabled;
-        } else if (cvarKey == "snd_3denabled") {
+        } else if (trimmedKey == "snd_3denabled") {
             s.sound3DEnabled = !s.sound3DEnabled;
             newValue = s.sound3DEnabled;
-        } else if (cvarKey == "snd_music") {
+        } else if (trimmedKey == "snd_music") {
             s.soundMusicEnabled = !s.soundMusicEnabled;
             newValue = s.soundMusicEnabled;
-        } else if (cvarKey == "ambient_animals") {
+        } else if (trimmedKey == "ambient_animals") {
             s.ambientAnimalsEnabled = !s.ambientAnimalsEnabled;
             newValue = s.ambientAnimalsEnabled;
-        } else if (cvarKey == "gfx_fastscopes") {
+        } else if (trimmedKey == "gfx_fastscopes") {
             s.fastScopesEnabled = !s.fastScopesEnabled;
             newValue = s.fastScopesEnabled;
-        } else if (cvarKey == "snd_3dsoftware") {
+        } else if (trimmedKey == "snd_3dsoftware") {
             s.sound3DSoftware = !s.sound3DSoftware;
             newValue = s.sound3DSoftware;
-        } else if (cvarKey == "inp_aiming_nload") {
+        } else if (trimmedKey == "inp_aiming_nload") {
             s.inputAimingNoLoad = !s.inputAimingNoLoad;
             newValue = s.inputAimingNoLoad;
-        } else if (cvarKey == "inp_slope") {
+        } else if (trimmedKey == "inp_slope") {
             s.inputSlopeEnabled = !s.inputSlopeEnabled;
             newValue = s.inputSlopeEnabled;
-        } else if (cvarKey == "cl_lgunimage") {
+        } else if (trimmedKey == "cl_lgunimage") {
             s.leftGunImage = !s.leftGunImage;
             newValue = s.leftGunImage;
-        } else if (cvarKey == "game_projectiles") {
+        } else if (trimmedKey == "game_projectiles") {
             s.gameProjectilesEnabled = !s.gameProjectilesEnabled;
             newValue = s.gameProjectilesEnabled;
         } else {
-            return failAndTrace(cur, cur, "toggle_setting", cvarKey,
-                                "unknown or non-boolean setting: " + std::string(cvarKey));
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey,
+                                "unknown or non-boolean setting: " + std::string(trimmedKey));
         }
         try {
             profile::applySettingsSnapshot(cfg, s);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "toggle_setting", cvarKey, ex.what());
+            return failAndTrace(cur, cur, "toggle_setting", trimmedKey, ex.what());
         }
-        lastStatus_ = "Toggled " + std::string(cvarKey) + " to " + (newValue ? "On" : "Off");
-        recordTrace(cur, cur, "toggle_setting", cvarKey, true, lastStatus_);
+        lastStatus_ = "Toggled " + std::string(trimmedKey) + " to " + (newValue ? "On" : "Off");
+        recordTrace(cur, cur, "toggle_setting", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 
     // Sets a verified integer config.cfg cvar and persists it inside the sandbox.
     TransitionResult setSettingInt(std::string_view cvarKey, std::int32_t value) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(cvarKey)) {
+        const std::string_view trimmedKey = trimAscii(cvarKey);
+        if (trimmedKey.empty()) {
             return failAndTrace(cur, cur, "set_setting_int", cvarKey,
                                 "setting key must not be empty");
         }
@@ -5272,31 +5277,31 @@ public:
         try {
             cfg = store_.loadConfig();
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_setting_int", cvarKey, ex.what());
+            return failAndTrace(cur, cur, "set_setting_int", trimmedKey, ex.what());
         }
         SettingsSnapshot s = profile::toSettingsSnapshot(cfg);
-        if (cvarKey == "cl_huddepth") {
+        if (trimmedKey == "cl_huddepth") {
             s.hudDepth = value;
-        } else if (cvarKey == "cl_scopeindex") {
+        } else if (trimmedKey == "cl_scopeindex") {
             s.scopeIndex = value;
-        } else if (cvarKey == "cl_fov") {
+        } else if (trimmedKey == "cl_fov") {
             s.fov = value;
-        } else if (cvarKey == "snd_3dresolution") {
+        } else if (trimmedKey == "snd_3dresolution") {
             s.sound3DResolution = value;
-        } else if (cvarKey == "cfg_sysprofile") {
+        } else if (trimmedKey == "cfg_sysprofile") {
             s.systemProfile = value;
         } else {
-            return failAndTrace(cur, cur, "set_setting_int", cvarKey,
-                                "unknown or non-integer setting: " + std::string(cvarKey));
+            return failAndTrace(cur, cur, "set_setting_int", trimmedKey,
+                                "unknown or non-integer setting: " + std::string(trimmedKey));
         }
         try {
             profile::applySettingsSnapshot(cfg, s);
             store_.saveConfig(cfg);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "set_setting_int", cvarKey, ex.what());
+            return failAndTrace(cur, cur, "set_setting_int", trimmedKey, ex.what());
         }
-        lastStatus_ = "Set " + std::string(cvarKey) + " to " + std::to_string(value);
-        recordTrace(cur, cur, "set_setting_int", cvarKey, true, lastStatus_);
+        lastStatus_ = "Set " + std::string(trimmedKey) + " to " + std::to_string(value);
+        recordTrace(cur, cur, "set_setting_int", trimmedKey, true, lastStatus_);
         return TransitionResult::success();
     }
 

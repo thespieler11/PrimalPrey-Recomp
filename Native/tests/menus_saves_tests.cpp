@@ -16143,6 +16143,59 @@ void testSandboxScriptLookupTrimmingAndBlankGuards() {
                 "sandbox-trim: removeLayoutsForScreenRef trims ASCII whitespace");
 }
 
+void testMenuControllerSettingsAndBindLookupTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("menu_controller_settings_bind_trim");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // 1) boundKeysForCommand / isControlCommandBound / controlBindCountForCommand trim ASCII whitespace.
+    pp::require(ctrl.setControlBind("f", "  fire_primary  ", "  fire_alt  ").ok,
+                "ctrl-trim: seed bind with padded commands");
+    pp::require(ctrl.boundKeysForCommand("  fire_primary \t").size() == 1u &&
+                    ctrl.boundKeysForCommand("  fire_primary \t")[0] == "f" &&
+                    ctrl.isControlCommandBound("\tfire_alt ") &&
+                    ctrl.controlBindCountForCommand(" fire_alt ") == 1u,
+                "ctrl-trim: command queries trim ASCII whitespace on query and stored commands");
+    pp::require(ctrl.boundKeysForCommand("   \t ").empty() &&
+                    !ctrl.isControlCommandBound("   ") &&
+                    ctrl.controlBindCountForCommand("\t") == 0u,
+                "ctrl-trim: command queries reject blank/whitespace-only input");
+
+    // 2) toggleSetting trims ASCII whitespace and rejects blank keys.
+    pp::require(!ctrl.toggleSetting("   \t ").ok,
+                "ctrl-trim: toggleSetting rejects blank key");
+    const bool hudBefore = ctrl.loadSettings().hudEnabled;
+    pp::require(ctrl.toggleSetting("  cl_hud \t ").ok &&
+                    ctrl.loadSettings().hudEnabled == !hudBefore &&
+                    ctrl.lastStatusMessage().find("Toggled cl_hud to ") == 0,
+                "ctrl-trim: toggleSetting trims ASCII whitespace");
+
+    // 3) setSettingInt trims ASCII whitespace and rejects blank keys.
+    pp::require(!ctrl.setSettingInt("   ", 95).ok,
+                "ctrl-trim: setSettingInt rejects blank key");
+    pp::require(ctrl.setSettingInt("\t cl_fov  ", 95).ok &&
+                    ctrl.loadSettings().fov == 95 &&
+                    ctrl.lastStatusMessage() == "Set cl_fov to 95",
+                "ctrl-trim: setSettingInt trims ASCII whitespace");
+
+    // 4) resetSingleSetting trims ASCII whitespace instead of throwing on upsert.
+    pp::require(!ctrl.resetSingleSetting("  \t ").ok,
+                "ctrl-trim: resetSingleSetting rejects blank key");
+    pp::require(ctrl.resetSingleSetting("  cl_fov  ").ok &&
+                    ctrl.loadSettings().fov == SettingsSnapshot{}.fov &&
+                    ctrl.lastStatusMessage() == "Reset cl_fov to default",
+                "ctrl-trim: resetSingleSetting trims ASCII whitespace");
+    pp::require(!ctrl.resetSingleSetting("  no_such_cvar  ").ok &&
+                    ctrl.lastStatusMessage() ==
+                        "unknown or non-defaulted setting: no_such_cvar",
+                "ctrl-trim: resetSingleSetting reports trimmed unknown key");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16288,6 +16341,7 @@ int main(int argc, char** argv) {
         testCareerFlowAsciiTrimming();
         testScreenViewModelLookupsAndBlankEntryGating();
         testSandboxScriptLookupTrimmingAndBlankGuards();
+        testMenuControllerSettingsAndBindLookupTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

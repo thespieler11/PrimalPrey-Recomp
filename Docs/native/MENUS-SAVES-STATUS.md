@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6072`: all targets compiled and linked cleanly (`Exit=0`, `10.81s`).
+- Full CTest run `6073`: **81/81 passed (100%)** (`20.71 sec`; `menus_saves_synthetic` `2.79 sec`).
+- Earlier run: `6071` (build failed: `makeTempSandboxDir` identifier not found in new `testMenuControllerSettingsAndBindLookupTrimming`; switched to `ScopedTempDir` before `6072`).
 - Build `6069`: all targets compiled and linked cleanly (`Exit=0`, `10.81s`).
 - Full CTest run `6070`: **81/81 passed (100%)** (`21.53 sec`; `menus_saves_synthetic` `2.83 sec`).
 - Earlier run: `6067` (build failed: unqualified `SaveScript` in new `testSandboxScriptLookupTrimmingAndBlankGuards`; fixed to `pp::SaveScript` before `6069`).
