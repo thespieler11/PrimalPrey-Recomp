@@ -147,16 +147,20 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
     return fallback;
 }
 
+inline std::string trimAsciiWhitespace(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return std::string(s);
+}
+
 inline std::string objectBaseId(std::string_view rawName) {
     const std::size_t colon = rawName.find(':');
-    std::string_view base = (colon == std::string_view::npos) ? rawName : rawName.substr(0, colon);
-    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.front()))) {
-        base.remove_prefix(1);
-    }
-    while (!base.empty() && std::isspace(static_cast<unsigned char>(base.back()))) {
-        base.remove_suffix(1);
-    }
-    return std::string(base);
+    const std::string_view base = (colon == std::string_view::npos) ? rawName : rawName.substr(0, colon);
+    return trimAsciiWhitespace(base);
 }
 
 } // namespace detail
@@ -221,12 +225,12 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
         for (const auto& field : obj.fields) {
             const std::string key = detail::asciiLower(field.key);
             if (key == "name") {
-                const std::string val = detail::valueToString(field.value);
+                const std::string val = detail::trimAsciiWhitespace(detail::valueToString(field.value));
                 if (!val.empty()) {
                     entry.selection.title = val;
                 }
             } else if (key == "mapname") {
-                const std::string val = detail::valueToString(field.value);
+                const std::string val = detail::trimAsciiWhitespace(detail::valueToString(field.value));
                 if (!val.empty()) {
                     entry.selection.zoneFile = val;
                 }
@@ -235,7 +239,7 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
             } else if (key == "dinodesc") {
                 entry.dinoDescription = detail::valueToString(field.value);
             } else if (key == "timeofday") {
-                const std::string val = detail::valueToString(field.value);
+                const std::string val = detail::trimAsciiWhitespace(detail::valueToString(field.value));
                 if (!val.empty()) {
                     entry.timeOfDay = val;
                 }

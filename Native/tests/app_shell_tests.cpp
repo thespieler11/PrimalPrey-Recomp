@@ -23698,6 +23698,101 @@ void testFailLoadRestartCompleteAudioCueSequence() {
     CHECK(hasCue(c6, ShellAudioCueId::LoadCompleted));
 }
 
+void testPresetSwitchPreservesCustomFieldsAndRevertsCleanly() {
+    using namespace pp::app;
+    AppSettings base{};
+    base.display.aspectOverride = 2.333f;
+    base.display.nearClip = 0.35f;
+    base.display.farClip = 2200.0f;
+    base.sensitivity.invertMouseY = true;
+    const SensitivitySettings defaults{};
+
+    SettingsMenuModel model(base);
+    CHECK(!model.isDirty());
+
+    // Non-Default presets preserve custom aspectOverride, clip planes, and invertMouseY.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(std::fabs(model.working().sensitivity.mouseYawDegPerCount - 0.018f) < 1e-5f);
+    CHECK(std::fabs(model.working().display.aspectOverride - 2.333f) < 1e-3f);
+    CHECK(std::fabs(model.working().display.nearClip - 0.35f) < 1e-4f);
+    CHECK(std::fabs(model.working().display.farClip - 2200.0f) < 1e-3f);
+    CHECK(model.working().sensitivity.invertMouseY);
+
+    // Switching to ControllerCouch updates preset-owned fields while preserving working non-owned fields.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(std::fabs(model.working().sensitivity.mouseYawDegPerCount - 0.018f) < 1e-5f);
+    CHECK(std::fabs(model.working().sensitivity.moveDeadzone - 0.16f) < 1e-5f);
+    CHECK(std::fabs(model.working().sensitivity.lookDeadzone - 0.14f) < 1e-5f);
+    CHECK(std::fabs(model.working().display.aspectOverride - 2.333f) < 1e-3f);
+    CHECK(model.working().sensitivity.invertMouseY);
+
+    // Revert returns cleanly to committed state.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(std::fabs(model.working().sensitivity.mouseYawDegPerCount - defaults.mouseYawDegPerCount) < 1e-5f);
+    CHECK(std::fabs(model.working().display.aspectOverride - 2.333f) < 1e-3f);
+}
+
+void testContractCatalogTrimsMetadataFieldsAndKeepsFallbacks() {
+    using namespace pp::app;
+    const std::string sss =
+        "object M1:Mission\n"
+        "{\n"
+        "    set name \"  Raptor Ridge  \"\n"
+        "    set mapname \"  island01.zon  \"\n"
+        "    set timeofday \"  06:30  \"\n"
+        "}\n"
+        "object M2:Mission\n"
+        "{\n"
+        "    set name \"   \"\n"
+        "    set mapname \"\t\"\n"
+        "    set timeofday \"  \"\n"
+        "}\n";
+    const auto doc = pp::sss::parse(sss);
+    ContractCatalogOptions opts{};
+    opts.defaultZoneFile = "fallback.zon";
+    const auto catalog = buildContractCatalog(doc, opts);
+    CHECK(catalog.size() == 2);
+
+    CHECK(catalog[0].selection.contractId == "M1");
+    CHECK(catalog[0].selection.title == "Raptor Ridge");
+    CHECK(catalog[0].selection.zoneFile == "island01.zon");
+    CHECK(catalog[0].timeOfDay == "06:30");
+
+    CHECK(catalog[1].selection.contractId == "M2");
+    CHECK(catalog[1].selection.title == "M2");
+    CHECK(catalog[1].selection.zoneFile == "fallback.zon");
+    CHECK(catalog[1].timeOfDay == "12:00");
+}
+
+void testShellHostSettingsWarningCombinesMalformedAndIgnored() {
+    using namespace pp::app;
+    const auto iniPath =
+        std::filesystem::temp_directory_path() / "prey_app_shell_malformed_and_ignored_test.ini";
+    {
+        std::ofstream out(iniPath);
+        out << "[display]\n";
+        out << "not_a_key_value_line\n";
+        out << "unknown_display_key=123\n";
+        out << "width=1600\n";
+        out << "height=900\n";
+    }
+    const std::string iniStr = iniPath.string();
+    const char* argv[] = {"app_shell", "--settings", iniStr.c_str(), "--headless"};
+    ShellHostSession session{};
+    const auto res = initializeShellHost(session, 4, argv);
+    CHECK(res.ok);
+    CHECK(res.loadedSettings);
+    CHECK(res.settingsMalformedLines == 1);
+    CHECK(res.settingsIgnoredKeys == 1);
+    CHECK(res.settingsWarning.find("1 malformed line(s) and 1 ignored key(s)") != std::string::npos);
+    CHECK(session.controller.shell().display().width == 1600);
+    CHECK(session.controller.shell().display().height == 900);
+    std::error_code ec;
+    std::filesystem::remove(iniPath, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23966,6 +24061,9 @@ int main(int argc, char** argv) {
             testRawMouseCaptureImpliesNoLegacyAndRemoveIgnoresOptions();
             testWin32DisplayExtremeNegativeRectValidityAndPlacement();
             testFailLoadRestartCompleteAudioCueSequence();
+            testPresetSwitchPreservesCustomFieldsAndRevertsCleanly();
+            testContractCatalogTrimsMetadataFieldsAndKeepsFallbacks();
+            testShellHostSettingsWarningCombinesMalformedAndIgnored();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
