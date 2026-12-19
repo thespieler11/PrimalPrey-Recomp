@@ -579,6 +579,9 @@ inline void setSessionTimeOfDay(ZoneVisualSession& session,
     if (exact < 0.0) {
         exact += period;
     }
+    if (exact >= period) {
+        exact = 0.0;
+    }
     return exact;
 }
 

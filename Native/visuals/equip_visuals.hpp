@@ -1102,7 +1102,11 @@ struct CallBoxVisualState {
                 lastSoundKey = kStockCallBoxLoopSound;
             }
             const double rem = std::fmod(nextElapsed, period);
-            elapsedInStateSec = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+            float fRem = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+            if (fRem < 0.0f || fRem >= callClipDurationSec) {
+                fRem = 0.0f;
+            }
+            elapsedInStateSec = fRem;
         } else {
             const float fNext = static_cast<float>(nextElapsed);
             elapsedInStateSec = std::isfinite(fNext) ? fNext : std::numeric_limits<float>::max();
@@ -1387,7 +1391,11 @@ struct StasisMineVisualState {
                 lastSoundKey = kStockStasisMineBeepSound;
             }
             const double rem = std::fmod(nextTimer, period);
-            beepTimerSec = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+            float fRem = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+            if (fRem < 0.0f || fRem >= beepIntervalSec) {
+                fRem = 0.0f;
+            }
+            beepTimerSec = fRem;
         }
     }
 

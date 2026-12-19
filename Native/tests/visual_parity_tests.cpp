@@ -11489,6 +11489,49 @@ void testWrapBoundaryDoublePromotionSynthetic() {
           "WaterSurfaceState::step wraps ripplePhaseRad into [0, 2pi) on FLT_MAX dt");
 }
 
+void testSessionAndFxWrapBoundsSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. sessionTimeOfDayExact keeps tiny negative remainders strictly in [0, 1440).
+    ZoneVisualSession session{};
+    session.currentMinuteOfDay = 0;
+    session.todRemainderMinutes = -1e-17;
+    const double exact = sessionTimeOfDayExact(session);
+    check(std::isfinite(exact) && exact >= 0.0 && exact < static_cast<double>(pp::kStockMinutesPerDay),
+          "sessionTimeOfDayExact stays strictly in [0, 1440) for tiny negative remainder");
+
+    // 2. CallBoxVisualState::step keeps elapsedInStateSec strictly in [0, period).
+    CallBoxVisualState callBox{};
+    callBox.animState = CallBoxAnimState::Call;
+    callBox.elapsedInStateSec = 0.0f;
+    const float callPeriod = 2.0f;
+    callBox.step(std::nextafter(callPeriod, 0.0f), callPeriod);
+    check(std::isfinite(callBox.elapsedInStateSec) && callBox.elapsedInStateSec >= 0.0f &&
+              callBox.elapsedInStateSec < callPeriod,
+          "CallBoxVisualState::step keeps elapsedInStateSec strictly in [0, period)");
+
+    // 3. StasisMineVisualState::step keeps beepTimerSec strictly in [0, period).
+    StasisMineVisualState mine{};
+    mine.deployedCount = 1;
+    mine.beepTimerSec = 0.0f;
+    const float beepPeriod = 1.0f;
+    mine.step(std::nextafter(beepPeriod, 0.0f), beepPeriod);
+    check(std::isfinite(mine.beepTimerSec) && mine.beepTimerSec >= 0.0f &&
+              mine.beepTimerSec < beepPeriod,
+          "StasisMineVisualState::step keeps beepTimerSec strictly in [0, period)");
+
+    // 4. buildFootprintDecalFromStepEvent sanitizes overflowed yawRad to 0.
+    DinoTriggeredEvent ev{};
+    ev.kind = DinoTriggeredEvent::Kind::StepFrame;
+    ev.scalePct = 100.0f;
+    const auto fx = buildFootprintDecalFromStepEvent(
+        ev, "gastonia", {0.0f, 0.0f, 0.0f},
+        std::numeric_limits<float>::max(), false,
+        std::numeric_limits<float>::max());
+    check(fx.has_value() && std::isfinite(fx->yawRad) && fx->yawRad == 0.0f,
+          "buildFootprintDecalFromStepEvent sanitizes overflowed yawRad to 0");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11632,6 +11675,7 @@ int main(int argc, char** argv) {
         testShrinkArcAndAnimBridgeOverflowSynthetic();
         testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic();
         testWrapBoundaryDoublePromotionSynthetic();
+        testSessionAndFxWrapBoundsSynthetic();
     }
 
     if (g_failures != 0) {

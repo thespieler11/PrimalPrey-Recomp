@@ -955,7 +955,8 @@ inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
         std::isfinite(position[1]) ? position[1] : 0.0f,
         std::isfinite(position[2]) ? position[2] : 0.0f,
     };
-    fx.yawRad = safeYaw + safeOffsetDeg * kDegToRad;
+    const float combinedYaw = safeYaw + safeOffsetDeg * kDegToRad;
+    fx.yawRad = std::isfinite(combinedYaw) ? combinedYaw : 0.0f;
     const float combinedScale = safeBaseScale * eventScale;
     fx.scale = (std::isfinite(combinedScale) && combinedScale > 0.01f) ? combinedScale : 0.01f;
 
