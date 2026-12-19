@@ -5992,6 +5992,38 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!defaultBridge.wildlifeFootstepAudioCuesEnabled());
     }
 
+    // 72) Original binary SDinosaur group name & SplashSound collector/cap.
+    {
+        FR_REQUIRE(std::string_view(pp::kOriginalSoundGroupDinosaur) == "Dinosaur");
+        FR_REQUIRE(pp::kOriginalSoundMaxDinoSplashSounds == 2u);
+        FR_REQUIRE(pp::clampDinoSplashSoundCount(0u) == 0u);
+        FR_REQUIRE(pp::clampDinoSplashSoundCount(1u) == 1u);
+        FR_REQUIRE(pp::clampDinoSplashSoundCount(2u) == 2u);
+        FR_REQUIRE(pp::clampDinoSplashSoundCount(5u) == 2u);
+
+        auto makeRef = [](const char* obj, const char* key, pp::SoundKeyFamily fam, const char* val) {
+            pp::SoundReference r{};
+            r.object = obj;
+            r.key = key;
+            r.family = fam;
+            r.rawValue = val;
+            return r;
+        };
+        const std::vector<pp::SoundReference> refs = {
+            makeRef("Triceratops", "SplashSound02", pp::SoundKeyFamily::SplashSound, "splash2"),
+            makeRef("Raptor", "SplashSound00", pp::SoundKeyFamily::SplashSound, "raptor_splash"),
+            makeRef("triceratops", "SplashSound01", pp::SoundKeyFamily::SplashSound, "splash1"),
+            makeRef("Triceratops", "FootSound00", pp::SoundKeyFamily::FootSound, "foot0"),
+            makeRef("Triceratops", "SplashSound00", pp::SoundKeyFamily::SplashSound, "splash0"),
+            makeRef("TRICERATOPS", "SplashSound03", pp::SoundKeyFamily::SplashSound, "splash3"),
+        };
+        const auto splashes = pp::collectDinoSplashSoundReferences(refs, "Triceratops");
+        FR_REQUIRE(splashes.size() == 2u);
+        FR_REQUIRE(splashes[0].key == "SplashSound00" && splashes[0].rawValue == "splash0");
+        FR_REQUIRE(splashes[1].key == "SplashSound01" && splashes[1].rawValue == "splash1");
+        FR_REQUIRE(pp::collectDinoSplashSoundReferences(refs, "Quetzalcoatlus").empty());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

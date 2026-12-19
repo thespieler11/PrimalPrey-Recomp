@@ -172,17 +172,31 @@ inline constexpr bool shouldCullSoundByDistance(float distance) noexcept {
     return distance > kSoundCullDistance;
 }
 
-// PrimalPrey.exe SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6: cmp [ebp-0x18], 4):
-// caps dinosaur FootSound00..FootSound03 slot count at 4 entries.
+// PrimalPrey.exe SDinosaur FootSound loader (0x0044A430..0x0044A5F7):
+//   - 0x0044A4B6: cmp [ebp-0x18], 4 -> caps FootSound00..FootSound03 at 4 entries.
+//   - 0x0044A4F2: push 0x5f2acc ("Dinosaur") -> sound-table group passed to 0x4723b6.
+//   - 0x0044A5F7: begins SplashSound00 loader loop (SplashSound00..01 in Dinosaurs.sss).
+inline constexpr const char* kOriginalSoundGroupDinosaur = "Dinosaur";
 inline constexpr std::uint32_t kOriginalSoundMaxDinoFootSounds = 4u;
+inline constexpr std::uint32_t kOriginalSoundMaxDinoSplashSounds = 2u;
 
 inline constexpr std::size_t clampDinoFootSoundCount(std::size_t count) noexcept {
     return count > kOriginalSoundMaxDinoFootSounds ? kOriginalSoundMaxDinoFootSounds : count;
 }
 
+inline constexpr std::size_t clampDinoSplashSoundCount(std::size_t count) noexcept {
+    return count > kOriginalSoundMaxDinoSplashSounds ? kOriginalSoundMaxDinoSplashSounds : count;
+}
+
 // Collects FootSound references for a given SSS object name (ASCII case-insensitive),
 // sorted by normalized key and capped at kOriginalSoundMaxDinoFootSounds (4).
 std::vector<SoundReference> collectDinoFootSoundReferences(
+    const std::vector<SoundReference>& refs,
+    std::string_view objectName);
+
+// Collects SplashSound references for a given SSS object name (ASCII case-insensitive),
+// sorted by normalized key and capped at kOriginalSoundMaxDinoSplashSounds (2).
+std::vector<SoundReference> collectDinoSplashSoundReferences(
     const std::vector<SoundReference>& refs,
     std::string_view objectName);
 

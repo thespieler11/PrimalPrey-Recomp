@@ -993,7 +993,7 @@ struct DinosaurSpec {
     // SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6: cmp [ebp-0x18], 4):
     // FootSound00..03 capped at kOriginalSoundMaxDinoFootSounds (4).
     std::array<std::string, kOriginalSoundMaxDinoFootSounds> footSounds{};
-    std::array<std::string, 2> splashSounds{}; // SplashSound00..01 from Dinosaurs.sss
+    std::array<std::string, kOriginalSoundMaxDinoSplashSounds> splashSounds{}; // SplashSound00..01 from Dinosaurs.sss
     std::string standAnim;                     // Animstand
     std::map<std::string, std::string> resolvedFields;
 
@@ -1348,7 +1348,7 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
                 spec.footSounds[i] = detail::hunt::sssValueToString(it->second);
             }
         }
-        constexpr std::array<const char*, 2> kSplashSoundKeys = {
+        constexpr std::array<const char*, kOriginalSoundMaxDinoSplashSounds> kSplashSoundKeys = {
             "splashsound00", "splashsound01"};
         for (std::size_t i = 0u; i < kSplashSoundKeys.size(); ++i) {
             if (const auto it = obj.fieldsLower.find(kSplashSoundKeys[i]); it != obj.fieldsLower.end()) {

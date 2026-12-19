@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SDinosaur` `"Dinosaur"` sound group name, `SplashSound` cap, and collector)
+- **Changed:**
+  - `Native/core/sound_refs.hpp` & `Native/core/sound_refs.cpp`:
+    - Added `kOriginalSoundGroupDinosaur = "Dinosaur"` (exe `0x0044A4F2`, `.data` `0x005F2ACC`, passed to sound-table lookup `0x4723b6` when loading `FootSound00..03` at `0x0044A430..0x0044A5F7`). Existing `kDinosaurFootSoundGroup` / `kDinosaurSplashSoundGroup` routing identifiers remain unchanged.
+    - Added `kOriginalSoundMaxDinoSplashSounds = 2u` (`SplashSound00..01`, loader starts at `0x0044A5F7`), `clampDinoSplashSoundCount(std::size_t)`, and `collectDinoSplashSoundReferences(const std::vector<SoundReference>&, std::string_view)` (ASCII case-insensitive object filter, `SoundKeyFamily::SplashSound`, stable key sort, capped at 2).
+  - `Native/core/hunt.hpp`: replaced hardcoded `2` in `DinosaurSpec::splashSounds` and `kSplashSoundKeys` with `kOriginalSoundMaxDinoSplashSounds`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 72 verifying `kOriginalSoundGroupDinosaur == "Dinosaur"`, `clampDinoSplashSoundCount`, and `collectDinoSplashSoundReferences` filtering/sorting/2-cap.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2997` (`x64 Release build`): `Exit=0`, `24.98s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2998` (`x64 Release test`): `Exit=0`, `24.18s` (`24.11s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2999` (`Win32 Release build`): `Exit=0`, `12.88s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3000` (`Win32 Release test`): `Exit=0`, `3.29s` (`3.22s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live `--walk --footstep-audio` CLI capture run and hardware XAudio2 endpoint output were not executed this turn.
+
 ## 2026-12-19 (Wire opt-in wildlife footstep audio cues into FieldRuntime & FieldBridge)
 - **Changed:**
   - `Native/core/field_session.hpp`: added `FieldSessionConfig::emitWildlifeFootstepAudioCues` (default `false`), propagated it in `addAnimal` (`state.species.emitFootstepAudioCues || config_.emitWildlifeFootstepAudioCues`), and added `setEmitWildlifeFootstepAudioCues(bool)` / `emitWildlifeFootstepAudioCues()`.

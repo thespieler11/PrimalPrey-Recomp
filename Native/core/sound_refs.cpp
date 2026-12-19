@@ -356,6 +356,27 @@ std::vector<SoundReference> collectDinoFootSoundReferences(
     return out;
 }
 
+std::vector<SoundReference> collectDinoSplashSoundReferences(
+    const std::vector<SoundReference>& refs,
+    std::string_view objectName) {
+    const std::string targetLower = normalizeAsciiLower(objectName);
+    std::vector<SoundReference> out;
+    for (const auto& ref : refs) {
+        if (ref.family != SoundKeyFamily::SplashSound) continue;
+        if (normalizeAsciiLower(ref.object) != targetLower) continue;
+        out.push_back(ref);
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const SoundReference& a, const SoundReference& b) {
+                         return normalizeAsciiLower(a.key) < normalizeAsciiLower(b.key);
+                     });
+    const std::size_t limit = clampDinoSplashSoundCount(out.size());
+    if (out.size() > limit) {
+        out.resize(limit);
+    }
+    return out;
+}
+
 SoundSummary summarizeSoundReferences(const std::vector<SoundReference>& refs) {
     SoundSummary summary{};
     summary.byFamily[SoundKeyFamily::Sound] = {};
