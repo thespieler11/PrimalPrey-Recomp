@@ -97,15 +97,17 @@ struct WaterSurfaceState {
 
     // Shoreline foam intensity [0..1] based on water depth (waterY - groundY).
     float shorelineFoamFactor(float groundYRaw) const noexcept {
+        if (!std::isfinite(elevationRaw) || !std::isfinite(groundYRaw) ||
+            !std::isfinite(shorelineFoamWidthRaw) || shorelineFoamWidthRaw <= 0.0f) {
+            return 0.0f;
+        }
         const float depth = elevationRaw - groundYRaw;
         if (depth <= 0.0f) {
             return 0.0f;
         }
-        if (shorelineFoamWidthRaw <= 0.0f) {
-            return 0.0f;
-        }
         const float t = 1.0f - std::clamp(depth / shorelineFoamWidthRaw, 0.0f, 1.0f);
-        const float wave = 0.75f + 0.25f * std::sin(ripplePhaseRad);
+        const float safePhase = std::isfinite(ripplePhaseRad) ? ripplePhaseRad : 0.0f;
+        const float wave = 0.75f + 0.25f * std::sin(safePhase);
         return std::clamp(t * wave, 0.0f, 1.0f);
     }
 
@@ -162,22 +164,34 @@ inline WaterReflectionParams buildWaterReflectionParams(
     float cameraYRaw,
     float cameraCosViewAngle) noexcept {
     WaterReflectionParams out{};
-    out.planeElevationRaw = water.elevationRaw;
-    out.mirroredCameraYRaw = 2.0f * water.elevationRaw - cameraYRaw;
-    out.cameraUnderwater = (cameraYRaw < water.elevationRaw);
+    const float safeElevation = std::isfinite(water.elevationRaw) ? water.elevationRaw : 0.0f;
+    const float safeCameraY = std::isfinite(cameraYRaw) ? cameraYRaw : safeElevation;
+    out.planeElevationRaw = safeElevation;
+    const float mirroredY = 2.0f * safeElevation - safeCameraY;
+    out.mirroredCameraYRaw = std::isfinite(mirroredY) ? mirroredY : safeElevation;
+    out.cameraUnderwater = (safeCameraY < safeElevation);
     out.fresnelFactor = out.cameraUnderwater ? 1.0f : water.reflectionFactor(cameraCosViewAngle);
-    out.ripplePhaseRad = water.ripplePhaseRad;
-    out.rippleAmplitude = water.rippleAmplitude;
-    out.uvOffsetU = water.uvOffsetU;
-    out.uvOffsetV = water.uvOffsetV;
-    out.waterFogRgb = water.waterFogRgb;
+    out.ripplePhaseRad = std::isfinite(water.ripplePhaseRad) ? water.ripplePhaseRad : 0.0f;
+    out.rippleAmplitude = (std::isfinite(water.rippleAmplitude) && water.rippleAmplitude >= 0.0f)
+        ? water.rippleAmplitude
+        : 0.0f;
+    out.uvOffsetU = std::isfinite(water.uvOffsetU) ? water.uvOffsetU : 0.0f;
+    out.uvOffsetV = std::isfinite(water.uvOffsetV) ? water.uvOffsetV : 0.0f;
+    for (std::size_t i = 0; i < 3; ++i) {
+        out.waterFogRgb[i] = std::isfinite(water.waterFogRgb[i])
+            ? std::clamp(water.waterFogRgb[i], 0.0f, 1.0f)
+            : 0.0f;
+    }
 
     // Blend sky clear color toward water fog RGB by Fresnel factor.
     // PLACEHOLDER: pending original binary parity (exact reflection tint weighting).
     const float blend = std::clamp(out.fresnelFactor, 0.0f, 1.0f);
     for (std::size_t i = 0; i < 3; ++i) {
+        const float skyC = std::isfinite(sky.lighting.clearColor[i])
+            ? std::clamp(sky.lighting.clearColor[i], 0.0f, 1.0f)
+            : 0.0f;
         out.reflectionTintRgb[i] = std::clamp(
-            water.waterFogRgb[i] * (1.0f - blend) + sky.lighting.clearColor[i] * blend,
+            out.waterFogRgb[i] * (1.0f - blend) + skyC * blend,
             0.0f, 1.0f);
     }
     return out;
@@ -185,6 +199,12 @@ inline WaterReflectionParams buildWaterReflectionParams(
 
 // Computes floating plant Y elevation using verified Stock 1.0.0.1 ClipToWater clearance.
 inline float computeFloatingWaterY(float waterElevationRaw, float candidateWaterRaw) noexcept {
+    if (!std::isfinite(waterElevationRaw)) {
+        return kVegetationFloatingWaterClearanceRaw;
+    }
+    if (!std::isfinite(candidateWaterRaw)) {
+        return waterElevationRaw + kVegetationFloatingWaterClearanceRaw;
+    }
     const double delta = std::abs(static_cast<double>(candidateWaterRaw) - static_cast<double>(waterElevationRaw));
     const float base = (delta <= kVegetationFloatingWaterMaxProbeStepRaw)
         ? std::max(waterElevationRaw, candidateWaterRaw)

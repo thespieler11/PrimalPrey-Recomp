@@ -585,8 +585,14 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     }
 
     // PLACEHOLDER: pending original binary parity (per-instance phase & wind sway gain).
+    const float safeRipplePhase =
+        std::isfinite(frame.water.ripplePhaseRad) ? frame.water.ripplePhaseRad : 0.0f;
+    const float safeRippleAmplitude =
+        (std::isfinite(frame.water.rippleAmplitude) && frame.water.rippleAmplitude >= 0.0f)
+            ? frame.water.rippleAmplitude
+            : 0.0f;
     const float instancePhase =
-        frame.water.ripplePhaseRad + static_cast<float>(desc.meshId) * 0.73f;
+        safeRipplePhase + static_cast<float>(desc.meshId) * 0.73f;
     const float clampedWind =
         (std::isfinite(windSpeedMps) && windSpeedMps > 0.0f) ? windSpeedMps : 0.0f;
     out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
@@ -609,15 +615,15 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
         WaterSurfaceState waterState{};
         waterState.elevationRaw = frame.water.elevationRaw;
         waterState.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
-        waterState.ripplePhaseRad = frame.water.ripplePhaseRad;
-        waterState.rippleAmplitude = frame.water.rippleAmplitude;
+        waterState.ripplePhaseRad = safeRipplePhase;
+        waterState.rippleAmplitude = safeRippleAmplitude;
         const FloatingFloraPlacement placement = evaluateFloatingWaterPlacement(
             waterState, desc.groundYRaw, desc.candidateWaterRaw, desc.surfaceCode);
         out.renderYRaw = placement.renderYRaw;
         out.shorelineFoam = placement.shorelineFoam;
         out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
         if (out.floatingOnWater) {
-            out.waveBobOffsetRaw = std::sin(instancePhase) * frame.water.rippleAmplitude;
+            out.waveBobOffsetRaw = std::sin(instancePhase) * safeRippleAmplitude;
             batcher.submit(VisualDrawPass::Water, cache, resolvedMaterialStem,
                            desc.meshId, desc.materialId, desc.cameraDistanceRaw);
             return out;

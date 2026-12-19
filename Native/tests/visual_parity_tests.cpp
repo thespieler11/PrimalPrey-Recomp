@@ -9532,6 +9532,91 @@ void testNonFiniteStateSanitizationSynthetic() {
     check(std::isfinite(weapon.clipTimeSec) && weapon.clipTimeSec == 0.0f &&
               std::isfinite(weapon.normalizedTime()),
           "WeaponAnimMachine::step ignores non-finite dt");
+
+    // WaterSurfaceState::shorelineFoamFactor guards non-finite ground/elevation/width/phase.
+    WaterSurfaceState foamWater{};
+    foamWater.elevationRaw = 2.0f;
+    foamWater.shorelineFoamWidthRaw = 1.0f;
+    foamWater.ripplePhaseRad = kNan;
+    const float foamNanPhase = foamWater.shorelineFoamFactor(1.5f);
+    check(std::isfinite(foamNanPhase) && foamNanPhase > 0.0f && foamNanPhase <= 1.0f,
+          "shorelineFoamFactor sanitizes NaN ripplePhaseRad");
+    check(foamWater.shorelineFoamFactor(kNan) == 0.0f,
+          "shorelineFoamFactor returns 0 on NaN groundYRaw");
+    foamWater.shorelineFoamWidthRaw = kInf;
+    check(foamWater.shorelineFoamFactor(1.5f) == 0.0f,
+          "shorelineFoamFactor returns 0 on Inf shorelineFoamWidthRaw");
+    foamWater.elevationRaw = kNan;
+    foamWater.shorelineFoamWidthRaw = 1.0f;
+    check(foamWater.shorelineFoamFactor(1.5f) == 0.0f,
+          "shorelineFoamFactor returns 0 on NaN elevationRaw");
+
+    // buildWaterReflectionParams sanitizes non-finite camera/water/sky values.
+    WaterSurfaceState reflWater{};
+    reflWater.elevationRaw = kNan;
+    reflWater.ripplePhaseRad = kInf;
+    reflWater.rippleAmplitude = -2.0f;
+    reflWater.uvOffsetU = kNan;
+    reflWater.uvOffsetV = kInf;
+    reflWater.waterFogRgb = {kNan, -1.0f, 2.5f};
+    SkyTodFrame reflSky{};
+    reflSky.lighting.clearColor = {kInf, -0.5f, kNan};
+    const WaterReflectionParams reflParams = buildWaterReflectionParams(reflWater, reflSky, kNan, kInf);
+    check(reflParams.planeElevationRaw == 0.0f &&
+              reflParams.mirroredCameraYRaw == 0.0f &&
+              !reflParams.cameraUnderwater &&
+              reflParams.ripplePhaseRad == 0.0f &&
+              reflParams.rippleAmplitude == 0.0f &&
+              reflParams.uvOffsetU == 0.0f &&
+              reflParams.uvOffsetV == 0.0f &&
+              std::isfinite(reflParams.fresnelFactor) &&
+              reflParams.waterFogRgb[0] == 0.0f &&
+              reflParams.waterFogRgb[1] == 0.0f &&
+              reflParams.waterFogRgb[2] == 1.0f &&
+              std::isfinite(reflParams.reflectionTintRgb[0]) &&
+              std::isfinite(reflParams.reflectionTintRgb[1]) &&
+              std::isfinite(reflParams.reflectionTintRgb[2]),
+          "buildWaterReflectionParams sanitizes non-finite and out-of-range inputs");
+
+    // computeFloatingWaterY guards non-finite water/candidate elevations.
+    check(computeFloatingWaterY(kNan, 5.0f) == pp::kVegetationFloatingWaterClearanceRaw,
+          "computeFloatingWaterY returns clearance on NaN waterElevationRaw");
+    check(computeFloatingWaterY(3.0f, kInf) == 3.0f + pp::kVegetationFloatingWaterClearanceRaw,
+          "computeFloatingWaterY falls back to waterElevationRaw on Inf candidateWaterRaw");
+
+    // buildCelestialObjectDraws sanitizes non-finite precipitation and skips invalid bodies.
+    CelestialBodyState badCel = evaluateCelestialArc(720);
+    const auto precipDraws = buildCelestialObjectDraws(badCel, kNan);
+    check(!precipDraws.empty() && std::isfinite(precipDraws[0].opacity) &&
+              precipDraws[0].opacity > 0.0f && precipDraws[0].opacity <= 1.0f,
+          "buildCelestialObjectDraws sanitizes NaN precipitation");
+    badCel.sunVisible = true;
+    badCel.sunElevationRad = kNan;
+    badCel.moonVisible = true;
+    badCel.moonDirection = {kInf, 0.5f, 0.0f};
+    check(buildCelestialObjectDraws(badCel, 0.0f).empty(),
+          "buildCelestialObjectDraws skips bodies with non-finite elevation or direction");
+
+    // evaluateAndSubmitFloraInstance sanitizes non-finite ripplePhaseRad and rippleAmplitude.
+    VisualFrameState badFloraFrame{};
+    badFloraFrame.water.elevationRaw = 1.0f;
+    badFloraFrame.water.ripplePhaseRad = kNan;
+    badFloraFrame.water.rippleAmplitude = kInf;
+    VisualMaterialCache floraCache;
+    FloraInstanceDesc lilyDesc{};
+    lilyDesc.meshId = 77u;
+    lilyDesc.modelStem = "Lilly_pad.SSM";
+    lilyDesc.cameraDistanceRaw = 10.0f;
+    lilyDesc.groundYRaw = 0.0f;
+    lilyDesc.candidateWaterRaw = 1.0f;
+    lilyDesc.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    RenderDrawBatcher floraBatcher;
+    const EvaluatedFloraInstance evalLily =
+        evaluateAndSubmitFloraInstance(floraBatcher, badFloraFrame, floraCache, lilyDesc, 4.0f);
+    check(evalLily.visible && evalLily.floatingOnWater &&
+              std::isfinite(evalLily.waveBobOffsetRaw) && evalLily.waveBobOffsetRaw == 0.0f &&
+              std::isfinite(evalLily.windSwayOffset),
+          "evaluateAndSubmitFloraInstance sanitizes non-finite ripplePhaseRad and rippleAmplitude");
 }
 
 void testFxEquipZoneSanitizationSynthetic() {

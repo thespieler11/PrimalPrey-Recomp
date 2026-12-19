@@ -1103,15 +1103,21 @@ inline std::vector<CelestialObjectDrawDesc> buildCelestialObjectDraws(
     float precipitation = 0.0f) {
     std::vector<CelestialObjectDrawDesc> out;
     out.reserve(2);
-    const float precipClamped = std::clamp(precipitation, 0.0f, 1.0f);
+    const float precipClamped = std::isfinite(precipitation)
+        ? std::clamp(precipitation, 0.0f, 1.0f)
+        : 0.0f;
     const float weatherFade = 1.0f - 0.70f * precipClamped;
 
+    auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
+        return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+    };
     auto horizonFade = [](float elevationRad) noexcept {
         // Smooth fade from 0 at -0.05 rad (~-2.9 deg) to 1 at +0.20 rad (~+11.5 deg).
         return std::clamp((elevationRad + 0.05f) / 0.25f, 0.0f, 1.0f);
     };
 
-    if (celestial.sunVisible) {
+    if (celestial.sunVisible && std::isfinite(celestial.sunElevationRad) &&
+        allFinite3(celestial.sunDirection)) {
         const float op = std::clamp(horizonFade(celestial.sunElevationRad) * weatherFade, 0.0f, 1.0f);
         if (op > 0.0f) {
             CelestialObjectDrawDesc desc{};
@@ -1123,7 +1129,8 @@ inline std::vector<CelestialObjectDrawDesc> buildCelestialObjectDraws(
             out.push_back(desc);
         }
     }
-    if (celestial.moonVisible) {
+    if (celestial.moonVisible && std::isfinite(celestial.moonElevationRad) &&
+        allFinite3(celestial.moonDirection)) {
         const float op = std::clamp(horizonFade(celestial.moonElevationRad) * weatherFade, 0.0f, 1.0f);
         if (op > 0.0f) {
             CelestialObjectDrawDesc desc{};
