@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -154,11 +155,13 @@ void applyElementFields(WeatherElementAudio& elem, const pp::sss::Object& obj) {
             }
         } else if (key == "minelements") {
             if (const auto v = fieldAsInt(field)) {
-                elem.minElements = static_cast<std::int32_t>(*v);
+                elem.minElements = static_cast<std::int32_t>(
+                    std::clamp<std::int64_t>(*v, 0, std::numeric_limits<std::int32_t>::max()));
             }
         } else if (key == "maxelements") {
             if (const auto v = fieldAsInt(field)) {
-                elem.maxElements = static_cast<std::int32_t>(*v);
+                elem.maxElements = static_cast<std::int32_t>(
+                    std::clamp<std::int64_t>(*v, 0, std::numeric_limits<std::int32_t>::max()));
             }
         } else if (key == "hasthunder") {
             if (const auto v = fieldAsInt(field)) {

@@ -2468,3 +2468,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 138)
 - Build `2641` (`Run-AudioHud.ps1 -Action build -Num 2641`): built Release x64 targets cleanly (`Exit=0`, `3.97s`). (Build `2640` failed due to test-only `SoundRuntime` ctor arg and `qNaN` variable typo; fixed in `2641`.)
 - Full CTest `2642` (no filter, 82 tests): `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).
+
+## Implemented (Turn 139)
+- `Native/audio/sound_runtime.cpp`:
+  - Fixed `sound fade` console command to pass `clampedGain` (`[0.0, 2.0]`) instead of raw `targetGain` to `fadeAllVoices()`, `fadeStem()`, and `fadeVoiceGain()`, matching the logged `target=` value and `sound rate`/`sound gain`.
+- `Native/audio/weather_audio.cpp`:
+  - Clamped `minElements` and `maxElements` in `applyElementFields()` to `[0, INT32_MAX]` instead of raw `static_cast<std::int32_t>(*v)` to prevent negative values or 64-to-32-bit truncation overflow from malformed SSS scripts.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `sound fade all -5 0` / `sound fade all 10 0` clamping live voice gain to `0.0`/`2.0`, and `parseWeatherAudioConfig()` clamping `MinElements = -50` and `MaxElements = 999999999999` to `[0, INT32_MAX]`.
+
+## Verification (Turn 139)
+- Build `2648` (`Run-AudioHud.ps1 -Action build -Num 2648`): built Release x64 targets cleanly (`Exit=0`, `3.92s`). (Build `2643` fixed `pp::sss::parse` call; `2645` fixed `activeVoiceSnapshots().size()` check to query `mixer.voiceGain(emitVoice)`; `2647` fixed SSS block syntax.)
+- Full CTest `2649` (no filter, 82 tests): `82/82` passed (`100%`, `20.62 sec`, `Exit=0`).

@@ -8592,12 +8592,37 @@ object TestDino
         sp.positional = false;
         sp.baseGain = 0.5f;
         sp.loop = true;
-        check(mixer.play(*rt.bank().findClip("emit_test"), sp) != kInvalidVoice,
+        const VoiceHandle emitVoice = mixer.play(*rt.bank().findClip("emit_test"), sp);
+        check(emitVoice != kInvalidVoice,
               "play emit_test for negative seek clamp check");
         std::string msg;
         check(rt.executeConsoleCommand("sound seek all -5", &msg) &&
                   msg.find("pos=0.00s") != std::string::npos,
               "sound seek all clamps negative seconds to pos=0.00s in output");
+        check(rt.executeConsoleCommand("sound fade all -5 0", &msg) &&
+                  msg.find("target=0.00") != std::string::npos &&
+                  near(mixer.voiceGain(emitVoice), 0.0f, 1e-4f),
+              "sound fade all clamps negative target gain to 0.0");
+        check(rt.executeConsoleCommand("sound fade all 10 0", &msg) &&
+                  msg.find("target=2.00") != std::string::npos &&
+                  near(mixer.voiceGain(emitVoice), 2.0f, 1e-4f),
+              "sound fade all clamps excessive target gain to 2.0");
+
+        // WeatherElement minElements/maxElements clamping against overflow/negatives.
+        const std::string weatherText =
+            "object WeatherElementRain\n"
+            "{\n"
+            "  set LoopSound \"Ambient:rain\"\n"
+            "  set MinElements -50\n"
+            "  set MaxElements 999999999999\n"
+            "}\n";
+        const auto weatherDoc = pp::sss::parse(weatherText);
+        const auto wcfg = parseWeatherAudioConfig(weatherDoc);
+        const WeatherElementAudio* rainElem = wcfg.findElement("WeatherElementRain");
+        check(rainElem != nullptr &&
+                  rainElem->minElements == 0 &&
+                  rainElem->maxElements == std::numeric_limits<std::int32_t>::max(),
+              "parseWeatherAudioConfig clamps minElements/maxElements to [0, INT32_MAX]");
     }
 }
 

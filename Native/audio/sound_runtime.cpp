@@ -2219,7 +2219,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 const float clampedGain = std::max(0.0f, std::min(2.0f, targetGain));
                 if (tokens[2] == "all") {
                     const std::size_t count =
-                        backend_.fadeAllVoices(targetGain, durationSec, stopAtEnd);
+                        backend_.fadeAllVoices(clampedGain, durationSec, stopAtEnd);
                     stats_.activeVoices = backend_.activeVoiceCount();
                     if (outMessage) {
                         std::ostringstream ss;
@@ -2241,7 +2241,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 }
                 if (!isNumeric) {
                     const std::size_t count =
-                        backend_.fadeStem(tokens[2], targetGain, durationSec, stopAtEnd);
+                        backend_.fadeStem(tokens[2], clampedGain, durationSec, stopAtEnd);
                     stats_.activeVoices = backend_.activeVoiceCount();
                     if (count > 0) {
                         if (outMessage) {
@@ -2267,7 +2267,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                     const unsigned long long parsed = std::stoull(idStr, &consumed);
                     if (consumed == idStr.size()) {
                         const auto handle = static_cast<VoiceHandle>(parsed);
-                        if (backend_.fadeVoiceGain(handle, targetGain, durationSec, stopAtEnd)) {
+                        if (backend_.fadeVoiceGain(handle, clampedGain, durationSec, stopAtEnd)) {
                             stats_.activeVoices = backend_.activeVoiceCount();
                             if (outMessage) {
                                 std::ostringstream ss;
