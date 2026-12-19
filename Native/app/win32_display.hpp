@@ -260,7 +260,39 @@ inline bool applyWindowDisplayMode(HWND hwnd,
         style &= ~static_cast<DWORD>(WS_VISIBLE);
     }
 
-    const RectPx rect = computeWindowRect(clean, work, bounds);
+    RectPx rect = computeWindowRect(clean, work, bounds);
+    if (clean.mode == DisplayMode::Windowed) {
+        RECT adjusted{rect.left, rect.top, rect.right, rect.bottom};
+        const DWORD exStyle = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+        bool ok = false;
+        using AdjustWindowRectExForDpiFn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+        if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+            const auto fn = reinterpret_cast<AdjustWindowRectExForDpiFn>(
+                reinterpret_cast<void*>(GetProcAddress(user32, "AdjustWindowRectExForDpi")));
+            if (fn) {
+                const UINT dpi = static_cast<UINT>(queryWindowDpi(hwnd));
+                ok = fn(&adjusted, style, FALSE, exStyle, dpi) != FALSE;
+            }
+        }
+        if (!ok) {
+            ok = AdjustWindowRectEx(&adjusted, style, FALSE, exStyle) != FALSE;
+        }
+        if (ok) {
+            const int availW = work.width();
+            const int availH = work.height();
+            int outerW = adjusted.right - adjusted.left;
+            int outerH = adjusted.bottom - adjusted.top;
+            if (availW > 0 && outerW > availW) {
+                outerW = availW;
+            }
+            if (availH > 0 && outerH > availH) {
+                outerH = availH;
+            }
+            const int left = work.left + (availW > outerW ? (availW - outerW) / 2 : 0);
+            const int top = work.top + (availH > outerH ? (availH - outerH) / 2 : 0);
+            rect = RectPx{left, top, left + outerW, top + outerH};
+        }
+    }
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWL_STYLE, static_cast<LONG_PTR>(style));
     const UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED |
