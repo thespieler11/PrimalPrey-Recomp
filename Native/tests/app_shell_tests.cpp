@@ -1,5 +1,5 @@
-#include "app/app_shell_game_loop_hooks.hpp"
 #include "app/live_app_host.hpp"
+#include "app/app_shell_game_loop_hooks.hpp"
 #include "app/win32_window_adapter.hpp"
 #include "app/app_shell.hpp"
 #include "app/app_shell_win32_host.hpp"
@@ -32310,6 +32310,8 @@ void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
     CHECK(shut.shutdownSummary.find("ExclusiveFullscreen") != std::string::npos);
 }
 
+using namespace pp;
+using namespace pp::app;
 static void testRawMouseSuppressesDuplicateMouseMoveDeltas() {
     Win32InputAccumulator acc;
     acc.setRawMousePreferred(true);

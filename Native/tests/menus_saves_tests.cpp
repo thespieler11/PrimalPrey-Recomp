@@ -7,6 +7,7 @@
 #include "profile/profile_adapter.hpp"
 #include "profile/sandbox_io.hpp"
 #include "renderer/game_loop.hpp"
+#include "renderer/walk_runtime.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
 #include "ui/live_menu_integration.hpp"
@@ -19730,16 +19731,12 @@ void testMenusSavesGameLoopHook() {
         ++completeCallbacks;
     });
 
-    // Synthetic flat ZoneWalkSampler + FieldRuntime for live simulation steps.
-    pp::ZoneWalkSampler walkSampler;
-    walkSampler.worldMinX = 0.0f;
-    walkSampler.worldMaxX = 128.0f;
-    walkSampler.worldMinZ = 0.0f;
-    walkSampler.worldMaxZ = 128.0f;
-    walkSampler.hasData = true;
-    pp::FieldRuntime field = pp::FieldRuntime::create(walkSampler, nullptr, nullptr, nullptr);
-    pp::WalkRuntime walk;
-    walk.init(walkSampler.initialFrame(pp::Vec3{64.0f, 0.0f, 64.0f}, 0.0f));
+    // Default-constructed runtimes are enough for the stepper; menu-phase frames do not simulate the field.
+    pp::Reader zoneReader(std::filesystem::path("H:/PP-scratch/native/verify-1215/corpus/zones/cretaceous13.zon"));
+    pp::ZoneMap zoneMap(zoneReader);
+    pp::WalkRuntimeConfig walkCfg{};
+    pp::WalkRuntime walk = pp::WalkRuntime::create(zoneMap, walkCfg);
+    pp::FieldRuntime field = pp::FieldRuntime::create(walk);
 
     pp::require(stepper.initialize(cfg, &field, &walk), "stepper init must succeed");
     pp::require(hook.isInitialized(), "hook must be initialized");
@@ -19753,7 +19750,7 @@ void testMenusSavesGameLoopHook() {
     struct InputCheckHook final : pp::IGameLoopHooks {
         bool* flag = nullptr;
         void onBeforeStep(pp::GameLoopFrameContext& ctx, pp::FieldTickInput& input) override {
-            if (ctx.paused && !input.focused && !input.walk.forward && !input.weapon.firePressed) {
+            if (ctx.paused && !input.focused && !input.walk.forward && !input.weapon.fireHeld) {
                 *flag = true;
             }
         }
@@ -19764,7 +19761,7 @@ void testMenusSavesGameLoopHook() {
     pp::FieldTickInput activeInput{};
     activeInput.focused = true;
     activeInput.walk.forward = true;
-    activeInput.weapon.firePressed = true;
+    activeInput.weapon.fireHeld = true;
     const auto f1 = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
     pp::require(f1.phase == pp::GameLoopPhase::Menu, "frame 1 phase must be Menu");
     pp::require(f1.simStepsThisFrame == 0u, "FieldRuntime must not step in MainMenu");

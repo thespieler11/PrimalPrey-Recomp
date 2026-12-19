@@ -606,11 +606,11 @@ LiveViewmodelTransform computeViewmodelTransform(
         const float p = clamp01(vm.reloadProgress01);
         constexpr float kPi = 3.14159265358979323846f;
         reloadDip = std::sin(p * kPi);
-    } else if (vm.animState == WeaponAnimState::ReloadLower) {
+    } else if (vm.animState == WeaponAnimState::Open2Load) {
         reloadDip = clamp01(vm.normalizedTime);
     } else if (vm.animState == WeaponAnimState::Load) {
         reloadDip = 1.0f;
-    } else if (vm.animState == WeaponAnimState::ReloadRaise) {
+    } else if (vm.animState == WeaponAnimState::Load2Open) {
         reloadDip = 1.0f - clamp01(vm.normalizedTime);
     }
     if (reloadDip > 0.0f) {

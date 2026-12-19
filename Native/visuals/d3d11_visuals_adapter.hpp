@@ -369,7 +369,7 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
         break;
     default:
         if (!hasTextureSrv) {
-            const std::string stemLow = detail::toLowerAscii(fx.textureStem);
+            const std::string stemLow = detail::toLowerAscii(fx.assetStem);
             if (stemLow.find("blood") != std::string::npos) {
                 rgb = {196u, 28u, 28u};
             } else if (fx.kind == TransientFxKind::WaterSplash ||

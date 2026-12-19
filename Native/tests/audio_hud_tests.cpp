@@ -12235,8 +12235,15 @@ void testAudioHudGameLoopHook() {
     rain.loopMinVolumeMb = -1200;
     rain.minElements = 0;
     rain.maxElements = 100;
-    rain.thunderChance = 1.0f;
+    rain.hasThunder = true;
     wcfg.elements.push_back(rain);
+    WeatherThunderEntry thunderEntry{};
+    thunderEntry.key = "thunder01";
+    thunderEntry.minPrecip = 0.0f;
+    thunderEntry.maxPrecip = 1.0f;
+    thunderEntry.soundRef = "Weather:thunder_01";
+    thunderEntry.soundStem = "thunder_01";
+    wcfg.thunder.push_back(thunderEntry);
     sr.weather().setConfig(wcfg);
 
     // Exercise IGameLoopHooks registration directly via GameLoopHookRegistry.
@@ -12320,7 +12327,7 @@ void testAudioHudGameLoopHook() {
 
     // Mix audio frames and confirm real non-silent output through the backend.
     std::vector<float> stereo(512u * 2u, 0.0f);
-    mixer.mixFloat(stereo.data(), 512u);
+    mixer.mixFloat(512u, stereo);
     float peak = 0.0f;
     for (float s : stereo) {
         const float a = std::fabs(s);
@@ -12345,8 +12352,15 @@ void testAudioHudGameLoopHook() {
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
-    if (SUCCEEDED(submitter.initialize())) {
-        ID3D11Device* device = submitter.device();
+    pp::d3d11::ComRef<ID3D11Device> warpDevice;
+    pp::d3d11::ComRef<ID3D11DeviceContext> warpContext;
+    D3D_FEATURE_LEVEL warpLevel = D3D_FEATURE_LEVEL_9_1;
+    const HRESULT warpHr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, nullptr, 0u,
+        D3D11_SDK_VERSION, warpDevice.put(), &warpLevel, warpContext.put());
+    if (SUCCEEDED(warpHr) && warpDevice && warpContext &&
+        SUCCEEDED(submitter.initialize(warpDevice.get(), warpContext.get()))) {
+        ID3D11Device* device = warpDevice.get();
         D3D11_TEXTURE2D_DESC rtDesc{};
         rtDesc.Width = 256u;
         rtDesc.Height = 256u;
@@ -12366,7 +12380,7 @@ void testAudioHudGameLoopHook() {
             renderCtx.viewportWidth = 256u;
             renderCtx.viewportHeight = 256u;
             renderCtx.d3dDevice = device;
-            renderCtx.d3dContext = submitter.context();
+            renderCtx.d3dContext = warpContext.get();
             renderCtx.backBufferRtv = rtv.get();
             renderCtx.rendererSubmitter = &submitter;
 

@@ -22,6 +22,9 @@
 #include "profile/sandbox_io.hpp"
 #include "renderer/game_loop.hpp"
 #include "ui/live_menu_integration.hpp"
+#ifdef DrawState
+#undef DrawState
+#endif
 #include "visuals/live_visuals_pipeline.hpp"
 
 #ifdef DrawState

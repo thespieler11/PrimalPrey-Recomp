@@ -143,6 +143,7 @@ public:
         huntLaunchRequested_ = false;
         pendingInputs_.clear();
         integration_.syncNavigation();
+        lastObservedScreen_ = integration_.currentScreen();
         desiredPhase_ = computeDesiredPhase();
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
@@ -169,7 +170,7 @@ public:
             viewportHeight_ = ctx.viewportHeight;
         }
 
-        const ScreenId prevScreen = integration_.currentScreen();
+        const ScreenId prevScreen = lastObservedScreen_;
         const float vw = static_cast<float>(viewportWidth_);
         const float vh = static_cast<float>(viewportHeight_);
 
@@ -211,6 +212,7 @@ public:
         } else {
             ctx.paused = false;
         }
+        lastObservedScreen_ = integration_.currentScreen();
     }
 
     void onAfterStep(const pp::GameLoopFrameContext& ctx) override {
@@ -314,6 +316,7 @@ private:
     std::uint32_t viewportWidth_ = 1280u;
     std::uint32_t viewportHeight_ = 720u;
     bool initialized_ = false;
+    ScreenId lastObservedScreen_ = ScreenId::MainMenu;
     bool huntLaunchRequested_ = false;
     bool activeHuntCompleted_ = false;
     std::optional<HuntLaunchDescriptor> pendingLaunchDescriptor_;

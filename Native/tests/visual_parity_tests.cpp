@@ -697,9 +697,9 @@ object WeatherElementRain:WeatherElement
             // Untextured Blood FX fallback tint check.
             TransientVisualFx bloodFx{};
             bloodFx.kind = TransientFxKind::ImpactParticle;
-            bloodFx.textureStem = "Blood";
-            bloodFx.lifetimeSec = 1.0f;
-            bloodFx.remainingSec = 1.0f;
+            bloodFx.assetStem = "Blood";
+            bloodFx.initialLifeSec = 1.0f;
+            bloodFx.remainingLifeSec = 1.0f;
             bloodFx.scale = 0.5f;
             DrawBatch bloodBatch{};
             check(buildTransientFxBatch(bloodFx, identityMatrix(), camRight, camUp, fxTex,
