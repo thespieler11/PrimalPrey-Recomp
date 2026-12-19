@@ -9985,6 +9985,109 @@ object HexDino
                           msg == "Unknown HUD command: totallyunknown",
                       "AudioHudSession falls back to HudRuntime unknown command message");
             }
+
+            // SoundRuntime::executeConsoleCommand subcommand arity/usage symmetry.
+            {
+                pp::audio::NullAudioBackend nullBackend;
+                pp::audio::SoundRuntime rt(nullBackend);
+                std::string msg;
+                check(!rt.executeConsoleCommand("sound help extra", &msg) &&
+                          msg == "Usage: sound [help|?]",
+                      "sound help rejects excess arity");
+                check(!rt.executeConsoleCommand("sound cleanup extra", &msg) &&
+                          msg == "Usage: sound cleanup",
+                      "sound cleanup rejects excess arity");
+                check(!rt.executeConsoleCommand("sound reset extra", &msg) &&
+                          msg == "Usage: sound reset",
+                      "sound reset rejects excess arity");
+                check(!rt.executeConsoleCommand("sound listener bogus", &msg) &&
+                          msg == "Usage: sound listener [create]",
+                      "sound listener rejects invalid sub-arg");
+                check(!rt.executeConsoleCommand("sound drivers extra", &msg) &&
+                          msg == "Usage: sound drivers",
+                      "sound drivers rejects excess arity");
+                check(!rt.executeConsoleCommand("sound caps extra", &msg) &&
+                          msg == "Usage: sound caps",
+                      "sound caps rejects excess arity");
+                check(!rt.executeConsoleCommand("sound show extra", &msg) &&
+                          msg == "Usage: sound show",
+                      "sound show rejects excess arity");
+                check(!rt.executeConsoleCommand("sound showemitter extra", &msg) &&
+                          msg == "Usage: sound showemitter",
+                      "sound showemitter rejects excess arity");
+                check(!rt.executeConsoleCommand("sound queued extra", &msg) &&
+                          msg == "Usage: sound queued",
+                      "sound queued rejects excess arity");
+                check(!rt.executeConsoleCommand("sound list extra", &msg) &&
+                          msg == "Usage: sound list",
+                      "sound list rejects excess arity");
+                check(!rt.executeConsoleCommand("sound bank extra", &msg) &&
+                          msg == "Usage: sound bank",
+                      "sound bank rejects excess arity");
+                check(!rt.executeConsoleCommand("sound stats extra", &msg) &&
+                          msg == "Usage: sound stats",
+                      "sound stats rejects excess arity");
+                check(!rt.executeConsoleCommand("sound stop 1 2", &msg) &&
+                          msg == "Usage: sound stop [all|id|stem]",
+                      "sound stop rejects excess arity");
+                check(!rt.executeConsoleCommand("sound pause", &msg) &&
+                          msg == "Usage: sound pause <all|id|stem>",
+                      "sound pause rejects missing arg");
+                check(!rt.executeConsoleCommand("sound resume all extra", &msg) &&
+                          msg == "Usage: sound resume <all|id|stem>",
+                      "sound resume rejects excess arity");
+                check(!rt.executeConsoleCommand("sound rate all", &msg) &&
+                          msg == "Usage: sound rate <all|id|stem> <rate>",
+                      "sound rate rejects missing arg");
+                check(!rt.executeConsoleCommand("sound gain all", &msg) &&
+                          msg == "Usage: sound gain <all|id|stem> <gain>",
+                      "sound gain rejects missing arg");
+                check(!rt.executeConsoleCommand("sound fade all 0.5", &msg) &&
+                          msg == "Usage: sound fade <all|id|stem> <gain> <sec> [stop|0|1]",
+                      "sound fade rejects missing arg");
+                check(!rt.executeConsoleCommand("sound loop all", &msg) &&
+                          msg == "Usage: sound loop <all|id|stem> <0|1|on|off>",
+                      "sound loop rejects missing arg");
+                check(!rt.executeConsoleCommand("sound pos all 1 2", &msg) &&
+                          msg == "Usage: sound pos <all|id|stem> <x> <y> <z>",
+                      "sound pos rejects missing arg");
+                check(!rt.executeConsoleCommand("sound 3d all", &msg) &&
+                          msg == "Usage: sound 3d <all|id|stem> <0|1|on|off>",
+                      "sound 3d rejects missing arg");
+                check(!rt.executeConsoleCommand("sound range all 1", &msg) &&
+                          msg == "Usage: sound range <all|id|stem> <min> <max> [rolloff]",
+                      "sound range rejects missing arg");
+                check(!rt.executeConsoleCommand("sound seek all", &msg) &&
+                          msg == "Usage: sound seek <all|id|stem> <sec>",
+                      "sound seek rejects missing arg");
+                check(!rt.executeConsoleCommand("sound info", &msg) &&
+                          msg == "Usage: sound info <all|id|stem>",
+                      "sound info rejects missing arg");
+                check(!rt.executeConsoleCommand("sound mute on extra", &msg) &&
+                          msg == "Usage: sound mute [on|off|toggle]",
+                      "sound mute rejects excess arity");
+                check(!rt.executeConsoleCommand("sound master 1.0 extra", &msg) &&
+                          msg == "Usage: sound master [gain>=0.0]",
+                      "sound master rejects excess arity");
+                check(!rt.executeConsoleCommand("sound meter reset extra", &msg) &&
+                          msg == "Usage: sound meter [reset]",
+                      "sound meter rejects excess arity");
+                check(!rt.executeConsoleCommand("sound limiter soft extra", &msg) &&
+                          msg == "Usage: sound limiter [hard|soft|clip|tanh|toggle]",
+                      "sound limiter rejects excess arity");
+                check(!rt.executeConsoleCommand("sound balance 0 extra", &msg) &&
+                          msg == "Usage: sound balance [center|-1.0..1.0]",
+                      "sound balance rejects excess arity");
+                check(!rt.executeConsoleCommand("sound mono on extra", &msg) &&
+                          msg == "Usage: sound mono [on|off|toggle]",
+                      "sound mono rejects excess arity");
+                check(!rt.executeConsoleCommand("sound atten dino extra", &msg) &&
+                          msg == "Usage: sound atten [inverse|dino|toggle]",
+                      "sound atten rejects excess arity");
+                check(!rt.executeConsoleCommand("sound cull3d on extra", &msg) &&
+                          msg == "Usage: sound cull3d [on|off|toggle]",
+                      "sound cull3d rejects excess arity");
+            }
         }
     }
 }

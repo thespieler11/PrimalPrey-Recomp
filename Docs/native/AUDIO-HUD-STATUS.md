@@ -2880,3 +2880,12 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2721` failed 6/82 in `audio_hud_synthetic` (3 outdated generic-fallback assertions, missing `unloadScope()` on new `hr` test, `sound status extra` non-existent subcommand, and 1-token `totallyunknown` hitting arity usage); updated expectations in `audio_hud_tests.cpp`.
 - Build `2722` (`Run-AudioHud.ps1 -Action build -Num 2722`): built Release x64 targets cleanly (`Exit=0`, `5.49s`).
 - Full CTest `2723` (no filter, 82 tests): `82/82` passed (`100%`, `21.02 sec`, `Exit=0`).
+
+## Turn 168 — `SoundRuntime` Subcommand Arity & Usage Symmetry
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`: Added explicit arity checks and `Usage:` messages for all remaining `sound` subcommands (`help`/`?`, `cleanup`/`reset`, `listener`, `drivers`, `caps`, `show`, `showemitter`, `queued`, `list`/`bank`, `stats`, `stop`, `pause`/`resume`, `rate`, `gain`, `fade`, `loop`, `pos`, `3d`, `range`, `seek`, `info`, `mute`, `master`, `meter`, `limiter`, `balance`, `mono`, `atten`, `cull3d`) so malformed calls never silently fall through to the `sound` bool cvar or `AudioBusController`.
+  - `Native/tests/audio_hud_tests.cpp`: Added 32 regression assertions covering missing/excess arity and invalid sub-args across every hardened `sound` subcommand.
+- **Verification**:
+  - Build `2724`: failed (`C2661` in new test — `SoundRuntime` takes 1 arg `backend`).
+  - Build `2725`: Release x64 succeeded cleanly (`Exit=0`, `5.6s`).
+  - Full CTest `2726`: `82/82` passed (`100%`, `20.70 sec`, `Exit=0`).

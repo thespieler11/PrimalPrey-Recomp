@@ -1935,8 +1935,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     }
 
     if (tokens[0] == "sound") {
-        if (tokens.size() == 1 ||
-            (tokens.size() == 2 && (tokens[1] == "help" || tokens[1] == "?"))) {
+        if (tokens.size() == 1) {
+            if (outMessage) *outMessage = formatSoundHelp();
+            return true;
+        }
+        if (tokens[1] == "help" || tokens[1] == "?") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound [help|?]";
+                return false;
+            }
             if (outMessage) *outMessage = formatSoundHelp();
             return true;
         }
@@ -1952,17 +1959,41 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) *outMessage = formatSoundInitReport(driverName);
             return true;
         }
-        if (tokens.size() == 2 && (tokens[1] == "cleanup" || tokens[1] == "reset")) {
+        if (tokens[1] == "cleanup" || tokens[1] == "reset") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound " + std::string(tokens[1]);
+                return false;
+            }
             const std::string report = formatSoundCleanupReport();
             reset();
             if (outMessage) *outMessage = report;
             return true;
         }
-        if (tokens.size() == 2 && tokens[1] == "listener") {
-            if (outMessage) *outMessage = formatListenerStatus();
-            return true;
+        if (tokens[1] == "listener") {
+            if (tokens.size() == 2) {
+                if (outMessage) *outMessage = formatListenerStatus();
+                return true;
+            }
+            if (tokens.size() == 3 && tokens[2] == "create") {
+                if (!soundEnabled_) {
+                    if (outMessage) *outMessage = std::string(kMsgListener3DInvalidParams);
+                    return false;
+                }
+                if (!sound3DEnabled_) {
+                    if (outMessage) *outMessage = std::string(kMsgListener3DDisabled);
+                    return false;
+                }
+                if (outMessage) *outMessage = formatListenerStatus();
+                return true;
+            }
+            if (outMessage) *outMessage = "Usage: sound listener [create]";
+            return false;
         }
-        if (tokens.size() == 2 && tokens[1] == "drivers") {
+        if (tokens[1] == "drivers") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound drivers";
+                return false;
+            }
             if (outMessage) *outMessage = formatSoundDriversReport();
             return true;
         }
@@ -1974,7 +2005,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             const auto rawTokens = tokenizePreserveCase(command);
             return findDriverIndexByModule(rawTokens[2], outMessage) >= 0;
         }
-        if (tokens.size() == 2 && tokens[1] == "caps") {
+        if (tokens[1] == "caps") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound caps";
+                return false;
+            }
             if (outMessage) *outMessage = formatSoundCapsReport();
             return true;
         }
@@ -2106,35 +2141,43 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             const auto rawTokens = tokenizePreserveCase(command);
             return resolveEmitterSoundPath(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "listener" && tokens[2] == "create") {
-            if (!soundEnabled_) {
-                if (outMessage) *outMessage = std::string(kMsgListener3DInvalidParams);
+        if (tokens[1] == "show") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound show";
                 return false;
             }
-            if (!sound3DEnabled_) {
-                if (outMessage) *outMessage = std::string(kMsgListener3DDisabled);
-                return false;
-            }
-            if (outMessage) *outMessage = formatListenerStatus();
-            return true;
-        }
-        if (tokens.size() == 2 && tokens[1] == "show") {
             if (outMessage) *outMessage = formatSoundStatus();
             return true;
         }
-        if (tokens.size() == 2 && tokens[1] == "showemitter") {
+        if (tokens[1] == "showemitter") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound showemitter";
+                return false;
+            }
             if (outMessage) *outMessage = formatSoundEmitters();
             return true;
         }
-        if (tokens.size() == 2 && tokens[1] == "queued") {
+        if (tokens[1] == "queued") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound queued";
+                return false;
+            }
             if (outMessage) *outMessage = formatQueuedSounds();
             return true;
         }
-        if (tokens.size() == 2 && (tokens[1] == "list" || tokens[1] == "bank")) {
+        if (tokens[1] == "list" || tokens[1] == "bank") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound " + std::string(tokens[1]);
+                return false;
+            }
             if (outMessage) *outMessage = formatSoundBankStatus();
             return true;
         }
-        if (tokens.size() == 2 && tokens[1] == "stats") {
+        if (tokens[1] == "stats") {
+            if (tokens.size() != 2) {
+                if (outMessage) *outMessage = "Usage: sound stats";
+                return false;
+            }
             if (outMessage) {
                 *outMessage = std::string(kMsgSoundsPlayedPrefix) +
                               std::to_string(stats_.totalPlayedSounds()) +
@@ -2143,11 +2186,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if (tokens.size() == 2 && tokens[1] == "stop") {
-            stopAllSounds(outMessage);
-            return true;
-        }
-        if (tokens.size() == 3 && tokens[1] == "stop") {
+        if (tokens[1] == "stop") {
+            if (tokens.size() == 2) {
+                stopAllSounds(outMessage);
+                return true;
+            }
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound stop [all|id|stem]";
+                return false;
+            }
             if (tokens[2] == "all") {
                 stopAllSounds(outMessage);
                 return true;
@@ -2179,7 +2226,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 3 && (tokens[1] == "pause" || tokens[1] == "resume")) {
+        if (tokens[1] == "pause" || tokens[1] == "resume") {
+            if (tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound " + std::string(tokens[1]) + " <all|id|stem>";
+                }
+                return false;
+            }
             const bool pauseFlag = (tokens[1] == "pause");
             if (tokens[2] == "all") {
                 const std::size_t count = backend_.setAllVoicesPaused(pauseFlag);
@@ -2227,9 +2280,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 4 && tokens[1] == "rate") {
+        if (tokens[1] == "rate") {
             static constexpr const char* kRateUsage =
                 "Usage: sound rate <all|id|stem> <rate>";
+            if (tokens.size() != 4) {
+                if (outMessage) {
+                    *outMessage = kRateUsage;
+                }
+                return false;
+            }
             float rate = 1.0f;
             if (!parseFloatToken(tokens[3], rate) || !std::isfinite(rate)) {
                 if (outMessage) {
@@ -2298,9 +2357,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 4 && tokens[1] == "gain") {
+        if (tokens[1] == "gain") {
             static constexpr const char* kGainUsage =
                 "Usage: sound gain <all|id|stem> <gain>";
+            if (tokens.size() != 4) {
+                if (outMessage) {
+                    *outMessage = kGainUsage;
+                }
+                return false;
+            }
             float gain = 1.0f;
             if (!parseFloatToken(tokens[3], gain) || !std::isfinite(gain)) {
                 if (outMessage) {
@@ -2369,9 +2434,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if ((tokens.size() == 5 || tokens.size() == 6) && tokens[1] == "fade") {
+        if (tokens[1] == "fade") {
             static constexpr const char* kFadeUsage =
                 "Usage: sound fade <all|id|stem> <gain> <sec> [stop|0|1]";
+            if (tokens.size() != 5 && tokens.size() != 6) {
+                if (outMessage) {
+                    *outMessage = kFadeUsage;
+                }
+                return false;
+            }
             float targetGain = 1.0f;
             double durationSec = 0.0;
             bool stopAtEnd = false;
@@ -2478,9 +2549,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 4 && tokens[1] == "loop") {
+        if (tokens[1] == "loop") {
             static constexpr const char* kLoopUsage =
                 "Usage: sound loop <all|id|stem> <0|1|on|off>";
+            if (tokens.size() != 4) {
+                if (outMessage) {
+                    *outMessage = kLoopUsage;
+                }
+                return false;
+            }
             bool loopFlag = false;
             if (!parseBoolToken(tokens[3], loopFlag)) {
                 if (outMessage) {
@@ -2542,9 +2619,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 6 && tokens[1] == "pos") {
+        if (tokens[1] == "pos") {
             static constexpr const char* kPosUsage =
                 "Usage: sound pos <all|id|stem> <x> <y> <z>";
+            if (tokens.size() != 6) {
+                if (outMessage) {
+                    *outMessage = kPosUsage;
+                }
+                return false;
+            }
             Vec3 pos{};
             if (!parseFloatToken(tokens[3], pos.x) ||
                 !parseFloatToken(tokens[4], pos.y) ||
@@ -2621,9 +2704,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 4 && tokens[1] == "3d") {
+        if (tokens[1] == "3d") {
             static constexpr const char* k3dUsage =
                 "Usage: sound 3d <all|id|stem> <0|1|on|off>";
+            if (tokens.size() != 4) {
+                if (outMessage) {
+                    *outMessage = k3dUsage;
+                }
+                return false;
+            }
             bool positionalFlag = false;
             if (!parseBoolToken(tokens[3], positionalFlag)) {
                 if (outMessage) {
@@ -2685,9 +2774,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if ((tokens.size() == 5 || tokens.size() == 6) && tokens[1] == "range") {
+        if (tokens[1] == "range") {
             static constexpr const char* kRangeUsage =
                 "Usage: sound range <all|id|stem> <min> <max> [rolloff]";
+            if (tokens.size() != 5 && tokens.size() != 6) {
+                if (outMessage) {
+                    *outMessage = kRangeUsage;
+                }
+                return false;
+            }
             float minDist = 0.0f;
             float maxDist = 0.0f;
             float rolloff = 1.0f;
@@ -2781,9 +2876,15 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 4 && tokens[1] == "seek") {
+        if (tokens[1] == "seek") {
             static constexpr const char* kSeekUsage =
                 "Usage: sound seek <all|id|stem> <sec>";
+            if (tokens.size() != 4) {
+                if (outMessage) {
+                    *outMessage = kSeekUsage;
+                }
+                return false;
+            }
             double seconds = 0.0;
             if (!parseDoubleToken(tokens[3], seconds)) {
                 if (outMessage) {
@@ -2861,7 +2962,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if (tokens.size() == 3 && tokens[1] == "info") {
+        if (tokens[1] == "info") {
+            if (tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound info <all|id|stem>";
+                }
+                return false;
+            }
             auto formatSnapshot = [](const VoiceSnapshot& v) {
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(2)
@@ -2954,7 +3061,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return false;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "mute") {
+        if (tokens[1] == "mute") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound mute [on|off|toggle]";
+                }
+                return false;
+            }
             bool targetMuted = !backend_.isMuted();
             if (tokens.size() == 3) {
                 if (tokens[2] == "toggle") {
@@ -2976,7 +3089,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "master") {
+        if (tokens[1] == "master") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound master [gain>=0.0]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 float gain = 0.0f;
                 if (!parseFloatToken(tokens[2], gain) || !std::isfinite(gain) || gain < 0.0f) {
@@ -2996,7 +3115,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "meter") {
+        if (tokens[1] == "meter") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound meter [reset]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 if (tokens[2] != "reset") {
                     if (outMessage) {
@@ -3024,7 +3149,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "limiter") {
+        if (tokens[1] == "limiter") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound limiter [hard|soft|clip|tanh|toggle]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 const std::string_view arg = tokens[2];
                 if (arg == "hard" || arg == "clip") {
@@ -3049,7 +3180,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "balance") {
+        if (tokens[1] == "balance") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound balance [center|-1.0..1.0]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 if (tokens[2] == "center") {
                     backend_.setOutputBalance(0.0f);
@@ -3073,7 +3210,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "mono") {
+        if (tokens[1] == "mono") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound mono [on|off|toggle]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 bool targetMono = backend_.isOutputMono();
                 if (tokens[2] == "toggle") {
@@ -3092,7 +3235,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "atten") {
+        if (tokens[1] == "atten") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound atten [inverse|dino|toggle]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 const std::string_view arg = tokens[2];
                 if (arg == "inverse" || arg == "inv") {
@@ -3117,7 +3266,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
-        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "cull3d") {
+        if (tokens[1] == "cull3d") {
+            if (tokens.size() != 2 && tokens.size() != 3) {
+                if (outMessage) {
+                    *outMessage = "Usage: sound cull3d [on|off|toggle]";
+                }
+                return false;
+            }
             if (tokens.size() == 3) {
                 bool targetCull = cull3DAt400_;
                 if (tokens[2] == "toggle") {
