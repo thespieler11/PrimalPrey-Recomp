@@ -98,6 +98,13 @@ std::string fieldAsString(const pp::sss::Field& f) {
     return {};
 }
 
+bool hasHexPrefix(std::string_view tok) noexcept {
+    if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
+        tok.remove_prefix(1);
+    }
+    return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
+}
+
 // Parse "min:max:[Category:stem]" into WeatherThunderEntry.
 bool parseThunderValue(std::string_view key,
                        std::string_view raw,
@@ -114,18 +121,19 @@ bool parseThunderValue(std::string_view key,
 
     const std::string minStr(trimAscii(s.substr(0, firstColon)));
     const std::string maxStr(trimAscii(s.substr(firstColon + 1, secondColon - firstColon - 1)));
+    if (minStr.empty() || hasHexPrefix(minStr) || maxStr.empty() || hasHexPrefix(maxStr)) {
+        return false;
+    }
     errno = 0;
     char* endMin = nullptr;
     const float minVal = std::strtof(minStr.c_str(), &endMin);
-    if (minStr.empty() || errno != 0 || endMin != minStr.c_str() + minStr.size() ||
-        !std::isfinite(minVal)) {
+    if (errno != 0 || endMin != minStr.c_str() + minStr.size() || !std::isfinite(minVal)) {
         return false;
     }
     errno = 0;
     char* endMax = nullptr;
     const float maxVal = std::strtof(maxStr.c_str(), &endMax);
-    if (maxStr.empty() || errno != 0 || endMax != maxStr.c_str() + maxStr.size() ||
-        !std::isfinite(maxVal)) {
+    if (errno != 0 || endMax != maxStr.c_str() + maxStr.size() || !std::isfinite(maxVal)) {
         return false;
     }
 

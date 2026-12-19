@@ -8676,6 +8676,38 @@ object TestDino
               "HudRuntime accepts mixed-case boolean ON");
         check(hudRt.executeConsoleCommand("cl_hud False") && !hudRt.config().clHud,
               "HudRuntime accepts mixed-case boolean False");
+
+        // Hex-float token rejection parity in AudioBusController, weather_audio, and script_audio.
+        pp::audio::AudioBusController busCtrl;
+        std::string busMsg;
+        check(!busCtrl.executeCommand("bus master 0x1p0", &busMsg),
+              "AudioBusController rejects hex float gain token 0x1p0");
+        check(!busCtrl.executeCommand("set duck -0x1p0", &busMsg),
+              "AudioBusController rejects signed hex float duck token -0x1p0");
+        check(!busCtrl.executeCommand("snd_music 0X1p0", &busMsg),
+              "AudioBusController rejects uppercase hex float music token 0X1p0");
+
+        constexpr const char* kHexWeather = R"(
+object WeatherElementHex:WeatherElement
+{
+    set Thunder00 0x1p0:1.0:[Weather:thunder_hex_min]
+    set Thunder01 0.0:0X1p0:[Weather:thunder_hex_max]
+}
+)";
+        const auto hexWeather = pp::audio::parseWeatherAudioConfig(pp::sss::parse(kHexWeather));
+        check(hexWeather.thunder.empty(),
+              "parseWeatherAudioConfig rejects hex float thunder bounds");
+
+        constexpr const char* kHexDino = R"(
+object HexDino
+{
+    set DeathDropSoundDelay "0x1p0"
+    set DeathSound00 "[Dino:hex_die]"
+}
+)";
+        const auto hexDinos = pp::audio::parseDinoAudio(pp::sss::parse(kHexDino));
+        check(hexDinos.size() == 1 && near(hexDinos[0].deathDropSoundDelaySec, 0.0f),
+              "parseDinoAudio rejects hex float DeathDropSoundDelay string");
     }
 }
 

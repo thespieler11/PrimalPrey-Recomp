@@ -44,8 +44,16 @@ std::vector<std::string> splitTokens(std::string_view s) {
     return tokens;
 }
 
+bool hasHexPrefix(std::string_view tok) noexcept {
+    if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
+        tok.remove_prefix(1);
+    }
+    return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
+}
+
 bool parseFloatToken(const std::string& token, float& out) {
-    if (token.empty() || std::isspace(static_cast<unsigned char>(token.front()))) {
+    if (token.empty() || std::isspace(static_cast<unsigned char>(token.front())) ||
+        hasHexPrefix(token)) {
         return false;
     }
     char* end = nullptr;

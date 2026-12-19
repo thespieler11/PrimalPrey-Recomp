@@ -54,6 +54,13 @@ std::string fieldAsString(const pp::sss::Field& f) {
     return {};
 }
 
+bool hasHexPrefix(std::string_view tok) noexcept {
+    if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
+        tok.remove_prefix(1);
+    }
+    return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
+}
+
 std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
     if (const auto* d = std::get_if<double>(&f.value)) {
         const float v = static_cast<float>(*d);
@@ -74,7 +81,11 @@ std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
         if (start == endIdx) {
             return std::nullopt;
         }
-        const std::string copy = s->substr(start, endIdx - start);
+        const std::string_view trimmed(s->data() + start, endIdx - start);
+        if (hasHexPrefix(trimmed)) {
+            return std::nullopt;
+        }
+        const std::string copy(trimmed);
         errno = 0;
         char* end = nullptr;
         const float v = std::strtof(copy.c_str(), &end);

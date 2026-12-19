@@ -2520,3 +2520,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 142)
 - Build `2657` (`Run-AudioHud.ps1 -Action build -Num 2657`): built Release x64 targets cleanly (`Exit=0`, `4.04s`). (Earlier build `2656` caught `HudConfig::enabled` vs `HudConfig::clHud` in the new test assertion; fixed in `audio_hud_tests.cpp`.)
 - Full CTest `2658` (no filter, 82 tests): `82/82` passed (`100%`, `21.01 sec`, `Exit=0`).
+
+## Implemented (Turn 143)
+- `Native/audio/audio_bus.cpp`:
+  - Added `hasHexPrefix()` helper and rejected hex-float literals (`0x`/`0X`, with optional `+`/`-` sign) in `parseFloatToken()` for parity with `sound_runtime.cpp` and `hud_runtime.cpp`.
+- `Native/audio/script_audio.cpp`:
+  - Added `hasHexPrefix()` helper and rejected hex-float literals in the string branch of `fieldAsFloat()` before allocating a temporary `std::string`.
+- `Native/audio/weather_audio.cpp`:
+  - Added `hasHexPrefix()` helper and rejected hex-float literals for both `minStr` and `maxStr` in `parseThunderValue()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with hex-float rejection checks for `AudioBusController` (`bus master 0x1p0`, `set duck -0x1p0`, `snd_music 0X1p0`), `parseWeatherAudioConfig` (`Thunder00`/`Thunder01` hex bounds), and `parseDinoAudio` (`DeathDropSoundDelay "0x1p0"`).
+
+## Verification (Turn 143)
+- Build `2659` (`Run-AudioHud.ps1 -Action build -Num 2659`): built Release x64 targets cleanly (`Exit=0`, `6.54s`).
+- Full CTest `2660` (no filter, 82 tests): `82/82` passed (`100%`, `21.10 sec`, `Exit=0`).
