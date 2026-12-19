@@ -370,13 +370,15 @@ struct FieldPlayerConfig {
     bool useExeDamageScale = true;           // SPlayer::vtable[27] (0x004B605E) /2000.0f scaling to player.maxHealth
     float coverScentMultiplier = kOriginalCoverScentMultiplier; // Verified 0.0f: SPlayer 0x004B6D26..0x004B6D39
     float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
-    float standVisibility = 1.0f;
-    float crouchVisibility = 0.55f;
-    float sprintVisibility = 1.25f;
-    float idleNoise = 0.05f;
-    float crouchMoveNoise = 0.20f;
-    float walkMoveNoise = 0.60f;
-    float sprintMoveNoise = 1.00f;
+    // Verified SPlayer stealth profile (0x004B6C81..0x004B6D61):
+    //   idle=0.2f, walk=0.5f, run=0.9f, crouch visibility *= 0.5f.
+    float standVisibility = kOriginalPlayerStealthWalk;
+    float crouchVisibility = kOriginalPlayerStealthWalk * kOriginalPlayerCrouchVisibilityMultiplier;
+    float sprintVisibility = kOriginalPlayerStealthRun;
+    float idleNoise = kOriginalPlayerStealthIdle;
+    float crouchMoveNoise = kOriginalPlayerStealthWalk;
+    float walkMoveNoise = kOriginalPlayerStealthWalk;
+    float sprintMoveNoise = kOriginalPlayerStealthRun;
     float gunshotImpulseNoise = 2.5f;        // Multiplier on hearing range when weapon fires
     bool gunshotAlertsWildlife = true;
     bool emitFootstepAudioCues = false;      // Opt-in: emits PlayerSounds slots 0..8 during horizontal travel

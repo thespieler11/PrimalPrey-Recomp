@@ -273,6 +273,50 @@ inline float computeClientPhysicsArcDegrees(float distance, float arcLength) noe
     return std::isfinite(angle) ? static_cast<float>(angle) : 0.0f;
 }
 
+// Verified actor physics flags and ground/water clip helper from original-1.0.0.1.bin
+// (SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278):
+//   - Flags word accessed via 0x00408EF0:
+//       0x00408F30: bit 0x001
+//       0x00410F00: bit 0x010 (SlopeEffect, setter 0x00411930)
+//       0x00408ED0: bit 0x020 (clipToGround)
+//       0x00408F10: bit 0x040 (ClipToWater, setter 0x00411120; SPlayer clears to 0 @ 0x004B1D5D)
+//       0x00410D60: bit 0x200 (PitchToSlope, setter 0x004113D0)
+//   - SlopeEffect look-ahead @ 0x004A57CC..0x004A5860:
+//       velocity length threshold 0.001 (f64 @ 0x005C0FA8), look-ahead scale 0.1f (0x3DCCCCCD)
+//   - PitchToSlope @ 0x0040B90F: sets pitch to pi/2 (1.5707964f = 0x3FC90FDB)
+//   - Vertical clip helper 0x004050B8(pos, sample, clipToGround, unused, clipToWater)
+inline constexpr std::uint32_t kOriginalActorFlagSlopeEffect = 0x10u;
+inline constexpr std::uint32_t kOriginalActorFlagClipToGround = 0x20u;
+inline constexpr std::uint32_t kOriginalActorFlagClipToWater = 0x40u;
+inline constexpr std::uint32_t kOriginalActorFlagPitchToSlope = 0x200u;
+inline constexpr double kOriginalSlopeEffectVelThreshold = 0.001; // 0x005C0FA8 @ 0x004A57E4
+inline constexpr float kOriginalSlopeEffectLookAheadScale = 0.1f;   // 0x3DCCCCCD @ 0x004A5853
+inline constexpr float kOriginalPitchToSlopeHalfPi = 1.5707964f;    // 0x3FC90FDB @ 0x0040B924
+
+// Mirrors 0x004050B8(pos*, groundSample*, clipToGround, unused, clipToWater)
+// with ground bit 0x01 (0x00403F4D / 0x00403EEF) and water bit 0x02 (0x00403F6B / 0x00403EC0).
+inline float resolveOriginalActorClipY(float currentY,
+                                       bool hasGround,
+                                       float groundY,
+                                       bool hasWater,
+                                       float waterY,
+                                       bool clipToGround,
+                                       bool clipToWater) noexcept {
+    if (!clipToGround && clipToWater) {
+        return hasWater ? waterY : currentY;
+    }
+    if (hasWater && clipToWater) {
+        return waterY;
+    }
+    if (!clipToGround && hasGround) {
+        return groundY;
+    }
+    if (!clipToGround && hasWater) {
+        return waterY;
+    }
+    return currentY;
+}
+
 struct GroundSample {
     bool valid = false;             // false if outside terrain coverage or missing surface
     float groundY = 0.0f;           // walkable terrain altitude at (x, z)

@@ -4463,6 +4463,32 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(pp::kOriginalPlayerBaseScent, 0.1, 1e-6);
         FR_REQUIRE_NEAR(pp::kOriginalCoverScentMultiplier, 0.0, 1e-6);
 
+        // Verified SPlayer stealth defaults in FieldPlayerConfig.
+        {
+            pp::FieldPlayerConfig scfg{};
+            FR_REQUIRE_NEAR(scfg.standVisibility, 0.5, 1e-6);
+            FR_REQUIRE_NEAR(scfg.crouchVisibility, 0.25, 1e-6);
+            FR_REQUIRE_NEAR(scfg.sprintVisibility, 0.9, 1e-6);
+            FR_REQUIRE_NEAR(scfg.idleNoise, 0.2, 1e-6);
+            FR_REQUIRE_NEAR(scfg.crouchMoveNoise, 0.5, 1e-6);
+            FR_REQUIRE_NEAR(scfg.walkMoveNoise, 0.5, 1e-6);
+            FR_REQUIRE_NEAR(scfg.sprintMoveNoise, 0.9, 1e-6);
+        }
+
+        // Verified actor physics flags & vertical ground/water clip helper (0x004050B8, 0x00408F10, 0x00410D60, 0x00410F00).
+        FR_REQUIRE(pp::kOriginalActorFlagSlopeEffect == 0x10u);
+        FR_REQUIRE(pp::kOriginalActorFlagClipToGround == 0x20u);
+        FR_REQUIRE(pp::kOriginalActorFlagClipToWater == 0x40u);
+        FR_REQUIRE(pp::kOriginalActorFlagPitchToSlope == 0x200u);
+        FR_REQUIRE_NEAR(pp::kOriginalSlopeEffectVelThreshold, 0.001, 1e-9);
+        FR_REQUIRE_NEAR(pp::kOriginalSlopeEffectLookAheadScale, 0.1, 1e-6);
+        FR_REQUIRE_NEAR(pp::kOriginalPitchToSlopeHalfPi, 1.5707964, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveOriginalActorClipY(5.0f, true, 1.0f, true, 3.0f, false, true), 3.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveOriginalActorClipY(5.0f, true, 1.0f, true, 3.0f, true, true), 3.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveOriginalActorClipY(5.0f, true, 1.0f, true, 3.0f, false, false), 1.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveOriginalActorClipY(5.0f, false, 1.0f, true, 3.0f, false, false), 3.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveOriginalActorClipY(5.0f, true, 1.0f, false, 3.0f, true, false), 5.0, 1e-6);
+
         // SPlayer / SZoneActor eye-level constants & crouch interpolation (0x00427205..0x0042733A, 0x004AEE27, 0x004B20A3..0x004B30FB).
         FR_REQUIRE_NEAR(pp::kOriginalPlayerInitEyeLevel, 2.0, 1e-6);
         FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchExitEyeLevel, 1.9, 1e-6);

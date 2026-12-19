@@ -1,5 +1,30 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port actor physics flags, vertical ground/water clip helper `0x004050B8`, `SlopeEffect`/`PitchToSlope` constants, and wire `SPlayer` stealth defaults into `FieldPlayerConfig`)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - Actor physics flags word (`0x00408EF0`):
+    - `0x00408F30`: bit `0x001`.
+    - `0x00410F00`: bit `0x010` (`SlopeEffect`, setter `0x00411930`, dispatcher `0x0040A9A2`/`0x0040AFDB`). Look-ahead at `0x004A57CC..0x004A5860`: velocity length threshold `0.001` (`f64` @ `0x005C0FA8`), look-ahead scale `0.1f` (`0x3DCCCCCD` @ `0x004A5853`).
+    - `0x00408ED0`: bit `0x020` (`clipToGround`).
+    - `0x00408F10`: bit `0x040` (`ClipToWater`, setter `0x00411120`, dispatcher `0x0040A554`/`0x0040ABA0`; `SPlayer` explicitly clears to `0` at `0x004B1D5D`).
+    - `0x00410D60`: bit `0x200` (`PitchToSlope`, setter `0x004113D0`, dispatcher `0x0040A798`/`0x0040ADDA`). Sets pitch to `pi/2` (`1.5707964f` = `0x3FC90FDB` @ `0x0040B924`).
+  - Vertical ground/water clip helper `0x004050B8(pos*, groundSample*, clipToGround, unused, clipToWater)`:
+    - Ground bit `0x01` (`0x00403F4D` / `0x00403EEF`), water bit `0x02` (`0x00403F6B` / `0x00403EC0`).
+    - Verified callers: `0x004269AE`, `0x00426498`.
+  - `FieldPlayerConfig` stealth defaults wired directly to verified `SPlayer` profile (`0x004B6C81..0x004B6D61`):
+    - `idleNoise = 0.2f`, `crouchMoveNoise = walkMoveNoise = 0.5f`, `sprintMoveNoise = 0.9f`.
+    - `standVisibility = 0.5f`, `crouchVisibility = 0.25f` (`0.5f * 0.5f`), `sprintVisibility = 0.9f`.
+- **Changed:**
+  - `Native/core/ground_walk.hpp`: added `kOriginalActorFlagSlopeEffect`, `kOriginalActorFlagClipToGround`, `kOriginalActorFlagClipToWater`, `kOriginalActorFlagPitchToSlope`, `kOriginalSlopeEffectVelThreshold`, `kOriginalSlopeEffectLookAheadScale`, `kOriginalPitchToSlopeHalfPi`, and `resolveOriginalActorClipY(...)`.
+  - `Native/core/field_session.hpp`: wired verified `SPlayer` stealth defaults into `FieldPlayerConfig`.
+  - `Native/tests/field_runtime_tests.cpp`: added regression assertions for `FieldPlayerConfig` stealth defaults, actor physics flags, `SlopeEffect`/`PitchToSlope` constants, and `resolveOriginalActorClipY(...)`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3083` (`x64 Release build`): `Exit=0`, `20.14s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3084` (`x64 Release test`): `Exit=0`, `20.84s` (`20.77s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3085` (`Win32 Release build`): `Exit=0`, `9.77s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3086` (`Win32 Release test`): `Exit=0`, `1.64s` (`1.57s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Switching `ground_walk.hpp` shell eye-height defaults (`kDefaultStandEyeHeight`/`kDefaultCrouchEyeHeight`/`kDefaultEyeHeightTransitionSpeed`) and slope/water-depth limits; weapon fire rates/magazine/reload/zoom; wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Port `SPlayer` stealth/scent profile & `CoverScent = 0.0f`, `SClientPhysics` walk/run base, and `SPlayer` eye-level crouch interpolation)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SPlayer` stealth/scent profile `0x004B6C81..0x004B6D7D` (writes `[profile+0x0c]` noise via `0x00409108`, `[profile+0x08]` visibility via `0x00409168`, `[profile+0x04]` scent via `0x00409138`):
