@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5359` (`Run-AppShell.ps1 -Action build -Num 5359`): `Exit=0`, `9.28s`.
-- Full CTest `5360` (`Run-AppShell.ps1 -Action test -Num 5360`): `Exit=0`, `81/81` tests passed (`100%`, `21.81s` elapsed / `21.74s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5361` (`Run-AppShell.ps1 -Action build -Num 5361`): `Exit=0`, `9.68s`.
+- Full CTest `5362` (`Run-AppShell.ps1 -Action test -Num 5362`): `Exit=0`, `81/81` tests passed (`100%`, `21.68s` elapsed / `21.62s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `Win32RawInput` / `Win32InputAccumulator` test verifying `WM_INPUT` raw mouse delta accumulation resets cleanly across `WM_KILLFOCUS` and `WM_CAPTURECHANGED` without dropping subsequent `WM_SETFOCUS` keyboard input.
-2. Add a `ShellAudioCueTracker` test verifying `PauseMenu` settings open -> dirty edit -> `apply` vs `revert` -> close emits exact audio cues in order with no duplicate cues on idle frames.
-3. Add a `Win32Display` test verifying `chooseClosestDisplayMode` handles duplicate refresh rates, exact-resolution preference over high-refresh mismatch, and rejects `<16 bpp` modes.
+1. Add a `Win32WindowPump` test verifying `WM_DPICHANGED` with negative multi-monitor coordinates and `WM_SIZE` `kSizeMaximized` transition preserves DPI scale and updates `DisplayConfig` cleanly.
+2. Add a `FieldSessionBridge` test verifying `toGroundWalkInput` and `toFieldWeaponInput` handle simultaneous crouch+sprint override and `zoomDelta` single-consumption across a 3-step high-refresh frame.
+3. Add a `ContractCatalog` / `BriefingCard` test verifying `decodeOtherDinosMask` and `filterContractsBySpecies` handle multi-bit masks and `MissionTrigger1` formatting deterministically.

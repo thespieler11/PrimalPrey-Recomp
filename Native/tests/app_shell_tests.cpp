@@ -9206,6 +9206,190 @@ void testHeadlessShellRunnerFullLifecycleAndSettingsRoundTrip() {
     CHECK(reparsed.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::E);
 }
 
+void testWin32RawMouseResetsOnKillFocusAndCaptureChanged() {
+    using namespace pp::app;
+
+    Win32InputAccumulator acc;
+    acc.setRawMouseScale(2.0f);
+    CHECK(approxEq(acc.rawMouseScale(), 2.0f, 1e-5f));
+
+    // Focus, hold W + left mouse button, accumulate WM_INPUT-style raw mouse counts.
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0, 0));
+    acc.addWin32RawMouseCounts(5, -3); // scaled by 2.0 => (+10, +6)
+
+    // WM_CAPTURECHANGED clears pointer state and raw mouse deltas while preserving focus and keys.
+    CHECK(acc.handleMessage(win32_msg::kCaptureChanged, 0, 0));
+    CHECK(acc.isFocused());
+    const RawFrameInput afterCapture = acc.consumeFrameInput();
+    CHECK(afterCapture.focused);
+    CHECK(afterCapture.hasKey(AppKey::W));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(afterCapture.mouseDeltaX, 0.0f, 1e-5f));
+    CHECK(approxEq(afterCapture.mouseDeltaY, 0.0f, 1e-5f));
+
+    // Accumulate raw counts again + hold key/button, then lose focus via WM_KILLFOCUS.
+    acc.addWin32RawMouseCounts(-4, 2); // scaled by 2.0 => (-8, -4)
+    CHECK(acc.handleMessage(win32_msg::kRButtonDown, 0, 0));
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x10u, 0)); // VK_SHIFT
+    CHECK(acc.handleMessage(win32_msg::kKillFocus, 0, 0));
+    CHECK(!acc.isFocused());
+
+    const RawFrameInput afterKill = acc.consumeFrameInput();
+    CHECK(!afterKill.focused);
+    CHECK(!afterKill.hasKey(AppKey::W));
+    CHECK(!afterKill.hasKey(AppKey::LeftShift));
+    CHECK(!afterKill.hasMouse(AppMouseBtn::Right));
+    CHECK(approxEq(afterKill.mouseDeltaX, 0.0f, 1e-5f));
+    CHECK(approxEq(afterKill.mouseDeltaY, 0.0f, 1e-5f));
+
+    // Regain focus via WM_SETFOCUS and confirm clean keyboard input without stale raw deltas.
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'E', 0));
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    const RawFrameInput afterRefocus = acc.consumeFrameInput();
+    CHECK(afterRefocus.focused);
+    CHECK(afterRefocus.hasKey(AppKey::E));
+    CHECK(afterRefocus.hasKey(AppKey::W));
+    CHECK(approxEq(afterRefocus.mouseDeltaX, 0.0f, 1e-5f));
+    CHECK(approxEq(afterRefocus.mouseDeltaY, 0.0f, 1e-5f));
+
+    // Confirm rawMouseScale persisted across capture/focus resets.
+    acc.addWin32RawMouseCounts(3, -1); // scaled by 2.0 => (+6, +2)
+    const RawFrameInput afterNewRaw = acc.consumeFrameInput();
+    CHECK(approxEq(afterNewRaw.mouseDeltaX, 6.0f, 1e-5f));
+    CHECK(approxEq(afterNewRaw.mouseDeltaY, 2.0f, 1e-5f));
+}
+
+void testAudioCuePauseSettingsApplyVsRevertNoIdleDuplicates() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_apply_vs_revert";
+    entry.selection.title = "Cue Apply vs Revert";
+    entry.selection.zoneFile = "ZoneCueAR.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(16);
+    tracker.reset(driver);
+
+    const auto idleStep = [&]() {
+        const auto rep = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+        return tracker.collectAndRecord(driver, rep);
+    };
+
+    // Branch A: open -> idle -> dirty edit -> idle -> apply -> close -> idle.
+    CHECK(driver.openSettings());
+    ShellSessionStepReport openStep{};
+    openStep.controller.stateAfter = AppState::PauseMenu;
+    const auto openA = tracker.collectAndRecord(driver, openStep);
+    CHECK(openA.size() == 1 && openA[0].id == ShellAudioCueId::SettingsOpened);
+
+    CHECK(idleStep().empty());
+    driver.settingsModel().setVerticalFovDegrees(88.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(idleStep().empty());
+
+    CHECK(driver.applySettings());
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsAppliedCue(AppState::PauseMenu, "fov=88")});
+
+    driver.controller().closeSettings();
+    ShellSessionStepReport closeStep{};
+    closeStep.controller.stateAfter = AppState::PauseMenu;
+    const auto closeA = tracker.collectAndRecord(driver, closeStep);
+    CHECK(closeA.size() == 1 && closeA[0].id == ShellAudioCueId::SettingsClosed);
+    CHECK(idleStep().empty());
+
+    // Branch B: open -> dirty edit -> revert -> close -> idle.
+    CHECK(driver.openSettings());
+    const auto openB = tracker.collectAndRecord(driver, openStep);
+    CHECK(openB.size() == 1 && openB[0].id == ShellAudioCueId::SettingsOpened);
+
+    driver.settingsModel().setInvertMouseY(true);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(idleStep().empty());
+
+    driver.revertSettings();
+    CHECK(!driver.settingsModel().isDirty());
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsRevertedCue(AppState::PauseMenu, "invertY")});
+
+    driver.controller().closeSettings();
+    const auto closeB = tracker.collectAndRecord(driver, closeStep);
+    CHECK(closeB.size() == 1 && closeB[0].id == ShellAudioCueId::SettingsClosed);
+    CHECK(idleStep().empty());
+
+    // Assert exact ordered history with zero duplicates from idle frames.
+    CHECK(tracker.history().size() == 6);
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) ==
+          "SettingsOpened -> SettingsApplied -> SettingsClosed -> "
+          "SettingsOpened -> SettingsReverted -> SettingsClosed");
+}
+
+void testWin32DisplayChooseClosestModeDuplicatesExactResAndBpp() {
+    using namespace pp::app;
+
+    // 1. Exact resolution strictly beats higher-refresh mismatched resolution,
+    //    and <16 bpp modes are always rejected even on exact resolution/refresh match.
+    const std::vector<DisplayModeDesc> modes = {
+        {1920, 1080, 144, 8},
+        {1920, 1080, 144, 15},
+        {2560, 1440, 144, 32},
+        {1920, 1080, 60, 32},
+    };
+    DisplayModeDesc best{};
+    CHECK(chooseClosestDisplayMode(modes, 1920, 1080, 144, best));
+    CHECK(best.width == 1920 && best.height == 1080);
+    CHECK(best.refreshHz == 60);
+    CHECK(best.bitsPerPixel == 32);
+
+    // 2. Duplicate refresh rates: higher bpp wins in both chooseClosestDisplayMode and dedupeDisplayModes.
+    const std::vector<DisplayModeDesc> dupModes = {
+        {1920, 1080, 120, 16},
+        {1920, 1080, 120, 32},
+        {1920, 1080, 120, 24},
+        {1920, 1080, 120, 8},
+    };
+    CHECK(chooseClosestDisplayMode(dupModes, 1920, 1080, 120, best));
+    CHECK(best.refreshHz == 120 && best.bitsPerPixel == 32);
+
+    const auto deduped = dedupeDisplayModes(dupModes);
+    CHECK(deduped.size() == 1);
+    CHECK(deduped[0].width == 1920 && deduped[0].height == 1080);
+    CHECK(deduped[0].refreshHz == 120 && deduped[0].bitsPerPixel == 32);
+
+    // 3. Symmetric refresh-rate distance tie favors the higher refresh rate.
+    const std::vector<DisplayModeDesc> tieModes = {
+        {1920, 1080, 100, 32},
+        {1920, 1080, 140, 32},
+    };
+    CHECK(chooseClosestDisplayMode(tieModes, 1920, 1080, 120, best));
+    CHECK(best.refreshHz == 140 && best.bitsPerPixel == 32);
+
+    // 4. All invalid or <16 bpp modes return false.
+    const std::vector<DisplayModeDesc> badModes = {
+        {1920, 1080, 144, 8},
+        {1920, 1080, 144, 15},
+        {0, 1080, 60, 32},
+        {1920, 0, 60, 32},
+        {1920, 1080, 0, 32},
+    };
+    CHECK(!chooseClosestDisplayMode(badModes, 1920, 1080, 144, best));
+    CHECK(dedupeDisplayModes(badModes).empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -9291,6 +9475,9 @@ int main(int argc, char** argv) {
             testWin32DisplayChangeThenInvalidZeroDpiPreservesScaling();
             testHudWeaponSlotBarReflectsReboundSlotsAcrossDevices();
             testHeadlessShellRunnerFullLifecycleAndSettingsRoundTrip();
+            testWin32RawMouseResetsOnKillFocusAndCaptureChanged();
+            testAudioCuePauseSettingsApplyVsRevertNoIdleDuplicates();
+            testWin32DisplayChooseClosestModeDuplicatesExactResAndBpp();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
