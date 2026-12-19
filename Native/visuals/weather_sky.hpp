@@ -196,11 +196,11 @@ struct WindState {
     float speedMps = 0.0f;     // game_wind_mps (= speedMph * 0.44704)
 
     void setFromMph(float dirDeg, float mph) noexcept {
-        directionDeg = std::fmod(dirDeg, 360.0f);
+        directionDeg = std::isfinite(dirDeg) ? std::fmod(dirDeg, 360.0f) : 0.0f;
         if (directionDeg < 0.0f) {
             directionDeg += 360.0f;
         }
-        speedMph = std::max(0.0f, mph);
+        speedMph = (std::isfinite(mph) && mph > 0.0f) ? mph : 0.0f;
         speedMps = speedMph * kMphToMps;
     }
 
@@ -550,7 +550,7 @@ inline void triggerLightningFlash(WeatherSimulationState& state,
 inline std::vector<const ThunderCue*> eligibleThunderCues(const WeatherProfile& profile,
                                                           float precipitation) {
     std::vector<const ThunderCue*> out;
-    const float p = std::clamp(precipitation, 0.0f, 1.0f);
+    const float p = std::isfinite(precipitation) ? std::clamp(precipitation, 0.0f, 1.0f) : 0.0f;
     for (const auto& cue : profile.thunderCues) {
         if (p >= cue.minPrecip && p <= cue.maxPrecip) {
             out.push_back(&cue);
@@ -1797,7 +1797,7 @@ struct VisualMaterialCache {
         if (const auto* ds = findDrawState(stem)) {
             return *ds;
         }
-        return DrawState{};
+        return VisualMaterialTags{}.toDrawState();
     }
 
     bool isFogEnabled(std::string_view stem) const noexcept {

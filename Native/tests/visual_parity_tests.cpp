@@ -9911,6 +9911,41 @@ void testFxEquipZoneSanitizationSynthetic() {
     check(isEquipFireOrUseBlocked({0, kNan, 0.5f, 5, 1.0f, 0.5f}) &&
               isEquipFireOrUseBlocked({0, 1.0f, 0.5f, 5, kNan, 0.5f}),
           "isEquipFireOrUseBlocked blocks non-finite timers/charges");
+
+    // weather_sky.hpp WindState & eligibleThunderCues non-finite guards.
+    WindState badWind{};
+    badWind.setFromMph(kNan, kInf);
+    check(badWind.directionDeg == 0.0f && badWind.speedMph == 0.0f && badWind.speedMps == 0.0f,
+          "WindState::setFromMph sanitizes non-finite dirDeg and mph");
+    WeatherProfile thunderProf{};
+    thunderProf.thunderCues.push_back({0.0f, 1.0f, "thunder_01"});
+    check(eligibleThunderCues(thunderProf, kNan).size() == 1u,
+          "eligibleThunderCues treats NaN precipitation as 0.0");
+
+    // zone_visuals.hpp optics & wind/portal/optics sanitization.
+    ZoneVisualSession badSession{};
+    badSession.equip.handleCommand("usebinoculars");
+    check(!resolveSessionOpticsOverlay(badSession, kNan).has_value() &&
+              !resolveSessionOpticsOverlay(badSession, -0.5f).has_value() &&
+              resolveSessionOpticsOverlay(badSession, 0.5f).has_value(),
+          "resolveSessionOpticsOverlay rejects NaN/non-positive intensity");
+    WindState rawNanWind{};
+    rawNanWind.directionDeg = kNan;
+    rawNanWind.speedMph = kInf;
+    rawNanWind.speedMps = -5.0f;
+    const VisualDrawSubmission badCurrentSub = buildCurrentZoneVisualFrame(
+        badSession, rawNanWind, {}, {}, {0.0f, 0.0f, 0.0f}, kNan, kInf);
+    check(validateVisualSubmission(badCurrentSub).ok() &&
+              badCurrentSub.weatherRender.has_value() &&
+              badCurrentSub.weatherRender->windVelocityXZ[0] == 0.0f &&
+              badCurrentSub.weatherRender->windVelocityXZ[1] == 0.0f,
+          "buildCurrentZoneVisualFrame sanitizes non-finite wind/optics/portal args");
+    activateSessionClaimPortal(badSession);
+    const VisualDrawSubmission badStepSub = stepZoneVisualFrame(
+        badSession, 0.016f, rawNanWind, {}, {}, 1.0f, nullptr, 0.0f,
+        {0.0f, 0.0f, 0.0f}, kInf, kNan);
+    check(validateVisualSubmission(badStepSub).ok(),
+          "stepZoneVisualFrame sanitizes non-finite wind/optics/portal args");
 }
 
 void testFloraRoutingParitySynthetic() {

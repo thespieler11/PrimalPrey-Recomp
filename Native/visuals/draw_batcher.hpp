@@ -353,6 +353,12 @@ struct RenderDrawBatcher {
             item.alphaFuncCode = entry->tags.alphaFuncCode();
             item.zFuncCode = entry->tags.zFuncCode();
             item.lightEnabled = entry->tags.lightEnabled;
+        } else {
+            const VisualMaterialTags defaults{};
+            item.blendModeCode = defaults.blendModeCode();
+            item.alphaFuncCode = defaults.alphaFuncCode();
+            item.zFuncCode = defaults.zFuncCode();
+            item.lightEnabled = defaults.lightEnabled;
         }
         items.push_back(std::move(item));
     }

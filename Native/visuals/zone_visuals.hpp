@@ -234,6 +234,20 @@ inline std::string resolveSkyboxStemFromFrame(const SkyTodRig& sky,
     return static_cast<std::int32_t>(((minuteOfDay % period) + period) % period);
 }
 
+[[nodiscard]] inline WindState sanitizeWindState(const WindState& wind) noexcept {
+    WindState out = wind;
+    if (!std::isfinite(out.directionDeg)) {
+        out.directionDeg = 0.0f;
+    }
+    if (!std::isfinite(out.speedMph) || out.speedMph < 0.0f) {
+        out.speedMph = 0.0f;
+    }
+    if (!std::isfinite(out.speedMps) || out.speedMps < 0.0f) {
+        out.speedMps = 0.0f;
+    }
+    return out;
+}
+
 inline std::pair<std::int32_t, bool> resolveMissionMinuteOrFallback(
     const std::vector<MissionTodEntry>* missionsTod,
     std::string_view missionObjectName,
@@ -1036,7 +1050,7 @@ inline void resetSessionAnimations(ZoneVisualSession& session,
     const ZoneVisualSession& session,
     float intensity01 = 1.0f) noexcept {
     const OpticsOverlayKind kind = session.equip.activeOptic();
-    if (kind == OpticsOverlayKind::None || intensity01 <= 0.0f) {
+    if (kind == OpticsOverlayKind::None || !std::isfinite(intensity01) || intensity01 <= 0.0f) {
         return std::nullopt;
     }
     const OpticsOverlayDrawDesc desc = buildOpticsOverlayDraw(kind, intensity01);
@@ -1087,6 +1101,15 @@ inline VisualDrawSubmission buildZoneSubmission(
         session.equip.activeOptic() != OpticsOverlayKind::None;
     const bool hasPortalDrawable = isSessionClaimPortalVisible(session);
 
+    const float safeWindSpeedMps =
+        (std::isfinite(windSpeedMps) && windSpeedMps >= 0.0f) ? windSpeedMps : 0.0f;
+    const float safeOpticsIntensity01 =
+        std::isfinite(opticsIntensity01) ? std::clamp(opticsIntensity01, 0.0f, 1.0f) : 0.0f;
+    const float safeClaimPortalDistance =
+        (std::isfinite(claimPortalDistance) && claimPortalDistance >= 0.0f)
+            ? claimPortalDistance
+            : 0.0f;
+
     if (!hasEquipDrawables && !hasPortalDrawable) {
         return buildFullSceneBatch(
             frame,
@@ -1095,7 +1118,7 @@ inline VisualDrawSubmission buildZoneSubmission(
             extraMaterialStems,
             floraInstances,
             &weatherRender,
-            windSpeedMps,
+            safeWindSpeedMps,
             &session.transientFx,
             cameraPos);
     }
@@ -1106,17 +1129,17 @@ inline VisualDrawSubmission buildZoneSubmission(
 
     SceneBatchPopulated populated = populateFullSceneBatch(
         batcher, frame, session.rig.materials, session.skyboxBaseName,
-        extraMaterialStems, floraInstances, &weatherRender, windSpeedMps,
+        extraMaterialStems, floraInstances, &weatherRender, safeWindSpeedMps,
         &session.transientFx, cameraPos);
     std::uint32_t meshId = populated.nextMeshId;
 
     if (hasEquipDrawables) {
-        session.equip.submitActiveTo(batcher, session.rig.materials, meshId, 1.0f, opticsIntensity01);
+        session.equip.submitActiveTo(batcher, session.rig.materials, meshId, 1.0f, safeOpticsIntensity01);
     }
 
     if (hasPortalDrawable) {
         submitClaimPortal(batcher, session.rig.materials, session.claimPortal,
-                          meshId++, claimPortalDistance, 600u);
+                          meshId++, safeClaimPortalDistance, 600u);
     }
 
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
@@ -1141,11 +1164,11 @@ inline VisualDrawSubmission buildZoneSubmission(
     const VisualFrameState frame =
         buildVisualFrameState(session.rig.lastFrame.sky, session.rig.water, session.rig.anim);
     WeatherSimulationState weatherState = session.rig.sky.weather;
-    weatherState.wind = wind;
+    weatherState.wind = detail::sanitizeWindState(wind);
     const WeatherRenderDesc weatherRender = buildWeatherRenderDesc(
         weatherState, session.rig.sky.activeWeatherSpec, session.weatherProfile);
     return detail::buildZoneSubmission(
-        session, frame, weatherRender, wind.speedMps,
+        session, frame, weatherRender, weatherState.wind.speedMps,
         extraMaterialStems, floraInstances, cameraPos,
         opticsIntensity01, claimPortalDistance);
 }
@@ -1192,8 +1215,10 @@ inline VisualDrawSubmission stepZoneVisualFrame(
         session.equip.step(safeDtSec);
     }
 
+    const WindState safeWind = detail::sanitizeWindState(wind);
+
     const VisualFrameState& frame =
-        session.rig.step(session.currentMinuteOfDay, safeDtSec, wind, safeDinoSpeedScale);
+        session.rig.step(session.currentMinuteOfDay, safeDtSec, safeWind, safeDinoSpeedScale);
     session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
         session.rig.sky, frame.sky, session.skyboxBaseName);
 
@@ -1204,7 +1229,7 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     }
 
     return detail::buildZoneSubmission(
-        session, frame, weatherRender, wind.speedMps,
+        session, frame, weatherRender, safeWind.speedMps,
         extraMaterialStems, floraInstances, cameraPos,
         opticsIntensity01, claimPortalDistance);
 }
