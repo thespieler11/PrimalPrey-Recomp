@@ -141,9 +141,17 @@ struct PassStateStats {
     std::size_t drawCount = 0;
     std::size_t materialChanges = 0;
     std::size_t alphaChanges = 0;
+    std::size_t blendChanges = 0;
     std::size_t depthChanges = 0;
     std::size_t cullChanges = 0;
+    std::size_t addressChanges = 0;
     std::size_t fogChanges = 0;
+    std::size_t lightChanges = 0;
+
+    [[nodiscard]] std::size_t totalRenderStateChanges() const noexcept {
+        return alphaChanges + blendChanges + depthChanges + cullChanges +
+               addressChanges + fogChanges + lightChanges;
+    }
 };
 
 struct DrawBatchStats {
@@ -152,10 +160,19 @@ struct DrawBatchStats {
     std::size_t passChanges = 0;
     std::size_t materialChanges = 0;
     std::size_t alphaStateChanges = 0;
+    std::size_t blendStateChanges = 0;
     std::size_t depthStateChanges = 0;
     std::size_t cullStateChanges = 0;
+    std::size_t addressStateChanges = 0;
     std::size_t fogStateChanges = 0;
+    std::size_t lightStateChanges = 0;
     std::array<PassStateStats, kVisualDrawPassCount> perPass{};
+
+    [[nodiscard]] std::size_t totalRenderStateChanges() const noexcept {
+        return alphaStateChanges + blendStateChanges + depthStateChanges +
+               cullStateChanges + addressStateChanges + fogStateChanges +
+               lightStateChanges;
+    }
 };
 
 namespace detail {
@@ -193,6 +210,12 @@ namespace detail {
         if (diff.alphaChanged) {
             ++stats.alphaStateChanges;
         }
+        if (diff.blendChanged || diff.passChanged) {
+            ++pstats.blendChanges;
+        }
+        if (diff.blendChanged) {
+            ++stats.blendStateChanges;
+        }
         if (diff.depthChanged || diff.passChanged) {
             ++pstats.depthChanges;
         }
@@ -205,11 +228,23 @@ namespace detail {
         if (diff.cullChanged) {
             ++stats.cullStateChanges;
         }
+        if (diff.addressChanged || diff.passChanged) {
+            ++pstats.addressChanges;
+        }
+        if (diff.addressChanged) {
+            ++stats.addressStateChanges;
+        }
         if (diff.fogChanged || diff.passChanged) {
             ++pstats.fogChanges;
         }
         if (diff.fogChanged) {
             ++stats.fogStateChanges;
+        }
+        if (diff.lightChanged || diff.passChanged) {
+            ++pstats.lightChanges;
+        }
+        if (diff.lightChanged) {
+            ++stats.lightStateChanges;
         }
     }
     return stats;
@@ -221,9 +256,12 @@ namespace detail {
         a.passChanges != b.passChanges ||
         a.materialChanges != b.materialChanges ||
         a.alphaStateChanges != b.alphaStateChanges ||
+        a.blendStateChanges != b.blendStateChanges ||
         a.depthStateChanges != b.depthStateChanges ||
         a.cullStateChanges != b.cullStateChanges ||
-        a.fogStateChanges != b.fogStateChanges) {
+        a.addressStateChanges != b.addressStateChanges ||
+        a.fogStateChanges != b.fogStateChanges ||
+        a.lightStateChanges != b.lightStateChanges) {
         return false;
     }
     for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
@@ -235,9 +273,12 @@ namespace detail {
         if (pa.drawCount != pb.drawCount ||
             pa.materialChanges != pb.materialChanges ||
             pa.alphaChanges != pb.alphaChanges ||
+            pa.blendChanges != pb.blendChanges ||
             pa.depthChanges != pb.depthChanges ||
             pa.cullChanges != pb.cullChanges ||
-            pa.fogChanges != pb.fogChanges) {
+            pa.addressChanges != pb.addressChanges ||
+            pa.fogChanges != pb.fogChanges ||
+            pa.lightChanges != pb.lightChanges) {
             return false;
         }
     }
@@ -1458,18 +1499,24 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.passChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.materialChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.alphaStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.blendStateChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.depthStateChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.cullStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.addressStateChanges));
     detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.fogStateChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.lightStateChanges));
     for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.passCounts[p]));
         const PassStateStats& ps = submission.stats.perPass[p];
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.drawCount));
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.materialChanges));
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.alphaChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.blendChanges));
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.depthChanges));
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.cullChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.addressChanges));
         detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.fogChanges));
+        detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(ps.lightChanges));
     }
 
     VisualSubmissionDigest digest{};

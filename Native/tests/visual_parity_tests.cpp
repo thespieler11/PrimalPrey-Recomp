@@ -9303,7 +9303,44 @@ void testMaterialTagDrawStatePropagationSynthetic() {
     VisualSubmissionDigest d0{};
     VisualFrameState fs{};
     const VisualDrawSubmission subA = finalizeVisualSubmission(fs, batcher);
+    check(subA.stats.blendStateChanges == 3u &&
+              subA.stats.addressStateChanges == 2u &&
+              subA.stats.lightStateChanges == 2u,
+          "DrawBatchStats tracks global blend/address/light state changes");
+    const std::size_t abIdx = visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend);
+    const std::size_t ovIdx = visualDrawPassIndex(VisualDrawPass::Overlay);
+    check(subA.stats.perPass[abIdx].blendChanges == 2u &&
+              subA.stats.perPass[abIdx].addressChanges == 2u &&
+              subA.stats.perPass[abIdx].lightChanges == 2u &&
+              subA.stats.perPass[ovIdx].blendChanges == 1u &&
+              subA.stats.perPass[ovIdx].addressChanges == 1u &&
+              subA.stats.perPass[ovIdx].lightChanges == 1u,
+          "PassStateStats tracks per-pass blend/address/light state changes");
+    check(subA.stats.totalRenderStateChanges() ==
+              (subA.stats.alphaStateChanges + subA.stats.blendStateChanges +
+               subA.stats.depthStateChanges + subA.stats.cullStateChanges +
+               subA.stats.addressStateChanges + subA.stats.fogStateChanges +
+               subA.stats.lightStateChanges),
+          "DrawBatchStats::totalRenderStateChanges sums all 7 render-state counters");
+    const SessionDrawSummary sumA = summarizeSessionSubmission(subA);
+    check(sumA.blendStateChanges == subA.stats.blendStateChanges &&
+              sumA.addressStateChanges == subA.stats.addressStateChanges &&
+              sumA.lightStateChanges == subA.stats.lightStateChanges &&
+              sumA.totalRenderStateChanges() == subA.stats.totalRenderStateChanges(),
+          "SessionDrawSummary mirrors blend/address/light state changes");
     d0 = computeSubmissionDigest(subA);
+    VisualDrawSubmission subTamper = subA;
+    subTamper.stats.blendStateChanges += 1u;
+    check(!validateVisualSubmission(subTamper).ok(),
+          "validateVisualSubmission rejects tampered blendStateChanges");
+    check(computeSubmissionDigest(subTamper).combinedHash != d0.combinedHash,
+          "computeSubmissionDigest hashes blendStateChanges");
+    subTamper = subA;
+    subTamper.stats.perPass[abIdx].lightChanges += 1u;
+    check(!validateVisualSubmission(subTamper).ok(),
+          "validateVisualSubmission rejects tampered per-pass lightChanges");
+    check(computeSubmissionDigest(subTamper).combinedHash != d0.combinedHash,
+          "computeSubmissionDigest hashes per-pass lightChanges");
     VisualDrawSubmission subB = subA;
     subB.sortedItems[0].blendModeCode = 2u;
     const SubmissionInvariantReport badReport = validateVisualSubmission(subB);
@@ -9355,6 +9392,10 @@ void testCorpusMaterialTagDrawStateParity(const std::filesystem::path& sssRoot) 
     const VisualDrawSubmission sub = finalizeVisualSubmission(fs, batcher);
     check(validateVisualSubmission(sub).ok(),
           "corpus 9-material draw submission passes invariant validation");
+    check(sub.stats.blendStateChanges >= 3u &&
+              sub.stats.addressStateChanges >= 1u &&
+              sub.stats.lightStateChanges >= 1u,
+          "corpus 9-material submission records blend/address/light transitions");
 }
 
 void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,

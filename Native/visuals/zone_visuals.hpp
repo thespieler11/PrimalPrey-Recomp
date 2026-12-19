@@ -908,9 +908,12 @@ struct SessionDrawSummary {
     std::size_t passChanges = 0;
     std::size_t materialChanges = 0;
     std::size_t alphaStateChanges = 0;
+    std::size_t blendStateChanges = 0;
     std::size_t depthStateChanges = 0;
     std::size_t cullStateChanges = 0;
+    std::size_t addressStateChanges = 0;
     std::size_t fogStateChanges = 0;
+    std::size_t lightStateChanges = 0;
     std::size_t floraTotal = 0;
     std::size_t floraVisible = 0;
     std::size_t floraCulled = 0;
@@ -921,6 +924,12 @@ struct SessionDrawSummary {
     float fogStart = 0.0f;
     float fogEnd = 0.0f;
     float waterElevationRaw = 0.0f;
+
+    [[nodiscard]] std::size_t totalRenderStateChanges() const noexcept {
+        return alphaStateChanges + blendStateChanges + depthStateChanges +
+               cullStateChanges + addressStateChanges + fogStateChanges +
+               lightStateChanges;
+    }
 };
 
 [[nodiscard]] inline SessionDrawSummary summarizeSessionSubmission(
@@ -931,9 +940,12 @@ struct SessionDrawSummary {
     s.passChanges = submission.stats.passChanges;
     s.materialChanges = submission.stats.materialChanges;
     s.alphaStateChanges = submission.stats.alphaStateChanges;
+    s.blendStateChanges = submission.stats.blendStateChanges;
     s.depthStateChanges = submission.stats.depthStateChanges;
     s.cullStateChanges = submission.stats.cullStateChanges;
+    s.addressStateChanges = submission.stats.addressStateChanges;
     s.fogStateChanges = submission.stats.fogStateChanges;
+    s.lightStateChanges = submission.stats.lightStateChanges;
     s.floraTotal = submission.floraInstances.size();
     for (const EvaluatedFloraInstance& f : submission.floraInstances) {
         if (f.visible) {
