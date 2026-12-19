@@ -10557,6 +10557,46 @@ object HexDino
                               std::isfinite(badLayout.anchors.hudWeapon.x) &&
                               std::isfinite(badLayout.anchors.hudTime.y),
                           "computeHudLayout stays finite with NaN/Inf config and snapshot values");
+
+                    // Extreme-float safety in computeDinoSoundMillibels and SoftwareAudioMixer::mixFloat.
+                    const std::int32_t mbMidExtreme =
+                        pp::audio::computeDinoSoundMillibels(0.0f, -1e38f, 1e38f);
+                    check(mbMidExtreme == -2500,
+                          "computeDinoSoundMillibels avoids overflow at extreme symmetric bounds");
+                    const std::int32_t mbEndExtreme =
+                        pp::audio::computeDinoSoundMillibels(1e38f, -1e38f, 1e38f);
+                    check(mbEndExtreme == -5000,
+                          "computeDinoSoundMillibels stays finite at extreme upper bound");
+
+                    pp::audio::AudioClip extremeClip{};
+                    extremeClip.stem = "extreme_test";
+                    extremeClip.sampleRate = 44100;
+                    extremeClip.channels = 1;
+                    extremeClip.pcm.assign(64, 16000);
+                    pp::audio::SoftwareAudioMixer extremeMixer(44100);
+                    pp::audio::SpatialSoundParams extremeParams{};
+                    extremeParams.positional = true;
+                    extremeParams.position = {1e30f, 0.0f, 0.0f};
+                    extremeParams.minDistance = 1e-3f;
+                    extremeParams.maxDistance = 3e38f;
+                    extremeParams.rolloffFactor = 1e38f;
+                    extremeParams.baseGain = 1e30f;
+                    const auto eh = extremeMixer.play(extremeClip, extremeParams);
+                    check(eh != pp::audio::kInvalidVoice,
+                          "SoftwareAudioMixer accepts extreme spatial params safely");
+                    check(extremeMixer.fadeVoiceGain(eh, 1e30f, 1e-308, false),
+                          "SoftwareAudioMixer accepts subnormal fade duration");
+                    std::vector<float> extremeOut;
+                    extremeMixer.mixFloat(16, extremeOut);
+                    bool allFiniteClamped = (extremeOut.size() == 32);
+                    for (float s : extremeOut) {
+                        if (!std::isfinite(s) || s < -1.0f || s > 1.0f) {
+                            allFiniteClamped = false;
+                            break;
+                        }
+                    }
+                    check(allFiniteClamped,
+                          "SoftwareAudioMixer::mixFloat outputs finite clamped samples under extreme floats");
                 }
             }
         }

@@ -74,8 +74,19 @@ std::int32_t computeDinoSoundMillibels(float distance,
     if (distance <= minDistance || maxDistance <= minDistance) {
         return kMaxMillibels; // 0 (@ 0x004C00FD)
     }
-    const float t = (distance - minDistance) / (maxDistance - minDistance);
-    const float factor = 1.0f - (t * kSoundAttenuationHalfSlope);
+    // Use double intermediates so maxDistance - minDistance and distance - minDistance
+    // cannot overflow when extreme finite float values are supplied.
+    const double range = static_cast<double>(maxDistance) - static_cast<double>(minDistance);
+    const double num = static_cast<double>(distance) - static_cast<double>(minDistance);
+    if (!std::isfinite(range) || range <= 0.0 || !std::isfinite(num)) {
+        return kMaxMillibels;
+    }
+    const double t = num / range;
+    const float factor =
+        static_cast<float>(1.0 - (t * static_cast<double>(kSoundAttenuationHalfSlope)));
+    if (!std::isfinite(factor)) {
+        return kMinMillibels;
+    }
     // Original binary uses _ftol (truncate toward zero) on 10000.0f * factor, then subtracts 10000.
     const std::int32_t mb = static_cast<std::int32_t>(kSoundMaxDistance10000 * factor) - 10000;
     return std::clamp(mb, kMinMillibels, kMaxMillibels);

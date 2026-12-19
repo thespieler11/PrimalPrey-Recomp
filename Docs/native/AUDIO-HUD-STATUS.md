@@ -3039,3 +3039,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Full CTest `2755`: `81/82` passed; caught intermediate `dx * rx` dot-product overflow in `computeSpatialGains()` (`audio_hud_synthetic`).
   - Build `2756`: Release x64 succeeded cleanly (`Exit=0`, `2.51s`).
   - Full CTest `2757`: `82/82` passed (`100%`, `20.96 sec`, `Exit=0`).
+
+## Turn 180 — Extreme-Float Audit of `computeDinoSoundMillibels` & `SoftwareAudioMixer::mixFloat`
+- **Changed**:
+  - `Native/audio/audio_mixer.cpp`:
+    - Updated `computeDinoSoundMillibels()` to compute `maxDistance - minDistance` and `distance - minDistance` in `double` intermediates so extreme finite float bounds (e.g. `-1e38f`, `1e38f`) cannot overflow to `inf / inf = NaN` before the `static_cast<std::int32_t>` conversion.
+    - Added `!std::isfinite(range) || range <= 0.0 || !std::isfinite(num)` and `!std::isfinite(factor)` guards.
+  - Audited `SoftwareAudioMixer::mixFloat()`, `linearToMillibels()`, `millibelsToLinear()`, and `weather_audio.cpp` `static_cast<std::int32_t>` sites: confirmed all other casts and fade/RMS/clamping paths are safe under extreme finite and non-finite inputs.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 5 regression assertions covering `computeDinoSoundMillibels(0.0f, -1e38f, 1e38f) == -2500`, `computeDinoSoundMillibels(1e38f, -1e38f, 1e38f) == -5000`, and `SoftwareAudioMixer::mixFloat()` with extreme spatial params (`1e30f` position/gain, `3e38f` maxDistance, `1e38f` rolloff) and subnormal fade duration (`1e-308`).
+- **Verification**:
+  - Build `2760`: Release x64 succeeded cleanly (`Exit=0`, `7.54s`).
+  - Full CTest `2761`: `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
