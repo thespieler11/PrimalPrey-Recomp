@@ -2,11 +2,24 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace pp::hud {
 
 namespace {
+
+float clampToFloat(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(v, -maxF, maxF));
+}
+
+float clampToNonNegFloat(double v) noexcept {
+    if (!std::isfinite(v) || v <= 0.0) return 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::min(v, maxF));
+}
 
 float safeScale(float scale) noexcept {
     if (!std::isfinite(scale) || scale < 0.0f) return 0.0f;
@@ -67,20 +80,21 @@ GlyphMetrics BitmapFontAtlas::resolveGlyph(char ch) const noexcept {
 }
 
 float BitmapFontAtlas::lineHeight(float scale) const noexcept {
-    return safeNonNegative(fallback_.lineSpacing) * safeScale(scale);
+    return clampToNonNegFloat(static_cast<double>(safeNonNegative(fallback_.lineSpacing)) *
+                              static_cast<double>(safeScale(scale)));
 }
 
 float BitmapFontAtlas::measureTextWidth(std::string_view text, float scale) const noexcept {
-    const float s = safeScale(scale);
-    if (text.empty() || s <= 0.0f) return 0.0f;
+    const double s = static_cast<double>(safeScale(scale));
+    if (text.empty() || s <= 0.0) return 0.0f;
 
-    float maxLine = 0.0f;
-    float cur = 0.0f;
+    double maxLine = 0.0;
+    double cur = 0.0;
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char ch = text[i];
         if (ch == '\r') {
             maxLine = std::max(maxLine, cur);
-            cur = 0.0f;
+            cur = 0.0;
             if (i + 1 < text.size() && text[i + 1] == '\n') {
                 ++i;
             }
@@ -88,12 +102,12 @@ float BitmapFontAtlas::measureTextWidth(std::string_view text, float scale) cons
         }
         if (ch == '\n') {
             maxLine = std::max(maxLine, cur);
-            cur = 0.0f;
+            cur = 0.0;
             continue;
         }
-        cur += resolveGlyph(ch).advanceX * s;
+        cur += static_cast<double>(resolveGlyph(ch).advanceX) * s;
     }
-    return std::max(maxLine, cur);
+    return clampToNonNegFloat(std::max(maxLine, cur));
 }
 
 std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
@@ -114,7 +128,9 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
             result.emplace_back(clean);
         } else {
             std::string currentLine;
-            float currentWidth = 0.0f;
+            double currentWidth = 0.0;
+            const double maxWidthD = static_cast<double>(maxWidth);
+            const double sD = static_cast<double>(s);
 
             std::size_t i = 0;
             while (i < clean.size()) {
@@ -131,45 +147,45 @@ std::vector<std::string> BitmapFontAtlas::wrapLines(std::string_view text,
                     break;
                 }
 
-                const float wsW = currentLine.empty() ? 0.0f : measureTextWidth(ws, s);
-                const float wordW = measureTextWidth(word, s);
+                const double wsW = currentLine.empty() ? 0.0 : static_cast<double>(measureTextWidth(ws, s));
+                const double wordW = static_cast<double>(measureTextWidth(word, s));
 
                 if (currentLine.empty()) {
-                    if (wordW <= maxWidth) {
+                    if (wordW <= maxWidthD) {
                         currentLine.assign(word);
                         currentWidth = wordW;
                     } else {
                         // Force-break an overlong single word by glyph.
                         for (char ch : word) {
-                            const float gw = resolveGlyph(ch).advanceX * s;
-                            if (!currentLine.empty() && currentWidth + gw > maxWidth) {
+                            const double gw = static_cast<double>(resolveGlyph(ch).advanceX) * sD;
+                            if (!currentLine.empty() && currentWidth + gw > maxWidthD) {
                                 result.push_back(std::move(currentLine));
                                 currentLine.clear();
-                                currentWidth = 0.0f;
+                                currentWidth = 0.0;
                             }
                             currentLine.push_back(ch);
                             currentWidth += gw;
                         }
                     }
-                } else if (currentWidth + wsW + wordW <= maxWidth) {
+                } else if (currentWidth + wsW + wordW <= maxWidthD) {
                     currentLine.append(ws);
                     currentLine.append(word);
                     currentWidth += wsW + wordW;
                 } else {
                     result.push_back(trimRightSpaces(std::move(currentLine)));
                     currentLine.clear();
-                    currentWidth = 0.0f;
+                    currentWidth = 0.0;
 
-                    if (wordW <= maxWidth) {
+                    if (wordW <= maxWidthD) {
                         currentLine.assign(word);
                         currentWidth = wordW;
                     } else {
                         for (char ch : word) {
-                            const float gw = resolveGlyph(ch).advanceX * s;
-                            if (!currentLine.empty() && currentWidth + gw > maxWidth) {
+                            const double gw = static_cast<double>(resolveGlyph(ch).advanceX) * sD;
+                            if (!currentLine.empty() && currentWidth + gw > maxWidthD) {
                                 result.push_back(std::move(currentLine));
                                 currentLine.clear();
-                                currentWidth = 0.0f;
+                                currentWidth = 0.0;
                             }
                             currentLine.push_back(ch);
                             currentWidth += gw;
@@ -207,30 +223,39 @@ TextBoxLayout BitmapFontAtlas::layoutTextBox(std::string_view text,
     }
 
     const float s = safeScale(style.scale);
-    const float lh = lineHeight(s);
+    const double lhD = static_cast<double>(safeNonNegative(fallback_.lineSpacing)) *
+                       static_cast<double>(s);
     const auto wrapped = wrapLines(text, bounds.w, s, style.wordWrap);
-    const float totalHeight = static_cast<float>(wrapped.size()) * lh;
+    const double totalHeight = static_cast<double>(wrapped.size()) * lhD;
+    const double boundsX = static_cast<double>(bounds.x);
+    const double boundsY = static_cast<double>(bounds.y);
+    const double boundsW = static_cast<double>(bounds.w);
+    const double boundsH = static_cast<double>(bounds.h);
 
-    float startY = bounds.y;
+    double startY = boundsY;
     if (style.alignV == TextAlignV::Middle) {
-        startY = bounds.y + (bounds.h - totalHeight) * 0.5f;
+        startY = boundsY + (boundsH - totalHeight) * 0.5;
     } else if (style.alignV == TextAlignV::Bottom) {
-        startY = bounds.bottom() - totalHeight;
+        startY = (boundsY + boundsH) - totalHeight;
     }
 
     for (std::size_t idx = 0; idx < wrapped.size(); ++idx) {
-        const float y = startY + static_cast<float>(idx) * lh;
+        const double yD = startY + static_cast<double>(idx) * lhD;
         const float w = measureTextWidth(wrapped[idx], s);
+        const double wD = static_cast<double>(w);
 
-        float x = bounds.x;
+        double xD = boundsX;
         if (style.alignH == TextAlignH::Center) {
-            x = bounds.x + (bounds.w - w) * 0.5f;
+            xD = boundsX + (boundsW - wD) * 0.5;
         } else if (style.alignH == TextAlignH::Right) {
-            x = bounds.right() - w;
+            xD = (boundsX + boundsW) - wD;
         }
 
         const bool outOfBounds =
-            style.clipToRect && (y < bounds.y - 0.001f || (y + lh) > bounds.bottom() + 0.001f);
+            style.clipToRect && (yD < boundsY - 0.001 || (yD + lhD) > (boundsY + boundsH) + 0.001);
+
+        const float x = clampToFloat(xD);
+        const float y = clampToFloat(yD);
 
         WrappedTextLine line{};
         line.text = wrapped[idx];
@@ -261,21 +286,27 @@ TextBoxLayout BitmapFontAtlas::layoutSpriteTextBox(std::string_view text,
                                                    const HudRect& bounds,
                                                    const TextBoxStyle& style) const {
     TextBoxLayout out = layoutTextBox(text, bounds, style);
-    const float s = safeScale(style.scale);
-    if (s <= 0.0f) return out;
+    const double sD = static_cast<double>(safeScale(style.scale));
+    if (sD <= 0.0) return out;
 
     for (std::size_t lineIdx = 0; lineIdx < out.lines.size(); ++lineIdx) {
         const auto& line = out.lines[lineIdx];
         if (line.clipped) continue;
 
-        float cursorX = line.x;
+        double cursorX = static_cast<double>(line.x);
+        const double lineY = static_cast<double>(line.y);
         for (std::size_t col = 0; col < line.text.size(); ++col) {
             const GlyphMetrics g = resolveGlyph(line.text[col]);
             if (!g.textureStem.empty()) {
                 HudSpriteCommand sp{};
                 sp.id = style.idPrefix + "_" + std::to_string(lineIdx) + "_" + std::to_string(col);
                 sp.textureStem = g.textureStem;
-                sp.rect = {cursorX, line.y + g.bearingY * s, g.width * s, g.height * s};
+                sp.rect = {
+                    clampToFloat(cursorX),
+                    clampToFloat(lineY + static_cast<double>(g.bearingY) * sD),
+                    clampToNonNegFloat(static_cast<double>(g.width) * sD),
+                    clampToNonNegFloat(static_cast<double>(g.height) * sD),
+                };
                 sp.tint = style.color;
                 sp.blend = CrosshairBlendMode::AlphaBlend;
                 sp.uvOffsetU = g.uvU;
@@ -283,7 +314,7 @@ TextBoxLayout BitmapFontAtlas::layoutSpriteTextBox(std::string_view text,
                 sp.layer = style.layer;
                 out.spriteCommands.push_back(std::move(sp));
             }
-            cursorX += g.advanceX * s;
+            cursorX += static_cast<double>(g.advanceX) * sD;
         }
     }
 
@@ -292,8 +323,8 @@ TextBoxLayout BitmapFontAtlas::layoutSpriteTextBox(std::string_view text,
 
 std::size_t BitmapFontAtlas::populateDigitsFromCatalog(const HudSpriteCatalog& catalog,
                                                        float displayScale) {
-    const float s = safeScale(displayScale);
-    if (s <= 0.0f) return 0;
+    const double sD = static_cast<double>(safeScale(displayScale));
+    if (sD <= 0.0) return 0;
     std::size_t loaded = 0;
     float maxW = 0.0f;
     float maxH = 0.0f;
@@ -303,16 +334,19 @@ std::size_t BitmapFontAtlas::populateDigitsFromCatalog(const HudSpriteCatalog& c
         const HudSpriteMeta* meta = catalog.find(stem);
         if (!meta || meta->width == 0 || meta->height == 0) continue;
 
+        const float gw = clampToNonNegFloat(static_cast<double>(meta->width) * sD);
+        const float gh = clampToNonNegFloat(static_cast<double>(meta->height) * sD);
+
         GlyphMetrics g{};
         g.ch = static_cast<char>('0' + d);
         g.textureStem = stem;
-        g.width = static_cast<float>(meta->width) * s;
-        g.height = static_cast<float>(meta->height) * s;
-        g.advanceX = g.width;
+        g.width = gw;
+        g.height = gh;
+        g.advanceX = gw;
         setGlyph(std::move(g));
 
-        maxW = std::max(maxW, static_cast<float>(meta->width) * s);
-        maxH = std::max(maxH, static_cast<float>(meta->height) * s);
+        maxW = std::max(maxW, gw);
+        maxH = std::max(maxH, gh);
         ++loaded;
     }
 

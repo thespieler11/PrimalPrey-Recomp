@@ -3,9 +3,22 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 
 namespace pp::hud {
 namespace {
+
+float clampToFloat(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(v, -maxF, maxF));
+}
+
+float clampToNonNegFloat(double v) noexcept {
+    if (!std::isfinite(v) || v <= 0.0) return 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::min(v, maxF));
+}
 
 std::string toLowerAscii(std::string_view s) {
     std::string out;
@@ -263,7 +276,8 @@ bool CallBoxState::update(double dtSec) {
     if (phase_ != CallBoxPhase::Calling || !std::isfinite(dtSec) || dtSec <= 0.0) {
         return false;
     }
-    elapsedCallSec_ += dtSec;
+    const double next = elapsedCallSec_ + dtSec;
+    elapsedCallSec_ = std::isfinite(next) ? next : std::numeric_limits<double>::max();
     if (callDurationSec_ > 0.0 && elapsedCallSec_ >= callDurationSec_) {
         stopCall();
         return true;
@@ -334,15 +348,19 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     bg.tint.a = 217;
     layout.sprites.push_back(std::move(bg));
 
-    const float padX = 8.0f;
-    const float padY = 6.0f;
+    const double padX = 8.0;
+    const double padY = 6.0;
+    const double rx = static_cast<double>(r.x);
+    const double ry = static_cast<double>(r.y);
+    const double rw = static_cast<double>(r.w);
+    const double rh = static_cast<double>(r.h);
     const CallBoxTarget* target = selectedTarget();
 
     HudTextCommand title;
     title.id = "callbox_title";
     title.text = target ? target->dinoName : "NONE";
-    title.x = r.x + padX;
-    title.y = r.y + padY;
+    title.x = clampToFloat(rx + padX);
+    title.y = clampToFloat(ry + padY);
     title.scale = 1.0f;
     title.color.a = 255;
     layout.texts.push_back(std::move(title));
@@ -354,8 +372,8 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     } else {
         group.text = "inactive";
     }
-    group.x = r.x + padX;
-    group.y = r.y + padY + safeLineSpacing;
+    group.x = clampToFloat(rx + padX);
+    group.y = clampToFloat(ry + padY + static_cast<double>(safeLineSpacing));
     group.scale = 0.8f;
     group.color.a = 217;
     layout.texts.push_back(std::move(group));
@@ -363,8 +381,8 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     HudTextCommand status;
     status.id = "callbox_phase";
     status.text = (phase_ == CallBoxPhase::Calling) ? "CALLING" : "READY";
-    status.x = r.x + padX;
-    status.y = r.y + r.h - safeGlyphHeight - padY;
+    status.x = clampToFloat(rx + padX);
+    status.y = clampToFloat(ry + rh - static_cast<double>(safeGlyphHeight) - padY);
     status.scale = 0.85f;
     status.color.a = 255;
     layout.texts.push_back(std::move(status));
@@ -379,9 +397,9 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
         bar.id = "callbox_progress";
         bar.textureStem = "hud_bar_fill";
         bar.layer = 11;
-        bar.rect.x = r.x + padX;
-        bar.rect.y = r.y + r.h - 6.0f;
-        bar.rect.w = std::max(0.0f, (r.w - padX * 2.0f) * (1.0f - progress));
+        bar.rect.x = clampToFloat(rx + padX);
+        bar.rect.y = clampToFloat(ry + rh - 6.0);
+        bar.rect.w = clampToNonNegFloat((rw - padX * 2.0) * (1.0 - static_cast<double>(progress)));
         bar.rect.h = 3.0f;
         bar.fillFraction = 1.0f - progress;
         bar.blend = CrosshairBlendMode::AlphaBlend;

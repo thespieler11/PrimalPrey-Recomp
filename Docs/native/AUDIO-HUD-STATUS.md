@@ -3082,3 +3082,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2764`: Release x64 succeeded cleanly (`Exit=0`, `17.31s`).
   - Full CTest `2765`: `82/82` passed (`100%`, `21.33 sec`, `Exit=0`).
+
+## Turn 183 — Extreme-Float Audit of `hud_font.cpp`, `hud_optics.cpp`, and `hud_callbox.cpp`
+- **Changed**:
+  - `Native/hud/hud_font.cpp`:
+    - Added `clampToFloat()` and `clampToNonNegFloat()` helpers.
+    - Updated `lineHeight()`, `measureTextWidth()`, `wrapLines()`, `layoutTextBox()`, `layoutSpriteTextBox()`, and `populateDigitsFromCatalog()` to accumulate and scale in `double` and clamp output positions/dimensions to `[-FLT_MAX, FLT_MAX]` / `[0, FLT_MAX]`.
+  - `Native/hud/hud_optics.cpp`:
+    - Added `clampToFloat()` helper.
+    - Updated `tickEquipTimers()` to compute `timer + dt` in `double` and saturate at `kEquipTimerSaturated` / `-kEquipTimerSaturated` instead of overflowing to `inf`.
+    - Updated `OpticsState::buildOverlayLayout()` to compute `tx`, `ty`, and `lineStep` in `double` and clamp emitted text coordinates to `[-FLT_MAX, FLT_MAX]`.
+  - `Native/hud/hud_callbox.cpp`:
+    - Added `clampToFloat()` and `clampToNonNegFloat()` helpers.
+    - Updated `CallBoxState::update()` to guard `elapsedCallSec_ + dtSec` against overflow to `inf` (clamping to `DBL_MAX`).
+    - Updated `CallBoxState::buildLayout()` to compute text/bar positions and progress width in `double` with clamping to `[-FLT_MAX, FLT_MAX]` / `[0, FLT_MAX]`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `BitmapFontAtlas::lineHeight` / `measureTextWidth` / `layoutTextBox` / `populateDigitsFromCatalog`, `tickEquipTimers`, `OpticsState::buildOverlayLayout`, `CallBoxState::update(DBL_MAX)`, and `CallBoxState::buildLayout` under `FLT_MAX` inputs.
+- **Verification**:
+  - Build `2766`: Release x64 succeeded cleanly (`Exit=0`, `9.29s`).
+  - Full CTest `2767`: `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).

@@ -10674,6 +10674,77 @@ object HexDino
                               std::isfinite(extMetrics.advanceX) &&
                               std::isfinite(extMetrics.lineSpacing),
                           "deriveDigitFontMetrics clamps metrics cleanly under FLT_MAX scale");
+
+                    // hud_font extreme-float overflow hardening
+                    pp::hud::BitmapFontMetrics hugeFont{maxF, maxF, maxF, maxF};
+                    pp::hud::BitmapFontAtlas hugeAtlas("huge", hugeFont);
+                    check(std::isfinite(hugeAtlas.lineHeight(2.0f)) &&
+                              std::isfinite(hugeAtlas.measureTextWidth("ABC", 2.0f)),
+                          "BitmapFontAtlas lineHeight and measureTextWidth stay finite under FLT_MAX");
+                    pp::hud::TextBoxStyle hugeStyle{};
+                    hugeStyle.scale = 2.0f;
+                    hugeStyle.alignH = pp::hud::TextAlignH::Center;
+                    hugeStyle.alignV = pp::hud::TextAlignV::Middle;
+                    hugeStyle.clipToRect = false;
+                    const auto hugeBox = hugeAtlas.layoutTextBox("AB\nCD", {0.0f, 0.0f, maxF, maxF}, hugeStyle);
+                    bool hugeBoxFinite = !hugeBox.lines.empty();
+                    for (const auto& ln : hugeBox.lines) {
+                        hugeBoxFinite = hugeBoxFinite && std::isfinite(ln.x) && std::isfinite(ln.y) &&
+                                        std::isfinite(ln.width);
+                    }
+                    check(hugeBoxFinite,
+                          "BitmapFontAtlas layoutTextBox stays finite under FLT_MAX bounds and font");
+                    check(hugeAtlas.populateDigitsFromCatalog(extCatalog, maxF) == 1u &&
+                              std::isfinite(hugeAtlas.fallbackMetrics().glyphWidth) &&
+                              std::isfinite(hugeAtlas.fallbackMetrics().lineSpacing),
+                          "BitmapFontAtlas populateDigitsFromCatalog clamps under FLT_MAX scale");
+
+                    // hud_optics extreme-float overflow hardening
+                    pp::hud::EquipTimerBank extTimers{};
+                    extTimers.timers[0] = maxF;
+                    extTimers.limits[0] = maxF;
+                    pp::hud::tickEquipTimers(extTimers, true, maxF);
+                    check(std::isfinite(extTimers.timers[0]) &&
+                              extTimers.timers[0] == pp::hud::kEquipTimerSaturated,
+                          "tickEquipTimers saturates cleanly instead of overflowing to inf");
+
+                    pp::hud::OpticsState extOptics;
+                    extOptics.setBinoc(true, false);
+                    extOptics.setTargetTelemetry(true, "Raptor", 50.0f, 90.0f);
+                    const auto extOptLayout = extOptics.buildOverlayLayout(1024.0f, 768.0f, hugeFont);
+                    bool optFinite = !extOptLayout.texts.empty();
+                    for (const auto& t : extOptLayout.texts) {
+                        optFinite = optFinite && std::isfinite(t.x) && std::isfinite(t.y);
+                    }
+                    check(optFinite,
+                          "OpticsState buildOverlayLayout stays finite under FLT_MAX lineSpacing");
+
+                    // hud_callbox extreme-float overflow hardening
+                    pp::hud::CallBoxState extCall;
+                    extCall.setTargets({{"Raptor", "raptor_roar", 100.0f, false}});
+                    extCall.setCallDurationSec(4.0);
+                    extCall.equip();
+                    extCall.triggerCall();
+                    check(extCall.update(std::numeric_limits<double>::max()) &&
+                              extCall.phase() == pp::hud::CallBoxPhase::Idle,
+                          "CallBoxState update handles DBL_MAX dt without sticking in inf");
+                    extCall.triggerCall();
+                    pp::hud::HudConfig extCfg{};
+                    extCfg.clHud = true;
+                    extCfg.font = hugeFont;
+                    pp::hud::HudScreenAnchors extAnchors{};
+                    extAnchors.hudCallbox = {maxF, maxF, maxF, maxF};
+                    const auto extCbLayout = extCall.buildLayout(extCfg, extAnchors);
+                    bool cbFinite = !extCbLayout.texts.empty() && !extCbLayout.sprites.empty();
+                    for (const auto& t : extCbLayout.texts) {
+                        cbFinite = cbFinite && std::isfinite(t.x) && std::isfinite(t.y);
+                    }
+                    for (const auto& sp : extCbLayout.sprites) {
+                        cbFinite = cbFinite && std::isfinite(sp.rect.x) && std::isfinite(sp.rect.y) &&
+                                   std::isfinite(sp.rect.w) && std::isfinite(sp.rect.h);
+                    }
+                    check(cbFinite,
+                          "CallBoxState buildLayout stays finite under FLT_MAX anchors and font");
                 }
             }
         }

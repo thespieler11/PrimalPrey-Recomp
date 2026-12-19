@@ -6,11 +6,18 @@
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace pp::hud {
 
 namespace {
+
+float clampToFloat(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(v, -maxF, maxF));
+}
 
 std::string toLowerAscii(std::string_view s) {
     std::string out;
@@ -174,7 +181,15 @@ void tickEquipTimers(EquipTimerBank& bank, bool active, float dt) noexcept {
             continue;
         }
         if (bank.timers[i] <= bank.limits[i]) {
-            bank.timers[i] += dt;
+            const double next = static_cast<double>(bank.timers[i]) + static_cast<double>(dt);
+            const double maxF = static_cast<double>(kEquipTimerSaturated);
+            if (next >= maxF) {
+                bank.timers[i] = kEquipTimerSaturated;
+            } else if (next <= -maxF) {
+                bank.timers[i] = -kEquipTimerSaturated;
+            } else {
+                bank.timers[i] = static_cast<float>(next);
+            }
         } else {
             bank.timers[i] = kEquipTimerSaturated;
         }
@@ -1140,9 +1155,9 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
         (std::isfinite(font.lineSpacing) && font.lineSpacing > 0.0f)
             ? font.lineSpacing
             : 14.0f;
-    const float lineStep = std::max(14.0f, safeLineSpacing); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float tx = out.anchorRect.x + 8.0f;
-    float ty = out.anchorRect.y + 6.0f;
+    const double lineStep = std::max(14.0, static_cast<double>(safeLineSpacing)); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float tx = clampToFloat(static_cast<double>(out.anchorRect.x) + 8.0);
+    double ty = static_cast<double>(out.anchorRect.y) + 6.0;
     const HudColorRgba textColor = isNightVisionActive()
         ? HudColorRgba{140, 255, 140, 255}
         : isThermalActive()
@@ -1154,7 +1169,7 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
         cmd.id = std::move(id);
         cmd.text = std::move(text);
         cmd.x = tx;
-        cmd.y = ty;
+        cmd.y = clampToFloat(ty);
         cmd.scale = 1.0f;
         cmd.color = textColor;
         cmd.layer = 12;
