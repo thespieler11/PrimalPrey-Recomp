@@ -11144,6 +11144,44 @@ void testWeatherStateAndThunderSanitizationSynthetic() {
           "wrapSignedBox returns 0 for non-finite inputs");
 }
 
+void testDinoVocalTimerAndLookTrackSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float maxF = std::numeric_limits<float>::max();
+
+    // 1. stepDinoVocalTimer saturates extreme int32 intervals and sanitizes overflowing volume.
+    DinoVocalTimerState vt{};
+    vt.active = true;
+    vt.minIntervalMs = std::numeric_limits<std::int32_t>::min();
+    vt.maxIntervalMs = std::numeric_limits<std::int32_t>::max();
+    vt.nextIntervalMs = std::numeric_limits<std::int32_t>::min();
+    vt.remainingDurationMs = std::numeric_limits<std::int32_t>::min();
+    vt.volumeScale = maxF;
+    const DinoVocalTimerStepResult vr = stepDinoVocalTimer(vt, 1.0f, 2.0f, 1.0f, 0.5f);
+    check(vr.triggeredSound && vr.ended && !vt.active,
+          "stepDinoVocalTimer triggers sound and ends cleanly at INT32_MIN bounds");
+    check(std::isfinite(vr.resolvedVolume) && approx(vr.resolvedVolume, 0.0f),
+          "stepDinoVocalTimer zeroes overflowing resolvedVolume");
+    check(vt.remainingDurationMs == std::numeric_limits<std::int32_t>::min(),
+          "stepDinoVocalTimer saturates remainingDurationMs at INT32_MIN");
+
+    // 2. stepDinoLookTrackAngle avoids float overflow when subtracting/stepping extreme angles.
+    DinoLookTrackInput look{};
+    look.trackPrimary = true;
+    look.currentAngleDeg = -maxF;
+    look.targetAngleDeg = maxF;
+    look.currentTrackDeg = 0.0f;
+    const float stepped = stepDinoLookTrackAngle(look);
+    check(std::isfinite(stepped) && approx(stepped, kStockDinoLookStepMaxDeg),
+          "stepDinoLookTrackAngle computes extreme angle delta in double without overflow");
+
+    look.currentAngleDeg = 0.0f;
+    look.targetAngleDeg = 100.0f;
+    look.currentTrackDeg = maxF;
+    check(std::isfinite(stepDinoLookTrackAngle(look)) &&
+              stepDinoLookTrackAngle(look) == maxF,
+          "stepDinoLookTrackAngle stays finite when currentTrackDeg is FLT_MAX");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11278,6 +11316,7 @@ int main(int argc, char** argv) {
         testEquipAndModelCameraDistanceSanitizationSynthetic();
         testDrawBatcherAndFloraAlphaSanitizationSynthetic();
         testWeatherStateAndThunderSanitizationSynthetic();
+        testDinoVocalTimerAndLookTrackSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

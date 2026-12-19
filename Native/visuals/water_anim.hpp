@@ -1070,8 +1070,14 @@ inline DinoVocalTimerStepResult stepDinoVocalTimer(
         scaledDtMs,
         static_cast<double>(std::numeric_limits<std::int32_t>::min() / 2),
         static_cast<double>(std::numeric_limits<std::int32_t>::max() / 2)));
-    state.nextIntervalMs -= dtMs;
-    state.remainingDurationMs -= dtMs;
+    const std::int64_t minI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min());
+    const std::int64_t maxI32 = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
+    state.nextIntervalMs = static_cast<std::int32_t>(std::clamp<std::int64_t>(
+        static_cast<std::int64_t>(state.nextIntervalMs) - static_cast<std::int64_t>(dtMs),
+        minI32, maxI32));
+    state.remainingDurationMs = static_cast<std::int32_t>(std::clamp<std::int64_t>(
+        static_cast<std::int64_t>(state.remainingDurationMs) - static_cast<std::int64_t>(dtMs),
+        minI32, maxI32));
     if (state.nextIntervalMs <= 0) {
         const float safeVolRand = std::isfinite(volumeRand01)
             ? std::clamp(volumeRand01, 0.0f, 1.0f)
@@ -1085,12 +1091,19 @@ inline DinoVocalTimerStepResult stepDinoVocalTimer(
             (kStockDinoVocalVolumeMax - kStockDinoVocalVolumeMin) *
             static_cast<double>(safeVolRand);
         out.triggeredSound = true;
-        out.resolvedVolume = static_cast<float>(
-            static_cast<double>(safeBaseVol) * static_cast<double>(safeVolScale) * volFactor);
-        const std::int32_t spanMs = state.maxIntervalMs - state.minIntervalMs;
-        const std::int32_t offsetMs = static_cast<std::int32_t>(
-            safeIntRand * static_cast<float>(spanMs));
-        state.nextIntervalMs = state.minIntervalMs + offsetMs;
+        const double rawVol =
+            static_cast<double>(safeBaseVol) * static_cast<double>(safeVolScale) * volFactor;
+        out.resolvedVolume = std::isfinite(static_cast<float>(rawVol))
+            ? static_cast<float>(rawVol)
+            : 0.0f;
+        const std::int64_t spanMs =
+            static_cast<std::int64_t>(state.maxIntervalMs) - static_cast<std::int64_t>(state.minIntervalMs);
+        const double offsetMsD = static_cast<double>(safeIntRand) * static_cast<double>(spanMs);
+        const std::int64_t nextMs =
+            static_cast<std::int64_t>(state.minIntervalMs) +
+            (std::isfinite(offsetMsD) ? static_cast<std::int64_t>(offsetMsD) : 0);
+        state.nextIntervalMs = static_cast<std::int32_t>(std::clamp<std::int64_t>(
+            nextMs, minI32, maxI32));
     }
     if (state.remainingDurationMs <= 0) {
         state.active = false;
@@ -1124,15 +1137,21 @@ inline float stepDinoLookTrackAngle(const DinoLookTrackInput& in) noexcept {
     if (!std::isfinite(in.targetAngleDeg) || !std::isfinite(in.currentAngleDeg)) {
         return safeCurrentTrack;
     }
-    const float desiredDeg = (in.targetAngleDeg - in.currentAngleDeg) * kStockDinoLookErrorScale;
-    if (!std::isfinite(desiredDeg)) {
+    const double desiredDegD =
+        (static_cast<double>(in.targetAngleDeg) - static_cast<double>(in.currentAngleDeg)) *
+        static_cast<double>(kStockDinoLookErrorScale);
+    if (!std::isfinite(desiredDegD)) {
         return safeCurrentTrack;
     }
-    if (safeCurrentTrack + kStockDinoLookStepMaxDeg < desiredDeg) {
-        return safeCurrentTrack + kStockDinoLookStepMaxDeg;
+    const double trackD = static_cast<double>(safeCurrentTrack);
+    const double stepD = static_cast<double>(kStockDinoLookStepMaxDeg);
+    if (trackD + stepD < desiredDegD) {
+        const float stepped = static_cast<float>(trackD + stepD);
+        return std::isfinite(stepped) ? stepped : safeCurrentTrack;
     }
-    if (safeCurrentTrack - kStockDinoLookStepMaxDeg > desiredDeg) {
-        return safeCurrentTrack - kStockDinoLookStepMaxDeg;
+    if (trackD - stepD > desiredDegD) {
+        const float stepped = static_cast<float>(trackD - stepD);
+        return std::isfinite(stepped) ? stepped : safeCurrentTrack;
     }
     return safeCurrentTrack;
 }
