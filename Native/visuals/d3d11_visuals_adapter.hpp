@@ -469,6 +469,8 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
 
 // Submits a single TransientVisualFx through ProductionD3D11Submitter with
 // kind-appropriate fog bypass (no_fog for flashes/beams/arcs/flares) and blending.
+// Set useSemanticTintFallback=true when binding a plain white fallback SRV so
+// blood/dirt/water impacts keep their semantic colors on live frames.
 inline HRESULT submitTransientFxWithVisualFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -478,11 +480,12 @@ inline HRESULT submitTransientFxWithVisualFrame(
     const std::array<float, 3>& cameraRight,
     const std::array<float, 3>& cameraUp,
     const pp::TextureRef& texture,
-    ID3D11ShaderResourceView* textureSrv) noexcept {
+    ID3D11ShaderResourceView* textureSrv,
+    bool useSemanticTintFallback = false) noexcept {
     pp::DrawBatch batch{};
     if (!buildTransientFxBatch(
             fx, viewProjection, cameraRight, cameraUp, texture, batch,
-            textureSrv != nullptr)) {
+            textureSrv != nullptr && !useSemanticTintFallback)) {
         return S_OK;
     }
     const bool fogEnabled = !isUnfoggedTransientFxKind(fx.kind);
@@ -838,6 +841,13 @@ struct LiveVisualsFramePassInput {
 
     pp::TextureRef fxTexture{};
     ID3D11ShaderResourceView* fxSrv = nullptr;
+    // Set true when fxSrv is a plain white 1x1 fallback so blood/dirt/water FX
+    // receive semantic vertex tinting instead of rendering solid white.
+    bool fxSrvIsFallbackWhite = false;
+    // Optional per-FX SRV resolver (e.g. bind 0047-Blood.stx, 0252-flash_*.stx,
+    // 0046-ripple.stx by fx.assetStem). Falls back to fxSrv when it returns nullptr.
+    ID3D11ShaderResourceView* (*resolveFxSrv)(const TransientVisualFx&, void*) noexcept = nullptr;
+    void* resolveFxSrvContext = nullptr;
 
     const pp::DrawBatch* viewmodelBatch = nullptr;
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
@@ -1027,14 +1037,25 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 6. Live transient FX (muzzle flashes, rail trails, impacts, decals, ripples).
-    if (input.transientFx != nullptr && input.fxSrv != nullptr) {
+    if (input.transientFx != nullptr &&
+        (input.fxSrv != nullptr || input.resolveFxSrv != nullptr)) {
         for (const TransientVisualFx& fx : *input.transientFx) {
             if (!fx.isAlive()) {
                 continue;
             }
+            ID3D11ShaderResourceView* resolvedSrv =
+                (input.resolveFxSrv != nullptr)
+                    ? input.resolveFxSrv(fx, input.resolveFxSrvContext)
+                    : nullptr;
+            const bool usingFallback = (resolvedSrv == nullptr);
+            ID3D11ShaderResourceView* activeSrv = usingFallback ? input.fxSrv : resolvedSrv;
+            if (activeSrv == nullptr) {
+                continue;
+            }
             hr = submitTransientFxWithVisualFrame(
                 submitter, target, binding, fx, input.viewProjection,
-                input.cameraRight, input.cameraUp, input.fxTexture, input.fxSrv);
+                input.cameraRight, input.cameraUp, input.fxTexture, activeSrv,
+                usingFallback && input.fxSrvIsFallbackWhite);
             if (FAILED(hr)) {
                 result.firstError = hr;
                 return result;

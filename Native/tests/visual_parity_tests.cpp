@@ -775,6 +775,50 @@ object WeatherElementRain:WeatherElement
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame partial-SRV WARP render produced non-zero pixels");
 
+            // Per-FX SRV resolver & semantic fallback tinting on submitLiveVisualsFrame.
+            struct FxResolverState {
+                ID3D11ShaderResourceView* srv = nullptr;
+                std::size_t calls = 0u;
+                std::size_t hits = 0u;
+            } resolverState{whiteSrv.get(), 0u, 0u};
+            auto resolveOnlyBlood = [](const TransientVisualFx& fx, void* ctx) noexcept
+                -> ID3D11ShaderResourceView* {
+                auto* st = static_cast<FxResolverState*>(ctx);
+                ++st->calls;
+                if (fx.assetStem == "Blood" || fx.kind == TransientFxKind::MuzzleFlash) {
+                    ++st->hits;
+                    return st->srv;
+                }
+                return nullptr;
+            };
+            TransientVisualFx resolveBloodFx{};
+            resolveBloodFx.kind = TransientFxKind::ImpactParticle;
+            resolveBloodFx.assetStem = "Blood";
+            resolveBloodFx.position = {0.0f, 1.5f, 3.0f};
+            resolveBloodFx.scale = 0.6f;
+            resolveBloodFx.initialLifeSec = 1.0f;
+            resolveBloodFx.remainingLifeSec = 1.0f;
+            TransientVisualFx resolveDirtFx = resolveBloodFx;
+            resolveDirtFx.assetStem = "Dirt";
+            std::vector<TransientVisualFx> resolveFxList{resolveBloodFx, resolveDirtFx};
+            LiveVisualsFramePassInput fxResolveIn = partialPassIn;
+            fxResolveIn.transientFx = &resolveFxList;
+            fxResolveIn.fxSrv = nullptr;
+            fxResolveIn.resolveFxSrv = resolveOnlyBlood;
+            fxResolveIn.resolveFxSrvContext = &resolverState;
+            const LiveVisualsFramePassResult fxResolveRes =
+                submitLiveVisualsFrame(submitter, target, fxResolveIn);
+            check(fxResolveRes.succeeded() && resolverState.calls == 2u &&
+                      resolverState.hits == 1u && fxResolveRes.fxSubmitted == 1u,
+                  "submitLiveVisualsFrame resolveFxSrv selectively binds per-FX SRVs when fxSrv is null");
+            LiveVisualsFramePassInput fxFallbackIn = fxResolveIn;
+            fxFallbackIn.fxSrv = whiteSrv.get();
+            fxFallbackIn.fxSrvIsFallbackWhite = true;
+            const LiveVisualsFramePassResult fxFallbackRes =
+                submitLiveVisualsFrame(submitter, target, fxFallbackIn);
+            check(fxFallbackRes.succeeded() && fxFallbackRes.fxSubmitted == 2u,
+                  "submitLiveVisualsFrame falls back to fxSrv with semantic tinting when resolver returns null");
+
             // Rain streak ribbon orientation follows cameraRight so streaks stay visible along +/-X.
             WeatherParticleInstance rainP{};
             rainP.isSprite = false;
