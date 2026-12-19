@@ -106,7 +106,8 @@ inline BriefingCard buildBriefingCard(const ContractCatalogEntry& entry) {
     card.summaryLines.push_back("Contract: " + card.title + " (" + card.contractId + ")");
     card.summaryLines.push_back("Zone: " + card.zoneFile + "  Time: " + card.timeOfDay);
     if (card.hasTriggerData) {
-        std::string targetLine = "Target: " + card.targetSpecies;
+        std::string targetLine =
+            "Target: " + (card.targetSpecies.empty() ? std::string("Unknown") : card.targetSpecies);
         if (card.quantity > 1) {
             targetLine += " x" + std::to_string(card.quantity);
         }

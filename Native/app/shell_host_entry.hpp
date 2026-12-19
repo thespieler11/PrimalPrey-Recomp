@@ -29,6 +29,8 @@ struct ShellHostStartupResult {
     bool loadedSettings = false;
     bool loadedCatalog = false;
     bool selectedInitialContract = false;
+    std::size_t settingsMalformedLines = 0;
+    std::string settingsWarning;
     std::string message;
     std::string settingsPath;
     int effectiveFpsCap = 0;
@@ -92,6 +94,17 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         if (parseRes.ok) {
             session.settings = sanitizeAppSettings(loaded);
             result.loadedSettings = true;
+            result.settingsMalformedLines = static_cast<std::size_t>(
+                parseRes.malformedLines > 0 ? parseRes.malformedLines : 0);
+            if (parseRes.malformedLines > 0) {
+                result.settingsWarning =
+                    "Settings file had " + std::to_string(parseRes.malformedLines) +
+                    " malformed line(s): " + session.cli.settingsPath;
+            }
+        } else {
+            result.settingsWarning = parseRes.error.empty()
+                ? ("Failed to load settings from " + session.cli.settingsPath)
+                : ("Failed to load settings from " + session.cli.settingsPath + ": " + parseRes.error);
         }
     }
 

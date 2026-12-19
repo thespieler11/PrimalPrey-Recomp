@@ -21974,6 +21974,169 @@ void testPromptHintsAllDevicesUnboundAndPauseSuppressed() {
     CHECK(distinctHints[1].label == "Pause (Suppressed)");
 }
 
+void testBriefingEmptyTargetAndFieldBridgeNonFiniteZoom() {
+    using namespace pp::app;
+
+    // 1. Briefing card fallback when trigger1 has empty target species.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "empty_species";
+    entry.selection.title = "Empty Species Contract";
+    entry.selection.zoneFile = "test.zon";
+    entry.hasParsedTrigger1 = true;
+    entry.parsedTrigger1.species = "";
+    entry.parsedTrigger1.aliveRequired = false;
+    const BriefingCard card = buildBriefingCard(entry);
+    const std::string cardText = formatBriefingCardText(card);
+    CHECK(cardText.find("Target: Unknown (Any)") != std::string::npos);
+    CHECK(cardText.find("Target:  ") == std::string::npos);
+
+    // 2. toFieldWeaponInput sanitizes NaN / +Inf / -Inf zoomDelta.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    FrameInputSnapshot snap{};
+    snap.released = false;
+    CHECK(toFieldWeaponInput(snap, true, nan).zoomDelta == 0.0f);
+    CHECK(toFieldWeaponInput(snap, true, inf).zoomDelta == 0.0f);
+    CHECK(toFieldWeaponInput(snap, true, -inf).zoomDelta == 0.0f);
+    CHECK(approxEq(toFieldWeaponInput(snap, true, 1.5f).zoomDelta, 1.5f, 1e-6));
+
+    // 3. advanceAppShellWithFieldSession rejects non-finite zoomDelta cleanly.
+    AppShell shell;
+    ContractSelection sel{};
+    sel.contractId = "nf_zoom";
+    sel.zoneFile = "nf.zon";
+    CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "nf_zoom";
+    pp::GroundWalkState walk{};
+    pp::FieldSession session(sCfg);
+    auto flat = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+    RawFrameInput in{};
+    in.focused = true;
+    const auto r = advanceAppShellWithFieldSession(
+        shell, walk, session, 1.0 / 60.0, in, flat, pp::GroundWalkConfig{}, false, false, nan);
+    CHECK(r.steppedSessionThisFrame);
+    CHECK(std::isfinite(session.weaponState().effectiveZoom));
+    CHECK(std::isfinite(session.lookSensitivityScale()));
+}
+
+void testWin32BudgetStatsNonFiniteSanitization() {
+    using namespace pp::app;
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    Win32FrameBudgetStats stats;
+    FramePaceDecision badElapsed{};
+    badElapsed.active = true;
+    badElapsed.overBudget = true;
+    badElapsed.targetFrameSeconds = 1.0 / 120.0;
+    badElapsed.elapsedSeconds = nan;
+    stats.record(badElapsed, AppState::LiveHunt);
+
+    FramePaceDecision infElapsed{};
+    infElapsed.active = true;
+    infElapsed.overBudget = true;
+    infElapsed.targetFrameSeconds = inf;
+    infElapsed.elapsedSeconds = inf;
+    stats.record(infElapsed, AppState::LiveHunt);
+
+    FramePaceDecision negElapsed{};
+    negElapsed.active = true;
+    negElapsed.overBudget = false;
+    negElapsed.targetFrameSeconds = -1.0;
+    negElapsed.elapsedSeconds = -0.5;
+    stats.record(negElapsed, AppState::LiveHunt);
+
+    FramePaceDecision good{};
+    good.active = true;
+    good.overBudget = false;
+    good.targetFrameSeconds = 1.0 / 120.0;
+    good.elapsedSeconds = 0.004;
+    stats.record(good, AppState::LiveHunt);
+
+    CHECK(stats.totalFrames == 4);
+    CHECK(stats.pacedFrames == 4);
+    CHECK(std::isfinite(stats.lastElapsedSeconds));
+    CHECK(std::isfinite(stats.maxElapsedSeconds));
+    CHECK(std::isfinite(stats.maxOverBudgetSeconds));
+    CHECK(approxEq(stats.maxElapsedSeconds, 0.004, 1e-9));
+    CHECK(stats.recentPercentileElapsedSeconds(nan) == 0.0);
+    CHECK(stats.recentPercentileElapsedSeconds(-inf) == 0.0);
+    CHECK(approxEq(stats.recentPercentileElapsedSeconds(inf), 0.004, 1e-9));
+    CHECK(std::isfinite(stats.stateStats(AppState::LiveHunt).maxElapsedSeconds));
+    CHECK(approxEq(stats.stateStats(AppState::LiveHunt).maxElapsedSeconds, 0.004, 1e-9));
+
+    const std::string formatted = formatWin32FrameBudgetStats(stats);
+    CHECK(formatted.find("nan") == std::string::npos);
+    CHECK(formatted.find("inf") == std::string::npos);
+}
+
+void testHeadlessRunnerInfDtAndHostEntrySettingsWarnings() {
+    using namespace pp::app;
+
+    // 1. Headless runner clamps +Inf / NaN frameDtSeconds to 1/60 s.
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "inf_dt_case";
+    contract.selection.title = "Inf Dt Case";
+    contract.selection.zoneFile = "inf.zon";
+    pp::HuntSummary summary{};
+    HeadlessScenarioConfig cfg{};
+    cfg.frameDtSeconds = std::numeric_limits<double>::infinity();
+    cfg.loadingFrames = 2;
+    cfg.prePauseHuntFrames = 4;
+    cfg.pauseFrames = 2;
+    cfg.postPauseHuntFrames = 4;
+    const HeadlessScenarioResult res = runHeadlessShellScenario(contract, AppSettings{}, summary, cfg);
+    CHECK(res.ok);
+    CHECK(std::isfinite(res.samplePaceDecision.elapsedSeconds));
+
+    // 2. Missing INI path records settingsWarning while falling back to defaults.
+    {
+        ShellHostSession session;
+        const char* argv[] = {"app_shell", "--settings", "Z:/nonexistent_dir_5623/missing.ini"};
+        const ShellHostStartupResult startRes = initializeShellHost(session, 3, argv);
+        CHECK(startRes.ok);
+        CHECK(!startRes.loadedSettings);
+        CHECK(startRes.settingsMalformedLines == 0);
+        CHECK(!startRes.settingsWarning.empty());
+        CHECK(startRes.startupSummary.find("settings=default") != std::string::npos);
+    }
+
+    // 3. Partially malformed INI records settingsMalformedLines and settingsWarning.
+    {
+        const std::filesystem::path tmpIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_malformed_warn.ini";
+        {
+            std::ofstream out(tmpIni, std::ios::trunc);
+            out << "display_width=1600\n";
+            out << "not_a_key_value_line\n";
+            out << "another_bad_line\n";
+        }
+        ShellHostSession session;
+        const std::string iniStr = tmpIni.string();
+        const char* argv[] = {"app_shell", "--settings", iniStr.c_str()};
+        const ShellHostStartupResult startRes = initializeShellHost(session, 3, argv);
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+        CHECK(startRes.ok);
+        CHECK(startRes.loadedSettings);
+        CHECK(startRes.settingsMalformedLines == 2);
+        CHECK(!startRes.settingsWarning.empty());
+        CHECK(startRes.startupSummary.find("settings=loaded") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22206,6 +22369,9 @@ int main(int argc, char** argv) {
             testShellControllerUnfocusedHoverAndShrunkMenu();
             testSettingsMenuCycleDisplayModeAndNonFiniteApproxEq();
             testPromptHintsAllDevicesUnboundAndPauseSuppressed();
+            testBriefingEmptyTargetAndFieldBridgeNonFiniteZoom();
+            testWin32BudgetStatsNonFiniteSanitization();
+            testHeadlessRunnerInfDtAndHostEntrySettingsWarnings();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

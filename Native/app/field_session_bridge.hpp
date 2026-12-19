@@ -61,7 +61,7 @@ inline FieldWeaponInput toFieldWeaponInput(const FrameInputSnapshot& snap,
     out.fireHeld = snap.primaryFire && active;
     out.aimHeld = snap.secondaryAim && active;
     out.reloadHeld = snap.reloadPressed && active;
-    out.zoomDelta = active ? zoomDelta : 0.0f;
+    out.zoomDelta = (active && std::isfinite(zoomDelta)) ? zoomDelta : 0.0f;
     out.focused = active;
     return out;
 }
@@ -80,8 +80,12 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
     float zoomDelta = 0.0f) {
     FieldSessionBridgeResult result{};
 
-    const float zoomFactor = session.weaponState().effectiveZoom;
-    const float extSensScale = session.lookSensitivityScale();
+    const float rawZoomFactor = session.weaponState().effectiveZoom;
+    const float rawExtSensScale = session.lookSensitivityScale();
+    const float zoomFactor =
+        (std::isfinite(rawZoomFactor) && rawZoomFactor > 0.0f) ? rawZoomFactor : 1.0f;
+    const float extSensScale =
+        (std::isfinite(rawExtSensScale) && rawExtSensScale > 0.0f) ? rawExtSensScale : 1.0f;
 
     // Only apply edge/look/zoom deltas once per render frame across multi-step frames so
     // mouse counts and zoom steps are never double-applied when the fixed-step accumulator
@@ -152,8 +156,12 @@ inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
     float zoomDelta = 0.0f) {
     ZoneWalkFieldBridgeResult result{};
 
-    const float zoomFactor = session.weaponState().effectiveZoom;
-    const float extSensScale = session.lookSensitivityScale();
+    const float rawZoomFactor = session.weaponState().effectiveZoom;
+    const float rawExtSensScale = session.lookSensitivityScale();
+    const float zoomFactor =
+        (std::isfinite(rawZoomFactor) && rawZoomFactor > 0.0f) ? rawZoomFactor : 1.0f;
+    const float extSensScale =
+        (std::isfinite(rawExtSensScale) && rawExtSensScale > 0.0f) ? rawExtSensScale : 1.0f;
     const float walkSens = zoneWalk.controller().config().ground.mouseSensitivity;
 
     // Consume look, reload, and zoom edge deltas only once per render frame across multi-step ticks.

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -169,11 +170,19 @@ struct Win32FrameBudgetStats {
 
     void record(const FramePaceDecision& decision) noexcept {
         ++totalFrames;
-        lastElapsedSeconds = decision.elapsedSeconds;
-        if (decision.elapsedSeconds > maxElapsedSeconds) {
-            maxElapsedSeconds = decision.elapsedSeconds;
+        const double safeElapsed =
+            (std::isfinite(decision.elapsedSeconds) && decision.elapsedSeconds > 0.0)
+                ? decision.elapsedSeconds
+                : 0.0;
+        const double safeTarget =
+            (std::isfinite(decision.targetFrameSeconds) && decision.targetFrameSeconds > 0.0)
+                ? decision.targetFrameSeconds
+                : 0.0;
+        lastElapsedSeconds = safeElapsed;
+        if (safeElapsed > maxElapsedSeconds) {
+            maxElapsedSeconds = safeElapsed;
         }
-        recentElapsedSeconds[recentCursor] = decision.elapsedSeconds;
+        recentElapsedSeconds[recentCursor] = safeElapsed;
         recentCursor = (recentCursor + 1) % kRecentWindowSize;
         if (recentCount < kRecentWindowSize) {
             ++recentCount;
@@ -184,7 +193,7 @@ struct Win32FrameBudgetStats {
         ++pacedFrames;
         if (decision.overBudget) {
             ++overBudgetFrames;
-            const double over = decision.elapsedSeconds - decision.targetFrameSeconds;
+            const double over = safeElapsed - safeTarget;
             if (over > maxOverBudgetSeconds) {
                 maxOverBudgetSeconds = over;
             }
@@ -197,10 +206,14 @@ struct Win32FrameBudgetStats {
         if (idx >= kStateBucketCount || !decision.active) {
             return;
         }
+        const double safeElapsed =
+            (std::isfinite(decision.elapsedSeconds) && decision.elapsedSeconds > 0.0)
+                ? decision.elapsedSeconds
+                : 0.0;
         StateBucket& bucket = byState[idx];
         ++bucket.pacedFrames;
-        if (decision.elapsedSeconds > bucket.maxElapsedSeconds) {
-            bucket.maxElapsedSeconds = decision.elapsedSeconds;
+        if (safeElapsed > bucket.maxElapsedSeconds) {
+            bucket.maxElapsedSeconds = safeElapsed;
         }
         if (decision.overBudget) {
             ++bucket.overBudgetFrames;
@@ -226,7 +239,7 @@ struct Win32FrameBudgetStats {
     }
 
     double recentPercentileElapsedSeconds(double percentile) const noexcept {
-        if (recentCount == 0) {
+        if (recentCount == 0 || std::isnan(percentile)) {
             return 0.0;
         }
         const double clamped = percentile < 0.0 ? 0.0 : (percentile > 1.0 ? 1.0 : percentile);
