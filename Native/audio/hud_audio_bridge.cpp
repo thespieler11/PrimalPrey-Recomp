@@ -434,7 +434,9 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
     std::vector<CuePlayResult> results;
     results.reserve(events.size());
     const float clampedScale =
-        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
+        (std::isfinite(gainScale) && gainScale > 0.0f)
+            ? std::min(gainScale, 1.0f)
+            : 0.0f;
 
     for (const auto& ev : events) {
         switch (ev.kind) {
@@ -592,7 +594,9 @@ bool WeaponLoopController::update(IAudioBackend& backend,
                                   IAudioBackend* liveTarget) {
     const std::string_view desiredCue = weaponIdleLoopCueForName(activeWeaponName);
     const float clampedScale =
-        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
+        (std::isfinite(gainScale) && gainScale > 0.0f)
+            ? std::min(gainScale, 1.0f)
+            : 0.0f;
 
     if (activeVoice_ != kInvalidVoice && !backend.isPlaying(activeVoice_)) {
         activeVoice_ = kInvalidVoice;
@@ -646,7 +650,9 @@ bool WeaponLoopController::updateGain(IAudioBackend& backend,
         return false;
     }
     const float clampedScale =
-        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
+        (std::isfinite(gainScale) && gainScale > 0.0f)
+            ? std::min(gainScale, 1.0f)
+            : 0.0f;
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     effectiveGain_ = params.baseGain;
@@ -820,7 +826,9 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
     std::vector<CuePlayResult> results;
     results.reserve(slots.size());
     const float clampedGain =
-        (std::isfinite(gain) && gain > 0.0f) ? gain : 0.0f;
+        (std::isfinite(gain) && gain > 0.0f)
+            ? std::min(gain, 1.0f)
+            : 0.0f;
     for (const PlayerSoundSlot slot : slots) {
         const std::string_view cueId = playerSoundSlotCueId(slot);
         if (cueId.empty()) {

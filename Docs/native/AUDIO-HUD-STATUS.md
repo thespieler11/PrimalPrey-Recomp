@@ -2718,3 +2718,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 156)
 - Build `2690` (`Run-AudioHud.ps1 -Action build -Num 2690`): built Release x64 targets cleanly (`Exit=0`, `7.29s`).
 - Full CTest `2691` (no filter, 82 tests): `82/82` passed (`100%`, `20.82 sec`, `Exit=0`).
+
+## Implemented (Turn 157)
+- `Native/audio/weather_audio.cpp`:
+  - Audited `weather_audio.cpp` and trimmed whitespace from `name` and `parent` when splitting SSS object headers on `:` in `parseWeatherAudioConfig()`.
+  - Reset `currentLoopMillibels_`, `currentLoopGain_`, and `currentGainScale_` in `WeatherAudioController::setActiveElement()` when `backend.play()` returns `kInvalidVoice`, matching `stopLoop()` so failed starts leave no stale loop gain state.
+- `Native/audio/audio_bus.cpp`:
+  - Audited all numeric/string parsing and trailing-token checks; confirmed `executeCommand()` already enforces exact token arity and `parseFloatToken()` rejects empty, leading-whitespace, hex-float, overflowing, and non-finite inputs.
+- `Native/audio/hud_audio_bridge.cpp`:
+  - Upper-clamped `gainScale`/`gain` to `[0.0f, 1.0f]` in `dispatchCallBoxEvents()`, `WeaponLoopController::update()`, `WeaponLoopController::updateGain()`, and `dispatchPlayerSoundSlots()` for consistency with `weather_audio.cpp` and `audio_bus.cpp`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `WeatherAudioController::setActiveElement()` reset on failed `backend.play()`, `AudioBusController::executeCommand()` trailing-token and non-finite/hex-float rejection, and `gainScale`/`gain` upper-clamping to `1.0f` across `WeaponLoopController`, `dispatchCallBoxEvents()`, and `dispatchPlayerSoundSlots()`.
+
+## Verification (Turn 157)
+- Build `2692` (`Run-AudioHud.ps1 -Action build -Num 2692`): built Release x64 targets cleanly (`Exit=0`, `5.97s`).
+- Full CTest `2693` (no filter, 82 tests): `82/82` passed (`100%`, `19.98 sec`, `Exit=0`).

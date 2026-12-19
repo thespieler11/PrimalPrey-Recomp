@@ -241,7 +241,9 @@ WeatherAudioConfig parseWeatherAudioConfig(const pp::sss::Document& doc) {
 
     for (const auto& obj : doc.objects()) {
         const std::size_t colon = obj.name.find(':');
-        const std::string name = (colon == std::string::npos) ? obj.name : obj.name.substr(0, colon);
+        const std::string name(trimAscii(
+            (colon == std::string::npos) ? std::string_view(obj.name)
+                                         : std::string_view(obj.name).substr(0, colon)));
         rawObjects[toLowerAscii(name)] = &obj;
 
         if (equalsNoCase(name, "Weather")) {
@@ -259,8 +261,12 @@ WeatherAudioConfig parseWeatherAudioConfig(const pp::sss::Document& doc) {
 
     for (const auto& obj : doc.objects()) {
         const std::size_t colon = obj.name.find(':');
-        const std::string name = (colon == std::string::npos) ? obj.name : obj.name.substr(0, colon);
-        const std::string parent = (colon == std::string::npos) ? std::string{} : obj.name.substr(colon + 1);
+        const std::string name(trimAscii(
+            (colon == std::string::npos) ? std::string_view(obj.name)
+                                         : std::string_view(obj.name).substr(0, colon)));
+        const std::string parent(trimAscii(
+            (colon == std::string::npos) ? std::string_view{}
+                                         : std::string_view(obj.name).substr(colon + 1)));
 
         if (!startsWithNoCase(name, "WeatherElement")) {
             continue;
@@ -358,6 +364,9 @@ bool WeatherAudioController::setActiveElement(IAudioBackend& backend,
     loopVoice_ = backend.play(*clip, params);
     if (loopVoice_ == kInvalidVoice) {
         activeElementName_.clear();
+        currentLoopMillibels_ = kMinMillibels;
+        currentLoopGain_ = 0.0f;
+        currentGainScale_ = 1.0f;
         return false;
     }
     activeElementName_ = elem->name;

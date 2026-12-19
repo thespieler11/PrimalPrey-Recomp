@@ -9350,6 +9350,87 @@ object HexDino
             mixer.mixFloat(0, out);
             check(out.empty(), "SoftwareAudioMixer zero-frame mix returns empty buffer");
         }
+
+        // WeatherAudioController resets loop gain state when backend.play() fails.
+        {
+            pp::audio::WeatherAudioConfig wcfg;
+            pp::audio::WeatherElementAudio we;
+            we.name = "WeatherElementRain";
+            we.loopSoundStem = "rain";
+            we.loopMinVolumeMb = -2000;
+            we.minElements = 10;
+            we.maxElements = 100;
+            wcfg.elements.push_back(we);
+            pp::audio::WeatherAudioController wctrl(wcfg);
+            pp::audio::AudioBank wbank;
+            wbank.addClip(makeConstClip("rain", 22050, 32, 1000));
+            pp::audio::NullAudioBackend nullBackend;
+            check(!wctrl.setActiveElement(nullBackend, wbank, "WeatherElementRain", 100.0f, 0.5f),
+                  "WeatherAudioController::setActiveElement fails with NullAudioBackend");
+            check(wctrl.activeElementName().empty() &&
+                      wctrl.currentLoopMillibels() == pp::audio::kMinMillibels &&
+                      wctrl.currentLoopGain() == 0.0f &&
+                      wctrl.currentGainScale() == 1.0f,
+                  "WeatherAudioController resets loop gain state after failed backend.play");
+        }
+
+        // AudioBusController::executeCommand rejects trailing tokens and non-finite/hex floats.
+        {
+            pp::audio::AudioBusController bus;
+            std::string msg;
+            check(!bus.executeCommand("bus sfx 0.5 extra", &msg),
+                  "AudioBusController rejects trailing token on bus");
+            check(!bus.executeCommand("duck 1 junk", &msg),
+                  "AudioBusController rejects trailing token on duck");
+            check(!bus.executeCommand("interfacemusic 1 extra", &msg),
+                  "AudioBusController rejects trailing token on interfacemusic");
+            check(!bus.executeCommand("snd_music 0.5 extra", &msg),
+                  "AudioBusController rejects trailing token on snd_music");
+            check(!bus.executeCommand("bus sfx nan", &msg),
+                  "AudioBusController rejects NaN bus gain");
+            check(!bus.executeCommand("bus sfx 0x1.0p0", &msg),
+                  "AudioBusController rejects hex float bus gain");
+        }
+
+        // dispatchCallBoxEvents, WeaponLoopController, and dispatchPlayerSoundSlots
+        // upper-clamp gainScale/gain > 1.0 to 1.0.
+        {
+            pp::audio::AudioBank bank;
+            bank.addClip(makeConstClip("ws-railgun-loop", 44100, 32, 1000));
+            bank.addClip(makeConstClip("test-roar", 44100, 32, 1000));
+            bank.addClip(makeConstClip("player-pain01", 44100, 32, 1000));
+            pp::audio::AudioCueTable cues;
+            cues.bind(pp::audio::kWeaponCueRailgunLoop, "ws-railgun-loop");
+            cues.bind(pp::audio::kPlayerCuePain, "player-pain01");
+            pp::audio::SoftwareAudioMixer mixer(44100);
+            pp::audio::ListenerState listener{};
+
+            pp::audio::WeaponLoopController loop;
+            check(loop.update(mixer, bank, cues, "railgun", listener, 5.0f) &&
+                      std::fabs(loop.effectiveGain() - pp::audio::kWeaponLoopBaseGain) < 1e-6f,
+                  "WeaponLoopController::update upper-clamps gainScale to 1.0");
+            check(loop.updateGain(mixer, listener, 3.0f) &&
+                      std::fabs(loop.effectiveGain() - pp::audio::kWeaponLoopBaseGain) < 1e-6f,
+                  "WeaponLoopController::updateGain upper-clamps gainScale to 1.0");
+
+            pp::audio::VoiceHandle activeLoop = pp::audio::kInvalidVoice;
+            pp::hud::CallBoxAudioEvent ev{};
+            ev.kind = pp::hud::CallBoxAudioEventKind::Roar;
+            ev.stem = "test-roar";
+            const auto cbRes = pp::audio::dispatchCallBoxEvents(
+                mixer, bank, cues, {ev}, listener, activeLoop, 4.0f);
+            check(cbRes.size() == 1 && cbRes[0].ok() &&
+                      cbRes[0].gains.leftGain <= 1.0f &&
+                      cbRes[0].gains.rightGain <= 1.0f,
+                  "dispatchCallBoxEvents upper-clamps gainScale to 1.0");
+
+            const auto playerRes = pp::audio::dispatchPlayerSoundSlots(
+                mixer, bank, cues, {pp::audio::PlayerSoundSlot::Pain1}, listener, 4.0f);
+            check(playerRes.size() == 1 && playerRes[0].ok() &&
+                      playerRes[0].gains.leftGain <= 1.0f &&
+                      playerRes[0].gains.rightGain <= 1.0f,
+                  "dispatchPlayerSoundSlots upper-clamps gain to 1.0");
+        }
     }
 }
 
