@@ -1,3 +1,4 @@
+#include "app/live_app_host.hpp"
 #include "app/app_shell.hpp"
 #include "app/app_shell_win32_host.hpp"
 #include "app/app_settings.hpp"
@@ -31628,6 +31629,185 @@ void testAppShellDiagnosticsLoadBeginAndHudAudioFallback() {
     }
 }
 
+void testLiveAppHostEndToEnd() {
+    using namespace pp::app;
+
+    // 1. Verify RunLiveGameHost(...) top-level entry point boots, runs, and exits cleanly.
+    {
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.maxFrames = 4;
+        cfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+        cfg.targetRefreshHz = 144;
+        cfg.attachDefaultFlatField = true;
+        cfg.persistSettingsOnShutdown = false;
+
+        const LiveGameHostResult runRes = RunLiveGameHost(cfg);
+        CHECK(runRes.exitCode == 0);
+        CHECK(runRes.started);
+        CHECK(!runRes.savedSettings);
+        CHECK(runRes.framesExecuted == 4);
+        CHECK(runRes.finalState == AppState::Exiting);
+        CHECK(runRes.error.empty());
+    }
+
+    // 2. Full interactive lifecycle:
+    //    Title -> ContractBriefing -> Loading -> LiveHunt (move/aim/fire/reload/optics/callbox)
+    //    -> Pause (cursor released) -> Resume (cursor restored) -> FocusLoss (cursor released)
+    //    -> Post-Hunt (TrophySummary) -> Clean Shutdown.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.targetRefreshHz = 144;
+        cfg.enableCursorClip = true;
+        cfg.persistSettingsOnShutdown = false;
+
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+        CHECK(host.isInitialized());
+        CHECK(host.fieldRuntime() != nullptr);
+        CHECK(host.zoneWalk() != nullptr);
+        CHECK(!host.isCursorClipped());
+
+        // Populate a contract and verify CareerSessionBridge launch descriptor generation.
+        ContractCatalogEntry contract{};
+        contract.selection.contractId = "live_e2e_01";
+        contract.selection.title = "E2E Raptor Hunt";
+        contract.selection.zoneFile = "synthetic_flat.zon";
+        contract.timeOfDay = "12:00";
+        contract.winTimeSeconds = 600;
+        host.host().driver().controller().setCatalog({contract});
+        host.host().driver().controller().selectCatalogContractByIndex(0);
+        const auto launchDesc = host.buildActiveLaunchDescriptor("TestHunter");
+        CHECK(launchDesc.has_value());
+        CHECK(launchDesc->isValid());
+        CHECK(launchDesc->contractObjectName == "live_e2e_01");
+
+        // Title -> Briefing -> Loading (selectCatalogContractByIndex may already enter Briefing)
+        if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+            CHECK(host.host().driver().controller().shell().router().selectContract(
+                      contract.selection) == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+            CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+
+        // Complete staged loading -> LiveHunt
+        host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+        host.host().driver().loader().setStageProgress(
+            host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // Initial focus frame inside LiveHunt
+        constexpr double dt = 1.0 / 60.0;
+        const pp::ZoneWalkFrame initFrame = host.zoneWalk()->currentFrame();
+        const float startX = initFrame.footPosition.x;
+        const float startZ = initFrame.footPosition.z;
+        const float startYaw = host.zoneWalk()->controller().state().yaw;
+        const std::uint32_t startAmmo = host.fieldRuntime()->session().weaponState().ammoInMagazine;
+        CHECK(startAmmo > 0u);
+
+        // Move forward (W) + raw mouse look right + primary fire for several frames
+        RawFrameInput moveAimFire{};
+        moveAimFire.focused = true;
+        moveAimFire.setKey(AppKey::W, true);
+        moveAimFire.setMouse(AppMouseBtn::Left, true);
+        moveAimFire.mouseDeltaX = 12.0f;
+
+        LiveGameHostFrameResult last{};
+        for (int i = 0; i < 6; ++i) {
+            moveAimFire.mouseDeltaX = (i == 1) ? 18.0f : 0.0f;
+            last = host.stepFrame(dt, 0.002, &moveAimFire);
+            CHECK(last.stateAfter == AppState::LiveHunt);
+            CHECK(last.fieldStepped);
+            CHECK(last.cursorClipped);
+        }
+
+        const pp::ZoneWalkFrame movedFrame = host.zoneWalk()->currentFrame();
+        const float dx = movedFrame.footPosition.x - startX;
+        const float dz = movedFrame.footPosition.z - startZ;
+        CHECK(std::sqrt(dx * dx + dz * dz) > 0.01f);
+        CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - startYaw) > 1e-4f);
+        CHECK(host.fieldRuntime()->stats().shotsFired > 0u);
+        CHECK(host.fieldRuntime()->session().weaponState().ammoInMagazine < startAmmo);
+
+        // Toggle binoculars optics & trigger callbox -> forwarded into AudioHudSession
+        CHECK(host.toggleOpticsBinoculars());
+        CHECK(host.triggerCallBox());
+        RawFrameInput reloadInput{};
+        reloadInput.focused = true;
+        reloadInput.setKey(AppKey::R, true);
+        const auto opticCallStep = host.stepFrame(dt, 0.002, &reloadInput);
+        CHECK(opticCallStep.opticsBinocActive);
+        CHECK(opticCallStep.callBoxTriggered);
+        CHECK(opticCallStep.audioHud.hudFrame.mergedSprites.size() > 0u);
+
+        // Inject XInput controller stick input (verify merge path works)
+        RawFrameInput pad{};
+        pad.padConnected = true;
+        pad.moveStickY = 0.85f;
+        host.setExternalControllerInput(pad);
+        RawFrameInput idleKb{};
+        idleKb.focused = true;
+        const auto padStep = host.stepFrame(dt, 0.002, &idleKb);
+        CHECK(padStep.controllerConnected);
+        CHECK(padStep.fieldStepped);
+        host.clearExternalControllerInput();
+
+        // Pause via Escape -> cursor clip MUST release cleanly
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        const auto pauseStep = host.stepFrame(dt, 0.002, &pauseIn);
+        CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+        CHECK(!pauseStep.cursorClipped);
+        CHECK(!host.isCursorClipped());
+
+        // Release Escape, then resume via menu action -> cursor clip restored
+        RawFrameInput releaseIn{};
+        releaseIn.focused = true;
+        host.stepFrame(dt, 0.002, &releaseIn);
+        CHECK(host.host().driver().activateMenuItemId("resume"));
+        const auto resumeStep = host.stepFrame(dt, 0.002, &releaseIn);
+        CHECK(resumeStep.stateAfter == AppState::LiveHunt);
+        CHECK(resumeStep.cursorClipped);
+
+        // Focus loss (Alt-Tab / WM_KILLFOCUS) -> cursor clip MUST release cleanly
+        RawFrameInput blurIn{};
+        blurIn.focused = false;
+        const auto blurStep = host.stepFrame(dt, 0.002, &blurIn);
+        CHECK(!blurStep.cursorClipped);
+        CHECK(!host.isCursorClipped());
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!host.isCursorClipped());
+
+        // Refocus + extract -> transition cleanly to TrophySummary (Post-Hunt)
+        RawFrameInput extractIn{};
+        extractIn.focused = true;
+        const auto endStep = host.stepFrame(dt, 0.002, &extractIn, 0.0f, true, false);
+        CHECK(endStep.missionCompletedThisFrame);
+        CHECK(endStep.stateAfter == AppState::TrophySummary);
+        CHECK(!endStep.cursorClipped);
+        CHECK(!host.audioCueTracker().history().empty());
+
+        // Clean shutdown
+        const LiveGameHostResult shut = host.shutdown(false);
+        CHECK(shut.started);
+        CHECK(!shut.savedSettings);
+        CHECK(shut.finalState == AppState::Exiting);
+        CHECK(!host.isInitialized());
+        CHECK(!host.isCursorClipped());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -31949,6 +32129,7 @@ int main(int argc, char** argv) {
             testDisplaySummaryAndFrameLimiterDynamicRefreshAudit();
             testInterpolateScalarNonFiniteAndHostIniCaptureDisplay();
             testAppShellDiagnosticsLoadBeginAndHudAudioFallback();
+            testLiveAppHostEndToEnd();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -731,10 +731,41 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+# Portable M5 playable app shell library (unified live Win32 host + audio/HUD/field integration)
+add_library(PreyAppShell STATIC
+    app/live_app_host.cpp
+    input/controller.cpp
+    input/input.cpp
+    audio/audio_bus.cpp
+    audio/audio_hud_session.cpp
+    audio/audio_mixer.cpp
+    audio/hud_audio_bridge.cpp
+    audio/script_audio.cpp
+    audio/sound_runtime.cpp
+    audio/sound_scene.cpp
+    audio/wasapi_backend.cpp
+    audio/weather_audio.cpp
+    hud/hud_callbox.cpp
+    hud/hud_font.cpp
+    hud/hud_layout.cpp
+    hud/hud_optics.cpp
+    hud/hud_runtime.cpp
+    hud/hud_screens.cpp)
+target_link_libraries(PreyAppShell PUBLIC PreyCore)
+if(WIN32)
+    target_link_libraries(PreyAppShell PRIVATE user32 gdi32 ole32 xinput)
+    target_compile_definitions(PreyAppShell PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+if(MSVC)
+    target_compile_options(PreyAppShell PRIVATE /fp:strict)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(PreyAppShell PRIVATE -ffp-contract=off)
+endif()
+
 # Portable M5 playable app shell, state router, controls, and display/high-refresh timing tests
 if(BUILD_TESTING)
     add_executable(PreyAppShellTests tests/app_shell_tests.cpp)
-    target_link_libraries(PreyAppShellTests PRIVATE PreyCore)
+    target_link_libraries(PreyAppShellTests PRIVATE PreyAppShell PreyCore)
     if(WIN32)
         target_compile_definitions(PreyAppShellTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     endif()
