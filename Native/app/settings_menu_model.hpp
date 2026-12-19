@@ -467,6 +467,12 @@ inline std::vector<SettingsDiffEntry> collectSettingsDiff(const SettingsMenuMode
     if (!settingsApproxEq(c.sensitivity.mousePitchDegPerCount, w.sensitivity.mousePitchDegPerCount)) {
         push("input.mouse_pitch", settings_diff_detail::fmtFloat(c.sensitivity.mousePitchDegPerCount), settings_diff_detail::fmtFloat(w.sensitivity.mousePitchDegPerCount));
     }
+    if (!settingsApproxEq(c.sensitivity.stickYawDegPerSec, w.sensitivity.stickYawDegPerSec)) {
+        push("input.stick_yaw", settings_diff_detail::fmtFloat(c.sensitivity.stickYawDegPerSec), settings_diff_detail::fmtFloat(w.sensitivity.stickYawDegPerSec));
+    }
+    if (!settingsApproxEq(c.sensitivity.stickPitchDegPerSec, w.sensitivity.stickPitchDegPerSec)) {
+        push("input.stick_pitch", settings_diff_detail::fmtFloat(c.sensitivity.stickPitchDegPerSec), settings_diff_detail::fmtFloat(w.sensitivity.stickPitchDegPerSec));
+    }
     if (!settingsApproxEq(c.sensitivity.scopeZoomSensMultiplier, w.sensitivity.scopeZoomSensMultiplier)) {
         push("input.scope_sens_mult", settings_diff_detail::fmtFloat(c.sensitivity.scopeZoomSensMultiplier), settings_diff_detail::fmtFloat(w.sensitivity.scopeZoomSensMultiplier));
     }

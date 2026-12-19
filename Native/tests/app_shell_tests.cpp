@@ -24125,6 +24125,166 @@ void testHeadlessRunnerSanitizesPaceDecisionAndCliFlagPrecedence() {
     CHECK(args.refreshHz.has_value() && *args.refreshHz == 144);
 }
 
+void testMenuNavFocusLossDisabledWrapAndControllerBounds() {
+    using namespace pp::app;
+
+    // 1. Disabled-item wrap-around forward and backward.
+    MenuNavigator nav({
+        {"a", "A", false},
+        {"b", "B", true},
+        {"c", "C", false},
+        {"d", "D", true},
+    });
+    CHECK(nav.selectedIndex() == 1);
+    CHECK(nav.moveNext());
+    CHECK(nav.selectedIndex() == 3);
+    CHECK(nav.moveNext());
+    CHECK(nav.selectedIndex() == 1);
+    CHECK(nav.movePrev());
+    CHECK(nav.selectedIndex() == 3);
+    CHECK(nav.movePrev());
+    CHECK(nav.selectedIndex() == 1);
+
+    // Disabling current item advances to next enabled; disabling last enabled sets -1.
+    CHECK(nav.setItemEnabled(1, false));
+    CHECK(nav.selectedIndex() == 3);
+    CHECK(nav.setItemEnabled(3, false));
+    CHECK(nav.selectedIndex() == -1);
+    CHECK(!nav.moveNext());
+    CHECK(!nav.movePrev());
+
+    // 2. Focus loss resets MenuNavEdgeTracker so held keys do not suppress the next rising edge.
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+    RawFrameInput heldDown{};
+    heldDown.focused = true;
+    heldDown.setKey(AppKey::Down, true);
+    const MenuNavInput first = tracker.sample(heldDown, bindings);
+    CHECK(first.moveNextPressed);
+    const MenuNavInput repeat = tracker.sample(heldDown, bindings);
+    CHECK(!repeat.moveNextPressed);
+
+    RawFrameInput unfocused = heldDown;
+    unfocused.focused = false;
+    const MenuNavInput lost = tracker.sample(unfocused, bindings);
+    CHECK(!lost.moveNextPressed && !lost.movePrevPressed && !lost.confirmPressed && !lost.cancelPressed);
+
+    const MenuNavInput reacquired = tracker.sample(heldDown, bindings);
+    CHECK(reacquired.moveNextPressed);
+
+    // 3. ShellController::selectCatalogContractByIndex bounds checks.
+    ShellController ctrl;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "bound_01";
+    entry.selection.title = "Bounds Contract";
+    entry.selection.zoneFile = "test.zon";
+    ctrl.setCatalog({entry});
+    CHECK(!ctrl.selectCatalogContractByIndex(-1));
+    CHECK(!ctrl.selectCatalogContractByIndex(1));
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+}
+
+void testSettingsStickSensitivityDiffCompletenessAndRebindConflicts() {
+    using namespace pp::app;
+
+    // 1. Stick sensitivity changes must appear in collectSettingsDiff so isDirty() matches diff.
+    AppSettings custom{};
+    custom.sensitivity.stickYawDegPerSec = 240.0f;
+    custom.sensitivity.stickPitchDegPerSec = 180.0f;
+    SettingsMenuModel model(custom);
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    const auto diff = collectSettingsDiff(model);
+    bool foundStickYaw = false;
+    bool foundStickPitch = false;
+    for (const auto& entry : diff) {
+        if (entry.key == "input.stick_yaw") foundStickYaw = true;
+        if (entry.key == "input.stick_pitch") foundStickPitch = true;
+    }
+    CHECK(foundStickYaw);
+    CHECK(foundStickPitch);
+
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+
+    // 2. Preset switch -> diff -> revert leaves committed intact.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(!collectSettingsDiff(model).empty());
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().sensitivity.stickYawDegPerSec, 240.0f, 1e-4f));
+
+    // 3. Rebind conflict reporting for primary key, mouse, and pad.
+    const RebindResult keyConflict = model.rebindKeyWithReport(AppAction::Reload, AppKey::W, false);
+    CHECK(keyConflict.ok);
+    CHECK(keyConflict.hadConflict());
+    CHECK(keyConflict.conflicts[0].action == AppAction::MoveForward);
+    CHECK(keyConflict.conflicts[0].slot == SettingsRebindSlot::PrimaryKey);
+
+    const RebindResult mouseConflict = model.rebindMouseWithReport(AppAction::Reload, AppMouseBtn::Left);
+    CHECK(mouseConflict.ok);
+    CHECK(mouseConflict.hadConflict());
+    CHECK(mouseConflict.conflicts[0].action == AppAction::PrimaryFire);
+    CHECK(mouseConflict.conflicts[0].slot == SettingsRebindSlot::Mouse);
+
+    const RebindResult padConflict = model.rebindPadWithReport(AppAction::Reload, AppPadBtn::RT);
+    CHECK(padConflict.ok);
+    CHECK(padConflict.hadConflict());
+    CHECK(padConflict.conflicts[0].action == AppAction::PrimaryFire);
+    CHECK(padConflict.conflicts[0].slot == SettingsRebindSlot::Pad);
+}
+
+void testPromptHintsUnboundDedupAndMultiMonitorWindowRect() {
+    using namespace pp::app;
+
+    // 1. Unbound prompt hint falls back to "Unbound", and duplicate/blank entries are skipped.
+    ActionBindingTable bindings;
+    bindings.bindKey(AppAction::ToggleRadar, AppKey::None, false);
+    bindings.bindKey(AppAction::ToggleRadar, AppKey::None, true);
+    bindings.bindMouse(AppAction::ToggleRadar, AppMouseBtn::None);
+    bindings.bindPad(AppAction::ToggleRadar, AppPadBtn::None);
+    const ActionPromptHint unbound = buildActionPromptHint(
+        bindings, AppAction::ToggleRadar, "Radar", PromptDeviceFamily::KeyboardMouse);
+    CHECK(unbound.preferredLabel == "Unbound");
+
+    std::vector<ActionPromptHint> hints;
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "", "", "", ""});
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "Select", "Enter", "A", "Enter"});
+    hints.push_back(ActionPromptHint{AppAction::Confirm, "Select", "Enter", "A", "Enter"});
+    hints.push_back(ActionPromptHint{AppAction::Cancel, "Back", "", "", ""});
+    const std::string bar = formatPromptBarText(hints, " | ");
+    CHECK(bar == "[Enter] Select | Back");
+
+    // 2. Negative-origin multi-monitor placement and invalid work-area fallback.
+    DisplayConfig cfg{};
+    cfg.mode = DisplayMode::Windowed;
+    cfg.width = 1280;
+    cfg.height = 720;
+    const RectPx negWork{-1920, 0, 0, 1080};
+    const RectPx negBounds{-1920, 0, 0, 1080};
+    const RectPx placed = computeWindowRect(cfg, negWork, negBounds);
+    CHECK(placed.valid());
+    CHECK(placed.left == -1600 && placed.right == -320);
+    CHECK(placed.top == 180 && placed.bottom == 900);
+
+    const RectPx invalidWork{10, 10, 10, 10};
+    const RectPx fallback = computeWindowRect(cfg, invalidWork, negBounds);
+    CHECK(fallback.left == -1600 && fallback.right == -320);
+    CHECK(fallback.top == 180 && fallback.bottom == 900);
+
+    const RectPx borderlessInvalid = computeWindowRect(
+        DisplayConfig{1280, 720, 60, DisplayMode::BorderlessFullscreen}, invalidWork, invalidWork);
+    CHECK(borderlessInvalid.left == 0 && borderlessInvalid.top == 0);
+    CHECK(borderlessInvalid.right == 1280 && borderlessInvalid.bottom == 720);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24403,6 +24563,9 @@ int main(int argc, char** argv) {
             testRouterHistoryCapAndTerminalExitingInvariants();
             testTrophyCardNonFiniteTimeLimitAndBriefingEdgeCases();
             testHeadlessRunnerSanitizesPaceDecisionAndCliFlagPrecedence();
+            testMenuNavFocusLossDisabledWrapAndControllerBounds();
+            testSettingsStickSensitivityDiffCompletenessAndRebindConflicts();
+            testPromptHintsUnboundDedupAndMultiMonitorWindowRect();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
