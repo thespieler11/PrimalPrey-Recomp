@@ -8780,6 +8780,214 @@ void testLoadingCoordinatorFailRetryAndAudioCueOrder() {
     CHECK(iDone < hist.size());
 }
 
+void testShellHostPresetFpsCapFovShutdownPersistAndSummary() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_preset_fpscap_fov_test.ini";
+    std::error_code ec;
+    fs::remove(iniPath, ec);
+
+    const std::string iniStr = iniPath.string();
+    const char* argv[] = {
+        "app_shell",
+        "--settings", iniStr.c_str(),
+        "--preset", "high_refresh_competitive",
+        "--fps-cap", "165",
+        "--fov", "95"
+    };
+
+    ShellHostSession session{};
+    const auto startup = initializeShellHost(session, 9, argv);
+    CHECK(startup.ok && !startup.exitEarly);
+    CHECK(startup.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(startup.effectivePresetName == "high_refresh_competitive");
+    CHECK(startup.effectiveFpsCap == 165);
+    CHECK(!startup.loadedSettings);
+
+    const DisplayConfig& disp = session.controller.shell().display();
+    CHECK(disp.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(disp.refreshHz == 240);
+    CHECK(!disp.vsync);
+    CHECK(approxEq(disp.verticalFovDegrees, 95.0f));
+
+    CHECK(session.frameLimiter.isActive());
+    CHECK(session.frameLimiter.config().targetFps == 165);
+
+    const std::string expectedDisp = formatDisplaySummaryLine(disp);
+    CHECK(startup.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+    CHECK(startup.startupSummary.find(expectedDisp) != std::string::npos);
+    CHECK(startup.startupSummary.find("fpsCap=165") != std::string::npos);
+
+    CHECK(shutdownShellHost(session, true));
+    CHECK(session.controller.shell().router().isExiting());
+
+    AppSettings reloaded{};
+    const auto parseRes = loadAppSettingsFile(iniStr, reloaded);
+    CHECK(parseRes.ok);
+    CHECK(reloaded.display.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(reloaded.display.refreshHz == 240);
+    CHECK(!reloaded.display.vsync);
+    CHECK(approxEq(reloaded.display.verticalFovDegrees, 95.0f));
+    CHECK(approxEq(reloaded.sensitivity.mouseYawDegPerCount, 0.018f));
+    CHECK(!reloaded.sensitivity.autoReload);
+
+    fs::remove(iniPath, ec);
+}
+
+void testSettingsMenuRebindWithReportConflictsAndCompactDiff() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+
+    const auto& initial = model.committed().bindings;
+    const auto bindFor = [&](AppAction a) -> const ActionBinding& {
+        return initial[static_cast<std::size_t>(a)];
+    };
+
+    const ActionBinding unrelatedBefore = bindFor(AppAction::ToggleRadar);
+    const AppKey fireReloadConflictKey = bindFor(AppAction::Reload).primaryKey;
+    const AppKey secondaryConflictKey = bindFor(AppAction::MoveRight).primaryKey;
+    const AppMouseBtn mouseConflictBtn = bindFor(AppAction::PrimaryFire).mouse;
+    const AppPadBtn padConflictBtn = bindFor(AppAction::Reload).pad;
+
+    CHECK(fireReloadConflictKey != AppKey::None);
+    CHECK(secondaryConflictKey != AppKey::None);
+    CHECK(mouseConflictBtn != AppMouseBtn::None);
+    CHECK(padConflictBtn != AppPadBtn::None);
+
+    // 1. Primary key conflict: bind ToggleEquipment primary to Reload's primary key.
+    const RebindResult rPrimary = model.rebindKeyWithReport(AppAction::ToggleEquipment, fireReloadConflictKey, false);
+    CHECK(rPrimary.ok && rPrimary.hadConflict());
+    CHECK(rPrimary.conflicts.size() >= 1);
+    CHECK(rPrimary.conflicts[0].action == AppAction::Reload);
+    CHECK(rPrimary.conflicts[0].slot == SettingsRebindSlot::PrimaryKey);
+    CHECK(rPrimary.conflicts[0].label == appActionName(AppAction::Reload));
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::ToggleEquipment)].primaryKey == fireReloadConflictKey);
+
+    // 2. Secondary key conflict: bind Crouch secondary to MoveRight's primary key.
+    const RebindResult rSecondary = model.rebindKeyWithReport(AppAction::Crouch, secondaryConflictKey, true);
+    CHECK(rSecondary.ok && rSecondary.hadConflict());
+    bool foundMoveRight = false;
+    for (const auto& c : rSecondary.conflicts) {
+        if (c.action == AppAction::MoveRight && c.slot == SettingsRebindSlot::PrimaryKey) {
+            foundMoveRight = true;
+        }
+    }
+    CHECK(foundMoveRight);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::MoveRight)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Crouch)].secondaryKey == secondaryConflictKey);
+
+    // 3. Mouse button conflict: bind Sprint mouse to PrimaryFire's mouse button.
+    const RebindResult rMouse = model.rebindMouseWithReport(AppAction::Sprint, mouseConflictBtn);
+    CHECK(rMouse.ok && rMouse.hadConflict());
+    CHECK(rMouse.conflicts[0].action == AppAction::PrimaryFire);
+    CHECK(rMouse.conflicts[0].slot == SettingsRebindSlot::Mouse);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::PrimaryFire)].mouse == AppMouseBtn::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Sprint)].mouse == mouseConflictBtn);
+
+    // 4. Pad button conflict: bind ToggleMissionInfo pad to Reload's pad button.
+    const RebindResult rPad = model.rebindPadWithReport(AppAction::ToggleMissionInfo, padConflictBtn);
+    CHECK(rPad.ok && rPad.hadConflict());
+    CHECK(rPad.conflicts[0].action == AppAction::Reload);
+    CHECK(rPad.conflicts[0].slot == SettingsRebindSlot::Pad);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].pad == AppPadBtn::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::ToggleMissionInfo)].pad == padConflictBtn);
+
+    // Unrelated binding must remain untouched.
+    CHECK(actionBindingEquals(
+        model.working().bindings[static_cast<std::size_t>(AppAction::ToggleRadar)],
+        unrelatedBefore));
+
+    // Verify collectSettingsDiff and formatSettingsDiffCompact accuracy.
+    CHECK(model.isDirty());
+    const auto diff = collectSettingsDiff(model);
+    CHECK(diff.size() >= 6);
+    auto hasDiffKey = [&](const std::string& key) {
+        for (const auto& e : diff) {
+            if (e.key == key) return true;
+        }
+        return false;
+    };
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::ToggleEquipment)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::Reload)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::Crouch)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::MoveRight)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::Sprint)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::PrimaryFire)));
+    CHECK(hasDiffKey(std::string("bind.") + appActionName(AppAction::ToggleMissionInfo)));
+    CHECK(!hasDiffKey(std::string("bind.") + appActionName(AppAction::ToggleRadar)));
+
+    const std::string compact3 = formatSettingsDiffCompact(model, 3);
+    CHECK(compact3.find(" (+") != std::string::npos);
+    CHECK(compact3.find(" more)") != std::string::npos);
+    CHECK(formatSettingsDiffCompact(model, 0) == (std::to_string(diff.size()) + " changes"));
+
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+}
+
+void testHighRefreshClockExtremeDtClampAndAlphaBounds() {
+    using namespace pp::app;
+
+    for (const int hz : kStandardRefreshRatesHz) {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.refreshHz = hz;
+        shell.setDisplay(disp);
+
+        ClockConfig clockCfg{};
+        clockCfg.fixedStepSeconds = 1.0 / 60.0;
+        clockCfg.maxFrameDtSeconds = 0.1;
+        clockCfg.maxStepsPerFrame = 4; // cap lower than 0.1 / (1/60) = 6 to exercise backlog drop too
+        shell.clock().setConfig(clockCfg);
+
+        ContractSelection sel{};
+        sel.contractId = "hr_clamp_" + std::to_string(hz);
+        sel.title = "High Refresh Clamp";
+        sel.zoneFile = "zones/hr.zon";
+        CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        RawFrameInput active{};
+        active.focused = true;
+        int cbSteps = 0;
+
+        // Extreme dt spike (> maxFrameDtSeconds): clamped, droppedTime=true, alpha strictly in [0, 1).
+        const auto spikeRep = shell.advanceFrame(
+            1.5, active, [&](double, const FrameInputSnapshot&) { ++cbSteps; });
+        CHECK(spikeRep.droppedTime);
+        CHECK(spikeRep.clampedDtSeconds <= clockCfg.maxFrameDtSeconds + 1e-12);
+        CHECK(spikeRep.stepsExecuted == clockCfg.maxStepsPerFrame);
+        CHECK(cbSteps == clockCfg.maxStepsPerFrame);
+        CHECK(spikeRep.interpolationAlpha >= 0.0 && spikeRep.interpolationAlpha < 1.0);
+        CHECK(shell.diagnostics().droppedTimeFrames == 1);
+
+        // Normal high-refresh frames at the target Hz: no drops, alpha strictly in [0, 1).
+        const double frameDt = 1.0 / static_cast<double>(hz);
+        for (int i = 0; i < hz; ++i) {
+            const auto rep = shell.advanceFrame(
+                frameDt, active, [&](double, const FrameInputSnapshot&) { ++cbSteps; });
+            CHECK(!rep.droppedTime);
+            CHECK(rep.interpolationAlpha >= 0.0 && rep.interpolationAlpha < 1.0);
+            CHECK(approxEq(rep.clampedDtSeconds, frameDt, 1e-9));
+        }
+
+        CHECK(static_cast<std::uint64_t>(cbSteps) == shell.clock().totalFixedSteps());
+        CHECK(approxEq(
+            shell.clock().simTimeSeconds(),
+            static_cast<double>(shell.clock().totalFixedSteps()) * clockCfg.fixedStepSeconds,
+            1e-9));
+        CHECK(shell.diagnostics().droppedTimeFrames == 1);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -8859,6 +9067,9 @@ int main(int argc, char** argv) {
             testShellSessionDriverPauseSettingsCancelAutoRevertsAndResyncs();
             testWin32ResetCursorAnchorAndSysKeyModifiersWithKillFocus();
             testLoadingCoordinatorFailRetryAndAudioCueOrder();
+            testShellHostPresetFpsCapFovShutdownPersistAndSummary();
+            testSettingsMenuRebindWithReportConflictsAndCompactDiff();
+            testHighRefreshClockExtremeDtClampAndAlphaBounds();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

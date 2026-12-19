@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5351` (`Run-AppShell.ps1 -Action build -Num 5351`): `Exit=0`, `8.38s`.
-- Full CTest `5352` (`Run-AppShell.ps1 -Action test -Num 5352`): `Exit=0`, `81/81` tests passed (`100%`, `19.87s` elapsed / `19.80s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5354` (`Run-AppShell.ps1 -Action build -Num 5354`): `Exit=0`, `8.03s`.
+- Full CTest `5355` (`Run-AppShell.ps1 -Action test -Num 5355`): `Exit=0`, `81/81` tests passed (`100%`, `19.89s` elapsed / `19.83s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` / `AppShellWin32Host` test verifying `applyCliOverrides` with `--preset` + `--fps-cap` + `--fov` followed by `shutdownShellHost(...)` persists sanitized settings to INI and reports the canonical display summary line.
-2. Add a `SettingsMenuModel` test verifying `rebind*WithReport` conflict resolution across primary/secondary/mouse/pad slots preserves unrelated bindings and produces accurate `collectSettingsDiff` / `formatSettingsDiffCompact` entries.
-3. Add a `SimulationClock` + `AppShell` test verifying `60/120/144/240 Hz` high-refresh framing clamps extreme dt spikes (`> maxFrameDtSeconds`), reports `droppedTime`, and keeps `interpolationAlpha` strictly in `[0, 1)`.
+1. Add a `Win32WindowPump` / `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` followed by `WM_DPICHANGED` with an invalid zero-sized DPI rect preserves valid `windowDpi()` scaling and never crashes or zeroes `clientWidth`/`clientHeight`.
+2. Add a `ShellHudViewState` / `formatShellHudStatusLine` test verifying `LiveHunt` `weaponSlotBarText` reflects rebound weapon slots (`1..6`) across keyboard and gamepad `PromptDeviceFamily` modes.
+3. Add a `HeadlessShellRunner` test verifying `runHeadlessShellScenario` traverses `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` cleanly with `AppSettings` round-trip intact.
