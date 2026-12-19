@@ -7799,6 +7799,7 @@ void testSessionDeployableLifecycle() {
     check(session.isPlayerDead() &&
               !session.isPlayerHurt() &&
               isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
+              session.formatStatus().find("dead=1 hurt=0") != std::string::npos &&
               session.lastItemUsedDialogMs() == 0u &&
               session.lastItemUsedDialogKey() == nullptr,
           "lifecycle transitions player to dead state and clears itemuseddialog");
@@ -7873,6 +7874,7 @@ void testSessionDeployableLifecycle() {
               !session.isPlayerDead() &&
               session.isPlayerHurt(true) &&
               !session.isPlayerHurt(false) &&
+              session.formatStatus().find("dead=0 hurt=1") != std::string::npos &&
               !isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
               session.playerHurtFlashRemainingSec() > 0.0f &&
               session.playerStunTimerSec() > 0.0f,
@@ -7909,7 +7911,8 @@ void testSessionDeployableLifecycle() {
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&
               session.stats().stasisMineBeeps == 0 &&
-              session.stats().stasisMineDetonations == 0,
+              session.stats().stasisMineDetonations == 0 &&
+              session.formatStatus().find("dead=0 hurt=0") != std::string::npos,
           "lifecycle reset clears mine beep timer and detonation counters");
 }
 

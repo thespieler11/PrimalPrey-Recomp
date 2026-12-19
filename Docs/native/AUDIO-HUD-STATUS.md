@@ -2207,3 +2207,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 121)
 - Build `2570` (`Run-AudioHud.ps1 -Action build -Num 2570`): built Release x64 targets cleanly (`Exit=0`, `4.77s`).
 - Full CTest `2571` (no filter, 82 tests): `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).
+
+## Implemented (Turn 122)
+- `Native/audio/audio_hud_session.cpp`:
+  - Included `dead=` and `hurt=` flags in `AudioHudSession::formatStatus()` using `isPlayerDead()` (`SPlayer::vtable[35]`, `0x004B687E`) and `isPlayerHurt()` (`SPlayer::vtable[36]`, `0x004B68D0`).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to assert `formatStatus()` outputs `dead=1 hurt=0`, `dead=0 hurt=1`, and `dead=0 hurt=0` across dead, non-lethal hurt, and reset states.
+
+## Verification (Turn 122)
+- Build `2572` (`Run-AudioHud.ps1 -Action build -Num 2572`): built Release x64 targets cleanly (`Exit=0`, `4.66s`).
+- Full CTest `2573` (no filter, 82 tests): `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).

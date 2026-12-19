@@ -539,6 +539,8 @@ std::string AudioHudSession::formatHelp() const {
 std::string AudioHudSession::formatStatus() const {
     std::ostringstream oss;
     oss << "AudioHudSession: " << formatStats()
+        << " dead=" << (isPlayerDead() ? 1 : 0)
+        << " hurt=" << (isPlayerHurt() ? 1 : 0)
         << " bait=" << dinoBait_.remainingCount
         << " mines=" << stasisMine_.remainingCount
         << " mineArmed=" << (stasisMine_.handle != 0u ? 1 : 0)
