@@ -6447,10 +6447,14 @@ private:
                                                     std::optional<EpisodeRank> unlockedEpisode,
                                                     std::optional<std::int64_t> credits,
                                                     bool isBackup = false) const {
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("episode_markers")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Episode Markers")
+                                        : std::string(trimmedTitle);
         if (credits.has_value()) {
             vm.creditsBadge = formatCreditsBadge(*credits);
         }
@@ -6550,8 +6554,12 @@ private:
                                                 std::string_view speciesFilter) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         ScreenViewModel vm = buildTrophyRoomView(gallery, sort, speciesFilter);
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_room")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Trophy Room")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         const std::string_view trimmedOwner = trimAscii(ownerName);
         if (!trimmedOwner.empty()) {
@@ -6568,11 +6576,15 @@ private:
                                                          std::string_view ownerName) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         const auto bests = gallery.personalBests();
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_personal_bests")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Personal Bests")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -6632,11 +6644,15 @@ private:
                                                     TrophySortOrder sort) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         const auto matched = gallery.filteredSigns(sort, speciesFilter, sexFilter, minWeight);
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_filtered")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Filtered Trophies")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -6721,11 +6737,15 @@ private:
         const auto& signs = gallery.signs();
         const std::size_t total = signs.size();
         const std::size_t shown = std::min(total, maxCount);
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_recent")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Recent Trophies")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -6765,11 +6785,15 @@ private:
                                                           std::string_view ownerName) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         const auto buckets = gallery.speciesSummaries();
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_species_summary")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Trophy Species Summary")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -6906,11 +6930,15 @@ private:
                                                         TrophyGroupKind kind) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         const auto buckets = collectTrophyBuckets(gallery, kind);
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_group_summary")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Trophy Summary")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -6962,10 +6990,16 @@ private:
                                                : gallery.signsForMission(query, sort);
 
         const std::string_view label = (kind == TrophyLocationKind::Zone) ? "Zone: " : "Mission: ";
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
+        const std::string_view defaultTitle =
+            (kind == TrophyLocationKind::Zone) ? "Zone Trophies" : "Mission Trophies";
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_location")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string(defaultTitle)
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -7015,11 +7049,15 @@ private:
                                                          std::string_view ownerName) const {
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         const TrophyWeightStats overall = gallery.weightStats();
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_weight_summary")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Trophy Weight Summary")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
@@ -7081,11 +7119,15 @@ private:
         const std::size_t uniqueMissionsCount = gallery.missionSummaries().size();
         const TrophyRoomSign* heaviest = gallery.heaviest();
         const TrophyRoomSign* lightest = gallery.lightest();
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        const std::string_view trimmedTitle = trimAscii(title);
 
         ScreenViewModel vm;
         vm.screenId = ScreenId::TrophyRoom;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        vm.screenKey = trimmedKey.empty() ? std::string("trophy_overview")
+                                          : std::string(trimmedKey);
+        vm.title = trimmedTitle.empty() ? std::string("Trophy Overview")
+                                        : std::string(trimmedTitle);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
         if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {

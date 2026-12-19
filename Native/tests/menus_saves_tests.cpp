@@ -18288,6 +18288,72 @@ void testMenuControllerProfileSummaryTrimming() {
                 "mc-prof-sum-trim: corrupt row trims name and defaults blank error");
 }
 
+void testMenuControllerTrophyViewModelTitleTrimming() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("mc_trophy_title_trim");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController mc(store, catalog);
+
+    HunterProfileState p;
+    p.name = "TrimHunter";
+    p.credits = 500;
+    p.trophies.push_back({"TRex", "male", 12000, "cretaceous13.zon", "Apex Hunt"});
+    pp::require(mc.flow().selectProfile(p).ok, "mc-trophy-title-trim: select profile");
+
+    const auto pbBlank = mc.buildActiveTrophyPersonalBestsViewModel("   \t ");
+    pp::require(pbBlank.has_value() && pbBlank->title == "Personal Bests",
+                "mc-trophy-title-trim: blank personal bests title defaults");
+    const auto pbPad = mc.buildActiveTrophyPersonalBestsViewModel("  My Bests  ");
+    pp::require(pbPad.has_value() && pbPad->title == "My Bests",
+                "mc-trophy-title-trim: padded personal bests title trimmed");
+
+    const auto filtBlank = mc.buildActiveTrophyFilteredViewModel({}, {}, 0,
+                                                                 TrophySortOrder::SlotIndex, "  ");
+    pp::require(filtBlank.has_value() && filtBlank->title == "Filtered Trophies",
+                "mc-trophy-title-trim: blank filtered title defaults");
+    const auto filtPad = mc.buildActiveTrophyFilteredViewModel({}, {}, 0,
+                                                               TrophySortOrder::SlotIndex, "  Big Ones  ");
+    pp::require(filtPad.has_value() && filtPad->title == "Big Ones",
+                "mc-trophy-title-trim: padded filtered title trimmed");
+
+    const auto recBlank = mc.buildActiveTrophyRecentViewModel(5, " \t ");
+    pp::require(recBlank.has_value() && recBlank->title == "Recent Trophies",
+                "mc-trophy-title-trim: blank recent title defaults");
+    const auto recPad = mc.buildActiveTrophyRecentViewModel(5, "  Latest  ");
+    pp::require(recPad.has_value() && recPad->title == "Latest",
+                "mc-trophy-title-trim: padded recent title trimmed");
+
+    const auto spBlank = mc.buildActiveTrophySpeciesSummaryViewModel("   ");
+    pp::require(spBlank.has_value() && spBlank->title == "Trophy Species Summary",
+                "mc-trophy-title-trim: blank species summary title defaults");
+    const auto spPad = mc.buildActiveTrophySpeciesSummaryViewModel("  Species List  ");
+    pp::require(spPad.has_value() && spPad->title == "Species List",
+                "mc-trophy-title-trim: padded species summary title trimmed");
+
+    const auto zoneSumBlank = mc.buildActiveTrophyZoneSummaryViewModel("   ");
+    pp::require(zoneSumBlank.has_value() && zoneSumBlank->title == "Trophy Summary",
+                "mc-trophy-title-trim: blank zone summary title defaults");
+    const auto zoneSumPad = mc.buildActiveTrophyZoneSummaryViewModel("  Zones  ");
+    pp::require(zoneSumPad.has_value() && zoneSumPad->title == "Zones",
+                "mc-trophy-title-trim: padded zone summary title trimmed");
+
+    const auto zoneLocBlank = mc.buildActiveTrophyZoneViewModel(
+        "cretaceous13.zon", TrophySortOrder::WeightDescending, "  ");
+    pp::require(zoneLocBlank.has_value() && zoneLocBlank->title == "Zone Trophies",
+                "mc-trophy-title-trim: blank zone location title defaults");
+    const auto missLocBlank = mc.buildActiveTrophyMissionViewModel(
+        "Apex Hunt", TrophySortOrder::WeightDescending, "  ");
+    pp::require(missLocBlank.has_value() && missLocBlank->title == "Mission Trophies",
+                "mc-trophy-title-trim: blank mission location title defaults");
+    const auto missLocPad = mc.buildActiveTrophyMissionViewModel(
+        "Apex Hunt", TrophySortOrder::WeightDescending, "  Hunt Log  ");
+    pp::require(missLocPad.has_value() && missLocPad->title == "Hunt Log",
+                "mc-trophy-title-trim: padded mission location title trimmed");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18461,6 +18527,7 @@ int main(int argc, char** argv) {
         testMenuControllerTitleAndOwnerTrimming();
         testMenuControllerDiffAndConfigSummaryTrimming();
         testMenuControllerProfileSummaryTrimming();
+        testMenuControllerTrophyViewModelTitleTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
