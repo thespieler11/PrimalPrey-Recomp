@@ -15678,6 +15678,60 @@ void testTrophyViewModelAsciiTrimming() {
                 "trophy-vm-trim: overview lightest trimmed");
 }
 
+void testTrophyRoomExportAndInfoCardAsciiTrimming() {
+    using namespace pp::ui;
+
+    TrophyRecord t;
+    t.species = "  Triceratops  ";
+    t.sex = "  male  ";
+    t.weight = 1400;
+    t.missionName = "  M3  ";
+    t.mapName = "  ZoneC  ";
+
+    const auto gallery = TrophyRoomGallery::build({t});
+    const auto card = gallery.buildInfoCard(0u);
+    pp::require(card.has_value(), "trophy-room-trim: info card present");
+    pp::require(card->species == "Triceratops", "trophy-room-trim: card species trimmed");
+    pp::require(card->sexLabel == "male", "trophy-room-trim: card sex trimmed");
+    pp::require(card->missionLabel == "M3", "trophy-room-trim: card mission trimmed");
+    pp::require(card->mapName == "ZoneC", "trophy-room-trim: card mapName trimmed");
+    bool sawMissionLine = false;
+    bool sawZoneLine = false;
+    for (const auto& line : card->detailLines) {
+        if (line == "Mission: M3") sawMissionLine = true;
+        if (line == "Zone: ZoneC") sawZoneLine = true;
+    }
+    pp::require(sawMissionLine, "trophy-room-trim: card detail Mission line trimmed");
+    pp::require(sawZoneLine, "trophy-room-trim: card detail Zone line trimmed");
+
+    const auto buckets = gallery.speciesSummaries();
+    const std::string line = TrophyRoomGallery::formatBucketLine(
+        "  Triceratops  ", buckets[0].stats, buckets[0].heaviest);
+    pp::require(line.rfind("Triceratops | Count: 1", 0) == 0,
+                "trophy-room-trim: formatBucketLine trims label");
+
+    const std::string summaryText =
+        TrophyRoomGallery::exportBucketSummaryText(buckets, "  Species Summary  ");
+    pp::require(summaryText.rfind("Species Summary\n", 0) == 0,
+                "trophy-room-trim: exportBucketSummaryText trims heading");
+
+    const std::string blankHeadingSummary =
+        TrophyRoomGallery::exportBucketSummaryText(buckets, "   \t  ");
+    pp::require(blankHeadingSummary.rfind("Triceratops | Count: 1", 0) == 0,
+                "trophy-room-trim: exportBucketSummaryText omits whitespace-only heading");
+
+    const auto snapshots = TrophyRoomGallery::snapshotBuckets(buckets);
+    const std::string snapshotText =
+        TrophyRoomGallery::exportBucketSnapshotText(snapshots, "  Snapshot Heading  ");
+    pp::require(snapshotText.rfind("Snapshot Heading\n", 0) == 0,
+                "trophy-room-trim: exportBucketSnapshotText trims heading");
+
+    const std::string blankHeadingSnapshot =
+        TrophyRoomGallery::exportBucketSnapshotText(snapshots, "   \r\n ");
+    pp::require(blankHeadingSnapshot.rfind("Triceratops | Count: 1", 0) == 0,
+                "trophy-room-trim: exportBucketSnapshotText omits whitespace-only heading");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15818,6 +15872,7 @@ int main(int argc, char** argv) {
         testDinopediaAsciiTrimming();
         testMenuControllerDelimitedDispatchAsciiTrimming();
         testTrophyViewModelAsciiTrimming();
+        testTrophyRoomExportAndInfoCardAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

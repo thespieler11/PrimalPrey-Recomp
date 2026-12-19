@@ -446,9 +446,10 @@ public:
     static std::string formatBucketLine(std::string_view label,
                                         const TrophyWeightStats& stats,
                                         const TrophyRoomSign* heaviest) {
+        const std::string_view trimmedLabel = trimAscii(label);
         std::string out;
         out.reserve(96);
-        out += std::string(label) + " | Count: " + std::to_string(stats.count) +
+        out += std::string(trimmedLabel) + " | Count: " + std::to_string(stats.count) +
                " | Total: " + std::to_string(stats.totalWeight) +
                " lbs | Avg: " + formatAverageWeightLabel(stats.averageWeight) +
                " | Range: " + std::to_string(stats.minWeight) + "-" +
@@ -468,8 +469,9 @@ public:
         const std::vector<TrophyBucketSummary>& buckets,
         std::string_view heading = {}) {
         std::string out;
-        if (hasNonWhitespace(heading)) {
-            out += std::string(heading) + "\n";
+        const std::string_view trimmedHeading = trimAscii(heading);
+        if (!trimmedHeading.empty()) {
+            out += std::string(trimmedHeading) + "\n";
         }
         if (buckets.empty()) {
             out += "None\n";
@@ -485,8 +487,9 @@ public:
         const std::vector<TrophyBucketSnapshot>& buckets,
         std::string_view heading = {}) {
         std::string out;
-        if (hasNonWhitespace(heading)) {
-            out += std::string(heading) + "\n";
+        const std::string_view trimmedHeading = trimAscii(heading);
+        if (!trimmedHeading.empty()) {
+            out += std::string(trimmedHeading) + "\n";
         }
         if (buckets.empty()) {
             out += "None\n";
@@ -809,11 +812,13 @@ private:
         const std::string_view trimmedSpecies = trimAscii(sign.trophy.species);
         const std::string displaySpecies =
             !trimmedSpecies.empty() ? std::string(trimmedSpecies) : std::string("Unknown");
+        const std::string_view trimmedMission = trimAscii(sign.missionLabel);
+        const std::string_view trimmedMap = trimAscii(sign.trophy.mapName);
         card.species = displaySpecies;
         card.sexLabel = sign.sexLabel;
         card.weightLabel = sign.weightLabel;
-        card.missionLabel = sign.missionLabel;
-        card.mapName = sign.trophy.mapName;
+        card.missionLabel = std::string(trimmedMission);
+        card.mapName = std::string(trimmedMap);
         card.isPersonalBest = sign.isPersonalBestForSpecies;
         card.title = displaySpecies +
                      (sign.isPersonalBestForSpecies ? " (Personal Best)" : "");
@@ -821,11 +826,11 @@ private:
         card.detailLines.push_back("Sign: " + sign.signAssetKey);
         card.detailLines.push_back("Weight: " + sign.weightLabel);
         card.detailLines.push_back("Sex: " + sign.sexLabel);
-        if (hasNonWhitespace(sign.missionLabel)) {
-            card.detailLines.push_back("Mission: " + sign.missionLabel);
+        if (!trimmedMission.empty()) {
+            card.detailLines.push_back("Mission: " + std::string(trimmedMission));
         }
-        if (hasNonWhitespace(sign.trophy.mapName)) {
-            card.detailLines.push_back("Zone: " + sign.trophy.mapName);
+        if (!trimmedMap.empty()) {
+            card.detailLines.push_back("Zone: " + std::string(trimmedMap));
         }
         return card;
     }
