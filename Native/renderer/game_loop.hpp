@@ -80,6 +80,8 @@ struct GameLoopCliOptions {
     GameLoopMode mode = GameLoopMode::Interactive;
     std::wstring homeOverride;
     std::wstring zoneName = L"cretaceous13.zon";
+    std::wstring missionName;
+    std::uint64_t huntSeed = 1u;
     std::uint32_t width = 1280u;
     std::uint32_t height = 720u;
     std::uint32_t headlessFrames = 0u;
@@ -112,6 +114,11 @@ inline GameLoopCliOptions parseGameLoopCli(const std::vector<std::wstring>& args
             out.homeOverride = args[++i];
         } else if (arg == L"--zone" && i + 1u < args.size()) {
             out.zoneName = args[++i];
+        } else if (arg == L"--mission" && i + 1u < args.size()) {
+            out.missionName = args[++i];
+        } else if (arg == L"--seed" && i + 1u < args.size()) {
+            const unsigned long long val = std::wcstoull(args[++i].c_str(), nullptr, 10);
+            out.huntSeed = static_cast<std::uint64_t>(val);
         } else if (arg == L"--width" && i + 1u < args.size()) {
             const unsigned long val = std::wcstoul(args[++i].c_str(), nullptr, 10);
             if (val > 0ul) {
@@ -170,6 +177,8 @@ struct GameLoopFrameContext {
     std::size_t placedModelInstances = 0u;
     std::size_t placedModelBatches = 0u;
     std::size_t loadedModelTextures = 0u;
+    std::size_t actorInstances = 0u;
+    std::size_t actorBatches = 0u;
     std::string skyboxStem;
     std::string activeZoneName;
 };

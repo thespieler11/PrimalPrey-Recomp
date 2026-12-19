@@ -20,6 +20,7 @@
 #ifdef DrawState
 #undef DrawState
 #endif
+#include "renderer/actor_playback.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/placed_models.hpp"
 #endif
@@ -228,10 +229,13 @@ void testCliParser() {
     GL_REQUIRE(smoke.width == 800u && smoke.height == 600u);
 
     auto hl = pp::parseGameLoopCli(
-        {L"--headless-frames", L"12", L"--zone", L"cretaceous24.zon", L"--no-warp"});
+        {L"--headless-frames", L"12", L"--zone", L"cretaceous24.zon",
+         L"--mission", L"T-Rex", L"--seed", L"42", L"--no-warp"});
     GL_REQUIRE(hl.mode == pp::GameLoopMode::Headless);
     GL_REQUIRE(hl.headlessFrames == 12u);
     GL_REQUIRE(hl.zoneName == L"cretaceous24.zon");
+    GL_REQUIRE(hl.missionName == L"T-Rex");
+    GL_REQUIRE(hl.huntSeed == 42u);
     GL_REQUIRE(hl.noWarp);
 }
 
@@ -440,6 +444,8 @@ void testSwapChainOffscreenAndFramePipeline() {
         std::size_t placedInstances = 0u;
         std::size_t placedBatches = 0u;
         std::size_t modelTextures = 0u;
+        std::size_t actorInstances = 0u;
+        std::size_t actorBatches = 0u;
         std::string skyStem;
         bool onInit(const pp::GameLoopFrameContext& ctx) override {
             sawInit = true;
@@ -449,6 +455,8 @@ void testSwapChainOffscreenAndFramePipeline() {
             placedInstances = ctx.placedModelInstances;
             placedBatches = ctx.placedModelBatches;
             modelTextures = ctx.loadedModelTextures;
+            actorInstances = ctx.actorInstances;
+            actorBatches = ctx.actorBatches;
             skyStem = ctx.skyboxStem;
             return true;
         }
@@ -456,6 +464,7 @@ void testSwapChainOffscreenAndFramePipeline() {
     stepper.hooks().visuals = &diagHook;
 
     pp::PlacedModelScene emptyPlacedScene{};
+    pp::ActorPlaybackScene emptyActors{};
     pp::d3d11::PlacedModelGpuCache placedCache{};
 
     pp::GameLoopFrameContext initCtx{};
@@ -467,6 +476,8 @@ void testSwapChainOffscreenAndFramePipeline() {
     initCtx.placedModelInstances = emptyPlacedScene.stats.assembledPlacements;
     initCtx.placedModelBatches = emptyPlacedScene.batches.size();
     initCtx.loadedModelTextures = 0u;
+    initCtx.actorInstances = emptyActors.actorCount();
+    initCtx.actorBatches = emptyActors.totalBatchCount();
     initCtx.skyboxStem = "day";
     GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog, initCtx));
     GL_REQUIRE(diagHook.sawInit);
@@ -476,6 +487,8 @@ void testSwapChainOffscreenAndFramePipeline() {
     GL_REQUIRE(diagHook.placedInstances == 0u);
     GL_REQUIRE(diagHook.placedBatches == 0u);
     GL_REQUIRE(diagHook.modelTextures == 0u);
+    GL_REQUIRE(diagHook.actorInstances == 0u);
+    GL_REQUIRE(diagHook.actorBatches == 0u);
     GL_REQUIRE(diagHook.skyStem == "day");
 
     const std::array<float, 4> clearColor{0.50f, 0.67f, 0.84f, 1.0f};
@@ -536,6 +549,14 @@ void testSwapChainOffscreenAndFramePipeline() {
                     submitter, pt, emptyPlacedScene, placedCache,
                     pp::ModelPassFilter::OpaqueAndAlphaTest, &pmStats, true)));
                 GL_REQUIRE(pmStats.batchesSubmitted == 0u);
+
+                pp::d3d11::PlacedModelSubmitStats actorStats{};
+                emptyActors.advance(1.0 / 60.0);
+                emptyActors.updateFrame(view.matrices.viewProjection, wf.cameraPose.eye, nullptr);
+                GL_REQUIRE(SUCCEEDED(pp::d3d11::submitAnimatedActorPass(
+                    submitter, pt, emptyActors, placedCache,
+                    pp::ModelPassFilter::OpaqueAndAlphaTest, &actorStats, true)));
+                GL_REQUIRE(actorStats.batchesSubmitted == 0u);
             },
             [&](const pp::GameLoopFrameContext&) {
                 GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));

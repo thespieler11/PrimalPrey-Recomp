@@ -16,11 +16,14 @@
 #if defined(_WIN64)
 #include "core/boundary_fog.hpp"
 #include "core/catalog.hpp"
+#include "core/hunt.hpp"
 #include "core/scene.hpp"
+#include "core/sss.hpp"
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
 #include "core/zone_placements.hpp"
+#include "renderer/actor_playback.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
@@ -600,6 +603,9 @@ struct LiveGameApp {
     PlacedModelScene placedModelScene{};
     d3d11::PlacedModelGpuCache placedModelGpuCache{};
     std::size_t loadedModelTextures = 0u;
+    ActorPlaybackScene actorPlayback{};
+    HuntSpawnResult huntSpawnResult{};
+    std::string activeMissionName;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -618,7 +624,10 @@ struct LiveGameApp {
     Clock::time_point lastTime = Clock::now();
     HWND hwnd = nullptr;
 
-    bool initWorld(const fs::path& inHomePath, const std::wstring& zoneName) {
+    bool initWorld(const fs::path& inHomePath,
+                   const std::wstring& zoneName,
+                   const std::wstring& requestedMission = {},
+                   std::uint64_t huntSeed = 1u) {
         homePath = inHomePath;
         activeZoneName = std::string(zoneName.begin(), zoneName.end());
         bool loadedZone = false;
@@ -680,49 +689,189 @@ struct LiveGameApp {
 
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
 
-        // Assemble authored static props/flora placements when SSM/STX corpus exists.
+        // Assemble authored static props/flora placements and animated hunt dinosaurs
+        // when SSM/STX corpus exists.
         placedModelScene = PlacedModelScene{};
+        actorPlayback = ActorPlaybackScene{};
+        huntSpawnResult = HuntSpawnResult{};
+        activeMissionName.clear();
         if (!homePath.empty() && fs::is_directory(homePath)) {
             try {
-                const auto placements = zonePlacements(*zoneMap);
-                if (!placements.empty()) {
-                    modelCorpus = buildRecursiveSsmCorpus(homePath);
-                    modelStxCorpus = buildRecursiveStxCorpus(homePath);
-                    const fs::path catPath = homePath / "catalog" / "Dino.cat";
-                    if (fs::is_regular_file(catPath)) {
-                        try {
-                            Reader catReader(catPath);
-                            dinoCatalog = std::make_unique<Catalog>(catReader);
-                        } catch (...) {
-                            dinoCatalog.reset();
+                const std::vector<ZonePlacement> rawZonePlacements = zonePlacements(*zoneMap);
+                std::vector<PlacedModelSpec> allPlacements;
+                allPlacements.reserve(rawZonePlacements.size());
+                for (const ZonePlacement& zp : rawZonePlacements) {
+                    allPlacements.push_back(toPlacedModelSpec(zp));
+                }
+                modelCorpus = buildRecursiveSsmCorpus(homePath);
+                modelStxCorpus = buildRecursiveStxCorpus(homePath);
+                const fs::path catPath = homePath / "catalog" / "Dino.cat";
+                if (fs::is_regular_file(catPath)) {
+                    try {
+                        Reader catReader(catPath);
+                        dinoCatalog = std::make_unique<Catalog>(catReader);
+                    } catch (...) {
+                        dinoCatalog.reset();
+                    }
+                }
+
+                // Optionally spawn hunt dinosaurs from Missions.sss + Dinosaurs.sss.
+                struct PendingActor {
+                    std::size_t placementIndex = 0u;
+                    std::size_t huntSpawnIndex = 0u;
+                    AnimatedActorSpec spec{};
+                };
+                std::vector<PendingActor> pendingActors;
+
+                auto findSssPath = [&](const char* lowerName) -> fs::path {
+                    std::error_code ec;
+                    for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
+                        if (ec) {
+                            break;
+                        }
+                        std::error_code stEc;
+                        const fs::file_status st = fs::symlink_status(entry.path(), stEc);
+                        if (stEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+                            continue;
+                        }
+                        if (toLowerAscii(entry.path().filename().string()) == lowerName) {
+                            return entry.path();
                         }
                     }
-                    if (!modelCorpus.entries.empty()) {
-                        PlacedModelAssemblyOptions modelOpts{};
-                        modelOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
-                        modelOpts.transform.applyNormalAnchorTransform = true;
-                        modelOpts.groupVisibility =
-                            ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
-                        modelOpts.externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
-                        modelOpts.explicitGroupSkinPolicy =
-                            ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
-                        modelOpts.missingMaterial = MissingMaterialPolicy::Skip;
-                        modelOpts.invalidPlacement = InvalidPlacementPolicy::Skip;
-                        modelOpts.useDiagnosticWhiteForUnbound = false;
-                        modelOpts.respectStexFogTag = true;
-                        modelOpts.expand5551BinaryAlpha = true;
-                        modelOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
-                        placedModelScene = assemblePlacedModels(
-                            placements,
+                    return {};
+                };
+                auto readTextBinary = [](const fs::path& p) -> std::string {
+                    std::ifstream in(p, std::ios::binary);
+                    if (!in) {
+                        return {};
+                    }
+                    return std::string(
+                        (std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+                };
+
+                const fs::path missionsPath = findSssPath("missions.sss");
+                const fs::path dinosPath = findSssPath("dinosaurs.sss");
+                if (!missionsPath.empty() && !dinosPath.empty() && !zoneMap->regions.empty()) {
+                    try {
+                        const MissionScript missions = parseMissionScript(readTextBinary(missionsPath));
+                        const DinosaurScript dinos = parseDinosaurScript(readTextBinary(dinosPath));
+                        const MissionSpec* chosenMission = nullptr;
+                        if (!requestedMission.empty()) {
+                            std::string reqAscii(requestedMission.begin(), requestedMission.end());
+                            chosenMission = missions.findMission(reqAscii);
+                        }
+                        if (!chosenMission) {
+                            const std::string lowerZone = toLowerAscii(activeZoneName);
+                            for (const MissionSpec& m : missions.missions) {
+                                const std::string lowerMap =
+                                    toLowerAscii(fs::path(m.mapName).filename().string());
+                                if (!lowerMap.empty() && lowerMap == lowerZone) {
+                                    chosenMission = &m;
+                                    break;
+                                }
+                            }
+                        }
+                        if (chosenMission) {
+                            activeMissionName = chosenMission->objectName;
+                            HuntSpawnOptions huntOpts{};
+                            huntOpts.catalog = dinoCatalog.get();
+                            huntOpts.groundSurfacePolicy =
+                                HuntGroundSurfacePolicy::StockSlotZeroHighest;
+                            huntSpawnResult = spawnHuntDinosaurs(
+                                missions,
+                                dinos,
+                                *zoneMap,
+                                chosenMission->objectName,
+                                static_cast<std::uint32_t>(huntSeed),
+                                huntOpts);
+                            for (std::size_t hi = 0u; hi < huntSpawnResult.spawns.size(); ++hi) {
+                                const HuntDinosaurSpawn& dino = huntSpawnResult.spawns[hi];
+                                if (!dino.hasResolvedGround ||
+                                    !std::isfinite(dino.pitchRadians) ||
+                                    !std::isfinite(dino.yawRadians) ||
+                                    !std::isfinite(dino.rollRadians)) {
+                                    continue;
+                                }
+                                PlacedModelSpec spec{};
+                                spec.model = dino.model;
+                                spec.kind = "dinosaur";
+                                spec.x = dino.x;
+                                spec.y = dino.y;
+                                spec.z = dino.z;
+                                spec.yawRadians = dino.yawRadians;
+                                spec.scale = dino.scale * kHuntRawScaleFactor;
+                                spec.groupSkinOverrides.reserve(dino.skinOverrides.size());
+                                for (const HuntSkinOverride& ov : dino.skinOverrides) {
+                                    spec.groupSkinOverrides.push_back(
+                                        PlacedModelGroupSkinOverride{ov.groupName, ov.textureKey});
+                                }
+                                const std::size_t pIdx = allPlacements.size();
+                                allPlacements.push_back(std::move(spec));
+
+                                AnimatedActorSpec as{};
+                                as.placementIndex = pIdx;
+                                as.rawPlacementIndex = pIdx;
+                                as.huntSpawnIndex = hi;
+                                as.actorName = dino.actorName;
+                                as.speciesName = dino.speciesName;
+                                as.isFlyer = (dino.species == DinosaurSpecies::Quetzalcoatlus);
+                                as.preferredClipName = !dino.standAnim.empty()
+                                    ? dino.standAnim
+                                    : (as.isFlyer ? std::string("fly") : std::string("stand"));
+                                pendingActors.push_back(PendingActor{pIdx, hi, std::move(as)});
+                            }
+                        }
+                    } catch (...) {
+                        huntSpawnResult = HuntSpawnResult{};
+                        pendingActors.clear();
+                    }
+                }
+
+                if (!allPlacements.empty() && !modelCorpus.entries.empty()) {
+                    PlacedModelAssemblyOptions modelOpts{};
+                    modelOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+                    modelOpts.transform.applyNormalAnchorTransform = true;
+                    modelOpts.groupVisibility =
+                        ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+                    modelOpts.externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
+                    modelOpts.explicitGroupSkinPolicy =
+                        ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+                    modelOpts.missingMaterial = MissingMaterialPolicy::Skip;
+                    modelOpts.invalidPlacement = InvalidPlacementPolicy::Skip;
+                    modelOpts.useDiagnosticWhiteForUnbound = false;
+                    modelOpts.respectStexFogTag = true;
+                    modelOpts.expand5551BinaryAlpha = true;
+                    modelOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+                    placedModelScene = assemblePlacedModels(
+                        allPlacements,
+                        modelCorpus,
+                        modelStxCorpus,
+                        modelOpts,
+                        dinoCatalog.get(),
+                        nullptr);
+
+                    if (!pendingActors.empty() && !placedModelScene.batches.empty()) {
+                        std::vector<AnimatedActorSpec> actorSpecs;
+                        actorSpecs.reserve(pendingActors.size());
+                        for (PendingActor& pa : pendingActors) {
+                            actorSpecs.push_back(std::move(pa.spec));
+                        }
+                        ActorLightingParams actorLighting{};
+                        actorLighting.toLightDirection = Point{0.35f, 0.85f, 0.35f};
+                        actorLighting.diffuseRgb = {1.0f, 0.98f, 0.92f};
+                        actorLighting.ambientRgb = {0.58f, 0.62f, 0.66f};
+                        actorLighting.diffuseWeight = 0.42f;
+                        actorPlayback = ActorPlaybackScene::build(
+                            placedModelScene,
                             modelCorpus,
-                            modelStxCorpus,
-                            modelOpts,
-                            dinoCatalog.get(),
-                            nullptr);
+                            actorSpecs,
+                            actorLighting);
                     }
                 }
             } catch (...) {
                 placedModelScene = PlacedModelScene{};
+                actorPlayback = ActorPlaybackScene{};
             }
         }
         return true;
@@ -853,6 +1002,8 @@ struct LiveGameApp {
         initCtx.placedModelInstances = placedModelScene.stats.assembledPlacements;
         initCtx.placedModelBatches = placedModelScene.batches.size();
         initCtx.loadedModelTextures = loadedModelTextures;
+        initCtx.actorInstances = actorPlayback.actorCount();
+        initCtx.actorBatches = actorPlayback.totalBatchCount();
         initCtx.skyboxStem = skyboxStem;
         initCtx.activeZoneName = activeZoneName;
 
@@ -890,7 +1041,7 @@ struct LiveGameApp {
             rawDtSeconds,
             tickInput,
             focused,
-            [&](const GameLoopFrameContext& /*ctx*/) {
+            [&](const GameLoopFrameContext& ctx) {
                 if (FAILED(swapChain.beginFrame(config.clearColor))) {
                     return;
                 }
@@ -975,6 +1126,33 @@ struct LiveGameApp {
                         nullptr,
                         true);
                 }
+
+                // Animated hunt dinosaur actors (opaque + alpha-test, then alpha-blend).
+                if (!actorPlayback.empty()) {
+                    if (ctx.simDtSeconds > 0.0) {
+                        actorPlayback.advance(ctx.simDtSeconds);
+                    }
+                    actorPlayback.updateFrame(
+                        view.matrices.viewProjection,
+                        wf.cameraPose.eye,
+                        nullptr);
+                    (void)d3d11::submitAnimatedActorPass(
+                        submitter,
+                        passTarget,
+                        actorPlayback,
+                        placedModelGpuCache,
+                        ModelPassFilter::OpaqueAndAlphaTest,
+                        nullptr,
+                        true);
+                    (void)d3d11::submitAnimatedActorPass(
+                        submitter,
+                        passTarget,
+                        actorPlayback,
+                        placedModelGpuCache,
+                        ModelPassFilter::AlphaBlendOnly,
+                        nullptr,
+                        true);
+                }
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
@@ -988,6 +1166,7 @@ struct LiveGameApp {
 
     void shutdown() {
         stepper.shutdown();
+        actorPlayback = ActorPlaybackScene{};
         placedModelGpuCache.reset();
         loadedModelTextures = 0u;
         for (auto& faceSrv : skyboxFaceSrvs) {
@@ -1083,7 +1262,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& cli) {
     LiveGameApp app;
     const fs::path homePath = locateHomeDirectory(cli.homeOverride);
-    if (!app.initWorld(homePath, cli.zoneName)) {
+    if (!app.initWorld(homePath, cli.zoneName, cli.missionName, cli.huntSeed)) {
         return 1;
     }
 
