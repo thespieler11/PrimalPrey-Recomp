@@ -18367,6 +18367,280 @@ void testSettingsPresetsDiffParityAndIniRoundTrip() {
     CHECK(approxEq(parsed.display.farClip, 8500.0f, 1e-2f));
 }
 
+void testCliFlagFormParityAndStartupSummaryPresetDisplay() {
+    using namespace pp::app;
+
+    // 1. --flag=value vs --flag value parity for --width/--height/--refresh/--mode/--fov/--fps-cap/--preset.
+    {
+        const char* modes[3] = {"windowed", "borderless", "fullscreen"};
+        const DisplayMode expectedModes[3] = {
+            DisplayMode::Windowed,
+            DisplayMode::BorderlessFullscreen,
+            DisplayMode::ExclusiveFullscreen,
+        };
+
+        for (int i = 0; i < 3; ++i) {
+            const char* eqArgv[] = {
+                "app_shell",
+                "--width=1920",
+                "--height=1080",
+                "--refresh=144",
+                i == 0 ? "--mode=windowed" : (i == 1 ? "--mode=borderless" : "--mode=fullscreen"),
+                "--fov=72.5",
+                "--fps-cap=120",
+                "--preset=high_refresh_competitive",
+                "--no-vsync",
+            };
+            const char* spArgv[] = {
+                "app_shell",
+                "--width", "1920",
+                "--height", "1080",
+                "--refresh", "144",
+                "--mode", modes[i],
+                "--fov", "72.5",
+                "--fps-cap", "120",
+                "--preset", "high_refresh_competitive",
+                "--no-vsync",
+            };
+
+            const ShellCliArgs eqArgs = parseShellCliArgs(9, eqArgv);
+            const ShellCliArgs spArgs = parseShellCliArgs(16, spArgv);
+            CHECK(eqArgs.ok && spArgs.ok);
+            CHECK(eqArgs.width == spArgs.width && *eqArgs.width == 1920);
+            CHECK(eqArgs.height == spArgs.height && *eqArgs.height == 1080);
+            CHECK(eqArgs.refreshHz == spArgs.refreshHz && *eqArgs.refreshHz == 144);
+            CHECK(eqArgs.displayMode == spArgs.displayMode && *eqArgs.displayMode == expectedModes[i]);
+            CHECK(eqArgs.fovDegrees.has_value() && spArgs.fovDegrees.has_value());
+            CHECK(approxEq(*eqArgs.fovDegrees, *spArgs.fovDegrees, 1e-5f));
+            CHECK(approxEq(*eqArgs.fovDegrees, 72.5f, 1e-5f));
+            CHECK(eqArgs.fpsCap == spArgs.fpsCap && *eqArgs.fpsCap == 120);
+            CHECK(eqArgs.preset == spArgs.preset && *eqArgs.preset == ShellSettingsPreset::HighRefreshCompetitive);
+            CHECK(eqArgs.vsync == spArgs.vsync && *eqArgs.vsync == false);
+
+            ShellHostSession eqSession;
+            ShellHostSession spSession;
+            const auto eqRes = initializeShellHost(eqSession, 9, eqArgv);
+            const auto spRes = initializeShellHost(spSession, 16, spArgv);
+            CHECK(eqRes.ok && !eqRes.exitEarly);
+            CHECK(spRes.ok && !spRes.exitEarly);
+            CHECK(eqRes.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+            CHECK(eqRes.effectivePresetName == "high_refresh_competitive");
+            CHECK(eqRes.effectiveFpsCap == 120);
+            CHECK(eqRes.startupSummary == spRes.startupSummary);
+
+            const std::string expectedDisp = formatDisplaySummaryLine(eqSession.controller.shell().display());
+            CHECK(eqRes.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+            CHECK(eqRes.startupSummary.find(expectedDisp) != std::string::npos);
+            CHECK(eqRes.startupSummary.find("fpsCap=120") != std::string::npos);
+        }
+    }
+
+    // 2. Default preset (no --preset flag) still reports preset=default and canonical display summary.
+    {
+        const char* argv[] = {"app_shell", "--width=1600", "--height=900", "--refresh=60", "--fov=60", "--fps-cap=0"};
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::Default);
+        CHECK(res.effectivePresetName == "default");
+        const std::string expectedDisp = formatDisplaySummaryLine(session.controller.shell().display());
+        CHECK(res.startupSummary.find("preset=default") != std::string::npos);
+        CHECK(res.startupSummary.find(expectedDisp) != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=0") != std::string::npos);
+    }
+}
+
+void testHudWeaponSlotBarAndStatusLineAcrossDevicesAndRebinds() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_rebind_hunt";
+    entry.selection.title = "HUD Rebind Hunt";
+    entry.selection.zoneFile = "hud.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    // Rebind weapon slot 1 (KB=Q, Pad=North) and slot 2 (KB=None, Pad=West) and distinct Pause/Cancel (F/Escape, Start/East).
+    auto& bindings = driver.controller().shell().controls().bindings();
+    bindings.bindKey(AppAction::Slot1, AppKey::Q, false);
+    bindings.bindKey(AppAction::Slot1, AppKey::None, true);
+    bindings.bindPad(AppAction::Slot1, AppPadBtn::North);
+
+    bindings.bindKey(AppAction::Slot2, AppKey::None, false);
+    bindings.bindKey(AppAction::Slot2, AppKey::None, true);
+    bindings.bindMouse(AppAction::Slot2, AppMouseBtn::None);
+    bindings.bindPad(AppAction::Slot2, AppPadBtn::West);
+
+    bindings.bindKey(AppAction::Pause, AppKey::F, false);
+    bindings.bindKey(AppAction::Pause, AppKey::None, true);
+    bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+
+    bindings.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    bindings.bindKey(AppAction::Cancel, AppKey::None, true);
+    bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+
+    // 1. LiveHunt weapon slot prompt hints & bar across KeyboardMouse, Gamepad, and Auto.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    const auto kbLive = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto padLive = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    const auto autoSlots = buildWeaponSlotPromptHints(bindings, PromptDeviceFamily::Auto);
+    CHECK(kbLive.weaponSlotHints.size() == 6);
+    CHECK(padLive.weaponSlotHints.size() == 6);
+    CHECK(kbLive.weaponSlotHints[0].preferredLabel == "Q");
+    CHECK(kbLive.weaponSlotHints[1].preferredLabel == "Unbound");
+    CHECK(padLive.weaponSlotHints[0].preferredLabel == "Y");
+    CHECK(padLive.weaponSlotHints[1].preferredLabel == "X");
+    CHECK(autoSlots[0].preferredLabel == "Q");
+    CHECK(autoSlots[1].preferredLabel == "X");
+    CHECK(kbLive.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+    CHECK(kbLive.weaponSlotBarText.find("[Unbound] 2") != std::string::npos);
+    CHECK(padLive.weaponSlotBarText.find("[Y] 1") != std::string::npos);
+    CHECK(padLive.weaponSlotBarText.find("[X] 2") != std::string::npos);
+
+    const std::string liveStatus = formatShellHudStatusLine(kbLive);
+    CHECK(liveStatus.find("state=LiveHunt") != std::string::npos);
+    CHECK(liveStatus.find("settings=closed/clean") != std::string::npos);
+    CHECK(liveStatus.find(formatDisplaySummaryLine(kbLive.display)) != std::string::npos);
+
+    // 2. PauseMenu + settings overlay open with distinct Pause/Cancel bindings, clean then dirty.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().activateMenuItemId("settings"));
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shouldSuppressPauseToggle());
+    CHECK(!driver.controller().pauseAndCancelShareBinding());
+
+    const auto kbPauseClean = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto padPauseClean = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(kbPauseClean.pauseToggleSuppressed);
+    CHECK(kbPauseClean.promptBarText.find("[Esc] Close") != std::string::npos);
+    CHECK(kbPauseClean.promptBarText.find("[F] Pause (Suppressed)") != std::string::npos);
+    CHECK(padPauseClean.promptBarText.find("[B] Close") != std::string::npos);
+    CHECK(padPauseClean.promptBarText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbPauseClean.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+    const std::string cleanStatus = formatShellHudStatusLine(kbPauseClean);
+    CHECK(cleanStatus.find("settings=open/clean") != std::string::npos);
+    CHECK(cleanStatus.find("pending=[") == std::string::npos);
+
+    // Dirty the working settings model.
+    driver.settingsModel().syncFromShell(driver.controller().shell());
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const auto kbPauseDirty = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto padPauseDirty = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(kbPauseDirty.settingsDirty);
+    CHECK(!kbPauseDirty.settingsDiffSummary.empty());
+    CHECK(kbPauseDirty.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+    CHECK(padPauseDirty.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(padPauseDirty.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+    const std::string dirtyStatus = formatShellHudStatusLine(kbPauseDirty);
+    CHECK(dirtyStatus.find("settings=open/dirty") != std::string::npos);
+    CHECK(dirtyStatus.find("pending=[") != std::string::npos);
+    CHECK(dirtyStatus.find(formatDisplaySummaryLine(kbPauseDirty.display)) != std::string::npos);
+}
+
+void testLoadingCoordinatorGuardsAndAudioCueHistoryShrink() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ContractCatalogEntry c{};
+    c.selection.contractId = "load_guard_cues";
+    c.selection.title = "Load Guard Cues";
+    c.selection.zoneFile = "guard.zon";
+
+    ShellSessionDriver driver;
+    driver.controller().setCatalog({c});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(8);
+    tracker.reset(driver);
+
+    // 1. Failure rollback from CatalogAssets.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    const auto sLoad1 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sLoad1);
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(driver.loader().advanceStage(driver.controller()));
+    CHECK(driver.loader().stage() == LoadStage::CatalogAssets);
+    const auto sStage1 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sStage1);
+    CHECK(driver.failLoad("missing dino catalog"));
+    const auto sFail1 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto fail1Cues = tracker.collectAndRecord(driver, sFail1);
+    CHECK(fail1Cues.size() >= 2);
+    CHECK(fail1Cues[0].id == ShellAudioCueId::StateEnterBriefing);
+    CHECK(fail1Cues[1].id == ShellAudioCueId::LoadFailed);
+    CHECK(fail1Cues[1].detail == "missing dino catalog");
+
+    // 2. Failure rollback from SessionEntities.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    const auto sLoad2 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sLoad2);
+    CHECK(driver.loader().advanceStage(driver.controller())); // CatalogAssets
+    CHECK(driver.loader().advanceStage(driver.controller())); // SessionEntities
+    CHECK(driver.loader().stage() == LoadStage::SessionEntities);
+    CHECK(driver.failLoad("entity spawn error"));
+    const auto sFail2 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto fail2Cues = tracker.collectAndRecord(driver, sFail2);
+    CHECK(fail2Cues.size() >= 2);
+    CHECK(fail2Cues[0].id == ShellAudioCueId::StateEnterBriefing);
+    CHECK(fail2Cues[1].id == ShellAudioCueId::LoadFailed);
+    CHECK(fail2Cues[1].detail == "entity spawn error");
+
+    // 3. Full advanceStage progression + repeated completion guards.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    const auto sLoad3 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(driver, sLoad3);
+    CHECK(driver.loader().advanceStage(driver.controller())); // CatalogAssets
+    CHECK(driver.loader().advanceStage(driver.controller())); // SessionEntities
+    CHECK(driver.loader().advanceStage(driver.controller())); // Finalize
+    CHECK(driver.loader().stage() == LoadStage::Finalize);
+    CHECK(driver.loader().advanceStage(driver.controller())); // Completed -> LiveHunt
+    CHECK(driver.loader().stage() == LoadStage::Completed);
+    CHECK(driver.loader().isCompleted());
+    CHECK(!driver.loader().isActive());
+    CHECK(approxEq(driver.loader().progress(), 1.0f, 1e-6f));
+
+    // Repeated advanceStage/complete/fail after completion must all return false without changing state.
+    CHECK(!driver.loader().advanceStage(driver.controller()));
+    CHECK(!driver.loader().complete(driver.controller()));
+    CHECK(!driver.loader().fail(driver.controller(), "late error"));
+    CHECK(driver.loader().stage() == LoadStage::Completed);
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    const auto sDone = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto doneCues = tracker.collectAndRecord(driver, sDone);
+    CHECK(doneCues.size() >= 2);
+    CHECK(doneCues[0].id == ShellAudioCueId::StateEnterLiveHunt);
+    CHECK(doneCues[1].id == ShellAudioCueId::LoadCompleted);
+
+    // 4. Shrinking maxHistory preserves newest cues in order and keeps formatting stable.
+    CHECK(tracker.history().size() == 8);
+    const std::string newestName = shellAudioCueName(tracker.history().back().id);
+    const std::vector<ShellAudioCueEvent> expectedLast3(
+        tracker.history().end() - 3, tracker.history().end());
+
+    tracker.setMaxHistory(3);
+    CHECK(tracker.history().size() == 3);
+    CHECK(formatShellAudioCueHistory(tracker.history()) == formatShellAudioCueHistory(expectedLast3));
+
+    tracker.setMaxHistory(1);
+    CHECK(tracker.history().size() == 1);
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) == newestName);
+
+    tracker.setMaxHistory(0);
+    CHECK(tracker.history().empty());
+    CHECK(formatShellAudioCueHistory(tracker.history()).empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -18557,6 +18831,9 @@ int main(int argc, char** argv) {
             testWin32DisplayFallbackOrderAndMixedRefreshBppRejection();
             testMenuNavDisabledWrapBlurAndPauseCancelRebindSuppression();
             testSettingsPresetsDiffParityAndIniRoundTrip();
+            testCliFlagFormParityAndStartupSummaryPresetDisplay();
+            testHudWeaponSlotBarAndStatusLineAcrossDevicesAndRebinds();
+            testLoadingCoordinatorGuardsAndAudioCueHistoryShrink();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

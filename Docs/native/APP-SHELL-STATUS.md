@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5550` (`Run-AppShell.ps1 -Action build -Num 5550`): `Exit=0`, `11.08s`.
-- Full CTest `5551` (`Run-AppShell.ps1 -Action test -Num 5551`): `Exit=0`, `81/81` tests passed (`100%`, `21.29s` elapsed / `21.23s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5553` (`Run-AppShell.ps1 -Action build -Num 5553`): `Exit=0`, `10.78s`.
+- Full CTest `5554` (`Run-AppShell.ps1 -Action test -Num 5554`): `Exit=0`, `81/81` tests passed (`100%`, `20.25s` elapsed / `20.19s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_host_entry.hpp` + `shell_cli_args.hpp` test verifying `--flag=value` vs `--flag value` parity for `--width`/`--height`/`--refresh`/`--mode`/`--fov`/`--fps-cap` and confirming `startupSummary` reports both effective preset and canonical `formatDisplaySummaryLine(...)`.
-2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `buildWeaponSlotPromptHints` / `formatWeaponSlotPromptBar` and `formatShellHudStatusLine` across `KeyboardMouse` and `Gamepad` families when `Pause`/`Cancel` are rebound and `settingsDirty` is toggled.
-3. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying repeated `advanceStage` completion guards, stage-specific failure rollback cues, and `formatShellAudioCueHistory` stability when `setMaxHistory` shrinks after cues are already queued.
+1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `formatShutdownSummary` across `savedSettings` / `persistRequested` combinations when `WM_DISPLAYCHANGE` and `WM_SIZE` arrive right before `WM_CLOSE`.
+2. Add a `field_session_bridge.hpp` + `zone_walk_session` test verifying multi-step frame look/reload/`zoomDelta` single-consumption invariants and `InterpolationAlpha` clamping when `dt` spikes during a `60Hz -> 240Hz` refresh switch.
+3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying `filterContractsBySpecies` and `filterTrophyHunts` combined edge cases alongside `formatBriefingCardText` / `formatTrophyCardText` formatting when optional fields (time limit, target species, rewards) are zero or empty.
