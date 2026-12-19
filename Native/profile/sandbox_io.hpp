@@ -118,6 +118,12 @@ inline bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
+inline bool sameExistingPath(const std::filesystem::path& a,
+                             const std::filesystem::path& b) noexcept {
+    std::error_code ec;
+    return std::filesystem::equivalent(a, b, ec) && !ec;
+}
+
 inline std::string_view trimAscii(std::string_view s) noexcept {
     while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) {
         s.remove_prefix(1);
@@ -2817,13 +2823,25 @@ public:
         if (oldFile == newFile) {
             return true;
         }
+        const auto oldPath = root_.resolveNested({kConfigBackupsDirName, oldFile});
         const auto target = root_.resolveNested({kConfigBackupsDirName, newFile});
         std::error_code ec;
         if (std::filesystem::is_directory(target, ec) && !ec) {
             throw std::runtime_error("config backup target is a directory: " + newFile);
         }
+        if (detail::sameExistingPath(oldPath, target)) {
+            // Case-only rename on a case-insensitive filesystem: rename in place
+            // without deleting the source path (which refers to the same file).
+            std::filesystem::rename(oldPath, target, ec);
+            if (ec) {
+                throw std::runtime_error("failed to rename config backup '" +
+                                         std::string(oldName) + "' to '" +
+                                         std::string(newName) + "': " + ec.message());
+            }
+            return true;
+        }
         root_.writeTextFileAtomic(target, serialized);
-        root_.removeFileIfExists(root_.resolveNested({kConfigBackupsDirName, oldFile}));
+        root_.removeFileIfExists(oldPath);
         return true;
     }
 
@@ -2906,7 +2924,9 @@ public:
         if (!std::filesystem::is_directory(srcDir, ec) || ec) {
             return false;
         }
-        if (sourceName != destName && profileExists(destName)) {
+        const auto dstDir = root_.resolveNested({"profiles", destName});
+        const bool sameDir = sourceName == destName || detail::sameExistingPath(srcDir, dstDir);
+        if (!sameDir && profileExists(destName)) {
             throw std::runtime_error("destination profile already exists: " + std::string(destName));
         }
 
@@ -2915,7 +2935,7 @@ public:
         if (auto prefsText = root_.readTextFileIfExists(
                 root_.resolveNested({"profiles", sourceName, kDinoPrefsFileName}))) {
             SaveScript prefs = parseSaveScript(*prefsText);
-            if (sourceName != destName && getLastSetValue(prefs, "hunter_name").has_value()) {
+            if (!sameDir && getLastSetValue(prefs, "hunter_name").has_value()) {
                 upsertSetRecord(prefs, "hunter_name", destName, true);
             }
             prefsSerialized = serializeSaveScript(prefs);
@@ -2936,11 +2956,10 @@ public:
             markerPayloads.emplace_back(base, serializeEpisodeMarker(parsed));
         }
 
-        if (sourceName == destName) {
+        if (sameDir) {
             return true;
         }
 
-        const auto dstDir = root_.resolveNested({"profiles", destName});
         const auto dstPrefsPath = root_.resolveNested({"profiles", destName, kDinoPrefsFileName});
         const auto dstTrophiesPath = root_.resolveNested({"profiles", destName, kTrophiesFileName});
         auto requireNotDir = [](const std::filesystem::path& target) {
@@ -2980,7 +2999,9 @@ public:
         if (!std::filesystem::is_directory(oldDir, ec) || ec) {
             return false;
         }
-        if (oldName != newName && profileExists(newName)) {
+        const auto newDir = root_.resolveNested({"profiles", newName});
+        const bool sameDir = oldName == newName || detail::sameExistingPath(oldDir, newDir);
+        if (!sameDir && profileExists(newName)) {
             throw std::runtime_error("destination profile already exists: " + std::string(newName));
         }
 
@@ -3010,7 +3031,6 @@ public:
             return true;
         }
 
-        const auto newDir = root_.resolveNested({"profiles", newName});
         std::filesystem::rename(oldDir, newDir, ec);
         if (ec) {
             throw std::runtime_error("failed to rename profile '" + std::string(oldName) +
@@ -3181,8 +3201,8 @@ public:
             return false;
         }
         const auto dstDir = root_.resolveNested({kProfileBackupsDirName, destName});
-        if (sourceName == destName) {
-            // Still validate known artifacts when self-copying.
+        if (sourceName == destName || detail::sameExistingPath(srcDir, dstDir)) {
+            // Still validate known artifacts when self-copying (including case-only on Windows).
             if (auto prefsText = root_.readTextFileIfExists(srcDir / kDinoPrefsFileName)) {
                 (void)parseSaveScript(*prefsText);
             }
@@ -3211,7 +3231,9 @@ public:
         if (!std::filesystem::is_directory(oldDir, ec) || ec) {
             return false;
         }
-        if (oldName != newName && profileBackupExists(newName)) {
+        const auto newDir = root_.resolveNested({kProfileBackupsDirName, newName});
+        const bool sameDir = oldName == newName || detail::sameExistingPath(oldDir, newDir);
+        if (!sameDir && profileBackupExists(newName)) {
             throw std::runtime_error("destination profile backup already exists: " +
                                      std::string(newName));
         }
@@ -3232,7 +3254,6 @@ public:
             return true;
         }
 
-        const auto newDir = root_.resolveNested({kProfileBackupsDirName, newName});
         std::filesystem::rename(oldDir, newDir, ec);
         if (ec) {
             throw std::runtime_error("failed to rename profile backup '" + std::string(oldName) +

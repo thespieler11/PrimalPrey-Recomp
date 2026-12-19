@@ -18855,6 +18855,45 @@ void testDiffAndSessionBridgeCaseInsensitive() {
                 "bridge-ci: equippedEquipmentIds deduped case-insensitively first-wins");
 }
 
+void testSandboxStoreCaseOnlyCopyAndRename() {
+    ScopedTempDir tmp("store-case-only");
+    pp::profile::SandboxProfileStore store(pp::profile::SandboxRoot::fromPath(tmp.dir));
+
+    // Config backup case-only rename must not delete the backup file on case-insensitive FS.
+    pp::profile::GameConfig cfg;
+    cfg.setLastHunter("Alice");
+    cfg.setFov(75);
+    store.saveConfig(cfg);
+    pp::require(store.backupConfig("Default"), "case-only: backupConfig Default");
+    pp::require(store.renameConfigBackup("Default", "default"),
+                "case-only: renameConfigBackup Default->default");
+    const auto reloadedCfgBackup = store.loadConfigBackup("default");
+    pp::require(reloadedCfgBackup.has_value() && reloadedCfgBackup->lastHunter() == "Alice",
+                "case-only: renamed config backup preserved with contents");
+
+    // Profile case-only copy & rename must succeed without false "already exists" errors.
+    pp::SaveScript prefs;
+    pp::profile::upsertSetRecord(prefs, "hunter_name", "Alice", true);
+    store.saveDinoPrefs("Alice", prefs);
+    pp::require(store.copyProfile("Alice", "alice"), "case-only: copyProfile Alice->alice");
+    pp::require(store.profileExists("Alice"), "case-only: profile still exists after copy");
+    pp::require(store.renameProfile("Alice", "alice"), "case-only: renameProfile Alice->alice");
+    const auto reloadedPrefs = store.loadDinoPrefs("alice");
+    pp::require(reloadedPrefs.has_value() &&
+                    pp::profile::getLastSetValue(*reloadedPrefs, "hunter_name") == "alice",
+                "case-only: renamed profile updated hunter_name");
+
+    // Profile backup case-only copy & rename must succeed cleanly and keep artifacts intact.
+    pp::require(store.backupProfile("alice", "Snap"), "case-only: backupProfile Snap");
+    pp::require(store.copyProfileBackup("Snap", "snap"), "case-only: copyProfileBackup Snap->snap");
+    pp::require(store.renameProfileBackup("Snap", "snap"),
+                "case-only: renameProfileBackup Snap->snap");
+    const auto backupPrefs = store.loadProfileBackupDinoPrefs("snap");
+    pp::require(backupPrefs.has_value() &&
+                    pp::profile::getLastSetValue(*backupPrefs, "hunter_name") == "alice",
+                "case-only: renamed profile backup preserved with artifacts");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -19034,6 +19073,7 @@ int main(int argc, char** argv) {
         testCareerFlowCaseInsensitiveMutations();
         testProfileAdapterCaseInsensitiveDedupAndCanonicalization();
         testDiffAndSessionBridgeCaseInsensitive();
+        testSandboxStoreCaseOnlyCopyAndRename();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
