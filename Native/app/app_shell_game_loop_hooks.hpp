@@ -45,6 +45,10 @@ public:
         : config_(config),
           controls_(config.sensitivity),
           display_(sanitizeDisplayConfig(config.display)) {
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
     }
 
@@ -59,6 +63,20 @@ public:
     WindowPumpResult routeWindowMessage(std::uint32_t msg,
                                         std::uintptr_t wParam,
                                         std::intptr_t lParam) noexcept {
+        // Intercept Alt+Enter so it toggles Windowed <-> BorderlessFullscreen
+        // instead of leaking as AppKey::Enter / menu Confirm.
+        if (msg == win32_msg::kSysKeyDown && wParam == 0x0Du &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            WindowPumpResult res{};
+            res.handled = true;
+            const bool isRepeat =
+                (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 30)) != 0u;
+            if (!isRepeat) {
+                toggleFullscreenBorderless();
+            }
+            return res;
+        }
+
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
         if (res.closeRequested || res.destroyReceived) {
             quitRequested_ = true;
@@ -119,6 +137,29 @@ public:
         pauseTogglePending_ = false;
         return toggled;
     }
+    bool consumeFullscreenToggle() noexcept {
+        const bool toggled = fullscreenTogglePending_;
+        fullscreenTogglePending_ = false;
+        return toggled;
+    }
+    void toggleFullscreenBorderless() noexcept {
+        DisplayConfig next = display_;
+        if (next.mode == DisplayMode::Windowed) {
+            if (next.width > 0 && next.height > 0) {
+                savedWindowedWidth_ = next.width;
+                savedWindowedHeight_ = next.height;
+            }
+            next.mode = DisplayMode::BorderlessFullscreen;
+        } else {
+            next.mode = DisplayMode::Windowed;
+            if (savedWindowedWidth_ > 0 && savedWindowedHeight_ > 0) {
+                next.width = savedWindowedWidth_;
+                next.height = savedWindowedHeight_;
+            }
+        }
+        setDisplay(next);
+        fullscreenTogglePending_ = true;
+    }
     bool quitRequested() const noexcept { return quitRequested_; }
     bool isMinimized() const noexcept { return minimized_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
@@ -138,6 +179,10 @@ public:
 
     void setDisplay(const DisplayConfig& display) noexcept {
         display_ = sanitizeDisplayConfig(display);
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
     }
 
@@ -176,9 +221,10 @@ public:
             DisplayConfig next = display_;
             next.width = static_cast<std::int32_t>(ctx.viewportWidth);
             next.height = static_cast<std::int32_t>(ctx.viewportHeight);
-            display_ = sanitizeDisplayConfig(next);
+            setDisplay(next);
+        } else {
+            frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         }
-        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
         pauseTogglePending_ = false;
         quitRequested_ = false;
@@ -195,6 +241,10 @@ public:
         next.width = static_cast<std::int32_t>(width);
         next.height = static_cast<std::int32_t>(height);
         display_ = sanitizeDisplayConfig(next);
+        if (display_.mode == DisplayMode::Windowed && display_.width > 0 && display_.height > 0) {
+            savedWindowedWidth_ = display_.width;
+            savedWindowedHeight_ = display_.height;
+        }
         windowPump_.resetCursorAnchor();
     }
 
@@ -400,6 +450,9 @@ private:
     bool minimized_ = false;
     bool paused_ = false;
     bool pauseTogglePending_ = false;
+    bool fullscreenTogglePending_ = false;
+    std::int32_t savedWindowedWidth_ = 1280;
+    std::int32_t savedWindowedHeight_ = 720;
     bool quitRequested_ = false;
     bool cursorClipped_ = false;
 #ifdef _WIN32

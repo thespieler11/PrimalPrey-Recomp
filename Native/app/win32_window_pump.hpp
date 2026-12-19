@@ -15,7 +15,9 @@ namespace pp::app {
 namespace win32_window_msg {
 #ifdef _WIN32
 inline constexpr std::uint32_t kDestroy = WM_DESTROY;
+inline constexpr std::uint32_t kActivate = WM_ACTIVATE;
 inline constexpr std::uint32_t kSize = WM_SIZE;
+inline constexpr std::uintptr_t kActivateInactive = WA_INACTIVE;
 inline constexpr std::uintptr_t kSizeRestored = SIZE_RESTORED;
 inline constexpr std::uintptr_t kSizeMinimized = SIZE_MINIMIZED;
 inline constexpr std::uintptr_t kSizeMaximized = SIZE_MAXIMIZED;
@@ -28,7 +30,9 @@ inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #endif
 #else
 inline constexpr std::uint32_t kDestroy = 0x0002u;
+inline constexpr std::uint32_t kActivate = 0x0006u;
 inline constexpr std::uint32_t kSize = 0x0005u;
+inline constexpr std::uintptr_t kActivateInactive = 0u;
 inline constexpr std::uintptr_t kSizeRestored = 0u;
 inline constexpr std::uintptr_t kSizeMinimized = 1u;
 inline constexpr std::uintptr_t kSizeMaximized = 2u;
@@ -119,6 +123,18 @@ public:
             res.handled = true;
             res.destroyReceived = true;
             return res;
+
+        case win32_window_msg::kActivate: {
+            const std::uint32_t activeState = static_cast<std::uint32_t>(wParam & 0xFFFFu);
+            const bool isMinimized = ((wParam >> 16) & 0xFFFFu) != 0u;
+            if (activeState == win32_window_msg::kActivateInactive || isMinimized) {
+                accumulator_.handleMessage(win32_msg::kKillFocus, 0, 0);
+            } else {
+                accumulator_.handleMessage(win32_msg::kSetFocus, 0, 0);
+            }
+            res.handled = true;
+            return res;
+        }
 
         case win32_window_msg::kSize:
             res.handled = true;

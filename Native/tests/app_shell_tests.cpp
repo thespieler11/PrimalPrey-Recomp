@@ -32620,6 +32620,85 @@ static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
     CHECK(!hook.isCursorClipped());
 }
 
+void testAppShellGameLoopHooksActivateAndAltEnter() {
+    using namespace pp;
+    using namespace pp::app;
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableXInput = false;
+    cfg.enableRawMouse = false;
+    cfg.enableCursorClip = true;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+
+    AppShellGameLoopHooks hook(cfg);
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.startInPlaying = true;
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+    CHECK(stepper.initialize(loopCfg));
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // WM_ACTIVATE active -> focused, gameplay works and cursor clips.
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0); // WA_ACTIVE
+    CHECK(hook.windowPump().isFocused());
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.isCursorClipped());
+
+    // WM_ACTIVATE inactive (Alt-Tab) -> clears held keys, releases input & unclips cursor.
+    hook.routeWindowMessage(win32_window_msg::kActivate, win32_window_msg::kActivateInactive, 0);
+    CHECK(!hook.windowPump().isFocused());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward == 0.0f);
+
+    // WM_ACTIVATE with HIWORD(wParam) != 0 (minimized) must NOT restore focus.
+    hook.routeWindowMessage(win32_window_msg::kActivate, (1u << 16) | 1u, 0);
+    CHECK(!hook.windowPump().isFocused());
+
+    // Non-minimized WM_ACTIVATE restores focus cleanly.
+    hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
+    CHECK(hook.windowPump().isFocused());
+
+    // Alt+Enter (WM_SYSKEYDOWN, VK_RETURN, Alt bit 29) toggles Windowed <-> BorderlessFullscreen
+    // without leaking AppKey::Enter / confirmPressed.
+    const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
+    const std::intptr_t altRepeat = static_cast<std::intptr_t>(
+        (std::uintptr_t{1} << 29) | (std::uintptr_t{1} << 30));
+    const auto r1 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
+    CHECK(r1.handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(!hook.consumeFullscreenToggle());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!hook.lastSnapshot().confirmPressed);
+
+    // Auto-repeat Alt+Enter must be swallowed without toggling back.
+    const auto r2 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altRepeat);
+    CHECK(r2.handled);
+    CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
+    CHECK(!hook.consumeFullscreenToggle());
+
+    // Second non-repeat Alt+Enter restores Windowed 1280x720.
+    hook.onResize(1920u, 1080u); // simulate borderless monitor resize
+    const auto r3 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
+    CHECK(r3.handled);
+    CHECK(hook.display().mode == DisplayMode::Windowed);
+    CHECK(hook.display().width == 1280);
+    CHECK(hook.display().height == 720);
+    CHECK(hook.consumeFullscreenToggle());
+
+    stepper.shutdown();
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32950,6 +33029,7 @@ int main(int argc, char** argv) {
             testWin32WindowAdapterFullscreenBorderlessToggle();
             testAppShellGameLoopHooksGameplayAndPauseRelease();
             testAppShellGameLoopHooksWindowInputMenuAndHunt();
+            testAppShellGameLoopHooksActivateAndAltEnter();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
