@@ -1075,6 +1075,35 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.shouldQuit());
     }
 
+    // Corpus CLI --contract mixed-case + whitespace trimming through both
+    // initializeShellHost and AppShellWin32Host::startup.
+    {
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const char* argv[] = {
+            "app_shell_corpus",
+            "--contract", "  mIsSiOn11 \t",
+            "--sss", sssArg.c_str(),
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+
+        ShellHostSession hostSession;
+        const ShellHostStartupResult initRes = initializeShellHost(hostSession, argc, argv);
+        CHECK(initRes.ok);
+        CHECK(initRes.selectedInitialContract);
+        CHECK(hostSession.cli.initialContractId == "mIsSiOn11");
+        CHECK(hostSession.controller.shell().router().state() == AppState::ContractBriefing);
+        CHECK(hostSession.controller.shell().router().selectedContract().contractId == "Mission11");
+        CHECK(shutdownShellHost(hostSession, false));
+
+        AppShellWin32Host host;
+        const ShellHostStartupResult winRes = host.startup(argc, argv);
+        CHECK(winRes.ok);
+        CHECK(winRes.selectedInitialContract);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(host.driver().controller().shell().router().selectedContract().contractId == "Mission11");
+        CHECK(host.shutdown(false));
+    }
+
     // Corpus Win32 message teardown test: WM_SIZE + WM_DISPLAYCHANGE + WM_CLOSE
     // followed by shutdown(true) persisting updated display settings to INI.
     {
@@ -26884,6 +26913,86 @@ void testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases() {
         const RawFrameInput whUp = acc.consumeFrameInput();
         CHECK(whUp.hasMouse(AppMouseBtn::WheelUp));
         CHECK(std::abs(acc.wheelDeltaRemainder()) < win32_msg::kWheelDelta);
+    }
+
+    // 5. CLI whitespace-only path/contract rejection, trimming, and Windows paths with spaces.
+    {
+        const char* blankSettings[] = {"app_shell", "--settings", "   \t "};
+        CHECK(!parseShellCliArgs(3, blankSettings).ok);
+        const char* blankContract[] = {"app_shell", "--contract", "  \r\n "};
+        CHECK(!parseShellCliArgs(3, blankContract).ok);
+        const char* blankSss[] = {"app_shell", "--sss=   "};
+        CHECK(!parseShellCliArgs(2, blankSss).ok);
+
+        const char* spacedArgs[] = {
+            "app_shell",
+            "--settings=C:\\My Games\\Primal Prey\\app settings.ini",
+            "--sss", "C:\\My Games\\Primal Prey\\Missions.sss",
+            "--contract", "  Mission11  ",
+        };
+        const ShellCliArgs parsed = parseShellCliArgs(6, spacedArgs);
+        CHECK(parsed.ok);
+        CHECK(parsed.settingsPath == "C:\\My Games\\Primal Prey\\app settings.ini");
+        CHECK(parsed.sssPath == "C:\\My Games\\Primal Prey\\Missions.sss");
+        CHECK(parsed.initialContractId == "Mission11");
+    }
+
+    // 6. parseAppSettings strips leading UTF-8 BOM from Windows Notepad-saved INI files.
+    {
+        const std::string bomIni =
+            "\xEF\xBB\xBFversion=1\r\n"
+            "[display]\r\n"
+            "width=1600\r\n"
+            "height=900\r\n"
+            "refreshHz=144\r\n";
+        AppSettings loaded{};
+        const AppSettingsParseResult pr = parseAppSettings(bomIni, loaded);
+        CHECK(pr.ok);
+        CHECK(pr.malformedLines == 0);
+        CHECK(pr.ignoredKeys == 0);
+        CHECK(loaded.display.width == 1600);
+        CHECK(loaded.display.height == 900);
+        CHECK(loaded.display.refreshHz == 144);
+    }
+
+    // 7. HUD bridge & audio cue bridge stay consistent across WM_SIZE/WM_DPICHANGED/WM_DISPLAYCHANGE
+    //    during a dirty PauseMenu settings overlay in AppShellWin32Host.
+    {
+        AppShellWin32Host host;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "hud_cue_dpi";
+        entry.selection.title = "HUD Cue DPI";
+        entry.selection.zoneFile = "hud_cue.zon";
+        host.driver().controller().setCatalog({entry});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().openSettings());
+        host.driver().settingsModel().setVerticalFovDegrees(85.0f);
+        CHECK(host.driver().settingsModel().isDirty());
+
+        ShellAudioCueTracker tracker;
+        tracker.reset(host.driver());
+
+        const std::intptr_t lParam1440 = (static_cast<std::intptr_t>(1440) << 16) | 2560;
+        const std::uintptr_t wParamDpi120 = (static_cast<std::uintptr_t>(120) << 16) | 120u;
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lParam1440);
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, wParamDpi120, 0);
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1440);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto rep = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        CHECK(rep.displayResized && rep.displayChanged && rep.dpiChanged);
+        CHECK(tracker.collect(host.driver(), rep.session).empty());
+
+        const ShellHudViewState view = host.buildOverlayViewState();
+        CHECK(view.settingsOpen && view.settingsDirty);
+        CHECK(view.display.width == 2560 && view.display.height == 1440);
+        CHECK(!view.settingsDiffSummary.empty());
+        CHECK(view.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(host.formatOverlaySummary().find("Apply / Revert") != std::string::npos);
     }
 }
 

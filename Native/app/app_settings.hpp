@@ -384,6 +384,14 @@ inline AppSettingsParseResult parseAppSettings(std::string_view text, AppSetting
     AppSettings parsed = out;
     std::string section;
 
+    // Strip optional UTF-8 BOM (common in Windows Notepad-edited INI files).
+    if (text.size() >= 3 &&
+        static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB &&
+        static_cast<unsigned char>(text[2]) == 0xBF) {
+        text.remove_prefix(3);
+    }
+
     std::size_t lineStart = 0;
     while (lineStart <= text.size()) {
         std::size_t lineEnd = text.find('\n', lineStart);
@@ -511,6 +519,11 @@ inline AppSettingsParseResult loadAppSettingsFile(const std::filesystem::path& p
     }
     std::ostringstream buf;
     buf << in.rdbuf();
+    if (in.bad()) {
+        AppSettingsParseResult res{};
+        res.error = "Failed reading settings file";
+        return res;
+    }
     return parseAppSettings(buf.str(), out);
 }
 

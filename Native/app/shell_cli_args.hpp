@@ -46,6 +46,18 @@ inline std::string toLowerAscii(std::string_view sv) {
     return out;
 }
 
+inline std::string_view trimAscii(std::string_view sv) noexcept {
+    std::size_t start = 0;
+    while (start < sv.size() && std::isspace(static_cast<unsigned char>(sv[start]))) {
+        ++start;
+    }
+    std::size_t end = sv.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(sv[end - 1]))) {
+        --end;
+    }
+    return sv.substr(start, end - start);
+}
+
 inline bool parseIntStrict(std::string_view sv, int& out) noexcept {
     if (sv.empty()) {
         return false;
@@ -229,7 +241,7 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         } else if (token == "--settings") {
             const auto v = nextValue(token);
             if (!v) return args;
-            if (v->empty()) {
+            if (cli_detail::trimAscii(*v).empty()) {
                 args.ok = false;
                 args.error = "Empty value for --settings";
                 return args;
@@ -238,16 +250,17 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         } else if (token == "--contract") {
             const auto v = nextValue(token);
             if (!v) return args;
-            if (v->empty()) {
+            const std::string_view trimmed = cli_detail::trimAscii(*v);
+            if (trimmed.empty()) {
                 args.ok = false;
                 args.error = "Empty value for --contract";
                 return args;
             }
-            args.initialContractId = std::string(*v);
+            args.initialContractId = std::string(trimmed);
         } else if (token == "--sss") {
             const auto v = nextValue(token);
             if (!v) return args;
-            if (v->empty()) {
+            if (cli_detail::trimAscii(*v).empty()) {
                 args.ok = false;
                 args.error = "Empty value for --sss";
                 return args;

@@ -89,12 +89,11 @@ public:
     }
 
     bool selectCatalogContractById(std::string_view contractId) {
-        for (std::size_t i = 0; i < catalog_.size(); ++i) {
-            if (catalog_[i].selection.contractId == contractId) {
-                return selectCatalogContractByIndex(static_cast<int>(i));
-            }
+        const ContractCatalogEntry* entry = findContractById(catalog_, contractId);
+        if (!entry) {
+            return false;
         }
-        return false;
+        return selectCatalogContractByIndex(static_cast<int>(entry - catalog_.data()));
     }
 
     bool selectCatalogContractByIndex(int index) {
