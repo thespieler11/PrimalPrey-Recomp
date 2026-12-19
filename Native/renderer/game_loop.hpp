@@ -167,6 +167,9 @@ struct GameLoopFrameContext {
     std::size_t terrainBatchCount = 0u;
     std::size_t loadedRealTextures = 0u;
     std::size_t loadedSkyboxFaces = 0u;
+    std::size_t placedModelInstances = 0u;
+    std::size_t placedModelBatches = 0u;
+    std::size_t loadedModelTextures = 0u;
     std::string skyboxStem;
     std::string activeZoneName;
 };

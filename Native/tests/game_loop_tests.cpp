@@ -21,6 +21,7 @@
 #undef DrawState
 #endif
 #include "renderer/d3d11.hpp"
+#include "renderer/placed_models.hpp"
 #endif
 
 #include <array>
@@ -436,17 +437,26 @@ void testSwapChainOffscreenAndFramePipeline() {
         std::string zoneName;
         std::size_t batchCount = 0u;
         std::size_t skyboxFaces = 0u;
+        std::size_t placedInstances = 0u;
+        std::size_t placedBatches = 0u;
+        std::size_t modelTextures = 0u;
         std::string skyStem;
         bool onInit(const pp::GameLoopFrameContext& ctx) override {
             sawInit = true;
             zoneName = ctx.activeZoneName;
             batchCount = ctx.terrainBatchCount;
             skyboxFaces = ctx.loadedSkyboxFaces;
+            placedInstances = ctx.placedModelInstances;
+            placedBatches = ctx.placedModelBatches;
+            modelTextures = ctx.loadedModelTextures;
             skyStem = ctx.skyboxStem;
             return true;
         }
     } diagHook;
     stepper.hooks().visuals = &diagHook;
+
+    pp::PlacedModelScene emptyPlacedScene{};
+    pp::d3d11::PlacedModelGpuCache placedCache{};
 
     pp::GameLoopFrameContext initCtx{};
     initCtx.activeZoneName = "synthetic_terrain";
@@ -454,12 +464,18 @@ void testSwapChainOffscreenAndFramePipeline() {
     initCtx.realBoundaryLoop = false;
     initCtx.loadedRealTextures = 0u;
     initCtx.loadedSkyboxFaces = pp::kSkyFaceCount;
+    initCtx.placedModelInstances = emptyPlacedScene.stats.assembledPlacements;
+    initCtx.placedModelBatches = emptyPlacedScene.batches.size();
+    initCtx.loadedModelTextures = 0u;
     initCtx.skyboxStem = "day";
     GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog, initCtx));
     GL_REQUIRE(diagHook.sawInit);
     GL_REQUIRE(diagHook.zoneName == "synthetic_terrain");
     GL_REQUIRE(diagHook.batchCount == scene.batches.size());
     GL_REQUIRE(diagHook.skyboxFaces == pp::kSkyFaceCount);
+    GL_REQUIRE(diagHook.placedInstances == 0u);
+    GL_REQUIRE(diagHook.placedBatches == 0u);
+    GL_REQUIRE(diagHook.modelTextures == 0u);
     GL_REQUIRE(diagHook.skyStem == "day");
 
     const std::array<float, 4> clearColor{0.50f, 0.67f, 0.84f, 1.0f};
@@ -515,6 +531,11 @@ void testSwapChainOffscreenAndFramePipeline() {
                     }
                     GL_REQUIRE(SUCCEEDED(batchHr));
                 }
+                pp::d3d11::PlacedModelSubmitStats pmStats{};
+                GL_REQUIRE(SUCCEEDED(pp::d3d11::submitPlacedModelPass(
+                    submitter, pt, emptyPlacedScene, placedCache,
+                    pp::ModelPassFilter::OpaqueAndAlphaTest, &pmStats, true)));
+                GL_REQUIRE(pmStats.batchesSubmitted == 0u);
             },
             [&](const pp::GameLoopFrameContext&) {
                 GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));

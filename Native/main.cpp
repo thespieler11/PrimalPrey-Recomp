@@ -15,14 +15,17 @@
 
 #if defined(_WIN64)
 #include "core/boundary_fog.hpp"
+#include "core/catalog.hpp"
 #include "core/scene.hpp"
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
+#include "core/zone_placements.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
 #include "renderer/mesh_boundary.hpp"
+#include "renderer/placed_models.hpp"
 #include "renderer/sky_faces.hpp"
 #include "renderer/still_boundary.hpp"
 #include "renderer/texture_upload.hpp"
@@ -391,6 +394,111 @@ std::unordered_map<std::string, fs::path> indexStxFiles(const fs::path& homePath
     return index;
 }
 
+SsmModelCorpus buildRecursiveSsmCorpus(const fs::path& homePath) {
+    SsmModelCorpus corpus{};
+    if (homePath.empty() || !fs::is_directory(homePath)) {
+        return corpus;
+    }
+    struct Discovered {
+        fs::path path;
+        std::string filename;
+        std::string lowerFilename;
+    };
+    std::vector<Discovered> files;
+    std::error_code ec;
+    for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
+        if (ec) {
+            break;
+        }
+        std::error_code fileEc;
+        const fs::file_status st = fs::symlink_status(entry.path(), fileEc);
+        if (fileEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string lower = toLowerAscii(filename);
+        if (lower.size() > 4u && lower.compare(lower.size() - 4u, 4u, ".ssm") == 0) {
+            files.push_back(Discovered{entry.path(), filename, lower});
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const Discovered& a, const Discovered& b) {
+        if (a.lowerFilename != b.lowerFilename) {
+            return a.lowerFilename < b.lowerFilename;
+        }
+        return a.filename < b.filename;
+    });
+    corpus.entries.reserve(files.size());
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        const auto& f = files[i];
+        const bool prefixed = detail::placed_models::hasFourDigitPrefix(f.filename);
+        const std::string label = prefixed ? f.filename.substr(5u) : f.filename;
+        const std::string normFile = toLowerAscii(label);
+        const std::string normStem = detail::placed_models::stripExtensionLower(normFile, ".ssm");
+        const std::uint32_t modelId = static_cast<std::uint32_t>(i + 1u);
+        if (prefixed) {
+            ++corpus.prefixedCount;
+        }
+        const std::size_t idx = corpus.entries.size();
+        corpus.idToEntry.emplace(modelId, idx);
+        corpus.filenameMap[normFile].push_back(idx);
+        if (!normStem.empty()) {
+            corpus.stemMap[normStem].push_back(idx);
+        }
+        corpus.entries.push_back(SsmCorpusEntry{
+            modelId, f.path, f.filename, label, normFile, normStem, prefixed,
+        });
+    }
+    return corpus;
+}
+
+StxTextureCorpus buildRecursiveStxCorpus(const fs::path& homePath) {
+    StxTextureCorpus corpus{};
+    if (homePath.empty() || !fs::is_directory(homePath)) {
+        return corpus;
+    }
+    struct Discovered {
+        fs::path path;
+        std::string filename;
+        std::string lowerFilename;
+    };
+    std::vector<Discovered> files;
+    std::error_code ec;
+    for (const auto& entry : fs::recursive_directory_iterator(homePath, ec)) {
+        if (ec) {
+            break;
+        }
+        std::error_code fileEc;
+        const fs::file_status st = fs::symlink_status(entry.path(), fileEc);
+        if (fileEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string lower = toLowerAscii(filename);
+        if (lower.size() > 4u && lower.compare(lower.size() - 4u, 4u, ".stx") == 0) {
+            files.push_back(Discovered{entry.path(), filename, lower});
+        }
+    }
+    std::sort(files.begin(), files.end(), [](const Discovered& a, const Discovered& b) {
+        if (a.lowerFilename != b.lowerFilename) {
+            return a.lowerFilename < b.lowerFilename;
+        }
+        return a.filename < b.filename;
+    });
+    corpus.entries.reserve(files.size());
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        const auto& f = files[i];
+        const bool prefixed = detail::placed_models::hasFourDigitPrefix(f.filename);
+        const std::string label = prefixed ? f.filename.substr(5u) : f.filename;
+        const std::uint32_t assetId = static_cast<std::uint32_t>(i + 1u);
+        try {
+            corpus.addEntry(assetId, f.path, f.filename, label, prefixed);
+        } catch (const std::exception&) {
+            ++corpus.skippedInvalidLabel;
+        }
+    }
+    return corpus;
+}
+
 d3d11::ComRef<ID3D11ShaderResourceView> createFallbackTerrainSrv(ID3D11Device* device) noexcept {
     d3d11::ComRef<ID3D11ShaderResourceView> srv;
     if (!device) {
@@ -486,6 +594,12 @@ struct LiveGameApp {
     std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kSkyFaceCount> skyboxFaceSrvs{};
     std::size_t loadedSkyboxFaces = 0u;
     std::string skyboxStem;
+    SsmModelCorpus modelCorpus{};
+    StxTextureCorpus modelStxCorpus{};
+    std::unique_ptr<Catalog> dinoCatalog;
+    PlacedModelScene placedModelScene{};
+    d3d11::PlacedModelGpuCache placedModelGpuCache{};
+    std::size_t loadedModelTextures = 0u;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -565,6 +679,52 @@ struct LiveGameApp {
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
+
+        // Assemble authored static props/flora placements when SSM/STX corpus exists.
+        placedModelScene = PlacedModelScene{};
+        if (!homePath.empty() && fs::is_directory(homePath)) {
+            try {
+                const auto placements = zonePlacements(*zoneMap);
+                if (!placements.empty()) {
+                    modelCorpus = buildRecursiveSsmCorpus(homePath);
+                    modelStxCorpus = buildRecursiveStxCorpus(homePath);
+                    const fs::path catPath = homePath / "catalog" / "Dino.cat";
+                    if (fs::is_regular_file(catPath)) {
+                        try {
+                            Reader catReader(catPath);
+                            dinoCatalog = std::make_unique<Catalog>(catReader);
+                        } catch (...) {
+                            dinoCatalog.reset();
+                        }
+                    }
+                    if (!modelCorpus.entries.empty()) {
+                        PlacedModelAssemblyOptions modelOpts{};
+                        modelOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+                        modelOpts.transform.applyNormalAnchorTransform = true;
+                        modelOpts.groupVisibility =
+                            ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+                        modelOpts.externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
+                        modelOpts.explicitGroupSkinPolicy =
+                            ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+                        modelOpts.missingMaterial = MissingMaterialPolicy::Skip;
+                        modelOpts.invalidPlacement = InvalidPlacementPolicy::Skip;
+                        modelOpts.useDiagnosticWhiteForUnbound = false;
+                        modelOpts.respectStexFogTag = true;
+                        modelOpts.expand5551BinaryAlpha = true;
+                        modelOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+                        placedModelScene = assemblePlacedModels(
+                            placements,
+                            modelCorpus,
+                            modelStxCorpus,
+                            modelOpts,
+                            dinoCatalog.get(),
+                            nullptr);
+                    }
+                }
+            } catch (...) {
+                placedModelScene = PlacedModelScene{};
+            }
+        }
         return true;
     }
 
@@ -660,6 +820,14 @@ struct LiveGameApp {
         }
         bindTerrainTextures();
 
+        loadedModelTextures = 0u;
+        placedModelGpuCache.reset();
+        if (!placedModelScene.textureRequests.empty()) {
+            const auto uploadStats =
+                placedModelGpuCache.uploadSceneTextures(device.get(), placedModelScene);
+            loadedModelTextures = uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
+        }
+
         config.width = width;
         config.height = height;
         config.allowWarpFallback = allowWarp;
@@ -682,6 +850,9 @@ struct LiveGameApp {
         initCtx.terrainBatchCount = terrainScene.batches.size();
         initCtx.loadedRealTextures = loadedRealTextures;
         initCtx.loadedSkyboxFaces = loadedSkyboxFaces;
+        initCtx.placedModelInstances = placedModelScene.stats.assembledPlacements;
+        initCtx.placedModelBatches = placedModelScene.batches.size();
+        initCtx.loadedModelTextures = loadedModelTextures;
         initCtx.skyboxStem = skyboxStem;
         initCtx.activeZoneName = activeZoneName;
 
@@ -781,6 +952,29 @@ struct LiveGameApp {
                     batch.viewProjection = view.matrices.viewProjection;
                     (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                 }
+
+                // Placed static props/flora submission (opaque + alpha-test, then alpha-blend).
+                if (!placedModelScene.batches.empty()) {
+                    for (PlacedModelBatch& pmb : placedModelScene.batches) {
+                        pmb.batch.viewProjection = view.matrices.viewProjection;
+                    }
+                    (void)d3d11::submitPlacedModelPass(
+                        submitter,
+                        passTarget,
+                        placedModelScene,
+                        placedModelGpuCache,
+                        ModelPassFilter::OpaqueAndAlphaTest,
+                        nullptr,
+                        true);
+                    (void)d3d11::submitPlacedModelPass(
+                        submitter,
+                        passTarget,
+                        placedModelScene,
+                        placedModelGpuCache,
+                        ModelPassFilter::AlphaBlendOnly,
+                        nullptr,
+                        true);
+                }
             },
             [&](const GameLoopFrameContext& /*ctx*/) {
                 (void)swapChain.present(headless ? 0u : config.syncInterval, 0u);
@@ -794,6 +988,8 @@ struct LiveGameApp {
 
     void shutdown() {
         stepper.shutdown();
+        placedModelGpuCache.reset();
+        loadedModelTextures = 0u;
         for (auto& faceSrv : skyboxFaceSrvs) {
             faceSrv.reset();
         }
