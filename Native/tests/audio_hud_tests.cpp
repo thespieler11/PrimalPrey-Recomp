@@ -7200,6 +7200,126 @@ void testDinoSoundAttenuationAndCullParity() {
           "sound cull3d rejects invalid boolean token");
 }
 
+void testPlayerDamageHurtDeathParity() {
+    using namespace pp::audio;
+
+    // SPlayer::vtable[35] (0x004B687E): dead states are {7, 8, 9}.
+    check(!isPlayerDeadState(0) && !isPlayerDeadState(4) && !isPlayerDeadState(6),
+          "isPlayerDeadState false for non-dead states");
+    check(isPlayerDeadState(7) && isPlayerDeadState(8) && isPlayerDeadState(9),
+          "isPlayerDeadState true for states 7, 8, 9");
+
+    // SPlayer::vtable[36] (0x004B68D0): hurt states {4, 5, 6} require active equipment.
+    check(!isPlayerHurtState(4, false) && !isPlayerHurtState(5, false) && !isPlayerHurtState(6, false),
+          "isPlayerHurtState false without active equipment");
+    check(isPlayerHurtState(4, true) && isPlayerHurtState(5, true) && isPlayerHurtState(6, true),
+          "isPlayerHurtState true for states 4, 5, 6 with active equipment");
+    check(!isPlayerHurtState(1, true) && !isPlayerHurtState(7, true),
+          "isPlayerHurtState false for non-hurt states");
+
+    // SPlayer::vtable[27] (0x004B5FE6): invulnerable skips damage.
+    const auto invuln = evaluatePlayerProjectileDamage(1.0f, 1, true, 1000.0f, 0);
+    check(!invuln.applied && near(invuln.newHealth, 1.0f) && !invuln.triggeredDeath,
+          "vtable[27] invulnerable skips damage");
+
+    // Normal projectile damage divides by 2000.0f (0x005C1FC4).
+    const auto normalHit = evaluatePlayerProjectileDamage(1.0f, 1, false, 500.0f, 0);
+    check(normalHit.applied && near(normalHit.normalizedDamage, 0.25f) &&
+              near(normalHit.newHealth, 0.75f) && !normalHit.halvedAndStunned &&
+              !normalHit.triggeredDeath,
+          "vtable[27] divides raw damage by 2000.0f");
+
+    // Damage type 3 halves damage and sets stun timer 30.0f ([this+0x248]).
+    const auto stunHit = evaluatePlayerProjectileDamage(1.0f, 1, false, 1000.0f, 3);
+    check(stunHit.applied && stunHit.halvedAndStunned && near(stunHit.stunTimerSec, 30.0f) &&
+              near(stunHit.normalizedDamage, 0.25f) && near(stunHit.newHealth, 0.75f),
+          "vtable[27] damageType==3 halves damage and sets 30s stun timer");
+
+    // Lethal hit triggers death only if not already dead.
+    const auto lethalHit = evaluatePlayerProjectileDamage(0.2f, 1, false, 600.0f, 0);
+    check(lethalHit.triggeredDeath && lethalHit.newHealth <= 0.0f,
+          "vtable[27] lethal hit triggers death when alive");
+    const auto overkill = evaluatePlayerProjectileDamage(0.2f, 7, false, 600.0f, 0);
+    check(!overkill.triggeredDeath,
+          "vtable[27] lethal hit does not re-trigger death when already dead");
+
+    // SPlayer::vtable[37] (0x004B669C): hurt thresholds 0.5 / 0.25, flash params, pain slots 11..13.
+    const auto hurtDead = planPlayerHurtReaction(0.1f, 8, true, 0);
+    check(!hurtDead.applied, "vtable[37] ignores hurt when dead");
+
+    const auto hurtHigh = planPlayerHurtReaction(0.5f, 1, true, 0);
+    check(hurtHigh.applied && hurtHigh.state == PlayerAnimState::HurtHigh &&
+              hurtHigh.triggerFlashAndPain &&
+              hurtHigh.painSlot == PlayerSoundSlot::Pain1 &&
+              hurtHigh.cueId == kPlayerCuePain &&
+              near(hurtHigh.flash.durationOrScale, 1.125f) &&
+              near(hurtHigh.flash.r, 1.0f) &&
+              near(hurtHigh.flash.g, 0.0f) &&
+              near(hurtHigh.flash.b, 0.0f) &&
+              near(hurtHigh.flash.alpha, 0.8f),
+          "vtable[37] health>=0.5 selects HurtHigh, flash (1.125,1,0,0,0.8), and pain slot 11");
+
+    const auto hurtMid = planPlayerHurtReaction(0.25f, 1, true, 1);
+    check(hurtMid.applied && hurtMid.state == PlayerAnimState::HurtMid &&
+              hurtMid.painSlot == PlayerSoundSlot::Pain2,
+          "vtable[37] health>=0.25 selects HurtMid and pain slot 12");
+
+    const auto hurtLow = planPlayerHurtReaction(0.24f, 1, true, -1);
+    check(hurtLow.applied && hurtLow.state == PlayerAnimState::HurtLow &&
+              hurtLow.painSlot == PlayerSoundSlot::Pain3,
+          "vtable[37] health<0.25 selects HurtLow and wraps negative rand to pain slot 13");
+
+    const auto alreadyHurt = planPlayerHurtReaction(0.1f, 5, true, 0);
+    check(alreadyHurt.applied && alreadyHurt.state == PlayerAnimState::HurtLow &&
+              !alreadyHurt.triggerFlashAndPain,
+          "vtable[37] suppresses flash and pain sound when already in hurt state with active equipment");
+
+    // SPlayer::vtable[40] (0x004B6173): death states 7/8/9 and sound slot order.
+    const auto dieAlready = planPlayerDeathReaction(9, 1);
+    check(!dieAlready.applied, "vtable[40] ignores death when already dead");
+
+    const auto dieDefault = planPlayerDeathReaction(1, 0);
+    check(dieDefault.applied && dieDefault.state == PlayerAnimState::DieDefault &&
+              dieDefault.clearActiveTimer &&
+              dieDefault.soundSlots.size() == 1 &&
+              dieDefault.soundSlots[0] == PlayerSoundSlot::Death &&
+              dieDefault.cueIds[0] == kPlayerCueDeath,
+          "vtable[40] default attacker selects DieDefault and slot 9");
+
+    const auto dieMaul = planPlayerDeathReaction(1, 1);
+    check(dieMaul.applied && dieMaul.state == PlayerAnimState::DieMaul &&
+              dieMaul.clearActiveTimer &&
+              dieMaul.soundSlots.size() == 2 &&
+              dieMaul.soundSlots[0] == PlayerSoundSlot::BoneCrunch &&
+              dieMaul.soundSlots[1] == PlayerSoundSlot::Death &&
+              dieMaul.cueIds[0] == kPlayerCueBoneCrunch &&
+              dieMaul.cueIds[1] == kPlayerCueDeath,
+          "vtable[40] attacker==1 selects DieMaul, plays bone crunch (10) then death (9)");
+
+    const auto dieOther = planPlayerDeathReaction(1, 2);
+    check(dieOther.applied && dieOther.state == PlayerAnimState::DieOther &&
+              dieOther.soundSlots.size() == 1 &&
+              dieOther.soundSlots[0] == PlayerSoundSlot::Death,
+          "vtable[40] attacker==2 selects DieOther and slot 9");
+
+    // Dispatch slot sequence through SoftwareAudioMixer + AudioCueTable.
+    AudioBank bank;
+    bank.addClip(makeConstClip("bone-crunch", 22050, 2205, 16384));
+    bank.addClip(makeConstClip("player-death", 22050, 2205, 12000));
+    bank.addClip(makeConstClip("player-pain01", 22050, 2205, 20000));
+    AudioCueTable cues;
+    cues.bind(kPlayerCueBoneCrunch, "bone-crunch");
+    cues.bind(kPlayerCueDeath, "player-death");
+    cues.bind(kPlayerCuePain, "player-pain01");
+
+    SoftwareAudioMixer mixer;
+    ListenerState listener{};
+    const auto dispatched = dispatchPlayerSoundSlots(mixer, bank, cues, dieMaul.soundSlots, listener, 0.9f);
+    check(dispatched.size() == 2 && dispatched[0].ok() && dispatched[1].ok() &&
+              dispatched[0].stem == "bone-crunch" && dispatched[1].stem == "player-death",
+          "dispatchPlayerSoundSlots plays BoneCrunch then Death in exact order");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -7246,6 +7366,7 @@ int main(int argc, char** argv) {
         testOutputLimiter();
         testOutputBalanceAndMono();
         testDinoSoundAttenuationAndCullParity();
+        testPlayerDamageHurtDeathParity();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

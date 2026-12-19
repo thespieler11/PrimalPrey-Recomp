@@ -1980,3 +1980,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 106)
 - Build `2509` (`Run-AudioHud.ps1 -Action build -Num 2509`): built Release x64 targets cleanly (`Exit=0`, `12.18s`).
 - Full CTest `2510` (no filter, 82 tests): `82/82` passed (`100%`, `24.66 sec`, `Exit=0`).
+
+## Implemented (Turn 107)
+
+### 1. `SPlayer` Damage / Hurt / Death Reaction & Sound Slot Parity (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Grounded `SPlayer` (`vt=0x005C43A0`) combat/audio reaction methods in `_local_disasm/disasm_gameplay.txt`:
+  - `SPlayer::vtable[35]` (`0x004B687E`): `isPlayerDeadState(state)` (`[this+0x250]` in `{7, 8, 9}`).
+  - `SPlayer::vtable[36]` (`0x004B68D0`): `isPlayerHurtState(state, hasActiveEquipment)` (`[this+0x250]` in `{4, 5, 6}` and active equipment).
+  - `SPlayer::vtable[27]` (`0x004B5FE6`): `evaluatePlayerProjectileDamage(...)` with `kPlayerDamageDivisor = 2000.0f` (`0x005C1FC4`), `kPlayerStunDamageType = 3` (`0x004B6070`) halving damage and setting `kPlayerStunTimerSec = 30.0f` (`0x41F00000` at `0x004B6093`), invulnerability early-out, and lethal death trigger guard.
+  - `SPlayer::vtable[37]` (`0x004B669C`): `planPlayerHurtReaction(...)` with thresholds `kPlayerHurtThresholdHigh = 0.5f` (`0x005C18F0`) and `kPlayerHurtThresholdLow = 0.25f` (`0x005C4470`), hurt flash parameters `(1.125f, 1.0f, 0.0f, 0.0f, 0.8f)` (`0x004B6754..0x004B6762`), already-hurt suppression, and `rand() % 3` pain slots `{11, 12, 13}` (`player-pain01..03`).
+  - `SPlayer::vtable[40]` (`0x004B6173`): `planPlayerDeathReaction(...)` selecting states `7`/`8`/`9`, clearing active timer (`[this+0x27c] = 0`), and ordering bone crunch (`10`, `"bone crunch"` `0x005FAE10`) before death (`9`) for `attackerKind == 1`.
+  - Added `playerSoundSlotCueId(PlayerSoundSlot)` and `dispatchPlayerSoundSlots(...)` for live playback through `IAudioBackend` / `AudioCueTable`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testPlayerDamageHurtDeathParity()` covering `isPlayerDeadState`, `isPlayerHurtState`, `evaluatePlayerProjectileDamage`, `planPlayerHurtReaction`, `planPlayerDeathReaction`, and ordered `dispatchPlayerSoundSlots` playback through `SoftwareAudioMixer`.
+
+## Verification (Turn 107)
+- Build `2512` (`Run-AudioHud.ps1 -Action build -Num 2512`): built Release x64 targets cleanly (`Exit=0`, `3.85s`).
+- Full CTest `2513` (no filter, 82 tests): `82/82` passed (`100%`, `22.38 sec`, `Exit=0`).

@@ -250,4 +250,106 @@ private:
     float effectiveGain_ = 0.0f;
 };
 
+// ---------------------------------------------------------------------------
+// Disassembly-grounded SPlayer damage / hurt / death reaction & sound slots
+// Source: _local_disasm/disasm_gameplay.txt (original 1.0.0.1 binary,
+// SHA-256 4FE6AEB8...B6278, vt=0x005C43A0):
+// - SPlayer::vtable[27] (0x004B5FE6): projectile damage / stun / death trigger
+// - SPlayer::vtable[35] (0x004B687E): isDead()  ([this+0x250] in {7, 8, 9})
+// - SPlayer::vtable[36] (0x004B68D0): isHurt()  ([this+0x250] in {4, 5, 6} && active)
+// - SPlayer::vtable[37] (0x004B669C): hurt reaction, camera flash, pain slots 11..13
+// - SPlayer::vtable[38] (0x004B67EE): set state 1 if not dead
+// - SPlayer::vtable[39] (0x004B6836): set state 2 if not dead
+// - SPlayer::vtable[40] (0x004B6173): death reaction, bone crunch (10) + death (9)
+// ---------------------------------------------------------------------------
+enum class PlayerAnimState : int {
+    Stand = 1,
+    Crouch = 2,
+    HurtHigh = 4,   // health >= 0.50 (0x5c18f0)
+    HurtMid = 5,    // health >= 0.25 (0x5c4470)
+    HurtLow = 6,    // health <  0.25
+    DieDefault = 7, // attacker kind != 1 && != 2
+    DieMaul = 8,    // attacker kind == 1 (plays slot 10 bone crunch then slot 9 death)
+    DieOther = 9,   // attacker kind == 2
+};
+
+enum class PlayerSoundSlot : int {
+    Death = 9,       // 0x09 (SPlayer::vtable[40] 0x004B6268 / 0x004B62A1)
+    BoneCrunch = 10, // 0x0A ("bone crunch" 0x005FAE10, SPlayer::vtable[40] 0x004B6231)
+    Pain1 = 11,      // 0x0B ("player-pain01" 0x005FAD90, SPlayer::vtable[37] 0x004B678B)
+    Pain2 = 12,      // 0x0C ("player-pain02" 0x005FADB0, SPlayer::vtable[37] 0x004B6792)
+    Pain3 = 13,      // 0x0D ("player-pain03" 0x005FADD0, SPlayer::vtable[37] 0x004B6799)
+};
+
+inline constexpr float kPlayerHurtThresholdHigh = 0.5f;   // 0x005C18F0 (f64=0.5)
+inline constexpr float kPlayerHurtThresholdLow = 0.25f;   // 0x005C4470 (f64=0.25)
+inline constexpr float kPlayerDamageDivisor = 2000.0f;    // 0x005C1FC4 (f32=2000.0)
+inline constexpr int kPlayerStunDamageType = 3;           // 0x004B6070
+inline constexpr float kPlayerStunTimerSec = 30.0f;       // 0x41F00000 at 0x004B6093 ([this+0x248])
+inline constexpr float kPlayerHurtFlashDuration = 1.125f; // 0x3F900000 at 0x004B6762
+inline constexpr float kPlayerHurtFlashR = 1.0f;          // 0x3F800000 at 0x004B675D
+inline constexpr float kPlayerHurtFlashG = 0.0f;          // 0x004B675B
+inline constexpr float kPlayerHurtFlashB = 0.0f;          // 0x004B6759
+inline constexpr float kPlayerHurtFlashAlpha = 0.8f;      // 0x3F4CCCCD at 0x004B6754
+
+bool isPlayerDeadState(int state) noexcept;
+bool isPlayerHurtState(int state, bool hasActiveEquipment) noexcept;
+std::string_view playerSoundSlotCueId(PlayerSoundSlot slot) noexcept;
+
+struct PlayerDamageResult {
+    bool applied = false;
+    float normalizedDamage = 0.0f;
+    float newHealth = 0.0f;
+    bool halvedAndStunned = false;
+    float stunTimerSec = 0.0f;
+    bool triggeredDeath = false;
+    int damageType = 0;
+};
+
+PlayerDamageResult evaluatePlayerProjectileDamage(float currentHealth,
+                                                  int currentState,
+                                                  bool invulnerable,
+                                                  float rawProjectileDamage,
+                                                  int damageType) noexcept;
+
+struct PlayerHurtFlashParams {
+    float durationOrScale = kPlayerHurtFlashDuration;
+    float r = kPlayerHurtFlashR;
+    float g = kPlayerHurtFlashG;
+    float b = kPlayerHurtFlashB;
+    float alpha = kPlayerHurtFlashAlpha;
+};
+
+struct PlayerHurtPlan {
+    bool applied = false;
+    PlayerAnimState state = PlayerAnimState::Stand;
+    bool triggerFlashAndPain = false;
+    PlayerHurtFlashParams flash{};
+    PlayerSoundSlot painSlot = PlayerSoundSlot::Pain1;
+    std::string_view cueId{};
+};
+
+PlayerHurtPlan planPlayerHurtReaction(float health,
+                                      int currentState,
+                                      bool hasActiveEquipment,
+                                      int randomValue) noexcept;
+
+struct PlayerDeathPlan {
+    bool applied = false;
+    PlayerAnimState state = PlayerAnimState::DieDefault;
+    bool clearActiveTimer = false;
+    std::vector<PlayerSoundSlot> soundSlots;
+    std::vector<std::string_view> cueIds;
+};
+
+PlayerDeathPlan planPlayerDeathReaction(int currentState, int attackerKind) noexcept;
+
+std::vector<CuePlayResult> dispatchPlayerSoundSlots(
+    IAudioBackend& backend,
+    const AudioBank& bank,
+    AudioCueTable& cues,
+    const std::vector<PlayerSoundSlot>& slots,
+    const ListenerState& listener,
+    float gain = 1.0f);
+
 } // namespace pp::audio

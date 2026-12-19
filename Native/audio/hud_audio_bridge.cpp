@@ -657,4 +657,147 @@ void WeaponLoopController::reset() noexcept {
     effectiveGain_ = 0.0f;
 }
 
+bool isPlayerDeadState(int state) noexcept {
+    // SPlayer::vtable[35] (0x004B687E): [this+0x250] in {7, 8, 9}
+    return state == static_cast<int>(PlayerAnimState::DieDefault) ||
+           state == static_cast<int>(PlayerAnimState::DieMaul) ||
+           state == static_cast<int>(PlayerAnimState::DieOther);
+}
+
+bool isPlayerHurtState(int state, bool hasActiveEquipment) noexcept {
+    // SPlayer::vtable[36] (0x004B68D0): [this+0x250] in {4, 5, 6} && active
+    if (!hasActiveEquipment) {
+        return false;
+    }
+    return state == static_cast<int>(PlayerAnimState::HurtHigh) ||
+           state == static_cast<int>(PlayerAnimState::HurtMid) ||
+           state == static_cast<int>(PlayerAnimState::HurtLow);
+}
+
+std::string_view playerSoundSlotCueId(PlayerSoundSlot slot) noexcept {
+    switch (slot) {
+    case PlayerSoundSlot::Death:
+        return kPlayerCueDeath;
+    case PlayerSoundSlot::BoneCrunch:
+        return kPlayerCueBoneCrunch;
+    case PlayerSoundSlot::Pain1:
+    case PlayerSoundSlot::Pain2:
+    case PlayerSoundSlot::Pain3:
+        return kPlayerCuePain;
+    default:
+        return {};
+    }
+}
+
+PlayerDamageResult evaluatePlayerProjectileDamage(float currentHealth,
+                                                  int currentState,
+                                                  bool invulnerable,
+                                                  float rawProjectileDamage,
+                                                  int damageType) noexcept {
+    PlayerDamageResult out{};
+    out.newHealth = currentHealth;
+    out.damageType = damageType;
+    if (invulnerable) {
+        // SPlayer::vtable[27] (0x004B6007..0x004B6029): early return when invulnerable.
+        return out;
+    }
+
+    float dmg = rawProjectileDamage / kPlayerDamageDivisor;
+    if (damageType == kPlayerStunDamageType) {
+        // 0x004B6070..0x004B6093: halve damage, set stun timer [this+0x248] = 30.0f.
+        dmg /= 2.0f;
+        out.halvedAndStunned = true;
+        out.stunTimerSec = kPlayerStunTimerSec;
+    }
+
+    out.applied = true;
+    out.normalizedDamage = dmg;
+    out.newHealth = currentHealth - dmg;
+    out.triggeredDeath = (out.newHealth <= 0.0f) && !isPlayerDeadState(currentState);
+    return out;
+}
+
+PlayerHurtPlan planPlayerHurtReaction(float health,
+                                      int currentState,
+                                      bool hasActiveEquipment,
+                                      int randomValue) noexcept {
+    PlayerHurtPlan plan{};
+    if (isPlayerDeadState(currentState)) {
+        // SPlayer::vtable[37] (0x004B66BD..0x004B66DB): ignore hurt when dead.
+        return plan;
+    }
+
+    plan.applied = true;
+    if (health >= kPlayerHurtThresholdHigh) {
+        plan.state = PlayerAnimState::HurtHigh;
+    } else if (health >= kPlayerHurtThresholdLow) {
+        plan.state = PlayerAnimState::HurtMid;
+    } else {
+        plan.state = PlayerAnimState::HurtLow;
+    }
+
+    // 0x004B672E..0x004B67DA: only trigger camera flash + pain sound if not already hurt.
+    if (!isPlayerHurtState(currentState, hasActiveEquipment)) {
+        plan.triggerFlashAndPain = true;
+        plan.flash = PlayerHurtFlashParams{};
+        const int idx = ((randomValue % 3) + 3) % 3;
+        plan.painSlot = static_cast<PlayerSoundSlot>(
+            static_cast<int>(PlayerSoundSlot::Pain1) + idx);
+        plan.cueId = playerSoundSlotCueId(plan.painSlot);
+    }
+    return plan;
+}
+
+PlayerDeathPlan planPlayerDeathReaction(int currentState, int attackerKind) noexcept {
+    PlayerDeathPlan plan{};
+    if (isPlayerDeadState(currentState)) {
+        // SPlayer::vtable[40] (0x004B61AD..0x004B61D1): ignore if already dead.
+        return plan;
+    }
+
+    plan.applied = true;
+    plan.clearActiveTimer = true; // [this+0x27c] = 0 at 0x004B6221
+    if (attackerKind == 1) {
+        plan.state = PlayerAnimState::DieMaul;
+        plan.soundSlots.push_back(PlayerSoundSlot::BoneCrunch);
+        plan.soundSlots.push_back(PlayerSoundSlot::Death);
+    } else if (attackerKind == 2) {
+        plan.state = PlayerAnimState::DieOther;
+        plan.soundSlots.push_back(PlayerSoundSlot::Death);
+    } else {
+        plan.state = PlayerAnimState::DieDefault;
+        plan.soundSlots.push_back(PlayerSoundSlot::Death);
+    }
+
+    for (const PlayerSoundSlot slot : plan.soundSlots) {
+        plan.cueIds.push_back(playerSoundSlotCueId(slot));
+    }
+    return plan;
+}
+
+std::vector<CuePlayResult> dispatchPlayerSoundSlots(
+    IAudioBackend& backend,
+    const AudioBank& bank,
+    AudioCueTable& cues,
+    const std::vector<PlayerSoundSlot>& slots,
+    const ListenerState& listener,
+    float gain) {
+    std::vector<CuePlayResult> results;
+    results.reserve(slots.size());
+    const float clampedGain = gain > 0.0f ? gain : 0.0f;
+    for (const PlayerSoundSlot slot : slots) {
+        const std::string_view cueId = playerSoundSlotCueId(slot);
+        if (cueId.empty()) {
+            continue;
+        }
+        SpatialSoundParams params = makeNonPositionalParams(listener.position, clampedGain);
+        const AudioCueCategory fallbackCat = (slot == PlayerSoundSlot::Death)
+                                                 ? AudioCueCategory::DinoDeath
+                                                 : AudioCueCategory::DinoPain;
+        results.push_back(
+            playCueOrStem(backend, bank, cues, std::string(cueId), fallbackCat, listener, params));
+    }
+    return results;
+}
+
 } // namespace pp::audio
