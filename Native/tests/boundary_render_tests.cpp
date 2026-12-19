@@ -19,6 +19,7 @@
 
 #include "core/boundary_fog.hpp"
 #include "core/camera.hpp"
+#include "core/field_weapon.hpp"
 #include "core/scene.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_reticle.hpp"
@@ -11739,6 +11740,13 @@ void testFieldRailTrailBatch() {
     BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(10, &srvs, dummyFallback) == dummyFrame10);
     BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(-1, &srvs, dummyFallback) == dummyFallback);
     BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(11, &srvs, dummyFallback) == dummyFallback);
+
+    // Corpus STX basename mapping matches SRailTrail frame count (0x005F3FAC..0x005F3E6C).
+    BR_REQUIRE(pp::railTrailFrameStxBasename(0) != nullptr);
+    BR_REQUIRE(std::strcmp(pp::railTrailFrameStxBasename(0), "rail_trail0000.stx") == 0);
+    BR_REQUIRE(std::strcmp(pp::railTrailFrameStxBasename(10), "rail_trail0010.stx") == 0);
+    BR_REQUIRE(pp::railTrailFrameStxBasename(-1) == nullptr);
+    BR_REQUIRE(pp::railTrailFrameStxBasename(11) == nullptr);
 }
 
 void testFieldRailTrailWarp(WarpHarness& harness) {
@@ -11805,6 +11813,55 @@ void testFieldRailTrailWarp(WarpHarness& harness) {
     std::size_t cornerExp = 0u;
     (void)rgbDeltaSum(harness.readback(), nonClearExp, cornerExp);
     BR_REQUIRE(nonClearExp == 0u);
+
+    // 4. Stored per-frame SRV binding modulates frame 0 automatically when params.frameSrvs is null.
+    BR_REQUIRE(overlay.loadedRailTrailFrameCount() == 0u);
+    BR_REQUIRE(overlay.railTrailFrameSrvs() == nullptr);
+    BR_REQUIRE(!overlay.setRailTrailFrameSrv(pp::d3d11::kRailTrailSrvFrameCount, {}));
+
+    D3D11_TEXTURE2D_DESC redDesc{};
+    redDesc.Width = 1u;
+    redDesc.Height = 1u;
+    redDesc.MipLevels = 1u;
+    redDesc.ArraySize = 1u;
+    redDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    redDesc.SampleDesc.Count = 1u;
+    redDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    redDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    const std::uint32_t redPixel = 0xFF0000FFu; // R=255, G=0, B=0, A=255
+    D3D11_SUBRESOURCE_DATA redInit{};
+    redInit.pSysMem = &redPixel;
+    redInit.SysMemPitch = sizeof(redPixel);
+    pp::d3d11::ComRef<ID3D11Texture2D> redTex;
+    BR_REQUIRE(SUCCEEDED(harness.device()->CreateTexture2D(&redDesc, &redInit, redTex.put())));
+    D3D11_SHADER_RESOURCE_VIEW_DESC redSrvDesc{};
+    redSrvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    redSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    redSrvDesc.Texture2D.MipLevels = 1u;
+    pp::d3d11::ComRef<ID3D11ShaderResourceView> redSrv;
+    BR_REQUIRE(SUCCEEDED(harness.device()->CreateShaderResourceView(redTex.get(), &redSrvDesc, redSrv.put())));
+
+    BR_REQUIRE(overlay.setRailTrailFrameSrv(0u, std::move(redSrv)));
+    BR_REQUIRE(overlay.loadedRailTrailFrameCount() == 1u);
+    BR_REQUIRE(overlay.railTrailFrameSrvs() != nullptr);
+
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(overlay.drawRailTrails(harness.renderer(), target, &f0, 1u, params)));
+    const FrameReadback redFrame = harness.readback();
+    std::uint64_t blueSumWhite = 0u;
+    std::uint64_t blueSumRed = 0u;
+    // Compare center-line blue channel against cleared background (blue channel stays near clear when red SRV bound).
+    for (std::uint32_t x = kWidth / 4u; x < (3u * kWidth) / 4u; ++x) {
+        const Rgba8 px = redFrame.pixel(x, kHeight / 2u);
+        blueSumRed += static_cast<std::uint64_t>(std::abs(static_cast<int>(px[2]) - static_cast<int>(kClearRgb[2])));
+        blueSumWhite += static_cast<std::uint64_t>(std::abs(static_cast<int>(px[0]) - static_cast<int>(kClearRgb[0])));
+    }
+    BR_REQUIRE(blueSumWhite > 0u);
+    BR_REQUIRE(blueSumRed == 0u);
+
+    overlay.clearRailTrailFrameSrvs();
+    BR_REQUIRE(overlay.loadedRailTrailFrameCount() == 0u);
+    BR_REQUIRE(overlay.railTrailFrameSrvs() == nullptr);
 }
 
 } // namespace

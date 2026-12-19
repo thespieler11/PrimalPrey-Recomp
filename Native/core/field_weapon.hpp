@@ -138,6 +138,21 @@ inline constexpr const char* kRailTrailTextureNames[kRailTrailFrameCount] = {
     "RailTrail-rail_trail0010--24-0",
 };
 
+// Corpus STX basenames corresponding to kRailTrailTextureNames (0x005F3FAC..0x005F3E6C).
+inline constexpr const char* kRailTrailStxBasenames[kRailTrailFrameCount] = {
+    "rail_trail0000.stx",
+    "rail_trail0001.stx",
+    "rail_trail0002.stx",
+    "rail_trail0003.stx",
+    "rail_trail0004.stx",
+    "rail_trail0005.stx",
+    "rail_trail0006.stx",
+    "rail_trail0007.stx",
+    "rail_trail0008.stx",
+    "rail_trail0009.stx",
+    "rail_trail0010.stx",
+};
+
 // Matches SRailTrail::vtable[24] (0x00464520): returns frame index [0..10] or -1 if expired (>= 1100 ms).
 inline constexpr int railTrailFrameForElapsedMs(std::uint32_t elapsedMs) noexcept {
     const std::uint32_t frame = elapsedMs / kRailTrailFrameDurationMs;
@@ -149,6 +164,13 @@ inline constexpr const char* railTrailFrameTextureName(int frame) noexcept {
         return nullptr;
     }
     return kRailTrailTextureNames[frame];
+}
+
+inline constexpr const char* railTrailFrameStxBasename(int frame) noexcept {
+    if (frame < 0 || static_cast<std::uint32_t>(frame) >= kRailTrailFrameCount) {
+        return nullptr;
+    }
+    return kRailTrailStxBasenames[frame];
 }
 
 struct FieldRailTrailStepResult {

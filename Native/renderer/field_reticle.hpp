@@ -1421,12 +1421,50 @@ public:
         batchScratch_.vertices.clear();
         batchScratch_.indices.clear();
         batchScratch_.sourceFaceIndices.clear();
+        clearRailTrailFrameSrvs();
         whiteSrv_.reset();
         device_.reset();
     }
 
     bool isInitialized() const noexcept { return initialized_; }
     ID3D11ShaderResourceView* whiteTextureSrv() const noexcept { return whiteSrv_.get(); }
+
+    bool setRailTrailFrameSrv(std::size_t frameIndex,
+                              ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (frameIndex >= kRailTrailSrvFrameCount) {
+            return false;
+        }
+        if (srv && device_ && !field_reticle_detail::childBelongsToDevice(srv.get(), device_.get())) {
+            return false;
+        }
+        const bool hadPrev = (railTrailSrvs_[frameIndex].get() != nullptr);
+        const bool hasNext = (srv.get() != nullptr);
+        railTrailSrvs_[frameIndex] = std::move(srv);
+        railTrailSrvPtrs_[frameIndex] = railTrailSrvs_[frameIndex].get();
+        if (!hadPrev && hasNext) {
+            ++loadedRailTrailSrvCount_;
+        } else if (hadPrev && !hasNext && loadedRailTrailSrvCount_ > 0u) {
+            --loadedRailTrailSrvCount_;
+        }
+        return true;
+    }
+
+    void clearRailTrailFrameSrvs() noexcept {
+        for (std::size_t i = 0u; i < kRailTrailSrvFrameCount; ++i) {
+            railTrailSrvs_[i].reset();
+            railTrailSrvPtrs_[i] = nullptr;
+        }
+        loadedRailTrailSrvCount_ = 0u;
+    }
+
+    std::size_t loadedRailTrailFrameCount() const noexcept {
+        return loadedRailTrailSrvCount_;
+    }
+
+    const std::array<ID3D11ShaderResourceView*, kRailTrailSrvFrameCount>*
+    railTrailFrameSrvs() const noexcept {
+        return (loadedRailTrailSrvCount_ > 0u) ? &railTrailSrvPtrs_ : nullptr;
+    }
 
     HRESULT draw(D3D11Renderer& renderer,
                  const OffscreenPassTarget& target,
@@ -1734,6 +1772,9 @@ private:
         if (!target.depthTarget) {
             effectiveParams.useDepthReadOnly = false;
         }
+        if (!effectiveParams.frameSrvs && loadedRailTrailSrvCount_ > 0u) {
+            effectiveParams.frameSrvs = &railTrailSrvPtrs_;
+        }
         if (!effectiveParams.frameSrvs) {
             if (!buildFieldRailTrailBatch(segments, segmentCount, effectiveParams, batchScratch_)) {
                 return E_OUTOFMEMORY;
@@ -1808,6 +1849,9 @@ private:
     bool initialized_ = false;
     ComRef<ID3D11Device> device_;
     ComRef<ID3D11ShaderResourceView> whiteSrv_;
+    std::array<ComRef<ID3D11ShaderResourceView>, kRailTrailSrvFrameCount> railTrailSrvs_{};
+    std::array<ID3D11ShaderResourceView*, kRailTrailSrvFrameCount> railTrailSrvPtrs_{};
+    std::size_t loadedRailTrailSrvCount_ = 0u;
     pp::DrawBatch batchScratch_{};
 };
 

@@ -652,6 +652,24 @@ public:
         return config_.enableReticle && reticle_ != nullptr && reticle_->isInitialized();
     }
 
+    bool setRailTrailFrameSrv(std::size_t frameIndex,
+                              d3d11::ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return false;
+        }
+        return reticle_->setRailTrailFrameSrv(frameIndex, std::move(srv));
+    }
+
+    void clearRailTrailFrameSrvs() noexcept {
+        if (reticle_) {
+            reticle_->clearRailTrailFrameSrvs();
+        }
+    }
+
+    std::size_t loadedRailTrailFrameCount() const noexcept {
+        return reticle_ ? reticle_->loadedRailTrailFrameCount() : 0u;
+    }
+
     // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
     d3d11::FieldReticleParams currentReticleParams() const noexcept {
         namespace fb = detail::field_bridge;
@@ -923,6 +941,7 @@ public:
             params.viewProjection = lastViewProjection_;
             params.cameraEye = lastCameraEye_;
             params.useDepthReadOnly = (target.depthTarget != nullptr);
+            params.frameSrvs = reticle_->railTrailFrameSrvs();
             const HRESULT hr = reticle_->drawRailTrails(
                 submitter, target, railTrailScratch_.data(), railTrailScratch_.size(), params);
             if (SUCCEEDED(hr)) {
@@ -1574,6 +1593,11 @@ public:
            << " hud_status_draws=" << stats_.hudStatusDrawCalls
            << " rail_trail_draws=" << stats_.railTrailDrawCalls
            << " rail_trail_segments=" << stats_.railTrailSegmentsSubmitted
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+           << " rail_trail_srvs=" << loadedRailTrailFrameCount()
+#else
+           << " rail_trail_srvs=0"
+#endif
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops

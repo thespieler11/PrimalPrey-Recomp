@@ -12630,6 +12630,37 @@ int main(int argc, char** argv) {
                     pp::require(SUCCEEDED(reticleHr),
                                 "failed to initialize field reticle overlay");
 
+                    // Bind SRailTrail per-frame STX SRVs (0x005F3FAC..0x005F3E6C, frames 0..10).
+                    std::size_t railTrailSrvsLoaded = 0u;
+                    for (std::size_t frameIdx = 0u; frameIdx < pp::kRailTrailFrameCount; ++frameIdx) {
+                        const char* targetLabel = pp::kRailTrailStxBasenames[frameIdx];
+                        if (!targetLabel) {
+                            continue;
+                        }
+                        const std::string targetLower = toLowerAscii(targetLabel);
+                        for (const StxCorpusEntry& stxEntry : corpus.entries) {
+                            if (toLowerAscii(stxEntry.indexLabel) != targetLower) {
+                                continue;
+                            }
+                            try {
+                                pp::Reader stxReader(stxEntry.filePath);
+                                const pp::StexTexture stex(stxReader);
+                                UploadedStxGpu uploaded =
+                                    uploadParsedStxGpu(device.get(), stex, false);
+                                if (uploaded.ok && uploaded.srv &&
+                                    fieldBridge->setRailTrailFrameSrv(
+                                        frameIdx, std::move(uploaded.srv))) {
+                                    ++railTrailSrvsLoaded;
+                                }
+                            } catch (const std::exception&) {
+                                // Leave missing/invalid slot null so renderer falls back to whiteSrv_.
+                            }
+                            break;
+                        }
+                    }
+                    std::cout << "rail_trail_srvs_loaded=" << railTrailSrvsLoaded
+                              << "/" << pp::kRailTrailFrameCount << "\n";
+
                     if (opts.walkSeconds.has_value()) {
                         const pp::FieldTickResult finalTick =
                             fieldBridge->runDeterministicForward(*walkRuntime, *opts.walkSeconds);
