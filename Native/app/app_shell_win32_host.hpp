@@ -417,34 +417,41 @@ public:
 
     ShellHostStartupResult startup(int argc, const char* const* argv) {
         const ShellHostStartupResult res = initializeShellHost(hostSession_, argc, argv);
-        if (res.ok && !res.exitEarly) {
-            // Mirror initialized controller state into driver's controller & settings model.
-            applySettings(driver_.controller().shell(), hostSession_.settings);
-            driver_.controller().setCatalog(hostSession_.controller.catalog());
-            if (hostSession_.startup.selectedInitialContract) {
-                driver_.controller().selectCatalogContractById(hostSession_.cli.initialContractId);
-            }
-            driver_.syncSettingsFromShell();
-            hostSession_.frameLimiter.configureFromDisplay(
-                driver_.controller().shell().display(),
-                hostSession_.startup.effectiveFpsCap);
-            closeRequested_ = false;
-            minimized_ = false;
-            pendingResize_ = false;
-            pendingDisplayChange_ = false;
-            pendingDpiChange_ = false;
-            pendingPrevWidth_ = 0;
-            pendingPrevHeight_ = 0;
-            pendingDisplayChangeWidth_ = 0;
-            pendingDisplayChangeHeight_ = 0;
-            windowDpi_ = kWin32DefaultDpi;
-            pendingPrevDpi_ = 0;
-            pendingDpiX_ = 0;
-            pendingDpiY_ = 0;
-            budgetStats_.reset();
-            lastShutdownSummary_.clear();
-            initialized_ = true;
+        if (!res.ok || res.exitEarly) {
+            initialized_ = false;
+            return res;
         }
+        // Reset driver and transient window state so repeated startup -> shutdown -> startup
+        // cycles always start cleanly from MainMenu with shouldQuit() == false.
+        driver_.reset();
+        windowPump_.clearTransientState();
+        applySettings(driver_.controller().shell(), hostSession_.settings);
+        driver_.controller().setCatalog(hostSession_.controller.catalog());
+        if (hostSession_.startup.selectedInitialContract) {
+            driver_.controller().selectCatalogContractById(hostSession_.cli.initialContractId);
+        }
+        driver_.syncSettingsFromShell();
+        hostSession_.frameLimiter.configureFromDisplay(
+            driver_.controller().shell().display(),
+            hostSession_.startup.effectiveFpsCap);
+        closeRequested_ = false;
+        minimized_ = false;
+        pendingResize_ = false;
+        pendingDisplayChange_ = false;
+        pendingDpiChange_ = false;
+        pendingPrevWidth_ = 0;
+        pendingPrevHeight_ = 0;
+        lastClientWidth_ = 0;
+        lastClientHeight_ = 0;
+        pendingDisplayChangeWidth_ = 0;
+        pendingDisplayChangeHeight_ = 0;
+        windowDpi_ = kWin32DefaultDpi;
+        pendingPrevDpi_ = 0;
+        pendingDpiX_ = 0;
+        pendingDpiY_ = 0;
+        budgetStats_.reset();
+        lastShutdownSummary_.clear();
+        initialized_ = true;
         return res;
     }
 

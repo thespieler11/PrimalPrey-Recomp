@@ -198,18 +198,26 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
         " required, " + std::to_string(card.optionalCompleted) + "/" + std::to_string(card.optionalTotal) +
         " optional");
 
-    if (card.heaviestTargetWeight > 0.0f) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "Heaviest Target: %.1f lb", static_cast<double>(card.heaviestTargetWeight));
-        card.summaryLines.emplace_back(buf);
+    if (std::isfinite(card.heaviestTargetWeight) && card.heaviestTargetWeight > 0.0f) {
+        char numBuf[32];
+        std::snprintf(numBuf, sizeof(numBuf), "%.1f lb", static_cast<double>(card.heaviestTargetWeight));
+        card.summaryLines.push_back(std::string("Heaviest Target: ") + numBuf);
     }
 
     for (const auto& sp : card.speciesLines) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "Species: %s (total=%zu, defeated=%zu, sedated=%zu, max=%.1f lb)",
-                      sp.speciesTag.c_str(), sp.totalTaken, sp.defeatedCount, sp.sedatedCount,
-                      static_cast<double>(sp.heaviestWeight));
-        card.summaryLines.emplace_back(buf);
+        const float safeWeight =
+            (std::isfinite(sp.heaviestWeight) && sp.heaviestWeight > 0.0f)
+                ? sp.heaviestWeight
+                : 0.0f;
+        char weightBuf[32];
+        std::snprintf(weightBuf, sizeof(weightBuf), "%.1f", static_cast<double>(safeWeight));
+        std::string line = "Species: ";
+        line += sp.speciesTag;
+        line += " (total=" + std::to_string(sp.totalTaken) +
+                ", defeated=" + std::to_string(sp.defeatedCount) +
+                ", sedated=" + std::to_string(sp.sedatedCount) +
+                ", max=" + weightBuf + " lb)";
+        card.summaryLines.push_back(std::move(line));
     }
 
     return card;

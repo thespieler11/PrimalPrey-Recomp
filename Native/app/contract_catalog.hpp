@@ -103,7 +103,7 @@ inline std::int32_t parseInt32Token(const std::string& token, std::int32_t fallb
     errno = 0;
     char* end = nullptr;
     const long long parsed = std::strtoll(token.c_str(), &end, 10);
-    if (end == token.c_str() || errno == ERANGE) {
+    if (end == token.c_str() || *end != '\0' || errno == ERANGE) {
         return fallback;
     }
     if (parsed < static_cast<long long>(std::numeric_limits<std::int32_t>::min()) ||

@@ -22413,6 +22413,110 @@ void testMenuNavAllDisabledAndShellControllerEmptyCatalog() {
     CHECK(ctrl.shell().router().state() == AppState::MainMenu);
 }
 
+void testTrophyLongSpeciesTagAndContractTriggerTrailingJunk() {
+    using namespace pp::app;
+
+    // 1. Long speciesTag must not truncate trailing tally fields in TrophyCard::summaryLines.
+    pp::HuntSummary summary{};
+    summary.missionId = "long_species_test";
+    summary.missionName = "Long Species Audit";
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.heaviestTargetWeight = std::numeric_limits<float>::infinity();
+    pp::SpeciesTally tally{};
+    tally.speciesTag = std::string(180, 'S') + "_EndMarker";
+    tally.totalTaken = 5u;
+    tally.defeatedCount = 3u;
+    tally.sedatedCount = 2u;
+    tally.heaviestWeight = std::numeric_limits<float>::quiet_NaN();
+    summary.speciesTallies.push_back(tally);
+
+    const TrophyCard card = buildTrophyCard(summary);
+    const std::string text = formatTrophyCardText(card);
+    CHECK(text.find("_EndMarker") != std::string::npos);
+    CHECK(text.find("(total=5, defeated=3, sedated=2, max=0.0 lb)") != std::string::npos);
+    CHECK(text.find("Heaviest Target:") == std::string::npos);
+    CHECK(text.find("nan") == std::string::npos);
+    CHECK(text.find("inf") == std::string::npos);
+
+    // 2. parseMissionTrigger1 rejects trailing non-numeric junk in numeric tokens.
+    MissionTrigger1 trig{};
+    CHECK(parseMissionTrigger1("Triceratops 500abc M 1xyz 2 3 600bad 0 0 4 12 1000", trig));
+    CHECK(trig.species == "Triceratops");
+    CHECK(trig.pay == 0);
+    CHECK(!trig.aliveRequired);
+    CHECK(trig.timeSeconds == 0);
+    CHECK(trig.special == 4);
+    CHECK(trig.missionId == 12);
+    CHECK(trig.weightReqPounds == 1000);
+}
+
+void testSettingsMenuClipPlaneInversionAndPresetRebindDiff() {
+    using namespace pp::app;
+
+    SettingsMenuModel model;
+    model.setClipPlanes(200.0f, 50.0f);
+    CHECK(model.working().display.farClip > model.working().display.nearClip);
+    CHECK(approxEq(model.working().display.nearClip, 200.0f, 1e-4));
+    CHECK(approxEq(model.working().display.farClip, 300.0f, 1e-4));
+
+    const std::string diff = formatSettingsDiff(model);
+    CHECK(diff.find("display.near_clip") != std::string::npos);
+    CHECK(diff.find("display.far_clip") != std::string::npos);
+
+    // Custom rebind is preserved when applying HighRefreshCompetitive preset,
+    // and cleared back to defaults when applying Default preset.
+    const auto rebindRes = model.rebindKeyWithReport(AppAction::Reload, AppKey::F);
+    CHECK(rebindRes.ok);
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::F);
+    CHECK(model.working().display.refreshHz == 240);
+    CHECK(model.isDirty());
+
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey ==
+          AppSettings{}.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey);
+    CHECK(!model.isDirty());
+}
+
+void testWin32HostRepeatedStartupShutdownCycle() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv1[] = {"app_shell", "--width=1920", "--height=1080", "--refresh=144", "--headless"};
+    const auto s1 = host.startup(5, argv1);
+    CHECK(s1.ok && !s1.exitEarly);
+    CHECK(host.isInitialized());
+    CHECK(!host.shouldQuit());
+    CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+
+    // Queue resize + keypress + shutdown.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                               static_cast<std::intptr_t>(1600 | (900 << 16)));
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    CHECK(host.shutdown(false));
+    CHECK(!host.isInitialized());
+    CHECK(host.shouldQuit());
+    CHECK(host.driver().controller().shell().router().isExiting());
+
+    // Second startup must cleanly reset driver state, quit flag, and transient input.
+    const char* argv2[] = {"app_shell", "--width=1280", "--height=720", "--refresh=60", "--headless"};
+    const auto s2 = host.startup(5, argv2);
+    CHECK(s2.ok && !s2.exitEarly);
+    CHECK(host.isInitialized());
+    CHECK(!host.shouldQuit());
+    CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+    const RawFrameInput afterRestart = host.windowPump().consumeFrameInput();
+    CHECK(afterRestart.keyMask == 0);
+
+    // Failed re-init clears initialized_.
+    const char* badArgv[] = {"app_shell", "--bogus-flag"};
+    const auto sBad = host.startup(2, badArgv);
+    CHECK(!sBad.ok && sBad.exitEarly);
+    CHECK(!host.isInitialized());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22654,6 +22758,9 @@ int main(int argc, char** argv) {
             testWin32DisplayExtremeTargetsAndDpiOverflow();
             testAppSettingsEmptySectionUnknownSectionAndDuplicates();
             testMenuNavAllDisabledAndShellControllerEmptyCatalog();
+            testTrophyLongSpeciesTagAndContractTriggerTrailingJunk();
+            testSettingsMenuClipPlaneInversionAndPresetRebindDiff();
+            testWin32HostRepeatedStartupShutdownCycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
