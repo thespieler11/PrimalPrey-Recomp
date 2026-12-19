@@ -5802,6 +5802,170 @@ void testTrophyRoomZoneAndMissionSummary() {
                 "trzm: corrupt backup mission summary returns nullopt");
 }
 
+void testTrophyRoomSexSummaryAndOverview() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+
+    ScopedTempDir tmp("trophy_sex_overview");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Inactive profile returns nullopt.
+    pp::require(!ctrl.buildActiveTrophySexSummaryViewModel().has_value(),
+                "trso: inactive active sex summary is nullopt");
+    pp::require(!ctrl.buildActiveTrophyOverviewViewModel().has_value(),
+                "trso: inactive active overview is nullopt");
+
+    // Blank / whitespace / missing guards.
+    pp::require(!ctrl.buildHunterTrophySexSummaryViewModel("").has_value(),
+                "trso: blank hunter sex summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophySexSummaryViewModel("   ").has_value(),
+                "trso: whitespace hunter sex summary returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyOverviewViewModel("NoSuchHunter").has_value(),
+                "trso: missing hunter overview returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophySexSummaryViewModel("").has_value(),
+                "trso: blank backup sex summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyOverviewViewModel("   ").has_value(),
+                "trso: whitespace backup overview returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyOverviewViewModel("NoSuchSnap").has_value(),
+                "trso: missing backup overview returns nullopt");
+
+    // Empty active profile.
+    pp::require(ctrl.createHunter("EmptySO", true).ok, "trso: create EmptySO");
+    const auto emptySex = ctrl.buildActiveTrophySexSummaryViewModel();
+    pp::require(emptySex.has_value() &&
+                    emptySex->screenKey == "active_trophy_sex_summary" &&
+                    emptySex->rows.empty() &&
+                    emptySex->summaryLines.size() >= 4u &&
+                    emptySex->summaryLines.back() == "No trophies recorded.",
+                "trso: empty active sex summary has empty state");
+    const auto emptyOverview = ctrl.buildActiveTrophyOverviewViewModel();
+    pp::require(emptyOverview.has_value() &&
+                    emptyOverview->screenKey == "active_trophy_overview" &&
+                    emptyOverview->rows.size() == 4u &&
+                    emptyOverview->rows[0].id == "overview_total" &&
+                    emptyOverview->rows[0].value == "0" &&
+                    emptyOverview->summaryLines.back() == "No trophies recorded.",
+                "trso: empty active overview has 4 zero-count rows and empty state");
+
+    // Seed a second hunter with mixed-case sex values, blank sex, and distinct zones/missions.
+    HunterProfileState scout;
+    scout.name = "ScoutSO";
+    scout.credits = 600;
+    scout.trophies = {
+        TrophyRecord{"Rex", "Male", 8200, "ZoneB", "M2"},
+        TrophyRecord{"Raptor", "male", 450, "ZoneA", "M1"},
+        TrophyRecord{"Trike", "female", 5100, "zoneb", "m2"},
+        TrophyRecord{"Stego", "   ", 4800, "", "   "},
+    };
+    pp::profile::saveProfileState(store, scout, false);
+
+    // Named hunter sex summary groups case-insensitively and picks heaviest.
+    const auto hunterSex = ctrl.buildHunterTrophySexSummaryViewModel("ScoutSO");
+    pp::require(hunterSex.has_value() &&
+                    hunterSex->screenKey == "profile_trophy_sex_summary" &&
+                    hunterSex->rows.size() == 3u &&
+                    hunterSex->summaryLines.size() >= 3u &&
+                    hunterSex->summaryLines[1] == "Sexes: 3" &&
+                    hunterSex->summaryLines[2] == "Total trophies: 4",
+                "trso: hunter sex summary header counts match");
+    // Alphabetical by lowercase key: female, male, unknown.
+    pp::require(hunterSex->rows[0].id == "female" &&
+                    hunterSex->rows[0].badge == "1x" &&
+                    hunterSex->rows[0].value == "5100 lbs",
+                "trso: female row matches Trike");
+    pp::require(hunterSex->rows[1].id == "male" &&
+                    hunterSex->rows[1].badge == "2x" &&
+                    hunterSex->rows[1].value == "8200 lbs" &&
+                    hunterSex->rows[1].previewAssetKey == "ssm:trophy_sign_rex",
+                "trso: male groups mixed case and selects heaviest Rex");
+    pp::require(hunterSex->rows[2].id == "unknown" &&
+                    hunterSex->rows[2].badge == "1x" &&
+                    hunterSex->rows[2].value == "4800 lbs",
+                "trso: blank sex grouped as unknown");
+
+    // Named hunter overview reports counts + heaviest/lightest.
+    const auto hunterOverview = ctrl.buildHunterTrophyOverviewViewModel("ScoutSO");
+    pp::require(hunterOverview.has_value() &&
+                    hunterOverview->screenKey == "profile_trophy_overview" &&
+                    hunterOverview->rows.size() == 6u,
+                "trso: hunter overview has 6 rows");
+    pp::require(hunterOverview->rows[0].value == "4" &&
+                    hunterOverview->rows[1].value == "4" &&
+                    hunterOverview->rows[2].value == "3" &&
+                    hunterOverview->rows[3].value == "3",
+                "trso: hunter overview counts match (4 trophies, 4 species, 3 zones, 3 missions)");
+    pp::require(hunterOverview->rows[4].id == "overview_heaviest" &&
+                    hunterOverview->rows[4].badge == "Max" &&
+                    hunterOverview->rows[4].value == "8200 lbs" &&
+                    hunterOverview->rows[4].previewAssetKey == "ssm:trophy_sign_rex",
+                "trso: hunter overview heaviest is Rex 8200 lbs");
+    pp::require(hunterOverview->rows[5].id == "overview_lightest" &&
+                    hunterOverview->rows[5].badge == "Min" &&
+                    hunterOverview->rows[5].value == "450 lbs" &&
+                    hunterOverview->rows[5].previewAssetKey == "ssm:trophy_sign_raptor",
+                "trso: hunter overview lightest is Raptor 450 lbs");
+
+    // Active profile untouched by named hunter queries.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptySO",
+                "trso: active profile untouched");
+
+    // Select ScoutSO and verify active helpers with custom titles.
+    pp::require(ctrl.selectHunter("ScoutSO").ok, "trso: select ScoutSO");
+    const auto activeSex = ctrl.buildActiveTrophySexSummaryViewModel("My Sexes");
+    pp::require(activeSex.has_value() &&
+                    activeSex->title == "My Sexes" &&
+                    activeSex->rows.size() == 3u,
+                "trso: active sex summary uses custom title");
+    const auto activeOverview = ctrl.buildActiveTrophyOverviewViewModel("My Overview");
+    pp::require(activeOverview.has_value() &&
+                    activeOverview->title == "My Overview" &&
+                    activeOverview->rows.size() == 6u,
+                "trso: active overview uses custom title");
+
+    // Backup isolation after clearing live ScoutSO trophies.
+    pp::require(store.backupProfile("ScoutSO", "snap_so"), "trso: backup ScoutSO");
+    scout.trophies.clear();
+    pp::profile::saveProfileState(store, scout);
+
+    const auto clearedOverview = ctrl.buildHunterTrophyOverviewViewModel("ScoutSO");
+    pp::require(clearedOverview.has_value() &&
+                    clearedOverview->rows.size() == 4u &&
+                    clearedOverview->rows[0].value == "0",
+                "trso: cleared live hunter overview shows zero trophies");
+    const auto backupSex =
+        ctrl.buildProfileBackupTrophySexSummaryViewModel("snap_so", "Snap Sexes");
+    pp::require(backupSex.has_value() &&
+                    backupSex->screenKey == "profile_backup_trophy_sex_summary" &&
+                    backupSex->title == "Snap Sexes" &&
+                    backupSex->rows.size() == 3u,
+                "trso: backup sex summary preserved after live clear");
+    const auto backupOverview =
+        ctrl.buildProfileBackupTrophyOverviewViewModel("snap_so", "Snap Overview");
+    pp::require(backupOverview.has_value() &&
+                    backupOverview->screenKey == "profile_backup_trophy_overview" &&
+                    backupOverview->title == "Snap Overview" &&
+                    backupOverview->rows.size() == 6u,
+                "trso: backup overview preserved after live clear");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt without throwing.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_so",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.buildProfileBackupTrophySexSummaryViewModel("snap_so").has_value(),
+                "trso: corrupt backup sex summary returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyOverviewViewModel("snap_so").has_value(),
+                "trso: corrupt backup overview returns nullopt");
+}
+
 } // namespace
 
 static void testLoadoutEquipmentCapEnforcement() {
@@ -12701,6 +12865,7 @@ int main(int argc, char** argv) {
         testTrophyRoomActiveAndPersonalBestsViewModels();
         testTrophyRoomHeaviestAndSpeciesSummary();
         testTrophyRoomZoneAndMissionSummary();
+        testTrophyRoomSexSummaryAndOverview();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
