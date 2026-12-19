@@ -376,6 +376,17 @@ private:
                 PostQuitMessage(0);
                 return 0;
             }
+            if (msg == WM_DPICHANGED && lParam != 0 &&
+                self->lastDisplayMode() == DisplayMode::Windowed) {
+                const auto* suggested = reinterpret_cast<const RECT*>(lParam);
+                const int w = suggested->right - suggested->left;
+                const int h = suggested->bottom - suggested->top;
+                if (w > 0 && h > 0) {
+                    SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, w, h,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                return 0;
+            }
             if (msg == WM_INPUT || msg == WM_SIZE || msg == WM_DPICHANGED ||
                 msg == WM_DISPLAYCHANGE) {
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
