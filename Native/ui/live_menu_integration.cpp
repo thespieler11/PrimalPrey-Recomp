@@ -1231,6 +1231,11 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
             out.message = lastStatus_;
             return out;
         }
+        if (menu_.currentScreen() == ScreenId::PostHuntSummary ||
+            menu_.currentScreen() == ScreenId::TrophyRoom ||
+            menu_.currentScreen() == ScreenId::Dinopedia) {
+            return activateItem("main_menu");
+        }
         if (menu_.currentScreen() != ScreenId::MainMenu) {
             return activateItem("back");
         }

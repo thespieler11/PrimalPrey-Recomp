@@ -19779,8 +19779,26 @@ void testMenusSavesGameLoopHook() {
     pp::require(hook.lastDrawList().viewportW == 800.0f && hook.lastDrawList().viewportH == 600.0f,
                 "resized draw list dimensions must match viewport");
 
-    // Create profile, select contract, enter briefing, and test cancel from Loading clears launch.
+    // Create profile, verify Escape/cancel on TrophyRoom/Dinopedia returns to MainMenu,
+    // then select contract, enter briefing, and test cancel from Loading clears launch.
     pp::require(live.createAndSelectProfile("HookHunter"), "create HookHunter failed");
+    {
+        pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
+        LiveMenuInputEvent escCancel{};
+        escCancel.cancel = true;
+        hook.enqueueInput(escCancel);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(live.currentScreen() == ScreenId::MainMenu,
+                    "Escape/cancel on TrophyRoom must return to MainMenu");
+
+        pp::require(live.openDinopedia(), "openDinopedia failed");
+        hook.enqueueInput(escCancel);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(live.currentScreen() == ScreenId::MainMenu,
+                    "Escape/cancel on Dinopedia must return to MainMenu");
+    }
     pp::require(live.openContractSelect(), "openContractSelect failed");
     pp::require(live.selectContract("E1M1_HookHunt"), "selectContract failed");
     pp::require(live.openHuntBriefing(), "openHuntBriefing failed");
@@ -19908,19 +19926,17 @@ void testMenusSavesGameLoopHook() {
     const auto saved = loadProfileState(store, "HookHunter");
     pp::require(saved.has_value(), "HookHunter must be persisted in sandbox store");
 
-    // Return to Main Menu via queued cancel/back? Activate main_menu button explicitly via mouse click.
+    // Return to Main Menu via Escape/cancel on PostHuntSummary (which exposes main_menu, not back).
     const auto mainBtn = hook.lastDrawList().findHitById("main_menu");
-    if (mainBtn != nullptr) {
-        LiveMenuInputEvent clickMain{};
-        clickMain.hasMousePos = true;
-        clickMain.mouseClick = true;
-        clickMain.mouseX = mainBtn->rect.x + mainBtn->rect.w * 0.5f;
-        clickMain.mouseY = mainBtn->rect.y + mainBtn->rect.h * 0.5f;
-        hook.enqueueInput(clickMain);
+    pp::require(mainBtn != nullptr, "PostHuntSummary draw list must expose main_menu hit region");
+    {
+        LiveMenuInputEvent escSummary{};
+        escSummary.cancel = true;
+        hook.enqueueInput(escSummary);
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         stepper.setPhase(hook.desiredPhase());
         pp::require(live.currentScreen() == ScreenId::MainMenu,
-                    "clicking main_menu on PostHuntSummary must return to MainMenu");
+                    "Escape/cancel on PostHuntSummary must return to MainMenu");
         pp::require(stepper.phase() == pp::GameLoopPhase::Menu,
                     "phase must return to Menu after leaving PostHuntSummary");
     }
