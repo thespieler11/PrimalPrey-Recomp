@@ -8011,6 +8011,375 @@ void testWin32CloseAndDestroyMidLoadingWithAudioCuesAndPersist() {
     runCase(win32_window_msg::kDestroy, "pp_app_shell_destroy_mid_load.ini", 87.0f);
 }
 
+void testPauseAndTrophyHoverOverrideWithEdgesAndDisabledSkip() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pause_trophy_hover";
+    entry.selection.title = "Pause Trophy Hover";
+    entry.selection.zoneFile = "ZoneHover2.zon";
+
+    auto enterPause = [&](ShellController& ctrl) {
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+    };
+
+    auto enterTrophy = [&](ShellController& ctrl) {
+        ctrl.setCatalog({entry});
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        pp::HuntSummary summary{};
+        summary.status = pp::MissionStatus::Succeeded;
+        summary.elapsedSeconds = 25.0;
+        CHECK(ctrl.shell().router().completeHunt(summary) == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+    };
+
+    // PauseMenu: disabled item ("restart", index 1) rejects hover and is skipped by Down/Up.
+    {
+        ShellController ctrl;
+        enterPause(ctrl);
+        CHECK(ctrl.menu().itemCount() == 4);
+        CHECK(ctrl.menu().items()[1].id == "restart");
+        CHECK(ctrl.menu().setItemEnabled(1, false));
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        RawFrameInput neutral{};
+        neutral.focused = true;
+        const auto hoverDisabled = ctrl.advanceFrame(1.0 / 60.0, neutral, noop, 1.0f, 1.0f, 1, true);
+        CHECK(hoverDisabled.stateAfter == AppState::PauseMenu);
+        CHECK(hoverDisabled.activatedItemId.empty());
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        // Down from 0 skips disabled 1 -> lands on 2 ("main_menu").
+        RawFrameInput down{};
+        down.focused = true;
+        down.setKey(AppKey::Down, true);
+        (void)ctrl.advanceFrame(1.0 / 60.0, down, noop);
+        CHECK(ctrl.menu().selectedIndex() == 2);
+
+        // Release edge, then Up from 2 skips disabled 1 -> lands back on 0 ("resume").
+        (void)ctrl.advanceFrame(1.0 / 60.0, neutral, noop);
+        RawFrameInput up{};
+        up.focused = true;
+        up.setKey(AppKey::Up, true);
+        (void)ctrl.advanceFrame(1.0 / 60.0, up, noop);
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        // Hover index 2 ("main_menu") + Down moves to index 3 ("exit").
+        (void)ctrl.advanceFrame(1.0 / 60.0, neutral, noop);
+        const auto hoverAndDown = ctrl.advanceFrame(1.0 / 60.0, down, noop, 1.0f, 1.0f, 2, false);
+        CHECK(hoverAndDown.stateAfter == AppState::PauseMenu);
+        CHECK(ctrl.menu().selectedIndex() == 3);
+
+        // Hover index 0 ("resume") + confirmClick while holding Down activates "resume" -> LiveHunt.
+        (void)ctrl.advanceFrame(1.0 / 60.0, neutral, noop);
+        const auto hoverClick = ctrl.advanceFrame(1.0 / 60.0, down, noop, 1.0f, 1.0f, 0, true);
+        CHECK(hoverClick.stateChanged);
+        CHECK(hoverClick.stateAfter == AppState::LiveHunt);
+        CHECK(hoverClick.activatedItemId == "resume");
+    }
+
+    // PauseMenu: Pause/Escape unpauses in AppShell before MenuNav runs, overriding hover + confirmClick on "exit" (index 3).
+    {
+        ShellController ctrl;
+        enterPause(ctrl);
+        RawFrameInput cancel{};
+        cancel.focused = true;
+        cancel.setKey(AppKey::Escape, true);
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, cancel, noop, 1.0f, 1.0f, 3, true);
+        CHECK(!rep.cancelled);
+        CHECK(rep.stateChanged);
+        CHECK(rep.stateAfter == AppState::LiveHunt);
+        CHECK(rep.activatedItemId.empty());
+    }
+
+    // TrophySummary: disabled item ("briefing", index 1) rejects hover and is skipped.
+    {
+        ShellController ctrl;
+        enterTrophy(ctrl);
+        CHECK(ctrl.menu().itemCount() == 3);
+        CHECK(ctrl.menu().items()[1].id == "briefing");
+        CHECK(ctrl.menu().setItemEnabled(1, false));
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        RawFrameInput neutral{};
+        neutral.focused = true;
+        const auto hoverDisabled = ctrl.advanceFrame(1.0 / 60.0, neutral, noop, 1.0f, 1.0f, 1, true);
+        CHECK(hoverDisabled.stateAfter == AppState::TrophySummary);
+        CHECK(hoverDisabled.activatedItemId.empty());
+        CHECK(ctrl.menu().selectedIndex() == 0);
+
+        // Hover index 0 ("replay") + Confirm (Enter) activates "replay" -> Loading.
+        RawFrameInput confirm{};
+        confirm.focused = true;
+        confirm.setKey(AppKey::Enter, true);
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, confirm, noop, 1.0f, 1.0f, 0, false);
+        CHECK(rep.stateChanged);
+        CHECK(rep.stateAfter == AppState::Loading);
+        CHECK(rep.activatedItemId == "replay");
+    }
+
+    // TrophySummary: Cancel (Escape) takes precedence over hover + confirmClick on "replay".
+    {
+        ShellController ctrl;
+        enterTrophy(ctrl);
+        RawFrameInput cancel{};
+        cancel.focused = true;
+        cancel.setKey(AppKey::Escape, true);
+        const auto rep = ctrl.advanceFrame(1.0 / 60.0, cancel, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rep.cancelled);
+        CHECK(rep.stateChanged);
+        CHECK(rep.stateAfter == AppState::MainMenu);
+        CHECK(rep.activatedItemId.empty());
+    }
+}
+
+void testZoneWalkBridgeDropsDeltasOnFocusLossAndReleased144Hz() {
+    using namespace pp::app;
+
+    // Minimal valid ZoneWalkSession over a flat 100x100 quad.
+    auto makeZoneWalk = []() {
+        std::vector<char> bytes;
+        auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+        auto pushU16 = [&](std::uint16_t v) {
+            pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+            pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+        };
+        auto pushU32 = [&](std::uint32_t v) {
+            pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+            pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+        };
+        auto pushF32 = [&](float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            pushU32(bits);
+        };
+        auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+        auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+        pushRaw("SMAP", 4u);
+        pushU16(0x0202u);
+        pushU32(1u); pushU32(1u);
+        pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(14u); pushU32(0u);
+        const char psName[] = "PlayerStart";
+        pushU16(5u); pushU32(66u); pushU32(1u);
+        pushU16(11u); pushRaw(psName, 11u);
+        pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+        pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+        pushZeros(29u);
+        pushU16(7u); pushU32(4u); pushU32(0u);
+        pushU16(10u); pushU32(4u); pushU32(0u);
+        pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+        pushU16(13u); pushU32(4u); pushU32(0u);
+        pushU16(15u); pushU32(4u); pushU16(0u);
+        pushU16(16u); pushU32(4u); pushU32(0u);
+        pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+        pushU16(20u); pushU32(1u); pushU8(0u);
+        pushU16(21u); pushU32(1u); pushU8(0u);
+        pushU16(22u); pushU32(0u); pushU32(0u);
+        pushU16(23u); pushU32(4u); pushU32(0u);
+        pushU8(2u);
+
+        pp::Reader reader(bytes);
+        pp::ZoneMap map(reader);
+        map.vertices = {
+            {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+            {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        };
+        pp::ZoneMap::Triangle t0{};
+        t0.code = 0x07u;
+        t0.vertices = {0u, 2u, 1u};
+        pp::ZoneMap::Triangle t1{};
+        t1.code = 0x07u;
+        t1.vertices = {0u, 3u, 2u};
+        map.triangles = {t0, t1};
+
+        pp::ZoneWalkSamplerOptions sOpts{};
+        sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+        pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+        pp::ZonePlayerStartInfo start{};
+        start.found = true;
+        start.x = 50.0f;
+        start.z = 50.0f;
+        start.yawRadians = 0.0f;
+        pp::ZoneWalkOptions wOpts{};
+        wOpts.sampler = sOpts;
+        wOpts.syncBoundsFromSampler = false;
+        return pp::ZoneWalkSession(std::move(sampler), start, wOpts);
+    };
+
+    AppShell shell;
+    ClockConfig clk{};
+    clk.fixedStepSeconds = 1.0 / 144.0;
+    clk.maxFrameDtSeconds = 0.05;
+    clk.maxStepsPerFrame = 8;
+    shell.clock().setConfig(clk);
+
+    ContractSelection c{};
+    c.contractId = "zw_144_drop";
+    c.title = "ZoneWalk 144 Drop";
+    c.zoneFile = "Zone144.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().consumeInputRelease());
+
+    pp::ZoneWalkSession zoneWalk = makeZoneWalk();
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "zw_144_drop";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_zw";
+    obj.targetCount = 1u;
+    obj.reward = 250;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    // Frame 1: 4 fixed steps at 144 Hz (1/36 s dt) with non-zero look/reload/zoomDelta.
+    const float yaw0 = zoneWalk.controller().state().yaw;
+    RawFrameInput activeIn{};
+    activeIn.focused = true;
+    activeIn.mouseDeltaX = 120.0f;
+    activeIn.mouseDeltaY = -20.0f;
+    activeIn.setKey(AppKey::R, true);
+    activeIn.setMouse(AppMouseBtn::Right, true);
+    const auto f1 = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 1.0 / 36.0, activeIn, false, false, 0.75f);
+    CHECK(f1.frame.state == AppState::LiveHunt);
+    CHECK(f1.frame.stepsExecuted == 4);
+    CHECK(f1.walkedThisFrame);
+    CHECK(f1.steppedSessionThisFrame);
+    const float yawAfterF1 = zoneWalk.controller().state().yaw;
+    CHECK(yawAfterF1 != yaw0);
+    const float pitchAfterF1 = zoneWalk.controller().state().pitch;
+
+    // Frame 2: Focus loss drops look/reload/zoomDelta and executes 0 steps.
+    RawFrameInput lostFocusIn = activeIn;
+    lostFocusIn.focused = false;
+    lostFocusIn.setMouse(AppMouseBtn::Left, true);
+    const auto f2 = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 1.0 / 36.0, lostFocusIn, false, false, 1.5f);
+    CHECK(f2.frame.state == AppState::LiveHunt);
+    CHECK(f2.frame.inputReleased);
+    CHECK(f2.frame.input.released);
+    CHECK(f2.frame.stepsExecuted == 0);
+    CHECK(!f2.walkedThisFrame);
+    CHECK(!f2.steppedSessionThisFrame);
+    CHECK(approxEq(zoneWalk.controller().state().yaw, yawAfterF1, 1e-6f));
+    CHECK(approxEq(zoneWalk.controller().state().pitch, pitchAfterF1, 1e-6f));
+    const pp::FieldWeaponInput gatedLost = toFieldWeaponInput(f2.frame.input, lostFocusIn.focused, 1.5f);
+    CHECK(!gatedLost.fireHeld && !gatedLost.aimHeld && !gatedLost.reloadHeld && !gatedLost.focused);
+    CHECK(approxEq(gatedLost.zoomDelta, 0.0f));
+
+    // Frame 3: Refocus + Pause edge (snap.released = true) drops look/reload/zoomDelta.
+    RawFrameInput pauseIn = activeIn;
+    pauseIn.focused = true;
+    pauseIn.setMouse(AppMouseBtn::Left, true);
+    pauseIn.setKey(AppKey::Escape, true);
+    const auto f3 = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 1.0 / 36.0, pauseIn, false, false, 1.5f);
+    CHECK(f3.frame.state == AppState::PauseMenu);
+    CHECK(f3.frame.inputReleased);
+    CHECK(f3.frame.input.released);
+    CHECK(f3.frame.stepsExecuted == 0);
+    CHECK(!f3.walkedThisFrame);
+    CHECK(!f3.steppedSessionThisFrame);
+    CHECK(approxEq(zoneWalk.controller().state().yaw, yawAfterF1, 1e-6f));
+    CHECK(approxEq(zoneWalk.controller().state().pitch, pitchAfterF1, 1e-6f));
+    const pp::FieldWeaponInput gatedPause = toFieldWeaponInput(f3.frame.input, pauseIn.focused, 1.5f);
+    CHECK(!gatedPause.fireHeld && !gatedPause.aimHeld && !gatedPause.reloadHeld && !gatedPause.focused);
+    CHECK(approxEq(gatedPause.zoomDelta, 0.0f));
+}
+
+void testShellHostMalformedIniFallbackWithPresetAndCli() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path badIni = fs::temp_directory_path() / "pp_app_shell_malformed_host.ini";
+    const fs::path missingIni = fs::temp_directory_path() / "pp_app_shell_missing_host_9876.ini";
+    std::error_code ec;
+    fs::remove(missingIni, ec);
+
+    // Write deliberately malformed INI content.
+    {
+        std::ofstream ofs(badIni, std::ios::binary | std::ios::trunc);
+        CHECK(static_cast<bool>(ofs));
+        ofs << "NOT_A_VALID_SECTION\n"
+               "[display\n"
+               "width=not_a_number\n"
+               "height=-999\n"
+               "mode=QuantumFullscreen\n"
+               "cl_fov=NaN\n"
+               "===garbage===\n";
+    }
+
+    // 1. initializeShellHost with malformed --settings falls back to preset + CLI overrides.
+    {
+        const std::string badIniStr = badIni.string();
+        const char* argv[] = {
+            "app_shell",
+            "--settings",
+            badIniStr.c_str(),
+            "--preset=high_refresh_competitive",
+            "--fps-cap=165",
+        };
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 5, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(res.effectiveFpsCap == 165);
+        CHECK(session.controller.shell().display().refreshHz == 240);
+        CHECK(!session.controller.shell().display().vsync);
+        CHECK(session.frameLimiter.isActive());
+        CHECK(approxEq(session.frameLimiter.targetFrameSeconds(), 1.0 / 165.0, 1e-6));
+        const std::string expectedDisp = formatDisplaySummaryLine(session.controller.shell().display());
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find(expectedDisp) != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=165") != std::string::npos);
+    }
+
+    // 2. Non-existent --settings logs settings=default and applies preset + CLI overrides cleanly.
+    {
+        const std::string missingIniStr = missingIni.string();
+        const char* argv[] = {
+            "app_shell",
+            "--settings",
+            missingIniStr.c_str(),
+            "--preset=controller_couch",
+            "--no-vsync",
+            "--fps-cap=90",
+        };
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 6, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(!res.loadedSettings);
+        CHECK(res.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(res.effectiveFpsCap == 90);
+        CHECK(!session.controller.shell().display().vsync);
+        CHECK(session.frameLimiter.isActive());
+        CHECK(res.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=default") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=90") != std::string::npos);
+    }
+
+    fs::remove(badIni, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -8081,6 +8450,9 @@ int main(int argc, char** argv) {
             testShellControllerMouseHoverOverrideWithEdges();
             testFieldSessionBridgeReleasedGatesWeaponDuring240HzPause();
             testWin32CloseAndDestroyMidLoadingWithAudioCuesAndPersist();
+            testPauseAndTrophyHoverOverrideWithEdgesAndDisabledSkip();
+            testZoneWalkBridgeDropsDeltasOnFocusLossAndReleased144Hz();
+            testShellHostMalformedIniFallbackWithPresetAndCli();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

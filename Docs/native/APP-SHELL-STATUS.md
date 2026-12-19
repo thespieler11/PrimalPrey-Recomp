@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5334` (`Run-AppShell.ps1 -Action build -Num 5334`): `Exit=0`, `7.95s`.
-- Full CTest `5335` (`Run-AppShell.ps1 -Action test -Num 5335`): `Exit=0`, `81/81` tests passed (`100%`, `20.12s` elapsed / `20.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5340` (`Run-AppShell.ps1 -Action build -Num 5340`): `Exit=0`, `7.97s`.
+- Full CTest `5341` (`Run-AppShell.ps1 -Action test -Num 5341`): `Exit=0`, `81/81` tests passed (`100%`, `20.57s` elapsed / `20.51s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellController` + `MenuNavigator` test verifying `TrophySummary` and `PauseMenu` hover focus override with `Confirm`/`Cancel` edges and disabled-item skipping.
-2. Add a `ZoneWalkFieldBridgeResult` test verifying `advanceAppShellWithZoneWalkSession(...)` drops `look`/`reload`/`zoomDelta` on focus loss and `snap.released` across a multi-step 144 Hz frame.
-3. Add a `ShellHostSession` test verifying `initializeShellHost(...)` handles malformed `--settings` INI files gracefully while falling back to preset/CLI overrides and logging `startupSummary`.
+1. Add a `ShellController` test verifying `PauseMenu` settings overlay with distinct `Pause`/`Cancel` bindings suppresses `Pause` while `Cancel` closes the overlay and preserves dirty edits until explicit `apply`/`revert`.
+2. Add a `Win32InputAccumulator` test verifying `addWin32RawMouseCounts` rejects `NaN`/`Inf` scales, clamps out-of-range scales to `[0.05, 10.0]`, and accumulates relative counts independently from `WM_MOUSEMOVE`.
+3. Add a `win32_display` test verifying `computeWindowRect` multi-monitor negative-origin placement and `monitorWorkArea` -> `monitorBounds` -> `{0,0,w,h}` fallback alongside `chooseClosestDisplayMode` `<16 bpp` rejection.
