@@ -12132,6 +12132,145 @@ void testTrophyRoomInfoTextExport() {
                 "trexp: corrupt backup export returns nullopt");
 }
 
+void testTrophyRoomActiveAndPersonalBestsViewModels() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("menus_saves_trophy_active_pb");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // No active profile -> nullopt for both active helpers.
+    pp::require(!ctrl.buildActiveTrophyRoomViewModel().has_value(),
+                "trpb: inactive active TrophyRoom VM returns nullopt");
+    pp::require(!ctrl.buildActiveTrophyPersonalBestsViewModel().has_value(),
+                "trpb: inactive active PersonalBests VM returns nullopt");
+
+    // Blank / whitespace / missing guards.
+    pp::require(!ctrl.buildHunterTrophyPersonalBestsViewModel("").has_value(),
+                "trpb: empty hunter PB returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyPersonalBestsViewModel("   ").has_value(),
+                "trpb: whitespace hunter PB returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyPersonalBestsViewModel("Missing").has_value(),
+                "trpb: missing hunter PB returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyPersonalBestsViewModel("").has_value(),
+                "trpb: empty snapshot PB returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyPersonalBestsViewModel("   ").has_value(),
+                "trpb: whitespace snapshot PB returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyPersonalBestsViewModel("MissingSnap").has_value(),
+                "trpb: missing snapshot PB returns nullopt");
+
+    // Empty active profile returns valid VM with empty rows and "No trophies recorded."
+    pp::require(ctrl.createHunter("EmptyActive").ok, "trpb: create EmptyActive");
+    const auto emptyPb = ctrl.buildActiveTrophyPersonalBestsViewModel();
+    pp::require(emptyPb.has_value() && emptyPb->rows.empty() &&
+                    emptyPb->screenKey == "active_trophy_personal_bests" &&
+                    emptyPb->summaryLines.size() >= 4 &&
+                    emptyPb->summaryLines.back() == "No trophies recorded.",
+                "trpb: empty active PB VM reports no trophies");
+
+    // Persist a separate hunter profile with duplicate species weights to verify PB selection.
+    HunterProfileState scout;
+    scout.name = "Scout";
+    scout.credits = 2400;
+    TrophyRecord s0;
+    s0.species = "Raptor";
+    s0.weight = 320;
+    s0.sex = "female";
+    s0.missionName = "M1";
+    s0.mapName = "ZoneA";
+    TrophyRecord s1;
+    s1.species = "Raptor";
+    s1.weight = 510;
+    s1.sex = "male";
+    s1.missionName = "M2";
+    s1.mapName = "ZoneB";
+    TrophyRecord s2;
+    s2.species = "Rex";
+    s2.weight = 8900;
+    s2.sex = "male";
+    s2.missionName = "M3";
+    s2.mapName = "ZoneC";
+    scout.trophies = {s0, s1, s2};
+    pp::profile::saveProfileState(store, scout);
+
+    const auto hunterPb = ctrl.buildHunterTrophyPersonalBestsViewModel("Scout");
+    pp::require(hunterPb.has_value() &&
+                    hunterPb->screenKey == "profile_trophy_personal_bests" &&
+                    hunterPb->title == "Personal Bests" &&
+                    hunterPb->creditsBadge == "CREDIT: $2400" &&
+                    hunterPb->rows.size() == 2u,
+                "trpb: hunter PB VM has 2 personal best rows");
+    pp::require(hunterPb->summaryLines[0] == "Hunter: Scout" &&
+                    hunterPb->summaryLines[1] == "Personal bests: 2" &&
+                    hunterPb->summaryLines[2] == "Total trophies: 3",
+                "trpb: hunter PB VM summary lines match");
+    pp::require(hunterPb->rows[0].title == "Raptor" &&
+                    hunterPb->rows[0].value == "510 lbs" &&
+                    hunterPb->rows[0].badge == "PB" &&
+                    hunterPb->rows[0].id == "Trophy-Raptor-1" &&
+                    hunterPb->rows[0].previewAssetKey == "ssm:trophy_sign_raptor" &&
+                    hunterPb->rows[0].subtitle == "510 lbs | male | M2",
+                "trpb: hunter PB row 0 picks heaviest Raptor");
+    pp::require(hunterPb->rows[1].title == "Rex" &&
+                    hunterPb->rows[1].value == "8900 lbs" &&
+                    hunterPb->rows[1].badge == "PB" &&
+                    hunterPb->rows[1].id == "Trophy-Rex-2",
+                "trpb: hunter PB row 1 picks Rex");
+
+    // Active profile remains untouched.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptyActive",
+                "trpb: active profile unchanged after named PB VM");
+
+    // Select Scout and verify active Trophy Room VM + active PB VM.
+    pp::require(ctrl.selectHunter("Scout").ok, "trpb: select Scout");
+    const auto activeVm =
+        ctrl.buildActiveTrophyRoomViewModel(TrophySortOrder::WeightDescending, "raptor");
+    pp::require(activeVm.has_value() &&
+                    activeVm->screenKey == "active_trophy_room" &&
+                    activeVm->title == "Trophy Room" &&
+                    activeVm->creditsBadge == "CREDIT: $2400" &&
+                    activeVm->summaryLines[0] == "Hunter: Scout" &&
+                    activeVm->rows.size() == 2u,
+                "trpb: active TrophyRoom VM filters and sorts properly");
+
+    const auto activePb = ctrl.buildActiveTrophyPersonalBestsViewModel();
+    pp::require(activePb.has_value() && activePb->rows.size() == 2u &&
+                    activePb->rows[0].value == "510 lbs" &&
+                    activePb->rows[1].value == "8900 lbs",
+                "trpb: active PB VM matches Scout trophies");
+
+    // Backup snapshot, clear live Scout trophies, verify backup isolation.
+    pp::require(store.backupProfile("Scout", "snap_pb"), "trpb: backup Scout");
+    scout.trophies.clear();
+    pp::profile::saveProfileState(store, scout);
+
+    const auto clearedPb = ctrl.buildHunterTrophyPersonalBestsViewModel("Scout");
+    pp::require(clearedPb.has_value() && clearedPb->rows.empty(),
+                "trpb: cleared live hunter PB VM is empty");
+
+    const auto backupPb =
+        ctrl.buildProfileBackupTrophyPersonalBestsViewModel("snap_pb", "Saved Bests");
+    pp::require(backupPb.has_value() &&
+                    backupPb->screenKey == "profile_backup_trophy_personal_bests" &&
+                    backupPb->title == "Saved Bests" &&
+                    backupPb->summaryLines[0] == "Snapshot: snap_pb" &&
+                    backupPb->rows.size() == 2u &&
+                    backupPb->rows[0].value == "510 lbs" &&
+                    backupPb->rows[1].value == "8900 lbs",
+                "trpb: backup PB VM preserves snapshot personal bests");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_pb",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.buildProfileBackupTrophyPersonalBestsViewModel("snap_pb").has_value(),
+                "trpb: corrupt backup PB VM returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -12240,6 +12379,7 @@ int main(int argc, char** argv) {
         testProfileBackupEpisodeMarkerInspectionAndViewModel();
         testHunterAndBackupTrophyRoomInspection();
         testTrophyRoomInfoTextExport();
+        testTrophyRoomActiveAndPersonalBestsViewModels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

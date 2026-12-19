@@ -133,6 +133,57 @@ public:
         return gallery.buildInfoCardByActor(actorName);
     }
 
+    // Builds a Trophy Room view model for the active in-memory profile without
+    // modifying screen state. Returns std::nullopt if no active profile is loaded.
+    std::optional<ScreenViewModel> buildActiveTrophyRoomViewModel(
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyRoomViewModelFor(active, "active_trophy_room", "Trophy Room",
+                                           "Hunter: ", active.name, sort, speciesFilter);
+    }
+
+    // Builds a personal-bests view model for the active in-memory profile.
+    // Returns std::nullopt if no active profile is loaded.
+    std::optional<ScreenViewModel> buildActiveTrophyPersonalBestsViewModel(
+        std::string_view title = "Personal Bests") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyPersonalBestsViewModelFor(
+            active, "active_trophy_personal_bests", title, "Hunter: ", active.name);
+    }
+
+    // Builds a personal-bests view model for a persisted hunter profile without
+    // mutating active in-memory state. Returns std::nullopt if blank, missing, or corrupt.
+    std::optional<ScreenViewModel> buildHunterTrophyPersonalBestsViewModel(
+        std::string_view hunterName,
+        std::string_view title = "Personal Bests") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyPersonalBestsViewModelFor(
+            *state, "profile_trophy_personal_bests", title, "Hunter: ", state->name);
+    }
+
+    // Builds a personal-bests view model for a persisted profile backup snapshot
+    // without mutating active in-memory state. Returns std::nullopt if blank, missing, or corrupt.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyPersonalBestsViewModel(
+        std::string_view snapshotName,
+        std::string_view title = "Backup Personal Bests") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyPersonalBestsViewModelFor(
+            *state, "profile_backup_trophy_personal_bests", title, "Snapshot: ", snapshotName);
+    }
+
     // Builds a Trophy Room view model for a persisted hunter profile without
     // modifying the active in-memory profile. Returns std::nullopt if blank,
     // missing, or corrupt.
@@ -4849,6 +4900,44 @@ private:
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.summaryLines.insert(vm.summaryLines.begin(),
                                std::string(ownerLabel) + std::string(ownerName));
+        return vm;
+    }
+
+    ScreenViewModel buildTrophyPersonalBestsViewModelFor(const HunterProfileState& state,
+                                                         std::string_view screenKey,
+                                                         std::string_view title,
+                                                         std::string_view ownerLabel,
+                                                         std::string_view ownerName) const {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const auto bests = gallery.personalBests();
+
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::TrophyRoom;
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.creditsBadge = formatCreditsBadge(state.credits);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        vm.summaryLines.push_back("Personal bests: " + std::to_string(bests.size()));
+        vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
+
+        vm.rows.reserve(bests.size());
+        for (const TrophyRoomSign* sign : bests) {
+            ScreenRow row;
+            row.id = sign->actorName;
+            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
+            if (hasNonWhitespace(sign->missionLabel)) {
+                row.subtitle += " | " + sign->missionLabel;
+            }
+            row.value = sign->weightLabel;
+            row.badge = "PB";
+            row.previewAssetKey = sign->signAssetKey;
+            vm.rows.push_back(std::move(row));
+        }
+        if (bests.empty()) {
+            vm.summaryLines.push_back("No trophies recorded.");
+        }
         return vm;
     }
 
