@@ -714,6 +714,96 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.lastShutdownSummary().find("settings=skipped") != std::string::npos);
     }
 
+    // Corpus AppShellWin32Host startup/shutdown INI round-trip with Missions.sss
+    // and ShellHudViewState briefing / pause / trophy snapshots.
+    if (!catalog.empty()) {
+        std::error_code ec;
+        const auto iniPath = std::filesystem::temp_directory_path() / "pp_app_shell_corpus_roundtrip.ini";
+        std::filesystem::remove(iniPath, ec);
+        const std::string iniArg = iniPath.string();
+        const std::string sssPathStr = missionsPath.string();
+        const std::string contractIdStr = (m11 != nullptr) ? m11->selection.contractId : catalog[0].selection.contractId;
+        const std::string contractTitle = (m11 != nullptr) ? m11->selection.title : catalog[0].selection.title;
+
+        {
+            const char* argv1[] = {
+                "app_shell",
+                "--sss", sssPathStr.c_str(),
+                "--contract", contractIdStr.c_str(),
+                "--settings", iniArg.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host1;
+            const auto start1 = host1.startup(7, argv1);
+            CHECK(start1.ok && !start1.exitEarly);
+            CHECK(start1.loadedCatalog && start1.selectedInitialContract);
+            CHECK(!start1.loadedSettings);
+
+            const auto briefingView = buildShellHudViewState(host1.driver());
+            CHECK(briefingView.state == AppState::ContractBriefing);
+            CHECK(briefingView.hasActiveBriefing);
+            CHECK(briefingView.briefing.contractId == contractIdStr);
+            CHECK(formatShellHudOverlaySummary(briefingView).find(contractTitle) != std::string::npos);
+
+            CHECK(host1.driver().activateMenuItemId("start_hunt"));
+            CHECK(host1.driver().completeLoad());
+            CHECK(host1.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host1.driver().controller().syncAfterExternalTransition();
+
+            CHECK(host1.driver().openSettings());
+            host1.driver().settingsModel().setResolution(1600, 900);
+            host1.driver().settingsModel().setVerticalFovDegrees(78.0f);
+            CHECK(host1.driver().applySettings(&host1.frameLimiter(), start1.effectiveFpsCap));
+
+            const auto pauseView = buildShellHudViewState(host1.driver());
+            CHECK(pauseView.state == AppState::PauseMenu);
+            CHECK(pauseView.hasActivePause);
+            CHECK(pauseView.pause.contractId == contractIdStr);
+            CHECK(pauseView.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+
+            pp::HuntSummary hs{};
+            hs.missionId = contractIdStr;
+            hs.missionName = contractTitle;
+            hs.status = pp::MissionStatus::Succeeded;
+            CHECK(host1.driver().controller().shell().router().resume() == TransitionResult::Ok);
+            host1.driver().controller().syncAfterExternalTransition();
+            CHECK(host1.driver().controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+            host1.driver().controller().syncAfterExternalTransition();
+
+            const auto trophyView = buildShellHudViewState(host1.driver());
+            CHECK(trophyView.state == AppState::TrophySummary);
+            CHECK(trophyView.hasActiveTrophy);
+            CHECK(trophyView.trophy.missionId == contractIdStr);
+            CHECK(trophyView.trophy.succeeded());
+
+            CHECK(host1.shutdown(true));
+            CHECK(host1.lastShutdownSummary().find("settings=saved") != std::string::npos);
+        }
+
+        {
+            const char* argv2[] = {
+                "app_shell",
+                "--sss", sssPathStr.c_str(),
+                "--contract", contractIdStr.c_str(),
+                "--settings", iniArg.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host2;
+            const auto start2 = host2.startup(7, argv2);
+            CHECK(start2.ok && !start2.exitEarly);
+            CHECK(start2.loadedSettings);
+            CHECK(start2.loadedCatalog && start2.selectedInitialContract);
+            CHECK(start2.settingsMalformedLines == 0);
+            CHECK(start2.settingsIgnoredKeys == 0);
+            CHECK(host2.driver().controller().shell().display().width == 1600);
+            CHECK(host2.driver().controller().shell().display().height == 900);
+            CHECK(approxEq(host2.driver().controller().shell().display().verticalFovDegrees, 78.0f, 1e-4));
+            CHECK(host2.shutdown(false));
+        }
+
+        std::filesystem::remove(iniPath, ec);
+    }
+
     // Full-cycle ShellAudioCueTracker check on a real Missions.sss contract:
     // MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary
     // verifying expected cues fire and idle frames emit zero spurious cues.
@@ -27317,6 +27407,118 @@ void testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload() {
     }
 }
 
+void testDistinctPauseCancelHoverAndPromptWheelEdgeCases() {
+    using namespace pp::app;
+
+    // 1. MainMenu settings overlay exit via Cancel while hovering another menu item preserves selection.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "hover_cancel_01";
+        c.selection.title = "Hover Cancel Test";
+        c.selection.zoneFile = "hc.zon";
+        driver.controller().setCatalog({c});
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        // Move selection to 'settings' (index 1) and open overlay.
+        CHECK(driver.controller().menu().selectIndex(1));
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(84.0f);
+        CHECK(driver.settingsModel().isDirty());
+
+        RawFrameInput escDown{};
+        escDown.setKey(AppKey::Escape, true);
+        // Hover 'exit' (index 2) while pressing Cancel: closes overlay, reverts dirty edits, keeps index 1.
+        const auto step = driver.advanceFrame(
+            1.0 / 60.0, escDown, noop, 1.0f, 1.0f, /*hoveredMenuIndex=*/2, /*menuConfirmClick=*/false);
+        CHECK(step.controller.cancelled);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(step.settingsSynced);
+        CHECK(driver.controller().menu().selectedIndex() == 1);
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    }
+
+    // 2. PauseMenu settings overlay with distinct Pause/Cancel bindings (M/Start vs Esc/East):
+    //    holding Pause while hovering updates hover without closing/unpausing;
+    //    pressing Cancel while still holding Pause closes, reverts, and re-latches Pause.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "distinct_hover_01";
+        c.selection.title = "Distinct Hover Test";
+        c.selection.zoneFile = "dh.zon";
+        driver.controller().setCatalog({c});
+
+        ActionBindingTable& binds = driver.controller().shell().controls().bindings();
+        binds.bindKey(AppAction::Pause, AppKey::M, false);
+        binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+        binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+        binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+        CHECK(!driver.pauseAndCancelShareBinding());
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(91.0f);
+        CHECK(driver.settingsModel().isDirty());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        RawFrameInput pauseOnly{};
+        pauseOnly.setKey(AppKey::M, true);
+        const auto suppressed = driver.advanceFrame(
+            1.0 / 60.0, pauseOnly, noop, 1.0f, 1.0f, /*hoveredMenuIndex=*/2, /*menuConfirmClick=*/false);
+        CHECK(suppressed.controller.pauseToggleSuppressed);
+        CHECK(!suppressed.controller.cancelled);
+        CHECK(driver.controller().isSettingsOpen());
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.controller().menu().selectedIndex() == 2);
+
+        RawFrameInput pauseAndCancel{};
+        pauseAndCancel.setKey(AppKey::M, true);
+        pauseAndCancel.setKey(AppKey::Escape, true);
+        const auto closeStep = driver.advanceFrame(
+            1.0 / 60.0, pauseAndCancel, noop, 1.0f, 1.0f, /*hoveredMenuIndex=*/3, /*menuConfirmClick=*/false);
+        CHECK(closeStep.controller.pauseToggleSuppressed);
+        CHECK(closeStep.controller.cancelled);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(closeStep.settingsSynced);
+        CHECK(driver.controller().menu().selectedIndex() == 2); // Cancel preserves previous selection
+        CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+        // Next frame still holding M must NOT unpause.
+        const auto heldAfter = driver.advanceFrame(1.0 / 60.0, pauseOnly, noop);
+        CHECK(heldAfter.controller.stateAfter == AppState::PauseMenu);
+    }
+
+    // 3. Prompt hints with wheel bindings & whitespace-only label/preferredLabel suppression.
+    {
+        ActionBindingTable binds;
+        binds.bindMouse(AppAction::Cancel, AppMouseBtn::WheelUp);
+        binds.bindKey(AppAction::Cancel, AppKey::None, true);
+        binds.bindKey(AppAction::Cancel, AppKey::None, false);
+        binds.bindMouse(AppAction::Pause, AppMouseBtn::WheelDown);
+        binds.bindKey(AppAction::Pause, AppKey::None, true);
+        binds.bindKey(AppAction::Pause, AppKey::None, false);
+        const auto hints = buildPauseSettingsPromptHints(binds, false, PromptDeviceFamily::KeyboardMouse);
+        const std::string bar = formatPromptBarText(hints);
+        CHECK(bar == "[MWheel+] Close  |  [MWheel-] Pause (Suppressed)");
+
+        // Whitespace-only hints are skipped cleanly and duplicate whitespace labels are collapsed.
+        std::vector<ActionPromptHint> edgeHints;
+        edgeHints.push_back(ActionPromptHint{AppAction::Confirm, "   ", "", "", "   "});
+        edgeHints.push_back(ActionPromptHint{AppAction::Cancel, "   ", "", "", "Esc"});
+        edgeHints.push_back(ActionPromptHint{AppAction::Pause, "   ", "", "", "Esc"});
+        edgeHints.push_back(ActionPromptHint{AppAction::Reload, "Reload", "", "", "   "});
+        CHECK(formatPromptBarText(edgeHints) == "[Esc]  |  Reload");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -27619,6 +27821,7 @@ int main(int argc, char** argv) {
             testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases();
             testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni();
             testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload();
+            testDistinctPauseCancelHoverAndPromptWheelEdgeCases();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

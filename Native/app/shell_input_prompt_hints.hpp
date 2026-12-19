@@ -217,6 +217,15 @@ inline std::vector<ActionPromptHint> buildWeaponSlotPromptHints(
     return hints;
 }
 
+inline bool isBlankAscii(std::string_view s) noexcept {
+    for (const char ch : s) {
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+            return false;
+        }
+    }
+    return true;
+}
+
 inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hints,
                                        std::string_view separator = "  |  ") {
     std::string out;
@@ -224,13 +233,19 @@ inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hint
     emittedIndices.reserve(hints.size());
     for (std::size_t i = 0; i < hints.size(); ++i) {
         const ActionPromptHint& hint = hints[i];
-        if (hint.preferredLabel.empty() && hint.label.empty()) {
+        const bool prefBlank = isBlankAscii(hint.preferredLabel);
+        const bool labelBlank = isBlankAscii(hint.label);
+        if (prefBlank && labelBlank) {
             continue;
         }
         bool duplicate = false;
         for (const std::size_t prevIdx : emittedIndices) {
-            if (hints[prevIdx].preferredLabel == hint.preferredLabel &&
-                hints[prevIdx].label == hint.label) {
+            const ActionPromptHint& prev = hints[prevIdx];
+            const bool samePref = (isBlankAscii(prev.preferredLabel) && prefBlank) ||
+                                  (prev.preferredLabel == hint.preferredLabel);
+            const bool sameLabel = (isBlankAscii(prev.label) && labelBlank) ||
+                                   (prev.label == hint.label);
+            if (samePref && sameLabel) {
                 duplicate = true;
                 break;
             }
@@ -242,11 +257,11 @@ inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hint
             out += separator;
         }
         emittedIndices.push_back(i);
-        if (!hint.preferredLabel.empty()) {
+        if (!prefBlank) {
             out += '[';
             out += hint.preferredLabel;
             out += ']';
-            if (!hint.label.empty()) {
+            if (!labelBlank) {
                 out.push_back(' ');
                 out += hint.label;
             }
