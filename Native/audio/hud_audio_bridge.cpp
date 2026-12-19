@@ -227,8 +227,12 @@ void HudAudioDispatcher::reset() noexcept {
 std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& current,
                                                     const HudAudioTriggers& triggers) {
     std::vector<HudAudioEvent> events;
-    const Vec3 pos{current.viewerX, 0.0f, current.viewerZ};
-    const bool isDead = (current.vitals.health <= 0.0f);
+    const Vec3 pos{
+        std::isfinite(current.viewerX) ? current.viewerX : 0.0f,
+        0.0f,
+        std::isfinite(current.viewerZ) ? current.viewerZ : 0.0f,
+    };
+    const bool isDead = !(current.vitals.health > 0.0f);
 
     if (hasPrevious_) {
         const bool wasAlive = (previous_.vitals.health > 0.0f);
@@ -280,7 +284,7 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             }
         }
         if (wasAlive && current.vitals.health < previous_.vitals.health) {
-            const bool lethal = (current.vitals.health <= 0.0f);
+            const bool lethal = !(current.vitals.health > 0.0f);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::Unknown,
                 std::string(lethal ? kPlayerCueDeath : kPlayerCuePain),

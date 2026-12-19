@@ -9040,6 +9040,62 @@ object HexDino
                   listenerStr.find("inf") == std::string::npos,
               "SoundRuntime::formatListenerStatus sanitizes non-finite listener");
     }
+
+    // HudAudioDispatcher, WeatherAudioController, and AudioBusController hardening.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float posInf = std::numeric_limits<float>::infinity();
+
+        pp::audio::HudAudioDispatcher disp;
+        pp::hud::HudSnapshot nanSnap;
+        nanSnap.vitals.health = nanVal;
+        nanSnap.viewerX = nanVal;
+        nanSnap.viewerZ = posInf;
+        pp::audio::HudAudioTriggers trig;
+        trig.dryFireAttempt = true;
+        trig.footstep = true;
+        trig.tsuOn = true;
+        trig.boneCrunch = true; // still emits even when dead, with sanitized pos
+        const auto evs = disp.diff(nanSnap, trig);
+        check(evs.size() == 1 && evs[0].cueId == pp::audio::kPlayerCueBoneCrunch,
+              "HudAudioDispatcher::diff treats NaN health as dead");
+        check(!evs.empty() && evs[0].params.position.x == 0.0f &&
+                  evs[0].params.position.z == 0.0f,
+              "HudAudioDispatcher::diff sanitizes non-finite viewer position");
+
+        pp::audio::WeatherAudioConfig wcfg;
+        pp::audio::WeatherElementAudio we;
+        we.name = "WeatherElementRain";
+        we.loopSoundStem = "rain";
+        we.loopMinVolumeMb = -2000;
+        we.minElements = 10;
+        we.maxElements = 100;
+        wcfg.elements.push_back(we);
+        pp::audio::WeatherAudioController wctrl(wcfg);
+        pp::audio::AudioBank wbank;
+        wbank.addClip(makeConstClip("rain", 22050, 32, 1000));
+        pp::audio::SoftwareAudioMixer wmixer(44100);
+        check(wctrl.setActiveElement(wmixer, wbank, "WeatherElementRain", 50.0f, 0.5f),
+              "WeatherAudioController starts loop for hardening check");
+        wctrl.updateElementCount(50.0f, &wmixer, nanVal);
+        check(std::fabs(wctrl.currentGainScale() - 0.5f) < 1e-4f,
+              "WeatherAudioController::updateElementCount preserves gainScale on NaN");
+        wctrl.setActiveElement(wmixer, wbank, "WeatherElementRain", 50.0f, nanVal);
+        check(wctrl.currentGainScale() == 0.0f,
+              "WeatherAudioController::setActiveElement clamps NaN gainScale to 0.0");
+
+        pp::audio::AudioBusController bus;
+        bus.setBusGain(pp::audio::AudioBus::Sfx, -1.0f);
+        check(bus.busGain(pp::audio::AudioBus::Sfx) == 0.0f,
+              "AudioBusController::setBusGain clamps negative gain to 0.0");
+        bus.setBusGain(pp::audio::AudioBus::Ambient, nanVal);
+        check(bus.busGain(pp::audio::AudioBus::Ambient) == 0.0f,
+              "AudioBusController::setBusGain clamps NaN gain to 0.0");
+        bus.setDuckActive(true);
+        bus.updateDuck(std::numeric_limits<double>::quiet_NaN());
+        check(std::fabs(bus.currentDuckGain() - 1.0f) < 1e-4f,
+              "AudioBusController::updateDuck ignores NaN dtSec");
+    }
 }
 
 int main(int argc, char** argv) {

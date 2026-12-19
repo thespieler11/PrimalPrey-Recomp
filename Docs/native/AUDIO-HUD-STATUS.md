@@ -2616,3 +2616,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 149)
 - Build `2672` (`Run-AudioHud.ps1 -Action build -Num 2672`): built Release x64 targets cleanly (`Exit=0`, `12.87s`).
 - Full CTest `2673` (no filter, 82 tests): `82/82` passed (`100%`, `21.37 sec`, `Exit=0`).
+
+## Implemented (Turn 150)
+- `Native/audio/hud_audio_bridge.cpp`:
+  - Audited `weather_audio.cpp`, `audio_bus.cpp`, and `hud_audio_bridge.cpp` for remaining non-finite and negative input handling.
+  - Hardened `HudAudioDispatcher::diff()` to sanitize non-finite `viewerX`/`viewerZ` coordinates to `0.0f` before populating emitted `HudAudioEvent.params.position` (matching `computeListenerFromHud()`).
+  - Hardened `HudAudioDispatcher::diff()` to treat `NaN` health as dead (`!(current.vitals.health > 0.0f)`) for both `isDead` and `lethal` checks (matching `HudRuntime::update()`, `SoundRuntime::update()`, and `evaluatePlayerProjectileDamage()`).
+  - Confirmed `weather_audio.cpp` and `audio_bus.cpp` already guard non-finite/negative/hex-float inputs in public setters, `updateDuck()`, `updateElementCount()`, and `setActiveElement()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `HudAudioDispatcher::diff()` (`NaN` health treated as dead, non-finite position sanitized), `WeatherAudioController::updateElementCount()`/`setActiveElement()` (`NaN` `gainScale` preservation/clamp), and `AudioBusController::setBusGain()`/`updateDuck()` (negative/`NaN` clamping and `NaN` `dtSec` ignore).
+
+## Verification (Turn 150)
+- Build `2674` (`Run-AudioHud.ps1 -Action build -Num 2674`): built Release x64 targets cleanly (`Exit=0`, `5.24s`).
+- Full CTest `2675` (no filter, 82 tests): `82/82` passed (`100%`, `20.34 sec`, `Exit=0`).
