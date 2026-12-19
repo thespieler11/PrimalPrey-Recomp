@@ -44,6 +44,16 @@ std::vector<std::string> splitTokens(std::string_view s) {
     return tokens;
 }
 
+std::string_view trimAscii(std::string_view sv) noexcept {
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) {
+        sv.remove_suffix(1);
+    }
+    return sv;
+}
+
 bool hasHexPrefix(std::string_view tok) noexcept {
     if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
         tok.remove_prefix(1);
@@ -51,15 +61,16 @@ bool hasHexPrefix(std::string_view tok) noexcept {
     return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
 }
 
-bool parseFloatToken(const std::string& token, float& out) {
-    if (token.empty() || std::isspace(static_cast<unsigned char>(token.front())) ||
-        hasHexPrefix(token)) {
+bool parseFloatToken(std::string_view token, float& out) noexcept {
+    token = trimAscii(token);
+    if (token.empty() || hasHexPrefix(token)) {
         return false;
     }
+    const std::string buf(token);
     char* end = nullptr;
     errno = 0;
-    const float v = std::strtof(token.c_str(), &end);
-    if (errno != 0 || end != token.c_str() + token.size() || !std::isfinite(v)) {
+    const float v = std::strtof(buf.c_str(), &end);
+    if (errno != 0 || end != buf.c_str() + buf.size() || !std::isfinite(v)) {
         return false;
     }
     out = v;

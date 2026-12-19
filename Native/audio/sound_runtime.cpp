@@ -110,6 +110,16 @@ bool iequalsAscii(std::string_view a, std::string_view b) noexcept {
     return true;
 }
 
+std::string_view trimAscii(std::string_view tok) noexcept {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+        tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+        tok.remove_suffix(1);
+    }
+    return tok;
+}
+
 bool hasHexPrefix(std::string_view tok) noexcept {
     if (!tok.empty() && (tok.front() == '+' || tok.front() == '-')) {
         tok.remove_prefix(1);
@@ -118,12 +128,7 @@ bool hasHexPrefix(std::string_view tok) noexcept {
 }
 
 bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
-        tok.remove_prefix(1);
-    }
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
-        tok.remove_suffix(1);
-    }
+    tok = trimAscii(tok);
     if (tok.empty() || hasHexPrefix(tok)) return false;
     const std::string str(tok);
     char* end = nullptr;
@@ -137,12 +142,7 @@ bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
 }
 
 bool parseIntToken(std::string_view tok, int& outValue) noexcept {
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
-        tok.remove_prefix(1);
-    }
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
-        tok.remove_suffix(1);
-    }
+    tok = trimAscii(tok);
     if (tok.empty()) return false;
     const std::string str(tok);
     char* end = nullptr;
@@ -157,12 +157,7 @@ bool parseIntToken(std::string_view tok, int& outValue) noexcept {
 }
 
 bool parseUnsignedToken(std::string_view tok, unsigned long long maxVal, unsigned long long& outValue) noexcept {
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
-        tok.remove_prefix(1);
-    }
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
-        tok.remove_suffix(1);
-    }
+    tok = trimAscii(tok);
     if (tok.empty()) return false;
     for (unsigned char c : tok) {
         if (!std::isdigit(c)) return false;
@@ -179,26 +174,28 @@ bool parseUnsignedToken(std::string_view tok, unsigned long long maxVal, unsigne
 }
 
 bool parseFloatToken(std::string_view tok, float& outValue) noexcept {
-    double d = 0.0;
-    if (!parseDoubleToken(tok, d)) return false;
-    const float f = static_cast<float>(d);
-    if (!std::isfinite(f)) return false;
-    outValue = f;
-    return true;
+    tok = trimAscii(tok);
+    if (tok.empty() || hasHexPrefix(tok)) return false;
+    const std::string str(tok);
+    char* end = nullptr;
+    errno = 0;
+    const float parsed = std::strtof(str.c_str(), &end);
+    if (errno == 0 && end == str.c_str() + str.size() && std::isfinite(parsed)) {
+        outValue = parsed;
+        return true;
+    }
+    return false;
 }
 
 bool parseBoolToken(std::string_view tok, bool& outValue) noexcept {
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
-        tok.remove_prefix(1);
-    }
-    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
-        tok.remove_suffix(1);
-    }
-    if (tok == "1" || iequalsAscii(tok, "on") || iequalsAscii(tok, "true")) {
+    tok = trimAscii(tok);
+    if (tok == "1" || iequalsAscii(tok, "on") || iequalsAscii(tok, "true") ||
+        iequalsAscii(tok, "yes")) {
         outValue = true;
         return true;
     }
-    if (tok == "0" || iequalsAscii(tok, "off") || iequalsAscii(tok, "false")) {
+    if (tok == "0" || iequalsAscii(tok, "off") || iequalsAscii(tok, "false") ||
+        iequalsAscii(tok, "no")) {
         outValue = false;
         return true;
     }

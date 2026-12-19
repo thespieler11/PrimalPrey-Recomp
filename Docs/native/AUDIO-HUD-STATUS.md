@@ -2999,3 +2999,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Build `2743` / `2745`: Release x64 succeeded cleanly; full CTest `2744` / `2746` caught SSS fixture syntax issues in the new test (`object Name:Parent { set ... }`).
   - Build `2747`: Release x64 succeeded cleanly (`Exit=0`, `6.09s`).
   - Full CTest `2748`: `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).
+
+## Turn 177 — Float/Bool Parser Symmetry Across audio_bus, sound_runtime, and hud_runtime
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - Added shared `trimAscii()` helper and reused it across `parseDoubleToken`, `parseIntToken`, `parseUnsignedToken`, `parseFloatToken`, and `parseBoolToken`.
+    - Updated `parseFloatToken()` to parse directly via `std::strtof` instead of delegating to `parseDoubleToken`, so float underflow (`ERANGE`, e.g. `1e-50`) is rejected consistently with `hud_runtime.cpp`, `audio_bus.cpp`, and `script_audio.cpp`.
+    - Updated `parseBoolToken()` to accept `yes` and `no` in addition to `1/on/true` and `0/off/false`, matching `hud_runtime.cpp` and `hud_optics.cpp`.
+  - `Native/audio/audio_bus.cpp`:
+    - Added `trimAscii()` and updated `parseFloatToken()` to take `std::string_view` and trim leading/trailing ASCII whitespace before checking empty, hex prefix, `std::strtof`, `errno`, end pointer, and `std::isfinite`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 8 regression assertions covering `ERANGE` float underflow (`1e-50`), signed hex prefix (`+0x1`), leading `'+'` float, and `yes`/`no` boolean parsing across `AudioBusController`, `SoundRuntime`, and `HudRuntime`.
+- **Verification**:
+  - Build `2749`: caught `nearEq`/`SoundRuntime` default-ctor typos in the new test (`Exit=1`); `audio_bus.cpp` and `sound_runtime.cpp` compiled cleanly.
+  - Build `2750`: Release x64 succeeded cleanly (`Exit=0`, `6.23s`).
+  - Full CTest `2751`: `82/82` passed (`100%`, `21.59 sec`, `Exit=0`).

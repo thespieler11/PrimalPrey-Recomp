@@ -10424,6 +10424,46 @@ object HexDino
                           rain->maxElements == 20,
                       "parseWeatherAudioConfig trims multi-level parent names");
             }
+
+            // Parser symmetry across AudioBusController, SoundRuntime, and HudRuntime:
+            // float underflow (ERANGE), hex prefix rejection, leading '+' sign, and yes/no bools.
+            {
+                pp::audio::AudioBusController bus;
+                std::string msg;
+                check(!bus.executeCommand("bus sfx 1e-50", &msg),
+                      "AudioBusController rejects float underflow ERANGE");
+                check(!bus.executeCommand("bus sfx +0x1", &msg),
+                      "AudioBusController rejects signed hex prefix");
+                check(bus.executeCommand("bus sfx +0.5", &msg) &&
+                          near(bus.busGain(pp::audio::AudioBus::Sfx), 0.5f, 1e-5f),
+                      "AudioBusController accepts leading '+' float");
+
+                pp::audio::SoftwareAudioMixer srMixer;
+                pp::audio::SoundRuntime sr(srMixer);
+                std::vector<std::string> errors;
+                const std::size_t underflowLoaded = sr.loadMapSoundEmitters(
+                    "mapsoundloop bad_uf stem 1e-50 0 0 50 1 1 0\n"
+                    "mapsoundloop ok_yes stem +1 0 0 50 1 1 yes\n",
+                    nullptr, &errors);
+                check(underflowLoaded == 1 && errors.size() == 1,
+                      "SoundRuntime rejects float underflow ERANGE and accepts '+' float and 'yes' bool");
+                const auto* okEm = sr.findEmitter("ok_yes");
+                check(okEm != nullptr && okEm->isAmbientAnimal &&
+                          near(okEm->params.position.x, 1.0f, 1e-5f),
+                      "SoundRuntime parses '+' coord and 'yes' ambient-animal flag");
+
+                pp::hud::HudRuntime hr;
+                check(!hr.executeConsoleCommand("cl_huddepth 1e-50", &msg),
+                      "HudRuntime rejects float underflow ERANGE");
+                check(!hr.executeConsoleCommand("cl_huddepth +0x1", &msg),
+                      "HudRuntime rejects signed hex prefix");
+                check(hr.executeConsoleCommand("cl_huddepth +1.5", &msg),
+                      "HudRuntime accepts leading '+' float");
+                check(hr.executeConsoleCommand("cl_hud no", &msg) && !hr.config().clHud,
+                      "HudRuntime accepts 'no' bool");
+                check(hr.executeConsoleCommand("cl_hud yes", &msg) && hr.config().clHud,
+                      "HudRuntime accepts 'yes' bool");
+            }
         }
     }
 }
