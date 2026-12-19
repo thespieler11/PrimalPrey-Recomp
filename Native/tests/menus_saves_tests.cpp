@@ -11658,6 +11658,109 @@ void testEpisodeMarkerSaveAndViewModel() {
                 "epvm: summary reports Corrupt: 1");
 }
 
+void testHunterEpisodeMarkerInspectionAndViewModel() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::ScreenId;
+
+    ScopedTempDir tmp("hunter_ep_markers_vm");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Blank / whitespace / nonexistent hunter guards.
+    pp::require(ctrl.listHunterEpisodeMarkers("").empty(),
+                "hepvm: empty name list returns empty");
+    pp::require(ctrl.listHunterEpisodeMarkers("   \t").empty(),
+                "hepvm: whitespace name list returns empty");
+    pp::require(ctrl.listHunterEpisodeMarkers("Missing").empty(),
+                "hepvm: missing hunter list returns empty");
+    pp::require(!ctrl.loadHunterEpisodeMarker("", 1, 1).has_value(),
+                "hepvm: empty name load returns nullopt");
+    pp::require(!ctrl.loadHunterEpisodeMarker("Missing", 1, 1).has_value(),
+                "hepvm: missing hunter load returns nullopt");
+    pp::require(!ctrl.buildHunterEpisodeMarkersViewModel("").has_value(),
+                "hepvm: empty name vm returns nullopt");
+    pp::require(!ctrl.buildHunterEpisodeMarkersViewModel("   ").has_value(),
+                "hepvm: whitespace name vm returns nullopt");
+    pp::require(!ctrl.buildHunterEpisodeMarkersViewModel("Missing").has_value(),
+                "hepvm: missing hunter vm returns nullopt");
+
+    // Create a hunter without making it active.
+    HunterProfileState st;
+    st.name = "Scout";
+    st.credits = 450;
+    st.unlockedEpisode = {2, 2};
+    pp::profile::saveProfileState(store, st, false);
+    pp::require(!ctrl.flow().activeProfile().has_value(),
+                "hepvm: Scout is not active");
+
+    // Empty marker list view model.
+    const auto emptyVm = ctrl.buildHunterEpisodeMarkersViewModel("Scout", "Scout Markers");
+    pp::require(emptyVm.has_value() && emptyVm->screenKey == "profile_episode_markers" &&
+                    emptyVm->title == "Scout Markers" && emptyVm->rows.empty(),
+                "hepvm: empty Scout vm");
+    pp::require(emptyVm->creditsBadge == "CREDIT: $450",
+                "hepvm: empty Scout vm carries creditsBadge");
+    pp::require(emptyVm->summaryLines.size() == 2u &&
+                    emptyVm->summaryLines[0] == "Hunter: Scout | Unlocked: E2M2 | Markers: 0" &&
+                    emptyVm->summaryLines[1] == "No episode markers saved.",
+                "hepvm: empty Scout summary lines");
+
+    // Save two valid markers and plant one corrupt marker.
+    pp::require(ctrl.saveHunterEpisodeMarker("Scout", 1, 1).ok,
+                "hepvm: save ep11 default token");
+    pp::require(ctrl.saveHunterEpisodeMarker("Scout", 2, 2, "XYZAB").ok,
+                "hepvm: save ep22 custom token");
+    root.writeTextFileAtomic(
+        root.resolveNested({"profiles", "Scout", "ep31.dat"}),
+        "bad");
+
+    const auto listed = ctrl.listHunterEpisodeMarkers("Scout");
+    pp::require(listed.size() == 3u && listed[0] == "ep11.dat" &&
+                    listed[1] == "ep22.dat" && listed[2] == "ep31.dat",
+                "hepvm: list returns sorted markers including corrupt file");
+
+    const auto m11 = ctrl.loadHunterEpisodeMarker("Scout", 1, 1);
+    const auto m22 = ctrl.loadHunterEpisodeMarker("Scout", 2, 2);
+    const auto m31 = ctrl.loadHunterEpisodeMarker("Scout", 3, 1);
+    pp::require(m11.has_value() && m11->token == "ABCDE",
+                "hepvm: load ep11 returns default token");
+    pp::require(m22.has_value() && m22->token == "XYZAB",
+                "hepvm: load ep22 returns custom token");
+    pp::require(!m31.has_value(),
+                "hepvm: load corrupt ep31 returns nullopt");
+
+    const auto popVm = ctrl.buildHunterEpisodeMarkersViewModel("Scout");
+    pp::require(popVm.has_value() && popVm->screenKey == "profile_episode_markers" &&
+                    popVm->rows.size() == 3u,
+                "hepvm: populated vm has 3 rows");
+    pp::require(popVm->rows[0].id == "ep11.dat" && popVm->rows[0].badge == "OK" &&
+                    popVm->rows[0].subtitle == "E1M1 token=ABCDE",
+                "hepvm: ep11 row OK");
+    pp::require(popVm->rows[1].id == "ep22.dat" && popVm->rows[1].badge == "OK" &&
+                    popVm->rows[1].subtitle == "E2M2 token=XYZAB",
+                "hepvm: ep22 row OK");
+    pp::require(popVm->rows[2].id == "ep31.dat" && popVm->rows[2].badge == "Corrupt",
+                "hepvm: ep31 row marked Corrupt");
+    pp::require(popVm->summaryLines.size() >= 2u && popVm->summaryLines[1] == "Corrupt: 1",
+                "hepvm: populated vm reports Corrupt: 1");
+
+    // Corrupt DinoPrefs.txt should still render the hunter's markers gracefully.
+    root.writeTextFileAtomic(
+        root.resolveNested({"profiles", "Scout", pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    const auto corruptPrefsVm = ctrl.buildHunterEpisodeMarkersViewModel("Scout");
+    pp::require(corruptPrefsVm.has_value() && corruptPrefsVm->creditsBadge.empty() &&
+                    corruptPrefsVm->rows.size() == 3u &&
+                    corruptPrefsVm->summaryLines[0] == "Hunter: Scout | Markers: 3",
+                "hepvm: corrupt DinoPrefs omits credits/unlocked but keeps marker rows");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11762,6 +11865,7 @@ int main(int argc, char** argv) {
         testActiveSaveReloadAndBackupActions();
         testActiveHunterManagementActions();
         testEpisodeMarkerSaveAndViewModel();
+        testHunterEpisodeMarkerInspectionAndViewModel();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

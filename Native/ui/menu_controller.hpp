@@ -607,6 +607,59 @@ public:
         return vm;
     }
 
+    // Lists sorted valid episode marker basenames (ep11.dat..ep43.dat) on disk
+    // for the named hunter. Returns empty if blank, missing, or on error.
+    std::vector<std::string> listHunterEpisodeMarkers(std::string_view hunterName) const {
+        if (!hasNonWhitespace(hunterName)) {
+            return {};
+        }
+        try {
+            return store_.listProfileEpisodeMarkers(hunterName);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Loads and parses an episode marker (ep<d1><d2>.dat) for the named hunter.
+    // Returns std::nullopt if blank, missing, or corrupt.
+    std::optional<pp::EpisodeMarker> loadHunterEpisodeMarker(std::string_view hunterName,
+                                                             int firstDigit,
+                                                             int secondDigit) const {
+        if (!hasNonWhitespace(hunterName)) {
+            return std::nullopt;
+        }
+        try {
+            return store_.loadEpisodeMarker(hunterName, firstDigit, secondDigit);
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Builds a view model listing persisted episode marker files (ep*.dat) for
+    // the named hunter. Returns std::nullopt if blank or the profile does not exist.
+    std::optional<ScreenViewModel> buildHunterEpisodeMarkersViewModel(
+        std::string_view hunterName,
+        std::string_view title = "Episode Markers") const {
+        if (!hasNonWhitespace(hunterName)) {
+            return std::nullopt;
+        }
+        try {
+            if (!store_.profileExists(hunterName)) {
+                return std::nullopt;
+            }
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        std::optional<EpisodeRank> unlocked;
+        std::optional<std::int64_t> credits;
+        if (const auto sum = loadProfileSummary(hunterName); sum.has_value() && sum->valid) {
+            unlocked = sum->unlockedEpisode;
+            credits = sum->credits;
+        }
+        return buildEpisodeMarkersViewModelFor(hunterName, "profile_episode_markers", title,
+                                               unlocked, credits);
+    }
+
     TransitionResult saveHunterEpisodeMarker(std::string_view hunterName,
                                              int firstDigit,
                                              int secondDigit,
@@ -1143,11 +1196,7 @@ public:
         if (!active.has_value()) {
             return {};
         }
-        try {
-            return store_.listProfileEpisodeMarkers(active->name);
-        } catch (const std::exception&) {
-            return {};
-        }
+        return listHunterEpisodeMarkers(active->name);
     }
 
     // Loads and parses an episode marker (ep<d1><d2>.dat) for the currently active
@@ -1158,11 +1207,7 @@ public:
         if (!active.has_value()) {
             return std::nullopt;
         }
-        try {
-            return store_.loadEpisodeMarker(active->name, firstDigit, secondDigit);
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
+        return loadHunterEpisodeMarker(active->name, firstDigit, secondDigit);
     }
 
     // Builds a view model listing persisted episode marker files (ep*.dat) for
@@ -1173,73 +1218,8 @@ public:
         if (!active.has_value()) {
             return std::nullopt;
         }
-        ScreenViewModel vm;
-        vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = "active_profile_episode_markers";
-        vm.title = std::string(title);
-        vm.creditsBadge = formatCreditsBadge(active->credits);
-        vm.actions.push_back({"back", "Back", true, {}, {}});
-
-        std::vector<std::string> markers;
-        bool listFailed = false;
-        std::string listError;
-        try {
-            markers = store_.listProfileEpisodeMarkers(active->name);
-        } catch (const std::exception& ex) {
-            listFailed = true;
-            listError = ex.what();
-        }
-
-        vm.summaryLines.push_back(
-            "Hunter: " + active->name +
-            " | Unlocked: E" + std::to_string(active->unlockedEpisode.baseEpisode) +
-            "M" + std::to_string(active->unlockedEpisode.subEpisode) +
-            " | Markers: " + std::to_string(markers.size()));
-
-        if (listFailed) {
-            vm.summaryLines.push_back("Error: " + listError);
-            ScreenRow row;
-            row.id = "marker_list_error";
-            row.title = "Marker listing failed";
-            row.subtitle = listError;
-            row.badge = "Error";
-            vm.rows.push_back(std::move(row));
-            return vm;
-        }
-
-        if (markers.empty()) {
-            vm.summaryLines.push_back("No episode markers saved.");
-            return vm;
-        }
-
-        std::size_t corruptCount = 0;
-        for (const auto& base : markers) {
-            ScreenRow row;
-            row.id = base;
-            row.title = base;
-            const int d1 = base[2] - '0';
-            const int d2 = base[3] - '0';
-            try {
-                const auto marker = store_.loadEpisodeMarker(active->name, d1, d2);
-                if (marker.has_value()) {
-                    row.subtitle = "E" + std::to_string(d1) + "M" + std::to_string(d2) +
-                                   " token=" + marker->token;
-                    row.badge = "OK";
-                } else {
-                    row.subtitle = "Missing marker file";
-                    row.badge = "Missing";
-                }
-            } catch (const std::exception& ex) {
-                ++corruptCount;
-                row.subtitle = ex.what();
-                row.badge = "Corrupt";
-            }
-            vm.rows.push_back(std::move(row));
-        }
-        if (corruptCount > 0) {
-            vm.summaryLines.push_back("Corrupt: " + std::to_string(corruptCount));
-        }
-        return vm;
+        return buildEpisodeMarkersViewModelFor(active->name, "active_profile_episode_markers",
+                                               title, active->unlockedEpisode, active->credits);
     }
 
     // Deletes an episode marker file (ep<d1><d2>.dat) for the currently active hunter.
@@ -4617,6 +4597,84 @@ public:
     }
 
 private:
+    ScreenViewModel buildEpisodeMarkersViewModelFor(std::string_view hunterName,
+                                                    std::string_view screenKey,
+                                                    std::string_view title,
+                                                    std::optional<EpisodeRank> unlockedEpisode,
+                                                    std::optional<std::int64_t> credits) const {
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::ProfileSelect;
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        if (credits.has_value()) {
+            vm.creditsBadge = formatCreditsBadge(*credits);
+        }
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+
+        std::vector<std::string> markers;
+        bool listFailed = false;
+        std::string listError;
+        try {
+            markers = store_.listProfileEpisodeMarkers(hunterName);
+        } catch (const std::exception& ex) {
+            listFailed = true;
+            listError = ex.what();
+        }
+
+        std::string header = "Hunter: " + std::string(hunterName);
+        if (unlockedEpisode.has_value()) {
+            header += " | Unlocked: E" + std::to_string(unlockedEpisode->baseEpisode) +
+                      "M" + std::to_string(unlockedEpisode->subEpisode);
+        }
+        header += " | Markers: " + std::to_string(markers.size());
+        vm.summaryLines.push_back(std::move(header));
+
+        if (listFailed) {
+            vm.summaryLines.push_back("Error: " + listError);
+            ScreenRow row;
+            row.id = "marker_list_error";
+            row.title = "Marker listing failed";
+            row.subtitle = listError;
+            row.badge = "Error";
+            vm.rows.push_back(std::move(row));
+            return vm;
+        }
+
+        if (markers.empty()) {
+            vm.summaryLines.push_back("No episode markers saved.");
+            return vm;
+        }
+
+        std::size_t corruptCount = 0;
+        for (const auto& base : markers) {
+            ScreenRow row;
+            row.id = base;
+            row.title = base;
+            const int d1 = base[2] - '0';
+            const int d2 = base[3] - '0';
+            try {
+                const auto marker = store_.loadEpisodeMarker(hunterName, d1, d2);
+                if (marker.has_value()) {
+                    row.subtitle = "E" + std::to_string(d1) + "M" + std::to_string(d2) +
+                                   " token=" + marker->token;
+                    row.badge = "OK";
+                } else {
+                    row.subtitle = "Missing marker file";
+                    row.badge = "Missing";
+                }
+            } catch (const std::exception& ex) {
+                ++corruptCount;
+                row.subtitle = ex.what();
+                row.badge = "Corrupt";
+            }
+            vm.rows.push_back(std::move(row));
+        }
+        if (corruptCount > 0) {
+            vm.summaryLines.push_back("Corrupt: " + std::to_string(corruptCount));
+        }
+        return vm;
+    }
+
     TransitionResult loadLastHunterImpl(bool reportMissing) {
         const ScreenId cur = flow_.currentScreen();
         try {
