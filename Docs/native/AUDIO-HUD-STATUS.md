@@ -2643,3 +2643,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 151)
 - Build `2676` (`Run-AudioHud.ps1 -Action build -Num 2676`): built Release x64 targets cleanly (`Exit=0`, `6s`).
 - Full CTest `2677` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
+
+## Implemented (Turn 152)
+- `Native/audio/script_audio.cpp`:
+  - Audited `wasapi_backend.cpp` (confirmed all public setters forward to `SoftwareAudioMixer` under `mixerMutex_`, and `floatToPcm16` guards `std::isfinite()`) and `script_audio.cpp`.
+  - Added `trimAscii()` helper and hardened `applyEquipFields()` to validate `Sound_Use` / `Sound_NoAmmo` with `looksLikeSoundRef()` and non-empty `extractSoundStem()` so `none`/`null`/whitespace refs are ignored.
+  - Hardened `applyDinoFields()` to extract and verify a non-empty stem before appending to `footSoundRefs`/`footSoundStems` and `splashSoundRefs`/`splashSoundStems`, preventing orphan empty-stem refs.
+  - Hardened `applyProjectileCollisionFields()` to trim whitespace from `material` and reject blank, spaced, or `none`/`null` material keys.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `parseEquipAudio()` (`none`/`null`/whitespace refs), `parseDinoAudio()` (empty extracted stems), and `parseProjectileCollisionAudio()` (trimmed vs. blank/spaced material names).
+
+## Verification (Turn 152)
+- Build `2680` (`Run-AudioHud.ps1 -Action build -Num 2680`): built Release x64 targets cleanly (`Exit=0`, `5.53s`).
+- Full CTest `2681` (no filter, 82 tests): `82/82` passed (`100%`, `21.19 sec`, `Exit=0`).

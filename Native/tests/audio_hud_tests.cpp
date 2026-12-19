@@ -9140,6 +9140,46 @@ object HexDino
                   sess.stasisMinePosition().z == 0.0f,
               "AudioHudSession::deployStasisMine sanitizes non-finite deployPosition");
     }
+
+    // script_audio parser hardening: reject placeholder/whitespace refs and orphan stems.
+    {
+        const char* kEquipBad =
+            "object BadEquip {\n"
+            "  set Sound_Use \"none\"\n"
+            "  set Sound_NoAmmo \"   \"\n"
+            "}\n"
+            "object GoodEquip {\n"
+            "  set Sound_Use \"[Weapon:ps-rifle01]\"\n"
+            "  set Sound_NoAmmo \"null\"\n"
+            "}\n";
+        const auto equipEntries = pp::audio::parseEquipAudio(pp::sss::parse(kEquipBad));
+        check(equipEntries.size() == 1 && equipEntries[0].name == "GoodEquip" &&
+                  equipEntries[0].soundUseStem == "ps-rifle01" &&
+                  equipEntries[0].soundNoAmmoStem.empty(),
+              "parseEquipAudio ignores none/null/whitespace sound refs");
+
+        const char* kDinoBad =
+            "object OrphanDino {\n"
+            "  set FootSound00 \"[Cat:]\"\n"
+            "  set SplashSound00 \"[]\"\n"
+            "}\n";
+        const auto dinoEntries = pp::audio::parseDinoAudio(pp::sss::parse(kDinoBad));
+        check(dinoEntries.empty(),
+              "parseDinoAudio skips foot/splash refs with empty extracted stem");
+
+        const char* kProjBad =
+            "object BadProj {\n"
+            "  set Sound00 \"   :[Projectile:hit01]\"\n"
+            "  set Sound01 \"dirt wood:[Projectile:hit02]\"\n"
+            "  set Sound02 \" dirt :[Projectile:hit03]\"\n"
+            "}\n";
+        const auto projEntries = pp::audio::parseProjectileCollisionAudio(pp::sss::parse(kProjBad));
+        check(projEntries.size() == 1 &&
+                  projEntries[0].stemsByMaterial.size() == 1 &&
+                  projEntries[0].stemsByMaterial.count("dirt") == 1 &&
+                  projEntries[0].stemsByMaterial.at("dirt")[0] == "hit03",
+              "parseProjectileCollisionAudio trims valid material and rejects blank/spaced material");
+    }
 }
 
 int main(int argc, char** argv) {

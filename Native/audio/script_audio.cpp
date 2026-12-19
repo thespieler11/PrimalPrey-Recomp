@@ -176,20 +176,36 @@ std::string normalizeSoundGroup(std::string_view key) {
     return g;
 }
 
+std::string_view trimAscii(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
 void applyEquipFields(EquipAudioEntry& entry, const pp::sss::Object& obj) {
     for (const auto& field : obj.fields) {
         const std::string key = toLowerAscii(field.key);
         if (key == "sound_use") {
             const std::string ref = fieldAsString(field);
-            if (!ref.empty()) {
-                entry.soundUseRef = ref;
-                entry.soundUseStem = extractSoundStem(ref);
+            if (looksLikeSoundRef(ref)) {
+                const std::string stem = extractSoundStem(ref);
+                if (!stem.empty()) {
+                    entry.soundUseRef = ref;
+                    entry.soundUseStem = stem;
+                }
             }
         } else if (key == "sound_noammo") {
             const std::string ref = fieldAsString(field);
-            if (!ref.empty()) {
-                entry.soundNoAmmoRef = ref;
-                entry.soundNoAmmoStem = extractSoundStem(ref);
+            if (looksLikeSoundRef(ref)) {
+                const std::string stem = extractSoundStem(ref);
+                if (!stem.empty()) {
+                    entry.soundNoAmmoRef = ref;
+                    entry.soundNoAmmoStem = stem;
+                }
             }
         }
     }
@@ -205,14 +221,20 @@ void applyDinoFields(DinoAudioEntry& entry, const pp::sss::Object& obj) {
         } else if (startsWithNoCase(key, "footsound")) {
             const std::string ref = fieldAsString(field);
             if (looksLikeSoundRef(ref)) {
-                appendUnique(entry.footSoundRefs, ref);
-                appendUnique(entry.footSoundStems, extractSoundStem(ref));
+                const std::string stem = extractSoundStem(ref);
+                if (!stem.empty()) {
+                    appendUnique(entry.footSoundRefs, ref);
+                    appendUnique(entry.footSoundStems, stem);
+                }
             }
         } else if (startsWithNoCase(key, "splashsound")) {
             const std::string ref = fieldAsString(field);
             if (looksLikeSoundRef(ref)) {
-                appendUnique(entry.splashSoundRefs, ref);
-                appendUnique(entry.splashSoundStems, extractSoundStem(ref));
+                const std::string stem = extractSoundStem(ref);
+                if (!stem.empty()) {
+                    appendUnique(entry.splashSoundRefs, ref);
+                    appendUnique(entry.splashSoundStems, stem);
+                }
             }
         } else if (key.find("sound") != std::string::npos) {
             const std::string ref = fieldAsString(field);
@@ -238,7 +260,11 @@ void applyProjectileCollisionFields(ProjectileCollisionAudio& entry, const pp::s
         if (colon == std::string::npos || colon == 0 || colon + 1 >= raw.size()) {
             continue;
         }
-        const std::string material = toLowerAscii(raw.substr(0, colon));
+        const std::string_view matView = trimAscii(std::string_view(raw).substr(0, colon));
+        if (matView.empty() || !looksLikeSoundRef(matView)) {
+            continue;
+        }
+        const std::string material = toLowerAscii(matView);
         std::string ref = raw.substr(colon + 1);
         if (ref.empty() || ref == "[]") {
             continue;
