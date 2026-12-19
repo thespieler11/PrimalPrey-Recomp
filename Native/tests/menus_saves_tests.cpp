@@ -13049,6 +13049,181 @@ void testTrophyRoomExtremesAndFilteredView() {
                 "tref: corrupt backup filtered vm returns nullopt");
 }
 
+void testTrophyRoomWeightsLocationAndFilteredExport() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("trophy_weights_loc_export");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog cat;
+    MenuController ctrl(store, cat);
+
+    // 1) Empty gallery weight stats, location queries, and filtered export.
+    const auto emptyGallery = TrophyRoomGallery::build({});
+    pp::require(emptyGallery.totalWeight() == 0, "trwle: empty totalWeight is 0");
+    pp::require(emptyGallery.averageWeight() == 0.0, "trwle: empty averageWeight is 0.0");
+    pp::require(emptyGallery.signsForZone("Map1").empty(), "trwle: empty signsForZone");
+    pp::require(emptyGallery.signsForMission("Mission11").empty(), "trwle: empty signsForMission");
+    pp::require(emptyGallery.exportFilteredInfoText().empty(),
+                "trwle: empty exportFilteredInfoText");
+
+    // 2) Inactive controller guards.
+    pp::require(!ctrl.exportActiveTrophyFilteredInfoText().has_value(),
+                "trwle: inactive filtered export nullopt");
+    pp::require(!ctrl.buildActiveTrophyZoneViewModel("Map1").has_value(),
+                "trwle: inactive zone vm nullopt");
+    pp::require(!ctrl.buildActiveTrophyMissionViewModel("Mission11").has_value(),
+                "trwle: inactive mission vm nullopt");
+
+    // 3) Blank / missing hunter and backup guards.
+    pp::require(!ctrl.exportHunterTrophyFilteredInfoText("  ").has_value(),
+                "trwle: blank hunter filtered export nullopt");
+    pp::require(!ctrl.exportHunterTrophyFilteredInfoText("missing").has_value(),
+                "trwle: missing hunter filtered export nullopt");
+    pp::require(!ctrl.exportProfileBackupTrophyFilteredInfoText("").has_value(),
+                "trwle: blank backup filtered export nullopt");
+    pp::require(!ctrl.exportProfileBackupTrophyFilteredInfoText("missing_snap").has_value(),
+                "trwle: missing backup filtered export nullopt");
+    pp::require(!ctrl.buildHunterTrophyZoneViewModel("missing", "Map1").has_value(),
+                "trwle: missing hunter zone vm nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyMissionViewModel("missing_snap", "Mission11")
+                     .has_value(),
+                "trwle: missing backup mission vm nullopt");
+
+    // 4) Large-weight 64-bit sum check (no int32 overflow).
+    const auto bigGallery = TrophyRoomGallery::build({
+        {"Trex", "male", 1500000000, "MapA", "M1"},
+        {"Trex", "female", 1500000000, "MapA", "M2"},
+    });
+    pp::require(bigGallery.totalWeight() == 3000000000LL,
+                "trwle: totalWeight avoids int32 overflow");
+    pp::require(bigGallery.averageWeight() == 1500000000.0,
+                "trwle: averageWeight exact for 64-bit sum");
+
+    // 5) Populated gallery location filtering and filtered export.
+    const std::vector<TrophyRecord> trophies = {
+        {"Raptor", "male", 320, "Map1", "Mission11"},
+        {"Trex", "female", 12000, "Map2", ""},
+        {"Raptor", "female", 480, "map1", "Mission11"},
+        {"Stego", "male", 6100, "Map1", "Mission14"},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.totalWeight() == 18900, "trwle: gallery totalWeight == 18900");
+    pp::require(gallery.averageWeight() == 4725.0, "trwle: gallery averageWeight == 4725.0");
+    pp::require(gallery.signsForZone("   ").empty(), "trwle: blank zone query returns empty");
+    pp::require(gallery.signsForMission("").empty(), "trwle: blank mission query returns empty");
+
+    const auto map1Desc = gallery.signsForZone("MAP1", TrophySortOrder::WeightDescending);
+    pp::require(map1Desc.size() == 3u && map1Desc[0]->trophy.species == "Stego" &&
+                    map1Desc[1]->trophy.weight == 480 && map1Desc[2]->trophy.weight == 320,
+                "trwle: signsForZone case-insensitive + sorted weight desc");
+    const auto m11Asc = gallery.signsForMission("mission11", TrophySortOrder::SpeciesAscending);
+    pp::require(m11Asc.size() == 2u && m11Asc[0]->trophy.weight == 480 &&
+                    m11Asc[1]->trophy.weight == 320,
+                "trwle: signsForMission case-insensitive + sorted species asc");
+    const auto map2Fallback = gallery.signsForMission("map2");
+    pp::require(map2Fallback.size() == 1u && map2Fallback[0]->trophy.species == "Trex",
+                "trwle: signsForMission uses mapName fallback when missionName is blank");
+
+    const std::string expFiltered = gallery.exportFilteredInfoText(
+        TrophySortOrder::WeightDescending, "raptor", "FEMALE", 400);
+    pp::require(expFiltered.find("Raptor") != std::string::npos &&
+                    expFiltered.find("480 lbs") != std::string::npos &&
+                    expFiltered.find("320 lbs") == std::string::npos &&
+                    expFiltered.find("Trex") == std::string::npos,
+                "trwle: exportFilteredInfoText filters species/sex/minWeight");
+    pp::require(gallery.exportInfoText(TrophySortOrder::WeightDescending, "raptor") ==
+                    gallery.exportFilteredInfoText(TrophySortOrder::WeightDescending, "raptor"),
+                "trwle: exportInfoText delegates to exportFilteredInfoText");
+
+    // 6) Active profile empty trophy room.
+    pp::require(ctrl.createHunter("LocHunter").ok, "trwle: create LocHunter");
+    const auto emptyZoneVm = ctrl.buildActiveTrophyZoneViewModel("Map1");
+    pp::require(emptyZoneVm.has_value() && emptyZoneVm->rows.empty() &&
+                    !emptyZoneVm->summaryLines.empty() &&
+                    emptyZoneVm->summaryLines.back() == "No trophies recorded.",
+                "trwle: empty active zone vm reports no trophies recorded");
+    const auto emptyMissionVm = ctrl.buildActiveTrophyMissionViewModel("Mission11");
+    pp::require(emptyMissionVm.has_value() && emptyMissionVm->rows.empty() &&
+                    !emptyMissionVm->summaryLines.empty() &&
+                    emptyMissionVm->summaryLines.back() == "No trophies recorded.",
+                "trwle: empty active mission vm reports no trophies recorded");
+
+    // 7) Persist, backup, and verify active/hunter/backup helpers.
+    ctrl.flow().activeProfile()->trophies = trophies;
+    pp::require(ctrl.saveActiveHunter().ok, "trwle: save LocHunter trophies");
+    pp::require(ctrl.backupActiveHunter("snap_loc").ok, "trwle: backup snap_loc");
+
+    const auto actExp = ctrl.exportActiveTrophyFilteredInfoText(
+        {}, "male", 500, TrophySortOrder::WeightDescending);
+    pp::require(actExp.has_value() && actExp->find("Stego") != std::string::npos &&
+                    actExp->find("Raptor") == std::string::npos,
+                "trwle: active filtered export matches male >= 500");
+    const auto actZone = ctrl.buildActiveTrophyZoneViewModel("Map1");
+    pp::require(actZone.has_value() && actZone->screenKey == "active_trophy_zone" &&
+                    actZone->rows.size() == 3u && actZone->rows[0].title == "Stego",
+                "trwle: active zone vm returns 3 Map1 trophies sorted desc");
+    const auto actNoMatch = ctrl.buildActiveTrophyZoneViewModel("Map99");
+    pp::require(actNoMatch.has_value() && actNoMatch->rows.empty() &&
+                    !actNoMatch->summaryLines.empty() &&
+                    actNoMatch->summaryLines.back() == "No matching trophies.",
+                "trwle: active zone vm reports no matching trophies");
+    const auto actMission = ctrl.buildActiveTrophyMissionViewModel("mission11");
+    pp::require(actMission.has_value() && actMission->screenKey == "active_trophy_mission" &&
+                    actMission->rows.size() == 2u && actMission->rows[0].value == "480 lbs",
+                "trwle: active mission vm returns 2 Mission11 trophies");
+
+    // Named hunter isolation without mutating active profile.
+    ctrl.flow().activeProfile()->trophies.clear();
+    const auto huntExp = ctrl.exportHunterTrophyFilteredInfoText(
+        "LocHunter", "raptor", "female", 400, TrophySortOrder::SlotIndex);
+    pp::require(huntExp.has_value() && huntExp->find("480 lbs") != std::string::npos &&
+                    ctrl.flow().activeProfile()->trophies.empty(),
+                "trwle: hunter filtered export does not mutate active profile");
+    const auto huntZone = ctrl.buildHunterTrophyZoneViewModel(
+        "LocHunter", "Map1", TrophySortOrder::SpeciesAscending);
+    pp::require(huntZone.has_value() && huntZone->screenKey == "profile_trophy_zone" &&
+                    huntZone->rows.size() == 3u && huntZone->rows[0].title == "Raptor",
+                "trwle: hunter zone vm sorts species asc");
+    const auto huntMission = ctrl.buildHunterTrophyMissionViewModel("LocHunter", "Mission14");
+    pp::require(huntMission.has_value() && huntMission->screenKey == "profile_trophy_mission" &&
+                    huntMission->rows.size() == 1u && huntMission->rows[0].title == "Stego",
+                "trwle: hunter mission vm finds Mission14 Stego");
+
+    // Backup isolation after clearing live hunter on disk.
+    pp::require(ctrl.saveActiveHunter().ok, "trwle: save cleared LocHunter");
+    pp::require(ctrl.buildHunterTrophyZoneViewModel("LocHunter", "Map1")->rows.empty(),
+                "trwle: cleared live hunter zone vm is empty");
+    const auto bakExp = ctrl.exportProfileBackupTrophyFilteredInfoText(
+        "snap_loc", {}, "female", 0, TrophySortOrder::WeightDescending);
+    pp::require(bakExp.has_value() && bakExp->find("Trex") != std::string::npos &&
+                    bakExp->find("Raptor") != std::string::npos &&
+                    bakExp->find("Stego") == std::string::npos,
+                "trwle: backup filtered export retains female trophies");
+    const auto bakZone = ctrl.buildProfileBackupTrophyZoneViewModel("snap_loc", "Map2");
+    pp::require(bakZone.has_value() && bakZone->screenKey == "profile_backup_trophy_zone" &&
+                    bakZone->rows.size() == 1u && bakZone->rows[0].title == "Trex",
+                "trwle: backup zone vm retains Map2 Trex");
+    const auto bakMission = ctrl.buildProfileBackupTrophyMissionViewModel("snap_loc", "Mission11");
+    pp::require(bakMission.has_value() &&
+                    bakMission->screenKey == "profile_backup_trophy_mission" &&
+                    bakMission->rows.size() == 2u,
+                "trwle: backup mission vm retains Mission11 trophies");
+
+    // Corrupt backup DinoPrefs.txt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_loc",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.exportProfileBackupTrophyFilteredInfoText("snap_loc").has_value(),
+                "trwle: corrupt backup filtered export nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyZoneViewModel("snap_loc", "Map1").has_value(),
+                "trwle: corrupt backup zone vm nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyMissionViewModel("snap_loc", "Mission11").has_value(),
+                "trwle: corrupt backup mission vm nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13163,6 +13338,7 @@ int main(int argc, char** argv) {
         testTrophyRoomSexSummaryAndOverview();
         testTrophyRoomLightestAndRecent();
         testTrophyRoomExtremesAndFilteredView();
+        testTrophyRoomWeightsLocationAndFilteredExport();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

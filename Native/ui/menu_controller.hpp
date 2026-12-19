@@ -257,6 +257,147 @@ public:
         return TrophyRoomGallery::build(state->trophies).exportInfoText(sort, speciesFilter);
     }
 
+    // Exports filtered and sorted Trophy Room info text (species, sex, and
+    // minimum weight) for the active in-memory profile, or std::nullopt if
+    // no active profile is loaded.
+    std::optional<std::string> exportActiveTrophyFilteredInfoText(
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex) const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(flow_.activeProfile()->trophies)
+            .exportFilteredInfoText(sort, speciesFilter, sexFilter, minWeight);
+    }
+
+    // Loads a persisted hunter profile from disk without mutating active state
+    // and exports filtered/sorted Trophy Room info text.
+    std::optional<std::string> exportHunterTrophyFilteredInfoText(
+        std::string_view hunterName,
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies)
+            .exportFilteredInfoText(sort, speciesFilter, sexFilter, minWeight);
+    }
+
+    // Loads a persisted profile backup snapshot from disk without mutating
+    // active state and exports filtered/sorted Trophy Room info text.
+    std::optional<std::string> exportProfileBackupTrophyFilteredInfoText(
+        std::string_view snapshotName,
+        std::string_view speciesFilter = {},
+        std::string_view sexFilter = {},
+        std::int32_t minWeight = 0,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies)
+            .exportFilteredInfoText(sort, speciesFilter, sexFilter, minWeight);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific zone/map for the
+    // active in-memory profile. Returns std::nullopt if inactive.
+    std::optional<ScreenViewModel> buildActiveTrophyZoneViewModel(
+        std::string_view zone,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Zone Trophies") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyLocationViewModelFor(
+            active, TrophyLocationKind::Zone, zone, sort,
+            "active_trophy_zone", title, "Hunter: ", active.name);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific zone/map for a
+    // persisted hunter profile without mutating active state.
+    std::optional<ScreenViewModel> buildHunterTrophyZoneViewModel(
+        std::string_view hunterName,
+        std::string_view zone,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Zone Trophies") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyLocationViewModelFor(
+            *state, TrophyLocationKind::Zone, zone, sort,
+            "profile_trophy_zone", title, "Hunter: ", state->name);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific zone/map for a
+    // persisted profile backup snapshot without mutating active state.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyZoneViewModel(
+        std::string_view snapshotName,
+        std::string_view zone,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Backup Zone Trophies") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyLocationViewModelFor(
+            *state, TrophyLocationKind::Zone, zone, sort,
+            "profile_backup_trophy_zone", title, "Snapshot: ", snapshotName);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific mission for the
+    // active in-memory profile. Returns std::nullopt if inactive.
+    std::optional<ScreenViewModel> buildActiveTrophyMissionViewModel(
+        std::string_view mission,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Mission Trophies") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyLocationViewModelFor(
+            active, TrophyLocationKind::Mission, mission, sort,
+            "active_trophy_mission", title, "Hunter: ", active.name);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific mission for a
+    // persisted hunter profile without mutating active state.
+    std::optional<ScreenViewModel> buildHunterTrophyMissionViewModel(
+        std::string_view hunterName,
+        std::string_view mission,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Mission Trophies") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyLocationViewModelFor(
+            *state, TrophyLocationKind::Mission, mission, sort,
+            "profile_trophy_mission", title, "Hunter: ", state->name);
+    }
+
+    // Builds a Trophy Room view model filtered to a specific mission for a
+    // persisted profile backup snapshot without mutating active state.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyMissionViewModel(
+        std::string_view snapshotName,
+        std::string_view mission,
+        TrophySortOrder sort = TrophySortOrder::WeightDescending,
+        std::string_view title = "Backup Mission Trophies") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyLocationViewModelFor(
+            *state, TrophyLocationKind::Mission, mission, sort,
+            "profile_backup_trophy_mission", title, "Snapshot: ", snapshotName);
+    }
+
     // Returns the Trophy Room info card for the overall heaviest trophy in the
     // active in-memory profile, or std::nullopt if inactive or empty.
     std::optional<TrophyRoomInfoCard> heaviestActiveTrophy() const {
@@ -5654,6 +5795,65 @@ private:
         }
         if (buckets.empty()) {
             vm.summaryLines.push_back("No trophies recorded.");
+        }
+        return vm;
+    }
+
+    enum class TrophyLocationKind {
+        Zone,
+        Mission,
+    };
+
+    ScreenViewModel buildTrophyLocationViewModelFor(const HunterProfileState& state,
+                                                    TrophyLocationKind kind,
+                                                    std::string_view query,
+                                                    TrophySortOrder sort,
+                                                    std::string_view screenKey,
+                                                    std::string_view title,
+                                                    std::string_view ownerLabel,
+                                                    std::string_view ownerName) const {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const std::vector<const TrophyRoomSign*> matched =
+            (kind == TrophyLocationKind::Zone) ? gallery.signsForZone(query, sort)
+                                               : gallery.signsForMission(query, sort);
+
+        const std::string_view label = (kind == TrophyLocationKind::Zone) ? "Zone: " : "Mission: ";
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::TrophyRoom;
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.creditsBadge = formatCreditsBadge(state.credits);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (hasNonWhitespace(query)) {
+            vm.summaryLines.push_back(std::string(label) + std::string(query));
+        }
+        vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
+        vm.summaryLines.push_back("Showing: " + std::to_string(matched.size()) + " of " +
+                                  std::to_string(gallery.totalCount()));
+        vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
+
+        vm.rows.reserve(matched.size());
+        for (const TrophyRoomSign* sign : matched) {
+            ScreenRow row;
+            row.id = sign->actorName;
+            row.title = hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
+            row.subtitle = sign->weightLabel + " | " + sign->sexLabel;
+            if (hasNonWhitespace(sign->missionLabel)) {
+                row.subtitle += " | " + sign->missionLabel;
+            }
+            if (hasNonWhitespace(sign->trophy.mapName)) {
+                row.subtitle += " | " + sign->trophy.mapName;
+            }
+            row.value = sign->weightLabel;
+            row.badge = sign->isPersonalBestForSpecies ? "PB" : "";
+            row.previewAssetKey = sign->signAssetKey;
+            vm.rows.push_back(std::move(row));
+        }
+        if (gallery.totalCount() == 0) {
+            vm.summaryLines.push_back("No trophies recorded.");
+        } else if (matched.empty()) {
+            vm.summaryLines.push_back("No matching trophies.");
         }
         return vm;
     }

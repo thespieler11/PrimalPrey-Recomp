@@ -174,18 +174,61 @@ public:
         return makeInfoCard(*sign);
     }
 
-    std::string exportInfoText(TrophySortOrder order = TrophySortOrder::SlotIndex,
-                               std::string_view speciesFilter = {}) const {
+    std::string exportFilteredInfoText(TrophySortOrder order = TrophySortOrder::SlotIndex,
+                                       std::string_view speciesFilter = {},
+                                       std::string_view sexFilter = {},
+                                       std::int32_t minWeight = 0) const {
         std::string out;
-        const std::string filterKey =
-            hasNonWhitespace(speciesFilter) ? toLowerKey(speciesFilter) : std::string{};
-        for (const TrophyRoomSign* sign : sortedSigns(order)) {
-            if (!filterKey.empty() && toLowerKey(sign->trophy.species) != filterKey) {
-                continue;
-            }
+        for (const TrophyRoomSign* sign : filteredSigns(order, speciesFilter, sexFilter, minWeight)) {
             if (!out.empty()) out.push_back('\n');
             out += makeInfoCard(*sign).formatText();
         }
+        return out;
+    }
+
+    std::string exportInfoText(TrophySortOrder order = TrophySortOrder::SlotIndex,
+                               std::string_view speciesFilter = {}) const {
+        return exportFilteredInfoText(order, speciesFilter);
+    }
+
+    std::int64_t totalWeight() const noexcept {
+        std::int64_t total = 0;
+        for (const auto& s : signs_) {
+            total += static_cast<std::int64_t>(s.trophy.weight);
+        }
+        return total;
+    }
+
+    double averageWeight() const noexcept {
+        if (signs_.empty()) return 0.0;
+        return static_cast<double>(totalWeight()) / static_cast<double>(signs_.size());
+    }
+
+    std::vector<const TrophyRoomSign*> signsForZone(
+        std::string_view zone,
+        TrophySortOrder order = TrophySortOrder::SlotIndex) const {
+        std::vector<const TrophyRoomSign*> out;
+        if (!hasNonWhitespace(zone)) return out;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.trophy.mapName, zone)) {
+                out.push_back(&s);
+            }
+        }
+        sortSignPointers(out, order);
+        return out;
+    }
+
+    std::vector<const TrophyRoomSign*> signsForMission(
+        std::string_view mission,
+        TrophySortOrder order = TrophySortOrder::SlotIndex) const {
+        std::vector<const TrophyRoomSign*> out;
+        if (!hasNonWhitespace(mission)) return out;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.missionLabel, mission)) {
+                out.push_back(&s);
+            }
+        }
+        sortSignPointers(out, order);
         return out;
     }
 
