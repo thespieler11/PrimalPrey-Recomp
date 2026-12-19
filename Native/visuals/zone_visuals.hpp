@@ -196,6 +196,9 @@ struct ZoneVisualReport {
 struct ZoneVisualSession {
     VisualRig rig{};
     TransientFxQueue transientFx{};
+    EquipVisualRig equip{};
+    ClaimPortalVisualState claimPortal{};
+    bool claimPortalPresent = false;
     const WeatherProfile* weatherProfile = nullptr;
     std::string skyboxBaseName = "sky";
     std::int32_t currentMinuteOfDay = 720;
@@ -306,8 +309,46 @@ inline ZoneVisualSession loadZoneVisualSessionFromFile(
         transientFxCapacity);
 }
 
+// Bridges any StepFrame events emitted during the latest rig step into
+// session.transientFx as grounded footprint decals or water ripples.
+inline std::size_t emitDinoStepFx(
+    ZoneVisualSession& session,
+    std::string_view speciesKey,
+    const std::array<float, 3>& worldPos,
+    float actorYawRad = 0.0f,
+    bool inWater = false,
+    float waterY = 0.0f,
+    float orientationOffsetDeg = 0.0f) {
+    std::size_t spawned = 0u;
+    for (const DinoTriggeredEvent& ev : session.rig.anim.dinoTriggeredEvents) {
+        if (ev.kind != DinoTriggeredEvent::Kind::StepFrame) {
+            continue;
+        }
+        const std::array<float, 3> fxPos = {
+            worldPos[0],
+            inWater ? waterY : worldPos[1],
+            worldPos[2],
+        };
+        if (session.transientFx.spawnFootprint(
+                ev, speciesKey, fxPos, actorYawRad, inWater, orientationOffsetDeg)) {
+            ++spawned;
+        }
+    }
+    return spawned;
+}
+
+// Clears transient FX, resets equipment visual controllers, and clears any
+// active claim portal state without discarding loaded assets or TOD slots.
+inline void resetZoneVisualRuntime(ZoneVisualSession& session) {
+    session.transientFx.clear();
+    session.equip.reset();
+    session.claimPortal.reset();
+    session.claimPortalPresent = false;
+}
+
 // Steps the entire zone visual environment (sky/TOD/clouds/weather, water,
-// animations, and transient FX) and builds one finalized 6-pass submission.
+// animations, transient FX, equipment visual rig, and optional claim portal)
+// and builds one finalized 6-pass submission.
 inline VisualDrawSubmission stepZoneVisualFrame(
     ZoneVisualSession& session,
     float dtSec,
@@ -316,7 +357,10 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     const std::vector<FloraInstanceDesc>& floraInstances = {},
     float dinoSpeedScale = 1.0f,
     WeatherRenderDesc* outWeatherRender = nullptr,
-    float minutesPerSecond = 0.0f) {
+    float minutesPerSecond = 0.0f,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
+    float opticsIntensity01 = 1.0f,
+    float claimPortalDistance = 15.0f) {
     if (dtSec > 0.0f && minutesPerSecond != 0.0f) {
         const std::int32_t deltaMinutes =
             static_cast<std::int32_t>(minutesPerSecond * dtSec);
@@ -328,6 +372,7 @@ inline VisualDrawSubmission stepZoneVisualFrame(
 
     if (dtSec > 0.0f) {
         session.transientFx.step(dtSec);
+        session.equip.step(dtSec);
     }
 
     const VisualFrameState& frame =
@@ -341,15 +386,83 @@ inline VisualDrawSubmission stepZoneVisualFrame(
         *outWeatherRender = weatherRender;
     }
 
-    return buildFullSceneBatch(
-        frame,
-        session.rig.materials,
-        session.skyboxBaseName,
-        extraMaterialStems,
-        floraInstances,
-        &weatherRender,
-        wind.speedMps,
-        &session.transientFx);
+    const bool hasEquipDrawables =
+        session.equip.callBox.beamVisible ||
+        session.equip.tsu.active ||
+        session.equip.shrinkArc.arcActive ||
+        session.equip.activeOptic() != OpticsOverlayKind::None;
+    const bool hasPortalDrawable =
+        session.claimPortalPresent && session.claimPortal.isVisible();
+
+    if (!hasEquipDrawables && !hasPortalDrawable) {
+        return buildFullSceneBatch(
+            frame,
+            session.rig.materials,
+            session.skyboxBaseName,
+            extraMaterialStems,
+            floraInstances,
+            &weatherRender,
+            wind.speedMps,
+            &session.transientFx,
+            cameraPos);
+    }
+
+    RenderDrawBatcher batcher;
+    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 8u + extraMaterialStems.size() +
+                    floraInstances.size() + session.transientFx.size());
+
+    const SkyboxFaceNames faces = buildSkyboxFaceNames(session.skyboxBaseName);
+    std::uint32_t meshId = 1u;
+    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, session.rig.materials, "no_fog", meshId++,
+                       static_cast<std::uint16_t>(i), 1000.0f);
+    }
+    const std::vector<CelestialObjectDrawDesc> celestialDraws =
+        buildCelestialObjectDraws(frame.sky.celestial, frame.sky.precipitation);
+    for (std::size_t i = 0; i < celestialDraws.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, session.rig.materials, "alpha", meshId++,
+                       static_cast<std::uint16_t>(50u + i), 950.0f);
+    }
+    batcher.submit(VisualDrawPass::Sky, session.rig.materials, "no_fog", meshId++,
+                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
+    batcher.submit(VisualDrawPass::Water, session.rig.materials, "alpha", meshId++, 100u, 200.0f);
+
+    std::uint16_t extraMatId = 200u;
+    for (std::string_view stem : extraMaterialStems) {
+        batcher.submitAuto(session.rig.materials, stem, meshId++, extraMatId++, 50.0f);
+    }
+
+    std::vector<EvaluatedFloraInstance> evaluated;
+    evaluated.reserve(floraInstances.size());
+    for (const auto& flora : floraInstances) {
+        FloraInstanceDesc desc = flora;
+        if (desc.meshId == 0u) {
+            desc.meshId = meshId++;
+        }
+        evaluated.push_back(
+            evaluateAndSubmitFloraInstance(batcher, frame, session.rig.materials, desc, wind.speedMps));
+    }
+
+    buildWeatherDrawBatch(batcher, session.rig.materials, weatherRender, meshId);
+
+    if (session.transientFx.size() > 0u) {
+        submitTransientFx(batcher, session.rig.materials, session.transientFx, meshId, cameraPos);
+    }
+
+    if (hasEquipDrawables) {
+        session.equip.submitActiveTo(batcher, session.rig.materials, meshId, 1.0f, opticsIntensity01);
+    }
+
+    if (hasPortalDrawable) {
+        submitClaimPortal(batcher, session.rig.materials, session.claimPortal,
+                          meshId++, claimPortalDistance, 600u);
+    }
+
+    VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
+    sub.floraInstances = std::move(evaluated);
+    sub.celestialDraws = celestialDraws;
+    sub.weatherRender = weatherRender;
+    return sub;
 }
 
 struct ZoneAssetAudit {

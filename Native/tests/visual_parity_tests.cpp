@@ -6815,6 +6815,87 @@ void testEquipVisualRigSynthetic() {
           "EquipVisualRig reset clears all sub-controllers");
 }
 
+static void testZoneSessionEquipPortalAndStepFxSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    pack.materials.setFromTags("no_fog", VisualMaterialTags{});
+    pack.materials.setFromTags("alpha", VisualMaterialTags{});
+    pack.materials.setFromTags("bark", VisualMaterialTags{});
+    pack.materials.setFromTags("tsu", VisualMaterialTags{});
+    pack.materials.setFromTags("crosshair", VisualMaterialTags{});
+
+    ZoneWeatherFlags flags{};
+    ZoneVisualSession s1 = initializeZoneVisualSession(pack, {}, flags, "synth_zone", {}, 720);
+    ZoneVisualSession s2 = initializeZoneVisualSession(pack, {}, flags, "synth_zone", {}, 720);
+
+    const WindState wind{};
+    const VisualDrawSubmission baseSub = stepZoneVisualFrame(s1, 0.05f, wind, {"bark"});
+    (void)stepZoneVisualFrame(s2, 0.05f, wind, {"bark"});
+    const std::size_t baseCount = baseSub.sortedItems.size();
+    check(baseCount > 0u, "ZoneVisualSession baseline emits sky/water/extra items");
+
+    // Equip overlays + beam + shrink arc + claim portal all route into the sorted 6-pass batch.
+    s1.equip.handleCommand("usebinoculars");
+    s1.equip.callBox.beginCall("TRex");
+    s1.equip.tsu.setActive(true);
+    s1.equip.shrinkArc.weaponState = 2;
+    s1.equip.shrinkArc.inputFlags = 1u;
+    s1.claimPortalPresent = true;
+    s1.claimPortal.phase = ClaimPortalPhase::WaitingToOpen;
+
+    s2.equip.handleCommand("usebinoculars");
+    s2.equip.callBox.beginCall("TRex");
+    s2.equip.tsu.setActive(true);
+    s2.equip.shrinkArc.weaponState = 2;
+    s2.equip.shrinkArc.inputFlags = 1u;
+    s2.claimPortalPresent = true;
+    s2.claimPortal.phase = ClaimPortalPhase::WaitingToOpen;
+
+    const VisualDrawSubmission sub1 = stepZoneVisualFrame(s1, 0.10f, wind, {"bark"});
+    const VisualDrawSubmission sub2 = stepZoneVisualFrame(s2, 0.10f, wind, {"bark"});
+    // Expected extra items: CallBox beam (1) + TSU hologram/map (2) + shrinkArc (1) + binoc overlay (1) + portal (1) = 6.
+    check(sub1.sortedItems.size() == baseCount + 6u,
+          "ZoneVisualSession submits equip rig (5) + active claim portal (1)");
+    check(computeSubmissionDigest(sub1).combinedHash ==
+              computeSubmissionDigest(sub2).combinedHash,
+          "ZoneVisualSession equip+portal frame digest is deterministic");
+
+    // Claimed portal stops emitting draw items.
+    s1.claimPortal.step();
+    s1.claimPortal.notifyAnimCompleted();
+    s1.claimPortal.step();
+    check(s1.claimPortal.phase == ClaimPortalPhase::Claimed,
+          "ZoneVisualSession claim portal transitions to Claimed");
+    const VisualDrawSubmission subAfterClaim = stepZoneVisualFrame(s1, 0.10f, wind, {"bark"});
+    check(subAfterClaim.sortedItems.size() == baseCount + 5u,
+          "ZoneVisualSession stops emitting retired ClaimPortal");
+
+    // StepFrame event bridge into TransientFxQueue (dry footprint + water ripple).
+    DinoTriggeredEvent stepEv{};
+    stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+    stepEv.state = DinoAnimState::Walk;
+    stepEv.frameIndex = 4u;
+    stepEv.eventTimeSec = 0.25f;
+    stepEv.scalePct = 100.0f;
+    s1.rig.anim.dinoTriggeredEvents = {stepEv};
+    check(emitDinoStepFx(s1, "trex", {10.0f, 1.0f, 20.0f}, 1.57f, false, 0.0f, 15.0f) == 1u &&
+              s1.transientFx.size() == 1u,
+          "emitDinoStepFx spawns dry footprint decal into session.transientFx");
+    check(emitDinoStepFx(s1, "trex", {12.0f, 0.2f, 22.0f}, 1.57f, true, 0.5f, 15.0f) == 1u &&
+              s1.transientFx.size() == 2u,
+          "emitDinoStepFx spawns water ripple into session.transientFx");
+
+    // resetZoneVisualRuntime clears runtime state while keeping materials intact.
+    resetZoneVisualRuntime(s1);
+    check(s1.transientFx.size() == 0u &&
+              !s1.claimPortalPresent &&
+              s1.equip.activeOptic() == OpticsOverlayKind::None &&
+              !s1.equip.callBox.beamVisible &&
+              !s1.equip.tsu.active &&
+              s1.rig.materials.size() == 5u,
+          "resetZoneVisualRuntime clears transient/equip/portal state and preserves assets");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6919,6 +7000,7 @@ int main(int argc, char** argv) {
         testDeployableEquipVisualStateSynthetic();
         testTsuAndCoverScentVisualStateSynthetic();
         testEquipVisualRigSynthetic();
+        testZoneSessionEquipPortalAndStepFxSynthetic();
     }
 
     if (g_failures != 0) {
