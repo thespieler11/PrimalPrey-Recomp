@@ -497,6 +497,15 @@ struct FieldRailTrailInstance {
     FieldRailTrailState state{};
 };
 
+// Blood-drop decal event emitted by FieldSession::step when SDinosaur::vtable[42]
+// (0x0044F08A..0x0044F148) triggers decal spawn helper 0x004500F7.
+struct FieldBloodDropEvent {
+    ActorId actorId = kInvalidActorId;
+    std::size_t animalIndex = 0u;
+    Point position{0.0f, 0.0f, 0.0f};
+    float scale = 0.0f;
+};
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -537,6 +546,7 @@ struct FieldSessionStepResult {
     FieldPlayerHurtFlashEvent hurtFlash{};
     std::vector<FieldAnimalStepInfo> animalSteps;
     std::vector<FieldAudioCueEvent> audioCues;
+    std::vector<FieldBloodDropEvent> bloodDrops;
 };
 
 struct FieldNoWorldOcclusion {
@@ -1429,6 +1439,15 @@ public:
                 cue.position = animal.agent.position;
                 cue.pitchScale = wStep.callScale;
                 result.audioCues.push_back(cue);
+            }
+
+            if (wStep.emittedBloodDrop) {
+                FieldBloodDropEvent drop{};
+                drop.actorId = animal.agent.id;
+                drop.animalIndex = i;
+                drop.position = animal.agent.position;
+                drop.scale = wStep.bloodDropScale;
+                result.bloodDrops.push_back(drop);
             }
 
             if (wStep.emittedFootstep) {

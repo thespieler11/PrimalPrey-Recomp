@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Emit `FieldBloodDropEvent` stream from `FieldSession::step`)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`): computes `dropScale = actorScale * bloodSize * rng(0.8, 1.2)` and invokes decal spawn helper `0x004500F7`.
+- **Changed:**
+  - `Native/core/field_session.hpp`:
+    - Added `FieldBloodDropEvent` (`actorId`, `animalIndex`, `position`, `scale`) and `std::vector<FieldBloodDropEvent> bloodDrops` on `FieldSessionStepResult`.
+    - Populated `result.bloodDrops` in `FieldSession::step` whenever `wStep.emittedBloodDrop` is true.
+  - `Native/tests/field_runtime_tests.cpp`: added a `FieldSession` synthetic test verifying a non-lethal damage shot arms `bloodDropTimer` and subsequent ticks emit `result.bloodDrops` with matching `actorId`/`animalIndex` and `scale` in `[0.4, 0.6]` for `actorScale=1.0`, `bloodSize=0.5`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3127` (`x64 Release build`): failed (duplicate `flatGround` lambda and `firePressed` typo; fixed to reuse `flatGround` and use `fireHeld`).
+  - `3128` (`x64 Release build`): failed (`C2039: scale` on `WildlifeSpeciesTuning`; removed and asserted against unshrunk `actorScale = 1.0f`).
+  - `3129` (`x64 Release build`): `Exit=0`, `11.04s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3130` (`x64 Release test`): failed `78/79` (`field_runtime_synthetic` line 6807: missing required objective & `placeAnimals` in new test; fixed).
+  - `3131` (`x64 Release build`): `Exit=0`, `10.12s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3132` (`x64 Release test`): `Exit=0`, `21.86s` (`21.40s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3133` (`Win32 Release build`): `Exit=0`, `9.39s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3134` (`Win32 Release test`): `Exit=0`, `1.10s` (`1.02s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Renderer-side decal rendering for `FieldBloodDropEvent` (`0x004500F7`) and footprints; exact exe blood-drop timer activator VA and `SPlayer::vtable[34]` angle-wrapping body (outside `_local_disasm/`); `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Trigger `SDinosaur` blood-drop timer on non-lethal damage hits)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`): blood-drop timer stepping `[this+0x328..0x33c]`. (The original timer activator is outside the local `_local_disasm/` dump; our `applyWildlifeShot` now triggers `activateBloodDropTimer` on non-lethal damage hits.)

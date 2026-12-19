@@ -6776,6 +6776,54 @@ OBJECT Quetzalcoatlus:Dinosaur
         const auto lethalImpact = pp::applyWildlifeShot(lethalAgent, nonLethal, bloodSp, mt);
         FR_REQUIRE(!lethalImpact.bloodDropActivated);
         FR_REQUIRE(!lethalAgent.bloodDropTimer.active);
+
+        // Verify FieldSession::step forwards emitted blood drops into result.bloodDrops.
+        pp::FieldSessionConfig sCfg{};
+        sCfg.weapon.payload = pp::makeDamageShotPayload(25.0f, false);
+        sCfg.weapon.maxRange = 200.0f;
+        pp::FieldObjectiveSpec bloodObj{};
+        bloodObj.id = "track_blood";
+        bloodObj.role = pp::ObjectiveRole::Required;
+        bloodObj.targetCount = 1u;
+        sCfg.mission.objectives.push_back(bloodObj);
+
+        pp::FieldAnimalSpawn bloodSpawn{};
+        bloodSpawn.actorId = 8804u;
+        bloodSpawn.identity.actorId = 8804u;
+        bloodSpawn.position = pp::Point{0.0f, 0.0f, 10.0f};
+        bloodSpawn.species = bloodSp;
+        bloodSpawn.species.maxHealth = 100.0f;
+        bloodSpawn.species.minBloodDropRateMs = 100;
+        bloodSpawn.species.maxBloodDropRateMs = 200;
+        bloodSpawn.species.minBloodDropTimeMs = 1000;
+        bloodSpawn.species.maxBloodDropTimeMs = 1000;
+        bloodSpawn.species.bloodSize = 0.5f;
+        pp::FieldSession bloodSession(sCfg, {bloodSpawn});
+        bloodSession.placeAnimals(flatGround);
+
+        pp::FieldSessionInput fireIn{};
+        fireIn.player.present = true;
+        fireIn.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        fireIn.player.eyePosition = pp::Point{0.0f, 1.0f, 0.0f};
+        fireIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        fireIn.weapon.fireHeld = true;
+        const auto fireStep = bloodSession.step(fireIn, 0.05f, flatGround);
+        FR_REQUIRE(fireStep.shotHitAnimal);
+        FR_REQUIRE(fireStep.wildlifeShotImpact.bloodDropActivated);
+
+        fireIn.weapon.fireHeld = false;
+        std::size_t totalDrops = fireStep.bloodDrops.size();
+        for (int t = 0; t < 10; ++t) {
+            const auto tick = bloodSession.step(fireIn, 0.05f, flatGround);
+            for (const auto& drop : tick.bloodDrops) {
+                FR_REQUIRE(drop.actorId == 8804u);
+                FR_REQUIRE(drop.animalIndex == 0u);
+                // actorScale (1.0 unshrunk) * bloodSize (0.5) * rng(0.8..1.2) = [0.4, 0.6]
+                FR_REQUIRE(drop.scale >= 0.39f && drop.scale <= 0.61f);
+            }
+            totalDrops += tick.bloodDrops.size();
+        }
+        FR_REQUIRE(totalDrops >= 1u);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
