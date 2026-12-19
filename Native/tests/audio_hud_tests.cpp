@@ -1,6 +1,7 @@
 #include "audio/audio_mixer.hpp"
 #include "audio/wasapi_backend.hpp"
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
+#include "audio/audio_hud_game_loop_hook.hpp"
 #include "audio/audio_hud_session.hpp"
 #include "audio/hud_audio_bridge.hpp"
 #include "audio/live_audio_hud_integration.hpp"
@@ -12194,6 +12195,199 @@ void testHudD3D11OverlayWarp() {
 }
 #endif
 
+void testAudioHudGameLoopHook() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100u);
+    AudioHudHookConfig cfg{};
+    cfg.live.viewportWidth = 800.0f;
+    cfg.live.viewportHeight = 600.0f;
+    cfg.live.useWasapiIfAvailable = false;
+    cfg.live.enableAmbientLoop = true;
+    cfg.live.enableWeatherAudio = true;
+    cfg.autoLoadCorpus = false;
+    cfg.autoStartOutput = false;
+    cfg.enableHudOverlayD3D11 = true;
+    cfg.renderTextGlyphs = true;
+    cfg.skipUntexturedTextQuads = true;
+    cfg.defaultWeatherElement = "WeatherElementRain";
+    cfg.defaultWeatherIntensity = 0.6f;
+
+    AudioHudGameLoopHook hook(mixer, cfg);
+
+    // Load minimal synthetic clips for weapon, footsteps, dino vocal, weather loop & thunder.
+    auto& sr = hook.integration().session().sound();
+    sr.bank().addClip(makeConstClip("ws-rifle-fire", 22050, 256, 12000));
+    sr.bank().addClip(makeConstClip("ws-rifle-load", 22050, 256, 8000));
+    sr.bank().addClip(makeConstClip("footstep_dirt_01", 22050, 256, 9000));
+    sr.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 11000));
+    sr.bank().addClip(makeConstClip("rain_loop", 22050, 256, 7000));
+    sr.bank().addClip(makeConstClip("thunder_01", 22050, 256, 14000));
+    sr.populateDefaultCues();
+    bindWeaponSoundCues(sr.cues(), sr.bank());
+
+    WeatherAudioConfig wcfg{};
+    WeatherElementAudio rain{};
+    rain.name = "WeatherElementRain";
+    rain.loopSoundRef = "Ambient:rain_loop";
+    rain.loopSoundStem = "rain_loop";
+    rain.loopMinVolumeMb = -1200;
+    rain.minElements = 0;
+    rain.maxElements = 100;
+    rain.thunderChance = 1.0f;
+    wcfg.elements.push_back(rain);
+    sr.weather().setConfig(wcfg);
+
+    // Exercise IGameLoopHooks registration directly via GameLoopHookRegistry.
+    pp::GameLoopHookRegistry registry{};
+    registry.audioHud = &hook;
+
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.viewportWidth = 1024u;
+    initCtx.viewportHeight = 768u;
+    initCtx.phase = pp::GameLoopPhase::Playing;
+
+    check(registry.forEachWhileTrue([&](pp::IGameLoopHooks& h) { return h.onInit(initCtx); }),
+          "AudioHudGameLoopHook::onInit succeeds through GameLoopHookRegistry");
+    check(near(hook.integration().config().viewportWidth, 1024.0f) &&
+              near(hook.integration().config().viewportHeight, 768.0f),
+          "AudioHudGameLoopHook::onInit syncs viewport dimensions");
+
+    registry.forEach([](pp::IGameLoopHooks& h) { h.onResize(1280u, 720u); });
+    check(near(hook.integration().config().viewportWidth, 1280.0f) &&
+              near(hook.integration().config().viewportHeight, 720.0f),
+          "AudioHudGameLoopHook::onResize updates viewport dimensions");
+
+    // Set rich HUD inputs (callbox + optics + thunder trigger).
+    LiveAudioHudFrameInputs inputs{};
+    inputs.callboxActive = true;
+    inputs.callboxText = "TREX CALL";
+    inputs.weaponName = "rifle";
+    inputs.scopeActive = true;
+    inputs.thunderTrigger = true;
+    hook.setFrameInputs(inputs);
+
+    // Build a realistic FieldTickResult with weapon fire, reload, footstep, and dino vocal cues.
+    pp::FieldTickResult tick{};
+    tick.walk.cameraPose.eye = {10.0f, 1.7f, 20.0f};
+    tick.walk.footPosition = {10.0f, 0.0f, 20.0f};
+    tick.ammoInMagazine = 4u;
+    tick.magazineCapacity = 5u;
+    tick.reserveAmmo = 20u;
+    tick.sim.playerHealth = 85.0f;
+    tick.sim.hurtFlash.active = true;
+    tick.sim.hurtFlash.alpha = 0.55f;
+
+    pp::FieldAudioCueEvent fireCue{};
+    fireCue.soundGroup = "WeaponSounds";
+    fireCue.soundName = "ws-rifle-fire";
+    tick.sim.audioCues.push_back(fireCue);
+
+    pp::FieldAudioCueEvent reloadCue{};
+    reloadCue.soundGroup = "WeaponSounds";
+    reloadCue.soundName = "ws-rifle-load";
+    tick.sim.audioCues.push_back(reloadCue);
+
+    pp::FieldAudioCueEvent stepCue{};
+    stepCue.soundGroup = "PlayerSounds";
+    stepCue.soundSlot = 0u;
+    stepCue.soundName = "footstep_dirt_01";
+    tick.sim.audioCues.push_back(stepCue);
+
+    pp::FieldAudioCueEvent dinoCue{};
+    dinoCue.soundGroup = "DinoSounds";
+    dinoCue.soundName = "As-TRex-roar";
+    dinoCue.position = {12.0f, 1.7f, 25.0f};
+    tick.sim.audioCues.push_back(dinoCue);
+
+    pp::GameLoopFrameContext stepCtx = initCtx;
+    stepCtx.viewportWidth = 1280u;
+    stepCtx.viewportHeight = 720u;
+    stepCtx.simDtSeconds = 1.0 / 60.0;
+    stepCtx.lastTick = &tick;
+
+    registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stepCtx); });
+    check(hook.hasLastFrameResult(),
+          "AudioHudGameLoopHook::onAfterStep produces a frame result");
+    const auto& frame = hook.lastFrameResult();
+    check(frame.fieldSoundEvents.size() == 4u,
+          "AudioHudGameLoopHook dispatches weapon fire/reload, footstep, and dino vocal cues");
+    check(frame.weatherLoopActive,
+          "AudioHudGameLoopHook starts default weather loop when frame weatherElement is empty");
+    check(frame.thunderPlayed,
+          "AudioHudGameLoopHook triggers thunder audio event");
+
+    // Mix audio frames and confirm real non-silent output through the backend.
+    std::vector<float> stereo(512u * 2u, 0.0f);
+    mixer.mixFloat(stereo.data(), 512u);
+    float peak = 0.0f;
+    for (float s : stereo) {
+        const float a = std::fabs(s);
+        if (a > peak) peak = a;
+    }
+    check(peak > 0.01f,
+          "AudioHudGameLoopHook produces audible non-silent mixed PCM output");
+
+    // Verify HUD overlay draw list includes reticle/optics, ammo, compass, callbox, hurt flash, and text.
+    check(frame.overlay.reticleVisible || frame.overlay.opticsActive,
+          "AudioHudGameLoopHook overlay includes reticle or optics quads");
+    check(frame.overlay.ammoQuadCount > 0u,
+          "AudioHudGameLoopHook overlay includes ammo counter quads");
+    check(frame.overlay.compassQuadCount > 0u,
+          "AudioHudGameLoopHook overlay includes compass quads");
+    check(frame.overlay.callBoxActive,
+          "AudioHudGameLoopHook overlay includes callbox");
+    check(frame.overlay.hurtFlashActive,
+          "AudioHudGameLoopHook overlay includes hurt flash");
+    check(frame.overlay.textQuadCount > 0u,
+          "AudioHudGameLoopHook overlay includes HUD text quads");
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    if (SUCCEEDED(submitter.initialize())) {
+        ID3D11Device* device = submitter.device();
+        D3D11_TEXTURE2D_DESC rtDesc{};
+        rtDesc.Width = 256u;
+        rtDesc.Height = 256u;
+        rtDesc.MipLevels = 1u;
+        rtDesc.ArraySize = 1u;
+        rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rtDesc.SampleDesc.Count = 1u;
+        rtDesc.Usage = D3D11_USAGE_DEFAULT;
+        rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+        pp::d3d11::ComRef<ID3D11Texture2D> rtTex;
+        pp::d3d11::ComRef<ID3D11RenderTargetView> rtv;
+        if (device &&
+            SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
+            SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put()))) {
+            pp::GameLoopFrameContext renderCtx = stepCtx;
+            renderCtx.viewportWidth = 256u;
+            renderCtx.viewportHeight = 256u;
+            renderCtx.d3dDevice = device;
+            renderCtx.d3dContext = submitter.context();
+            renderCtx.backBufferRtv = rtv.get();
+            renderCtx.rendererSubmitter = &submitter;
+
+            registry.forEach([&](pp::IGameLoopHooks& h) { h.onRenderOverlay(renderCtx); });
+            check(hook.isOverlayInitialized(),
+                  "AudioHudGameLoopHook lazily initializes HudD3D11Overlay");
+            check(hook.overlay().renderTextGlyphs() && hook.overlay().hasFontAtlas(),
+                  "AudioHudGameLoopHook enables bitmap font text glyphs by default");
+            check(hook.overlayDrawSuccesses() == 1u && hook.lastOverlaySubmittedQuads() > 0u,
+                  "AudioHudGameLoopHook::onRenderOverlay draws HUD onto live back-buffer RTV");
+            check(hook.lastOverlayGlyphQuads() > 0u,
+                  "AudioHudGameLoopHook::onRenderOverlay submits readable text glyph quads");
+        }
+    }
+#endif
+
+    registry.forEachReverse([](pp::IGameLoopHooks& h) { h.onShutdown(); });
+    check(!hook.hasLastFrameResult() && !hook.isOverlayInitialized(),
+          "AudioHudGameLoopHook::onShutdown releases overlay and clears frame state");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -12247,6 +12441,7 @@ int main(int argc, char** argv) {
         testSessionDeployableLifecycle();
         testNonFiniteAndParseHardening();
         testLiveAudioHudIntegration();
+        testAudioHudGameLoopHook();
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         testHudD3D11OverlayWarp();
 #endif

@@ -1,0 +1,101 @@
+#pragma once
+
+#include "audio/live_audio_hud_integration.hpp"
+#include "hud/hud_d3d11_overlay.hpp"
+#include "renderer/game_loop.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace pp::audio {
+
+// Configuration for the unified W2 audio + HUD game-loop hook.
+// W1 can instantiate AudioHudGameLoopHook with these settings and register it
+// directly as stepper.hooks().audioHud without touching audio/hud internals.
+struct AudioHudHookConfig {
+    LiveAudioHudConfig live{};
+    std::filesystem::path audioDir;
+    std::filesystem::path scriptsDir;
+    std::filesystem::path stxDir;
+    bool enableHudOverlayD3D11 = true;
+    bool renderTextGlyphs = true;
+    bool skipUntexturedTextQuads = true;
+    bool renderWhenPaused = true;
+    bool autoLoadCorpus = true;
+    bool autoStartOutput = true;
+    // Optional default ambient weather loop element when frame inputs leave weatherElement empty.
+    std::string defaultWeatherElement;
+    float defaultWeatherIntensity = 0.0f;
+};
+
+// Single IGameLoopHooks implementation unifying:
+//   1. LiveAudioHudIntegration (WASAPI with automatic SoftwareAudioMixer fallback,
+//      FieldRuntime audio cues for weapons/footsteps/dinos, ambient & weather audio).
+//   2. HudD3D11Overlay (STX sprite cache + built-in 5x7 ASCII bitmap font glyphs
+//      submitted directly onto the live D3D11 back buffer RTV).
+class AudioHudGameLoopHook final : public pp::IGameLoopHooks {
+public:
+    explicit AudioHudGameLoopHook(AudioHudHookConfig config = {});
+    AudioHudGameLoopHook(IAudioBackend& externalBackend, AudioHudHookConfig config = {});
+    ~AudioHudGameLoopHook() override;
+
+    AudioHudGameLoopHook(const AudioHudGameLoopHook&) = delete;
+    AudioHudGameLoopHook& operator=(const AudioHudGameLoopHook&) = delete;
+
+    // Optional corpus path override before onInit().
+    void setCorpusPaths(const std::filesystem::path& audioDir,
+                        const std::filesystem::path& scriptsDir,
+                        const std::filesystem::path& stxDir);
+
+    // Optional per-frame inputs (weather, wind, optics, callbox, extra triggers).
+    void setFrameInputs(LiveAudioHudFrameInputs inputs);
+    LiveAudioHudFrameInputs& mutableFrameInputs() noexcept { return frameInputs_; }
+    const LiveAudioHudFrameInputs& frameInputs() const noexcept { return frameInputs_; }
+
+    // IGameLoopHooks implementation.
+    bool onInit(const pp::GameLoopFrameContext& ctx) override;
+    void onResize(std::uint32_t width, std::uint32_t height) override;
+    void onAfterStep(const pp::GameLoopFrameContext& ctx) override;
+    void onRenderOverlay(const pp::GameLoopFrameContext& ctx) override;
+    void onShutdown() override;
+
+    LiveAudioHudIntegration& integration() noexcept { return integration_; }
+    const LiveAudioHudIntegration& integration() const noexcept { return integration_; }
+    const AudioHudHookConfig& hookConfig() const noexcept { return config_; }
+    const LiveAudioHudFrameResult& lastFrameResult() const noexcept { return lastFrame_; }
+    bool hasLastFrameResult() const noexcept { return hasLastFrame_; }
+    bool isCorpusLoaded() const noexcept { return corpusLoaded_; }
+    bool isOverlayInitialized() const noexcept;
+    const std::vector<std::string>& lastLoadErrors() const noexcept { return lastLoadErrors_; }
+    std::uint64_t overlayDrawAttempts() const noexcept { return overlayDrawAttempts_; }
+    std::uint64_t overlayDrawSuccesses() const noexcept { return overlayDrawSuccesses_; }
+    std::uint64_t lastOverlaySubmittedQuads() const noexcept { return lastOverlaySubmittedQuads_; }
+    std::uint64_t lastOverlayGlyphQuads() const noexcept { return lastOverlayGlyphQuads_; }
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    pp::hud::HudD3D11Overlay& overlay() noexcept { return overlay_; }
+    const pp::hud::HudD3D11Overlay& overlay() const noexcept { return overlay_; }
+#endif
+
+private:
+    bool ensureOverlayInitialized(void* d3dDevice);
+
+    AudioHudHookConfig config_{};
+    LiveAudioHudIntegration integration_;
+    LiveAudioHudFrameInputs frameInputs_{};
+    LiveAudioHudFrameResult lastFrame_{};
+    std::vector<std::string> lastLoadErrors_;
+    bool corpusLoaded_ = false;
+    bool hasLastFrame_ = false;
+    std::uint64_t overlayDrawAttempts_ = 0u;
+    std::uint64_t overlayDrawSuccesses_ = 0u;
+    std::uint64_t lastOverlaySubmittedQuads_ = 0u;
+    std::uint64_t lastOverlayGlyphQuads_ = 0u;
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    pp::hud::HudD3D11Overlay overlay_;
+#endif
+};
+
+} // namespace pp::audio
