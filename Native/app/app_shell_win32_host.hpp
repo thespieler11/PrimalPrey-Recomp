@@ -62,22 +62,38 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
     if (!report.pace.active) {
         pacePart = "pace=off";
     } else if (report.pace.overBudget) {
-        const double overMs = (report.pace.elapsedSeconds - report.pace.targetFrameSeconds) * 1000.0;
+        const double elapsedMs =
+            (std::isfinite(report.pace.elapsedSeconds) && report.pace.elapsedSeconds > 0.0)
+                ? report.pace.elapsedSeconds * 1000.0
+                : 0.0;
+        const double targetMs =
+            (std::isfinite(report.pace.targetFrameSeconds) && report.pace.targetFrameSeconds > 0.0)
+                ? report.pace.targetFrameSeconds * 1000.0
+                : 0.0;
+        const double overMs = elapsedMs > targetMs ? (elapsedMs - targetMs) : 0.0;
         std::snprintf(
             buf,
             sizeof(buf),
             "pace=OVER(elapsed=%.2fms,target=%.2fms,over=%.2fms)",
-            report.pace.elapsedSeconds * 1000.0,
-            report.pace.targetFrameSeconds * 1000.0,
-            overMs > 0.0 ? overMs : 0.0);
+            elapsedMs,
+            targetMs,
+            overMs);
         pacePart = buf;
     } else {
+        const double remMs =
+            (std::isfinite(report.pace.remainingSeconds) && report.pace.remainingSeconds > 0.0)
+                ? report.pace.remainingSeconds * 1000.0
+                : 0.0;
+        const double sleepMs =
+            (std::isfinite(report.pace.sleepSeconds) && report.pace.sleepSeconds > 0.0)
+                ? report.pace.sleepSeconds * 1000.0
+                : 0.0;
         std::snprintf(
             buf,
             sizeof(buf),
             "pace=ok(rem=%.2fms,sleep=%.2fms)",
-            report.pace.remainingSeconds * 1000.0,
-            report.pace.sleepSeconds * 1000.0);
+            remMs,
+            sleepMs);
         pacePart = buf;
     }
 

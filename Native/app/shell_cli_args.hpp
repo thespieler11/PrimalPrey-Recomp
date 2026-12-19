@@ -128,12 +128,32 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
         };
 
         if (token == "--help" || token == "-h") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
             args.showHelp = true;
         } else if (token == "--headless") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
             args.headless = true;
         } else if (token == "--vsync") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
             args.vsync = true;
         } else if (token == "--no-vsync") {
+            if (hasInlineValue) {
+                args.ok = false;
+                args.error = "Unexpected value for " + std::string(token);
+                return args;
+            }
             args.vsync = false;
         } else if (token == "--width") {
             const auto v = nextValue(token);

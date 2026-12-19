@@ -25468,6 +25468,168 @@ void testCatalogMenuPauseControllerDriverLoaderAudit() {
     }
 }
 
+void testTrophyFailureDetailsHostCliAuditAndManualLoadRestarts() {
+    using namespace pp::app;
+
+    // 1. TrophyCard "Detail:" formatting across non-TimeExpired failure reasons,
+    //    empty failureDetail, and non-Failed status.
+    {
+        struct ReasonCase {
+            pp::MissionFailureReason reason;
+            const char* label;
+            const char* detail;
+        };
+        const ReasonCase cases[] = {
+            {pp::MissionFailureReason::ProhibitedTarget, "Prohibited Target", "Downed a protected herbivore"},
+            {pp::MissionFailureReason::HunterDowned, "Hunter Downed", "Vital signs lost"},
+            {pp::MissionFailureReason::Aborted, "Aborted", "Extracted early by pilot"},
+        };
+        for (const auto& tc : cases) {
+            pp::HuntSummary summary{};
+            summary.missionId = "fail_detail_test";
+            summary.missionName = "Detail Check";
+            summary.status = pp::MissionStatus::Failed;
+            summary.failureReason = tc.reason;
+            summary.failureDetail = tc.detail;
+            const TrophyCard card = buildTrophyCard(summary);
+            const std::string text = formatTrophyCardText(card);
+            CHECK(text.find(std::string("Status: Failed (") + tc.label + ")") != std::string::npos);
+            CHECK(text.find(std::string("Detail: ") + tc.detail) != std::string::npos);
+        }
+
+        // Empty failureDetail omits "Detail:" line.
+        {
+            pp::HuntSummary summary{};
+            summary.missionId = "fail_empty_detail";
+            summary.status = pp::MissionStatus::Failed;
+            summary.failureReason = pp::MissionFailureReason::Aborted;
+            summary.failureDetail = "";
+            const std::string text = formatTrophyCardText(buildTrophyCard(summary));
+            CHECK(text.find("Status: Failed (Aborted)") != std::string::npos);
+            CHECK(text.find("Detail:") == std::string::npos);
+        }
+
+        // Succeeded status omits "Detail:" even if failureDetail is populated.
+        {
+            pp::HuntSummary summary{};
+            summary.missionId = "succeeded_with_detail";
+            summary.status = pp::MissionStatus::Succeeded;
+            summary.failureReason = pp::MissionFailureReason::None;
+            summary.failureDetail = "should not appear";
+            const std::string text = formatTrophyCardText(buildTrophyCard(summary));
+            CHECK(text.find("Status: Succeeded") != std::string::npos);
+            CHECK(text.find("Detail:") == std::string::npos);
+        }
+    }
+
+    // 2. shell_cli_args.hpp rejects unexpected inline =value on boolean flags;
+    //    formatWin32HostFrameReport sanitizes non-finite pace values;
+    //    formatShellStartupSummary falls back cleanly on empty preset name.
+    {
+        const char* boolArgv[][2] = {
+            {"app_shell", "--help=1"},
+            {"app_shell", "--headless=true"},
+            {"app_shell", "--vsync=false"},
+            {"app_shell", "--no-vsync=1"},
+        };
+        for (const auto& argv : boolArgv) {
+            const ShellCliArgs parsed = parseShellCliArgs(2, argv);
+            CHECK(!parsed.ok);
+            CHECK(parsed.error.find("Unexpected value for") != std::string::npos);
+        }
+
+        Win32HostFrameReport overReport{};
+        overReport.pace.active = true;
+        overReport.pace.overBudget = true;
+        overReport.pace.elapsedSeconds = std::numeric_limits<double>::infinity();
+        overReport.pace.targetFrameSeconds = std::numeric_limits<double>::quiet_NaN();
+        const std::string overText = formatWin32HostFrameReport(overReport);
+        CHECK(overText.find("pace=OVER(elapsed=0.00ms,target=0.00ms,over=0.00ms)") != std::string::npos);
+        CHECK(overText.find("nan") == std::string::npos);
+        CHECK(overText.find("inf") == std::string::npos);
+
+        Win32HostFrameReport okReport{};
+        okReport.pace.active = true;
+        okReport.pace.overBudget = false;
+        okReport.pace.remainingSeconds = std::numeric_limits<double>::quiet_NaN();
+        okReport.pace.sleepSeconds = -1.0;
+        const std::string okText = formatWin32HostFrameReport(okReport);
+        CHECK(okText.find("pace=ok(rem=0.00ms,sleep=0.00ms)") != std::string::npos);
+
+        ShellHostStartupResult sr{};
+        sr.effectivePresetName.clear();
+        sr.effectiveFpsCap = 144;
+        sr.loadedSettings = false;
+        sr.loadedCatalog = true;
+        const std::string summary = formatShellStartupSummary(sr, DisplayConfig{});
+        CHECK(summary.find("preset=default ") != std::string::npos);
+        CHECK(summary.find("fpsCap=144 settings=default catalog=loaded") != std::string::npos);
+    }
+
+    // 3. ShellSessionDriver::activateMenuItemId direct transitions with
+    //    autoBeginLoadOnEnter() == false and repeated restartHunt() cycles.
+    {
+        ContractCatalogEntry c{};
+        c.selection.contractId = "manual_restart_hunt";
+        c.selection.title = "Manual Restart Hunt";
+        c.selection.zoneFile = "flat.z";
+
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(false);
+        CHECK(!driver.autoBeginLoadOnEnter());
+        driver.controller().setCatalog({c});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+        // Direct start_hunt enters Loading without auto-starting the loader.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.loader().error().empty());
+
+        // Manual begin + failLoad returns to ContractBriefing with error recorded.
+        CHECK(driver.loader().begin(driver.controller(), "manual_restart_hunt"));
+        CHECK(driver.failLoad("corrupt zone"));
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(driver.loader().error() == "corrupt zone");
+
+        // Re-entering Loading via activateMenuItemId clears stale Failed error while staying manual.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.loader().error().empty());
+
+        // Complete load -> repeated restartHunt() / replay cycles stay clean with manual loader.
+        CHECK(driver.loader().begin(driver.controller(), "manual_restart_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+            driver.controller().syncAfterExternalTransition();
+            CHECK(driver.activateMenuItemId("restart"));
+            CHECK(driver.controller().shell().router().state() == AppState::Loading);
+            CHECK(!driver.loader().isActive());
+            CHECK(driver.loader().error().empty());
+
+            CHECK(driver.loader().begin(driver.controller(), "manual_restart_hunt"));
+            CHECK(driver.completeLoad());
+            CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+        }
+
+        // Complete hunt -> TrophySummary -> activateMenuItemId("replay") with manual loader.
+        pp::HuntSummary summary{};
+        summary.missionId = "manual_restart_hunt";
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(driver.activateMenuItemId("replay"));
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.loader().error().empty());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25761,6 +25923,7 @@ int main(int argc, char** argv) {
             testRouterFrameLimiterPresetCliHostHudCueAudit();
             testBridgeSettingsDisplayPromptsAndCardsAudit();
             testCatalogMenuPauseControllerDriverLoaderAudit();
+            testTrophyFailureDetailsHostCliAuditAndManualLoadRestarts();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
