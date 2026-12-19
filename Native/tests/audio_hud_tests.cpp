@@ -11152,6 +11152,49 @@ object HexDino
                               !reuseMixer.isVoiceFading(v2) &&
                               !reuseMixer.isVoicePaused(v2),
                           "reused voice slot resets fade and pause state cleanly");
+
+                    // Zero masterGain outputs silence while still advancing cursors, fades, and one-shot retirement.
+                    pp::audio::SoftwareAudioMixer zeroGainMixer(44100);
+                    zeroGainMixer.setMasterGain(0.0f);
+                    pp::audio::AudioClip shortClip;
+                    shortClip.stem = "zero_gain_short";
+                    shortClip.sampleRate = 44100;
+                    shortClip.pcm.assign(100, 16000);
+                    pp::audio::SpatialSoundParams oneShotParams;
+                    oneShotParams.positional = false;
+                    oneShotParams.loop = false;
+                    const auto oneShot = zeroGainMixer.play(shortClip, oneShotParams);
+                    pp::audio::SpatialSoundParams fadeParams;
+                    fadeParams.positional = false;
+                    fadeParams.loop = true;
+                    fadeParams.baseGain = 1.0f;
+                    const auto fading = zeroGainMixer.play(reuseClip, fadeParams);
+                    check(zeroGainMixer.fadeVoiceGain(fading, 0.25f, 100.0 / 44100.0, false),
+                          "fade armed under zero masterGain");
+                    const auto fadingStop = zeroGainMixer.play(reuseClip, fadeParams);
+                    check(zeroGainMixer.fadeVoiceGain(fadingStop, 0.0f, 100.0 / 44100.0, true),
+                          "stop-fade armed under zero masterGain");
+                    std::vector<float> zeroOut;
+                    zeroGainMixer.mixFloat(200, zeroOut);
+                    bool allSilent = true;
+                    for (float s : zeroOut) {
+                        if (s != 0.0f) {
+                            allSilent = false;
+                            break;
+                        }
+                    }
+                    check(allSilent &&
+                              zeroGainMixer.outputMeter().rmsLeft == 0.0f &&
+                              zeroGainMixer.outputMeter().rmsRight == 0.0f,
+                          "zero masterGain outputs silence and zero RMS");
+                    check(!zeroGainMixer.isPlaying(oneShot),
+                          "zero masterGain still retires finished one-shot voices");
+                    check(!zeroGainMixer.isPlaying(fadingStop),
+                          "zero masterGain still retires stop-at-end faded voices");
+                    check(zeroGainMixer.isPlaying(fading) &&
+                              !zeroGainMixer.isVoiceFading(fading) &&
+                              std::fabs(zeroGainMixer.voiceGain(fading) - 0.25f) < 1e-4f,
+                          "zero masterGain advances non-stopping fade to targetGain");
                 }
             }
         }

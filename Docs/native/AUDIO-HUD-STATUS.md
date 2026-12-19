@@ -3253,3 +3253,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2800`: Release x64 succeeded cleanly (`Exit=0`, `10.35s`).
   - Full CTest `2801`: `82/82` passed (`100%`, `21.38 sec`, `Exit=0`).
+
+## Turn 196 — Advance Voices and Fades Under Zero `masterGain`
+- **Changed**:
+  - `Native/audio/audio_mixer.cpp`:
+    - Replaced the early return in `SoftwareAudioMixer::mixFloat()` when `masterGain_ <= 0.0f && !muted_` with `const bool silent = muted_ || (masterGain_ <= 0.0f);` so voices keep advancing cursors, stepping fades, and retiring finished one-shots at zero master gain identically to muted playback while still outputting exact silence and zero RMS.
+    - Cleared `v.fadeStopAtEnd = false;` when a non-stopping fade finishes inside `mixFloat()`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying that `masterGain == 0.0f` outputs silence with zero RMS while retiring finished one-shot voices, retiring stop-at-end faded voices, and completing non-stopping fades at `targetGain`.
+- **Verification**:
+  - Build `2804`: Release x64 succeeded cleanly (`Exit=0`, `8.68s`).
+  - Full CTest `2805`: `82/82` passed (`100%`, `20.95 sec`, `Exit=0`).

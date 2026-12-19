@@ -1146,13 +1146,8 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
     if (frames == 0) return;
 
     meter_.mixedFrames += frames;
-    if (masterGain_ <= 0.0f && !muted_) {
-        meter_.rmsLeft = 0.0f;
-        meter_.rmsRight = 0.0f;
-        return;
-    }
-
-    const float effectiveMaster = muted_ ? 0.0f : masterGain_;
+    const bool silent = muted_ || (masterGain_ <= 0.0f);
+    const float effectiveMaster = silent ? 0.0f : masterGain_;
     constexpr float kInvInt16 = 1.0f / 32768.0f;
 
     for (auto& v : voices_) {
@@ -1204,7 +1199,7 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                 }
             }
 
-            if (!muted_) {
+            if (!silent) {
                 const std::size_t cur0 = static_cast<std::size_t>(v.frameCursor);
                 const double frac = v.frameCursor - static_cast<double>(cur0);
                 std::size_t cur1 = cur0 + 1;
@@ -1227,6 +1222,7 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
                     v = Voice{};
                     break;
                 }
+                v.fadeStopAtEnd = false;
                 v.cachedGains = computeSpatialGains(listener_, v.params);
                 lGain = v.cachedGains.leftGain * effectiveMaster;
                 rGain = v.cachedGains.rightGain * effectiveMaster;
