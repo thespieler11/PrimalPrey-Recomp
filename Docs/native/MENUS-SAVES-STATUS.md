@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6154`: all targets compiled and linked cleanly (`Exit=0`, `12.65s`).
+- Full CTest run `6155`: **81/81 passed (100%)** (`21.56 sec`; `menus_saves_synthetic` `3.11 sec`).
+- Earlier runs: `6151` (build OK, `11.91s`), `6152` (`menus_saves_synthetic` failed: new `testTrophySignPreviewAssetKeys` called `finishHunt` without stepping through `ContractSelect` -> `enterHuntBriefing` -> `Loading` -> `InHunt`; fixed before `6154`).
 - Build `6149`: all targets compiled and linked cleanly (`Exit=0`, `12.81s`).
 - Full CTest run `6150`: **81/81 passed (100%)** (`22.91 sec`; `menus_saves_synthetic` `3.25 sec`).
 - Build `6147`: all targets compiled and linked cleanly (`Exit=0`, `11.53s`).

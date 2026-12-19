@@ -44,6 +44,14 @@ inline std::string toLowerKey(std::string_view s) {
     return out;
 }
 
+// Authentic Trophy Room sign texture key from _local_disasm/strings_gameplay.txt:
+//   0x005FC67C  "ssm:trophy_sign_"
+inline std::string trophySignAssetKey(std::string_view species) {
+    const std::string_view trimmed = trimAscii(species);
+    return "ssm:trophy_sign_" +
+           (!trimmed.empty() ? toLowerKey(trimmed) : std::string("unknown"));
+}
+
 struct TrophyRoomSign {
     std::size_t slotIndex = 0;
     std::string signAssetKey; // "ssm:trophy_sign_<species_lower>" (VA 0x005FC67C)
@@ -206,7 +214,7 @@ public:
 
             TrophyRoomSign sign;
             sign.slotIndex = i;
-            sign.signAssetKey = "ssm:trophy_sign_" + key;
+            sign.signAssetKey = trophySignAssetKey(t.species);
             sign.actorName = "Trophy-" + displaySpecies + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
@@ -759,7 +767,7 @@ private:
             accumulateWeightStats(bucket.stats, sign.trophy.weight);
             if (!bucket.heaviest || sign.trophy.weight > bucket.heaviest->trophy.weight) {
                 bucket.heaviest = &sign;
-                bucket.signAssetKey = "ssm:trophy_sign_" + speciesKeyOrUnknown(sign.trophy.species);
+                bucket.signAssetKey = trophySignAssetKey(sign.trophy.species);
             }
             if (!bucket.lightest || sign.trophy.weight < bucket.lightest->trophy.weight) {
                 bucket.lightest = &sign;

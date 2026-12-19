@@ -913,15 +913,16 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
         const std::string_view sexTrimmed = trimAscii(t.sex);
         const std::string displaySpecies =
             !speciesTrimmed.empty() ? std::string(speciesTrimmed) : std::string("Unknown");
-        vm.rows.push_back({displaySpecies,
-                           displaySpecies,
-                           !sexTrimmed.empty() ? std::string(sexTrimmed) : "unknown",
-                           "Trophy",
-                           std::to_string(t.weight) + " lbs",
-                           false,
-                           true,
-                           false,
-                           {}});
+        ScreenRow trophyRow;
+        trophyRow.id = displaySpecies;
+        trophyRow.title = displaySpecies;
+        trophyRow.subtitle = !sexTrimmed.empty() ? std::string(sexTrimmed) : "unknown";
+        trophyRow.badge = "Trophy";
+        trophyRow.value = std::to_string(t.weight) + " lbs";
+        trophyRow.selectable = false;
+        trophyRow.selected = true;
+        trophyRow.previewAssetKey = trophySignAssetKey(t.species);
+        vm.rows.push_back(std::move(trophyRow));
     }
 
     vm.actions.push_back({"trophy_room", "Trophy Room", true, ScreenId::TrophyRoom, {},
@@ -959,6 +960,7 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
                                                : s->sexLabel;
         row.badge = s->isPersonalBestForSpecies ? "Best" : "Trophy";
         row.value = s->weightLabel;
+        row.previewAssetKey = s->signAssetKey;
         vm.rows.push_back(std::move(row));
     }
     if (hasFilter) {

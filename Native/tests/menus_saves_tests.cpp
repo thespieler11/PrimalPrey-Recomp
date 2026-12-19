@@ -17861,6 +17861,67 @@ void testScreenModelsNoOpTrimmedDiffs() {
                 "buildConfigDiffSummaryView omits no-op trimmed diffs across all sections");
 }
 
+void testTrophySignPreviewAssetKeys() {
+    using namespace pp::ui;
+
+    pp::require(trophySignAssetKey("Velociraptor") == "ssm:trophy_sign_velociraptor",
+                "trophySignAssetKey lowercases species");
+    pp::require(trophySignAssetKey("  T-Rex  ") == "ssm:trophy_sign_t-rex",
+                "trophySignAssetKey trims surrounding whitespace");
+    pp::require(trophySignAssetKey("") == "ssm:trophy_sign_unknown" &&
+                    trophySignAssetKey("   \t ") == "ssm:trophy_sign_unknown",
+                "trophySignAssetKey falls back to unknown for blank species");
+
+    // Trophy Room view model propagates authentic ssm:trophy_sign_<species> previewAssetKey.
+    TrophyRecord named;
+    named.species = "  Triceratops  ";
+    named.sex = "male";
+    named.weight = 1400;
+    named.missionName = "M2";
+    TrophyRecord blank;
+    blank.species = "   ";
+    blank.sex = "female";
+    blank.weight = 200;
+    const auto gallery = TrophyRoomGallery::build({named, blank});
+    const auto trophyVm = buildTrophyRoomView(gallery, TrophySortOrder::SlotIndex);
+    pp::require(trophyVm.rows.size() == 2u, "trophy-preview: row count");
+    pp::require(trophyVm.rows[0].previewAssetKey == "ssm:trophy_sign_triceratops",
+                "trophy-preview: named trophy previewAssetKey matches sign key");
+    pp::require(trophyVm.rows[1].previewAssetKey == "ssm:trophy_sign_unknown",
+                "trophy-preview: blank species falls back to unknown sign key");
+
+    // Post-hunt summary trophy row also populates previewAssetKey.
+    CareerCatalog catalog;
+    ContractEntry c;
+    c.objectName = "e1_m1";
+    c.displayName = "Hunt One";
+    c.mapName = "ZoneA";
+    c.rewardCredits = 100;
+    catalog.contracts.push_back(c);
+
+    CareerFlow flow;
+    HunterProfileState hunter;
+    hunter.name = "Alex";
+    hunter.ownedWeapons.insert("rifle_1");
+    hunter.equippedWeaponId = "rifle_1";
+    pp::require(flow.selectProfile(hunter).ok, "trophy-preview: selectProfile");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "trophy-preview: ContractSelect");
+    pp::require(flow.selectContract(catalog, "e1_m1", false).ok, "trophy-preview: selectContract");
+    pp::require(flow.enterHuntBriefing().ok, "trophy-preview: enterHuntBriefing");
+    pp::require(flow.transitionTo(ScreenId::Loading).ok, "trophy-preview: Loading");
+    pp::require(flow.transitionTo(ScreenId::InHunt).ok, "trophy-preview: InHunt");
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "e1_m1";
+    outcome.prizeMoney = 100;
+    outcome.trophy = TrophyRecord{"  Velociraptor ", "male", 350, "ZoneA", "e1_m1"};
+    pp::require(flow.finishHunt(outcome).ok, "trophy-preview: finishHunt");
+    const auto postVm = buildPostHuntSummaryView(flow);
+    pp::require(postVm.rows.size() == 1u &&
+                    postVm.rows[0].previewAssetKey == "ssm:trophy_sign_velociraptor",
+                "trophy-preview: post-hunt summary trophy row carries sign previewAssetKey");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18027,6 +18088,7 @@ int main(int argc, char** argv) {
         testScreenModelsBlankCommandControlBinds();
         testScreenModelsControlBindKeyDeduplication();
         testScreenModelsNoOpTrimmedDiffs();
+        testTrophySignPreviewAssetKeys();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
