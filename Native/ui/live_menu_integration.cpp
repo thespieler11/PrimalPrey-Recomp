@@ -1735,8 +1735,15 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
                  resolveItemBorder(focused, hovered, row.locked),
                  focused, hovered, row.selected, row.locked, row.id, navIdx);
-        pushText(dl, {r.x + 12.0f, r.y + 10.0f, r.w - 120.0f, 20.0f},
-                 row.title + " - " + row.subtitle, kAccentGold, 13.0f, row.id, navIdx);
+        const float textW = row.badge.empty() ? (r.w - 24.0f) : (r.w - 154.0f);
+        const std::string rowLabel =
+            row.subtitle.empty() ? row.title : (row.title + " - " + row.subtitle);
+        pushText(dl, {r.x + 12.0f, r.y + 10.0f, textW, 20.0f},
+                 rowLabel, kAccentGold, 13.0f, row.id, navIdx);
+        if (!row.badge.empty()) {
+            pushBadge(dl, {r.x + r.w - 134.0f, r.y + 8.0f, 122.0f, 24.0f},
+                      row.badge, UiColor{46, 52, 42, 240}, kTextPrimary, row.id);
+        }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
         ly += 46.0f;
@@ -1744,10 +1751,18 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     }
 
     navIdx = static_cast<int>(vm.rows.size());
+    const float availBtnW = pw - 48.0f;
+    const float btnGap = 12.0f;
+    const float btnW = vm.actions.empty()
+        ? 180.0f
+        : std::min(180.0f,
+                   std::max(110.0f,
+                            (availBtnW - btnGap * static_cast<float>(vm.actions.size() - 1)) /
+                                static_cast<float>(vm.actions.size())));
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 180.0f, 42.0f};
+        const UiRect r{bx, by, btnW, 42.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1755,7 +1770,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
                  a.label, kTextPrimary, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 192.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
