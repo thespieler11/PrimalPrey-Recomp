@@ -704,6 +704,9 @@ if(BUILD_TESTING)
             target_compile_options(PreyAudioWasapiSmoke PRIVATE /fp:strict)
         endif()
         add_test(NAME audio_hud_wasapi_smoke COMMAND PreyAudioWasapiSmoke)
+    endif()
+endif()
+
 # M5 menus, career flow, trophy room, and strictly sandboxed profile/save tests
 if(BUILD_TESTING)
     add_executable(PreyMenusSavesTests tests/menus_saves_tests.cpp)
