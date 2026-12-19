@@ -179,7 +179,12 @@ LiveAudioHudIntegration::LiveAudioHudIntegration(LiveAudioHudConfig config)
     } else {
         ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
         activeBackend_ = ownedSoftware_.get();
-        backendStatus_ = "software_mixer";
+        if (config_.useWasapiIfAvailable) {
+            backendStatus_ = "software_fallback_wasapi_disabled";
+            stats_.usingSoftwareFallback = true;
+        } else {
+            backendStatus_ = "software_mixer";
+        }
     }
     session_ = std::make_unique<AudioHudSession>(*activeBackend_);
     session_->sound().setAmbientSoundsEnabled(config_.enableAmbientLoop);
@@ -216,16 +221,27 @@ bool LiveAudioHudIntegration::initializeOutput() {
         return false;
     }
     if (ownedWasapi_->isInitialized()) {
+        activeBackend_ = ownedWasapi_.get();
         stats_.wasapiInitialized = true;
+        stats_.usingSoftwareFallback = false;
         return true;
     }
     if (ownedWasapi_->initialize()) {
+        activeBackend_ = ownedWasapi_.get();
         backendStatus_ = "wasapi_active";
         stats_.wasapiInitialized = true;
+        stats_.usingSoftwareFallback = false;
         return true;
     }
-    backendStatus_ = ownedWasapi_->statusMessage();
+    // Gracefully fall back to a deterministic software mixer so the live game
+    // loop continues dispatching cues and updating telemetry without an endpoint.
+    if (!ownedSoftware_) {
+        ownedSoftware_ = std::make_unique<SoftwareAudioMixer>(config_.sampleRate);
+    }
+    activeBackend_ = ownedSoftware_.get();
+    backendStatus_ = ownedWasapi_->statusMessage() + " (software fallback active)";
     stats_.wasapiInitialized = false;
+    stats_.usingSoftwareFallback = true;
     return false;
 }
 
@@ -239,6 +255,7 @@ void LiveAudioHudIntegration::shutdownOutput() noexcept {
 std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
     const std::vector<pp::FieldAudioCueEvent>& cues,
     const pp::FieldTickResult& tick,
+    const ListenerState& listener,
     std::size_t& outStoppedCount) {
     std::vector<CuePlayResult> results;
     outStoppedCount = 0u;
@@ -277,7 +294,6 @@ std::vector<CuePlayResult> LiveAudioHudIntegration::dispatchFieldAudioCues(
                                      tick.walk.cameraPose.eye.y,
                                      tick.walk.cameraPose.eye.z};
 
-        const ListenerState listener = buildListenerFromZoneWalk(tick.walk);
         CuePlayResult played{};
         if (!cueId.empty()) {
             played = playCueAt(*activeBackend_, sr.bank(), sr.cues(), cueId, listener, params);
@@ -339,7 +355,8 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
         tick.walk.cameraPose.eye.y - tick.walk.footPosition.y,
         activeBackend_);
 
-    out.fieldSoundEvents = dispatchFieldAudioCues(tick.sim.audioCues, tick, out.stoppedLoopCount);
+    out.fieldSoundEvents = dispatchFieldAudioCues(
+        tick.sim.audioCues, tick, out.listener, out.stoppedLoopCount);
 
     // Sync ambient loop toggle and drive weather loop / thunder from frame inputs.
     SoundRuntime& sr = session_->sound();
@@ -417,12 +434,26 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     return out;
 }
 
+void LiveAudioHudIntegration::setViewportSize(float width, float height) noexcept {
+    if (!std::isfinite(width) || !std::isfinite(height) || width <= 0.0f || height <= 0.0f) {
+        return;
+    }
+    config_.viewportWidth = width;
+    config_.viewportHeight = height;
+    if (session_) {
+        session_->hud().config().viewportWidth = width;
+        session_->hud().config().viewportHeight = height;
+    }
+}
+
 void LiveAudioHudIntegration::reset() {
     if (session_) {
         session_->reset();
     }
+    const bool keepFallback = stats_.usingSoftwareFallback;
     stats_ = LiveAudioHudStats{};
     stats_.wasapiInitialized = isWasapiActive();
+    stats_.usingSoftwareFallback = keepFallback;
     prevHurtFlashActive_ = false;
 }
 

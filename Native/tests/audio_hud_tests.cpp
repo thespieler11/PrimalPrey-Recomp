@@ -11669,11 +11669,46 @@ void testLiveAudioHudIntegration() {
     check(!r5.weatherLoopActive && !bridge.stats().weatherLoopActive,
           "live bridge stops weather loop when weatherElement is cleared");
 
+    // Dynamic viewport resize updates both config and emitted overlay dimensions.
+    bridge.setViewportSize(1280.0f, 720.0f);
+    bridge.setViewportSize(0.0f, -10.0f); // ignored
+    const auto rResize = bridge.updateFromFieldTick(tick1, actors, in5);
+    check(near(bridge.config().viewportWidth, 1280.0f) &&
+              near(bridge.config().viewportHeight, 720.0f) &&
+              near(rResize.overlay.viewportWidth, 1280.0f) &&
+              near(rResize.overlay.viewportHeight, 720.0f),
+          "live bridge setViewportSize updates overlay NDC dimensions and ignores invalid input");
+
     // Reset clears stats and session state cleanly.
     bridge.reset();
     check(bridge.stats().framesProcessed == 0u &&
               bridge.stats().fieldAudioCuesDispatched == 0u,
           "live bridge reset clears runtime stats");
+
+    // Owning bridge requesting WASAPI gracefully falls back to SoftwareAudioMixer
+    // when WASAPI is disabled/unavailable at runtime.
+    pp::audio::LiveAudioHudConfig fbCfg{};
+    fbCfg.useWasapiIfAvailable = true;
+    fbCfg.viewportWidth = 800.0f;
+    fbCfg.viewportHeight = 600.0f;
+    pp::audio::LiveAudioHudIntegration fbBridge(fbCfg);
+    const bool wasapiOk = fbBridge.initializeOutput();
+    if (!wasapiOk) {
+        check(fbBridge.isSoftwareFallbackActive() &&
+                  fbBridge.stats().usingSoftwareFallback &&
+                  !fbBridge.isWasapiActive(),
+              "live bridge activates software fallback when WASAPI initializeOutput fails");
+        fbBridge.session().sound().bank().addClip(
+            makeToneClip("ws-rifle-fire", 440.0f, pp::audio::AudioCueCategory::WeaponFire));
+        fbBridge.session().sound().cues().bind("ws-rifle-fire", "ws-rifle-fire");
+        const auto rFb = fbBridge.updateFromFieldTick(tick2, actors, in1);
+        check(!rFb.fieldSoundEvents.empty() && fbBridge.backend().activeVoiceCount() >= 1u,
+              "live bridge software fallback still dispatches live FieldTick audio cues");
+        fbBridge.reset();
+        check(fbBridge.isSoftwareFallbackActive() &&
+                  fbBridge.stats().framesProcessed == 0u,
+              "live bridge reset preserves software fallback state while clearing frame stats");
+    }
 
     // Degenerate viewport fallback in buildHudOverlayDrawList.
     const auto safeList = pp::hud::buildHudOverlayDrawList(

@@ -59,6 +59,7 @@ struct LiveAudioHudStats {
     std::uint64_t thunderEventsDispatched = 0u;
     bool weatherLoopActive = false;
     bool wasapiInitialized = false;
+    bool usingSoftwareFallback = false;
 };
 
 struct LiveAudioHudFrameResult {
@@ -120,6 +121,10 @@ public:
         const std::vector<pp::FieldActorSyncState>& actors,
         const LiveAudioHudFrameInputs& inputs = {});
 
+    // Update viewport dimensions for both HudRuntime layout and overlay NDC projection.
+    // Non-positive or non-finite values are ignored.
+    void setViewportSize(float width, float height) noexcept;
+
     // Reset runtime state and stats (keeps loaded corpus and output backend intact).
     void reset();
 
@@ -132,12 +137,16 @@ public:
     bool isWasapiActive() const noexcept {
         return ownedWasapi_ != nullptr && ownedWasapi_->isInitialized();
     }
+    bool isSoftwareFallbackActive() const noexcept {
+        return stats_.usingSoftwareFallback;
+    }
     const std::string& backendStatus() const noexcept { return backendStatus_; }
 
 private:
     std::vector<CuePlayResult> dispatchFieldAudioCues(
         const std::vector<pp::FieldAudioCueEvent>& cues,
         const pp::FieldTickResult& tick,
+        const ListenerState& listener,
         std::size_t& outStoppedCount);
 
     LiveAudioHudConfig config_{};

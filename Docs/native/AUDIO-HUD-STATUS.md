@@ -3367,3 +3367,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 203)
 - Build `2860` (`Run-AudioHud.ps1 -Action build -Num 2860`): Release x64 succeeded cleanly (`Exit=0`, `13.73s`).
 - Full CTest `2861` (no filter, 88 tests): `88/88` passed (`100%`, `21.82 sec`, `Exit=0`, `audio_hud_synthetic` 1.55s).
+
+## Implemented (Turn 204 — Live Loop Viewport Resize & Software Audio Fallback)
+- `Native/audio/live_audio_hud_integration.hpp`, `Native/audio/live_audio_hud_integration.cpp`:
+  - Added `LiveAudioHudIntegration::setViewportSize(float width, float height)` to keep `config_` and `AudioHudSession::hud().config()` synchronized on window/swapchain resize while ignoring non-finite or non-positive sizes.
+  - Added graceful software mixer fallback when `useWasapiIfAvailable` is requested and WASAPI is disabled at compile time or fails `initializeOutput()` at runtime, tracked via `LiveAudioHudStats::usingSoftwareFallback` and `isSoftwareFallbackActive()` (preserved across `reset()`).
+  - Passed the already-computed `ListenerState` into `dispatchFieldAudioCues()` instead of recomputing it per cue inside the frame loop.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testLiveAudioHudIntegration()` to verify `setViewportSize(1280, 720)` + invalid size rejection, software fallback activation when WASAPI is disabled/unavailable, live cue dispatch under fallback, and `reset()` preserving `usingSoftwareFallback`.
+
+## Verification (Turn 204)
+- Build `2874` (`Run-AudioHud.ps1 -Action build -Num 2874`): Release x64 succeeded cleanly (`Exit=0`, `10.27s`).
+- Full CTest `2875` (no filter, 88 tests): `88/88` passed (`100%`, `24.23 sec`, `Exit=0`).
