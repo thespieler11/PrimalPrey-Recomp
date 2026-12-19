@@ -8124,7 +8124,7 @@ void testValidateVisualSubmissionSynthetic() {
     rig.materials = cache;
     WindState wind{};
     wind.setFromMph(90.0f, 12.0f);
-    const VisualFrameState& frame = rig.step(720, 0.25f, wind, 1.0f);
+    VisualFrameState frame = rig.step(720, 0.25f, wind, 1.0f);
 
     std::vector<FloraInstanceDesc> flora{};
     FloraInstanceDesc lily{};
@@ -8144,6 +8144,8 @@ void testValidateVisualSubmissionSynthetic() {
     weather.lightningFlash = 1.0f;
     weather.lightningActive = true;
     weather.streakSlopeXZ = {0.1f, -0.05f};
+    frame.sky.activeParticles = weather.activeParticles;
+    frame.sky.lightningFlash = weather.lightningFlash;
 
     TransientFxQueue fx(8u);
     fx.spawnMuzzleFlash("Railgun", {1.0f, 2.0f, 3.0f}, 0.5f, 1.0f);
@@ -8267,6 +8269,27 @@ void testValidateVisualSubmissionSynthetic() {
         badIntensityRange.weatherRender->intensityRange = -1;
         check(validateVisualSubmission(badIntensityRange).has(SubmissionInvariantIssue::InvalidWeatherRender),
               "detects negative weatherRender.intensityRange");
+
+        VisualDrawSubmission badParticleSync = valid;
+        badParticleSync.weatherRender->activeParticles = valid.uniforms.weather.activeParticles + 1;
+        check(validateVisualSubmission(badParticleSync).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects weatherRender/uniforms activeParticles mismatch");
+
+        VisualDrawSubmission badLightningSync = valid;
+        badLightningSync.weatherRender->lightningFlash = 0.4f;
+        badLightningSync.weatherRender->lightningActive = true;
+        check(validateVisualSubmission(badLightningSync).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects weatherRender/uniforms lightningFlash mismatch");
+
+        VisualDrawSubmission badLightningFlagSync = valid;
+        badLightningFlagSync.uniforms.weather.lightningFlash = 0.0f;
+        badLightningFlagSync.uniforms.weather.lightningActive = false;
+        badLightningFlagSync.weatherRender->lightningFlash = 0.0f;
+        badLightningFlagSync.weatherRender->lightningActive = false;
+        badLightningFlagSync.uniforms.weather.lightningActive = true;
+        check(validateVisualSubmission(badLightningFlagSync).has(SubmissionInvariantIssue::InvalidWeatherRender) &&
+                  validateVisualSubmission(badLightningFlagSync).has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects weatherRender/uniforms lightningActive mismatch");
 
         const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
         VisualDrawSubmission weatherDrift = valid;

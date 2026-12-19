@@ -1805,7 +1805,10 @@ struct SubmissionInvariantReport {
             !std::isfinite(w.windVelocityXZ[0]) || !std::isfinite(w.windVelocityXZ[1]) ||
             !std::isfinite(w.streakSlopeXZ[0]) || !std::isfinite(w.streakSlopeXZ[1]) ||
             !std::isfinite(w.lightningFlash) || w.lightningFlash < 0.0f || w.lightningFlash > 1.0f ||
-            w.lightningActive != (w.lightningFlash > 0.0f)) {
+            w.lightningActive != (w.lightningFlash > 0.0f) ||
+            w.activeParticles != u.weather.activeParticles ||
+            w.lightningActive != u.weather.lightningActive ||
+            std::fabs(w.lightningFlash - u.weather.lightningFlash) > 1e-6f) {
             report.record(SubmissionInvariantIssue::InvalidWeatherRender, 0u);
         }
     }
