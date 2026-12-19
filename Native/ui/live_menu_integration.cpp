@@ -1093,6 +1093,31 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
             }
             return out;
         }
+        if (screen == ScreenId::PostHuntSummary) {
+            const auto tr = menu_.flow().transitionTo(ScreenId::TrophyRoom);
+            out.handled = tr.ok;
+            out.stateChanged = tr.ok;
+            if (tr.ok) {
+                syncRouterToScreen(ScreenId::TrophyRoom);
+                inspectedTrophy_ = menu_.inspectTrophyActor(itemId);
+                if (!inspectedTrophy_.has_value() && menu_.flow().activeProfile().has_value()) {
+                    const auto gallery =
+                        TrophyRoomGallery::build(menu_.flow().activeProfile()->trophies);
+                    const auto matches = gallery.signsForSpecies(itemId);
+                    if (!matches.empty() && matches.back() != nullptr) {
+                        inspectedTrophy_ = gallery.buildInfoCard(matches.back()->slotIndex);
+                    }
+                }
+                lastStatus_ = inspectedTrophy_.has_value()
+                    ? ("Inspected trophy: " + inspectedTrophy_->title)
+                    : "Trophy Room";
+                syncNavigation();
+            } else {
+                lastStatus_ = tr.error;
+            }
+            out.message = lastStatus_;
+            return out;
+        }
     }
 
     const auto tr = menu_.dispatchAction(itemId);
@@ -1554,18 +1579,20 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
     const float pw = std::min(760.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 100.0f;
-    const float ph = 380.0f;
+    const float estContentH = 62.0f + static_cast<float>(vm.summaryLines.size()) * 26.0f + 80.0f;
+    const float ph = std::max(380.0f, std::min(estContentH, dl.viewportH - py - 68.0f));
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
     pushText(dl, {px + 24.0f, py + 20.0f, pw - 48.0f, 28.0f}, vm.title, kAccentGold, 20.0f);
 
+    float bx = px + 24.0f;
+    const float by = py + ph - 64.0f;
     float ly = py + 62.0f;
     for (const auto& line : vm.summaryLines) {
+        if (ly + 22.0f > by - 10.0f) break;
         pushText(dl, {px + 24.0f, ly, pw - 48.0f, 22.0f}, line, kTextPrimary, 14.0f);
         ly += 26.0f;
     }
 
-    float bx = px + 24.0f;
-    const float by = py + ph - 64.0f;
     const int baseIdx = static_cast<int>(vm.rows.size());
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];

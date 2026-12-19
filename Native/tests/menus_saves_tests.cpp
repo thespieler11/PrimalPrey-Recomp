@@ -19278,6 +19278,12 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::PostHuntSummary, "expected PostHuntSummary draw list");
+        const auto postRowRes = live.activateItem("Allosaurus");
+        pp::require(postRowRes.handled, "activating PostHuntSummary trophy row must open TrophyRoom");
+        pp::require(live.currentScreen() == ScreenId::TrophyRoom,
+                    "PostHuntSummary trophy row must transition to TrophyRoom");
+        pp::require(live.inspectedTrophy().has_value(),
+                    "PostHuntSummary trophy row must populate inspectedTrophy");
     }
 
     pp::require(live.openTrophyRoom(), "openTrophyRoom failed");
