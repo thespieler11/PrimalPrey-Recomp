@@ -135,6 +135,25 @@ void testSpatialAttenuationAndPan() {
     auto gEpsFar = computeSpatialGains(listener, p);
     check(gEpsFar.attenuation < 1.0f && gEpsFar.attenuation > 0.0f,
           "distance past kSoundDistanceEpsilon001 begins attenuating");
+
+    // Opposite extreme finite positions and large listener.right stay finite without float overflow.
+    const float fmax = std::numeric_limits<float>::max();
+    ListenerState extListener{};
+    extListener.position = {-fmax, 0.0f, 0.0f};
+    extListener.right = {fmax, fmax, 0.0f};
+    SpatialSoundParams extParams{};
+    extParams.position = {fmax, 0.0f, 0.0f};
+    extParams.minDistance = 2.0f;
+    extParams.maxDistance = fmax;
+    extParams.rolloffFactor = 1.0f;
+    extParams.baseGain = 1.0f;
+    extParams.positional = true;
+    const auto gExt = computeSpatialGains(extListener, extParams);
+    check(std::isfinite(gExt.distance) && gExt.distance == fmax &&
+              std::isfinite(gExt.attenuation) && gExt.attenuation == 0.0f &&
+              std::isfinite(gExt.pan) && gExt.pan > 0.7f && gExt.pan < 0.71f &&
+              std::isfinite(gExt.leftGain) && std::isfinite(gExt.rightGain),
+          "computeSpatialGains preserves finite clamped distance and pan under FLT_MAX");
 }
 
 void testSoftwareMixer() {

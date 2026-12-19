@@ -201,11 +201,14 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
         return out;
     }
 
-    const float dx = params.position.x - listener.position.x;
-    const float dy = params.position.y - listener.position.y;
-    const float dz = params.position.z - listener.position.z;
-    const float dist = std::hypot(dx, dy, dz);
-    if (!std::isfinite(dist)) {
+    const double dx = static_cast<double>(params.position.x) -
+                      static_cast<double>(listener.position.x);
+    const double dy = static_cast<double>(params.position.y) -
+                      static_cast<double>(listener.position.y);
+    const double dz = static_cast<double>(params.position.z) -
+                      static_cast<double>(listener.position.z);
+    const double distD = std::hypot(dx, dy, dz);
+    if (!std::isfinite(distD)) {
         out.distance = 0.0f;
         out.attenuation = 0.0f;
         out.pan = 0.0f;
@@ -213,48 +216,52 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
         out.rightGain = 0.0f;
         return out;
     }
+    const double maxFloat = static_cast<double>(std::numeric_limits<float>::max());
+    const float dist = static_cast<float>(std::min(distD, maxFloat));
     out.distance = dist;
 
-    const float minD = (std::isfinite(params.minDistance) &&
-                        params.minDistance > kSoundDistanceEpsilon001)
-                           ? params.minDistance
-                           : kSoundDistanceEpsilon001;
-    const float maxD = (std::isfinite(params.maxDistance) && params.maxDistance > minD)
-                           ? params.maxDistance
-                           : minD;
-    const float rolloff = (std::isfinite(params.rolloffFactor) && params.rolloffFactor >= 0.0f)
-                              ? params.rolloffFactor
-                              : 0.0f;
+    const double minD = (std::isfinite(params.minDistance) &&
+                         params.minDistance > kSoundDistanceEpsilon001)
+                            ? static_cast<double>(params.minDistance)
+                            : static_cast<double>(kSoundDistanceEpsilon001);
+    const double maxD = (std::isfinite(params.maxDistance) &&
+                         static_cast<double>(params.maxDistance) > minD)
+                            ? static_cast<double>(params.maxDistance)
+                            : minD;
+    const double rolloff = (std::isfinite(params.rolloffFactor) && params.rolloffFactor >= 0.0f)
+                               ? static_cast<double>(params.rolloffFactor)
+                               : 0.0;
 
     float atten = 1.0f;
     if (params.attenuationModel == AttenuationModel::DinoLinearMillibel) {
-        const std::int32_t mb = computeDinoSoundMillibels(dist, minD, maxD);
+        const std::int32_t mb =
+            computeDinoSoundMillibels(dist, static_cast<float>(minD), static_cast<float>(maxD));
         atten = clampf(millibelsToLinear(mb), 0.0f, 1.0f);
-    } else if (dist >= maxD) {
+    } else if (distD >= maxD) {
         atten = 0.0f;
-    } else if (dist > minD) {
+    } else if (distD > minD) {
         // Inverse-distance clamped rolloff faded smoothly to 0 at maxDistance.
         // PLACEHOLDER: pending PrimalPrey.exe parity (SDXSound / SSoundEmitter).
-        const float inv = minD / (minD + rolloff * (dist - minD));
-        const float window = 1.0f - (dist - minD) / (maxD - minD);
-        atten = clampf(inv * window, 0.0f, 1.0f);
+        const double overMin = distD - minD;
+        const double denom = minD + rolloff * overMin;
+        const double inv = (denom > 0.0 && std::isfinite(denom)) ? (minD / denom) : 0.0;
+        const double window = 1.0 - overMin / (maxD - minD);
+        atten = clampf(static_cast<float>(inv * window), 0.0f, 1.0f);
     }
     out.attenuation = atten;
 
     float pan = 0.0f;
-    if (dist > 1e-4f) {
-        const float invDist = 1.0f / dist;
-        const float rx = listener.right.x;
-        const float ry = listener.right.y;
-        const float rz = listener.right.z;
-        const float rightLen = std::hypot(rx, ry, rz);
-        if (std::isfinite(rightLen) && rightLen > 1e-4f) {
-            const float invRightLen = 1.0f / rightLen;
-            const float dot = (dx * invDist) * (rx * invRightLen) +
-                              (dy * invDist) * (ry * invRightLen) +
-                              (dz * invDist) * (rz * invRightLen);
+    if (distD > 1e-4) {
+        const double rx = static_cast<double>(listener.right.x);
+        const double ry = static_cast<double>(listener.right.y);
+        const double rz = static_cast<double>(listener.right.z);
+        const double rightLen = std::hypot(rx, ry, rz);
+        if (std::isfinite(rightLen) && rightLen > 1e-4) {
+            const double dot = (dx / distD) * (rx / rightLen) +
+                               (dy / distD) * (ry / rightLen) +
+                               (dz / distD) * (rz / rightLen);
             if (std::isfinite(dot)) {
-                pan = clampf(dot, -1.0f, 1.0f);
+                pan = clampf(static_cast<float>(dot), -1.0f, 1.0f);
             }
         }
     }

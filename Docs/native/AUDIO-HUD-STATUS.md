@@ -3180,3 +3180,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2785`: Release x64 succeeded cleanly (`Exit=0`, `10.11s`).
   - Full CTest `2786`: `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).
+
+## Turn 190 — Extreme-Float Hardening in `computeSpatialGains` & Placeholder Audit
+- **Changed**:
+  - `Native/audio/audio_mixer.cpp`:
+    - Hardened `computeSpatialGains()` to compute listener-to-source deltas (`dx`, `dy`, `dz`), `std::hypot` distance, default attenuation (`overMin`, `denom`, `inv`, `window`), and stereo pan (`rightLen`, `dot`) in `double` intermediates, clamping finite distance to `FLT_MAX` so opposite extreme positions (`-FLT_MAX` vs `+FLT_MAX`) and large `listener.right` vectors (`{FLT_MAX, FLT_MAX, 0}`) do not overflow in `float`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `computeSpatialGains` regression assertions verifying finite clamped distance (`FLT_MAX`), attenuation (`0.0f`), and stereo pan (`~0.707f`) under opposite `FLT_MAX` positions and `listener.right = {FLT_MAX, FLT_MAX, 0}`.
+  - Audited remaining `// PLACEHOLDER` markers across `Native/audio/*` and `Native/hud/*` (63 lines across 18 files):
+    - Most remaining markers are layout pixel sizes / font metrics (`hud_layout.*`: 21, `hud_font.*`: 11, `hud_screens.*`: 5, `hud_optics.*`: 6), headless software-mixer HW cap stubs (`sound_runtime.*`: 7), or default tuning constants (`audio_bus.hpp`: 4, `audio_mixer.*`: 4, `hud_callbox.hpp`: 1, `hud_runtime.hpp`: 1, `hud_audio_bridge.hpp`: 1, `audio_hud_session.hpp`: 1, `sound_scene.cpp`: 1).
+    - `SDEBinoc` constants (`10240.0f` @ `0x005C19C8`, `0.85f` @ `0x005C1A20`, `0.7` @ `0x005C1A28`, `2.0` @ `0x005C1A30`) are already wired in `Native/hud/hud_optics.hpp`.
+    - Remaining HUD font (`f_16`/`f_11`) and `screens.scr` anchor offsets require original runtime assets not present in `verify-1215`.
+- **Verification**:
+  - Build `2787`: Release x64 succeeded cleanly (`Exit=0`, `9.69s`).
+  - Full CTest `2788`: `82/82` passed (`100%`, `20.54 sec`, `Exit=0`).
