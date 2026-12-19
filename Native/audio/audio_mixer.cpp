@@ -86,22 +86,28 @@ AudioCueCategory classifyWavStem(std::string_view wavName) {
     if (contains(s, "death") || contains(s, "die") || contains(s, "fall")) {
         return AudioCueCategory::DinoDeath;
     }
-    if (contains(s, "pain") || contains(s, "hurt") || contains(s, "hit")) {
+    if (contains(s, "pain") || contains(s, "hurt") || contains(s, "hit") ||
+        contains(s, "bone crunch") || contains(s, "bone_crunch")) {
         return AudioCueCategory::DinoPain;
     }
     if (contains(s, "roar") || contains(s, "bark") || contains(s, "call") ||
         contains(s, "growl") || contains(s, "screech") || contains(s, "hiss") ||
-        contains(s, "snarl") || contains(s, "grunt") || contains(s, "vocal")) {
+        contains(s, "snarl") || contains(s, "grunt") || contains(s, "vocal") ||
+        contains(s, "smalldino") || contains(s, "dyno")) {
         return AudioCueCategory::DinoVocal;
     }
     if (contains(s, "rain") || contains(s, "wind") || contains(s, "ambient") ||
         contains(s, "an-") || contains(s, "am-") || contains(s, "anphibian") ||
         contains(s, "cricket") || contains(s, "bird") || contains(s, "insect") ||
-        contains(s, "water") || contains(s, "loop")) {
+        contains(s, "water") || contains(s, "loop") || contains(s, "frogs") ||
+        contains(s, "jungle-animal") || contains(s, "lava") ||
+        contains(s, "swamp") || contains(s, "vortex") ||
+        contains(s, "quicksand")) {
         return AudioCueCategory::AmbientLoop;
     }
     if (contains(s, "click") || contains(s, "menu") || contains(s, "button") ||
-        contains(s, "ui-")) {
+        contains(s, "ui-") || contains(s, "mouseover") ||
+        contains(s, "transition-") || contains(s, "tsu-")) {
         return AudioCueCategory::UiClick;
     }
     return AudioCueCategory::Unknown;

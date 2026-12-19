@@ -146,6 +146,38 @@ void testSoftwareMixer() {
           "classify dino pain");
     check(classifyWavStem("As-Iguanodon-roar.wav") == AudioCueCategory::DinoVocal,
           "classify dino vocal");
+    check(classifyWavStem("bone crunch.wav") == AudioCueCategory::DinoPain,
+          "classify bone crunch (VA 0x005FAE10)");
+    check(classifyWavStem("as-smalldino01.wav") == AudioCueCategory::DinoVocal,
+          "classify as-smalldino01");
+    check(classifyWavStem("DYNO.wav") == AudioCueCategory::DinoVocal,
+          "classify DYNO");
+    check(classifyWavStem("dynointro.wav") == AudioCueCategory::DinoVocal,
+          "classify dynointro");
+    check(classifyWavStem("frogs01.wav") == AudioCueCategory::AmbientLoop,
+          "classify frogs01");
+    check(classifyWavStem("jungle-animal01.wav") == AudioCueCategory::AmbientLoop,
+          "classify jungle-animal01");
+    check(classifyWavStem("lava.wav") == AudioCueCategory::AmbientLoop,
+          "classify lava");
+    check(classifyWavStem("swamp.wav") == AudioCueCategory::AmbientLoop,
+          "classify swamp");
+    check(classifyWavStem("vortex1.wav") == AudioCueCategory::AmbientLoop,
+          "classify vortex1");
+    check(classifyWavStem("claimvortex.wav") == AudioCueCategory::AmbientLoop,
+          "classify claimvortex");
+    check(classifyWavStem("player-in-quicksand.wav") == AudioCueCategory::AmbientLoop,
+          "classify player-in-quicksand");
+    check(classifyWavStem("ms-mouseover.wav") == AudioCueCategory::UiClick,
+          "classify ms-mouseover");
+    check(classifyWavStem("transition-in.wav") == AudioCueCategory::UiClick,
+          "classify transition-in");
+    check(classifyWavStem("transition-out.wav") == AudioCueCategory::UiClick,
+          "classify transition-out");
+    check(classifyWavStem("tsu-on.wav") == AudioCueCategory::UiClick,
+          "classify tsu-on");
+    check(classifyWavStem("tsu-off.wav") == AudioCueCategory::UiClick,
+          "classify tsu-off");
 
     SpatialSoundParams p;
     p.positional = false;
@@ -567,6 +599,16 @@ void runCorpusTests(int argc, char** argv) {
         check(ok && st.fileCount == 118, "AudioBank validates all 118 corpus WAVs");
         check(st.adpcmCount == 106 && st.pcmCount == 12, "AudioBank matches 106 ADPCM + 12 PCM");
         check(st.totalTrimmedFrames == 48012, "AudioBank trims 48012 ADPCM excess frames");
+
+        std::size_t unknownCount = 0;
+        for (const auto& clip : bank.clips()) {
+            if (clip.category == pp::audio::AudioCueCategory::Unknown) {
+                std::cerr << "UNKNOWN WAV CATEGORY: " << clip.stem << "\n";
+                ++unknownCount;
+            }
+        }
+        check(unknownCount == 0, "AudioBank classifies all 118 corpus WAVs (0 unknown)");
+        std::cout << "AUDIO_CORPUS_UNKNOWN=" << unknownCount << "\n";
 
         pp::audio::AudioCueTable cues;
         cues.populateDefaultsFromBank(bank);

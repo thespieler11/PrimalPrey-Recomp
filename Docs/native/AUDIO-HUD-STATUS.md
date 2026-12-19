@@ -1277,3 +1277,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 66)
 - Build `2401` (`Run-AudioHud.ps1 -Action build -Num 2401`): built Release x64 targets cleanly (`Exit=0`, `5.02s`).
 - Full CTest `2402` (no filter, 82 tests): `82/82` passed (`100%`, `21.01 sec`, `Exit=0`).
+
+## Implemented (Turn 67)
+
+### 1. Audio (`Native/audio/audio_mixer.cpp`)
+- Extended `classifyWavStem()` so all 118 corpus `.wav` stems in `verify-1215/corpus/audio` classify into concrete `AudioCueCategory` buckets with 0 `Unknown` entries:
+  - `bone crunch` / `bone_crunch` -> `DinoPain` (grounded in `PrimalPrey.exe` `strings_gameplay.txt` `PlayerSounds` entry at VA `0x005FAE10`).
+  - `smalldino`, `dyno` (`DYNO`, `dynointro`) -> `DinoVocal`.
+  - `frogs`, `jungle-animal`, `lava`, `swamp`, `vortex`, `quicksand` -> `AmbientLoop`.
+  - `mouseover`, `transition-`, `tsu-` -> `UiClick`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added 16 synthetic `classifyWavStem()` assertions covering all newly mapped corpus stems (`bone crunch` VA `0x005FAE10`, `as-smalldino01`, `DYNO`, `dynointro`, `frogs01`, `jungle-animal01`, `lava`, `swamp`, `vortex1`, `claimvortex`, `player-in-quicksand`, `ms-mouseover`, `transition-in`, `transition-out`, `tsu-on`, `tsu-off`).
+- Added corpus assertion in `runCorpusTests()` verifying `AudioBank` classifies all 118 corpus `.wav` files with `unknownCount == 0` (printing `AUDIO_CORPUS_UNKNOWN=0`).
+
+## Verification (Turn 67)
+- Build `2403` (`Run-AudioHud.ps1 -Action build -Num 2403`): built Release x64 targets cleanly (`Exit=0`, `4.37s`).
+- Full CTest `2404` (no filter, 82 tests): `82/82` passed (`100%`, `20.89 sec`, `Exit=0`).
