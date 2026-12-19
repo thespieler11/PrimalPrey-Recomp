@@ -2198,7 +2198,15 @@ object TRex:Dinosaur {
         // Verify fieldGunKindFromProjectileId mapping.
         FR_REQUIRE(pp::fieldGunKindFromProjectileId("TrankProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::TranqPistol));
         FR_REQUIRE(pp::fieldGunKindFromProjectileId("ShotgunProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::Shotgun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("SonicProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::SonicGun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("SonicVisible") == static_cast<std::uint8_t>(pp::WildlifeGunKind::SonicGun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("ElectroProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::ElectronRod));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("ElectronProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::ElectronRod));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("TrankRifleProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::TranqRifle));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("ShrinkProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::ShrinkRay));
         FR_REQUIRE(pp::fieldGunKindFromProjectileId("FoamProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::FoamGun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("RifleProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::Rifle));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("StasisProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::StasisGun));
         FR_REQUIRE(pp::fieldGunKindFromProjectileId("RailProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::RailGun));
         FR_REQUIRE(pp::fieldGunKindFromProjectileId("UnknownProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::AnyGun));
 

@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Fix `ElectroProj`/`SonicVisible` gun-kind mapping and bind remaining `Projectiles.sss` simulation fields)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Projectiles.sss`):**
+  - `ElectroProj` (line 115, `object ElectroProj:Projectile`) was previously missed by `fieldGunKindFromProjectileId` (which only checked `"ElectronProj"`/`"ElectronRod"`), silently falling back to `WildlifeGunKind::AnyGun` (`1`) instead of `ElectronRod` (`5`) and bypassing `Dinosaurs.sss` `FearElectronRod`/`AngerElectronRod` emotion rules.
+  - `SonicVisible` (line 460, `IsSonic=1`, `CanCollide=0`, `Floating=1`, `LifeSpan=1.0`, `EnergyOfVelocity=2`) was also unmapped in `fieldGunKindFromProjectileId` (now maps to `WildlifeGunKind::SonicGun`, `4`).
+  - Bound remaining `ProjectileSpec` simulation fields into `FieldWeaponConfig` via `applyProjectileSpecToWeaponConfig`: `projectileLifeSpan`, `projectileEnergyOfVelocity`, `projectileIsSonic`, `projectileIsRailgun`, `projectileFloating`, and `projectileCanCollide`.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: added `projectileLifeSpan`, `projectileEnergyOfVelocity`, `projectileIsSonic`, `projectileIsRailgun`, `projectileFloating`, `projectileCanCollide` to `FieldWeaponConfig`; mapped `"ElectroProj"` -> `ElectronRod` (`5u`) and `"SonicVisible"` -> `SonicGun` (`4u`); validated `projectileLifeSpan >= 0` and `projectileEnergyOfVelocity >= 0` in `isValidFieldWeaponConfig`.
+  - `Native/tests/field_weapon_tests.cpp`: added `LifeSpan`/`EnergyOfVelocity` to base `Projectile`/`RailProj` and added `ElectroProj`, `SonicProj`, `SonicVisible` to the synthetic `kSss` fixture; added assertions for all newly bound fields and negative validation rejection.
+  - `Native/tests/field_runtime_tests.cpp`: expanded `fieldGunKindFromProjectileId` assertions to cover `ElectroProj`, `SonicProj`, `SonicVisible`, `ElectronProj`, `TrankRifleProj`, `ShrinkProj`, `RifleProj`, and `StasisProj`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3093` (`x64 Release build`): `Exit=0`, `25.43s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3094` (`x64 Release test`): failed (`78/79`, `field_weapon_synthetic` line `811`: synthetic `kSss` fixture missing `ElectroProj`/`SonicProj`/`SonicVisible`); updated fixture in `3095`/`3096`.
+  - `3095` (`x64 Release build`): `Exit=0`, `2.74s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3096` (`x64 Release test`): `Exit=0`, `21.1s` (`21.02s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3097` (`Win32 Release build`): `Exit=0`, `9.34s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3098` (`Win32 Release test`): `Exit=0`, `1.07s` (`0.99s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Weapon fire-rate/magazine/reload/zoom constants (weapon constructors not yet in `_local_disasm/`); `SClientPhysics` gravity, max walkable slope, and water-depth limits; wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Wire verified `SPlayer` eye-height defaults into `ground_walk.hpp`)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SPlayer` / `SZoneActor` eye-level setter `0x0040E947` (`[this+0x100]` current, `[this+0xC8]` stand/max; getters `0x00408DD0`/`0x0042A420`):

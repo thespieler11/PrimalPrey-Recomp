@@ -731,6 +731,12 @@ struct FieldWeaponConfig {
     float projectileDeceleration = 0.0f;   // Deceleration (m/s/s; >= 0)
     float projectileDropAcceleration = 0.0f; // DropAcceleration (m/s/s; >= 0)
     float projectileDrift = 0.0f;          // Drift (wind acceleration multiplier; >= 0)
+    float projectileLifeSpan = 0.0f;       // LifeSpan (s; 0 = unspecified/shell, e.g. 15.0 base, 1.0 SonicProj)
+    float projectileEnergyOfVelocity = 0.0f; // EnergyOfVelocity (foot-pounds factor; >= 0)
+    bool projectileIsSonic = false;        // IsSonic flag (1 for SonicVisible)
+    bool projectileIsRailgun = false;      // IsRailgun flag (1 for RailProj)
+    bool projectileFloating = false;       // Floating flag (1 for SonicProj/SonicVisible/StasisProj)
+    bool projectileCanCollide = true;      // CanCollide flag (0 for SonicVisible)
     std::uint8_t gunKind = 0u;             // Matches pp::WildlifeGunKind (0=None, 1=AnyGun..11=RailGun)
     std::int32_t equipmentMode = kEquipmentModeDiscrete; // [this+0x174]: 1=discrete ammo, !=1=charge/bar
     float chargeCost = 0.0f;               // [this+0x12c]: required chargeValue per shot in charge/bar mode
@@ -957,8 +963,10 @@ inline std::uint8_t fieldGunKindFromProjectileId(std::string_view projName) noex
         detail::hunt::iequalsAscii(projName, "TranqProj")) return 2u;       // TranqPistol
     if (detail::hunt::iequalsAscii(projName, "ShotgunProj")) return 3u;     // Shotgun
     if (detail::hunt::iequalsAscii(projName, "SonicProj") ||
+        detail::hunt::iequalsAscii(projName, "SonicVisible") ||
         detail::hunt::iequalsAscii(projName, "SonicWave")) return 4u;       // SonicGun
-    if (detail::hunt::iequalsAscii(projName, "ElectronProj") ||
+    if (detail::hunt::iequalsAscii(projName, "ElectroProj") ||
+        detail::hunt::iequalsAscii(projName, "ElectronProj") ||
         detail::hunt::iequalsAscii(projName, "ElectronRod")) return 5u;     // ElectronRod
     if (detail::hunt::iequalsAscii(projName, "TrankRifleProj") ||
         detail::hunt::iequalsAscii(projName, "TranqRifleProj")) return 6u;  // TranqRifle
@@ -989,6 +997,14 @@ inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
         (std::isfinite(spec.dropAcceleration) && spec.dropAcceleration >= 0.0) ? spec.dropAcceleration : 0.0);
     config.projectileDrift = detail::shot_trace::safeNarrowF(
         (std::isfinite(spec.drift) && spec.drift >= 0.0) ? spec.drift : 0.0);
+    config.projectileLifeSpan = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.lifeSpan) && spec.lifeSpan >= 0.0) ? spec.lifeSpan : 0.0);
+    config.projectileEnergyOfVelocity = detail::shot_trace::safeNarrowF(
+        (std::isfinite(spec.energyOfVelocity) && spec.energyOfVelocity >= 0.0) ? spec.energyOfVelocity : 0.0);
+    config.projectileIsSonic = spec.isSonic;
+    config.projectileIsRailgun = spec.isRailgun;
+    config.projectileFloating = spec.floating;
+    config.projectileCanCollide = spec.canCollide;
     config.gunKind = fieldGunKindFromProjectileId(spec.id);
     return true;
 }
@@ -1019,6 +1035,8 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
     const double decel = static_cast<double>(config.projectileDeceleration);
     const double drop = static_cast<double>(config.projectileDropAcceleration);
     const double drift = static_cast<double>(config.projectileDrift);
+    const double lifeSpan = static_cast<double>(config.projectileLifeSpan);
+    const double energyFactor = static_cast<double>(config.projectileEnergyOfVelocity);
     const double chargeCost = static_cast<double>(config.chargeCost);
 
     return std::isfinite(interval) && interval >= 0.0 &&
@@ -1040,6 +1058,8 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
            std::isfinite(decel) && decel >= 0.0 &&
            std::isfinite(drop) && drop >= 0.0 &&
            std::isfinite(drift) && drift >= 0.0 &&
+           std::isfinite(lifeSpan) && lifeSpan >= 0.0 &&
+           std::isfinite(energyFactor) && energyFactor >= 0.0 &&
            std::isfinite(chargeCost) && chargeCost >= 0.0;
 }
 

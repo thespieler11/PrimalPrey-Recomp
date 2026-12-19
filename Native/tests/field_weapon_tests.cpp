@@ -722,6 +722,8 @@ object Projectile
     set DmgHeadMin 1.50
     set DmgHeadMax 2.00
     set DmgType 1
+    set LifeSpan 15.0
+    set EnergyOfVelocity 0.5
     set ActorSpan 0.0001
 }
 object TrankProj:Projectile
@@ -758,6 +760,7 @@ object RailProj:Projectile
     set IsRailgun 1
     set Velocity 2000
     set Deceleration 5
+    set EnergyOfVelocity 2
     set DropAcceleration 40
     set DmgHeadMin 1000
     set DmgHeadMax 2000
@@ -793,6 +796,48 @@ object ShrinkProj:Projectile
     set DmgHeadMax 15
     set DmgType 5
 }
+object ElectroProj:Projectile
+{
+    set Velocity 500
+    set Deceleration 5
+    set EnergyOfVelocity 2
+    set Drift 0.1
+    set DropAcceleration 40
+    set DmgHeadMin 100
+    set DmgHeadMax 200
+    set DmgType 2
+}
+object SonicProj:Projectile
+{
+    set Velocity 50
+    set Deceleration 0
+    set EnergyOfVelocity 2
+    set Drift 0.0
+    set DropAcceleration 0
+    set LifeSpan 1.0
+    set Floating 1
+    set SpreadAngle 2.0
+    set SpreadShots 5
+    set CanCollide 1
+    set DmgHeadMin 50
+    set DmgHeadMax 70
+    set DmgType 2
+}
+object SonicVisible:Projectile
+{
+    set IsSonic 1
+    set Velocity 50
+    set Deceleration 0
+    set EnergyOfVelocity 2
+    set Drift 0.0
+    set DropAcceleration 0
+    set LifeSpan 1.0
+    set Floating 1
+    set CanCollide 0
+    set DmgHeadMin 250
+    set DmgHeadMax 350
+    set DmgType 2
+}
 )sss";
 
     const pp::ProjectileScript script = pp::parseProjectileScript(kSss);
@@ -804,7 +849,11 @@ object ShrinkProj:Projectile
     const auto* foam = script.findById("FoamProj");
     const auto* stasis = script.findById("StasisProj");
     const auto* shrink = script.findById("ShrinkProj");
-    FW_REQUIRE(trank && trankRifle && rifle && rail && shotgun && foam && stasis && shrink);
+    const auto* electro = script.findById("ElectroProj");
+    const auto* sonic = script.findById("SonicProj");
+    const auto* sonicVis = script.findById("SonicVisible");
+    FW_REQUIRE(trank && trankRifle && rifle && rail && shotgun && foam && stasis && shrink &&
+               electro && sonic && sonicVis);
 
     // 1. TrankProj midpoint + bounds + maxRange preserved (ActorSpan 600 must NOT overwrite maxRange).
     {
@@ -846,6 +895,50 @@ object ShrinkProj:Projectile
         FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
         FW_REQUIRE_NEAR(cfg.payload.healthDamage, 2000.0, 1e-6);
         FW_REQUIRE_NEAR(cfg.projectileVelocity, 2000.0, 1e-6);
+        FW_REQUIRE(cfg.projectileIsRailgun);
+        FW_REQUIRE(!cfg.projectileIsSonic);
+        FW_REQUIRE(!cfg.projectileFloating);
+        FW_REQUIRE(cfg.projectileCanCollide);
+        FW_REQUIRE_NEAR(cfg.projectileLifeSpan, 15.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileEnergyOfVelocity, 2.0, 1e-6);
+    }
+
+    // 3b. ElectroProj, SonicProj, and SonicVisible gunKind + simulation flags.
+    {
+        pp::FieldWeaponConfig cfg{};
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *electro, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.gunKind == 5u); // WildlifeGunKind::ElectronRod
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Sleep);
+        FW_REQUIRE_NEAR(cfg.payload.sleepDose, 150.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileVelocity, 500.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileEnergyOfVelocity, 2.0, 1e-6);
+        FW_REQUIRE_NEAR(cfg.projectileLifeSpan, 15.0, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *sonic, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.gunKind == 4u); // WildlifeGunKind::SonicGun
+        FW_REQUIRE_NEAR(cfg.projectileLifeSpan, 1.0, 1e-6);
+        FW_REQUIRE(cfg.projectileFloating);
+        FW_REQUIRE(cfg.projectileCanCollide);
+        FW_REQUIRE(!cfg.projectileIsSonic);
+        FW_REQUIRE(cfg.spreadShots == 5u);
+        FW_REQUIRE_NEAR(cfg.spreadAngleDeg, 2.0, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *sonicVis, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.gunKind == 4u); // WildlifeGunKind::SonicGun
+        FW_REQUIRE(cfg.projectileIsSonic);
+        FW_REQUIRE(cfg.projectileFloating);
+        FW_REQUIRE(!cfg.projectileCanCollide);
+        FW_REQUIRE_NEAR(cfg.projectileLifeSpan, 1.0, 1e-6);
+
+        // Negative projectileLifeSpan or energyOfVelocity fails validation.
+        cfg.projectileLifeSpan = -1.0f;
+        FW_REQUIRE(!pp::isValidFieldWeaponConfig(cfg));
+        cfg.projectileLifeSpan = 1.0f;
+        cfg.projectileEnergyOfVelocity = -0.5f;
+        FW_REQUIRE(!pp::isValidFieldWeaponConfig(cfg));
     }
 
     // 4. ShotgunProj spread metadata preserved.
