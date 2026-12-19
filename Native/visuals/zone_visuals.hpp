@@ -463,6 +463,9 @@ inline void triggerSessionLightning(ZoneVisualSession& session,
 // Effective particle count and loop audio attenuation update on the next step.
 inline void setSessionWeatherIntensity(ZoneVisualSession& session,
                                        float precipitation) noexcept {
+    if (!std::isfinite(precipitation)) {
+        return;
+    }
     session.rig.sky.weather.precipitation = std::clamp(precipitation, 0.0f, 1.0f);
 }
 
@@ -562,9 +565,13 @@ inline void setSessionTimeOfDay(ZoneVisualSession& session,
 [[nodiscard]] inline double sessionTimeOfDayExact(
     const ZoneVisualSession& session) noexcept {
     const double period = static_cast<double>(kStockMinutesPerDay);
+    const double rem = std::isfinite(session.todRemainderMinutes) ? session.todRemainderMinutes : 0.0;
     double exact = std::fmod(
-        static_cast<double>(session.currentMinuteOfDay) + session.todRemainderMinutes,
+        static_cast<double>(session.currentMinuteOfDay) + rem,
         period);
+    if (!std::isfinite(exact)) {
+        return 0.0;
+    }
     if (exact < 0.0) {
         exact += period;
     }

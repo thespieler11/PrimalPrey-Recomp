@@ -264,8 +264,10 @@ inline OpticsOverlayDrawDesc buildOpticsOverlayDraw(OpticsOverlayKind kind,
                                                     float intensity01 = 1.0f) noexcept {
     OpticsOverlayDrawDesc desc{};
     desc.kind = kind;
-    const float clamped = std::clamp(intensity01, 0.0f, 1.0f);
+    const float safeIntensity = std::isfinite(intensity01) ? intensity01 : 0.0f;
+    const float clamped = std::clamp(safeIntensity, 0.0f, 1.0f);
     if (kind == OpticsOverlayKind::None || clamped <= 0.0f) {
+        desc.opacity01 = 0.0f;
         return desc;
     }
     desc.active = true;
@@ -631,8 +633,9 @@ struct ShrinkArcVisualState {
         } else {
             arcActive = ((inputFlags & 1u) != 0u);
         }
-        if (dtSec > 0.0f) {
-            arcElapsedSec += dtSec;
+        if (std::isfinite(dtSec) && dtSec > 0.0f) {
+            const float next = arcElapsedSec + dtSec;
+            arcElapsedSec = std::isfinite(next) ? next : 0.0f;
         }
     }
 
@@ -781,13 +784,14 @@ struct EquipCooldownTimers {
 };
 
 inline void stepEquipCooldownTimers(EquipCooldownTimers& timers, float dtSec) noexcept {
-    if (!timers.active) {
+    if (!timers.active || !std::isfinite(dtSec) || dtSec <= 0.0f) {
         return;
     }
     constexpr float kStockTimerMax = std::numeric_limits<float>::max(); // 0x7f7fffff
     for (std::size_t i = 0; i < timers.elapsed.size(); ++i) {
         if (timers.elapsed[i] <= timers.limits[i]) {
-            timers.elapsed[i] += dtSec;
+            const float next = timers.elapsed[i] + dtSec;
+            timers.elapsed[i] = std::isfinite(next) ? next : kStockTimerMax;
         } else {
             timers.elapsed[i] = kStockTimerMax;
         }
@@ -1045,16 +1049,36 @@ struct CallBoxVisualState {
     }
 
     void step(float dtSec, float callClipDurationSec = kPlaceholderCallBoxCallLoopSec) noexcept {
-        if (dtSec <= 0.0f) {
+        if (!std::isfinite(dtSec) || dtSec <= 0.0f) {
             return;
         }
-        elapsedInStateSec += dtSec;
-        if (animState == CallBoxAnimState::Call && callClipDurationSec > 0.0f) {
-            while (elapsedInStateSec >= callClipDurationSec) {
-                elapsedInStateSec -= callClipDurationSec;
-                ++callLoopCount;
+        if (!std::isfinite(elapsedInStateSec) || elapsedInStateSec < 0.0f) {
+            elapsedInStateSec = 0.0f;
+        }
+        const double nextElapsed =
+            static_cast<double>(elapsedInStateSec) + static_cast<double>(dtSec);
+        if (animState == CallBoxAnimState::Call) {
+            if (!std::isfinite(callClipDurationSec) || callClipDurationSec <= 0.0f) {
+                return;
+            }
+            const double period = static_cast<double>(callClipDurationSec);
+            const double loopsD = std::floor(nextElapsed / period);
+            if (loopsD >= 1.0) {
+                const double maxLoops =
+                    static_cast<double>(std::numeric_limits<std::uint32_t>::max() - callLoopCount);
+                const std::uint32_t addLoops =
+                    (loopsD >= maxLoops)
+                        ? (std::numeric_limits<std::uint32_t>::max() - callLoopCount)
+                        : static_cast<std::uint32_t>(loopsD);
+                callLoopCount += addLoops;
                 lastSoundKey = kStockCallBoxLoopSound;
             }
+            const double rem = std::fmod(nextElapsed, period);
+            elapsedInStateSec = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+        } else {
+            elapsedInStateSec = std::isfinite(static_cast<float>(nextElapsed))
+                                    ? static_cast<float>(nextElapsed)
+                                    : 0.0f;
         }
     }
 
@@ -1294,11 +1318,15 @@ struct StasisMineVisualState {
     }
 
     void step(float dtSec, float beepIntervalSec = kPlaceholderStasisMineBeepIntervalSec) noexcept {
-        if (dtSec <= 0.0f) {
+        if (!std::isfinite(dtSec) || dtSec <= 0.0f) {
             return;
         }
         if (showingUsedDialog) {
-            const auto dtMs = static_cast<std::uint32_t>(dtSec * 1000.0f);
+            const double dtMsD = static_cast<double>(dtSec) * 1000.0;
+            const std::uint32_t dtMs =
+                (dtMsD >= static_cast<double>(usedDialogRemainingMs))
+                    ? usedDialogRemainingMs
+                    : static_cast<std::uint32_t>(dtMsD);
             if (dtMs >= usedDialogRemainingMs) {
                 usedDialogRemainingMs = 0u;
                 showingUsedDialog = false;
@@ -1307,13 +1335,26 @@ struct StasisMineVisualState {
                 usedDialogRemainingMs -= dtMs;
             }
         }
-        if (deployedCount > 0 && beepIntervalSec > 0.0f) {
-            beepTimerSec += dtSec;
-            while (beepTimerSec >= beepIntervalSec) {
-                beepTimerSec -= beepIntervalSec;
-                ++beepCount;
+        if (deployedCount > 0 && std::isfinite(beepIntervalSec) && beepIntervalSec > 0.0f) {
+            if (!std::isfinite(beepTimerSec) || beepTimerSec < 0.0f) {
+                beepTimerSec = 0.0f;
+            }
+            const double nextTimer =
+                static_cast<double>(beepTimerSec) + static_cast<double>(dtSec);
+            const double period = static_cast<double>(beepIntervalSec);
+            const double beepsD = std::floor(nextTimer / period);
+            if (beepsD >= 1.0) {
+                const double maxBeeps =
+                    static_cast<double>(std::numeric_limits<std::uint32_t>::max() - beepCount);
+                const std::uint32_t addBeeps =
+                    (beepsD >= maxBeeps)
+                        ? (std::numeric_limits<std::uint32_t>::max() - beepCount)
+                        : static_cast<std::uint32_t>(beepsD);
+                beepCount += addBeeps;
                 lastSoundKey = kStockStasisMineBeepSound;
             }
+            const double rem = std::fmod(nextTimer, period);
+            beepTimerSec = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
         }
     }
 
@@ -1430,8 +1471,8 @@ struct TsuVisualState {
         }
         TsuBlipDesc desc{};
         desc.kind = kind;
-        desc.mapU = std::clamp(mapU, 0.0f, 1.0f);
-        desc.mapV = std::clamp(mapV, 0.0f, 1.0f);
+        desc.mapU = std::clamp(std::isfinite(mapU) ? mapU : 0.0f, 0.0f, 1.0f);
+        desc.mapV = std::clamp(std::isfinite(mapV) ? mapV : 0.0f, 0.0f, 1.0f);
         desc.label = std::move(label);
         blips.push_back(std::move(desc));
     }
@@ -1482,7 +1523,7 @@ struct CoverScentVisualState {
     }
 
     void activate(float durationSec = kPlaceholderCoverScentDurationSec) noexcept {
-        if (durationSec <= 0.0f) {
+        if (!std::isfinite(durationSec) || durationSec <= 0.0f) {
             active = false;
             remainingDurationSec = 0.0f;
             return;
@@ -1492,7 +1533,12 @@ struct CoverScentVisualState {
     }
 
     void step(float dtSec) noexcept {
-        if (!active || dtSec <= 0.0f) {
+        if (!active || !std::isfinite(dtSec) || dtSec <= 0.0f) {
+            return;
+        }
+        if (!std::isfinite(remainingDurationSec) || remainingDurationSec <= 0.0f) {
+            remainingDurationSec = 0.0f;
+            active = false;
             return;
         }
         remainingDurationSec = std::max(0.0f, remainingDurationSec - dtSec);
@@ -1502,11 +1548,15 @@ struct CoverScentVisualState {
     }
 
     float effectiveScentPct(float baseScentPct) const noexcept {
-        const float clampedBase = std::max(0.0f, baseScentPct);
-        if (!active) {
-            return clampedBase;
+        if (!std::isfinite(baseScentPct) || baseScentPct <= 0.0f) {
+            return 0.0f;
         }
-        return clampedBase * std::clamp(scentReductionFactor, 0.0f, 1.0f);
+        if (!active) {
+            return baseScentPct;
+        }
+        const float safeFactor =
+            std::isfinite(scentReductionFactor) ? scentReductionFactor : 1.0f;
+        return baseScentPct * std::clamp(safeFactor, 0.0f, 1.0f);
     }
 
     void reset() noexcept {

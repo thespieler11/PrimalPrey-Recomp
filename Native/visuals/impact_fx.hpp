@@ -860,10 +860,15 @@ inline constexpr std::optional<std::size_t> evaluateRailTrailFrameMs(
 // matching the uniform 11-bucket stepping of SRailTrail::vtable[24] (0x00464520).
 inline std::size_t evaluateRailTrailFrame(float elapsedSec,
                                           float durationSec = kStockRailTrailLifeSec) noexcept {
-    if (durationSec <= 0.0f || elapsedSec <= 0.0f) {
+    if (!std::isfinite(durationSec) || !std::isfinite(elapsedSec) ||
+        durationSec <= 0.0f || elapsedSec <= 0.0f) {
         return 0u;
     }
-    const float t = std::clamp(elapsedSec / durationSec, 0.0f, 1.0f);
+    const float ratio = elapsedSec / durationSec;
+    if (!std::isfinite(ratio)) {
+        return kStockRailTrailFrameCount - 1u;
+    }
+    const float t = std::clamp(ratio, 0.0f, 1.0f);
     const std::size_t idx = static_cast<std::size_t>(
         std::floor(t * static_cast<float>(kStockRailTrailFrameCount) + 1e-4f));
     return std::min(idx, kStockRailTrailFrameCount - 1u);
@@ -880,26 +885,43 @@ struct TransientVisualFx {
     float cameraDistance = 0.0f; // <= 0 means compute from camera position at submit time
 
     bool isAlive() const noexcept {
-        return remainingLifeSec > 0.0f;
+        return std::isfinite(remainingLifeSec) && remainingLifeSec > 0.0f;
     }
 
     float elapsedSec() const noexcept {
+        if (!std::isfinite(initialLifeSec) || !std::isfinite(remainingLifeSec)) {
+            return 0.0f;
+        }
         return std::max(0.0f, initialLifeSec - remainingLifeSec);
     }
 
     float progress01() const noexcept {
+        if (!std::isfinite(initialLifeSec) || !std::isfinite(remainingLifeSec)) {
+            return 1.0f;
+        }
         if (initialLifeSec <= 0.0f) {
             return remainingLifeSec > 0.0f ? 0.0f : 1.0f;
         }
-        return std::clamp(1.0f - (remainingLifeSec / initialLifeSec), 0.0f, 1.0f);
+        const float ratio = remainingLifeSec / initialLifeSec;
+        if (!std::isfinite(ratio)) {
+            return 1.0f;
+        }
+        return std::clamp(1.0f - ratio, 0.0f, 1.0f);
     }
 
     // PLACEHOLDER: pending original binary parity (linear fade-out over remaining life)
     float opacity() const noexcept {
+        if (!std::isfinite(initialLifeSec) || !std::isfinite(remainingLifeSec)) {
+            return 0.0f;
+        }
         if (initialLifeSec <= 0.0f) {
             return remainingLifeSec > 0.0f ? 1.0f : 0.0f;
         }
-        return std::clamp(remainingLifeSec / initialLifeSec, 0.0f, 1.0f);
+        const float ratio = remainingLifeSec / initialLifeSec;
+        if (!std::isfinite(ratio)) {
+            return 0.0f;
+        }
+        return std::clamp(ratio, 0.0f, 1.0f);
     }
 };
 
@@ -1163,13 +1185,17 @@ public:
     // Advances all active FX lifetimes deterministically and compacts expired
     // entries while preserving relative FIFO order. Returns number expired.
     std::size_t step(float dtSec) {
-        if (dtSec <= 0.0f) {
+        if (!std::isfinite(dtSec) || dtSec <= 0.0f) {
             return 0u;
         }
         std::size_t expired = 0u;
         std::size_t writeIdx = 0u;
         for (std::size_t i = 0; i < active_.size(); ++i) {
-            active_[i].remainingLifeSec -= dtSec;
+            if (std::isfinite(active_[i].remainingLifeSec)) {
+                active_[i].remainingLifeSec -= dtSec;
+            } else {
+                active_[i].remainingLifeSec = 0.0f;
+            }
             if (active_[i].remainingLifeSec > 0.0f) {
                 if (writeIdx != i) {
                     active_[writeIdx] = std::move(active_[i]);

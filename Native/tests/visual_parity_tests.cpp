@@ -8940,6 +8940,119 @@ void testNonFiniteStateSanitizationSynthetic() {
           "WeaponAnimMachine::step ignores non-finite dt");
 }
 
+void testFxEquipZoneSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float kNan = std::numeric_limits<float>::quiet_NaN();
+    const float kInf = std::numeric_limits<float>::infinity();
+
+    // Rail trail frame and TransientVisualFx non-finite guards.
+    check(evaluateRailTrailFrame(kNan, kStockRailTrailLifeSec) == 0u &&
+              evaluateRailTrailFrame(0.5f, kNan) == 0u &&
+              evaluateRailTrailFrame(kInf, kStockRailTrailLifeSec) == 0u,
+          "evaluateRailTrailFrame returns 0 on non-finite inputs");
+
+    TransientVisualFx badFx{};
+    badFx.initialLifeSec = kNan;
+    badFx.remainingLifeSec = kInf;
+    check(!badFx.isAlive() && badFx.elapsedSec() == 0.0f &&
+              badFx.progress01() == 1.0f && badFx.opacity() == 0.0f,
+          "TransientVisualFx sanitizes non-finite life fields");
+
+    TransientFxQueue fxQueue(4u);
+    fxQueue.spawnGroundShadow({0.0f, 0.0f, 0.0f}, 1.0f, 1.0f, 1.0f);
+    check(fxQueue.step(kNan) == 0u && fxQueue.step(kInf) == 0u && fxQueue.size() == 1u,
+          "TransientFxQueue::step ignores non-finite dt");
+
+    // Optics overlay non-finite intensity guard.
+    const OpticsOverlayDrawDesc nanOptics =
+        buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, kNan);
+    check(!nanOptics.active && nanOptics.opacity01 == 0.0f,
+          "buildOpticsOverlayDraw disables overlay on NaN intensity");
+
+    // ShrinkArc and cooldown timers non-finite dt guards.
+    ShrinkArcVisualState shrink{};
+    shrink.weaponState = 2;
+    shrink.inputFlags = 1u;
+    shrink.step(kNan);
+    shrink.step(kInf);
+    check(shrink.arcActive && std::isfinite(shrink.arcElapsedSec) &&
+              shrink.arcElapsedSec == 0.0f,
+          "ShrinkArcVisualState::step ignores non-finite dt");
+
+    EquipCooldownTimers timers{};
+    timers.active = true;
+    timers.limits.fill(5.0f);
+    timers.elapsed.fill(1.0f);
+    stepEquipCooldownTimers(timers, kNan);
+    stepEquipCooldownTimers(timers, kInf);
+    check(timers.elapsed[0] == 1.0f,
+          "stepEquipCooldownTimers ignores non-finite dt");
+
+    // CallBox O(1) loop advance on huge dt and non-finite guards.
+    CallBoxVisualState callBox{};
+    callBox.animState = CallBoxAnimState::Call;
+    callBox.step(kNan, 1.0f);
+    callBox.step(0.5f, kNan);
+    check(callBox.callLoopCount == 0u && callBox.elapsedInStateSec == 0.0f,
+          "CallBoxVisualState::step ignores non-finite dt/duration");
+    callBox.step(100000.25f, 1.0f);
+    check(callBox.callLoopCount == 100000u &&
+              std::isfinite(callBox.elapsedInStateSec) &&
+              approx(callBox.elapsedInStateSec, 0.25f, 1e-2f),
+          "CallBoxVisualState::step advances huge finite dt in O(1)");
+
+    // StasisMine O(1) beep advance and non-finite/overflow dialog timer guards.
+    StasisMineVisualState mine{};
+    mine.deployedCount = 1;
+    mine.showingUsedDialog = true;
+    mine.usedDialogRemainingMs = 500u;
+    mine.step(kNan, 1.0f);
+    check(mine.beepCount == 0u && mine.usedDialogRemainingMs == 500u,
+          "StasisMineVisualState::step ignores non-finite dt");
+    mine.step(0.5f, kInf);
+    check(mine.beepCount == 0u && !mine.showingUsedDialog &&
+              mine.usedDialogRemainingMs == 0u,
+          "StasisMineVisualState::step ignores non-finite beep interval while advancing dialog timer");
+    mine.step(1e12f, 1.0f);
+    check(!mine.showingUsedDialog && mine.usedDialogRemainingMs == 0u &&
+              mine.beepCount == std::numeric_limits<std::uint32_t>::max() &&
+              std::isfinite(mine.beepTimerSec),
+          "StasisMineVisualState::step clamps uint32 overflow and runs in O(1)");
+
+    // TSU blip UV and CoverScent non-finite guards.
+    TsuVisualState tsu{};
+    tsu.addBlip(TsuBlipKind::Dino, kNan, kInf, "test");
+    check(tsu.blips.size() == 1u && tsu.blips[0].mapU == 0.0f &&
+              tsu.blips[0].mapV == 0.0f,
+          "TsuVisualState::addBlip sanitizes non-finite UVs");
+
+    CoverScentVisualState scent{};
+    scent.activate(kNan);
+    check(!scent.active && scent.remainingDurationSec == 0.0f,
+          "CoverScentVisualState::activate rejects NaN duration");
+    scent.activate(10.0f);
+    scent.step(kInf);
+    scent.step(kNan);
+    scent.scentReductionFactor = kNan;
+    check(scent.active && scent.remainingDurationSec == 10.0f &&
+              approx(scent.effectiveScentPct(0.8f), 0.8f) &&
+              scent.effectiveScentPct(kNan) == 0.0f,
+          "CoverScentVisualState sanitizes non-finite dt/factor/baseScent");
+
+    // ZoneVisualSession weather intensity and exact TOD remainder guards.
+    ZoneVisualSession session{};
+    session.rig.sky.weather.precipitation = 0.4f;
+    setSessionWeatherIntensity(session, kNan);
+    setSessionWeatherIntensity(session, kInf);
+    check(approx(session.rig.sky.weather.precipitation, 0.4f),
+          "setSessionWeatherIntensity ignores non-finite precipitation");
+    session.currentMinuteOfDay = 300;
+    session.todRemainderMinutes = kNan;
+    check(std::isfinite(sessionTimeOfDayExact(session)) &&
+              approx(static_cast<float>(sessionTimeOfDayExact(session)), 300.0f),
+          "sessionTimeOfDayExact sanitizes non-finite remainder");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -9060,6 +9173,7 @@ int main(int argc, char** argv) {
         testZoneSessionTodWrapAndRefreshSynthetic();
         testValidateVisualSubmissionSynthetic();
         testNonFiniteStateSanitizationSynthetic();
+        testFxEquipZoneSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
