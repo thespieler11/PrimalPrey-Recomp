@@ -618,6 +618,7 @@ struct LiveGameApp {
     float weaponNormScale = 1.0f;
     int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
     std::string weaponModelName;
+    std::string activeWeaponId;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -987,7 +988,7 @@ struct LiveGameApp {
                     }
                 }
                 // Assemble first-person 3D weapon viewmodel mesh from Home/models/weapons/*.ssm.
-                buildWeaponViewmodel();
+                buildWeaponViewmodel(activeWeaponId);
             } catch (...) {
                 placedModelScene = PlacedModelScene{};
                 actorPlayback = ActorPlaybackScene{};
@@ -997,21 +998,95 @@ struct LiveGameApp {
         return true;
     }
 
-    void buildWeaponViewmodel() {
+    static std::vector<std::string> candidateWeaponModelFilenames(
+        std::string_view weaponId,
+        const pp::ui::CareerCatalog* catalog) {
+        std::vector<std::string> out;
+        auto pushUnique = [&](const std::string& name) {
+            if (name.empty()) {
+                return;
+            }
+            const std::string lower = toLowerAscii(name);
+            for (const std::string& existing : out) {
+                if (toLowerAscii(existing) == lower) {
+                    return;
+                }
+            }
+            out.push_back(lower);
+        };
+        auto pushWithViewmodelPrefix = [&](const std::string& rawName) {
+            if (rawName.empty()) {
+                return;
+            }
+            fs::path p(rawName);
+            std::string stem = toLowerAscii(p.stem().string());
+            if (stem.empty()) {
+                return;
+            }
+            if (stem.rfind("v_", 0u) == 0u) {
+                pushUnique(stem + ".ssm");
+                pushUnique(stem.substr(2u) + ".ssm");
+            } else {
+                pushUnique("v_" + stem + ".ssm");
+                pushUnique(stem + ".ssm");
+            }
+        };
+
+        const std::string idLower = toLowerAscii(std::string(weaponId));
+        if (!idLower.empty() && catalog != nullptr) {
+            if (const pp::ui::StoreItem* item = catalog->findWeapon(weaponId)) {
+                pushWithViewmodelPrefix(item->ssmName);
+            }
+        }
+        if (idLower == "railproj" || idLower == "railgun" || idLower == "sdwrail") {
+            pushWithViewmodelPrefix("railgun");
+        } else if (idLower == "rifleproj" || idLower == "highpowerrifle" || idLower == "sdwrifle") {
+            pushWithViewmodelPrefix("rifle");
+        } else if (idLower == "shotgunproj" || idLower == "shotgun" || idLower == "sdwshotg") {
+            pushWithViewmodelPrefix("shotgun");
+        } else if (idLower == "shrinkproj" || idLower == "shrinkray" || idLower == "sdwshrink") {
+            pushWithViewmodelPrefix("shrink_ray");
+        } else if (idLower == "sonicproj" || idLower == "sonicgun" || idLower == "sdwsonic") {
+            pushWithViewmodelPrefix("sonic_gun");
+        } else if (idLower == "stasisproj" || idLower == "stasisgun" || idLower == "sdwstasis") {
+            pushWithViewmodelPrefix("stasis_gun");
+        } else if (idLower == "trankproj" || idLower == "trankpistol" || idLower == "sdwtranq") {
+            pushWithViewmodelPrefix("tranquilizer_pistol");
+        } else if (idLower == "trankrifleproj" || idLower == "trankrifle" || idLower == "sdwtranqr") {
+            pushWithViewmodelPrefix("tranquilizer_rifle");
+        } else if (idLower == "electroproj" || idLower == "electrongun" || idLower == "sdwelectro") {
+            pushWithViewmodelPrefix("shock_rod");
+        }
+
+        // Default fallback order (prefers authentic v_* first-person viewmodels).
+        for (const char* fallback : {
+                 "v_rifle.ssm",
+                 "rifle.ssm",
+                 "v_shotgun.ssm",
+                 "shotgun.ssm",
+                 "v_railgun.ssm",
+                 "railgun.ssm",
+                 "v_sonic_gun.ssm",
+                 "sonic_gun.ssm",
+             }) {
+            pushUnique(fallback);
+        }
+        return out;
+    }
+
+    void buildWeaponViewmodel(std::string_view weaponId = {}) {
         weaponViewmodelScene = PlacedModelScene{};
         weaponBoundsCenter = Point{};
         weaponNormScale = 1.0f;
         weaponBarrelAxis = 2;
         weaponModelName.clear();
+        activeWeaponId = toLowerAscii(std::string(weaponId));
         if (modelCorpus.entries.empty()) {
             return;
         }
-        constexpr std::array<const char*, 4> kWeaponCandidates{
-            "rifle.ssm",
-            "shotgun.ssm",
-            "railgun.ssm",
-            "sonic_gun.ssm",
-        };
+        const std::vector<std::string> candidates = candidateWeaponModelFilenames(
+            activeWeaponId,
+            hasRealCatalog ? &realCatalog : nullptr);
         PlacedModelAssemblyOptions vmOpts{};
         vmOpts.transform.axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX;
         vmOpts.transform.applyNormalAnchorTransform = false;
@@ -1026,7 +1101,7 @@ struct LiveGameApp {
         vmOpts.expand5551BinaryAlpha = true;
         vmOpts.colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
 
-        for (const char* cand : kWeaponCandidates) {
+        for (const std::string& cand : candidates) {
             PlacedModelSpec spec{};
             spec.model = cand;
             spec.kind = "weapon_viewmodel";
@@ -1514,15 +1589,23 @@ struct LiveGameApp {
         }
         const std::string targetZoneAscii = fs::path(launch.zoneName).filename().string();
         const std::string targetMissionAscii = launch.contractObjectName;
+        const std::string targetWeaponLower = toLowerAscii(launch.weaponId);
         const bool zoneChanged =
             !targetZoneAscii.empty() &&
             toLowerAscii(targetZoneAscii) != toLowerAscii(activeZoneName);
         const bool missionChanged =
             !targetMissionAscii.empty() &&
             toLowerAscii(targetMissionAscii) != toLowerAscii(activeMissionName);
+        const bool weaponChanged =
+            !targetWeaponLower.empty() && targetWeaponLower != activeWeaponId;
         if (!zoneChanged && !missionChanged) {
+            if (weaponChanged) {
+                buildWeaponViewmodel(targetWeaponLower);
+                uploadWeaponViewmodelTextures();
+            }
             return;
         }
+        activeWeaponId = targetWeaponLower;
         const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
         const std::wstring missionW(targetMissionAscii.begin(), targetMissionAscii.end());
         const std::uint64_t nextSeed = 1u;
