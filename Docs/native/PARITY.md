@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Implement shared base equipment `vtable[2]` queries `0x00461156..0x004612EE` and refresh footprint spawner VA)
+- **Original binary evidence (`_local_disasm/disasm_gameplay.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `0x00461156..0x004612EE` (shared `SDEBinoc::vtable[2]`, `SDEDinoBait::vtable[2]`, `SDEStasisMine::vtable[2]`, `+5 more`):
+    - `"maxammo?"` (`0x00461197..0x00461214`): returns `[this+0x16c]` when `[this+0x174] == 1`, else `10` (`0x0a`).
+    - `"solidbar?"` (`0x00461219..0x0046125D`): returns `[this+0x174]`.
+    - `"numclips?"` (`0x00461262..0x004612A6`): returns `[this+0x180]`.
+    - `"cliptype?"` (`0x004612AB..0x004612EE`): returns `[this+0x184]`.
+  - `0x00450649..0x004506B2` (`_local_disasm/helium_extra15.txt`): formats `"Overlays-footprint_%s--24-0"` (`0x005F2D5C`), calls shared decal spawner `0x0046DF34`, increments `[this+0x350]`, compares `< 3`.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: added `BaseEquipmentState`, `BaseEquipmentQueryResult`, and `queryBaseEquipmentCommand` covering `"maxammo?"`, `"solidbar?"`, `"numclips?"`, and `"cliptype?"`.
+  - `Native/renderer/footprint_decals.hpp`: replaced stale `"Exact exe footprint decal spawner VA is not yet in _local_disasm/"` comment with verified `0x00450649..0x004506B2` -> `0x0046DF34` citation.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions for `queryBaseEquipmentCommand` across discrete mode, charge-bar mode, `numclips?`, `cliptype?`, and unknown commands.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3198` (`x64 Release build`): `Exit=0`, `25.38s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3199` (`x64 Release test`): `Exit=0`, `21.28s` (`21.21s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3200` (`Win32 Release build`): `Exit=0`, `9.78s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3201` (`Win32 Release test`): `Exit=0`, `1.07s` (`1.00s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Wire 3-drop blood-drop X/Z random walk `0x004501C5..0x00450244` into `FieldSession`)
 - **Original binary evidence (`_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `0x00450133..0x0045016C`: initial horizontal offset via `0x0042C8E0(1.0)` (`rand_range(-1.0, +1.0)`) on each horizontal axis.

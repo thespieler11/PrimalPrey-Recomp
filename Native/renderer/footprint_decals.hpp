@@ -64,7 +64,12 @@ inline std::size_t footprintSpeciesSlot(DinosaurSpecies species) noexcept {
 
 // Batch-builder options for ground-projected footprint decals driven by
 // Dinosaurs.sss FootPrintScale (100 = full size) and stock footprint_*.stx textures.
-// Exact exe footprint decal spawner VA is not yet in _local_disasm/.
+// Verified in _local_disasm/helium_extra15.txt:
+//   - 0x00450649..0x00450685 formats 0x005F2D5C ("Overlays-footprint_%s--24-0") and
+//     calls shared decal spawner 0x0046DF34 with (x, z, yaw, scale, 0, 3, 0).
+//   - 0x0045068A..0x004506B2 increments footprint counter [this+0x350] and compares < 3.
+//   - 0x0046DFA2 caps shared world decals per cell at 60 (0x3c), evicting the oldest entry.
+// The quad geometry/tint parameters below remain placeholders pending decal mesh layout parity.
 struct FootprintDecalBatchOptions {
     // PLACEHOLDER: pending PrimalPrey.exe parity (ground lift offset).
     float yOffset = 0.025f;

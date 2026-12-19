@@ -4762,10 +4762,35 @@ OBJECT TestDino:Dinosaur
 
     // 48. Shared equipment/weapon vtable[2]/vtable[13]/vtable[19], scoped zoom, & SDWShrink arc
     {
-        // vtable[2] "maxammo?" (0x00461156..0x00461214)
+        // vtable[2] "maxammo?", "solidbar?", "numclips?", "cliptype?" (0x00461156..0x004612EE)
         FR_REQUIRE(pp::getEquipmentMaxAmmoDisplay(pp::kEquipmentModeDiscrete, 6) == 6);
         FR_REQUIRE(pp::getEquipmentMaxAmmoDisplay(0, 6) == pp::kEquipmentChargeBarMaxAmmo);
         FR_REQUIRE(pp::kEquipmentChargeBarMaxAmmo == 10);
+        {
+            pp::BaseEquipmentState eqDiscrete{};
+            eqDiscrete.maxAmmo = 6;
+            eqDiscrete.solidBar = pp::kEquipmentModeDiscrete;
+            eqDiscrete.numClips = 4;
+            eqDiscrete.clipType = 2;
+
+            const auto qMaxD = pp::queryBaseEquipmentCommand(eqDiscrete, "maxammo?");
+            FR_REQUIRE(qMaxD.handled && qMaxD.value == 6);
+            const auto qSolidD = pp::queryBaseEquipmentCommand(eqDiscrete, "solidbar?");
+            FR_REQUIRE(qSolidD.handled && qSolidD.value == pp::kEquipmentModeDiscrete);
+            const auto qClips = pp::queryBaseEquipmentCommand(eqDiscrete, "numclips?");
+            FR_REQUIRE(qClips.handled && qClips.value == 4);
+            const auto qClipType = pp::queryBaseEquipmentCommand(eqDiscrete, "cliptype?");
+            FR_REQUIRE(qClipType.handled && qClipType.value == 2);
+            const auto qUnknown = pp::queryBaseEquipmentCommand(eqDiscrete, "unknown?");
+            FR_REQUIRE(!qUnknown.handled && qUnknown.value == 0);
+
+            pp::BaseEquipmentState eqCharge = eqDiscrete;
+            eqCharge.solidBar = 0;
+            const auto qMaxC = pp::queryBaseEquipmentCommand(eqCharge, "maxammo?");
+            FR_REQUIRE(qMaxC.handled && qMaxC.value == pp::kEquipmentChargeBarMaxAmmo);
+            const auto qSolidC = pp::queryBaseEquipmentCommand(eqCharge, "solidbar?");
+            FR_REQUIRE(qSolidC.handled && qSolidC.value == 0);
+        }
 
         // vtable[13] primary fire gate (0x00461E14..0x00461EF3)
         FR_REQUIRE(pp::canEquipmentFirePrimary(pp::kEquipmentModeDiscrete, 0.5f, 0.5f, 1, 0.0f, 1.0f));

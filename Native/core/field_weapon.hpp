@@ -277,14 +277,56 @@ inline std::uint32_t stepEquipmentTimers(float (&elapsed)[kEquipmentTimerChannel
     return activeMask;
 }
 
-// PrimalPrey.exe shared equipment/weapon vtable[2] (0x00461156..0x00461214; "maxammo?"):
-//   - If [this+0x174] == 1 (discrete/solidbar mode): returns [this+0x16c] (max ammo).
-//   - Otherwise (charge/bar mode): returns 10 (0x0A @ 0x004611EF), matching vtable[6] * 10.0f.
+// PrimalPrey.exe shared equipment/weapon vtable[2] (0x00461156..0x004612EE):
+//   - "maxammo?" (0x00461197..0x00461214): if [this+0x174] == 1 (discrete/solidbar mode)
+//     returns [this+0x16c] (max ammo); otherwise (charge/bar mode) returns 10 (0x0A @ 0x004611EF),
+//     matching vtable[6] * 10.0f.
+//   - "solidbar?" (0x00461219..0x0046125D): returns [this+0x174].
+//   - "numclips?" (0x00461262..0x004612A6): returns [this+0x180].
+//   - "cliptype?" (0x004612AB..0x004612EE): returns [this+0x184].
 inline constexpr std::int32_t kEquipmentChargeBarMaxAmmo = 10;
 
 inline std::int32_t getEquipmentMaxAmmoDisplay(std::int32_t mode,
                                                std::int32_t maxAmmo) noexcept {
     return (mode == kEquipmentModeDiscrete) ? maxAmmo : kEquipmentChargeBarMaxAmmo;
+}
+
+struct BaseEquipmentState {
+    std::int32_t maxAmmo = 0;   // [this+0x16c]
+    std::int32_t solidBar = 0;  // [this+0x174] (1 = discrete/solidbar mode)
+    std::int32_t numClips = 0;  // [this+0x180]
+    std::int32_t clipType = 0;  // [this+0x184]
+};
+
+struct BaseEquipmentQueryResult {
+    bool handled = false;
+    std::int32_t value = 0;
+};
+
+inline BaseEquipmentQueryResult queryBaseEquipmentCommand(const BaseEquipmentState& state,
+                                                          std::string_view cmd) noexcept {
+    BaseEquipmentQueryResult out{};
+    if (cmd == "maxammo?") {
+        out.handled = true;
+        out.value = getEquipmentMaxAmmoDisplay(state.solidBar, state.maxAmmo);
+        return out;
+    }
+    if (cmd == "solidbar?") {
+        out.handled = true;
+        out.value = state.solidBar;
+        return out;
+    }
+    if (cmd == "numclips?") {
+        out.handled = true;
+        out.value = state.numClips;
+        return out;
+    }
+    if (cmd == "cliptype?") {
+        out.handled = true;
+        out.value = state.clipType;
+        return out;
+    }
+    return out;
 }
 
 // PrimalPrey.exe shared equipment/weapon vtable[13] (0x00461E14..0x00461EF3; primary fire gate):
