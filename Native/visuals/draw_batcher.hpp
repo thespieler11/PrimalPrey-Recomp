@@ -1680,7 +1680,10 @@ struct SubmissionInvariantReport {
             !std::isfinite(f.waveBobOffsetRaw) ||
             !std::isfinite(f.windSwayOffset) ||
             !std::isfinite(f.billboardAlpha) || f.billboardAlpha < 0.0f || f.billboardAlpha > 1.0f ||
-            (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater)) ||
+            (f.visible && f.billboardAlpha <= 0.0f) ||
+            (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater ||
+                            f.waveBobOffsetRaw != 0.0f || f.windSwayOffset != 0.0f ||
+                            f.shorelineFoam != 0.0f)) ||
             !std::isfinite(f.shorelineFoam) || f.shorelineFoam < 0.0f || f.shorelineFoam > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidFloraInstance, i);
         }
@@ -1689,9 +1692,10 @@ struct SubmissionInvariantReport {
     for (std::size_t i = 0; i < submission.celestialDraws.size(); ++i) {
         const CelestialObjectDrawDesc& c = submission.celestialDraws[i];
         if ((c.type != CelestialObjectType::Sun && c.type != CelestialObjectType::Moon) ||
+            c.textureStem.empty() ||
             !allFinite3(c.direction) ||
             !std::isfinite(c.elevationRad) ||
-            !std::isfinite(c.opacity) || c.opacity < 0.0f || c.opacity > 1.0f) {
+            !std::isfinite(c.opacity) || c.opacity <= 0.0f || c.opacity > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidCelestialDraw, i);
         }
     }

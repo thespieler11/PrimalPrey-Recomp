@@ -8680,6 +8680,49 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badCulledFloat)
                       .has(SubmissionInvariantIssue::InvalidFloraInstance),
                   "validator rejects culled flora with floatingOnWater=true");
+
+            VisualDrawSubmission badVisibleZeroAlpha = valid;
+            EvaluatedFloraInstance visZero{};
+            visZero.visible = true;
+            visZero.billboardAlpha = 0.0f;
+            badVisibleZeroAlpha.floraInstances.push_back(visZero);
+            check(validateVisualSubmission(badVisibleZeroAlpha)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects visible flora with zero billboardAlpha");
+
+            VisualDrawSubmission badCulledOffsets = valid;
+            EvaluatedFloraInstance culledOff{};
+            culledOff.visible = false;
+            culledOff.billboardAlpha = 0.0f;
+            culledOff.windSwayOffset = 0.1f;
+            badCulledOffsets.floraInstances.push_back(culledOff);
+            check(validateVisualSubmission(badCulledOffsets)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects culled flora with nonzero windSwayOffset");
+
+            VisualDrawSubmission badCelEmptyTex = valid;
+            CelestialObjectDrawDesc celEmpty{};
+            celEmpty.type = CelestialObjectType::Sun;
+            celEmpty.textureStem = {};
+            celEmpty.direction = {0.0f, 1.0f, 0.0f};
+            celEmpty.elevationRad = 1.0f;
+            celEmpty.opacity = 1.0f;
+            badCelEmptyTex.celestialDraws.push_back(celEmpty);
+            check(validateVisualSubmission(badCelEmptyTex)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects celestial draw with empty textureStem");
+
+            VisualDrawSubmission badCelZeroOpacity = valid;
+            CelestialObjectDrawDesc celZero{};
+            celZero.type = CelestialObjectType::Moon;
+            celZero.textureStem = kStockMoonTextureStems[0];
+            celZero.direction = {0.0f, 1.0f, 0.0f};
+            celZero.elevationRad = 1.0f;
+            celZero.opacity = 0.0f;
+            badCelZeroOpacity.celestialDraws.push_back(celZero);
+            check(validateVisualSubmission(badCelZeroOpacity)
+                      .has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "validator rejects celestial draw with zero opacity");
         }
     }
     // 12. stepZoneVisualSequence invariant aggregation
