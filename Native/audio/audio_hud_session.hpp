@@ -157,6 +157,13 @@ public:
     const pp::hud::HudRuntime& hud() const noexcept { return hud_; }
     const AudioHudSessionStats& stats() const noexcept { return stats_; }
     PlayerAnimState playerAnimState() const noexcept { return playerAnimState_; }
+    // SPlayer::vtable[35] (0x004B687E) and vtable[36] (0x004B68D0) queries.
+    bool isPlayerDead() const noexcept {
+        return isPlayerDeadState(static_cast<int>(playerAnimState_));
+    }
+    bool isPlayerHurt(bool hasActiveEquipment = true) const noexcept {
+        return isPlayerHurtState(static_cast<int>(playerAnimState_), hasActiveEquipment);
+    }
     float playerStunTimerSec() const noexcept { return playerStunTimerSec_; }
     const PlayerHurtFlashParams& playerHurtFlash() const noexcept { return playerHurtFlash_; }
     float playerHurtFlashRemainingSec() const noexcept { return playerHurtFlashRemainingSec_; }

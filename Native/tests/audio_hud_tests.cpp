@@ -7796,7 +7796,9 @@ void testSessionDeployableLifecycle() {
           "lifecycle formatStatus reports mineArmed=1 and live timer fields");
 
     session.applyPlayerProjectileHit(0.1f, false, 1000.0f, 0, true, 0, 0);
-    check(isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
+    check(session.isPlayerDead() &&
+              !session.isPlayerHurt() &&
+              isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
               session.lastItemUsedDialogMs() == 0u &&
               session.lastItemUsedDialogKey() == nullptr,
           "lifecycle transitions player to dead state and clears itemuseddialog");
@@ -7868,10 +7870,27 @@ void testSessionDeployableLifecycle() {
     const auto nonLethal = session.applyPlayerProjectileHit(
         1.0f, false, 800.0f, kPlayerStunDamageType, true, 0, 1);
     check(nonLethal.damage.applied &&
+              !session.isPlayerDead() &&
+              session.isPlayerHurt(true) &&
+              !session.isPlayerHurt(false) &&
               !isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
               session.playerHurtFlashRemainingSec() > 0.0f &&
               session.playerStunTimerSec() > 0.0f,
-          "lifecycle sets hurt flash and stun timers before external death check");
+          "lifecycle sets hurt flash, stun timers, and isPlayerHurt before external death check");
+    // Advance partially so flash stays active, then check expiry resets flash params.
+    const auto flashTick = session.step(snap, 0.01);
+    check(flashTick.hurtFlashRemainingSec > 0.0f &&
+              flashTick.playerAlive &&
+              session.playerHurtFlashRemainingSec() > 0.0f,
+          "lifecycle keeps hurt flash active before expiry");
+    const auto flashExpire = session.step(snap, kPlayerHurtFlashDuration + 1.0f);
+    check(flashExpire.hurtFlashRemainingSec == 0.0f &&
+              session.playerHurtFlashRemainingSec() == 0.0f &&
+              session.playerHurtFlash().durationOrScale == kPlayerHurtFlashDuration,
+          "lifecycle resets hurt flash params on natural expiry");
+    // Re-trigger hurt flash before checking external death clears it.
+    session.applyPlayerProjectileHit(
+        1.0f, false, 800.0f, kPlayerStunDamageType, true, 0, 1);
     HudSnapshot deadSnap{};
     deadSnap.vitals.health = 0.0f;
     const auto extDeadStep = session.step(deadSnap, 0.01);

@@ -67,6 +67,9 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         if (playerHurtFlashRemainingSec_ > 0.0f) {
             playerHurtFlashRemainingSec_ =
                 playerHurtFlashRemainingSec_ > dtF ? (playerHurtFlashRemainingSec_ - dtF) : 0.0f;
+            if (playerHurtFlashRemainingSec_ == 0.0f) {
+                playerHurtFlash_ = PlayerHurtFlashParams{};
+            }
         }
         if (playerStunTimerSec_ > 0.0f) {
             playerStunTimerSec_ =
@@ -86,7 +89,7 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         }
     }
 
-    const bool playerDeadByState = isPlayerDeadState(static_cast<int>(playerAnimState_));
+    const bool playerDeadByState = isPlayerDead();
     const bool playerAlive = snapshot.vitals.health > 0.0f && !playerDeadByState;
 
     // When playerAnimState_ is already dead but the caller passes a stale
@@ -316,7 +319,7 @@ PlayerAttachmentPose AudioHudSession::updatePlayerAttachmentPose(const Vec3& bas
 PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIndex,
                                                                bool loopEnabled,
                                                                int frameCount) noexcept {
-    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+    if (isPlayerDead()) {
         return PlayerEquipFrameStep{false, playerEquipFrame_, false};
     }
     const PlayerEquipFrameStep step = stepPlayerEquipAnimationFrame(
@@ -330,7 +333,7 @@ PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIn
 
 DinoBaitDeployResult AudioHudSession::deployDinoBait(std::uintptr_t handle) noexcept {
     DinoBaitDeployResult out{};
-    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+    if (isPlayerDead()) {
         out.newCount = dinoBait_.remainingCount;
         return out;
     }
@@ -352,7 +355,7 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
     const pp::hud::AreaLimitations* areaLimitations,
     const Vec3* deployPosition) {
     StasisMineDeployResult out{};
-    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+    if (isPlayerDead()) {
         out.newCount = stasisMine_.remainingCount;
         return out;
     }
@@ -386,7 +389,7 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
 }
 
 pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHandle) noexcept {
-    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+    if (isPlayerDead()) {
         return pp::hud::ReclaimResult{0, -1, 0u, dinoBait_.remainingCount};
     }
     const pp::hud::ReclaimResult res = pp::hud::reclaimDinoBait(dinoBait_, targetHandle);
@@ -395,7 +398,7 @@ pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHan
 }
 
 pp::hud::ReclaimResult AudioHudSession::reclaimStasisMine() noexcept {
-    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+    if (isPlayerDead()) {
         return pp::hud::ReclaimResult{0, -1, 0u, stasisMine_.remainingCount};
     }
     const pp::hud::ReclaimResult res = pp::hud::reclaimStasisMine(stasisMine_);

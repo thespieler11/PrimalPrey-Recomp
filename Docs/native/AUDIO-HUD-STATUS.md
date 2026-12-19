@@ -2196,3 +2196,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - CTest `2567`: `81/82` (`audio_hud_synthetic` failed 2 new assertions expecting `durationOrScale == 0.0f` instead of default `kPlayerHurtFlashDuration`).
 - Build `2568` (`Run-AudioHud.ps1 -Action build -Num 2568`): rebuilt Release x64 targets cleanly (`Exit=0`, `3.92s`).
 - Full CTest `2569` (no filter, 82 tests): `82/82` passed (`100%`, `20.57 sec`, `Exit=0`).
+
+## Implemented (Turn 121)
+- `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`:
+  - Added `bool isPlayerDead() const noexcept` (`SPlayer::vtable[35]`, `0x004B687E`) and `bool isPlayerHurt(bool hasActiveEquipment = true) const noexcept` (`SPlayer::vtable[36]`, `0x004B68D0`) accessors delegating to `isPlayerDeadState()` / `isPlayerHurtState()`, and reused `isPlayerDead()` across `step()`, `stepPlayerEquipAnimation()`, `deployDinoBait()`, `deployStasisMine()`, `reclaimDinoBait()`, and `reclaimStasisMine()`.
+  - Reset `playerHurtFlash_ = PlayerHurtFlashParams{}` when `playerHurtFlashRemainingSec_` naturally decays to `0.0f` in `step()`, matching the death reset path so stale flash params are not retained after expiry.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify `isPlayerDead()` / `isPlayerHurt(bool)` transitions across non-lethal hurt hits and lethal death, as well as natural expiry resetting `playerHurtFlash_` to default `PlayerHurtFlashParams{}`.
+
+## Verification (Turn 121)
+- Build `2570` (`Run-AudioHud.ps1 -Action build -Num 2570`): built Release x64 targets cleanly (`Exit=0`, `4.77s`).
+- Full CTest `2571` (no filter, 82 tests): `82/82` passed (`100%`, `20.94 sec`, `Exit=0`).
