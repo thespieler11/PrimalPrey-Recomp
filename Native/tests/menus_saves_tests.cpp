@@ -9240,6 +9240,182 @@ void testSetDiffMergeKindFilterAndResetSetting() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testBindAndLayoutDiffMerge() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) bind diff & merge (added / removed / changed primary & secondary, preserving set/layout/comments)
+    GameConfig base;
+    {
+        pp::ScriptEntry commentEntry;
+        commentEntry.kind = pp::ScriptKind::comment;
+        commentEntry.comment = "-- header comment";
+        base.script.entries.push_back(std::move(commentEntry));
+    }
+    upsertSetRecord(base.script, "cl_fov", "90", false);
+    base.setBind("w", "+forward");
+    base.setBind("mouse1", "+attack");
+    base.setBind("space", "+jump");
+    base.setLayout("s", "screen:mainmenu", "mainmenu.scr");
+    base.setLayout("s", "hud", "screens.scr:hudtime", false);
+    base.setLayout("h", "gameinfo", "screens.scr:trophydialog", true);
+
+    GameConfig other;
+    other.setBind("w", "+forward");                   // unchanged
+    other.setBind("mouse1", "+attack", "+altattack"); // secondary changed
+    other.setBind("e", "+use");                       // added
+    other.setLayout("s", "screen:mainmenu", "mainmenu.scr");             // unchanged
+    other.setLayout("h", "hud", "screens.scr:hudtime", false);           // mode changed
+    other.setLayout("s", "screen:credit_screen", "screens.scr:credits", true); // added (quoted)
+
+    const auto bindDiffs = base.diffBinds(other);
+    pp::require(bindDiffs.size() == 3u, "diffBinds returns 3 differences");
+    pp::require(bindDiffs[0].key == "e" &&
+                    !bindDiffs[0].baseRecord.has_value() &&
+                    bindDiffs[0].otherRecord.has_value(),
+                "diffBinds detects added bind 'e'");
+    pp::require(bindDiffs[1].key == "mouse1" &&
+                    bindDiffs[1].baseRecord.has_value() &&
+                    bindDiffs[1].otherRecord.has_value() &&
+                    bindDiffs[1].otherRecord->secondaryCommand == "+altattack",
+                "diffBinds detects changed secondary bind 'mouse1'");
+    pp::require(bindDiffs[2].key == "space" &&
+                    bindDiffs[2].baseRecord.has_value() &&
+                    !bindDiffs[2].otherRecord.has_value(),
+                "diffBinds detects removed bind 'space'");
+
+    GameConfig mergedNoOverwrite = base;
+    const std::size_t nBindNoOv = mergedNoOverwrite.mergeBinds(other, false);
+    pp::require(nBindNoOv == 1u &&
+                    mergedNoOverwrite.bindForKey("e").has_value() &&
+                    mergedNoOverwrite.bindForKey("mouse1")->secondaryCommand.empty() &&
+                    mergedNoOverwrite.bindForKey("space").has_value() &&
+                    mergedNoOverwrite.settingKeysWithPrefix("cl_").size() == 1u &&
+                    mergedNoOverwrite.layoutCount() == 3u,
+                "mergeBinds(overwriteExisting=false) inserts only missing binds and preserves set/layout");
+
+    GameConfig mergedOverwrite = base;
+    const std::size_t nBindOv = mergedOverwrite.mergeBinds(other, true);
+    pp::require(nBindOv == 2u &&
+                    mergedOverwrite.bindForKey("e")->primaryCommand == "+use" &&
+                    mergedOverwrite.bindForKey("mouse1")->secondaryCommand == "+altattack" &&
+                    mergedOverwrite.bindForKey("space").has_value() &&
+                    mergedOverwrite.mergeBinds(other, true) == 0u,
+                "mergeBinds(overwriteExisting=true) updates changed binds and is idempotent");
+
+    // 2) layout diff & merge (quoted flag preservation, preserving set/bind/comments)
+    const auto layoutDiffs = base.diffLayouts(other);
+    pp::require(layoutDiffs.size() == 3u, "diffLayouts returns 3 differences");
+    pp::require(layoutDiffs[0].target == "gameinfo" &&
+                    layoutDiffs[0].baseRecord.has_value() &&
+                    !layoutDiffs[0].otherRecord.has_value(),
+                "diffLayouts detects removed layout 'gameinfo'");
+    pp::require(layoutDiffs[1].target == "hud" &&
+                    layoutDiffs[1].baseRecord->mode == "s" &&
+                    layoutDiffs[1].otherRecord->mode == "h",
+                "diffLayouts detects changed layout mode 'hud'");
+    pp::require(layoutDiffs[2].target == "screen:credit_screen" &&
+                    !layoutDiffs[2].baseRecord.has_value() &&
+                    layoutDiffs[2].otherRecord.has_value(),
+                "diffLayouts detects added layout 'screen:credit_screen'");
+
+    GameConfig mergedLayoutNoOv = base;
+    const std::size_t nLayoutNoOv = mergedLayoutNoOv.mergeLayouts(other, false);
+    pp::require(nLayoutNoOv == 1u &&
+                    mergedLayoutNoOv.layoutForTarget("screen:credit_screen").has_value() &&
+                    mergedLayoutNoOv.layoutForTarget("hud")->mode == "s" &&
+                    mergedLayoutNoOv.layoutForTarget("gameinfo").has_value() &&
+                    mergedLayoutNoOv.bindCount() == 3u &&
+                    mergedLayoutNoOv.script.entries[0].kind == pp::ScriptKind::comment,
+                "mergeLayouts(overwriteExisting=false) inserts only missing layouts and preserves bind/comment");
+
+    GameConfig mergedLayoutOv = base;
+    const std::size_t nLayoutOv = mergedLayoutOv.mergeLayouts(other, true);
+    pp::require(nLayoutOv == 2u &&
+                    mergedLayoutOv.layoutForTarget("hud")->mode == "h" &&
+                    mergedLayoutOv.layoutForTarget("screen:credit_screen")->screenRef == "screens.scr:credits" &&
+                    mergedLayoutOv.mergeLayouts(other, true) == 0u,
+                "mergeLayouts(overwriteExisting=true) updates changed layouts and is idempotent");
+    bool creditQuoted = false;
+    for (const auto& entry : mergedLayoutOv.script.entries) {
+        if (entry.kind == pp::ScriptKind::layout && entry.args.size() == 3u &&
+            entry.args[1].text == "screen:credit_screen") {
+            creditQuoted = entry.args[2].quoted;
+            break;
+        }
+    }
+    pp::require(creditQuoted, "mergeLayouts preserves screenRef quoted flag");
+
+    // 3) View models: buildControlsDiffView & buildLayoutsDiffView
+    std::vector<ControlBindDiffEntry> ctrlDiffs = {
+        {"   ", std::nullopt, ActiveControlBind{"   ", "+noop", {}}},
+        {"f", std::nullopt, ActiveControlBind{"f", std::string(kControlReloadCmd), {}}},
+        {"g", ActiveControlBind{"g", std::string(kControlBinocularsCmd), {}}, std::nullopt},
+        {"mouse1", ActiveControlBind{"mouse1", "+attack", {}},
+         ActiveControlBind{"mouse1", "+attack", "+altattack"}},
+    };
+    const auto ctrlVm = buildControlsDiffView(ctrlDiffs, "   ");
+    pp::require(ctrlVm.title == "Control Bind Differences" &&
+                    ctrlVm.rows.size() == 3u &&
+                    ctrlVm.findRow("f")->badge == "Added" &&
+                    ctrlVm.findRow("f")->selected &&
+                    !ctrlVm.findRow("f")->tooltip.empty() &&
+                    ctrlVm.findRow("g")->badge == "Removed" &&
+                    ctrlVm.findRow("mouse1")->badge == "Changed",
+                "buildControlsDiffView renders badges, skips blanks, and labels known commands");
+
+    std::vector<pp::ui::LayoutDiffEntry> layDiffs = {
+        {"   ", std::nullopt, ActiveLayoutDirective{"s", "   ", "bad.scr"}},
+        {"screen:mainmenu", ActiveLayoutDirective{"s", "screen:mainmenu", "mainmenu.scr"},
+         ActiveLayoutDirective{"h", "screen:mainmenu", "mainmenu.scr"}},
+        {"custom:panel", std::nullopt, ActiveLayoutDirective{"sm", "custom:panel", "custom.scr"}},
+    };
+    const auto layVm = buildLayoutsDiffView(layDiffs, "   ");
+    pp::require(layVm.title == "Layout Differences" &&
+                    layVm.rows.size() == 2u &&
+                    layVm.findRow("screen:mainmenu")->badge == "Changed" &&
+                    layVm.findRow("screen:mainmenu")->selected &&
+                    !layVm.findRow("screen:mainmenu")->tooltip.empty() &&
+                    layVm.findRow("custom:panel")->badge == "Added",
+                "buildLayoutsDiffView renders badges, skips blanks, and labels authentic targets");
+
+    // 4) MenuController helpers backed by sandbox config.cfg
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_bind_layout_diff";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    const auto root = SandboxRoot::fromPath(tmpDir);
+    const SandboxProfileStore store(root);
+    store.saveConfig(base);
+
+    const CareerCatalog emptyCatalog;
+    MenuController ctrl(store, emptyCatalog);
+
+    const auto ctrlDiffVm = ctrl.buildControlsDiffViewModel(other);
+    pp::require(ctrlDiffVm.rows.size() == 3u &&
+                    ctrlDiffVm.findRow("e") != nullptr &&
+                    ctrlDiffVm.findRow("mouse1") != nullptr &&
+                    ctrlDiffVm.findRow("space") != nullptr,
+                "MenuController::buildControlsDiffViewModel matches diffBinds");
+
+    const auto layDiffVm = ctrl.buildLayoutsDiffViewModel(other);
+    pp::require(layDiffVm.rows.size() == 3u &&
+                    layDiffVm.findRow("gameinfo") != nullptr &&
+                    layDiffVm.findRow("hud") != nullptr &&
+                    layDiffVm.findRow("screen:credit_screen") != nullptr,
+                "MenuController::buildLayoutsDiffViewModel matches diffLayouts");
+
+    const auto defLayDiffs = ctrl.diffLayoutsWithDefaults();
+    pp::require(!defLayDiffs.empty(),
+                "diffLayoutsWithDefaults reports missing/extra layouts");
+    const auto defLayVm = ctrl.buildLayoutsDefaultsDiffViewModel();
+    pp::require(defLayVm.rows.size() == defLayDiffs.size() &&
+                    defLayVm.title == "Layout Differences From Defaults",
+                "buildLayoutsDefaultsDiffViewModel returns matching rows and title");
+
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9325,6 +9501,7 @@ int main(int argc, char** argv) {
         testSetBulkOpsPrefixQueriesAndCvarsFilter();
         testSetRenameSwapToggleReplaceAndCvarsScope();
         testSetDiffMergeKindFilterAndResetSetting();
+        testBindAndLayoutDiffMerge();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

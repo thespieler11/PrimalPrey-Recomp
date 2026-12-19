@@ -1380,6 +1380,78 @@ inline bool swapBindKeys(SaveScript& script,
     return true;
 }
 
+struct BindDiffEntry {
+    std::string key;
+    std::optional<BindRecord> baseRecord;
+    std::optional<BindRecord> otherRecord;
+};
+
+// Compares active (last-wins) `bind` records between <base> and <other>.
+// Returns entries for keys that were added, removed, or changed primary/secondary
+// command, sorted lexicographically by key for deterministic output.
+inline std::vector<BindDiffEntry> diffBindRecords(const SaveScript& base,
+                                                  const SaveScript& other) {
+    const auto baseList = listBindRecords(base);
+    const auto otherList = listBindRecords(other);
+
+    std::vector<BindDiffEntry> diffs;
+    for (const auto& b : baseList) {
+        std::optional<BindRecord> otherRec;
+        for (const auto& o : otherList) {
+            if (o.key == b.key) {
+                otherRec = o;
+                break;
+            }
+        }
+        if (!otherRec.has_value() ||
+            otherRec->primaryCommand != b.primaryCommand ||
+            otherRec->secondaryCommand != b.secondaryCommand) {
+            diffs.push_back({b.key, b, otherRec});
+        }
+    }
+    for (const auto& o : otherList) {
+        bool foundInBase = false;
+        for (const auto& b : baseList) {
+            if (b.key == o.key) {
+                foundInBase = true;
+                break;
+            }
+        }
+        if (!foundInBase) {
+            diffs.push_back({o.key, std::nullopt, o});
+        }
+    }
+    std::sort(diffs.begin(), diffs.end(),
+              [](const BindDiffEntry& a, const BindDiffEntry& b) {
+                  return a.key < b.key;
+              });
+    return diffs;
+}
+
+// Merges active (last-wins) `bind` records from <source> into <target>,
+// preserving <target>'s `set`, `layout`, and comment entries.
+// When <overwriteExisting> is false, keys already bound in <target> are kept.
+// Returns the number of keys inserted or updated.
+inline std::size_t mergeBindRecords(SaveScript& target,
+                                    const SaveScript& source,
+                                    bool overwriteExisting = true) {
+    const auto sourceList = listBindRecords(source);
+    std::size_t merged = 0;
+    for (const auto& src : sourceList) {
+        const auto existing = getLastBindRecord(target, src.key);
+        if (existing.has_value()) {
+            if (!overwriteExisting ||
+                (existing->primaryCommand == src.primaryCommand &&
+                 existing->secondaryCommand == src.secondaryCommand)) {
+                continue;
+            }
+        }
+        upsertBindRecord(target, src.key, src.primaryCommand, src.secondaryCommand, true);
+        ++merged;
+    }
+    return merged;
+}
+
 // ---------------------------------------------------------------------------
 // Layout Directive Helpers (layout <mode> <target> <screenRef>)
 // Binary / string citations (_local_disasm/strings_gameplay.txt):
@@ -1890,6 +1962,86 @@ inline std::size_t removeAllLayoutRecords(SaveScript& script) {
     return before - script.entries.size();
 }
 
+struct LayoutDiffEntry {
+    std::string target;
+    std::optional<LayoutRecord> baseRecord;
+    std::optional<LayoutRecord> otherRecord;
+};
+
+// Compares active (last-wins) `layout` records between <base> and <other>.
+// Returns entries for targets that were added, removed, or changed mode/screenRef,
+// sorted lexicographically by target for deterministic output.
+inline std::vector<LayoutDiffEntry> diffLayoutRecords(const SaveScript& base,
+                                                      const SaveScript& other) {
+    const auto baseList = listLayoutRecords(base);
+    const auto otherList = listLayoutRecords(other);
+
+    std::vector<LayoutDiffEntry> diffs;
+    for (const auto& b : baseList) {
+        std::optional<LayoutRecord> otherRec;
+        for (const auto& o : otherList) {
+            if (o.target == b.target) {
+                otherRec = o;
+                break;
+            }
+        }
+        if (!otherRec.has_value() ||
+            otherRec->mode != b.mode ||
+            otherRec->screenRef != b.screenRef) {
+            diffs.push_back({b.target, b, otherRec});
+        }
+    }
+    for (const auto& o : otherList) {
+        bool foundInBase = false;
+        for (const auto& b : baseList) {
+            if (b.target == o.target) {
+                foundInBase = true;
+                break;
+            }
+        }
+        if (!foundInBase) {
+            diffs.push_back({o.target, std::nullopt, o});
+        }
+    }
+    std::sort(diffs.begin(), diffs.end(),
+              [](const LayoutDiffEntry& a, const LayoutDiffEntry& b) {
+                  return a.target < b.target;
+              });
+    return diffs;
+}
+
+// Merges active (last-wins) `layout` records from <source> into <target>,
+// preserving <target>'s `set`, `bind`, and comment entries as well as each
+// copied record's screenRef quoted flag.
+// When <overwriteExisting> is false, targets already present in <target> are kept.
+// Returns the number of targets inserted or updated.
+inline std::size_t mergeLayoutRecords(SaveScript& target,
+                                      const SaveScript& source,
+                                      bool overwriteExisting = true) {
+    const auto sourceList = listLayoutRecords(source);
+    std::size_t merged = 0;
+    for (const auto& src : sourceList) {
+        const auto existing = getLastLayoutRecord(target, src.target);
+        if (existing.has_value()) {
+            if (!overwriteExisting ||
+                (existing->mode == src.mode && existing->screenRef == src.screenRef)) {
+                continue;
+            }
+        }
+        bool screenRefQuoted = false;
+        for (auto it = source.entries.rbegin(); it != source.entries.rend(); ++it) {
+            if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+                it->args[1].text == src.target) {
+                screenRefQuoted = it->args[2].quoted;
+                break;
+            }
+        }
+        upsertLayoutRecord(target, src.mode, src.target, src.screenRef, screenRefQuoted);
+        ++merged;
+    }
+    return merged;
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -2224,6 +2376,12 @@ struct GameConfig {
     bool swapBindKeys(std::string_view keyA, std::string_view keyB) {
         return pp::profile::swapBindKeys(script, keyA, keyB);
     }
+    std::vector<BindDiffEntry> diffBinds(const GameConfig& other) const {
+        return diffBindRecords(script, other.script);
+    }
+    std::size_t mergeBinds(const GameConfig& source, bool overwriteExisting = true) {
+        return mergeBindRecords(script, source.script, overwriteExisting);
+    }
     std::vector<LayoutRecord> layouts() const {
         return listLayoutRecords(script);
     }
@@ -2303,6 +2461,12 @@ struct GameConfig {
     }
     std::size_t clearLayouts() {
         return removeAllLayoutRecords(script);
+    }
+    std::vector<LayoutDiffEntry> diffLayouts(const GameConfig& other) const {
+        return diffLayoutRecords(script, other.script);
+    }
+    std::size_t mergeLayouts(const GameConfig& source, bool overwriteExisting = true) {
+        return mergeLayoutRecords(script, source.script, overwriteExisting);
     }
 };
 

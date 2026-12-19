@@ -791,6 +791,106 @@ public:
         return buildCvarsDiffView(diffSettingsWithDefaults(), "Differences From Defaults");
     }
 
+    // Returns sorted `bind` differences between sandbox config.cfg and <other>.
+    // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
+    std::vector<ControlBindDiffEntry> diffBindsWithConfig(
+        const profile::GameConfig& other) const {
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        std::vector<ControlBindDiffEntry> out;
+        for (const auto& d : current.diffBinds(other)) {
+            ControlBindDiffEntry entry;
+            entry.key = d.key;
+            if (d.baseRecord.has_value()) {
+                entry.baseBind = ActiveControlBind{
+                    d.baseRecord->key, d.baseRecord->primaryCommand, d.baseRecord->secondaryCommand};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherBind = ActiveControlBind{
+                    d.otherRecord->key, d.otherRecord->primaryCommand, d.otherRecord->secondaryCommand};
+            }
+            out.push_back(std::move(entry));
+        }
+        return out;
+    }
+
+    ScreenViewModel buildControlsDiffViewModel(
+        const profile::GameConfig& other,
+        std::string_view title = "Control Bind Differences") const {
+        return buildControlsDiffView(diffBindsWithConfig(other), title);
+    }
+
+    // Returns sorted `layout` differences between sandbox config.cfg and <other>.
+    // Falls back to an empty GameConfig if sandbox config.cfg cannot be loaded.
+    std::vector<LayoutDiffEntry> diffLayoutsWithConfig(
+        const profile::GameConfig& other) const {
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        std::vector<LayoutDiffEntry> out;
+        for (const auto& d : current.diffLayouts(other)) {
+            LayoutDiffEntry entry;
+            entry.target = d.target;
+            if (d.baseRecord.has_value()) {
+                entry.baseLayout = ActiveLayoutDirective{
+                    d.baseRecord->mode, d.baseRecord->target, d.baseRecord->screenRef};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherLayout = ActiveLayoutDirective{
+                    d.otherRecord->mode, d.otherRecord->target, d.otherRecord->screenRef};
+            }
+            out.push_back(std::move(entry));
+        }
+        return out;
+    }
+
+    // Returns sorted `layout` differences between authentic default layouts
+    // (kAuthenticLayouts) and sandbox config.cfg.
+    std::vector<LayoutDiffEntry> diffLayoutsWithDefaults() const {
+        profile::GameConfig defaultsCfg;
+        for (const auto& entry : kAuthenticLayouts) {
+            defaultsCfg.setLayout(entry.mode, entry.target, entry.screenRef);
+        }
+        profile::GameConfig current;
+        try {
+            current = store_.loadConfig();
+        } catch (const std::exception&) {
+            current = profile::GameConfig{};
+        }
+        std::vector<LayoutDiffEntry> out;
+        for (const auto& d : defaultsCfg.diffLayouts(current)) {
+            LayoutDiffEntry entry;
+            entry.target = d.target;
+            if (d.baseRecord.has_value()) {
+                entry.baseLayout = ActiveLayoutDirective{
+                    d.baseRecord->mode, d.baseRecord->target, d.baseRecord->screenRef};
+            }
+            if (d.otherRecord.has_value()) {
+                entry.otherLayout = ActiveLayoutDirective{
+                    d.otherRecord->mode, d.otherRecord->target, d.otherRecord->screenRef};
+            }
+            out.push_back(std::move(entry));
+        }
+        return out;
+    }
+
+    ScreenViewModel buildLayoutsDiffViewModel(
+        const profile::GameConfig& other,
+        std::string_view title = "Layout Differences") const {
+        return buildLayoutsDiffView(diffLayoutsWithConfig(other), title);
+    }
+
+    ScreenViewModel buildLayoutsDefaultsDiffViewModel() const {
+        return buildLayoutsDiffView(diffLayoutsWithDefaults(), "Layout Differences From Defaults");
+    }
+
     // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
     // `bind`, `layout`, and other `set` records.
     TransitionResult setSetting(std::string_view key, std::string_view value) {

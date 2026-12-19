@@ -1710,4 +1710,163 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
     return vm;
 }
 
+struct ControlBindDiffEntry {
+    std::string key;
+    std::optional<ActiveControlBind> baseBind;
+    std::optional<ActiveControlBind> otherBind;
+};
+
+namespace detail {
+inline std::string formatControlBindSummary(const ActiveControlBind& bind) {
+    if (!bind.secondaryCommand.empty()) {
+        return bind.primaryCommand + " / " + bind.secondaryCommand;
+    }
+    return bind.primaryCommand;
+}
+} // namespace detail
+
+inline ScreenViewModel buildControlsDiffView(
+    const std::vector<ControlBindDiffEntry>& diffs,
+    std::string_view title = "Control Bind Differences") {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "controls_diff";
+    vm.title = hasNonWhitespace(title) ? std::string(title)
+                                       : std::string("Control Bind Differences");
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& diff : diffs) {
+        if (!hasNonWhitespace(diff.key)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = diff.key;
+        row.title = diff.key;
+        if (!diff.baseBind.has_value() && diff.otherBind.has_value()) {
+            const std::string otherText = detail::formatControlBindSummary(*diff.otherBind);
+            row.badge = "Added";
+            row.subtitle = "<unbound> -> " + otherText;
+            row.value = otherText;
+            if (const std::string_view label = findControlLabel(diff.otherBind->primaryCommand);
+                !label.empty()) {
+                row.tooltip = std::string(label);
+                row.selected = true;
+            }
+            ++addedCount;
+        } else if (diff.baseBind.has_value() && !diff.otherBind.has_value()) {
+            const std::string baseText = detail::formatControlBindSummary(*diff.baseBind);
+            row.badge = "Removed";
+            row.subtitle = baseText + " -> <unbound>";
+            row.value = baseText;
+            if (const std::string_view label = findControlLabel(diff.baseBind->primaryCommand);
+                !label.empty()) {
+                row.tooltip = std::string(label);
+                row.selected = true;
+            }
+            ++removedCount;
+        } else {
+            const std::string baseText =
+                diff.baseBind.has_value() ? detail::formatControlBindSummary(*diff.baseBind)
+                                          : std::string{};
+            const std::string otherText =
+                diff.otherBind.has_value() ? detail::formatControlBindSummary(*diff.otherBind)
+                                           : std::string{};
+            row.badge = "Changed";
+            row.subtitle = baseText + " -> " + otherText;
+            row.value = otherText;
+            if (diff.otherBind.has_value()) {
+                if (const std::string_view label = findControlLabel(diff.otherBind->primaryCommand);
+                    !label.empty()) {
+                    row.tooltip = std::string(label);
+                    row.selected = true;
+                }
+            }
+            ++changedCount;
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Differences: " + std::to_string(vm.rows.size()));
+    if (!vm.rows.empty()) {
+        vm.summaryLines.push_back("Added: " + std::to_string(addedCount) +
+                                  ", Removed: " + std::to_string(removedCount) +
+                                  ", Changed: " + std::to_string(changedCount));
+    }
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
+struct LayoutDiffEntry {
+    std::string target;
+    std::optional<ActiveLayoutDirective> baseLayout;
+    std::optional<ActiveLayoutDirective> otherLayout;
+};
+
+inline ScreenViewModel buildLayoutsDiffView(
+    const std::vector<LayoutDiffEntry>& diffs,
+    std::string_view title = "Layout Differences") {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "layouts_diff";
+    vm.title = hasNonWhitespace(title) ? std::string(title)
+                                       : std::string("Layout Differences");
+
+    std::size_t addedCount = 0u;
+    std::size_t removedCount = 0u;
+    std::size_t changedCount = 0u;
+
+    for (const auto& diff : diffs) {
+        if (!hasNonWhitespace(diff.target)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = diff.target;
+        row.title = diff.target;
+        auto formatLayout = [](const ActiveLayoutDirective& l) {
+            return l.mode + " " + l.screenRef;
+        };
+        if (!diff.baseLayout.has_value() && diff.otherLayout.has_value()) {
+            const std::string otherText = formatLayout(*diff.otherLayout);
+            row.badge = "Added";
+            row.subtitle = "<unset> -> " + otherText;
+            row.value = otherText;
+            ++addedCount;
+        } else if (diff.baseLayout.has_value() && !diff.otherLayout.has_value()) {
+            const std::string baseText = formatLayout(*diff.baseLayout);
+            row.badge = "Removed";
+            row.subtitle = baseText + " -> <unset>";
+            row.value = baseText;
+            ++removedCount;
+        } else {
+            const std::string baseText =
+                diff.baseLayout.has_value() ? formatLayout(*diff.baseLayout) : std::string{};
+            const std::string otherText =
+                diff.otherLayout.has_value() ? formatLayout(*diff.otherLayout) : std::string{};
+            row.badge = "Changed";
+            row.subtitle = baseText + " -> " + otherText;
+            row.value = otherText;
+            ++changedCount;
+        }
+        if (const AuthenticLayoutEntry* known = findAuthenticLayout(diff.target)) {
+            row.tooltip = std::string(known->label);
+            row.selected = true;
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Differences: " + std::to_string(vm.rows.size()));
+    if (!vm.rows.empty()) {
+        vm.summaryLines.push_back("Added: " + std::to_string(addedCount) +
+                                  ", Removed: " + std::to_string(removedCount) +
+                                  ", Changed: " + std::to_string(changedCount));
+    }
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
 } // namespace pp::ui
