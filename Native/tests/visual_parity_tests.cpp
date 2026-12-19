@@ -10648,6 +10648,78 @@ void testScriptParserAndCommandSanitizationSynthetic() {
     check(xhair.scopeFovDeg == 30, "setscopefov parses valid integer arg");
 }
 
+void testWeatherRoundingAndDigestOverflowSynthetic() {
+    using namespace pp::visuals;
+
+    // stepWeatherState: huge dt, negative activeParticles, and extreme min/max/volume bounds.
+    WeatherElementSpec spec{};
+    spec.minElements = 10;
+    spec.maxElements = 200;
+    spec.minAddRate = 50;
+    spec.loopMinVolume = -3000;
+    spec.isWet = true;
+
+    WeatherSimulationState ws{};
+    ws.elapsedSec = std::numeric_limits<float>::max();
+    ws.precipitation = 1.0f;
+    ws.activeParticles = -100;
+    stepWeatherState(ws, &spec, 1e30f);
+    check(std::isfinite(ws.elapsedSec),
+          "stepWeatherState keeps elapsedSec finite on huge dt");
+    check(ws.activeParticles == spec.maxElements,
+          "stepWeatherState clamps activeParticles cleanly with huge dt and negative start");
+    check(ws.loopVolumeDb100 == 0,
+          "stepWeatherState reaches 0 dB attenuation at maxElements");
+
+    WeatherElementSpec extremeSpec{};
+    extremeSpec.minElements = -50;
+    extremeSpec.maxElements = std::numeric_limits<std::int32_t>::max();
+    extremeSpec.minAddRate = std::numeric_limits<std::int32_t>::max();
+    extremeSpec.loopMinVolume = std::numeric_limits<std::int32_t>::min();
+    WeatherSimulationState ws2{};
+    ws2.precipitation = 0.0f;
+    stepWeatherState(ws2, &extremeSpec, 1e30f);
+    check(ws2.activeParticles == 0 &&
+              ws2.loopVolumeDb100 == std::numeric_limits<std::int32_t>::min(),
+          "stepWeatherState handles INT32_MIN/INT32_MAX element and volume bounds");
+
+    // generateWeatherParticleBox: overflowing fallRate * dropRange and INT32_MAX intensityRange.
+    WeatherRenderDesc desc{};
+    desc.active = true;
+    desc.isSprite = false;
+    desc.activeParticles = 8;
+    desc.boxSizeMeters = 25.0f;
+    desc.fallRateMps = 1e25f;
+    desc.dropRange = 1e25f;
+    desc.minLengthMeters = 0.2f;
+    desc.maxLengthMeters = 0.8f;
+    desc.intensityRange = std::numeric_limits<std::int32_t>::max();
+    const auto particles = generateWeatherParticleBox(desc, {0.0f, 0.0f, 0.0f}, 0x12345678u);
+    check(particles.size() == 8u, "generateWeatherParticleBox emits requested count");
+    bool allFinite = true;
+    for (const auto& p : particles) {
+        if (!std::isfinite(p.headPos[0]) || !std::isfinite(p.headPos[1]) ||
+            !std::isfinite(p.headPos[2])) {
+            allFinite = false;
+            break;
+        }
+    }
+    check(allFinite,
+          "generateWeatherParticleBox stays finite on overflowing fallShift and INT32_MAX intensityRange");
+
+    // draw_batcher.hpp detail::fnv1aMixFloatQ: distinguish huge finite +/- floats from NaN.
+    std::uint64_t hPos = 14695981039346656037ULL;
+    std::uint64_t hNeg = 14695981039346656037ULL;
+    std::uint64_t hNan = 14695981039346656037ULL;
+    std::uint64_t hOk  = 14695981039346656037ULL;
+    detail::fnv1aMixFloatQ(hPos, 1e20f);
+    detail::fnv1aMixFloatQ(hNeg, -1e20f);
+    detail::fnv1aMixFloatQ(hNan, std::numeric_limits<float>::quiet_NaN());
+    detail::fnv1aMixFloatQ(hOk, 123.456f);
+    check(hPos != hNeg && hPos != hNan && hNeg != hNan && hOk != hNan,
+          "fnv1aMixFloatQ saturates huge finite floats distinctly from NaN");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -10775,6 +10847,7 @@ int main(int argc, char** argv) {
         testFloraRoutingParitySynthetic();
         testMaterialTagDrawStatePropagationSynthetic();
         testScriptParserAndCommandSanitizationSynthetic();
+        testWeatherRoundingAndDigestOverflowSynthetic();
     }
 
     if (g_failures != 0) {

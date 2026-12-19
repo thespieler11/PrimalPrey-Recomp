@@ -1326,9 +1326,18 @@ inline void fnv1aMixString(std::uint64_t& hash, std::string_view s) noexcept {
 // Quantize floats to 1e-4 so minor FP formatting/rounding noise doesn't mask real drift,
 // while preserving strict sensitivity to visual state changes.
 inline void fnv1aMixFloatQ(std::uint64_t& hash, float v) noexcept {
-    const std::int64_t q = std::isfinite(v)
-        ? static_cast<std::int64_t>(std::llround(static_cast<double>(v) * 10000.0))
-        : 0x7FFFFFFFFFFFFFFFLL;
+    constexpr double kMaxSafeScaled = 9.0e18;
+    std::int64_t q = 0x7FFFFFFFFFFFFFFFLL;
+    if (std::isfinite(v)) {
+        const double scaled = static_cast<double>(v) * 10000.0;
+        if (scaled >= kMaxSafeScaled) {
+            q = 0x7FFFFFFFFFFFFFFELL;
+        } else if (scaled <= -kMaxSafeScaled) {
+            q = -0x7FFFFFFFFFFFFFFELL;
+        } else {
+            q = static_cast<std::int64_t>(std::llround(scaled));
+        }
+    }
     fnv1aMixU64(hash, static_cast<std::uint64_t>(q));
 }
 

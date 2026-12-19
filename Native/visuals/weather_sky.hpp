@@ -584,7 +584,8 @@ inline void stepWeatherState(WeatherSimulationState& state,
                              const WeatherElementSpec* activeSpec,
                              float dtSec) noexcept {
     const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
-    state.elapsedSec = std::isfinite(state.elapsedSec) ? (state.elapsedSec + dt) : dt;
+    const float nextElapsed = std::isfinite(state.elapsedSec) ? (state.elapsedSec + dt) : dt;
+    state.elapsedSec = std::isfinite(nextElapsed) ? nextElapsed : std::numeric_limits<float>::max();
     state.precipitation = std::isfinite(state.precipitation)
         ? std::clamp(state.precipitation, 0.0f, 1.0f)
         : 0.0f;
@@ -612,26 +613,39 @@ inline void stepWeatherState(WeatherSimulationState& state,
         state.loopVolumeDb100 = activeSpec->loopMinVolume;
         state.wetSurface = false;
     } else {
-        const float span = static_cast<float>(std::max(0, activeSpec->maxElements - activeSpec->minElements));
-        const std::int32_t target = activeSpec->minElements + static_cast<std::int32_t>(std::lround(span * state.precipitation));
+        const std::int32_t minElems = std::max(0, activeSpec->minElements);
+        const std::int32_t maxElems = std::max(0, activeSpec->maxElements);
+        const double span = static_cast<double>(std::max(0, maxElems - minElems));
+        const double rawTarget = static_cast<double>(minElems) + span * static_cast<double>(state.precipitation);
+        const std::int32_t target = static_cast<std::int32_t>(std::lround(std::clamp(
+            rawTarget, 0.0, static_cast<double>(maxElems))));
         if (activeSpec->minAddRate > 0 && dt > 0.0f) {
-            const std::int32_t maxStep = std::max(1, static_cast<std::int32_t>(std::lround(activeSpec->minAddRate * dt)));
-            if (state.activeParticles < target) {
-                state.activeParticles = std::min(target, state.activeParticles + maxStep);
-            } else if (state.activeParticles > target) {
-                state.activeParticles = std::max(target, state.activeParticles - maxStep);
+            const double rawStep = static_cast<double>(activeSpec->minAddRate) * static_cast<double>(dt);
+            const std::int64_t maxStep = std::isfinite(rawStep)
+                ? static_cast<std::int64_t>(std::lround(std::clamp(
+                      rawStep, 1.0, static_cast<double>(std::numeric_limits<std::int32_t>::max()))))
+                : static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max());
+            const std::int64_t cur = static_cast<std::int64_t>(state.activeParticles);
+            const std::int64_t tgt = static_cast<std::int64_t>(target);
+            if (cur < tgt) {
+                state.activeParticles = static_cast<std::int32_t>(std::min(tgt, cur + maxStep));
+            } else if (cur > tgt) {
+                state.activeParticles = static_cast<std::int32_t>(std::max(tgt, cur - maxStep));
             }
         } else {
             state.activeParticles = target;
         }
-        state.activeParticles = std::clamp(state.activeParticles, 0, activeSpec->maxElements);
+        state.activeParticles = std::clamp(state.activeParticles, 0, maxElems);
 
-        const float frac = (activeSpec->maxElements > 0)
-            ? static_cast<float>(state.activeParticles) / static_cast<float>(activeSpec->maxElements)
-            : 0.0f;
+        const double frac = (maxElems > 0)
+            ? std::clamp(static_cast<double>(state.activeParticles) / static_cast<double>(maxElems), 0.0, 1.0)
+            : 0.0;
         // Linear interpolation between LoopMinVolume (at 0 elements) and 0 (at max elements).
-        state.loopVolumeDb100 = static_cast<std::int32_t>(
-            std::lround(static_cast<float>(activeSpec->loopMinVolume) * (1.0f - frac)));
+        const double rawVol = static_cast<double>(activeSpec->loopMinVolume) * (1.0 - frac);
+        state.loopVolumeDb100 = static_cast<std::int32_t>(std::lround(std::clamp(
+            rawVol,
+            static_cast<double>(std::numeric_limits<std::int32_t>::min()),
+            static_cast<double>(std::numeric_limits<std::int32_t>::max()))));
         state.wetSurface = activeSpec->isWet;
     }
 
@@ -832,7 +846,8 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
     const float minLen = nonNegFinite(desc.minLengthMeters);
     const float maxLen = std::max(minLen, nonNegFinite(desc.maxLengthMeters));
     const float box = desc.boxSizeMeters;
-    const float fallShift = nonNegFinite(desc.fallRateMps) * nonNegFinite(desc.dropRange);
+    const float rawFallShift = nonNegFinite(desc.fallRateMps) * nonNegFinite(desc.dropRange);
+    const float fallShift = std::isfinite(rawFallShift) ? rawFallShift : 0.0f;
     const float driftX = safeFinite(desc.driftXZ[0]);
     const float driftZ = safeFinite(desc.driftXZ[1]);
     const float slopeX = safeFinite(desc.streakSlopeXZ[0]);
@@ -857,7 +872,10 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
 
         const std::int32_t range = std::max(0, desc.intensityRange);
         const std::int32_t delta = (range > 0)
-            ? static_cast<std::int32_t>(std::lround((uInt * 2.0f - 1.0f) * static_cast<float>(range)))
+            ? static_cast<std::int32_t>(std::lround(std::clamp(
+                  (static_cast<double>(uInt) * 2.0 - 1.0) * static_cast<double>(range),
+                  -static_cast<double>(range),
+                  static_cast<double>(range))))
             : 0;
         inst.headRgba = {
             detail::clampRgbDelta(desc.lineHeadRgb[0], delta),
