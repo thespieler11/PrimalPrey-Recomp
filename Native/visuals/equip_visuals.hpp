@@ -635,4 +635,74 @@ struct ShrinkArcVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Verified shared weapon/equipment HUD bar meter & reload completion parity
+//   - SDECrosshair::vtable[6]  (0x0043F7E0, vt=0x005C1B30): returns 10 (0xa).
+//   - SDECrosshair::vtable[13] (0x004400E9): ([this + 0x14] & 1) != 0.
+//   - SDECrosshair::vtable[7]  (0x00441880): [this + 0xa4] = arg.
+//   - SDECrosshair::vtable[9]  (0x004418A0): [this + 0xa8] = arg.
+//   - SDEBinoc/SDW*::vtable[6] (0x0045F194):
+//       if ([this+0x174] == 1) return max(0, [this+0x170]);
+//       return (int)([this+0x138] * 10.0f); // 0x005C0FBC
+//   - SDEBinoc/SDW*::vtable[19] (0x00462A79):
+//       [this+0x188] &= ~2u;
+//       if ([this+0x170] >= [this+0x16c]) return 1;
+//       [this+0x160] = 0; return 0;
+// ---------------------------------------------------------------------------
+inline constexpr std::int32_t kStockCrosshairBarSlotCount = 10;     // 0x0043F7EE (0xa)
+inline constexpr float kStockEquipBarChargeScale = 10.0f;           // 0x005C0FBC (xref 0x0045F1DB)
+inline constexpr std::uint32_t kStockEquipReloadActiveFlag = 0x2u;  // 0x00462A90 (and ~2u)
+
+struct EquipBarMeterInput {
+    std::int32_t displayMode = 0;   // [this+0x174] (1 = discrete count, else charge * 10)
+    std::int32_t currentCount = 0;  // [this+0x170]
+    float chargeLevel = 0.0f;       // [this+0x138]
+};
+
+inline std::int32_t computeEquipBarLevel(const EquipBarMeterInput& in) noexcept {
+    if (in.displayMode == 1) {
+        return (in.currentCount > 0) ? in.currentCount : 0;
+    }
+    return static_cast<std::int32_t>(in.chargeLevel * kStockEquipBarChargeScale);
+}
+
+struct EquipReloadFinishInput {
+    std::uint32_t flags = 0;        // [this+0x188]
+    std::int32_t currentCount = 0;  // [this+0x170]
+    std::int32_t maxCount = 0;      // [this+0x16c]
+    std::int32_t state = 0;         // [this+0x160]
+};
+
+struct EquipReloadFinishResult {
+    std::uint32_t flags = 0;
+    std::int32_t state = 0;
+    bool isFull = false;
+};
+
+inline EquipReloadFinishResult finishEquipReloadOrUse(const EquipReloadFinishInput& in) noexcept {
+    EquipReloadFinishResult out{};
+    out.flags = in.flags & ~kStockEquipReloadActiveFlag;
+    if (in.currentCount >= in.maxCount) {
+        out.state = in.state;
+        out.isFull = true;
+    } else {
+        out.state = 0;
+        out.isFull = false;
+    }
+    return out;
+}
+
+// Mirrors SDECrosshair::vtable[13] (0x004400E9) bitfield enable check.
+inline bool isCrosshairFlagsEnabled(std::uint32_t crosshairFlags) noexcept {
+    return (crosshairFlags & 1u) != 0u;
+}
+
+struct CrosshairSlotPair {
+    std::uint32_t slotA = 0; // [this+0xa4] via SDECrosshair::vtable[7] (0x00441880)
+    std::uint32_t slotB = 0; // [this+0xa8] via SDECrosshair::vtable[9] (0x004418A0)
+
+    void setSlotA(std::uint32_t value) noexcept { slotA = value; }
+    void setSlotB(std::uint32_t value) noexcept { slotB = value; }
+};
+
 } // namespace pp::visuals

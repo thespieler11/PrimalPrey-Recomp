@@ -6204,6 +6204,44 @@ void testDinoTickDamageAndCommandsSynthetic() {
           "dino command classifier matches verified vtable[8] strings");
 }
 
+void testEquipBarMeterAndCrosshairVtableSynthetic() {
+    using namespace pp::visuals;
+
+    // SDECrosshair::vtable[6] (0x0043F7E0) max bar slots == 10
+    check(kStockCrosshairBarSlotCount == 10,
+          "crosshair max bar slots matches verified vtable[6] constant 10");
+
+    // SDEBinoc/SDW*::vtable[6] (0x0045F194) bar level getter
+    check(computeEquipBarLevel({1, 6, 0.25f}) == 6,
+          "equip bar level returns discrete count when displayMode==1");
+    check(computeEquipBarLevel({1, -3, 0.9f}) == 0,
+          "equip bar level clamps negative discrete count to 0");
+    check(computeEquipBarLevel({0, 4, 0.75f}) == 7,
+          "equip bar level truncates chargeLevel * 10.0f when displayMode!=1");
+    check(computeEquipBarLevel({2, 0, 1.0f}) == 10,
+          "equip bar level scales full chargeLevel to 10");
+
+    // SDEBinoc/SDW*::vtable[19] (0x00462A79) reload/use completion
+    const auto fullRes = finishEquipReloadOrUse({0x7u, 5, 5, 3});
+    check(fullRes.isFull && fullRes.flags == 0x5u && fullRes.state == 3,
+          "equip reload finish clears bit 1 and preserves state when full");
+    const auto partialRes = finishEquipReloadOrUse({0x3u, 2, 5, 4});
+    check(!partialRes.isFull && partialRes.flags == 0x1u && partialRes.state == 0,
+          "equip reload finish clears bit 1 and resets state when below max");
+
+    // SDECrosshair::vtable[13] (0x004400E9) enable flag check
+    check(isCrosshairFlagsEnabled(0x1u) && isCrosshairFlagsEnabled(0x5u) &&
+              !isCrosshairFlagsEnabled(0x0u) && !isCrosshairFlagsEnabled(0x2u),
+          "crosshair enable check matches vtable[13] bit-0 mask");
+
+    // SDECrosshair::vtable[7]/[9] (0x00441880 / 0x004418A0) slot setters
+    CrosshairSlotPair slots{};
+    slots.setSlotA(0x1234u);
+    slots.setSlotB(0x5678u);
+    check(slots.slotA == 0x1234u && slots.slotB == 0x5678u,
+          "crosshair slot pair setters match vtable[7]/[9] offsets");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6298,6 +6336,7 @@ int main(int argc, char** argv) {
         testDinoVocalTimerAndLookTrackSynthetic();
         testDinoSpeciesSkinSwapAndStatsSynthetic();
         testDinoTickDamageAndCommandsSynthetic();
+        testEquipBarMeterAndCrosshairVtableSynthetic();
     }
 
     if (g_failures != 0) {
