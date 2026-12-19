@@ -61,6 +61,16 @@ bool hasHexPrefix(std::string_view tok) noexcept {
     return tok.size() >= 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X');
 }
 
+std::string_view trimAscii(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
 std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
     if (const auto* d = std::get_if<double>(&f.value)) {
         const float v = static_cast<float>(*d);
@@ -70,19 +80,8 @@ std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
         return static_cast<float>(*i);
     }
     if (const auto* s = std::get_if<std::string>(&f.value)) {
-        std::size_t start = 0;
-        std::size_t endIdx = s->size();
-        while (start < endIdx && std::isspace(static_cast<unsigned char>((*s)[start]))) {
-            ++start;
-        }
-        while (endIdx > start && std::isspace(static_cast<unsigned char>((*s)[endIdx - 1]))) {
-            --endIdx;
-        }
-        if (start == endIdx) {
-            return std::nullopt;
-        }
-        const std::string_view trimmed(s->data() + start, endIdx - start);
-        if (hasHexPrefix(trimmed)) {
+        const std::string_view trimmed = trimAscii(*s);
+        if (trimmed.empty() || hasHexPrefix(trimmed)) {
             return std::nullopt;
         }
         const std::string copy(trimmed);
@@ -174,16 +173,6 @@ std::string normalizeSoundGroup(std::string_view key) {
         g.pop_back();
     }
     return g;
-}
-
-std::string_view trimAscii(std::string_view s) {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
-        s.remove_prefix(1);
-    }
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
-        s.remove_suffix(1);
-    }
-    return s;
 }
 
 void applyEquipFields(EquipAudioEntry& entry, const pp::sss::Object& obj) {

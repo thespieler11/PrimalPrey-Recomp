@@ -2983,3 +2983,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2741`: Release x64 succeeded cleanly (`Exit=0`, `5.87s`).
   - Full CTest `2742`: `82/82` passed (`100%`, `21.18 sec`, `Exit=0`).
+
+## Turn 176 — Optics & Audio Parser Symmetry Hardening
+- **Changed**:
+  - `Native/hud/hud_optics.cpp`:
+    - Added `trimAscii()` helper and updated `parseBoolInt()` and `parseInt()` to trim leading/trailing ASCII whitespace before matching/parsing.
+    - Updated `parseInt()` to accept optional leading `'+'` sign in addition to `'-'` (matching `sound_runtime.cpp`'s `parseIntToken`), while rejecting empty, sign-only, non-digit, and `INT32` overflow/underflow values.
+  - `Native/audio/script_audio.cpp`:
+    - Moved `trimAscii()` above `fieldAsFloat()` and reused it instead of duplicating inline whitespace trimming.
+  - `Native/audio/weather_audio.cpp`:
+    - Trimmed parent names on multi-level inheritance hops in `parseWeatherAudioConfig()` for symmetry with the first inheritance hop.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 7 regression assertions covering `OpticsState` `cl_scopeindex` / `setbinoc` / `setscope` leading `'+'` sign, bare sign, `yes`/`no`, `INT32` overflow rejection, and multi-level `parseWeatherAudioConfig()` parent inheritance.
+- **Verification**:
+  - Build `2743` / `2745`: Release x64 succeeded cleanly; full CTest `2744` / `2746` caught SSS fixture syntax issues in the new test (`object Name:Parent { set ... }`).
+  - Build `2747`: Release x64 succeeded cleanly (`Exit=0`, `6.09s`).
+  - Full CTest `2748`: `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).

@@ -289,7 +289,7 @@ WeatherAudioConfig parseWeatherAudioConfig(const pp::sss::Document& doc) {
             if (pColon == std::string::npos) {
                 break;
             }
-            curParent = toLowerAscii(it->second->name.substr(pColon + 1));
+            curParent = toLowerAscii(trimAscii(std::string_view(it->second->name).substr(pColon + 1)));
         }
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
             applyElementFields(elem, **it);

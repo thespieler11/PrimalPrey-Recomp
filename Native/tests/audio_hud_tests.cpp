@@ -10378,6 +10378,52 @@ object HexDino
                           crEmpty[2] == "b",
                       "BitmapFontAtlas::wrapLines preserves blank bare-CR lines");
             }
+
+            // Optics parseInt/parseBoolInt sign/whitespace symmetry & weather multi-level parent trim.
+            {
+                pp::hud::OpticsState op;
+                std::string msg;
+                check(op.executeConsoleCommand("cl_scopeindex +2", &msg) &&
+                          op.scopeIndex() == 2,
+                      "OpticsState cl_scopeindex accepts leading '+' sign");
+                check(!op.executeConsoleCommand("cl_scopeindex +", &msg),
+                      "OpticsState cl_scopeindex rejects bare '+' sign");
+                check(!op.executeConsoleCommand("cl_scopeindex -", &msg),
+                      "OpticsState cl_scopeindex rejects bare '-' sign");
+                check(!op.executeConsoleCommand("cl_scopeindex 2147483648", &msg),
+                      "OpticsState cl_scopeindex rejects INT32 overflow");
+                check(op.executeConsoleCommand("setbinoc yes no", &msg) &&
+                          op.isBinocActive() && !op.isNightVisionActive(),
+                      "OpticsState setbinoc accepts yes/no");
+                check(!op.executeConsoleCommand("setscope 1 +2147483648", &msg),
+                      "OpticsState setscope rejects +INT32 overflow");
+
+                const std::string weatherSss =
+                    "object WeatherBase\n"
+                    "{\n"
+                    "    set LoopSound \"Ambient:rain01\"\n"
+                    "    set LoopMinVolume -2000\n"
+                    "    set MinElements 0\n"
+                    "    set MaxElements 10\n"
+                    "}\n"
+                    "object WeatherMid:WeatherBase\n"
+                    "{\n"
+                    "    set IsWet 1\n"
+                    "}\n"
+                    "object WeatherElementRain:WeatherMid\n"
+                    "{\n"
+                    "    set MaxElements 20\n"
+                    "}\n";
+                const auto wdoc = pp::sss::parse(weatherSss);
+                const auto wcfg = pp::audio::parseWeatherAudioConfig(wdoc);
+                const auto* rain = wcfg.findElement("WeatherElementRain");
+                check(rain != nullptr &&
+                          rain->loopSoundStem == "rain01" &&
+                          rain->loopMinVolumeMb == -2000 &&
+                          rain->isWet &&
+                          rain->maxElements == 20,
+                      "parseWeatherAudioConfig trims multi-level parent names");
+            }
         }
     }
 }

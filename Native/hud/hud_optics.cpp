@@ -38,14 +38,26 @@ std::vector<std::string> splitTokens(std::string_view s) {
     return tokens;
 }
 
+std::string_view trimAscii(std::string_view s) noexcept {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
 bool parseBoolInt(std::string_view token, bool& out) noexcept {
     // Accepts "yes"/"no" to match SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4).
-    const std::string lower = toLowerAscii(token);
-    if (token == "1" || lower == "true" || lower == "on" || lower == "yes") {
+    const std::string_view trimmed = trimAscii(token);
+    if (trimmed.empty()) return false;
+    const std::string lower = toLowerAscii(trimmed);
+    if (trimmed == "1" || lower == "true" || lower == "on" || lower == "yes") {
         out = true;
         return true;
     }
-    if (token == "0" || lower == "false" || lower == "off" || lower == "no") {
+    if (trimmed == "0" || lower == "false" || lower == "off" || lower == "no") {
         out = false;
         return true;
     }
@@ -53,11 +65,12 @@ bool parseBoolInt(std::string_view token, bool& out) noexcept {
 }
 
 bool parseInt(std::string_view token, int& out) noexcept {
+    token = trimAscii(token);
     if (token.empty()) return false;
     std::size_t i = 0;
     bool neg = false;
-    if (token[0] == '-') {
-        neg = true;
+    if (token[0] == '-' || token[0] == '+') {
+        neg = (token[0] == '-');
         i = 1;
     }
     if (i >= token.size()) return false;
