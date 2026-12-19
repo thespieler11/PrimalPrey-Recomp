@@ -637,6 +637,10 @@ struct GameConfig {
     //   snd_music        VA 0x00602470
     //   ambient_animals  VA 0x005F4EAC (also ambientanimals 0x005F04A4)
     //   gfx_fastscopes   VA 0x0060024C
+    //   snd_3dresolution VA 0x00602408
+    //   snd_3dsoftware   VA 0x0060241C
+    //   inp_aiming_nload VA 0x006095B4
+    //   inp_slope        VA 0x00609680
     SaveScript script;
 
     std::string lastHunter() const {
@@ -728,6 +732,30 @@ struct GameConfig {
     }
     void setFastScopesEnabled(bool enabled) {
         upsertSetInt(script, "gfx_fastscopes", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> sound3DResolution() const {
+        return getLastSetInt(script, "snd_3dresolution");
+    }
+    void setSound3DResolution(std::int32_t resolution) {
+        upsertSetInt(script, "snd_3dresolution", resolution, false);
+    }
+    std::optional<std::int32_t> sound3DSoftware() const {
+        return getLastSetInt(script, "snd_3dsoftware");
+    }
+    void setSound3DSoftware(bool enabled) {
+        upsertSetInt(script, "snd_3dsoftware", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> inputAimingNoLoad() const {
+        return getLastSetInt(script, "inp_aiming_nload");
+    }
+    void setInputAimingNoLoad(bool enabled) {
+        upsertSetInt(script, "inp_aiming_nload", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> inputSlopeEnabled() const {
+        return getLastSetInt(script, "inp_slope");
+    }
+    void setInputSlopeEnabled(bool enabled) {
+        upsertSetInt(script, "inp_slope", enabled ? 1 : 0, false);
     }
 };
 

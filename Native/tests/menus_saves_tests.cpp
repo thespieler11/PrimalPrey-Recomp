@@ -2008,7 +2008,7 @@ void testMenuControllerAndSettings() {
                     !loaded.autoReloadEnabled,
                 "settings cvars round-trip through config.cfg");
     const auto settingsVm = buildSettingsView(loaded);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 13u &&
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 17u &&
                     settingsVm.findRow("cl_fov")->value == "75" &&
                     settingsVm.findRow("game_autoreload")->value == "Off" &&
                     settingsVm.findRow("interfacemusic")->value == "On" &&
@@ -2016,7 +2016,11 @@ void testMenuControllerAndSettings() {
                     settingsVm.findRow("snd_3denabled")->value == "On" &&
                     settingsVm.findRow("snd_music")->value == "On" &&
                     settingsVm.findRow("ambient_animals")->value == "On" &&
-                    settingsVm.findRow("gfx_fastscopes")->value == "Off",
+                    settingsVm.findRow("gfx_fastscopes")->value == "Off" &&
+                    settingsVm.findRow("snd_3dresolution")->value == "0" &&
+                    settingsVm.findRow("snd_3dsoftware")->value == "Off" &&
+                    settingsVm.findRow("inp_aiming_nload")->value == "Off" &&
+                    settingsVm.findRow("inp_slope")->value == "On",
                 "settings view-model reflects loaded cvars");
 
     // Disabled MainMenu action before profile exists.
@@ -3634,7 +3638,7 @@ void testMenuControllerAllScreensWithoutProfile() {
 
     const SettingsSnapshot defaults;
     const auto settingsVm = buildSettingsView(defaults);
-    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 13u,
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 17u,
                 "Settings view valid without profile");
 }
 
@@ -6903,6 +6907,48 @@ void testControlsViewAndMenuConfigCvars() {
                     avVmOn.findRow("ambient_animals")->tooltip == kSetAmbientAnimalsOnTip &&
                     avVmOn.findRow("gfx_fastscopes")->value == "Off",
                 "settings view: on tooltips and fast scopes Off");
+
+    // 4) GameConfig snd_3dresolution / snd_3dsoftware / inp_aiming_nload / inp_slope round-trip.
+    GameConfig extCfg;
+    pp::require(!extCfg.sound3DResolution().has_value() && !extCfg.sound3DSoftware().has_value() &&
+                    !extCfg.inputAimingNoLoad().has_value() && !extCfg.inputSlopeEnabled().has_value(),
+                "game config: extended audio/input cvars default to unset");
+    extCfg.setSound3DResolution(2);
+    extCfg.setSound3DSoftware(true);
+    extCfg.setInputAimingNoLoad(true);
+    extCfg.setInputSlopeEnabled(false);
+    store.saveConfig(extCfg);
+    const GameConfig extLoaded = store.loadConfig();
+    pp::require(extLoaded.sound3DResolution() == 2 && extLoaded.sound3DSoftware() == 1 &&
+                    extLoaded.inputAimingNoLoad() == 1 && extLoaded.inputSlopeEnabled() == 0,
+                "game config: snd_3dresolution/snd_3dsoftware/inp_aiming_nload/inp_slope round-trip");
+
+    SettingsSnapshot extSnap = toSettingsSnapshot(extLoaded);
+    pp::require(extSnap.sound3DResolution == 2 && extSnap.sound3DSoftware &&
+                    extSnap.inputAimingNoLoad && !extSnap.inputSlopeEnabled,
+                "settings snapshot: reads extended audio/input cvars");
+    const auto extVm = buildSettingsView(extSnap);
+    pp::require(extVm.findRow("snd_3dresolution")->value == "2" &&
+                    extVm.findRow("snd_3dsoftware")->value == "On" &&
+                    extVm.findRow("inp_aiming_nload")->value == "On" &&
+                    extVm.findRow("inp_slope")->value == "Off",
+                "settings view: extended audio/input cvars rendered");
+
+    extSnap.sound3DResolution = 1;
+    extSnap.sound3DSoftware = false;
+    extSnap.inputAimingNoLoad = false;
+    extSnap.inputSlopeEnabled = true;
+    GameConfig extCfgDefaulted;
+    applySettingsSnapshot(extCfgDefaulted, extSnap);
+    pp::require(extCfgDefaulted.sound3DResolution() == 1 && extCfgDefaulted.sound3DSoftware() == 0 &&
+                    extCfgDefaulted.inputAimingNoLoad() == 0 && extCfgDefaulted.inputSlopeEnabled() == 1,
+                "settings snapshot: applySettingsSnapshot writes extended audio/input cvars");
+    const auto extVm2 = buildSettingsView(toSettingsSnapshot(extCfgDefaulted));
+    pp::require(extVm2.findRow("snd_3dresolution")->value == "1" &&
+                    extVm2.findRow("snd_3dsoftware")->value == "Off" &&
+                    extVm2.findRow("inp_aiming_nload")->value == "Off" &&
+                    extVm2.findRow("inp_slope")->value == "On",
+                "settings view: extended audio/input cvars updated");
 }
 
 int main(int argc, char** argv) {

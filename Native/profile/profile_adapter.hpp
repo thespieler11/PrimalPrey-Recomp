@@ -470,6 +470,10 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.soundMusicEnabled()) s.soundMusicEnabled = (*v != 0);
     if (auto v = cfg.ambientAnimalsEnabled()) s.ambientAnimalsEnabled = (*v != 0);
     if (auto v = cfg.fastScopesEnabled()) s.fastScopesEnabled = (*v != 0);
+    if (auto v = cfg.sound3DResolution()) s.sound3DResolution = *v;
+    if (auto v = cfg.sound3DSoftware()) s.sound3DSoftware = (*v != 0);
+    if (auto v = cfg.inputAimingNoLoad()) s.inputAimingNoLoad = (*v != 0);
+    if (auto v = cfg.inputSlopeEnabled()) s.inputSlopeEnabled = (*v != 0);
     return s;
 }
 
@@ -493,6 +497,10 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setSoundMusicEnabled(s.soundMusicEnabled);
     cfg.setAmbientAnimalsEnabled(s.ambientAnimalsEnabled);
     cfg.setFastScopesEnabled(s.fastScopesEnabled);
+    cfg.setSound3DResolution(s.sound3DResolution);
+    cfg.setSound3DSoftware(s.sound3DSoftware);
+    cfg.setInputAimingNoLoad(s.inputAimingNoLoad);
+    cfg.setInputSlopeEnabled(s.inputSlopeEnabled);
 }
 
 } // namespace pp::profile

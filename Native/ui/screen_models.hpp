@@ -987,6 +987,10 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 //   0x00602470  snd_music
 //   0x005F4EAC  ambient_animals (also ambientanimals 0x005F04A4)
 //   0x0060024C  gfx_fastscopes
+//   0x00602408  snd_3dresolution
+//   0x0060241C  snd_3dsoftware
+//   0x006095B4  inp_aiming_nload
+//   0x00609680  inp_slope
 struct SettingsSnapshot {
     std::string lastHunter;
     std::string lastMission;
@@ -1003,6 +1007,12 @@ struct SettingsSnapshot {
     bool soundMusicEnabled = true;
     bool ambientAnimalsEnabled = true;
     bool fastScopesEnabled = false;
+    // PLACEHOLDER: pending PrimalPrey.exe parity for default values of
+    // snd_3dresolution, snd_3dsoftware, inp_aiming_nload, and inp_slope.
+    std::int32_t sound3DResolution = 0;
+    bool sound3DSoftware = false;
+    bool inputAimingNoLoad = false;
+    bool inputSlopeEnabled = true;
 };
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
@@ -1088,6 +1098,45 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
         fastScopesRow.selectable = true;
         fastScopesRow.selected = s.fastScopesEnabled;
         vm.rows.push_back(std::move(fastScopesRow));
+    }
+    {
+        ScreenRow sound3DResRow;
+        sound3DResRow.id = "snd_3dresolution";
+        sound3DResRow.title = "3D Sound Resolution";
+        sound3DResRow.subtitle = "3D audio spatialization resolution";
+        sound3DResRow.value = std::to_string(s.sound3DResolution);
+        sound3DResRow.selectable = true;
+        vm.rows.push_back(std::move(sound3DResRow));
+    }
+    {
+        ScreenRow sound3DSwRow;
+        sound3DSwRow.id = "snd_3dsoftware";
+        sound3DSwRow.title = "Software 3D Sound";
+        sound3DSwRow.subtitle = "Use software 3D audio mixing";
+        sound3DSwRow.value = s.sound3DSoftware ? "On" : "Off";
+        sound3DSwRow.selectable = true;
+        sound3DSwRow.selected = s.sound3DSoftware;
+        vm.rows.push_back(std::move(sound3DSwRow));
+    }
+    {
+        ScreenRow aimingNoLoadRow;
+        aimingNoLoadRow.id = "inp_aiming_nload";
+        aimingNoLoadRow.title = "Aiming No-Load";
+        aimingNoLoadRow.subtitle = "Disable aiming input load delay";
+        aimingNoLoadRow.value = s.inputAimingNoLoad ? "On" : "Off";
+        aimingNoLoadRow.selectable = true;
+        aimingNoLoadRow.selected = s.inputAimingNoLoad;
+        vm.rows.push_back(std::move(aimingNoLoadRow));
+    }
+    {
+        ScreenRow slopeRow;
+        slopeRow.id = "inp_slope";
+        slopeRow.title = "Input Slope";
+        slopeRow.subtitle = "Apply input slope sensitivity curve";
+        slopeRow.value = s.inputSlopeEnabled ? "On" : "Off";
+        slopeRow.selectable = true;
+        slopeRow.selected = s.inputSlopeEnabled;
+        vm.rows.push_back(std::move(slopeRow));
     }
 
     vm.actions.push_back({"save_settings", "Save Settings", true, std::nullopt, {},
