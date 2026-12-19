@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace pp::audio {
@@ -22,6 +23,26 @@ float clamp01(float v) noexcept {
     if (!(v > 0.0f)) return 0.0f;
     if (v > 1.0f) return 1.0f;
     return v;
+}
+
+SpatialSoundParams sanitizeSpatialParams(SpatialSoundParams p) noexcept {
+    p.position.x = std::isfinite(p.position.x) ? p.position.x : 0.0f;
+    p.position.y = std::isfinite(p.position.y) ? p.position.y : 0.0f;
+    p.position.z = std::isfinite(p.position.z) ? p.position.z : 0.0f;
+    p.baseGain = (std::isfinite(p.baseGain) && p.baseGain > 0.0f) ? p.baseGain : 0.0f;
+    p.minDistance = (std::isfinite(p.minDistance) && p.minDistance > 0.0f)
+                        ? p.minDistance
+                        : kSoundDefaultMinDistance;
+    if (!std::isfinite(p.maxDistance) || !(p.maxDistance > p.minDistance)) {
+        const float nextMin =
+            std::nextafter(p.minDistance, std::numeric_limits<float>::infinity());
+        const float fallback = std::max(kSoundDefaultMaxDistance, p.minDistance + 1.0f);
+        p.maxDistance = std::isfinite(nextMin) ? std::max(fallback, nextMin) : p.minDistance;
+    }
+    p.rolloffFactor = (std::isfinite(p.rolloffFactor) && p.rolloffFactor > 0.0f)
+                          ? p.rolloffFactor
+                          : 1.0f;
+    return p;
 }
 
 } // namespace
@@ -109,24 +130,7 @@ void ScheduledSoundQueue::schedule(std::string_view cueId,
     ev.delayRemainingSec = (std::isfinite(delaySec) && delaySec > 0.0) ? delaySec : 0.0;
     ev.cueId.assign(cueId.data(), cueId.size());
     ev.fallbackCategory = fallbackCategory;
-    ev.params = params;
-    ev.params.position.x = std::isfinite(ev.params.position.x) ? ev.params.position.x : 0.0f;
-    ev.params.position.y = std::isfinite(ev.params.position.y) ? ev.params.position.y : 0.0f;
-    ev.params.position.z = std::isfinite(ev.params.position.z) ? ev.params.position.z : 0.0f;
-    ev.params.baseGain = (std::isfinite(ev.params.baseGain) && ev.params.baseGain > 0.0f)
-                             ? ev.params.baseGain
-                             : 0.0f;
-    ev.params.minDistance = (std::isfinite(ev.params.minDistance) && ev.params.minDistance > 0.0f)
-                                ? ev.params.minDistance
-                                : kSoundDefaultMinDistance;
-    ev.params.maxDistance = (std::isfinite(ev.params.maxDistance) &&
-                             ev.params.maxDistance > ev.params.minDistance)
-                                ? ev.params.maxDistance
-                                : std::max(kSoundDefaultMaxDistance, ev.params.minDistance + 1.0f);
-    ev.params.rolloffFactor = (std::isfinite(ev.params.rolloffFactor) &&
-                               ev.params.rolloffFactor > 0.0f)
-                                  ? ev.params.rolloffFactor
-                                  : 1.0f;
+    ev.params = sanitizeSpatialParams(params);
     ev.fallbackVariantIndex = fallbackVariantIndex;
     pending_.push_back(std::move(ev));
 }
@@ -162,7 +166,7 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(
         ev.delayRemainingSec -= step;
         if (ev.delayRemainingSec <= 1e-9) {
             const SpatialSoundParams playParams =
-                paramsTransform ? paramsTransform(ev.params) : ev.params;
+                paramsTransform ? sanitizeSpatialParams(paramsTransform(ev.params)) : ev.params;
             CuePlayResult res{};
             if (!ev.cueId.empty()) {
                 res = playCueAt(backend, bank, cues, ev.cueId, listener, playParams);

@@ -35,13 +35,19 @@ std::vector<std::string_view> splitTokens(std::string_view sv) {
 float computeSfxAreaGain(const SoundRuntime& sound,
                          const pp::hud::AreaLimitations* areaLimitations,
                          float baseScale = 1.0f) noexcept {
-    float gain = baseScale * sound.buses().effectiveGain(AudioBus::Sfx);
+    const float safeScale = (std::isfinite(baseScale) && baseScale > 0.0f) ? baseScale : 0.0f;
+    const float rawBus = sound.buses().effectiveGain(AudioBus::Sfx);
+    const float safeBus = (std::isfinite(rawBus) && rawBus > 0.0f) ? rawBus : 0.0f;
+    float gain = safeScale * safeBus;
     if (areaLimitations && areaLimitations->valid) {
         const float pct = areaLimitations->soundPct;
         const float clamped = !(pct > 0.0f) ? 0.0f : (pct > 100.0f ? 100.0f : pct);
         gain *= clamped * 0.01f;
     }
-    return gain;
+    if (!std::isfinite(gain) || !(gain > 0.0f)) {
+        return 0.0f;
+    }
+    return gain > 1.0f ? 1.0f : gain;
 }
 
 std::uint8_t floatToByte(float v) noexcept {

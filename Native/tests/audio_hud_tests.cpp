@@ -9431,6 +9431,51 @@ object HexDino
                       playerRes[0].gains.rightGain <= 1.0f,
                   "dispatchPlayerSoundSlots upper-clamps gain to 1.0");
         }
+
+        // ScheduledSoundQueue sanitizes huge minDistance and non-finite paramsTransform outputs.
+        {
+            pp::audio::AudioBank bank;
+            bank.addClip(makeConstClip("test-sfx", 44100, 32, 1000));
+            pp::audio::AudioCueTable cues;
+            cues.bind("cue:sfx", "test-sfx");
+            pp::audio::SoftwareAudioMixer mixer(44100);
+            pp::audio::ListenerState listener{};
+            pp::audio::ScheduledSoundQueue q;
+            pp::audio::SpatialSoundParams huge{};
+            huge.baseGain = 0.5f;
+            huge.minDistance = 1e38f;
+            huge.maxDistance = 1e38f;
+            q.schedule("cue:sfx", 0.0, huge);
+            const auto fired = q.tick(
+                0.01, mixer, bank, cues, listener,
+                [](pp::audio::SpatialSoundParams p) {
+                    p.position.x = std::numeric_limits<float>::quiet_NaN();
+                    p.baseGain = std::numeric_limits<float>::quiet_NaN();
+                    p.minDistance = -5.0f;
+                    p.maxDistance = std::numeric_limits<float>::infinity();
+                    p.rolloffFactor = 0.0f;
+                    return p;
+                });
+            check(fired.size() == 1 && fired[0].ok() &&
+                      std::isfinite(fired[0].gains.leftGain) &&
+                      std::isfinite(fired[0].gains.rightGain) &&
+                      fired[0].gains.leftGain == 0.0f &&
+                      fired[0].gains.rightGain == 0.0f,
+                  "ScheduledSoundQueue sanitizes huge minDistance and NaN paramsTransform");
+        }
+
+        // AudioHudSession::executeConsoleCommand rejects trailing tokens.
+        {
+            pp::audio::SoftwareAudioMixer mixer(44100);
+            pp::audio::AudioHudSession session(mixer);
+            std::string msg;
+            check(!session.executeConsoleCommand("session status extra", &msg),
+                  "AudioHudSession rejects trailing token on session status");
+            check(!session.executeConsoleCommand("session reset extra", &msg),
+                  "AudioHudSession rejects trailing token on session reset");
+            check(session.executeConsoleCommand("session stats", &msg),
+                  "AudioHudSession accepts valid session stats command");
+        }
     }
 }
 

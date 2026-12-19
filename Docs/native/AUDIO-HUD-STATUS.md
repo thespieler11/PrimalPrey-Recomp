@@ -2733,3 +2733,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 157)
 - Build `2692` (`Run-AudioHud.ps1 -Action build -Num 2692`): built Release x64 targets cleanly (`Exit=0`, `5.97s`).
 - Full CTest `2693` (no filter, 82 tests): `82/82` passed (`100%`, `19.98 sec`, `Exit=0`).
+
+## Implemented (Turn 158)
+- `Native/audio/sound_scene.cpp`:
+  - Factored `sanitizeSpatialParams()` using `std::nextafter(p.minDistance, +inf)` fallback so huge `minDistance` values (e.g. `1e38f`, where `minDistance + 1.0f` rounds away in float32) preserve the `maxDistance > minDistance` invariant.
+  - Applied `sanitizeSpatialParams()` both in `ScheduledSoundQueue::schedule()` and to the result of `paramsTransform` in `ScheduledSoundQueue::tick()` so a transform returning NaN/negative values cannot poison the mixer.
+- `Native/audio/audio_hud_session.cpp`:
+  - Hardened `computeSfxAreaGain()` against non-finite/negative `baseScale` or bus gain and clamped the returned gain to `[0.0f, 1.0f]` for consistency with `hud_audio_bridge.cpp`, `weather_audio.cpp`, and `audio_bus.cpp`.
+  - Audited `AudioHudSession::step()`, `reclaimDinoBait()`, `reclaimStasisMine()`, `detonateStasisMine()`, `applyPlayerProjectileHit()`, and `executeConsoleCommand()`; confirmed exact token arity on `session` commands and consistent death-state teardown. (Left `stats_.deployablesReclaimed` counting all calls as asserted by existing tests.)
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `ScheduledSoundQueue` huge `minDistance` + NaN `paramsTransform` sanitization and `AudioHudSession::executeConsoleCommand()` trailing-token rejection.
+
+## Verification (Turn 158)
+- Build `2694` (`Run-AudioHud.ps1 -Action build -Num 2694`): built Release x64 targets cleanly (`Exit=0`, `6.29s`).
+- Full CTest `2695` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
