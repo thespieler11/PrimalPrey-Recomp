@@ -3500,7 +3500,8 @@ void testSoundRuntimeConsoleAndToggles() {
                       diag.find("SpatialProbe stem=dur_clip") == 0 &&
                       diag.find("dist=100.000") != std::string::npos &&
                       diag.find("in3DRange=1") != std::string::npos &&
-                      diag.find("inMaxDist=1") != std::string::npos,
+                      diag.find("inMaxDist=1") != std::string::npos &&
+                      diag.find("caps=0x200b2") != std::string::npos,
                   "sound probe reports centered 3D gains inside 3D range");
             check(drvRt.executeConsoleCommand("sound probe dur_clip 500 1.0", &diag) &&
                       diag.find("pan=1.000") != std::string::npos &&
@@ -3536,12 +3537,19 @@ void testSoundRuntimeConsoleAndToggles() {
                       diag.find("SDXSound3DBuffer stem=dur_clip") == 0 &&
                       diag.find("range=400.0") != std::string::npos &&
                       diag.find("max_dist=10000.0") != std::string::npos &&
+                      diag.find("caps=0x200b2") != std::string::npos &&
                       diag.find(kMsgCreate3DBufferSwFallback) != std::string::npos,
                   "sound 3dbuffer reports SDXSound3DBuffer metadata and SW fallback");
+            check(drvRt.executeConsoleCommand("sound buffer dur_clip", &diag) &&
+                      diag.find("caps=0x200b2") != std::string::npos,
+                  "sound buffer reports 3D DSBCAPS (0x200b2) when 3D sound enabled");
             check(!drvRt.executeConsoleCommand("sound 3dbuffer no_such_clip", &diag) &&
                       diag == kMsgCreate3DBufferFailed,
                   "sound 3dbuffer reports FAILED! Can't load 3D Buffer for missing clip");
             drvRt.setSound3DEnabled(false);
+            check(drvRt.executeConsoleCommand("sound buffer dur_clip", &diag) &&
+                      diag.find("caps=0x000e2") != std::string::npos,
+                  "sound buffer reports 2D DSBCAPS (0x000e2) when 3D sound disabled");
             check(!drvRt.executeConsoleCommand("sound 3dbuffer dur_clip", &diag) &&
                       diag == kMsgCreate3DBufferNon3D,
                   "sound 3dbuffer reports non-3DSoundBuffer when 3D sound disabled");

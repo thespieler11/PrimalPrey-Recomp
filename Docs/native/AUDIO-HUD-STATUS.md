@@ -1653,3 +1653,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 88)
 - Build `2472` (`Run-AudioHud.ps1 -Action build -Num 2472`): built Release x64 targets cleanly (`Exit=0`, `9.18s`).
 - Full CTest `2473` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).
+
+
+## Implemented (Turn 89)
+
+### 1. Audio Buffer Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Wired disassembly-grounded `kDsbcaps3DBuffer` (`0x200B2u`, `SSound::Create3DBuffer` @ `0x004C48DB`) and `kDsbcaps2DBuffer` (`0x000E2u`, `SSound::Create3DBuffer` @ `0x004C4A45`) into `SoundRuntime`:
+  - `formatBufferInfo()` (`SDXSoundBuffer`) now reports `caps=0x200b2` when 3D sound is enabled and `caps=0x000e2` when 3D sound is disabled.
+  - `formatCreate3DBuffer()` (`SDXSound3DBuffer`) now reports `caps=0x200b2`.
+  - `formatSpatialProbe()` (`SpatialProbe`) now reports `caps=0x200b2`.
+- Audited remaining `// PLACEHOLDER` markers across `Native/audio/*` and `Native/hud/*` against `_local_disasm/` (`SDECrosshair::vtable[2]` confirms `setscopefov` parses an integer via `atoi` into `[this + 0xc8]`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `sound probe` reports `caps=0x200b2`, `sound 3dbuffer` reports `caps=0x200b2`, and `sound buffer` reports `caps=0x200b2` (3D enabled) vs `caps=0x000e2` (3D disabled).
+
+## Verification (Turn 89)
+- Build `2474` (`Run-AudioHud.ps1 -Action build -Num 2474`): built Release x64 targets cleanly (`Exit=0`, `6.03s`).
+- Full CTest `2475` (no filter, 82 tests): `82/82` passed (`100%`, `20.58 sec`, `Exit=0`).

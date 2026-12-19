@@ -1278,6 +1278,7 @@ bool SoundRuntime::formatBufferInfo(std::string_view stem, std::string* outMessa
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
+        const std::uint32_t caps = sound3DEnabled_ ? kDsbcaps3DBuffer : kDsbcaps2DBuffer;
         ss << "SDXSoundBuffer stem=" << clip->stem
            << " rate=" << clip->sampleRate
            << " ch=" << clip->channels
@@ -1285,7 +1286,9 @@ bool SoundRuntime::formatBufferInfo(std::string_view stem, std::string* outMessa
            << " bytes=" << pcmBytes
            << " duration=" << sec << "s"
            << " 3d=" << (sound3DEnabled_ ? 1 : 0)
-           << " sw=" << (sound3DSoftware_ ? 1 : 0);
+           << " sw=" << (sound3DSoftware_ ? 1 : 0)
+           << " caps=0x" << std::hex << std::setw(5) << std::setfill('0') << caps
+           << std::dec;
         *outMessage = ss.str();
     }
     return true;
@@ -1502,6 +1505,8 @@ bool SoundRuntime::format3DBufferInfo(std::string_view stem, std::string* outMes
         ss << "SDXSound3DBuffer stem=" << clip->stem
            << " range=" << kSoundCreate3DBufferRange400
            << " max_dist=" << kSoundMaxDistance10000
+           << " caps=0x" << std::hex << std::setw(5) << std::setfill('0') << kDsbcaps3DBuffer
+           << std::dec
            << " sw=" << (sound3DSoftware_ ? 1 : 0);
         if (sound3DSoftware_) {
             ss << "\n" << kMsgCreate3DBufferSwFallback;
@@ -1567,6 +1572,8 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
            << " gainR=" << gains.rightGain
            << " in3DRange=" << (distance <= kSoundCreate3DBufferRange400 ? 1 : 0)
            << " inMaxDist=" << (distance <= kSoundMaxDistance10000 ? 1 : 0)
+           << " caps=0x" << std::hex << std::setw(5) << std::setfill('0') << kDsbcaps3DBuffer
+           << std::dec
            << " model=" << attenuationModelName(attenuationModel_)
            << " culled=" << (shouldCull3DSoundAtDistance(distance) ? 1 : 0);
         *outMessage = ss.str();
