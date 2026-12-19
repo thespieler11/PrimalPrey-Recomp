@@ -1690,12 +1690,11 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
     params.baseGain = 1.0f;
     params.positional = true;
     const SpatialGainResult gains = computeSpatialGains(probeListener, params);
-    const float mbRaw = linearToMillibels(gains.attenuation);
     const int millibels = (attenuationModel_ == AttenuationModel::DinoLinearMillibel)
                               ? computeDinoSoundMillibels(distance,
                                                           params.minDistance,
                                                           params.maxDistance)
-                              : (std::isfinite(mbRaw) ? static_cast<int>(mbRaw) : -10000);
+                              : static_cast<int>(linearToMillibels(gains.attenuation));
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);

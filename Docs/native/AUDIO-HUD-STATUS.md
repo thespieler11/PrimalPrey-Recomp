@@ -3170,3 +3170,13 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2783`: Release x64 succeeded cleanly (`Exit=0`, `17.27s`).
   - Full CTest `2784`: `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).
+
+## Turn 189 — Direct Integer Millibel Path in `SoundRuntime::formatSpatialProbe`
+- **Changed**:
+  - `Native/audio/sound_runtime.cpp`:
+    - Removed unnecessary `int32_t -> float -> int` round-trip in `SoundRuntime::formatSpatialProbe()` so `linearToMillibels(gains.attenuation)` (already clamped to `[kMinMillibels, kMaxMillibels]`) is cast directly to `int`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added `sound probe` regression assertions verifying `dist=0` reports `atten=1.000` / `mB=0` and `dist=3.4e38` clamps cleanly to `atten=0.000` / `mB=-10000` / `inMaxDist=0`.
+- **Verification**:
+  - Build `2785`: Release x64 succeeded cleanly (`Exit=0`, `10.11s`).
+  - Full CTest `2786`: `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).

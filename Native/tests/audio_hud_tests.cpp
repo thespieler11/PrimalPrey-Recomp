@@ -4189,6 +4189,15 @@ void testSoundRuntimeConsoleAndToggles() {
                       diag.find("mB=-10000") != std::string::npos &&
                       diag.find("inMaxDist=0") != std::string::npos,
                   "sound probe reports silence beyond 10000.0 max distance");
+            check(drvRt.executeConsoleCommand("sound probe dur_clip 0", &diag) &&
+                      diag.find("atten=1.000") != std::string::npos &&
+                      diag.find("mB=0") != std::string::npos,
+                  "sound probe reports full gain and 0 mB at distance 0");
+            check(drvRt.executeConsoleCommand("sound probe dur_clip 3.4e38", &diag) &&
+                      diag.find("atten=0.000") != std::string::npos &&
+                      diag.find("mB=-10000") != std::string::npos &&
+                      diag.find("inMaxDist=0") != std::string::npos,
+                  "sound probe clamps extreme finite distance cleanly");
             check(!drvRt.executeConsoleCommand("sound probe no_such_clip 100", &diag) &&
                       diag == kMsgCreate3DBufferFailed,
                   "sound probe fails with Create3DBuffer error for missing clip");
