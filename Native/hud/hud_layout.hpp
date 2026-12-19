@@ -3,9 +3,11 @@
 #include "core/sss.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -277,11 +279,21 @@ inline constexpr double kSecondsPerHour = 3600.0;
 inline constexpr double kMetersPerMile = 1609.344;
 
 inline float mpsToMph(float mps) noexcept {
-    return static_cast<float>(static_cast<double>(mps) * (kSecondsPerHour / kMetersPerMile));
+    if (!std::isfinite(mps)) return 0.0f;
+    const double v = static_cast<double>(mps) * (kSecondsPerHour / kMetersPerMile);
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    if (v > maxF) return std::numeric_limits<float>::max();
+    if (v < -maxF) return -std::numeric_limits<float>::max();
+    return static_cast<float>(v);
 }
 
 inline float mphToMps(float mph) noexcept {
-    return static_cast<float>(static_cast<double>(mph) * (kMetersPerMile / kSecondsPerHour));
+    if (!std::isfinite(mph)) return 0.0f;
+    const double v = static_cast<double>(mph) * (kMetersPerMile / kSecondsPerHour);
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    if (v > maxF) return std::numeric_limits<float>::max();
+    if (v < -maxF) return -std::numeric_limits<float>::max();
+    return static_cast<float>(v);
 }
 
 // 8-point compass cardinal label for a bearing/wind direction in degrees

@@ -3066,3 +3066,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2762`: Release x64 succeeded cleanly (`Exit=0`, `9.57s`).
   - Full CTest `2763`: `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).
+
+## Turn 182 — Extreme-Float Audit of `hud_layout.hpp`, `hud_layout.cpp`, and `hud_screens.cpp`
+- **Changed**:
+  - `Native/hud/hud_layout.hpp`:
+    - Added `<cmath>` and `<limits>`, and hardened `mpsToMph()` / `mphToMps()` to reject non-finite inputs (returning `0.0f`) and clamp out-of-range `double`-to-`float` results to `[-FLT_MAX, FLT_MAX]`.
+  - `Native/hud/hud_layout.cpp`:
+    - Capped `spread` in `computeReticleLayout()` to `1.0e18f` so `size` and `ringSize` never overflow to `inf`.
+    - Updated `projectRadarBlip()` to compute `dx`, `dz`, `std::hypot`, `std::atan2` bearing, and `normDist` in `double` so opposite extreme floats (e.g. `3e38f` vs `-3e38f`) do not overflow before clamping.
+    - Updated `layoutNumericDigits()` to advance `curX` in `double` and clamp the cast `drawX` to `[-FLT_MAX, FLT_MAX]`.
+    - Updated `HudSpriteCatalog::deriveDigitFontMetrics()` to scale glyph metrics and `lineSpacing` in `double` with clamping to `FLT_MAX`.
+  - Audited `Native/hud/hud_screens.cpp`: confirmed `formatElapsedMmSs`, `wrapHudText`, and `buildGameInfoPanel` already guard against non-finite and extreme-float dimensions/spacing.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 5 regression assertions covering `mpsToMph`/`mphToMps`, `computeReticleLayout`, `projectRadarBlip`, `layoutNumericDigits`, and `deriveDigitFontMetrics` under `FLT_MAX` / opposite extreme floats / `NaN`.
+- **Verification**:
+  - Build `2764`: Release x64 succeeded cleanly (`Exit=0`, `17.31s`).
+  - Full CTest `2765`: `82/82` passed (`100%`, `21.33 sec`, `Exit=0`).

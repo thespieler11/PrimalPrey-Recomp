@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <limits>
 
 namespace pp::hud {
 
@@ -159,8 +160,11 @@ ReticleLayout computeReticleLayout(float viewportW,
     const float safeH = (std::isfinite(viewportH) && viewportH > 0.0f) ? viewportH : 0.0f;
     const float cx = safeW * 0.5f;
     const float cy = safeH * 0.5f;
+    constexpr float kMaxSafeSpread = 1.0e18f;
     const float spread =
-        (std::isfinite(spreadPixels) && spreadPixels > 0.0f) ? spreadPixels : 0.0f;
+        (std::isfinite(spreadPixels) && spreadPixels > 0.0f)
+            ? std::min(spreadPixels, kMaxSafeSpread)
+            : 0.0f;
 
     HudColorRgba tint{255, 255, 255, 255};
     if (color == ReticleColor::Green) tint = {96, 255, 96, 255};
@@ -321,28 +325,40 @@ ProjectedBlip projectRadarBlip(float viewerX,
     out.id = input.id;
     out.kind = input.kind;
 
-    const float rawDx = input.worldX - viewerX;
-    const float rawDz = input.worldZ - viewerZ;
-    const float dx = std::isfinite(rawDx) ? rawDx : 0.0f;
-    const float dz = std::isfinite(rawDz) ? rawDz : 0.0f;
-    const float rawDist = std::hypot(dx, dz);
-    const float dist = std::isfinite(rawDist) ? rawDist : 0.0f;
-    out.distance = dist;
-    out.worldBearingDeg = computeBearingDegrees(dx, dz);
+    const double rawDx =
+        (std::isfinite(input.worldX) && std::isfinite(viewerX))
+            ? (static_cast<double>(input.worldX) - static_cast<double>(viewerX))
+            : 0.0;
+    const double rawDz =
+        (std::isfinite(input.worldZ) && std::isfinite(viewerZ))
+            ? (static_cast<double>(input.worldZ) - static_cast<double>(viewerZ))
+            : 0.0;
+    const double rawDist = std::hypot(rawDx, rawDz);
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    out.distance = (std::isfinite(rawDist) && rawDist > 0.0)
+                       ? static_cast<float>(std::min(rawDist, maxF))
+                       : 0.0f;
+    const double bearingDeg =
+        (std::fabs(rawDx) < 1e-6 && std::fabs(rawDz) < 1e-6)
+            ? 0.0
+            : std::atan2(rawDx, rawDz) * (180.0 / 3.14159265358979323846);
+    out.worldBearingDeg = normalizeAngleDeg(static_cast<float>(bearingDeg));
     out.relativeBearingDeg = computeRelativeBearingDegrees(out.worldBearingDeg, viewerYawDeg);
 
-    const float safeRange = (std::isfinite(radarRange) && radarRange > 0.001f) ? radarRange : 1.0f;
-    float normDist = dist / safeRange;
-    if (!std::isfinite(normDist) || normDist < 0.0f) {
-        normDist = 0.0f;
-    } else if (normDist > 1.0f) {
-        normDist = 1.0f;
+    const double safeRange =
+        (std::isfinite(radarRange) && radarRange > 0.001f) ? static_cast<double>(radarRange) : 1.0;
+    double normDist = rawDist / safeRange;
+    if (!std::isfinite(normDist) || normDist < 0.0) {
+        normDist = 0.0;
+    } else if (normDist > 1.0) {
+        normDist = 1.0;
         out.clampedToEdge = true;
     }
 
     const float relRad = out.relativeBearingDeg * kDegToRad;
-    out.radarX = std::sin(relRad) * normDist;
-    out.radarY = -std::cos(relRad) * normDist;
+    const float normDistF = static_cast<float>(normDist);
+    out.radarX = std::sin(relRad) * normDistF;
+    out.radarY = -std::cos(relRad) * normDistF;
 
     const float halfFov = ((std::isfinite(compassFovDeg) && compassFovDeg > 1.0f)
                                ? compassFovDeg
@@ -449,20 +465,22 @@ std::vector<HudSpriteCommand> layoutNumericDigits(int value,
     std::vector<HudSpriteCommand> out;
     out.reserve(s.size());
 
-    float curX = std::isfinite(x) ? x : 0.0f;
+    double curX = std::isfinite(x) ? static_cast<double>(x) : 0.0;
     const float safeY = std::isfinite(y) ? y : 0.0f;
     const float safeW = (std::isfinite(digitW) && digitW >= 0.0f) ? digitW : 0.0f;
     const float safeH = (std::isfinite(digitH) && digitH >= 0.0f) ? digitH : 0.0f;
     const float safeSpacing = std::isfinite(spacing) ? spacing : 0.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
     for (std::size_t i = 0; i < s.size(); ++i) {
         const int d = s[i] - '0';
+        const float drawX = static_cast<float>(std::clamp(curX, -maxF, maxF));
         HudSpriteCommand cmd;
         cmd.id = std::string(idPrefix) + "_" + std::to_string(i);
         cmd.textureStem = hudDigitSpriteStem(d);
-        cmd.rect = {curX, safeY, safeW, safeH};
+        cmd.rect = {drawX, safeY, safeW, safeH};
         cmd.layer = 8;
         out.push_back(std::move(cmd));
-        curX += safeW + safeSpacing;
+        curX += static_cast<double>(safeW) + static_cast<double>(safeSpacing);
     }
     return out;
 }
@@ -982,10 +1000,15 @@ bool HudSpriteCatalog::deriveDigitFontMetrics(BitmapFontMetrics& out,
         ++found;
     }
     if (found == 0) return false;
-    out.glyphWidth = static_cast<float>(maxW) * scale;
-    out.glyphHeight = static_cast<float>(maxH) * scale;
-    out.advanceX = static_cast<float>(maxW) * scale;
-    out.lineSpacing = static_cast<float>(maxH) * scale + 2.0f;
+    const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+    const double dScale = static_cast<double>(scale);
+    const double scaledW = std::min(static_cast<double>(maxW) * dScale, maxF);
+    const double scaledH = std::min(static_cast<double>(maxH) * dScale, maxF);
+    const double lineSp = std::min(scaledH + 2.0, maxF);
+    out.glyphWidth = static_cast<float>(scaledW);
+    out.glyphHeight = static_cast<float>(scaledH);
+    out.advanceX = static_cast<float>(scaledW);
+    out.lineSpacing = static_cast<float>(lineSp);
     return true;
 }
 

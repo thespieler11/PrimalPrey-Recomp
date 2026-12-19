@@ -10618,6 +10618,62 @@ object HexDino
                     check(std::isfinite(extremeBus.currentDuckGain()) &&
                               near(extremeBus.currentDuckGain(), 0.625f, 1e-4f),
                           "AudioBusController::updateDuck interpolates linearly at normal dtSec");
+
+                    // Extreme-float safety in HUD layout / wind / radar / digit / font helpers.
+                    const float maxF = std::numeric_limits<float>::max();
+                    const float nanF = std::numeric_limits<float>::quiet_NaN();
+                    check(std::isfinite(pp::hud::mpsToMph(maxF)) &&
+                              pp::hud::mpsToMph(maxF) == maxF &&
+                              pp::hud::mpsToMph(nanF) == 0.0f &&
+                              std::isfinite(pp::hud::mphToMps(maxF)) &&
+                              pp::hud::mphToMps(nanF) == 0.0f,
+                          "mpsToMph/mphToMps clamp extreme float overflow and reject NaN");
+
+                    const auto extremeReticle = pp::hud::computeReticleLayout(
+                        1024.0f, 768.0f,
+                        pp::hud::ReticleMode::Indicator,
+                        pp::hud::ReticleColor::Neutral,
+                        maxF);
+                    bool reticleFinite = !extremeReticle.sprites.empty();
+                    for (const auto& s : extremeReticle.sprites) {
+                        reticleFinite = reticleFinite && std::isfinite(s.rect.x) &&
+                                        std::isfinite(s.rect.y) && std::isfinite(s.rect.w) &&
+                                        std::isfinite(s.rect.h);
+                    }
+                    check(reticleFinite,
+                          "computeReticleLayout stays finite with FLT_MAX spread");
+
+                    pp::hud::RadarBlipInput extremeBlip{"ext", pp::hud::CompassBlipKind::Dino, 3e38f, 0.0f};
+                    const auto projExt = pp::hud::projectRadarBlip(-3e38f, 0.0f, 0.0f, 200.0f, 120.0f, extremeBlip);
+                    check(std::isfinite(projExt.distance) &&
+                              std::isfinite(projExt.worldBearingDeg) &&
+                              near(projExt.worldBearingDeg, 90.0f, 0.5f) &&
+                              projExt.clampedToEdge &&
+                              std::isfinite(projExt.radarX) && std::isfinite(projExt.radarY),
+                          "projectRadarBlip computes bearing in double for opposite extreme floats");
+
+                    const auto extDigits = pp::hud::layoutNumericDigits(
+                        123, maxF, 0.0f, maxF, 20.0f, maxF, "ext_d");
+                    bool digitsFinite = extDigits.size() == 3u;
+                    for (const auto& d : extDigits) {
+                        digitsFinite = digitsFinite && std::isfinite(d.rect.x) && std::isfinite(d.rect.y);
+                    }
+                    check(digitsFinite,
+                          "layoutNumericDigits clamps cursor X cleanly under FLT_MAX step");
+
+                    pp::hud::HudSpriteCatalog extCatalog;
+                    pp::hud::HudSpriteMeta dMeta;
+                    dMeta.stem = "hud_icon_0";
+                    dMeta.width = 64;
+                    dMeta.height = 64;
+                    extCatalog.addEntry(std::move(dMeta));
+                    pp::hud::BitmapFontMetrics extMetrics{};
+                    check(extCatalog.deriveDigitFontMetrics(extMetrics, maxF) &&
+                              std::isfinite(extMetrics.glyphWidth) &&
+                              std::isfinite(extMetrics.glyphHeight) &&
+                              std::isfinite(extMetrics.advanceX) &&
+                              std::isfinite(extMetrics.lineSpacing),
+                          "deriveDigitFontMetrics clamps metrics cleanly under FLT_MAX scale");
                 }
             }
         }
