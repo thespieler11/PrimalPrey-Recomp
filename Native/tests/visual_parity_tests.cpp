@@ -1,9 +1,733 @@
+#ifdef PP_VISUALS_D3D11_SMOKE_ONLY
+
+#include "visuals/d3d11_visuals_adapter.hpp"
+#include "core/boundary_fog.hpp"
+#include "renderer/d3d11.hpp"
+
+#include <d3d11.h>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <iostream>
+#include <vector>
+
+int main() {
+    using namespace pp;
+    using namespace pp::visuals;
+    using namespace pp::visuals::d3d11_adapter;
+
+    int failures = 0;
+    auto check = [&](bool cond, const char* msg) {
+        if (!cond) {
+            std::fprintf(stderr, "FAIL: %s\n", msg);
+            std::fflush(stderr);
+            ++failures;
+        }
+    };
+
+    // Create headless WARP D3D11 device + context.
+    d3d11::ComRef<ID3D11Device> device;
+    d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_9_1;
+    HRESULT hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_WARP,
+        nullptr,
+        0,
+        nullptr,
+        0,
+        D3D11_SDK_VERSION,
+        device.put(),
+        &fl,
+        context.put());
+    check(SUCCEEDED(hr) && device && context && fl >= D3D_FEATURE_LEVEL_11_0,
+          "create D3D11 WARP device feature level >= 11.0");
+    if (failures != 0) {
+        return 1;
+    }
+
+    constexpr UINT kW = 64u;
+    constexpr UINT kH = 64u;
+
+    // Color RT + staging readback.
+    D3D11_TEXTURE2D_DESC colorDesc{};
+    colorDesc.Width = kW;
+    colorDesc.Height = kH;
+    colorDesc.MipLevels = 1u;
+    colorDesc.ArraySize = 1u;
+    colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    colorDesc.SampleDesc.Count = 1u;
+    colorDesc.Usage = D3D11_USAGE_DEFAULT;
+    colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    d3d11::ComRef<ID3D11Texture2D> colorTex;
+    hr = device->CreateTexture2D(&colorDesc, nullptr, colorTex.put());
+    check(SUCCEEDED(hr) && colorTex, "create offscreen color RT");
+
+    d3d11::ComRef<ID3D11RenderTargetView> rtv;
+    hr = device->CreateRenderTargetView(colorTex.get(), nullptr, rtv.put());
+    check(SUCCEEDED(hr) && rtv, "create RTV");
+
+    D3D11_TEXTURE2D_DESC stagingDesc = colorDesc;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0u;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d3d11::ComRef<ID3D11Texture2D> stagingTex;
+    hr = device->CreateTexture2D(&stagingDesc, nullptr, stagingTex.put());
+    check(SUCCEEDED(hr) && stagingTex, "create staging texture");
+
+    // Depth buffer with both DSV and SRV for water submission.
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = kW;
+    depthDesc.Height = kH;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    d3d11::ComRef<ID3D11Texture2D> depthTex;
+    hr = device->CreateTexture2D(&depthDesc, nullptr, depthTex.put());
+    check(SUCCEEDED(hr) && depthTex, "create typeless depth texture");
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    d3d11::ComRef<ID3D11DepthStencilView> dsv;
+    hr = device->CreateDepthStencilView(depthTex.get(), &dsvDesc, dsv.put());
+    check(SUCCEEDED(hr) && dsv, "create DSV");
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+    depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+    depthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    depthSrvDesc.Texture2D.MipLevels = 1u;
+    d3d11::ComRef<ID3D11ShaderResourceView> depthSrv;
+    hr = device->CreateShaderResourceView(depthTex.get(), &depthSrvDesc, depthSrv.put());
+    check(SUCCEEDED(hr) && depthSrv, "create depth SRV");
+
+    // 1x1 white RGBA8 texture SRV.
+    const std::uint32_t whitePixel = 0xFFFFFFFFu;
+    D3D11_TEXTURE2D_DESC texDesc{};
+    texDesc.Width = 1u;
+    texDesc.Height = 1u;
+    texDesc.MipLevels = 1u;
+    texDesc.ArraySize = 1u;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1u;
+    texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = &whitePixel;
+    initData.SysMemPitch = 4u;
+    d3d11::ComRef<ID3D11Texture2D> whiteTex;
+    hr = device->CreateTexture2D(&texDesc, &initData, whiteTex.put());
+    check(SUCCEEDED(hr) && whiteTex, "create 1x1 white texture");
+    d3d11::ComRef<ID3D11ShaderResourceView> whiteSrv;
+    hr = device->CreateShaderResourceView(whiteTex.get(), nullptr, whiteSrv.put());
+    check(SUCCEEDED(hr) && whiteSrv, "create white SRV");
+
+    // Clear target to transparent black.
+    const float clearColor[4] = {0.f, 0.f, 0.f, 0.f};
+    context->ClearRenderTargetView(rtv.get(), clearColor);
+    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+    // Initialize ProductionD3D11Submitter.
+    d3d11::ProductionD3D11Submitter submitter;
+    hr = submitter.initialize(device.get(), context.get());
+    check(SUCCEEDED(hr) && submitter.isInitialized(), "initialize ProductionD3D11Submitter");
+
+    // Build a stock-range LiveVisualsPipeline frame (fogEnd=2000 clamped to farClip=80) + NightVision.
+    LiveVisualsPipeline pipeline;
+    LiveVisualsConfig cfg{};
+    cfg.defaultFarClip = 80.0f;
+    cfg.wind.setFromMps(90.0f, 8.0f);
+    pipeline.configure(cfg);
+    ZoneVisualSession& sess = pipeline.session();
+    sess.rig.materials.loadFromSss(
+        "no_fog", "Object Tags\n{\n  set TXT-RSFog \"No\"\n  set TXT-RSAlphaBlend \"Yes\"\n"
+                  "  set TXT-RSSrcBlend \"One\"\n  set TXT-RSDstBlend \"One\"\n  set TXT-RSZWrite \"No\"\n}\n");
+    sess.rig.materials.loadFromSss(
+        "bark", "Object Tags\n{\n  set TXT-RSFog \"Yes\"\n  set TXT-SortType \"Opaque\"\n}\n");
+    StockTodFogEntry todEntry{};
+    todEntry.slot.slotIndex = 0u;
+    todEntry.slot.backgroundFile = "day.stx";
+    todEntry.slot.skyboxStem = "day";
+    todEntry.slot.startMinute = 0;
+    todEntry.slot.endMinute = 1440;
+    todEntry.slot.hasExplicitStart = true;
+    todEntry.slot.hasExplicitEnd = true;
+    todEntry.fog.hasFog = true;
+    todEntry.fog.hasColorRgbTag = true;
+    todEntry.fog.hasRangeNearTag = true;
+    todEntry.fog.hasRangeFarTag = true;
+    todEntry.fog.fogGateEnabled = true;
+    todEntry.fog.colorRgb = {188u, 246u, 255u};
+    todEntry.fog.packedColorRgb = 0x00BCF6FFu;
+    todEntry.fog.waterRgb = StockRgb8{19u, 17u, 35u};
+    todEntry.fog.rangeNearScaled = 10.0f;
+    todEntry.fog.rangeFarScaled = 2000.0f;
+    sess.rig.sky.entries.push_back(todEntry);
+
+    LiveVisualsFrameInput in{};
+    in.dtSec = 1.0f / 30.0f;
+    in.farClip = 80.0f;
+    in.activeOptic = OpticsOverlayKind::NightVision;
+    const LiveVisualsFrameOutput out = pipeline.stepFrame(in, nullptr, nullptr);
+    const D3D11VisualFrameBinding binding = buildD3D11VisualFrameBinding(out);
+    check(binding.fogClampedToWall && binding.fog.end <= binding.farClip,
+          "WARP smoke verifies mandatory fog wall clamp");
+    check(binding.nightVisionActive, "WARP smoke verifies NightVision active in binding");
+
+    applyVisualFrameToSubmitter(submitter, binding);
+    check(submitter.nightVisionActive(), "submitter nightVisionActive synced from binding");
+
+    // Mandatory boundary fog policy (polygon covers [-100, 100]), fed with the clamped fog wall range.
+    std::vector<BoundaryPoint2D> polyPts{
+        {-100.f, -100.f}, {100.f, -100.f}, {100.f, 100.f}, {-100.f, 100.f}};
+    BoundaryZonePolygon poly(polyPts);
+    BoundaryViewFogConfig viewCfg{};
+    viewCfg.original = BoundaryFogRange{binding.fog.start, binding.fog.end, binding.farClip};
+    viewCfg.custom = BoundaryFogRange{binding.fog.start, binding.fog.end, binding.farClip};
+    viewCfg.color = binding.fog.color;
+    viewCfg.blendWidth = 10.f;
+    viewCfg.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
+    BoundaryFogPolicy policy(poly, viewCfg, 5.f);
+
+    d3d11::OffscreenPassTarget target{};
+    target.colorTarget = rtv.get();
+    target.depthTarget = dsv.get();
+    target.viewport = Viewport{0.f, 0.f, static_cast<float>(kW), static_cast<float>(kH), 0.f, 1.f};
+    target.boundaryFog = &policy;
+    target.cameraXZ = BoundaryPoint2D{0.f, 0.f};
+    target.boundaryFogRangePolicy = d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+    // 1. Sky pass (must clamp policy via adapter).
+    hr = submitSkyPassWithVisualFrame(submitter, target, binding, nullptr, 0.5f);
+    check(SUCCEEDED(hr), "submitSkyPassWithVisualFrame succeeded");
+
+    auto makeQuadBatch = [&](float z, float y0, float y1, AlphaMode alpha, DepthMode depth) {
+        DrawBatch b{};
+        b.source = BatchSourceKind::Custom;
+        b.texture.id = 1u;
+        b.texture.bound = true;
+        b.texture.name = "white";
+        b.state.alpha = alpha;
+        b.state.depth = depth;
+        b.state.cull = CullMode::None;
+        b.world = identityMatrix();
+        b.viewProjection = identityMatrix();
+        b.vertices.push_back(SceneVertex{{-0.5f, y0, z}, 0.f, 1.f});
+        b.vertices.push_back(SceneVertex{{0.5f, y0, z}, 1.f, 1.f});
+        b.vertices.push_back(SceneVertex{{0.5f, y1, z}, 1.f, 0.f});
+        b.vertices.push_back(SceneVertex{{-0.5f, y1, z}, 0.f, 0.f});
+        b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        return b;
+    };
+
+    // 2. Opaque world batch.
+    DrawQueueItem barkItem{};
+    barkItem.materialStem = "bark";
+    hr = submitSceneBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.5f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite),
+        whiteSrv.get(), barkItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitSceneBatchWithVisualFrame (opaque) succeeded");
+
+    // 3. Flora wind-sway batch.
+    hr = submitFloraBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.4f, 0.0f, 0.6f, AlphaMode::Opaque, DepthMode::ReadWrite),
+        whiteSrv.get(), cfg.wind, 1.25f, barkItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitFloraBatchWithVisualFrame succeeded");
+
+    // 4. Water UV-scrolled batch (separate scene depth SRV copy + ReadOnly depth testing).
+    d3d11::ComRef<ID3D11Texture2D> sceneDepthTex;
+    hr = device->CreateTexture2D(&depthDesc, nullptr, sceneDepthTex.put());
+    check(SUCCEEDED(hr) && sceneDepthTex, "create scene depth copy texture");
+    context->CopyResource(sceneDepthTex.get(), depthTex.get());
+    d3d11::ComRef<ID3D11ShaderResourceView> sceneDepthSrv;
+    hr = device->CreateShaderResourceView(sceneDepthTex.get(), &depthSrvDesc, sceneDepthSrv.put());
+    check(SUCCEEDED(hr) && sceneDepthSrv, "create scene depth copy SRV");
+    hr = submitWaterBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.6f, -0.8f, -0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly),
+        whiteSrv.get(), sceneDepthSrv.get());
+    check(SUCCEEDED(hr), "submitWaterBatchWithVisualFrame succeeded");
+
+    // 5. Additive no_fog FX batch.
+    DrawQueueItem fxItem{};
+    fxItem.materialStem = "no_fog";
+    hr = submitSceneBatchWithVisualFrame(
+        submitter, target, binding,
+        makeQuadBatch(0.3f, -0.2f, 0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly),
+        whiteSrv.get(), fxItem, sess.rig.materials);
+    check(SUCCEEDED(hr), "submitSceneBatchWithVisualFrame (additive no_fog) succeeded");
+
+    // Readback & confirm non-blank rendered output.
+    context->CopyResource(stagingTex.get(), colorTex.get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    hr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped);
+    check(SUCCEEDED(hr) && mapped.pData != nullptr, "map staging texture");
+    if (SUCCEEDED(hr) && mapped.pData != nullptr) {
+        std::size_t nonZeroPixels = 0u;
+        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+        for (UINT y = 0u; y < kH; ++y) {
+            const auto* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+            for (UINT x = 0u; x < kW; ++x) {
+                if (row[x * 4u + 0u] != 0u || row[x * 4u + 1u] != 0u ||
+                    row[x * 4u + 2u] != 0u || row[x * 4u + 3u] != 0u) {
+                    ++nonZeroPixels;
+                }
+            }
+        }
+        context->Unmap(stagingTex.get(), 0u);
+        check(nonZeroPixels > 0u, "WARP smoke rendered non-zero pixels");
+    }
+
+    // -------------------------------------------------------------------------
+    // Multi-frame WARP verification:
+    //   a) Dynamic viewmodel transform updates (recoil kick -> recovery)
+    //   b) Weather particle submission + lightning flash decay + water UV scroll
+    //   c) TOD fog-color transitions (day vs night) producing distinct D3D11 output
+    // -------------------------------------------------------------------------
+    try {
+    constexpr std::string_view kSmokeWeatherSss = R"(
+object Weather
+{
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set BoxSize 16
+    set IsSprite 1
+}
+object WeatherElementRain:WeatherElement
+{
+    set MinElements 16
+    set MaxElements 48
+    set DragFactor 0.05
+    set FallRate 9.0
+    set DropRange 0.4
+    set IsWet 1
+    set BoxSize 4
+    set LineHead "180,190,220"
+    set LineHeadTint 255
+    set LineTail "120,120,160"
+    set LineTailTint 90
+    set IsSprite 0
+    set IntensityRange 32
+}
+)";
+    const WeatherProfile weatherProfile = parseWeatherSss(kSmokeWeatherSss);
+    sess.weatherProfile = &weatherProfile;
+    sess.rig.sky.activeWeatherSpec = weatherProfile.findElement("WeatherElementRain");
+    sess.report.activeWeatherElementName = "WeatherElementRain";
+    sess.rig.sky.entries.clear();
+
+    StockTodFogEntry dayEntry{};
+    dayEntry.slot.slotIndex = 0u;
+    dayEntry.slot.backgroundFile = "day.stx";
+    dayEntry.slot.skyboxStem = "day";
+    dayEntry.slot.startMinute = 360;
+    dayEntry.slot.endMinute = 1080;
+    dayEntry.slot.hasExplicitStart = true;
+    dayEntry.slot.hasExplicitEnd = true;
+    dayEntry.fog.hasFog = true;
+    dayEntry.fog.hasColorRgbTag = true;
+    dayEntry.fog.hasRangeNearTag = true;
+    dayEntry.fog.hasRangeFarTag = true;
+    dayEntry.fog.fogGateEnabled = true;
+    dayEntry.fog.colorRgb = {188u, 246u, 255u};
+    dayEntry.fog.packedColorRgb = 0x00BCF6FFu;
+    dayEntry.fog.waterRgb = StockRgb8{19u, 17u, 35u};
+    dayEntry.fog.rangeNearScaled = 10.0f;
+    dayEntry.fog.rangeFarScaled = 2000.0f;
+
+    StockTodFogEntry nightEntry = dayEntry;
+    nightEntry.slot.slotIndex = 1u;
+    nightEntry.slot.backgroundFile = "night.stx";
+    nightEntry.slot.skyboxStem = "night";
+    nightEntry.slot.startMinute = 1080;
+    nightEntry.slot.endMinute = 1800; // wraps past midnight [18:00..06:00)
+    nightEntry.fog.colorRgb = {12u, 18u, 42u};
+    nightEntry.fog.packedColorRgb = 0x000C122Au;
+    nightEntry.fog.rangeFarScaled = 500.0f;
+
+    sess.rig.sky.entries.push_back(dayEntry);
+    sess.rig.sky.entries.push_back(nightEntry);
+
+    auto measureAverageLuma = [&]() -> double {
+        context->CopyResource(stagingTex.get(), colorTex.get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        const HRESULT mapHr = context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &m);
+        if (FAILED(mapHr) || m.pData == nullptr) {
+            return -1.0;
+        }
+        double sum = 0.0;
+        const auto* base = static_cast<const std::uint8_t*>(m.pData);
+        for (UINT y = 0u; y < kH; ++y) {
+            const auto* row = base + static_cast<std::size_t>(y) * m.RowPitch;
+            for (UINT x = 0u; x < kW; ++x) {
+                sum += static_cast<double>(row[x * 4u + 0u]) +
+                       static_cast<double>(row[x * 4u + 1u]) +
+                       static_cast<double>(row[x * 4u + 2u]);
+            }
+        }
+        context->Unmap(stagingTex.get(), 0u);
+        return sum / (static_cast<double>(kW) * static_cast<double>(kH) * 3.0);
+    };
+
+    pipeline.setTimeOfDay(720); // Noon
+    pipeline.setWeatherIntensity(1.0f);
+    pipeline.triggerLightning(1.0f);
+    in.activeOptic = OpticsOverlayKind::None;
+    in.nightVisionActive = false;
+    in.playerMoveSpeedMps = 4.0f;
+
+    TextureRef rainTex{};
+    rainTex.id = 2u;
+    rainTex.bound = true;
+    rainTex.name = "rain_streak";
+
+    float prevLightning = 2.0f;
+    float prevWaterU = -1.0f;
+    float firstVmZ = 0.0f;
+    float lastVmZ = 0.0f;
+    double dayLuma = 0.0;
+    std::size_t submittedParticleFrames = 0u;
+
+    for (int f = 0; f < 5; ++f) {
+        FieldTickResult tick{};
+        if (f == 0) {
+            tick.sim.weapon.fired = true;
+        }
+        const LiveVisualsFrameOutput fo = pipeline.stepFrame(in, (f == 0) ? &tick : nullptr, nullptr);
+        const D3D11VisualFrameBinding fb = buildD3D11VisualFrameBinding(fo);
+        applyVisualFrameToSubmitter(submitter, fb);
+
+        check(fb.fogClampedToWall && fb.fog.end <= fb.farClip,
+              "multi-frame WARP enforces mandatory fog wall clamp");
+        check(!submitter.nightVisionActive(),
+              "multi-frame WARP clears nightVisionActive when optic disabled");
+        check(fb.lightningFlash < prevLightning,
+              "multi-frame WARP lightning flash decays monotonically");
+        prevLightning = fb.lightningFlash;
+        check(fb.waterUvOffset[0] > prevWaterU,
+              "multi-frame WARP water UV offset advances monotonically");
+        prevWaterU = fb.waterUvOffset[0];
+
+        DrawBatch vmBatch = makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite);
+        applyViewmodelTransformToBatch(vmBatch, fb.viewmodelTransform);
+        if (f == 0) {
+            firstVmZ = vmBatch.world[3][2];
+        }
+        lastVmZ = vmBatch.world[3][2];
+
+        // Refresh policy with frame's clamped fog range and color.
+        viewCfg.original = BoundaryFogRange{fb.fog.start, fb.fog.end, fb.farClip};
+        viewCfg.custom = BoundaryFogRange{fb.fog.start, fb.fog.end, fb.farClip};
+        viewCfg.color = fb.fog.color;
+        BoundaryFogPolicy framePolicy(poly, viewCfg, 5.f);
+        target.boundaryFog = &framePolicy;
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+        hr = submitSkyPassWithVisualFrame(submitter, target, fb, nullptr, 0.5f);
+        check(SUCCEEDED(hr), "multi-frame sky pass succeeded");
+
+        if (!fo.weatherParticles.empty()) {
+            hr = submitWeatherParticlesWithVisualFrame(
+                submitter, target, fb, fo.weatherParticles, identityMatrix(),
+                rainTex, whiteSrv.get(), 0.02f, 48u, d3d11::BlendMode::Additive);
+            check(SUCCEEDED(hr), "multi-frame weather particles pass succeeded");
+            ++submittedParticleFrames;
+        }
+
+        hr = submitViewmodelBatchWithVisualFrame(
+            submitter, target, fb,
+            makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite),
+            whiteSrv.get(), true, d3d11::BlendMode::Standard);
+        check(SUCCEEDED(hr), "multi-frame viewmodel pass succeeded");
+
+        if (f == 4) {
+            dayLuma = measureAverageLuma();
+        }
+    }
+
+    check(submittedParticleFrames == 5u,
+          "multi-frame WARP submitted live weather particles on all 5 frames");
+    check(firstVmZ < 0.0f && lastVmZ > firstVmZ,
+          "multi-frame WARP viewmodel recoil kick recovered toward rest");
+
+    // Step to midnight (0) and verify sky/fog color transition changes rendered D3D11 luminance.
+    pipeline.setTimeOfDay(0);
+    pipeline.setWeatherIntensity(0.0f);
+    const LiveVisualsFrameOutput nightOut = pipeline.stepFrame(in, nullptr, nullptr);
+    const D3D11VisualFrameBinding nightBind = buildD3D11VisualFrameBinding(nightOut);
+    viewCfg.original = BoundaryFogRange{nightBind.fog.start, nightBind.fog.end, nightBind.farClip};
+    viewCfg.custom = BoundaryFogRange{nightBind.fog.start, nightBind.fog.end, nightBind.farClip};
+    viewCfg.color = nightBind.fog.color;
+    BoundaryFogPolicy nightPolicy(poly, viewCfg, 5.f);
+    target.boundaryFog = &nightPolicy;
+    context->ClearRenderTargetView(rtv.get(), clearColor);
+    context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+    hr = submitSkyPassWithVisualFrame(submitter, target, nightBind, nullptr, 0.5f);
+    check(SUCCEEDED(hr), "night sky pass succeeded");
+    const double nightLuma = measureAverageLuma();
+    check(dayLuma > nightLuma + 20.0,
+          "TOD fog/sky transition lowers rendered D3D11 luminance from day to night");
+
+    // -------------------------------------------------------------------------
+    // Transient FX & Celestial Billboard D3D11 WARP smoke verification
+    // -------------------------------------------------------------------------
+    {
+        TextureRef fxTex{};
+        fxTex.id = 3u;
+        fxTex.bound = true;
+        fxTex.name = "fx_white";
+        const std::array<float, 3> camPos{0.0f, 0.0f, 0.0f};
+        const std::array<float, 3> camRight{1.0f, 0.0f, 0.0f};
+        const std::array<float, 3> camUp{0.0f, 1.0f, 0.0f};
+
+        TransientVisualFx muzzle{};
+        muzzle.kind = TransientFxKind::MuzzleFlash;
+        muzzle.assetStem = "flash_rifle";
+        muzzle.position = {0.0f, 0.0f, 0.4f};
+        muzzle.scale = 0.6f;
+        muzzle.initialLifeSec = 0.08f;
+        muzzle.remainingLifeSec = 0.06f;
+
+        TransientVisualFx rail{};
+        rail.kind = TransientFxKind::RailTrail;
+        rail.assetStem = "rail_trail0000";
+        rail.position = {0.2f, 0.1f, 0.5f};
+        rail.scale = 0.4f;
+        rail.initialLifeSec = 1.1f;
+        rail.remainingLifeSec = 0.9f;
+
+        TransientVisualFx dust{};
+        dust.kind = TransientFxKind::ImpactParticle;
+        dust.assetStem = "Dirt";
+        dust.position = {-0.25f, -0.1f, 0.5f};
+        dust.scale = 0.35f;
+        dust.initialLifeSec = 0.5f;
+        dust.remainingLifeSec = 0.4f;
+
+        TransientVisualFx footprint{};
+        footprint.kind = TransientFxKind::FootprintDecal;
+        footprint.assetStem = "footprint_t_rex";
+        footprint.position = {0.0f, -0.3f, 0.5f};
+        footprint.yawRad = 0.3f;
+        footprint.scale = 0.5f;
+        footprint.initialLifeSec = 10.0f;
+        footprint.remainingLifeSec = 9.0f;
+
+        DrawBatch fxTestBatch{};
+        check(buildTransientFxBatch(muzzle, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "buildTransientFxBatch emitted muzzle flash quad");
+        check(isUnfoggedTransientFxKind(muzzle.kind) && isAdditiveTransientFxKind(muzzle.kind),
+              "muzzle flash is unfogged and additive");
+        check(buildTransientFxBatch(footprint, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "buildTransientFxBatch emitted horizontal footprint quad");
+        check(std::fabs(fxTestBatch.vertices[0].position.y - fxTestBatch.vertices[2].position.y) < 1e-5f,
+              "footprint decal lies horizontally on XZ plane");
+        check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
+              "footprint decal is fogged and standard-blended");
+
+        // Expired FX produces no batch
+        TransientVisualFx expired = muzzle;
+        expired.remainingLifeSec = 0.0f;
+        check(!buildTransientFxBatch(expired, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "expired transient FX emits no batch");
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, muzzle, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame muzzle succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, rail, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame rail trail succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, dust, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame dust impact succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, footprint, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame footprint succeeded");
+        const double fxLuma = measureAverageLuma();
+        check(fxLuma > 1.0, "transient FX WARP submission produced non-zero pixels");
+
+        CelestialObjectDrawDesc sunDesc{};
+        sunDesc.type = CelestialObjectType::Sun;
+        sunDesc.textureStem = "Sun";
+        sunDesc.direction = {0.0f, 0.0f, 1.0f};
+        sunDesc.elevationRad = 0.7f;
+        sunDesc.opacity = 1.0f;
+
+        DrawBatch sunBatch{};
+        check(buildCelestialBillboardBatch(
+                  sunDesc, camPos, camRight, camUp, identityMatrix(), fxTex, 0.5f, 0.25f, sunBatch),
+              "buildCelestialBillboardBatch emitted sun quad");
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+        hr = submitCelestialWithVisualFrame(
+            submitter, target, nightBind, sunDesc, camPos, camRight, camUp, identityMatrix(),
+            fxTex, whiteSrv.get(), 0.5f, 0.25f);
+        check(SUCCEEDED(hr), "submitCelestialWithVisualFrame sun succeeded");
+        const double sunLuma = measureAverageLuma();
+        check(sunLuma > 1.0, "celestial sun billboard WARP submission produced non-zero pixels");
+
+        // ---------------------------------------------------------------------
+        // Single-call submitLiveVisualsFrame orchestrated WARP smoke check
+        // ---------------------------------------------------------------------
+        {
+            LiveVisualsFramePassInput invalidInput{};
+            const LiveVisualsFramePassResult invalidRes =
+                submitLiveVisualsFrame(submitter, target, invalidInput);
+            check(!invalidRes.succeeded() && invalidRes.firstError == E_INVALIDARG,
+                  "submitLiveVisualsFrame rejects null frame/materials");
+
+            pipeline.setTimeOfDay(720); // midday so celestial sun is above horizon
+            pipeline.setWeatherIntensity(0.7f);
+            LiveVisualsFrameInput fullIn = in;
+            fullIn.activeOptic = OpticsOverlayKind::None;
+            const LiveVisualsFrameOutput fullOut = pipeline.stepFrame(fullIn, nullptr, nullptr);
+
+            const DrawBatch worldBatch =
+                makeQuadBatch(0.55f, -0.5f, 0.5f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            const DrawBatch floraBatch =
+                makeQuadBatch(0.45f, 0.0f, 0.6f, AlphaMode::Opaque, DepthMode::ReadWrite);
+            const DrawBatch waterBatch =
+                makeQuadBatch(0.65f, -0.8f, -0.2f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+            const DrawBatch vmBatch =
+                makeQuadBatch(0.25f, -0.15f, 0.15f, AlphaMode::Opaque, DepthMode::ReadWrite);
+
+            std::vector<LiveSceneBatchEntry> sceneEntries;
+            sceneEntries.push_back(LiveSceneBatchEntry{
+                &worldBatch, whiteSrv.get(), barkItem, false, 0.05f, 0.015f});
+            sceneEntries.push_back(LiveSceneBatchEntry{
+                &floraBatch, whiteSrv.get(), barkItem, true, 0.05f, 0.015f});
+
+            std::vector<TransientVisualFx> fxList{muzzle, footprint, expired};
+
+            const D3D11VisualFrameBinding fullBind = buildD3D11VisualFrameBinding(fullOut);
+            const BoundaryFogRange fogRange = makeFrameBoundaryFogRange(fullBind);
+            check(fogRange.fogStart == fullBind.fog.start &&
+                      fogRange.fogEnd == fullBind.fog.end &&
+                      fogRange.farClip == fullBind.farClip,
+                  "makeFrameBoundaryFogRange matches binding fogStart/fogEnd/farClip");
+            viewCfg.original = fogRange;
+            viewCfg.custom = fogRange;
+            viewCfg.color = fullBind.fog.color;
+            BoundaryFogPolicy fullPolicy(poly, viewCfg, 5.f);
+            target.boundaryFog = &fullPolicy;
+
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+
+            LiveVisualsFramePassInput passIn{};
+            passIn.frame = &fullOut;
+            passIn.materials = &sess.rig.materials;
+            passIn.transientFx = &fxList;
+            passIn.viewProjection = identityMatrix();
+            passIn.cameraPos = camPos;
+            passIn.cameraRight = camRight;
+            passIn.cameraUp = camUp;
+            passIn.windTimeSec = 1.5f;
+            passIn.wind = cfg.wind;
+            passIn.sceneBatches = &sceneEntries;
+            passIn.waterBatch = &waterBatch;
+            passIn.waterSrv = whiteSrv.get();
+            passIn.sceneDepthSrv = sceneDepthSrv.get();
+            passIn.weatherTexture = rainTex;
+            passIn.weatherSrv = whiteSrv.get();
+            passIn.maxWeatherParticles = 32u;
+            passIn.celestialTexture = fxTex;
+            passIn.celestialSrv = whiteSrv.get();
+            passIn.celestialDistanceMeters = 0.7f;
+            passIn.celestialHalfSizeMeters = 0.2f;
+            passIn.fxTexture = fxTex;
+            passIn.fxSrv = whiteSrv.get();
+            passIn.viewmodelBatch = &vmBatch;
+            passIn.viewmodelSrv = whiteSrv.get();
+            passIn.opticsOverlayTexture = fxTex;
+            passIn.opticsOverlaySrv = whiteSrv.get();
+
+            const LiveVisualsFramePassResult fullRes =
+                submitLiveVisualsFrame(submitter, target, passIn);
+            check(fullRes.succeeded(), "submitLiveVisualsFrame succeeded across all passes");
+            check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted,
+                  "submitLiveVisualsFrame submitted sky, water, and viewmodel passes");
+            check(!fullRes.opticsOverlaySubmitted,
+                  "submitLiveVisualsFrame skips optics overlay when inactive");
+            check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
+                  "submitLiveVisualsFrame submitted 1 world and 1 flora batch");
+            check(fullRes.fxSubmitted == 2u,
+                  "submitLiveVisualsFrame submitted 2 live FX and skipped expired FX");
+            check(fullRes.fogClampedToWall,
+                  "submitLiveVisualsFrame reported mandatory fog wall clamp");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame WARP render produced non-zero pixels");
+
+            // Optics overlay pass check (inactive vs active Binoculars/Thermal).
+            DrawBatch opticBatch{};
+            const OpticsOverlayDrawDesc inactiveOptic =
+                buildOpticsOverlayDraw(OpticsOverlayKind::None, 1.0f);
+            check(!buildOpticsOverlayBatch(inactiveOptic, fxTex, opticBatch),
+                  "buildOpticsOverlayBatch rejects inactive optic");
+
+            const OpticsOverlayDrawDesc activeOptic =
+                buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, 0.75f);
+            check(buildOpticsOverlayBatch(activeOptic, fxTex, opticBatch) &&
+                      opticBatch.state.depth == DepthMode::Disabled &&
+                      opticBatch.indices.size() == 6u,
+                  "buildOpticsOverlayBatch emits full-screen NDC quad with disabled depth");
+
+            LiveVisualsFrameInput opticIn = fullIn;
+            opticIn.activeOptic = OpticsOverlayKind::ThermalOptics;
+            opticIn.opticsIntensity01 = 0.6f;
+            const LiveVisualsFrameOutput opticOut = pipeline.stepFrame(opticIn, nullptr, nullptr);
+            LiveVisualsFramePassInput opticPassIn = passIn;
+            opticPassIn.frame = &opticOut;
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            const LiveVisualsFramePassResult opticRes =
+                submitLiveVisualsFrame(submitter, target, opticPassIn);
+            check(opticRes.succeeded() && opticRes.opticsOverlaySubmitted,
+                  "submitLiveVisualsFrame submits active optics overlay pass");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame optics overlay WARP render produced non-zero pixels");
+        }
+    }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
+        std::fflush(stderr);
+        ++failures;
+    }
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d visuals D3D11 WARP smoke check(s) failed\n", failures);
+        std::fflush(stderr);
+        return 1;
+    }
+    std::fprintf(stdout, "visuals D3D11 WARP smoke passed\n");
+    std::fflush(stdout);
+    return 0;
+}
+
+#else // !PP_VISUALS_D3D11_SMOKE_ONLY
+
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/zone.hpp"
 #include "visuals/draw_batcher.hpp"
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
+#include "visuals/live_visuals_pipeline.hpp"
 #include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
 #include "visuals/texture_routing.hpp"
@@ -12580,6 +13304,513 @@ static void testDinoProfileAndStepFrameStrictParsingSynthetic() {
           "parseDinosaursAnimProfilesSss preserves inherited defaults and skips malformed StepFrame entries");
 }
 
+void testLiveVisualsPipelineEndToEndSynthetic() {
+    try {
+    using namespace pp::visuals;
+
+    // 1. Build synthetic ZoneVisualSession with weather, projectiles, dinosaurs, and materials.
+    constexpr std::string_view kWeatherSss = R"(
+object Weather
+{
+    set Thunder00 "0.1:1.0:[Weather:thunder01]"
+    set Lightning00 "Model_Misc:Other:Lightning1"
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set LoopMinVolume -10000
+    set HasThunder 0
+    set IsWet 0
+    set BoxSize 16
+    set IsSprite 1
+}
+object WeatherElementRain:WeatherElement
+{
+    set MapTagName "MapAllowRain"
+    set MinElements 40
+    set MaxElements 120
+    set MinAddRate 200
+    set DragFactor 0.05
+    set FallRate 9.0
+    set DropRange 0.4
+    set LoopSound "Ambient:rain"
+    set LoopMinVolume -1800
+    set HasThunder 1
+    set IsWet 1
+    set BoxSize 8
+    set LineHead "180,190,220"
+    set LineHeadTint 255
+    set LineTail "140,140,160"
+    set LineTailTint 80
+    set IsSprite 0
+    set IntensityRange 24
+}
+)";
+    constexpr std::string_view kProjectilesSss = R"(
+object ProjectileCollision
+{
+    set GroundHitClassID 1
+    set ActorHitClassID 2
+    set StaticHitClassID 3
+    set GroundHoleScale 1.0
+    set ActorHoleScale 1.0
+    set StaticHoleScale 1.0
+    set GroundSpan 5.0
+    set ActorSpan 3.0
+}
+object ProjBullet:ProjectileCollision
+{
+    set dirt_Particle00 "Dirt"
+    set animal_Particle00 "Blood"
+    set water_Particle00 "Water"
+}
+object Projectile
+{
+    set IsSonic 0
+    set IsRailgun 0
+    set Floating 0
+    set ParticleScale 1.0
+}
+object RifleProj:Projectile
+{
+    set Collision "ProjBullet"
+    set ParticleTexture "Smoke"
+}
+)";
+    constexpr std::string_view kDinosSss = R"(
+object Dinosaur
+{
+    set WalkSpeed 2.5
+    set RunSpeed 8.0
+    set DeathDropSoundDelay 0.4
+}
+object Carnivore:Dinosaur
+{
+}
+object TRex:Carnivore
+{
+    set Animstand "stand"
+    set Animwalk "walk"
+    set Animrun "run"
+    set Animhurt "hurt"
+    set Animdead "death"
+    set StepFrame00 "walk:1:100:0"
+    set DeathDropSoundDelay 2.95
+}
+)";
+
+    const WeatherProfile weatherProfile = parseWeatherSss(kWeatherSss);
+    const ProjectilesVisualTable projTable = parseProjectilesVisualSss(kProjectilesSss);
+    const auto dinoProfiles = parseDinosaursAnimProfilesSss(kDinosSss);
+
+    ZoneVisualSession session{};
+    session.weatherProfile = &weatherProfile;
+    session.projectiles = &projTable;
+    session.dinoProfiles = &dinoProfiles;
+    session.rig.materials.setFromTags("bark", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"No\"\nset TXT-RSAlphaTest \"No\"\nset TXT-RSZWrite \"Yes\"\n}\n"));
+    session.rig.materials.setFromTags("todite", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaTest \"Yes\"\nset TXT-RSAlphaRef \"128\"\nset TXT-RSZWrite \"Yes\"\n}\n"));
+    session.rig.materials.setFromTags("branches", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaTest \"Yes\"\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSAlphaRef \"128\"\nset TXT-RSCull \"None\"\n}\n"));
+    session.rig.materials.setFromTags("alpha", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZWrite \"No\"\n}\n"));
+    session.rig.materials.setFromTags("no_fog", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSFog \"No\"\n}\n"));
+    session.rig.materials.setFromTags("crosshair", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZTest \"No\"\nset TXT-RSZWrite \"No\"\n}\n"));
+    session.rig.materials.setFromTags("tsu", parseMaterialTagsSss("Object Tags\n{\nset TXT-RSAlphaBlend \"Yes\"\nset TXT-RSZTest \"No\"\nset TXT-RSZWrite \"No\"\n}\n"));
+
+    session.report.weatherFlags.allowRain = true;
+    (void)selectSessionWeatherElement(session, false);
+    setSessionWeatherIntensity(session, 0.9f);
+    setSessionTimeOfDay(session, 360); // 06:00 sunrise
+
+    // 2. Build a synthetic flat outdoor ZoneMap + WalkRuntime + FieldRuntime with one TRex.
+    struct ZoneByteBuilder {
+        std::vector<char> data;
+        void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+        void u16(std::uint16_t v) { u8(static_cast<std::uint8_t>(v & 0xFFu)); u8(static_cast<std::uint8_t>(v >> 8u)); }
+        void u32(std::uint32_t v) { u16(static_cast<std::uint16_t>(v & 0xFFFFu)); u16(static_cast<std::uint16_t>(v >> 16u)); }
+        void f32(float v) {
+            std::uint32_t bits = 0u;
+            std::memcpy(&bits, &v, sizeof(bits));
+            u32(bits);
+        }
+        void raw(const std::vector<char>& v) { data.insert(data.end(), v.begin(), v.end()); }
+        void ascii(std::string_view s) { data.insert(data.end(), s.begin(), s.end()); }
+        void fill(std::size_t n) { data.insert(data.end(), n, '\0'); }
+        void str(std::string_view s) { u16(static_cast<std::uint16_t>(s.size())); ascii(s); }
+        void section(std::uint16_t type, std::uint32_t declared, const std::vector<char>& payload) {
+            u16(type); u32(declared); raw(payload);
+        }
+    };
+
+    constexpr std::uint32_t kGrid = 16u;
+    constexpr float kScale = 16.0f;
+    constexpr float kMax = static_cast<float>(kGrid) * kScale;
+    ZoneByteBuilder b, zero4, zero2, s5, s10, s12, s16, s18, s23;
+    zero4.u32(0u);
+    zero2.u16(0u);
+    b.ascii("SMAP"); b.u8(2u); b.u8(2u);
+    b.u32(kGrid); b.u32(kGrid); b.f32(kScale);
+    b.f32(0.0f); b.f32(0.0f); b.f32(0.0f); b.fill(14u); b.u32(0u);
+    s5.u32(1u); s5.str("PlayerStart");
+    s5.f32(100.0f); s5.f32(100.0f); s5.f32(2.0f);
+    s5.f32(0.0f); s5.f32(0.0f); s5.f32(0.0f); s5.fill(29u);
+    b.section(5u, static_cast<std::uint32_t>(s5.data.size() - 4u), s5.data);
+    b.section(7u, 4u, zero4.data);
+    s10.u32(0u);
+    b.section(10u, static_cast<std::uint32_t>(s10.data.size()), s10.data);
+    s12.u32(0u); s12.u32(0u);
+    b.section(12u, static_cast<std::uint32_t>(s12.data.size()), s12.data);
+    b.section(13u, 4u, zero4.data);
+    b.section(15u, 4u, zero2.data);
+    s16.u32(4u);
+    for (const pp::Point& pt : std::array<pp::Point, 4>{{
+             {0.0f, 0.0f, 0.0f}, {kMax, 0.0f, 0.0f},
+             {kMax, 0.0f, kMax}, {0.0f, 0.0f, kMax}}}) {
+        s16.f32(pt.x); s16.f32(pt.y); s16.f32(pt.z); s16.fill(12u);
+    }
+    b.section(16u, static_cast<std::uint32_t>(s16.data.size()), s16.data);
+    s18.u32(kGrid * kGrid);
+    for (std::uint32_t c = 0u; c < kGrid * kGrid; ++c) { s18.u16(2u); s18.u32(0u); s18.u32(1u); }
+    b.section(18u, static_cast<std::uint32_t>(s18.data.size()), s18.data);
+    const std::vector<char> emptySingle{0};
+    b.section(20u, 1u, emptySingle);
+    b.section(21u, 1u, emptySingle);
+    b.section(22u, 0u, zero4.data);
+    s23.u32(2u);
+    for (const auto& tri : std::array<std::array<std::uint32_t, 3>, 2>{{{0u, 1u, 3u}, {1u, 2u, 3u}}}) {
+        s23.u8(0u); s23.u8(0x07u); s23.u32(3u);
+        for (std::uint32_t v : tri) { s23.u32(v); s23.u8(255u); s23.u8(255u); s23.u8(255u); }
+        s23.u8(0u);
+    }
+    b.section(23u, static_cast<std::uint32_t>(s23.data.size()), s23.data);
+    b.u8(2u);
+    pp::Reader zoneReader(b.data);
+    const pp::ZoneMap zoneMap(zoneReader);
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.boundaryMode = pp::ZoneWalkBoundaryMode::Explicit;
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {kMax, 0.0f}, {kMax, kMax}, {0.0f, kMax},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(zoneMap, walkCfg);
+
+    pp::FieldRuntimeConfig rtCfg{};
+    rtCfg.placeAnimalsOnCreate = false;
+    rtCfg.skipUnresolvedGroundSpawns = false;
+    rtCfg.enableTerrainShotOcclusion = false;
+    rtCfg.enableTerrainSightOcclusion = false;
+    rtCfg.fallbackRngSeed = 42u;
+    rtCfg.session.weapon.magazineCapacity = 6u;
+    rtCfg.session.weapon.initialReserveAmmo = 18u;
+    rtCfg.session.weapon.reloadDurationSeconds = 0.25f;
+    rtCfg.session.weapon.fireIntervalSeconds = 0.1f;
+    rtCfg.session.weapon.maxRange = 100.0f;
+    rtCfg.session.weapon.payload = pp::makeDamageShotPayload(60.0f, false);
+    pp::FieldMissionConfig missionCfg{};
+    missionCfg.missionId = "live_visuals_test";
+    missionCfg.mapName = "synthetic";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "take_trex";
+    obj.label = "Take TRex";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.filter.speciesTag = "TRex";
+    obj.outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    obj.targetCount = 1u;
+    missionCfg.objectives.push_back(obj);
+    rtCfg.missionOverride = missionCfg;
+
+    pp::FieldLoadedActor loadedRex{};
+    loadedRex.huntSpawnIndex = 0u;
+    loadedRex.placementIndex = 0u;
+    loadedRex.playbackActorIndex = 0u;
+    loadedRex.spawn.species = pp::DinosaurSpecies::TRex;
+    loadedRex.spawn.speciesName = "TRex";
+    loadedRex.spawn.actorName = "TRex_01";
+    loadedRex.spawn.x = 100.0f;
+    loadedRex.spawn.y = 0.0f;
+    loadedRex.spawn.z = 112.0f;
+    loadedRex.spawn.yawRadians = 0.0f;
+    loadedRex.spawn.scale = 1.0f;
+    loadedRex.initialWorldBounds = pp::Bounds{{98.5f, 0.0f, 110.5f}, {101.5f, 3.0f, 113.5f}};
+    pp::WildlifeSpeciesTuning rexTuning{};
+    rexTuning.maxHealth = 100.0f;
+    rexTuning.halfExtents = {1.5f, 1.5f, 1.5f};
+    loadedRex.speciesOverride = rexTuning;
+
+    const std::vector<pp::FieldLoadedActor> loadedActors{loadedRex};
+    pp::FieldRuntime runtime = pp::FieldRuntime::create(
+        walkRuntime, nullptr, nullptr, nullptr, rtCfg, &loadedActors);
+    check(runtime.hasSession() && runtime.isValid(), "LiveVisualsPipeline test: FieldRuntime initialized");
+
+    // 3. Configure LiveVisualsPipeline.
+    LiveVisualsPipeline pipeline(&session);
+    LiveVisualsConfig pipeCfg{};
+    pipeCfg.wind.setFromMph(90.0f, 12.0f);
+    pipeCfg.minutesPerSecond = 60.0f; // 1 game hour per simulated second
+    pipeCfg.waterElevationRaw = 0.0f;
+    pipeCfg.enforceMandatoryFogWall = true;
+    pipeCfg.defaultFarClip = 120.0f;
+    pipeCfg.defaultWeaponKey = "Rifle";
+    pipeCfg.defaultDamageProjectileKey = "RifleProj";
+    pipeCfg.enableWeatherParticles = true;
+    pipeline.configure(pipeCfg);
+    pipeline.triggerLightning(1.0f);
+
+    std::vector<FloraInstanceDesc> flora{};
+    FloraInstanceDesc palm{};
+    palm.modelStem = "palm";
+    palm.materialStem = "branches";
+    palm.meshId = 1u;
+    palm.cameraDistanceRaw = 10.0f;
+    palm.groundYRaw = 0.0f;
+    flora.push_back(palm);
+
+    FloraInstanceDesc lily{};
+    lily.modelStem = "Lilly_pad.SSM";
+    lily.meshId = 2u;
+    lily.cameraDistanceRaw = 8.0f;
+    lily.groundYRaw = -0.1f;
+    lily.candidateWaterRaw = 0.0f;
+    lily.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    flora.push_back(lily);
+
+    LiveVisualsFrameInput frameIn{};
+    frameIn.dtSec = 0.05f;
+    frameIn.cameraPos = {100.0f, 1.7f, 100.0f};
+    frameIn.farClip = 96.0f; // Smaller than typical sky fog end to test mandatory fog wall clamp
+    frameIn.playerMoveSpeedMps = 4.0f;
+    frameIn.weaponKey = "Rifle";
+    frameIn.floraInstances = flora;
+    frameIn.extraMaterialStems = {"bark", "todite"};
+
+    // Frame 1: baseline step (no fire yet).
+    pp::FieldTickInput tickIn1{};
+    tickIn1.focused = true;
+    const pp::FieldTickResult tick1 = runtime.step(walkRuntime, tickIn1, 0.05f);
+    const LiveVisualsFrameOutput out1 = pipeline.stepFromFieldRuntime(runtime, tick1, frameIn);
+    const auto inv1 = validateVisualSubmission(out1.submission);
+    check(inv1.ok(), "LiveVisualsPipeline frame 1 submission passes invariants");
+    check(out1.summary.totalItems > 0u, "LiveVisualsPipeline frame 1 emits draw items");
+    check(out1.weather.activeParticles > 0, "LiveVisualsPipeline frame 1 has active rain particles");
+    check(!out1.weatherParticles.empty(), "LiveVisualsPipeline frame 1 generates weather particle box");
+    check(out1.fog.fogEnd <= out1.fog.farClip + 1e-4f, "LiveVisualsPipeline frame 1 enforces mandatory fog wall");
+    check(out1.activeDinoCount == 1u, "LiveVisualsPipeline tracks TRex dino anim instance");
+
+    const float initialRipple = out1.submission.uniforms.water.ripplePhaseRad;
+    const float initialSunElev = out1.celestial.sunElevationRad;
+    const float initialLightning = out1.weather.lightningFlash;
+    const float initialSway = out1.submission.floraInstances.empty()
+        ? 0.0f : out1.submission.floraInstances[0].windSwayOffset;
+
+    // Frame 2: fire directly at the TRex -> expect muzzle flash + impact FX + recoil kick.
+    pp::FieldTickInput tickIn2{};
+    tickIn2.focused = true;
+    tickIn2.weapon.fireHeld = true;
+    tickIn2.hasRayOverride = true;
+    tickIn2.rayOverride = pp::FieldWeaponRay{
+        pp::Point{100.0f, 1.5f, 100.0f}, pp::Point{0.0f, 0.0f, 1.0f}};
+    frameIn.weaponAiming = false;
+    const pp::FieldTickResult tick2 = runtime.step(walkRuntime, tickIn2, 0.05f);
+    const LiveVisualsFrameOutput out2 = pipeline.stepFromFieldRuntime(runtime, tick2, frameIn);
+    check(out2.weaponFiredThisFrame, "LiveVisualsPipeline frame 2 detects real weapon fire");
+    check(out2.fxSpawnedThisFrame > 0u, "LiveVisualsPipeline frame 2 spawns muzzle/impact FX");
+    check(out2.viewmodel.recoilPitchRad > 0.0f, "LiveVisualsPipeline frame 2 applies recoil pitch kick");
+    check(out2.viewmodel.recoilOffsetZ < 0.0f, "LiveVisualsPipeline frame 2 applies recoil Z kick");
+    check(validateVisualSubmission(out2.submission).ok(), "LiveVisualsPipeline frame 2 submission passes invariants");
+
+    // Step 20 more frames with reload and NightVision optic toggled.
+    LiveVisualsFrameOutput lastOut = out2;
+    bool sawReload = false;
+    bool sawOptic = false;
+    for (int i = 0; i < 20; ++i) {
+        pp::FieldTickInput ti{};
+        ti.focused = true;
+        if (i == 0) {
+            ti.weapon.reloadHeld = true;
+        }
+        if (i == 5) {
+            frameIn.activeOptic = OpticsOverlayKind::NightVision;
+            frameIn.nightVisionActive = true;
+            frameIn.opticsIntensity01 = 0.85f;
+        }
+        const pp::FieldTickResult tr = runtime.step(walkRuntime, ti, 0.05f);
+        lastOut = pipeline.stepFromFieldRuntime(runtime, tr, frameIn);
+        if (lastOut.viewmodel.reloading) sawReload = true;
+        if (lastOut.viewmodel.opticsOverlay.has_value()) sawOptic = true;
+    }
+
+    check(sawReload, "LiveVisualsPipeline mirrors real reload state");
+    check(sawOptic, "LiveVisualsPipeline activates NightVision optics overlay");
+    check(lastOut.submission.uniforms.water.ripplePhaseRad > initialRipple,
+          "LiveVisualsPipeline advances water ripple phase over time");
+    check(lastOut.celestial.sunElevationRad != initialSunElev,
+          "LiveVisualsPipeline advances celestial TOD sun elevation");
+    check(lastOut.weather.lightningFlash < initialLightning,
+          "LiveVisualsPipeline decays lightning flash over time");
+    check(lastOut.viewmodel.recoilPitchRad < out2.viewmodel.recoilPitchRad,
+          "LiveVisualsPipeline recovers recoil kick over time");
+    check(lastOut.fog.fogEnd <= lastOut.fog.farClip + 1e-4f,
+          "LiveVisualsPipeline maintains mandatory fog wall after TOD progression");
+    check(validateVisualSubmission(lastOut.submission).ok(),
+          "LiveVisualsPipeline final frame submission passes invariants");
+    if (!lastOut.submission.floraInstances.empty()) {
+        check(std::isfinite(lastOut.submission.floraInstances[0].windSwayOffset) &&
+              std::abs(lastOut.submission.floraInstances[0].windSwayOffset - initialSway) >= 0.0f,
+              "LiveVisualsPipeline keeps flora wind sway finite across progression");
+    }
+
+    // Check FX decay after stepping long enough for muzzle flash (0.08s) to expire.
+    const std::size_t peakFx = out2.activeFxCount;
+    for (int i = 0; i < 40; ++i) {
+        pp::FieldTickInput ti{};
+        ti.focused = true;
+        const pp::FieldTickResult tr = runtime.step(walkRuntime, ti, 0.05f);
+        lastOut = pipeline.stepFromFieldRuntime(runtime, tr, frameIn);
+    }
+    check(lastOut.activeFxCount < peakFx,
+          "LiveVisualsPipeline decays transient FX lifetimes cleanly");
+
+    // Verify dino transition classification helper on defeated actor.
+    pp::FieldActorSyncState deadRex{};
+    deadRex.actorId = 100u;
+    deadRex.defeated = true;
+    deadRex.vitalStatus = pp::ActorVitalStatus::Defeated;
+    check(LiveVisualsPipeline::classifyDinoAnimState(deadRex, 0.0f, 0.1f, 5.5f) == DinoAnimState::Death,
+          "LiveVisualsPipeline classifies defeated actor as Death anim state");
+    } catch (const std::exception& e) {
+        std::cerr << "EXCEPTION in testLiveVisualsPipelineEndToEndSynthetic: " << e.what() << "\n";
+        check(false, "testLiveVisualsPipelineEndToEndSynthetic threw unexpected exception");
+    }
+}
+
+static void testLiveVisualsD3D11BindingAndOpticsSynthetic() {
+    using namespace pp::visuals;
+    try {
+        VisualAssetPack pack{};
+        pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+        pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+        pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n    set TXT-RSFog \"No\"\n}\n");
+        pack.weatherProfile = parseWeatherSss(
+            "object WeatherElement\n"
+            "{\n"
+            "  set MaxElements 120\n"
+            "  set Texture \"Rain\"\n"
+            "}\n"
+            "object WeatherElementRain:WeatherElement\n"
+            "{\n"
+            "  set MapTagName \"MapAllowRain\"\n"
+            "}\n");
+
+        // Populate a stock-like skybox fog table where fogEnd (2000) > farClip (80).
+        pp::StockSkyboxFogData dayFog{};
+        dayFog.hasFog = true;
+        dayFog.colorRgb = {188u, 246u, 255u};
+        dayFog.rangeNearScaled = 250.0f;
+        dayFog.rangeFarScaled = 2000.0f;
+        pack.skyboxFogByStem.emplace_back("day", dayFog);
+        std::vector<pp::StockTodSlotSpec> slots(1);
+        slots[0].slotIndex = 0u;
+        slots[0].skyboxStem = "day";
+        slots[0].startMinute = 0;
+        slots[0].endMinute = 1440;
+
+        ZoneWeatherFlags flags{};
+        flags.allowRain = true;
+        ZoneVisualSession sess = initializeZoneVisualSession(pack, slots, flags, "d3d11_bind_zone");
+
+        LiveVisualsPipeline pipeline(&sess);
+        LiveVisualsConfig cfg{};
+        cfg.wind = WindState{90.0f, 12.0f, 5.36448f};
+        cfg.minutesPerSecond = 2.0f;
+        cfg.waterElevationRaw = 2.0f;
+        cfg.defaultFarClip = 90.0f;
+        cfg.enforceMandatoryFogWall = true;
+        pipeline.configure(cfg);
+        pipeline.setTimeOfDay(600);
+        pipeline.setWeatherIntensity(0.6f);
+        pipeline.triggerLightning(0.8f);
+
+        LiveVisualsFrameInput in{};
+        in.dtSec = 1.0f / 60.0f;
+        in.cameraPos = {0.0f, 3.5f, 0.0f};
+        in.farClip = 80.0f;
+        in.playerMoveSpeedMps = 4.0f;
+        in.weaponKey = "Railgun";
+        in.weaponAiming = true;
+        in.weaponAimZoom = 2.5f;
+        // Intentionally leave nightVisionActive=false and set activeOptic=NightVision
+        // to verify automatic consistency for D3D11Renderer::setNightVisionActive.
+        in.activeOptic = OpticsOverlayKind::NightVision;
+        in.opticsIntensity01 = 0.85f;
+
+        pp::FieldTickResult fireTick{};
+        fireTick.sim.weapon.fired = true;
+
+        const LiveVisualsFrameOutput out0 = pipeline.stepFrame(in, &fireTick, nullptr);
+        const D3D11VisualFrameBinding bind0 = buildD3D11VisualFrameBinding(out0);
+
+        check(bind0.fog.enabled && bind0.fog.end <= bind0.farClip && bind0.fogClampedToWall,
+              "D3D11VisualFrameBinding enforces mandatory fog wall clamp (fogEnd <= farClip)");
+        check(bind0.nightVisionActive && out0.viewmodel.nightVisionActive,
+              "NightVision optic auto-enables nightVisionActive for D3D11 renderer");
+        check(bind0.hasActiveOpticOverlay && bind0.activeOptic == OpticsOverlayKind::NightVision &&
+                  approx(bind0.activeOpticIntensity01, 0.85f, 1e-4f),
+              "D3D11VisualFrameBinding forwards active optic overlay metadata");
+        check(bind0.viewmodelTransform.offsetLocal[2] < 0.0f &&
+                  bind0.viewmodelTransform.pitchRad > 0.0f &&
+                  approx(bind0.viewmodelTransform.fovScale, 0.4f, 1e-4f),
+              "computeViewmodelTransform captures recoil kick and ADS zoom FOV scaling");
+        check(bind0.lightningFlash > 0.0f,
+              "D3D11VisualFrameBinding forwards active lightning flash");
+        check(bind0.waterFadeDepth >= 0.25f,
+              "D3D11VisualFrameBinding computes bounded waterFadeDepth");
+
+        // Verify fog application respects no_fog materials.
+        pp::DrawBatch terrainBatch{};
+        bind0.applyFogToBatch(terrainBatch, true, true);
+        check(terrainBatch.fog.enabled && approx(terrainBatch.fog.end, bind0.fog.end),
+              "applyFogToBatch enables clamped fog on fogged terrain batch");
+        pp::DrawBatch noFogBatch{};
+        noFogBatch.fog.enabled = true;
+        bind0.applyFogToBatch(noFogBatch, true, false);
+        check(!noFogBatch.fog.enabled,
+              "applyFogToBatch disables fog when material is no_fog");
+
+        // Verify additive blend detection from VisualMaterialCache.
+        DrawQueueItem addItem{};
+        addItem.materialStem = "alpha";
+        DrawQueueItem barkItem{};
+        barkItem.materialStem = "bark";
+        check(isAdditiveDrawItem(addItem, sess.rig.materials) &&
+                  !isAdditiveDrawItem(barkItem, sess.rig.materials),
+              "isAdditiveDrawItem detects One/One additive materials");
+
+        // Verify water UV scroll advances cleanly across frames.
+        const LiveVisualsFrameOutput out1 = pipeline.stepFrame(in, nullptr, nullptr);
+        const D3D11VisualFrameBinding bind1 = buildD3D11VisualFrameBinding(out1);
+        pp::DrawBatch waterBatch{};
+        waterBatch.vertices.push_back(pp::SceneVertex{{0.0f, 2.0f, 0.0f}, 0.25f, 0.5f});
+        applyWaterUvScrollToBatch(waterBatch, bind1.waterUvOffset);
+        check(waterBatch.vertices[0].u != 0.25f || waterBatch.vertices[0].v != 0.5f,
+              "applyWaterUvScrollToBatch scrolls water vertex UVs");
+
+        // Verify flora wind sway anchors base vertices and displaces elevated vertices.
+        pp::DrawBatch floraBatch{};
+        floraBatch.vertices.push_back(pp::SceneVertex{{0.0f, 0.0f, 0.0f}, 0.0f, 0.0f});
+        floraBatch.vertices.push_back(pp::SceneVertex{{0.0f, 3.0f, 0.0f}, 0.0f, 1.0f});
+        applyFloraWindSwayToBatch(floraBatch, cfg.wind, 1.25f);
+        check(floraBatch.vertices[0].position.x == 0.0f &&
+                  floraBatch.vertices[0].position.z == 0.0f,
+              "applyFloraWindSwayToBatch anchors ground base vertex");
+        check(floraBatch.vertices[1].position.x != 0.0f ||
+                  floraBatch.vertices[1].position.z != 0.0f,
+              "applyFloraWindSwayToBatch sways elevated canopy vertex under wind");
+    } catch (const std::exception& e) {
+        std::cerr << "EXCEPTION in testLiveVisualsD3D11BindingAndOpticsSynthetic: " << e.what() << "\n";
+        check(false, "testLiveVisualsD3D11BindingAndOpticsSynthetic threw unexpected exception");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12741,6 +13972,8 @@ int main(int argc, char** argv) {
         testDinoBlendNormalizedAndVocalDoublePromotionSynthetic();
         testSssValueToFloatOverflowFallbackSynthetic();
         testDinoProfileAndStepFrameStrictParsingSynthetic();
+        testLiveVisualsPipelineEndToEndSynthetic();
+        testLiveVisualsD3D11BindingAndOpticsSynthetic();
     }
 
     if (g_failures != 0) {
@@ -12750,3 +13983,5 @@ int main(int argc, char** argv) {
     std::cout << "visual parity tests passed\n";
     return 0;
 }
+
+#endif // PP_VISUALS_D3D11_SMOKE_ONLY

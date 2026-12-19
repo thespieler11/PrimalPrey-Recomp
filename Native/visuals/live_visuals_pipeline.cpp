@@ -1,0 +1,701 @@
+#include "live_visuals_pipeline.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace pp::visuals {
+
+namespace {
+
+inline float clamp01(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    return std::max(0.0f, std::min(1.0f, v));
+}
+
+inline float sanitizeDt(float dtSec) noexcept {
+    if (!std::isfinite(dtSec) || dtSec <= 0.0f) return 0.0f;
+    return std::min(dtSec, 0.25f);
+}
+
+inline float vec3Dist(const std::array<float, 3>& a,
+                      const std::array<float, 3>& b) noexcept {
+    const double dx = static_cast<double>(a[0]) - static_cast<double>(b[0]);
+    const double dy = static_cast<double>(a[1]) - static_cast<double>(b[1]);
+    const double dz = static_cast<double>(a[2]) - static_cast<double>(b[2]);
+    return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+}
+
+inline float vec3Speed(const Point& v) noexcept {
+    const double dx = static_cast<double>(v.x);
+    const double dy = static_cast<double>(v.y);
+    const double dz = static_cast<double>(v.z);
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+        return 0.0f;
+    }
+    return static_cast<float>(std::sqrt(dx * dx + dy * dy + dz * dz));
+}
+
+inline std::string resolveViewmodelStem(std::string_view weaponKey) {
+    if (weaponKey.empty()) {
+        return "v_rifle";
+    }
+    const std::string low = detail::toLowerAscii(weaponKey);
+    if (low.rfind("v_", 0) == 0) {
+        return low;
+    }
+    if (low == "tranquilizerrifle" || low == "tranqrifle" || low == "sdwtranqr" ||
+        low == "trankrifleproj") {
+        return "v_tranquilizer_rifle";
+    }
+    if (low == "tranquilizerpistol" || low == "tranqpistol" || low == "sdwtranq" ||
+        low == "trankproj") {
+        return "v_tranquilizer_pistol";
+    }
+    if (low == "shotgun" || low == "sdwshotgun" || low == "shotgunproj") {
+        return "v_shotgun";
+    }
+    if (low == "railgun" || low == "rail" || low == "sdwrail" || low == "railproj") {
+        return "v_railgun";
+    }
+    if (low == "shockrod" || low == "electro" || low == "electroproj") {
+        return "v_shock_rod";
+    }
+    if (low == "shrinkray" || low == "shrink" || low == "sdwshrink" || low == "shrinkproj") {
+        return "v_shrink_ray";
+    }
+    if (low == "sonicgun" || low == "sonic" || low == "sonicproj") {
+        return "v_sonic_gun";
+    }
+    if (low == "stasisgun" || low == "stasis" || low == "stasisproj") {
+        return "v_stasis_gun";
+    }
+    if (low == "callbox" || low == "sdecallbox") {
+        return "v_call_box";
+    }
+    if (low == "dinobait" || low == "bait" || low == "sdedinobait") {
+        return "v_dino_bait";
+    }
+    if (low == "stasismine" || low == "mine" || low == "sdestasismine") {
+        return "v_stasis_mine";
+    }
+    if (low == "tsu" || low == "mappingdevice") {
+        return "v_tsu";
+    }
+    return "v_rifle";
+}
+
+inline std::string resolveDinoModelStem(std::string_view speciesName) {
+    const std::string low = detail::toLowerAscii(speciesName);
+    if (low == "trex" || low == "t-rex" || low == "t_rex" || low == "tyrannosaurus") {
+        return "t_rex";
+    }
+    if (low == "iguanodon" || low == "iguanadon") {
+        return "iguanadon";
+    }
+    if (low == "styracosaurus" || low == "styrachosaurus") {
+        return "styrachosaurus";
+    }
+    if (low == "raptor" || low == "utahraptor") {
+        return "utahraptor";
+    }
+    return low.empty() ? std::string("t_rex") : low;
+}
+
+} // namespace
+
+LiveVisualsPipeline::LiveVisualsPipeline()
+    : activeSession_(&ownedSession_) {
+    ownedSession_.rig.water.elevationRaw = config_.waterElevationRaw;
+    viewmodel_.weaponKey = config_.defaultWeaponKey;
+    viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
+    viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+}
+
+LiveVisualsPipeline::LiveVisualsPipeline(ZoneVisualSession* externalSession)
+    : activeSession_(externalSession ? externalSession : &ownedSession_) {
+    viewmodel_.weaponKey = config_.defaultWeaponKey;
+    viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
+    viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+}
+
+void LiveVisualsPipeline::attachSession(ZoneVisualSession* externalSession) noexcept {
+    activeSession_ = externalSession ? externalSession : &ownedSession_;
+}
+
+void LiveVisualsPipeline::configure(const LiveVisualsConfig& config) {
+    config_ = config;
+    ZoneVisualSession& sess = session();
+    sess.rig.water.elevationRaw = config_.waterElevationRaw;
+    if (!config_.defaultWeaponKey.empty()) {
+        viewmodel_.weaponKey = config_.defaultWeaponKey;
+        viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+    }
+}
+
+ZoneVisualSession& LiveVisualsPipeline::session() noexcept {
+    return activeSession_ ? *activeSession_ : ownedSession_;
+}
+
+const ZoneVisualSession& LiveVisualsPipeline::session() const noexcept {
+    return activeSession_ ? *activeSession_ : ownedSession_;
+}
+
+void LiveVisualsPipeline::setWind(const WindState& wind) noexcept {
+    config_.wind = wind.sanitized();
+    session().rig.sky.weather.wind = config_.wind;
+}
+
+void LiveVisualsPipeline::setTimeOfDay(std::int32_t minuteOfDay) {
+    setSessionTimeOfDay(session(), minuteOfDay);
+}
+
+std::int32_t LiveVisualsPipeline::advanceTimeOfDay(std::int32_t deltaMinutes) {
+    return advanceSessionTimeOfDay(session(), deltaMinutes, config_.wind);
+}
+
+void LiveVisualsPipeline::setWeatherIntensity(float intensity01) noexcept {
+    setSessionWeatherIntensity(session(), clamp01(intensity01));
+}
+
+void LiveVisualsPipeline::triggerLightning(float intensity) noexcept {
+    triggerSessionLightning(session(), std::max(0.0f, intensity));
+}
+
+void LiveVisualsPipeline::setWaterElevation(float elevationRaw) noexcept {
+    config_.waterElevationRaw = std::isfinite(elevationRaw) ? elevationRaw : 0.0f;
+    setSessionWaterElevation(session(), config_.waterElevationRaw);
+}
+
+bool LiveVisualsPipeline::selectWeatherElement(bool preferSnow) noexcept {
+    return selectSessionWeatherElement(session(), preferSnow) != nullptr;
+}
+
+bool LiveVisualsPipeline::bindDinoProfile(
+    std::string_view speciesName,
+    const DinoAnimClipTable* overrideClipTable) noexcept {
+    return bindSessionDinoProfile(session(), speciesName, overrideClipTable) != nullptr;
+}
+
+DinoAnimState LiveVisualsPipeline::classifyDinoAnimState(
+    const FieldActorSyncState& actor,
+    float speedMps,
+    float walkSpeedThreshold,
+    float runSpeedThreshold) noexcept {
+    if (actor.defeated || actor.vitalStatus == ActorVitalStatus::Defeated) {
+        return DinoAnimState::Death;
+    }
+    if (actor.asleep || actor.vitalStatus == ActorVitalStatus::Asleep) {
+        return DinoAnimState::Sleep;
+    }
+    if (actor.hitThisTick) {
+        return DinoAnimState::Hurt;
+    }
+    if (actor.behavior == WildlifeBehaviorState::Charge &&
+        speedMps < walkSpeedThreshold) {
+        return DinoAnimState::Attack;
+    }
+    if (actor.behavior == WildlifeBehaviorState::Alert) {
+        return DinoAnimState::Roar;
+    }
+    if (speedMps >= runSpeedThreshold ||
+        actor.behavior == WildlifeBehaviorState::Charge ||
+        actor.behavior == WildlifeBehaviorState::Flee) {
+        return DinoAnimState::Run;
+    }
+    if (speedMps >= walkSpeedThreshold ||
+        actor.behavior == WildlifeBehaviorState::Wander) {
+        return DinoAnimState::Walk;
+    }
+    return DinoAnimState::Idle;
+}
+
+std::size_t LiveVisualsPipeline::syncFieldActors(
+    const std::vector<FieldActorSyncState>& actors,
+    float dtSec,
+    const std::array<float, 3>& cameraPos) {
+    ZoneVisualSession& sess = session();
+    std::size_t transitions = 0u;
+
+    for (const FieldActorSyncState& actor : actors) {
+        if (actor.actorId == kInvalidActorId) {
+            continue;
+        }
+        auto& inst = dinoAnims_[actor.actorId];
+        inst.transitionedThisFrame = false;
+        const bool isNew = (inst.actorId == kInvalidActorId);
+        if (isNew) {
+            inst.actorId = actor.actorId;
+            inst.speciesKey = actor.speciesName;
+            inst.modelStem = resolveDinoModelStem(actor.speciesName);
+            inst.modelRoute = resolveModelVisualRoute(inst.modelStem);
+            inst.skinStem = resolveSessionDinoSkinStem(
+                sess, actor.speciesName, DinoSkinVariant::Male, DinoSkinPart::Primary);
+            if (!inst.skinStem.empty()) {
+                inst.skinRoute = resolveTextureVisualRoute(inst.skinStem);
+            }
+            if (sess.dinoProfiles && !sess.dinoProfiles->empty()) {
+                if (const DinoAnimProfile* prof =
+                        findDinoAnimProfile(*sess.dinoProfiles, actor.speciesName)) {
+                    inst.clipTable =
+                        buildDinoClipTableFromProfileAndClips(*prof, {});
+                    inst.hasCustomClipTable = true;
+                    inst.machine.setClipTable(&inst.clipTable);
+                }
+            }
+        }
+
+        const float speed = vec3Speed(actor.velocity);
+        const DinoAnimState target = classifyDinoAnimState(
+            actor, speed, config_.dinoWalkSpeedThreshold, config_.dinoRunSpeedThreshold);
+
+        if (isNew || target != inst.machine.current) {
+            inst.machine.transitionTo(target);
+            inst.transitionedThisFrame = true;
+            ++transitions;
+        }
+
+        const float animSpeed = actor.freezeAnimation ? 0.0f : 1.0f;
+        inst.machine.step(dtSec, animSpeed);
+
+        inst.lastBehavior = actor.behavior;
+        inst.lastVitalStatus = actor.vitalStatus;
+        inst.lastWorldPos = {actor.position.x, actor.position.y, actor.position.z};
+        inst.lastYawRad = actor.yawRadians;
+        inst.lastSpeedMps = speed;
+
+        // Bridge alive/defeated footsteps into transient FX decals when moving.
+        if (actor.hitThisTick && sess.projectiles != nullptr) {
+            const float camDist = vec3Dist(inst.lastWorldPos, cameraPos);
+            (void)emitProjectileImpactFx(
+                sess, config_.defaultDamageProjectileKey,
+                ImpactSurfaceKind::Animal, inst.lastWorldPos,
+                actor.yawRadians, false, camDist);
+        }
+    }
+
+    return transitions;
+}
+
+std::size_t LiveVisualsPipeline::consumeFieldEvents(
+    const FieldTickResult& tick,
+    const std::vector<FieldActorSyncState>* /*actors*/,
+    const LiveVisualsFrameInput& input,
+    bool& outFired,
+    bool& outReloadStarted,
+    bool& outReloadCompleted) {
+    ZoneVisualSession& sess = session();
+    std::size_t spawned = 0u;
+    outFired = tick.sim.weapon.fired;
+    outReloadCompleted = tick.sim.weapon.reloadCompleted;
+    outReloadStarted = tick.reloading && !wasReloading_;
+
+    const std::string_view weaponKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    const std::string_view projKey = input.weaponIsSleepPayload
+        ? std::string_view(config_.defaultSleepProjectileKey)
+        : std::string_view(config_.defaultDamageProjectileKey);
+
+    if (outFired) {
+        (void)fireSessionWeapon(sess);
+        spawned += emitWeaponFireFx(
+            sess, weaponKey, input.cameraPos, input.cameraYawRad, 1.0f, true, 0.0f);
+
+        if (tick.sim.weapon.shotResolved) {
+            const auto& trace = tick.sim.weapon.shot.trace;
+            const std::array<float, 3> hitPos{
+                trace.hitPoint.x, trace.hitPoint.y, trace.hitPoint.z};
+            const float camDist = vec3Dist(hitPos, input.cameraPos);
+            if (trace.hitKind == ShotHitKind::Actor) {
+                const std::size_t impactCount = emitProjectileImpactFx(
+                    sess, projKey, ImpactSurfaceKind::Animal, hitPos,
+                    input.cameraYawRad, false, camDist);
+                spawned += impactCount;
+                if (impactCount == 0u) {
+                    ImpactFxSpawnDesc fallback{};
+                    fallback.surface = ImpactSurfaceKind::Animal;
+                    fallback.particleTexture = "Blood";
+                    fallback.decalClassId = "Blood";
+                    fallback.decalScale = config_.bloodImpactScale;
+                    spawned += sess.transientFx.spawnImpact(
+                        fallback, hitPos, input.cameraYawRad, camDist);
+                }
+            } else if (trace.hitKind == ShotHitKind::World) {
+                const std::size_t impactCount = emitProjectileImpactFx(
+                    sess, projKey, ImpactSurfaceKind::Dirt, hitPos,
+                    input.cameraYawRad, true, camDist);
+                spawned += impactCount;
+                if (impactCount == 0u) {
+                    ImpactFxSpawnDesc fallback{};
+                    fallback.surface = ImpactSurfaceKind::Dirt;
+                    fallback.particleTexture = "Dirt";
+                    fallback.decalClassId = "Dirt";
+                    fallback.decalScale = config_.dustImpactScale;
+                    spawned += sess.transientFx.spawnImpact(
+                        fallback, hitPos, input.cameraYawRad, camDist);
+                }
+            }
+        }
+    }
+
+    if (outReloadStarted) {
+        (void)reloadSessionWeapon(sess);
+    }
+
+    // Bridge blood drops into transient FX.
+    for (const FieldBloodDropEvent& drop : tick.sim.bloodDrops) {
+        const std::array<float, 3> pos{
+            drop.position.x, drop.position.y, drop.position.z};
+        const float camDist = vec3Dist(pos, input.cameraPos);
+        ImpactFxSpawnDesc blood{};
+        blood.surface = ImpactSurfaceKind::Animal;
+        blood.particleTexture = "Blood";
+        blood.decalClassId = "Blood";
+        blood.decalScale = config_.bloodImpactScale;
+        spawned += sess.transientFx.spawnImpact(blood, pos, 0.0f, camDist);
+    }
+
+    // Bridge footprints into grounded decals / water ripples.
+    for (const FieldFootprintEvent& fp : tick.sim.footprints) {
+        const std::array<float, 3> pos{
+            fp.position.x, fp.position.y, fp.position.z};
+        const bool inWater = pos[1] <= sess.rig.water.elevationRaw + 0.05f;
+        DinoTriggeredEvent stepEv{};
+        stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+        stepEv.scalePct = 100.0f * config_.dustImpactScale;
+        if (sess.transientFx.spawnFootprint(
+                stepEv, fp.isHunter ? "hunter" : "t_rex", pos,
+                fp.yawRad, inWater, 0.0f)) {
+            ++spawned;
+        }
+    }
+
+    return spawned;
+}
+
+void LiveVisualsPipeline::updateViewmodel(const LiveVisualsFrameInput& input,
+                                          const FieldTickResult* tick,
+                                          float dtSec,
+                                          bool firedThisFrame,
+                                          bool reloadStarted,
+                                          bool /*reloadCompleted*/) {
+    ZoneVisualSession& sess = session();
+    const std::string_view reqKey =
+        input.weaponKey.empty() ? std::string_view(config_.defaultWeaponKey) : input.weaponKey;
+    if (viewmodel_.weaponKey != reqKey) {
+        viewmodel_.weaponKey = std::string(reqKey);
+        viewmodel_.modelStem = resolveViewmodelStem(reqKey);
+        viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+        (void)raiseSessionWeapon(sess);
+    }
+
+    if (firedThisFrame) {
+        recoilImpulse_ = std::min(1.5f, recoilImpulse_ + 1.0f);
+    } else if (reloadStarted) {
+        recoilImpulse_ *= 0.25f;
+    }
+    const float decay = std::exp(-std::max(0.1f, config_.recoilRecoveryRate) * dtSec);
+    recoilImpulse_ *= decay;
+    if (recoilImpulse_ < 1e-4f) {
+        recoilImpulse_ = 0.0f;
+    }
+
+    const float aimDamp = input.weaponAiming ? 0.55f : 1.0f;
+    viewmodel_.recoilPitchRad = config_.recoilPitchKickRad * recoilImpulse_ * aimDamp;
+    viewmodel_.recoilRollRad = config_.recoilRollKickRad * recoilImpulse_ * aimDamp;
+    viewmodel_.recoilOffsetZ = -config_.recoilBackOffsetMeters * recoilImpulse_ * aimDamp;
+
+    if (input.playerMoveSpeedMps > 0.05f && dtSec > 0.0f) {
+        swayPhaseRad_ += config_.viewmodelSwayFrequency * dtSec;
+        const float amp = config_.viewmodelSwayAmplitude * aimDamp;
+        viewmodel_.swayOffsetXZ[0] = std::sin(swayPhaseRad_) * amp;
+        viewmodel_.swayOffsetXZ[1] = std::abs(std::cos(swayPhaseRad_)) * amp * 0.5f;
+    } else {
+        viewmodel_.swayOffsetXZ[0] *= decay;
+        viewmodel_.swayOffsetXZ[1] *= decay;
+    }
+
+    viewmodel_.animState = sess.rig.anim.weapon.current;
+    viewmodel_.normalizedTime = sess.rig.anim.weapon.normalizedTime();
+    viewmodel_.aiming = input.weaponAiming;
+    viewmodel_.aimZoom = std::max(1.0f, input.weaponAimZoom);
+    viewmodel_.reloading = tick ? tick->reloading : false;
+    viewmodel_.reloadProgress01 = tick ? clamp01(tick->reloadProgress) : 0.0f;
+    viewmodel_.nightVisionActive =
+        input.nightVisionActive || input.activeOptic == OpticsOverlayKind::NightVision;
+
+    if (input.activeOptic != OpticsOverlayKind::None && input.opticsIntensity01 > 0.0f) {
+        const OpticsOverlayDrawDesc desc =
+            buildOpticsOverlayDraw(input.activeOptic, clamp01(input.opticsIntensity01));
+        viewmodel_.opticsOverlay = desc.active ? std::optional<OpticsOverlayDrawDesc>(desc)
+                                               : std::nullopt;
+    } else {
+        viewmodel_.opticsOverlay = resolveSessionOpticsOverlay(sess, clamp01(input.opticsIntensity01));
+    }
+}
+
+LiveFogWallParams LiveVisualsPipeline::resolveFogWall(
+    const VisualDrawSubmission& submission,
+    const TimeOfDayLighting& lighting,
+    const LiveVisualsFrameInput& input) const noexcept {
+    LiveFogWallParams out{};
+    const float requestedFar =
+        (std::isfinite(input.farClip) && input.farClip > 0.0f)
+            ? input.farClip
+            : config_.defaultFarClip;
+
+    float fogStart = submission.uniforms.fog.start;
+    float fogEnd = submission.uniforms.fog.end;
+    float farClip = requestedFar;
+
+    if (input.boundaryFog != nullptr) {
+        const BoundaryViewFogResult vf =
+            input.boundaryFog->evaluateViewFog(input.boundaryCameraXZ);
+        fogStart = vf.fog.start;
+        fogEnd = vf.fog.end;
+        farClip = vf.farClip;
+        out.colorRgb = vf.fog.color;
+    } else {
+        out.colorRgb = lighting.clearColor;
+    }
+
+    out.waterFogRgb = {
+        static_cast<float>(submission.uniforms.water.waterFogRgb[0]) / 255.0f,
+        static_cast<float>(submission.uniforms.water.waterFogRgb[1]) / 255.0f,
+        static_cast<float>(submission.uniforms.water.waterFogRgb[2]) / 255.0f,
+    };
+
+    if (!std::isfinite(fogStart) || fogStart < 0.0f) fogStart = 0.0f;
+    if (!std::isfinite(fogEnd) || fogEnd <= fogStart) fogEnd = fogStart + 1.0f;
+    if (!std::isfinite(farClip) || farClip <= 0.0f) farClip = std::max(1.0f, fogEnd);
+
+    if (config_.enforceMandatoryFogWall && fogEnd > farClip) {
+        const BoundaryFogRange clamped = clampBoundaryFogRange(
+            BoundaryFogRange{fogStart, fogEnd, farClip});
+        fogStart = clamped.fogStart;
+        fogEnd = clamped.fogEnd;
+        farClip = clamped.farClip;
+        out.clampedToWall = true;
+    }
+
+    out.fogStart = fogStart;
+    out.fogEnd = fogEnd;
+    out.farClip = farClip;
+    return out;
+}
+
+LiveVisualsFrameOutput LiveVisualsPipeline::stepFrame(
+    const LiveVisualsFrameInput& input,
+    const FieldTickResult* tick,
+    const std::vector<FieldActorSyncState>* actors) {
+    ZoneVisualSession& sess = session();
+    const float dt = sanitizeDt(input.dtSec);
+    LiveVisualsFrameOutput out{};
+    out.wasReloadingPrevFrame = wasReloading_;
+
+    // 1. Sync dinosaur animation machines from gameplay actors.
+    if (actors != nullptr) {
+        out.dinoStateTransitionsThisFrame =
+            syncFieldActors(*actors, dt, input.cameraPos);
+    }
+
+    // 2. Consume gameplay tick events (shots, reloads, blood drops, footprints).
+    if (tick != nullptr) {
+        out.fxSpawnedThisFrame = consumeFieldEvents(
+            *tick, actors, input,
+            out.weaponFiredThisFrame,
+            out.reloadStartedThisFrame,
+            out.reloadCompletedThisFrame);
+    }
+
+    // 3. Build extra material stems including active viewmodel & dino models.
+    std::vector<std::string_view> stems = input.extraMaterialStems;
+    stems.push_back(viewmodel_.modelRoute.materialStem);
+    for (const auto& kv : dinoAnims_) {
+        if (!kv.second.modelRoute.materialStem.empty()) {
+            stems.push_back(kv.second.modelRoute.materialStem);
+        }
+    }
+
+    // 4. Step ZoneVisualSession (sky/TOD/clouds/weather, water, animations,
+    //    transient FX, equipment, claim portal) and finalize sorted 6-pass batch.
+    WeatherRenderDesc weatherRender{};
+    out.submission = stepZoneVisualFrame(
+        sess,
+        dt,
+        config_.wind,
+        stems,
+        input.floraInstances,
+        1.0f,
+        &weatherRender,
+        config_.minutesPerSecond,
+        input.cameraPos,
+        clamp01(input.opticsIntensity01),
+        input.claimPortalDistance);
+
+    out.weather = weatherRender;
+    out.summary = summarizeSessionSubmission(out.submission);
+    out.digest = computeSubmissionDigest(out.submission);
+    out.celestial = evaluateSessionCelestial(sess);
+    out.lighting = evaluateSessionLighting(sess);
+    if (const ThunderCue* cue = pollSessionThunderCue(sess)) {
+        out.triggeredThunder = *cue;
+    }
+    out.waterReflection = evaluateSessionWaterReflection(out.submission, input.cameraPos[1]);
+    out.shorelineFoam = evaluateSessionShorelineFoam(sess, input.cameraPos[1]);
+    out.fog = resolveFogWall(out.submission, out.lighting, input);
+
+    // 5. Generate camera-centered weather particle geometry if enabled.
+    if (config_.enableWeatherParticles && out.weather.activeParticles > 0) {
+        out.weatherParticles =
+            generateSessionWeatherParticles(out.submission, input.cameraPos);
+        if (out.weatherParticles.size() > config_.maxWeatherParticles) {
+            out.weatherParticles.resize(config_.maxWeatherParticles);
+        }
+    }
+
+    // 6. Update first-person weapon/equipment viewmodel & recoil/sway/optics.
+    updateViewmodel(input, tick, dt, out.weaponFiredThisFrame,
+                    out.reloadStartedThisFrame, out.reloadCompletedThisFrame);
+    out.viewmodel = viewmodel_;
+
+    wasReloading_ = tick ? tick->reloading : false;
+    out.activeDinoCount = dinoAnims_.size();
+    out.activeFxCount = sess.transientFx.size();
+    out.frameIndex = ++frameIndex_;
+    lastOutput_ = out;
+    return out;
+}
+
+LiveVisualsFrameOutput LiveVisualsPipeline::stepFromFieldRuntime(
+    const FieldRuntime& runtime,
+    const FieldTickResult& tick,
+    const LiveVisualsFrameInput& input) {
+    return stepFrame(input, &tick, &runtime.actors());
+}
+
+void LiveVisualsPipeline::reset() {
+    ZoneVisualSession& sess = session();
+    resetZoneVisualRuntime(sess);
+    dinoAnims_.clear();
+    frameIndex_ = 0u;
+    swayPhaseRad_ = 0.0f;
+    wasReloading_ = false;
+    recoilImpulse_ = 0.0f;
+    viewmodel_ = LiveViewmodelState{};
+    viewmodel_.weaponKey = config_.defaultWeaponKey;
+    viewmodel_.modelStem = resolveViewmodelStem(config_.defaultWeaponKey);
+    viewmodel_.modelRoute = resolveModelVisualRoute(viewmodel_.modelStem);
+    lastOutput_ = LiveVisualsFrameOutput{};
+}
+
+LiveViewmodelTransform computeViewmodelTransform(
+    const LiveViewmodelState& vm) noexcept {
+    LiveViewmodelTransform out{};
+    out.offsetLocal[0] = vm.swayOffsetXZ[0];
+    out.offsetLocal[1] = -std::abs(vm.swayOffsetXZ[1]) * 0.5f;
+    out.offsetLocal[2] = vm.recoilOffsetZ;
+    out.pitchRad = vm.recoilPitchRad;
+    out.rollRad = vm.recoilRollRad;
+    const float zoom = (std::isfinite(vm.aimZoom) && vm.aimZoom > 1.0f) ? vm.aimZoom : 1.0f;
+    out.fovScale = 1.0f / zoom;
+    return out;
+}
+
+void D3D11VisualFrameBinding::applyFogToBatch(DrawBatch& batch,
+                                              bool respectMaterialFog,
+                                              bool materialFogEnabled) const noexcept {
+    if (respectMaterialFog && !materialFogEnabled) {
+        batch.fog.enabled = false;
+        return;
+    }
+    batch.fog = fog;
+}
+
+D3D11VisualFrameBinding buildD3D11VisualFrameBinding(
+    const LiveVisualsFrameOutput& output) noexcept {
+    D3D11VisualFrameBinding out{};
+    out.fog = output.fog.toSceneFogParams();
+    out.farClip = output.fog.farClip;
+    out.fogClampedToWall = output.fog.clampedToWall;
+    out.skyZenithColor = output.lighting.clearColor;
+    out.sunDirection = output.celestial.sunDirection;
+    out.sunColor = output.lighting.sunColor;
+    out.ambientColor = output.lighting.ambientColor;
+    out.daylightFactor = output.celestial.daylightFactor;
+    out.nightVisionActive = output.viewmodel.nightVisionActive ||
+                            (output.viewmodel.opticsOverlay.has_value() &&
+                             output.viewmodel.opticsOverlay->kind == OpticsOverlayKind::NightVision);
+    out.cloudUvOffset = {
+        output.submission.uniforms.clouds.uvOffsetU,
+        output.submission.uniforms.clouds.uvOffsetV,
+    };
+    out.waterUvOffset = {
+        output.submission.uniforms.water.uvOffsetU,
+        output.submission.uniforms.water.uvOffsetV,
+    };
+    out.waterFadeDepth = std::max(0.25f, 1.5f + output.shorelineFoam * 0.5f);
+    out.waterReflectivity = output.submission.uniforms.water.reflectivity;
+    out.waterRipplePhaseRad = output.submission.uniforms.water.ripplePhaseRad;
+    out.waterFogRgb = output.fog.waterFogRgb;
+    out.lightningFlash = output.submission.uniforms.weather.lightningFlash;
+    out.viewmodelTransform = computeViewmodelTransform(output.viewmodel);
+    if (output.viewmodel.opticsOverlay.has_value() &&
+        output.viewmodel.opticsOverlay->active) {
+        out.hasActiveOpticOverlay = true;
+        out.activeOptic = output.viewmodel.opticsOverlay->kind;
+        out.activeOpticIntensity01 = output.viewmodel.opticsOverlay->opacity01;
+    }
+    return out;
+}
+
+bool isAdditiveDrawItem(const DrawQueueItem& item,
+                        const VisualMaterialCache& materials) noexcept {
+    if (const VisualMaterialEntry* entry = materials.find(item.materialStem)) {
+        return entry->tags.isAdditiveBlend();
+    }
+    return false;
+}
+
+void applyWaterUvScrollToBatch(DrawBatch& batch,
+                               const std::array<float, 2>& uvOffset) noexcept {
+    const float du = std::isfinite(uvOffset[0]) ? uvOffset[0] : 0.0f;
+    const float dv = std::isfinite(uvOffset[1]) ? uvOffset[1] : 0.0f;
+    for (SceneVertex& v : batch.vertices) {
+        v.u += du;
+        v.v += dv;
+    }
+}
+
+void applyFloraWindSwayToBatch(DrawBatch& batch,
+                               const WindState& wind,
+                               float timeSec,
+                               float heightThresholdY,
+                               float swayGain) noexcept {
+    if (!std::isfinite(timeSec) || !std::isfinite(swayGain) || swayGain == 0.0f) {
+        return;
+    }
+    const WindState w = wind.sanitized();
+    if (w.speedMps <= 0.0f) {
+        return;
+    }
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float rad = w.directionDeg * kDegToRad;
+    const float dirX = std::sin(rad);
+    const float dirZ = std::cos(rad);
+    const float amp = w.speedMps * swayGain;
+    const float phase = timeSec * (1.2f + w.speedMps * 0.15f);
+    for (SceneVertex& v : batch.vertices) {
+        if (!std::isfinite(v.position.y) || v.position.y <= heightThresholdY) {
+            continue;
+        }
+        const float heightFactor = v.position.y - heightThresholdY;
+        const float spatial = v.position.x * 0.37f + v.position.z * 0.29f;
+        const float wave = std::sin(phase + spatial) * amp * heightFactor;
+        v.position.x += dirX * wave;
+        v.position.z += dirZ * wave;
+    }
+}
+
+} // namespace pp::visuals
