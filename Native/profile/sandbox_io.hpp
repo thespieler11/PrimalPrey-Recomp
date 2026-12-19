@@ -654,6 +654,18 @@ inline bool removeBindRecord(SaveScript& script, std::string_view key) {
     return script.entries.size() != before;
 }
 
+// Removes all `bind` records while preserving `set`, `layout`, and comments.
+inline std::size_t removeAllBindRecords(SaveScript& script) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::bind;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
+}
+
 // ---------------------------------------------------------------------------
 // Episode Marker Writer (ep11.dat..ep43.dat)
 // Format verified in core/saves.hpp: single line with 5-letter ASCII token.
@@ -894,6 +906,9 @@ struct GameConfig {
     }
     bool removeBind(std::string_view key) {
         return removeBindRecord(script, key);
+    }
+    std::size_t clearBinds() {
+        return removeAllBindRecords(script);
     }
 };
 

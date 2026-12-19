@@ -1225,6 +1225,10 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         vm.rows.push_back(std::move(row));
     }
 
+    if (!activeBinds.empty()) {
+        vm.actions.push_back({"clear_binds", "Clear All Binds", true, ScreenId::MainMenu, {},
+                              "Remove all active key binds from config.cfg"});
+    }
     vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
                           std::string(kReturnToMainMenuTip)});
     return vm;

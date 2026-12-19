@@ -477,8 +477,8 @@ public:
 
     // Builds the Controls/Keybind view model from authentic control labels
     // (0x005FA0A8-0x005FA18C) and commands (0x005FA1B0-0x005FA274), populated
-    // with any active `bind` entries from sandbox config.cfg.
-    ScreenViewModel buildControlsViewModel() const {
+    // Loads active `bind` entries from sandbox config.cfg (empty on missing/corrupt config).
+    std::vector<ActiveControlBind> activeControlBinds() const {
         std::vector<ActiveControlBind> active;
         try {
             const auto binds = store_.loadConfig().binds();
@@ -489,7 +489,27 @@ public:
         } catch (const std::exception&) {
             active.clear();
         }
-        return buildControlsView(active);
+        return active;
+    }
+
+    // Returns all active keys bound (as primary or secondary) to <command>.
+    std::vector<std::string> boundKeysForCommand(std::string_view command) const {
+        std::vector<std::string> keys;
+        if (!hasNonWhitespace(command)) {
+            return keys;
+        }
+        for (const auto& b : activeControlBinds()) {
+            if (hasNonWhitespace(b.key) &&
+                (b.primaryCommand == command || b.secondaryCommand == command)) {
+                keys.push_back(b.key);
+            }
+        }
+        return keys;
+    }
+
+    // with any active `bind` entries from sandbox config.cfg.
+    ScreenViewModel buildControlsViewModel() const {
+        return buildControlsView(activeControlBinds());
     }
 
     // Persists a `bind <key> "<primary>" "<secondary>"` record in sandbox config.cfg.
@@ -538,6 +558,26 @@ public:
         }
         lastStatus_ = "Unbound key " + std::string(key);
         recordTrace(cur, cur, "remove_bind", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all `bind` records from sandbox config.cfg while preserving cvars.
+    TransitionResult clearControlBinds() {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig cfg;
+        std::size_t removed = 0;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.clearBinds();
+            if (removed > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_binds", {}, ex.what());
+        }
+        lastStatus_ = removed == 0 ? "No key binds to clear"
+                                   : ("Cleared " + std::to_string(removed) + " key bind(s)");
+        recordTrace(cur, cur, "clear_binds", {}, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -773,6 +813,9 @@ public:
             }
             if (actionId == "remove_bind") {
                 return removeControlBind(payload);
+            }
+            if (actionId == "clear_binds") {
+                return clearControlBinds();
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {

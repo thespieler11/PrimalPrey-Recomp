@@ -7216,6 +7216,27 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(!pp::profile::getLastBindRecord(script, "c").has_value(),
                 "removed bind is gone");
 
+    // removeAllBindRecords clears all binds while keeping set entries.
+    pp::profile::upsertSetInt(script, "cl_fov", 70, false);
+    pp::profile::upsertBindRecord(script, "f", "usebinoculars", {}, true);
+    pp::profile::upsertBindRecord(script, "g", "crouch", {}, true);
+    std::size_t rawBindCount = 0;
+    for (const auto& entry : script.entries) {
+        if (entry.kind == pp::ScriptKind::bind) {
+            ++rawBindCount;
+        }
+    }
+    const std::size_t clearedScriptCount = pp::profile::removeAllBindRecords(script);
+    pp::require(rawBindCount >= 2u && clearedScriptCount == rawBindCount,
+                "removeAllBindRecords returns count removed");
+    pp::require(pp::profile::listBindRecords(script).empty(),
+                "removeAllBindRecords leaves zero bind records");
+    pp::require(pp::profile::removeAllBindRecords(script) == 0u,
+                "removeAllBindRecords is idempotent");
+    pp::require(pp::profile::getLastSetValue(script, "cl_fov").has_value() &&
+                    *pp::profile::getLastSetValue(script, "cl_fov") == "70",
+                "removeAllBindRecords preserves set entries");
+
     // Controller + buildControlsViewModel integration with sandbox config.cfg.
     ScopedTempDir tmp("bind_helpers");
     SandboxProfileStore store(SandboxRoot::fromPath(tmp.dir));
@@ -7268,6 +7289,40 @@ void testSandboxBindHelpersAndControllerBindings() {
     pp::require(ctrl.dispatchAction("remove_bind", "b").ok, "remove_bind b ok");
     pp::require(!store.loadConfig().bindForKey("b").has_value(), "b removed from config");
     pp::require(!ctrl.removeControlBind("b").ok, "removing already-absent bind fails");
+
+    // activeControlBinds + boundKeysForCommand + clear_binds action presence.
+    pp::require(ctrl.activeControlBinds().size() == 2u, "activeControlBinds has 2 entries");
+    const auto reloadKeys = ctrl.boundKeysForCommand("reload");
+    pp::require(reloadKeys.size() == 1u && reloadKeys[0] == "r",
+                "boundKeysForCommand finds reload key");
+    pp::require(ctrl.boundKeysForCommand("   ").empty(),
+                "boundKeysForCommand rejects whitespace command");
+    const auto controlsWithBinds = ctrl.buildControlsViewModel();
+    pp::require(controlsWithBinds.findAction("clear_binds") != nullptr,
+                "controls view exposes clear_binds action when binds exist");
+
+    // clear_binds via dispatchAction preserves unrelated cvars and removes action.
+    pp::require(ctrl.dispatchAction("clear_binds").ok, "dispatchAction clear_binds ok");
+    pp::require(ctrl.activeControlBinds().empty(), "all binds cleared from config");
+    const auto cfgAfterClear = store.loadConfig();
+    pp::require(cfgAfterClear.lastHunter() == "Rex" && cfgAfterClear.fov() == 75,
+                "clear_binds preserves unrelated cvars");
+    pp::require(ctrl.buildControlsViewModel().findAction("clear_binds") == nullptr,
+                "controls view omits clear_binds action when no binds exist");
+    pp::require(ctrl.clearControlBinds().ok, "clearControlBinds is idempotent");
+    pp::require(ctrl.lastStatusMessage() == "No key binds to clear",
+                "idempotent clearControlBinds reports no binds");
+
+    // GameConfig::clearBinds convenience helper.
+    {
+        GameConfig cfg;
+        cfg.setLastHunter("Rex");
+        cfg.setBind("r", "reload");
+        cfg.setBind("c", "crouch");
+        pp::require(cfg.clearBinds() == 2u, "GameConfig::clearBinds returns removed count");
+        pp::require(cfg.binds().empty(), "GameConfig::clearBinds empties binds");
+        pp::require(cfg.lastHunter() == "Rex", "GameConfig::clearBinds preserves cvars");
+    }
 
     // Error paths.
     const std::size_t failuresBefore = trace.failureCount();
