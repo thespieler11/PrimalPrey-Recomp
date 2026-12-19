@@ -85,6 +85,28 @@ inline constexpr const char* kDeployableItemUsedDialog = "screens.scr:itemuseddi
 inline constexpr std::uint32_t kDeployableItemUsedDialogMs = 5000u;
 inline constexpr int kDinoBaitMaxCount = 3;
 
+// Crosshair rangefinder & flag constants grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDECrosshair::vtable[13] (0x004400E9..0x00440104): returns (([this + 0x14] & 1) != 0).
+// - SDECrosshair::vtable[14] (0x004413AD..0x0044151C):
+//     0x0044143D: writes sentinel -1.0f (0xBF800000) to out-distance before check.
+//     0x00441443..0x00441452: skips raycast if nowMs <= lastTickMs + 0xFA (250 ms).
+//     0x004414EB: max rangefinder ray distance 1024.0f (0x44800000).
+inline constexpr std::uint32_t kCrosshairFlagActive = 0x01u;
+inline constexpr std::uint32_t kCrosshairRangefinderThrottleMs = 250u;
+inline constexpr float kCrosshairRangefinderMaxDistance = 1024.0f;
+inline constexpr float kCrosshairRangefinderNoTarget = -1.0f;
+
+struct CrosshairRangefinderThrottle {
+    bool initialized = false;
+    std::uint32_t lastSampleMs = 0; // mirrors global [0x0070ECC0]
+
+    // Mirrors 0x00441443..0x00441452 (cmp nowMs, lastTickMs + 0xFA; jbe skip).
+    bool shouldSample(std::uint32_t nowMs) noexcept;
+};
+
+bool isCrosshairFlagActive(std::uint32_t flags) noexcept;
+
 struct EquipTimerBank {
     std::array<float, kEquipTimerCount> timers{}; // [this + 0x144 .. +0x154]
     std::array<float, kEquipTimerCount> limits{}; // [this + 0x158 .. +0x168]

@@ -2589,6 +2589,29 @@ void testHudOptics() {
               "StasisMine empty deployable emits screens.scr:itemuseddialog for 5000 ms");
     }
 
+    // SDECrosshair::vtable[13] (0x004400E9) active flag & vtable[14] (0x004413AD) rangefinder throttle.
+    {
+        check(!isCrosshairFlagActive(0x0u) && !isCrosshairFlagActive(0x2u) &&
+                  isCrosshairFlagActive(0x1u) && isCrosshairFlagActive(0x3u),
+              "isCrosshairFlagActive tests bit 0 ([this + 0x14] & 1)");
+        check(kCrosshairRangefinderThrottleMs == 250u &&
+                  kCrosshairRangefinderMaxDistance == 1024.0f &&
+                  kCrosshairRangefinderNoTarget == -1.0f,
+              "crosshair rangefinder constants match 0xFA / 1024.0f / -1.0f");
+
+        CrosshairRangefinderThrottle throttle{};
+        check(throttle.shouldSample(1000u),
+              "rangefinder throttle allows first sample immediately");
+        check(!throttle.shouldSample(1100u),
+              "rangefinder throttle skips sample at +100ms (<= 250ms)");
+        check(!throttle.shouldSample(1250u),
+              "rangefinder throttle skips sample at exact +250ms (jbe)");
+        check(throttle.shouldSample(1251u),
+              "rangefinder throttle allows sample at +251ms (> 250ms)");
+        check(!throttle.shouldSample(1400u),
+              "rangefinder throttle resets window from last sample tick");
+    }
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

@@ -195,6 +195,24 @@ DeployableUseResult tryConsumeDeployableItem(int& remainingCount,
     return result;
 }
 
+bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
+    // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
+    //   ecx = [0x0070ECC0] + 0xFA (250 ms)
+    //   cmp nowMs, ecx
+    //   jbe skip
+    if (initialized && (nowMs - lastSampleMs) <= kCrosshairRangefinderThrottleMs) {
+        return false;
+    }
+    initialized = true;
+    lastSampleMs = nowMs;
+    return true;
+}
+
+bool isCrosshairFlagActive(std::uint32_t flags) noexcept {
+    // Mirrors SDECrosshair::vtable[13] (0x004400E9..0x00440104).
+    return (flags & kCrosshairFlagActive) != 0u;
+}
+
 int WeaponScopeState::loadScope() noexcept {
     hasScope = true;
     return 1;

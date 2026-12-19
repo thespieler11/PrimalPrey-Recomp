@@ -1757,3 +1757,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 94)
 - Build `2484` (`Run-AudioHud.ps1 -Action build -Num 2484`): built Release x64 targets cleanly (`Exit=0`, `6.05s`).
 - Full CTest `2485` (no filter, 82 tests): `82/82` passed (`100%`, `20.17 sec`, `Exit=0`).
+
+## Implemented (Turn 95)
+
+### 1. Crosshair Active-Flag & Rangefinder Throttle Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDECrosshair::vtable[13]` (`0x004400E9..0x00440104`): added `kCrosshairFlagActive = 0x01u` and `isCrosshairFlagActive(std::uint32_t flags)` testing bit 0 of `[this + 0x14]`.
+- Grounded `SDECrosshair::vtable[14]` (`0x004413AD..0x0044151C`):
+  - Added `kCrosshairRangefinderThrottleMs = 250u` (`0xFA` added to `[0x0070ECC0]` at `0x00441449`, skipping when `nowMs <= lastTickMs + 0xFA` via `jbe 0x441690`).
+  - Added `kCrosshairRangefinderMaxDistance = 1024.0f` (`0x44800000` pushed at `0x004414EB`).
+  - Added `kCrosshairRangefinderNoTarget = -1.0f` (`0xBF800000` written to out-distance at `0x0044143D`).
+  - Added `CrosshairRangefinderThrottle` with `shouldSample(std::uint32_t nowMs)`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `isCrosshairFlagActive`, the `250 ms` / `1024.0f` / `-1.0f` constants, and `CrosshairRangefinderThrottle::shouldSample` boundary behavior (`+100 ms` skip, exact `+250 ms` skip, `+251 ms` sample, and window reset).
+
+## Verification (Turn 95)
+- Build `2486` (`Run-AudioHud.ps1 -Action build -Num 2486`): built Release x64 targets cleanly (`Exit=0`, `6.22s`).
+- Full CTest `2487` (no filter, 82 tests): `82/82` passed (`100%`, `20.25 sec`, `Exit=0`).
