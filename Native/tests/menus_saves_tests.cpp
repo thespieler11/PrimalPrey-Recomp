@@ -18373,7 +18373,7 @@ void testScreenModelsContractAndStoreDedup() {
     catalog.contracts.push_back(c1);
 
     ContractEntry c1Dup;
-    c1Dup.objectName = "Mission11";
+    c1Dup.objectName = "mission11";
     c1Dup.displayName = "Duplicate First Hunt";
     c1Dup.mapName = "ZoneB";
     c1Dup.rewardCredits = 999;
@@ -18398,7 +18398,7 @@ void testScreenModelsContractAndStoreDedup() {
 
     StoreItem w1Dup;
     w1Dup.kind = StoreItem::Kind::Weapon;
-    w1Dup.id = "TranqPistol";
+    w1Dup.id = "tranqpistol";
     w1Dup.displayName = "Duplicate Pistol";
     w1Dup.price = 500;
     w1Dup.baseEpisode = 1;
@@ -18422,7 +18422,7 @@ void testScreenModelsContractAndStoreDedup() {
 
     StoreItem e1Dup;
     e1Dup.kind = StoreItem::Kind::Equipment;
-    e1Dup.id = "Binoculars";
+    e1Dup.id = "BINOCULARS";
     e1Dup.displayName = "Duplicate Binoculars";
     e1Dup.price = 200;
     e1Dup.baseEpisode = 1;
@@ -18467,6 +18467,44 @@ void testScreenModelsContractAndStoreDedup() {
                     storeVm.rows[1].badge == "Equipped" &&
                     storeVm.rows[1].selected,
                 "contract/store dedup: trimmed first-wins equipment row and equipped match");
+
+    // Profile select view deduplicates case-insensitively (first-wins) and matches
+    // activeName / lastHunter case-insensitively.
+    const ScreenViewModel profileVm = buildProfileSelectView(
+        {"  HunterOne  ", "hunterone", "HUNTERONE", "HunterTwo", "huntertwo"},
+        "HUNTERONE",
+        "huntertwo");
+    pp::require(profileVm.rows.size() == 2u, "profile dedup: 2 unique rows");
+    pp::require(profileVm.rows[0].id == "HunterOne" &&
+                    profileVm.rows[0].selected &&
+                    profileVm.rows[0].badge == "Active",
+                "profile dedup: case-insensitive first-wins active match");
+    pp::require(profileVm.rows[1].id == "HunterTwo" &&
+                    !profileVm.rows[1].selected &&
+                    profileVm.rows[1].badge == "Last",
+                "profile dedup: case-insensitive first-wins last match");
+
+    // Config backups view deduplicates case-insensitively (first-wins).
+    ConfigBackupInfo b1;
+    b1.name = "  Daily  ";
+    b1.activeSettingCount = 5;
+    b1.valid = true;
+    ConfigBackupInfo b1Dup;
+    b1Dup.name = "daily";
+    b1Dup.activeSettingCount = 99;
+    b1Dup.valid = false;
+    b1Dup.error = "should be ignored";
+    ConfigBackupInfo b2;
+    b2.name = "BackupTwo";
+    b2.valid = true;
+    const ScreenViewModel backupVm = buildConfigBackupsView({b1, b1Dup, b2});
+    pp::require(backupVm.rows.size() == 2u, "backup dedup: 2 unique rows");
+    pp::require(backupVm.rows[0].id == "Daily" &&
+                    backupVm.rows[0].badge == "Valid" &&
+                    backupVm.rows[0].subtitle == "5 set, 0 bind, 0 layout",
+                "backup dedup: case-insensitive first-wins valid row");
+    pp::require(backupVm.rows[1].id == "BackupTwo",
+                "backup dedup: second backup retained");
 }
 
 void testScreenModelsDinopediaDedup() {

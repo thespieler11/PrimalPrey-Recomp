@@ -508,24 +508,25 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     if (hasLast) {
         vm.summaryLines.push_back("Last hunter: " + std::string(lastTrimmed));
     }
-    std::vector<std::string_view> seenProfiles;
+    std::vector<std::string> seenProfiles;
     for (const auto& name : profileNames) {
         const std::string_view nameTrimmed = trimAscii(name);
         if (nameTrimmed.empty()) {
             continue;
         }
-        if (std::find(seenProfiles.begin(), seenProfiles.end(), nameTrimmed) !=
+        std::string key = toLowerKey(nameTrimmed);
+        if (std::find(seenProfiles.begin(), seenProfiles.end(), key) !=
             seenProfiles.end()) {
             continue;
         }
-        seenProfiles.push_back(nameTrimmed);
+        seenProfiles.push_back(std::move(key));
         ScreenRow row;
         row.id.assign(nameTrimmed);
         row.title.assign(nameTrimmed);
-        row.selected = (hasActive && nameTrimmed == activeTrimmed);
+        row.selected = (hasActive && pp::detail::hunt::iequalsAscii(nameTrimmed, activeTrimmed));
         if (row.selected) {
             row.badge = "Active";
-        } else if (hasLast && nameTrimmed == lastTrimmed) {
+        } else if (hasLast && pp::detail::hunt::iequalsAscii(nameTrimmed, lastTrimmed)) {
             row.badge = "Last";
         }
         vm.rows.push_back(std::move(row));
@@ -571,7 +572,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
     }
 
-    std::vector<std::string_view> seenContracts;
+    std::vector<std::string> seenContracts;
     const std::string_view selectedObjectName =
         selected.has_value() ? trimAscii(selected->objectName) : std::string_view{};
     for (const auto& c : catalog.contracts) {
@@ -579,11 +580,12 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         if (objectName.empty()) {
             continue;
         }
-        if (std::find(seenContracts.begin(), seenContracts.end(), objectName) !=
+        std::string key = toLowerKey(objectName);
+        if (std::find(seenContracts.begin(), seenContracts.end(), key) !=
             seenContracts.end()) {
             continue;
         }
-        seenContracts.push_back(objectName);
+        seenContracts.push_back(std::move(key));
         ScreenRow row;
         const std::string_view displayName = trimAscii(c.displayName);
         const std::string_view mapName = trimAscii(c.mapName);
@@ -593,7 +595,8 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
                            ? std::string(kRandomHuntSubtitle)
                            : std::string(mapName);
         row.value = std::to_string(c.rewardCredits) + " Credits";
-        row.selected = (!selectedObjectName.empty() && selectedObjectName == objectName);
+        row.selected = (!selectedObjectName.empty() &&
+                        pp::detail::hunt::iequalsAscii(selectedObjectName, objectName));
         row.previewAssetKey = missionPreviewAssetKey(c);
         row.tooltip = std::string(contractRowTooltip(c));
 
@@ -728,16 +731,17 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         vm.rows.push_back(std::move(row));
     };
 
-    std::vector<std::string_view> seenWeapons;
+    std::vector<std::string> seenWeapons;
     for (const auto& w : catalog.weapons) {
         const std::string_view itemId = trimAscii(w.id);
         if (itemId.empty()) {
             continue;
         }
-        if (std::find(seenWeapons.begin(), seenWeapons.end(), itemId) != seenWeapons.end()) {
+        std::string key = toLowerKey(itemId);
+        if (std::find(seenWeapons.begin(), seenWeapons.end(), key) != seenWeapons.end()) {
             continue;
         }
-        seenWeapons.push_back(itemId);
+        seenWeapons.push_back(std::move(key));
         const bool owned = profile.has_value() &&
                            (profile->ownedWeapons.count(w.id) > 0 ||
                             (itemId.size() != w.id.size() &&
@@ -748,17 +752,18 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
                                 profile->isWeaponEquipped(itemId)));
         appendItem(w, owned, equipped);
     }
-    std::vector<std::string_view> seenEquipment;
+    std::vector<std::string> seenEquipment;
     for (const auto& e : catalog.equipment) {
         const std::string_view itemId = trimAscii(e.id);
         if (itemId.empty()) {
             continue;
         }
-        if (std::find(seenEquipment.begin(), seenEquipment.end(), itemId) !=
+        std::string key = toLowerKey(itemId);
+        if (std::find(seenEquipment.begin(), seenEquipment.end(), key) !=
             seenEquipment.end()) {
             continue;
         }
-        seenEquipment.push_back(itemId);
+        seenEquipment.push_back(std::move(key));
         const bool owned = profile.has_value() &&
                            (profile->ownedEquipment.count(e.id) > 0 ||
                             (itemId.size() != e.id.size() &&
@@ -2239,17 +2244,18 @@ inline ScreenViewModel buildConfigBackupsView(
 
     std::size_t validCount = 0u;
     std::size_t corruptCount = 0u;
-    std::vector<std::string_view> seenNames;
+    std::vector<std::string> seenNames;
 
     for (const auto& info : backups) {
         const std::string_view name = trimAscii(info.name);
         if (name.empty()) {
             continue;
         }
-        if (std::find(seenNames.begin(), seenNames.end(), name) != seenNames.end()) {
+        std::string key = toLowerKey(name);
+        if (std::find(seenNames.begin(), seenNames.end(), key) != seenNames.end()) {
             continue;
         }
-        seenNames.push_back(name);
+        seenNames.push_back(std::move(key));
         ScreenRow row;
         row.id.assign(name);
         row.title.assign(name);

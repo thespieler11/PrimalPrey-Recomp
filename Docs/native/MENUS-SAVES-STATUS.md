@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6190`: all targets compiled and linked cleanly (`Exit=0`, `11.94s`).
+- Full CTest run `6191`: **81/81 passed (100%)** (`21.20 sec`; `menus_saves_synthetic` `2.92 sec`).
+- Earlier run: `6189` (build failed: unqualified `detail::hunt::iequalsAscii` inside `pp::ui`; fixed to `pp::detail::hunt::iequalsAscii` before `6190`).
 - Build `6187`: all targets compiled and linked cleanly (`Exit=0`, `11.9s`).
 - Full CTest run `6188`: **81/81 passed (100%)** (`20.87 sec`; `menus_saves_synthetic` `2.96 sec`).
 - Earlier runs: `6184` (build OK, `12.09s`), `6185`/`6186` (`menus_saves_synthetic` failed: extra whitespace in `object  TRICERATOPS :Herbivore` test SSS string; fixed before `6187`).
