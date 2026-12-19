@@ -36,9 +36,9 @@ enum class TextureVisualCategory : std::uint8_t {
     Equipment,         // 0174..0179, 0182..0184 (binoculars .. tsu)
     EquipmentFx,       // 0180..0181, 0185 (stasis_effect*, tsu_beam)
     TsuOverlay,        // 0186..0192 (tsu_blip_*, tsu_compass, tsu_key, tsu_map)
-    Flora,             // 0193..0197, 0201..0203, 0206..0208, 0210..0211
+    Flora,             // 0193..0197, 0201..0203, 0206..0211 (incl. Mollusk_shell AlphaProp)
     AquaticFlora,      // 0198..0200, 0204..0205, 0212..0213 (coral_*, Lilly_*, seaweed*)
-    WorldProp,         // 0209, 0285..0298 (Mollusk_shell, Fallen_log, rocks, eggs, nest, portal, kiosk)
+    WorldProp,         // 0285..0298 (Fallen_log, rocks, eggs, nest, portal, kiosk)
     CrosshairOverlay,  // 0214..0227 (crosshair_*)
     HudOverlay,        // 0228..0250 (hud_bar_*, hud_compass, hud_icon_*)
     ProjectileFx,      // 0251, 0274, 0277, 0280, 0282 (dart, shock_arc, shrink_arc, sonic/stasis proj)
@@ -395,14 +395,14 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
                 isAlpha ? "branches" : "bark", isAlpha, false, false};
     }
 
-    // 17. World props (0209, 0285..0298)
+    // 17. World props (0285..0298; 0209-Mollusk_shell is routed above via surface_flora.hpp)
     if (low == "time_portal") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldAlphaBlend, "no_fog", true, true, false};
     }
     if (low == "kiosk_screen") {
         return {TextureVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "no_fog", false, true, false};
     }
-    if (low == "mollusk_shell" || low == "fallen_log" || low == "haystack_rock" ||
+    if (low == "fallen_log" || low == "haystack_rock" ||
         low == "haystack_rock_arch" || low == "nest" || low == "skeletal_remains" ||
         low == "kiosk_pedastal" || low == "eggs" ||
         (low.size() > 5u && low.substr(low.size() - 5u) == "_eggs")) {

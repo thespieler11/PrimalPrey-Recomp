@@ -9053,6 +9053,66 @@ void testFxEquipZoneSanitizationSynthetic() {
           "sessionTimeOfDayExact sanitizes non-finite remainder");
 }
 
+void testFloraRoutingParitySynthetic() {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    cache.loadFromSss("bark",
+                      "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSAlphaTest \"No\"\n}\n");
+    cache.loadFromSss("branches",
+                      "Object Tags\n{\n    set TXT-SortType \"Opaque\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"128\"\n}\n");
+    cache.loadFromSss("todite",
+                      "Object Tags\n{\n    set TXT-SortType \"Opaque\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"128\"\n}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-SortType \"Alpha\"\n}\n");
+
+    for (const FloraAssetRule& rule : kStockFloraAssetRules) {
+        const ModelVisualRoute modelRoute = resolveModelVisualRoute(rule.stem);
+        const TextureVisualRoute texRoute = resolveTextureVisualRoute(rule.stem);
+        const std::string_view expectedMat = floraMaterialTagStem(rule.renderClass);
+
+        check(modelRoute.materialStem == expectedMat && texRoute.materialStem == expectedMat,
+              "model/texture routing materialStem matches surface_flora rule");
+        check(modelRoute.pass == texRoute.pass,
+              "model/texture routing VisualDrawPass agrees across every FloraAssetRule");
+
+        RenderDrawBatcher batcher{};
+        const FloraAssetRule* matched = submitFloraByAssetRule(
+            batcher, cache, rule.stem, 1u, 0u, 10.0f);
+        check(matched != nullptr && !batcher.items.empty(),
+              "submitFloraByAssetRule matches every kStockFloraAssetRules entry");
+        if (!batcher.items.empty()) {
+            check(batcher.items.front().pass == modelRoute.pass &&
+                      batcher.items.front().pass == texRoute.pass,
+                  "submitFloraByAssetRule pass agrees with model and texture routers");
+        }
+    }
+
+    const ModelVisualRoute coral = resolveModelVisualRoute("coral_cluster.SSM");
+    check(coral.category == ModelVisualCategory::AquaticFlora &&
+              coral.pass == VisualDrawPass::WorldAlphaBlend &&
+              coral.materialStem == "alpha",
+          "coral_cluster model routes to AquaticFlora/WorldAlphaBlend/alpha");
+
+    const ModelVisualRoute seaweed = resolveModelVisualRoute("seaweed01.SSM");
+    check(seaweed.category == ModelVisualCategory::AquaticFlora &&
+              seaweed.pass == VisualDrawPass::WorldAlphaBlend &&
+              seaweed.materialStem == "alpha",
+          "seaweed01 model routes to AquaticFlora/WorldAlphaBlend/alpha");
+
+    const ModelVisualRoute mollusk = resolveModelVisualRoute("Mollusk_shell.SSM");
+    check(mollusk.category == ModelVisualCategory::Flora &&
+              mollusk.pass == VisualDrawPass::WorldAlphaBlend &&
+              mollusk.materialStem == "alpha",
+          "Mollusk_shell model routes consistently via AlphaProp to WorldAlphaBlend/alpha");
+
+    const ModelVisualRoute cone = resolveModelVisualRoute("conifer_cone.SSM");
+    check(cone.category == ModelVisualCategory::Flora &&
+              cone.pass == VisualDrawPass::WorldOpaque &&
+              cone.materialStem == "bark",
+          "conifer_cone model routes to Flora/WorldOpaque/bark");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -9174,6 +9234,7 @@ int main(int argc, char** argv) {
         testValidateVisualSubmissionSynthetic();
         testNonFiniteStateSanitizationSynthetic();
         testFxEquipZoneSanitizationSynthetic();
+        testFloraRoutingParitySynthetic();
     }
 
     if (g_failures != 0) {

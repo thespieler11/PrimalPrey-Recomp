@@ -23,9 +23,9 @@ enum class ModelVisualCategory : std::uint8_t {
     Dinosaur,          // gastonia.SSM .. utahraptor.ssm (9 species)
     TrophyMount,       // *_m_troph.SSM / *_f_troph.SSM (18 mounts)
     TrophySign,        // trophy_sign_*.SSM (9 gallery signs)
-    Flora,             // araucaria, conifer, cycad, equisite, metasequoia, sabal, todite, etc.
-    AquaticFlora,      // coral_*, Lilly_pad, Lilly_Blossom
-    WorldProp,         // Fallen_log, Haystack_rock*, Mollusk_shell, nest, eggs, skeletal_remains
+    Flora,             // araucaria, conifer, cycad, equisite, metasequoia, Mollusk_shell, sabal, todite, etc.
+    AquaticFlora,      // coral_*, Lilly_pad, Lilly_Blossom, seaweed*
+    WorldProp,         // Fallen_log, Haystack_rock*, nest, eggs, skeletal_remains
     AmbientFauna,      // dragonfly, fish
     WeaponWorld,       // railgun, rifle, shock_rod, shotgun, shrink_ray, sonic_gun, stasis_gun, tranq*
     WeaponViewmodel,   // v_railgun, v_rifle, v_player, v_weapon, etc.
@@ -191,29 +191,36 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
         return {ModelVisualCategory::AquaticFlora, VisualDrawPass::Water, "alpha", false, true, false, false};
     }
     if (low == "coral_cluster" || low == "coral_fan" || low == "coral_red") {
-        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::WorldAlphaTest, "alpha", false, false, false, false};
+        // alpha.sss sets TXT-RSAlphaBlend="Yes", TXT-RSZWrite="No", TXT-SortType="Alpha".
+        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::WorldAlphaBlend, "alpha", false, false, false, false};
     }
 
-    // 12. Land flora (reusing surface_flora.hpp rule table + conifer_cone)
+    // 12. Land & underwater flora (reusing surface_flora.hpp rule table)
     if (low == "todite") {
         return {ModelVisualCategory::Flora, VisualDrawPass::WorldAlphaTest, "todite", false, false, false, false};
     }
     if (const FloraAssetRule* rule = resolveFloraAssetRule(low)) {
+        const bool isAquatic = (rule->isFloating ||
+                                rule->renderClass == FloraRenderClass::UnderwaterCoral ||
+                                rule->renderClass == FloraRenderClass::UnderwaterSeaweed);
         ModelVisualRoute out{};
-        out.category = rule->isFloating ? ModelVisualCategory::AquaticFlora
-                                        : ModelVisualCategory::Flora;
-        out.pass = rule->isFloating
-                       ? VisualDrawPass::Water
-                       : ((rule->renderClass == FloraRenderClass::Bark)
-                              ? VisualDrawPass::WorldOpaque
-                              : VisualDrawPass::WorldAlphaTest);
+        out.category = isAquatic ? ModelVisualCategory::AquaticFlora
+                                 : ModelVisualCategory::Flora;
+        if (rule->isFloating) {
+            out.pass = VisualDrawPass::Water;
+        } else if (rule->renderClass == FloraRenderClass::Bark) {
+            out.pass = VisualDrawPass::WorldOpaque;
+        } else if (rule->renderClass == FloraRenderClass::Branches ||
+                   rule->renderClass == FloraRenderClass::Todite) {
+            out.pass = VisualDrawPass::WorldAlphaTest;
+        } else {
+            // AlphaProp / UnderwaterCoral / UnderwaterSeaweed use alpha.sss (alpha blend).
+            out.pass = VisualDrawPass::WorldAlphaBlend;
+        }
         out.materialStem = floraMaterialTagStem(rule->renderClass);
         out.noFog = false;
         out.floatingOnWater = rule->isFloating;
         return out;
-    }
-    if (low == "conifer_cone") {
-        return {ModelVisualCategory::Flora, VisualDrawPass::WorldOpaque, "bark", false, false, false, false};
     }
 
     // 13. Ambient fauna
@@ -224,9 +231,10 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
         return {ModelVisualCategory::AmbientFauna, VisualDrawPass::WorldOpaque, "bark", false, false, false, false};
     }
 
-    // 14. World props (fallen logs, rocks, shells, nests, eggs, skeletal remains)
+    // 14. World props (fallen logs, rocks, nests, eggs, skeletal remains;
+    // Mollusk_shell is routed above via surface_flora.hpp as AlphaProp)
     if (low == "fallen_log" || low == "haystack_rock" || low == "haystack_rock_arch" ||
-        low == "mollusk_shell" || low == "nest" || low == "eggs" || low == "skeletal_remains") {
+        low == "nest" || low == "eggs" || low == "skeletal_remains") {
         return {ModelVisualCategory::WorldProp, VisualDrawPass::WorldOpaque, "bark", false, false, false, false};
     }
 
