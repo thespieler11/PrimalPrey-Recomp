@@ -166,6 +166,11 @@ public:
         working_.display = sanitizeDisplayConfig(working_.display);
     }
 
+    void setAspectOverride(float aspectOverride) noexcept {
+        working_.display.aspectOverride = aspectOverride;
+        working_.display = sanitizeDisplayConfig(working_.display);
+    }
+
     // --- Sensitivity & toggle setters ---
     void setMouseSensitivity(float yawDegPerCount, float pitchDegPerCount) noexcept {
         working_.sensitivity.mouseYawDegPerCount = yawDegPerCount;
@@ -432,6 +437,9 @@ inline std::vector<SettingsDiffEntry> collectSettingsDiff(const SettingsMenuMode
     }
     if (!settingsApproxEq(c.display.verticalFovDegrees, w.display.verticalFovDegrees)) {
         push("display.cl_fov", settings_diff_detail::fmtFloat(c.display.verticalFovDegrees), settings_diff_detail::fmtFloat(w.display.verticalFovDegrees));
+    }
+    if (!settingsApproxEq(c.display.aspectOverride, w.display.aspectOverride)) {
+        push("display.aspect_override", settings_diff_detail::fmtFloat(c.display.aspectOverride), settings_diff_detail::fmtFloat(w.display.aspectOverride));
     }
 
     // Sensitivity & toggles

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5415` (`Run-AppShell.ps1 -Action build -Num 5415`): `Exit=0`, `9.85s`.
-- Full CTest `5416` (`Run-AppShell.ps1 -Action test -Num 5416`): `Exit=0`, `81/81` tests passed (`100%`, `22.18s` elapsed / `22.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5420` (`Run-AppShell.ps1 -Action build -Num 5420`): `Exit=0`, `9.76s`.
+- Full CTest `5421` (`Run-AppShell.ps1 -Action test -Num 5421`): `Exit=0`, `81/81` tests passed (`100%`, `20.73s` elapsed / `20.67s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` + `AppSettings` test verifying `DisplayConfig::aspectOverride` negative/NaN/Inf/positive clamping round-trips cleanly through `SettingsMenuModel`, `ShellHostSession`, and INI serialization.
-2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DISPLAYCHANGE` followed by `WM_SIZE` minimize/restore preserves active `LiveHunt` focus-release semantics and emits accurate `formatFrameDiagnostics(...)`.
-3. Add a `ShellAudioCueTracker` + `ShellController` test verifying `PauseMenu` settings open -> distinct `Pause`/`Cancel` suppression -> `Close` cue ordering without duplicate idle cues.
+1. Add a `SettingsMenuModel` + `AppSettings` test verifying `nearClip`/`farClip` non-finite and inverted bounds (`farClip <= nearClip + 1.0`) sanitize consistently across `AppSettings`, `DisplayConfig`, and INI reload.
+2. Add a `ShellHostSession` + `ContractCatalog` test verifying `--preset` + `--fps-cap` + `--fov` + `--contract` startup summary and `shutdownShellHost` persistence when switching from `ControllerCouch` to `HighRefreshCompetitive`.
+3. Add a `field_session_bridge.hpp` test verifying `toGroundWalkInput` + `toFieldWeaponInput` respect `invertMouseY`, `invertStickY`, and `scopeZoomSensMultiplier` simultaneously during a `60 -> 144 Hz` live zoom transition.

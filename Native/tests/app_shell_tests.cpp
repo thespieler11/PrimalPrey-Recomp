@@ -12100,6 +12100,262 @@ void testFrameLimiterAndBudgetStatsWindowWrapAroundMixedHz() {
     CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.0, 1e-9));
 }
 
+void testSettingsMenuAspectOverrideRoundTripAndShellHostIni() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-6));
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    // Negative, NaN, and Inf reset to 0.0 (auto-derive from width/height).
+    model.setAspectOverride(-1.77f);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-6));
+    CHECK(!model.isDirty());
+    model.setAspectOverride(nan);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-6));
+    CHECK(!model.isDirty());
+    model.setAspectOverride(inf);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-6));
+    CHECK(!model.isDirty());
+    model.setAspectOverride(-inf);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-6));
+    CHECK(!model.isDirty());
+
+    // Positive out-of-range values clamp to [0.5, 6.0] and register in diff.
+    model.setAspectOverride(0.1f);
+    CHECK(approxEq(model.working().display.aspectOverride, 0.5f, 1e-6));
+    CHECK(model.isDirty());
+    CHECK(model.diffSummaryLine().find("display.aspect_override:0.0->0.5") != std::string::npos);
+
+    model.setAspectOverride(12.0f);
+    CHECK(approxEq(model.working().display.aspectOverride, 6.0f, 1e-6));
+    CHECK(model.diffSummaryLine().find("display.aspect_override:0.0->6.0") != std::string::npos);
+
+    // Valid ultrawide override (21:9) applies cleanly and feeds DisplayConfig::aspectRatio().
+    model.setAspectOverride(2.388889f);
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(approxEq(shell.display().aspectOverride, 2.388889f, 1e-5));
+    CHECK(approxEq(shell.display().aspectRatio(), 2.388889f, 1e-5));
+
+    // Round-trip through ShellHostSession + INI persistence on disk.
+    const std::filesystem::path tmpIni =
+        std::filesystem::temp_directory_path() / "pp_app_shell_aspect_override_test.ini";
+    std::error_code ec;
+    std::filesystem::remove(tmpIni, ec);
+    const std::string settingsArg = std::string("--settings=") + tmpIni.string();
+
+    // Write clamped positive value via ShellHostSession shutdown.
+    {
+        const char* argv[] = {"app_shell", settingsArg.c_str(), "--headless"};
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 3, argv);
+        CHECK(res.ok && !res.exitEarly);
+        applySettings(host.controller.shell(), captureSettings(shell));
+        CHECK(shutdownShellHost(host, true));
+    }
+
+    // Reload and verify aspectOverride survived INI round-trip verbatim.
+    {
+        const char* argv[] = {"app_shell", settingsArg.c_str(), "--headless"};
+        ShellHostSession host2{};
+        const auto res2 = initializeShellHost(host2, 3, argv);
+        CHECK(res2.ok && !res2.exitEarly && res2.loadedSettings);
+        CHECK(approxEq(host2.controller.shell().display().aspectOverride, 2.388889f, 1e-5));
+        CHECK(approxEq(host2.controller.shell().display().aspectRatio(), 2.388889f, 1e-5));
+        CHECK(shutdownShellHost(host2, false));
+    }
+
+    // Seed an INI with negative aspectOverride and confirm sanitization resets it to auto-derive.
+    {
+        std::ofstream out(tmpIni, std::ios::out | std::ios::trunc | std::ios::binary);
+        out << "version=1\n[display]\nwidth=1920\nheight=1080\naspectOverride=-2.5\n";
+    }
+    {
+        const char* argv[] = {"app_shell", settingsArg.c_str(), "--headless"};
+        ShellHostSession host3{};
+        const auto res3 = initializeShellHost(host3, 3, argv);
+        CHECK(res3.ok && !res3.exitEarly && res3.loadedSettings);
+        CHECK(approxEq(host3.controller.shell().display().aspectOverride, 0.0f, 1e-6));
+        CHECK(approxEq(host3.controller.shell().display().aspectRatio(), 1920.0f / 1080.0f, 1e-5));
+        CHECK(shutdownShellHost(host3, false));
+    }
+
+    std::filesystem::remove(tmpIni, ec);
+}
+
+void testWin32DisplayChangeThenMinimizeRestoreInLiveHunt() {
+    using namespace pp::app;
+
+    auto packSize = [](std::int32_t w, std::int32_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(h) << 16) | (static_cast<std::uint32_t>(w) & 0xFFFFu));
+    };
+
+    AppShellWin32Host host;
+    const char* argv[] = {
+        "app_shell",
+        "--width=1280",
+        "--height=720",
+        "--refresh=144",
+        "--no-vsync",
+        "--headless",
+    };
+    const auto start = host.startup(6, argv);
+    CHECK(start.ok && !start.exitEarly);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "disp_min_live";
+    entry.selection.title = "Display Minimize LiveHunt";
+    entry.selection.zoneFile = "live.zon";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    int steps = 0;
+    auto countStep = [&](double, const FrameInputSnapshot&) { ++steps; };
+
+    // Hold W while focused in LiveHunt.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+
+    // WM_DISPLAYCHANGE (2560x1440) followed immediately by WM_SIZE minimize (0x0).
+    const auto dcRes = host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packSize(2560, 1440));
+    CHECK(dcRes.handled && dcRes.displayChanged);
+    const auto minRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+    CHECK(host.isMinimized());
+    // Minimize must not clobber existing display width/height (1280x720).
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    // Simulate OS focus loss when minimized.
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    const auto minFrame = host.stepFrame(1.0 / 60.0, 0.002, countStep);
+    CHECK(minFrame.displayChanged);
+    CHECK(minFrame.displayChangeWidth == 2560 && minFrame.displayChangeHeight == 1440);
+    CHECK(!minFrame.displayResized);
+    CHECK(minFrame.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(minFrame.session.controller.frame.inputReleased);
+    CHECK(minFrame.session.controller.frame.stepsExecuted == 0);
+
+    const std::string minDiag = host.formatFrameDiagnostics(minFrame);
+    CHECK(minDiag.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(minDiag.find("res=1280x720@144Hz") != std::string::npos);
+    CHECK(minDiag.find("resized=") == std::string::npos);
+
+    // Restore to 1920x1080 and regain focus; prevClientWidth/Height reflect 1280x720.
+    const auto restoreRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1920, 1080));
+    CHECK(restoreRes.handled && restoreRes.sizeChanged && !restoreRes.minimized);
+    CHECK(!host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    const auto restoreFrame = host.stepFrame(1.0 / 60.0, 0.002, countStep);
+    CHECK(restoreFrame.displayResized);
+    CHECK(restoreFrame.prevClientWidth == 1280 && restoreFrame.prevClientHeight == 720);
+    CHECK(restoreFrame.clientWidth == 1920 && restoreFrame.clientHeight == 1080);
+    CHECK(restoreFrame.session.controller.stateAfter == AppState::LiveHunt);
+    CHECK(restoreFrame.session.controller.frame.stepsExecuted == 1);
+
+    const std::string restoreDiag = host.formatFrameDiagnostics(restoreFrame);
+    CHECK(restoreDiag.find("resized=1920x1080(from 1280x720)") != std::string::npos);
+    CHECK(restoreDiag.find("res=1920x1080@144Hz") != std::string::npos);
+    CHECK(steps == 1);
+}
+
+void testAudioCuePauseSettingsDistinctPauseCancelSuppressionOrdering() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_pause_distinct";
+    entry.selection.title = "Distinct Pause Cancel";
+    entry.selection.zoneFile = "distinct.zon";
+    driver.controller().setCatalog({entry});
+
+    // Separate Pause (Start) and Cancel (East) so Pause is suppressed while settings is open.
+    auto& bindings = driver.controller().shell().controls().bindings();
+    bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+    bindings.bindKey(AppAction::Pause, AppKey::BracketRight, false);
+    bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+    bindings.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    CHECK(!driver.pauseAndCancelShareBinding());
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(16);
+    tracker.reset(driver);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Idle frame in PauseMenu emits no cues.
+    const auto sIdle0 = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(tracker.collectAndRecord(driver, sIdle0).empty());
+
+    // Open settings overlay via menu item activation -> SettingsOpened.
+    CHECK(driver.openSettings());
+    const auto sOpen = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto openCues = tracker.collectAndRecord(driver, sOpen);
+    CHECK(openCues.size() == 1);
+    CHECK(openCues[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(driver.shouldSuppressPauseToggle());
+
+    // Press distinct Pause binding (Start) while settings overlay is open:
+    // Pause is suppressed, settings stay open, NO cancel/close/state cues fire.
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.padConnected = true;
+    pauseIn.setPad(AppPadBtn::Start, true);
+    const auto sPauseSuppressed = driver.advanceFrame(1.0 / 60.0, pauseIn, noop);
+    CHECK(sPauseSuppressed.controller.pauseToggleSuppressed);
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+    CHECK(tracker.collectAndRecord(driver, sPauseSuppressed).empty());
+
+    // Release and hold idle frames -> no duplicate idle cues.
+    for (int i = 0; i < 3; ++i) {
+        const auto sIdle = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        CHECK(tracker.collectAndRecord(driver, sIdle).empty());
+    }
+
+    // Press distinct Cancel binding (East) -> MenuCancel + SettingsClosed in order.
+    RawFrameInput cancelIn{};
+    cancelIn.focused = true;
+    cancelIn.padConnected = true;
+    cancelIn.setPad(AppPadBtn::East, true);
+    const auto sCancel = driver.advanceFrame(1.0 / 60.0, cancelIn, noop);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+    const auto closeCues = tracker.collectAndRecord(driver, sCancel);
+    CHECK(closeCues.size() == 2);
+    CHECK(closeCues[0].id == ShellAudioCueId::MenuCancel);
+    CHECK(closeCues[1].id == ShellAudioCueId::SettingsClosed);
+
+    // Trailing idle frames emit no duplicate cues.
+    for (int i = 0; i < 3; ++i) {
+        const auto sIdle = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        CHECK(tracker.collectAndRecord(driver, sIdle).empty());
+    }
+
+    // Exact recorded history contains only the 3 expected cues in order.
+    CHECK(tracker.history().size() == 3);
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) ==
+          "SettingsOpened -> MenuCancel -> SettingsClosed");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -12221,6 +12477,9 @@ int main(int argc, char** argv) {
             testSettingsMenuNonFiniteAndOutOfRangeSanitization();
             testShellSessionDriverCaptureChangedDuringPauseSettings();
             testFrameLimiterAndBudgetStatsWindowWrapAroundMixedHz();
+            testSettingsMenuAspectOverrideRoundTripAndShellHostIni();
+            testWin32DisplayChangeThenMinimizeRestoreInLiveHunt();
+            testAudioCuePauseSettingsDistinctPauseCancelSuppressionOrdering();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
