@@ -237,6 +237,10 @@ public:
         }
         paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
         pauseTogglePending_ = false;
+        fullscreenTogglePending_ = false;
+        minimized_ = false;
+        cursorClipped_ = false;
+        pendingZoomDelta_ = 0.0f;
         quitRequested_ = false;
         controls_.releaseAll();
         return true;

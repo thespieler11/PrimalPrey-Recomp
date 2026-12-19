@@ -32747,6 +32747,18 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     hook.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
 
     stepper.shutdown();
+
+    // Dirty toggle / minimize / zoom flags must reset across shutdown -> onInit().
+    hook.toggleFullscreenBorderless();
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    hook.setPendingZoomDelta(1.0f);
+    CHECK(hook.isMinimized());
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(!hook.isMinimized());
+    CHECK(!hook.isCursorClipped());
+    CHECK(!hook.consumeFullscreenToggle());
+    CHECK(!hook.consumePauseToggle());
+    stepper.shutdown();
 }
 
 int main(int argc, char** argv) {
