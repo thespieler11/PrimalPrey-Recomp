@@ -189,9 +189,11 @@ public:
             const std::int16_t y = static_cast<std::int16_t>(
                 (static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
             if (hasLastCursor_) {
-                state_.mouseDeltaX += static_cast<float>(x - lastCursorX_);
+                const std::int32_t dx = static_cast<std::int32_t>(x) - static_cast<std::int32_t>(lastCursorX_);
                 // RawFrameInput expects +Y up; Win32 client coords are +Y down.
-                state_.mouseDeltaY += static_cast<float>(lastCursorY_ - y);
+                const std::int32_t dy = static_cast<std::int32_t>(lastCursorY_) - static_cast<std::int32_t>(y);
+                state_.mouseDeltaX += static_cast<float>(dx);
+                state_.mouseDeltaY += static_cast<float>(dy);
             }
             lastCursorX_ = x;
             lastCursorY_ = y;

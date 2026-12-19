@@ -1448,6 +1448,89 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
             std::filesystem::remove(lifecycleIni, ec);
         }
 
+        // Case-insensitive + whitespace-trimmed findContractById lookup on real corpus catalog.
+        {
+            const auto& first = catalog.front();
+            const std::string mixedQuery = "  " + first.selection.contractId + " \t";
+            std::string upperQuery;
+            upperQuery.reserve(mixedQuery.size());
+            for (char ch : mixedQuery) {
+                upperQuery.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+            }
+            const ContractCatalogEntry* foundExact = findContractById(catalog, first.selection.contractId);
+            const ContractCatalogEntry* foundMixed = findContractById(catalog, upperQuery);
+            CHECK(foundExact != nullptr);
+            CHECK(foundMixed == foundExact);
+            CHECK(findContractById(catalog, "   \t  ") == nullptr);
+        }
+
+        // AppShellWin32Host corpus test: WM_SIZE + WM_DPICHANGED + WM_DISPLAYCHANGE interleaved
+        // during Loading and PauseMenu settings overlay.
+        {
+            auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+                return static_cast<std::intptr_t>(
+                    (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                    ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+            };
+            const std::string missionsStr = missionsPath.string();
+            const std::string targetId = catalog.front().selection.contractId;
+            const char* argvInterleaved[] = {
+                "app_shell",
+                "--sss", missionsStr.c_str(),
+                "--contract", targetId.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto sr = host.startup(6, argvInterleaved);
+            CHECK(sr.ok && !sr.exitEarly);
+            CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+            auto noop = [](double, const FrameInputSnapshot&) {};
+
+            // Enter Loading and interleave WM_SIZE + WM_DPICHANGED + WM_DISPLAYCHANGE.
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+            host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+            host.dispatchWindowMessage(win32_msg::kMouseMove, 0, packXY(120, 120));
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1600, 900));
+            host.dispatchWindowMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(120u | (120u << 16)), 0);
+            host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packXY(2560, 1440));
+            const auto loadRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            CHECK(loadRep.displayResized);
+            CHECK(loadRep.clientWidth == 1600 && loadRep.clientHeight == 900);
+            CHECK(loadRep.dpiChanged && loadRep.dpiX == 120 && loadRep.dpiY == 120);
+            CHECK(loadRep.displayChanged && loadRep.displayChangeWidth == 2560 && loadRep.displayChangeHeight == 1440);
+            CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+
+            // Complete load -> LiveHunt -> PauseMenu -> open settings -> make dirty -> interleave again.
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().openSettings());
+            CHECK(host.driver().controller().isSettingsOpen());
+            host.driver().settingsModel().setVerticalFovDegrees(82.0f);
+            CHECK(host.driver().settingsModel().isDirty());
+
+            host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packXY(3840, 2160));
+            host.dispatchWindowMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(144u | (144u << 16)), 0);
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1920, 1080));
+            const auto pauseRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            CHECK(pauseRep.displayResized);
+            CHECK(pauseRep.prevClientWidth == 1600 && pauseRep.prevClientHeight == 900);
+            CHECK(pauseRep.clientWidth == 1920 && pauseRep.clientHeight == 1080);
+            CHECK(pauseRep.dpiChanged && pauseRep.prevDpi == 120 && pauseRep.dpiX == 144);
+            CHECK(pauseRep.displayChanged && pauseRep.displayChangeWidth == 3840 && pauseRep.displayChangeHeight == 2160);
+            CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+            CHECK(host.driver().controller().isSettingsOpen());
+            CHECK(host.driver().settingsModel().isDirty());
+            CHECK(approxEq(host.driver().settingsModel().working().display.verticalFovDegrees, 82.0, 1e-4));
+
+            CHECK(host.applyWorkingSettings());
+            CHECK(!host.driver().settingsModel().isDirty());
+            CHECK(approxEq(host.driver().controller().shell().display().verticalFovDegrees, 82.0, 1e-4));
+            CHECK(host.shutdown(false));
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 }
@@ -26697,6 +26780,113 @@ void testCatalogBriefingAndWin32DpiCursorAudit() {
     }
 }
 
+void testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases() {
+    using namespace pp::app;
+
+    // 1. findContractById is case-insensitive, ASCII-whitespace-trimmed, and matches first deduplicated entry.
+    {
+        const std::string sssText =
+            "object DupMission:Mission\n"
+            "{\n"
+            "    set name \"First Def\"\n"
+            "    set mapname \"zone_first.zon\"\n"
+            "}\n"
+            "object dupmission:Mission\n"
+            "{\n"
+            "    set name \"Second Def\"\n"
+            "    set mapname \"zone_second.zon\"\n"
+            "}\n";
+        const auto doc = pp::sss::parse(sssText);
+        const auto catalog = buildContractCatalog(doc);
+        CHECK(catalog.size() == 1);
+        const ContractCatalogEntry* f1 = findContractById(catalog, "DupMission");
+        const ContractCatalogEntry* f2 = findContractById(catalog, "  DUPMISSION \t");
+        const ContractCatalogEntry* f3 = findContractById(catalog, "dupmission");
+        CHECK(f1 != nullptr && f2 == f1 && f3 == f1);
+        CHECK(f1->selection.title == "First Def");
+        CHECK(findContractById(catalog, "") == nullptr);
+        CHECK(findContractById(catalog, "   \r\n") == nullptr);
+        CHECK(findContractById(catalog, "Missing") == nullptr);
+    }
+
+    // 2. win32_display.hpp computeWindowRect handles extreme signed bounds without overflow.
+    {
+        DisplayConfig cfg{};
+        cfg.mode = DisplayMode::Windowed;
+        cfg.width = 1280;
+        cfg.height = 720;
+        const RectPx extremeWork{
+            std::numeric_limits<int>::min(),
+            std::numeric_limits<int>::min(),
+            std::numeric_limits<int>::max(),
+            std::numeric_limits<int>::max(),
+        };
+        const RectPx r = computeWindowRect(cfg, extremeWork, extremeWork);
+        CHECK(r.valid());
+        CHECK(r.width() == 1280);
+        CHECK(r.height() == 720);
+
+        // Near-INT_MAX negative-span monitor still yields valid rect clamped inside bounds.
+        const RectPx nearMaxWork{
+            std::numeric_limits<int>::max() - 100,
+            std::numeric_limits<int>::max() - 100,
+            std::numeric_limits<int>::max(),
+            std::numeric_limits<int>::max(),
+        };
+        const RectPx r2 = computeWindowRect(cfg, nearMaxWork, nearMaxWork);
+        CHECK(r2.valid());
+        CHECK(r2.width() == 100);
+        CHECK(r2.height() == 100);
+        CHECK(r2.right == std::numeric_limits<int>::max());
+        CHECK(r2.bottom == std::numeric_limits<int>::max());
+    }
+
+    // 3. chooseClosestDisplayMode rejects <16 bpp and prioritizes exact resolution over refresh delta.
+    {
+        std::vector<DisplayModeDesc> modes{
+            {1920, 1080, 144, 8},   // rejected (<16 bpp)
+            {1920, 1080, 60, 32},   // exact res, lower Hz
+            {1280, 720, 144, 32},   // wrong res, exact Hz
+            {1920, 1080, 120, 16},  // exact res, closer Hz, lower bpp
+            {1920, 1080, 120, 32},  // exact res, closer Hz, higher bpp (winner)
+        };
+        DisplayModeDesc best{};
+        CHECK(chooseClosestDisplayMode(modes, 1920, 1080, 144, best));
+        CHECK(best.width == 1920 && best.height == 1080);
+        CHECK(best.refreshHz == 120 && best.bitsPerPixel == 32);
+    }
+
+    // 4. Win32InputAccumulator handles signed 16-bit WM_MOUSEMOVE and WM_MOUSEWHEEL extremes cleanly.
+    {
+        auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+        };
+        auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(delta)) << 16);
+        };
+        Win32InputAccumulator acc;
+        acc.handleMessage(win32_msg::kSetFocus, 0, 0);
+        acc.handleMessage(win32_msg::kMouseMove, 0, packXY(-32768, 32767));
+        acc.handleMessage(win32_msg::kMouseMove, 0, packXY(32767, -32768));
+        const RawFrameInput mv = acc.consumeFrameInput();
+        CHECK(approxEq(mv.mouseDeltaX, 65535.0f, 1e-1f));
+        CHECK(approxEq(mv.mouseDeltaY, 65535.0f, 1e-1f));
+
+        acc.handleMessage(win32_msg::kMouseWheel, packWheel(std::numeric_limits<std::int16_t>::min()), 0);
+        const RawFrameInput whDown = acc.consumeFrameInput();
+        CHECK(whDown.hasMouse(AppMouseBtn::WheelDown));
+        CHECK(std::abs(acc.wheelDeltaRemainder()) < win32_msg::kWheelDelta);
+
+        acc.handleMessage(win32_msg::kMouseWheel, packWheel(std::numeric_limits<std::int16_t>::max()), 0);
+        const RawFrameInput whUp = acc.consumeFrameInput();
+        CHECK(whUp.hasMouse(AppMouseBtn::WheelUp));
+        CHECK(std::abs(acc.wheelDeltaRemainder()) < win32_msg::kWheelDelta);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -26996,6 +27186,7 @@ int main(int argc, char** argv) {
             testRouterDriverHostSettingsSyncAndLoaderCueAudit();
             testSettingsPresetsCliAndFieldBridgeAudit();
             testCatalogBriefingAndWin32DpiCursorAudit();
+            testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -147,14 +147,31 @@ inline bool valueToYesNo(const pp::sss::Value& v, bool fallback = false) {
     return fallback;
 }
 
-inline std::string trimAsciiWhitespace(std::string_view s) {
+inline std::string_view trimAsciiWhitespaceView(std::string_view s) noexcept {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
         s.remove_prefix(1);
     }
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
         s.remove_suffix(1);
     }
-    return std::string(s);
+    return s;
+}
+
+inline std::string trimAsciiWhitespace(std::string_view s) {
+    return std::string(trimAsciiWhitespaceView(s));
+}
+
+inline bool asciiEqualsIgnoreCase(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 inline std::string objectBaseId(std::string_view rawName) {
@@ -292,8 +309,12 @@ inline bool loadContractCatalogFile(
 inline const ContractCatalogEntry* findContractById(
     const std::vector<ContractCatalogEntry>& catalog,
     std::string_view contractId) noexcept {
+    const std::string_view target = detail::trimAsciiWhitespaceView(contractId);
+    if (target.empty()) {
+        return nullptr;
+    }
     for (const auto& entry : catalog) {
-        if (entry.selection.contractId == contractId) {
+        if (detail::asciiEqualsIgnoreCase(entry.selection.contractId, target)) {
             return &entry;
         }
     }

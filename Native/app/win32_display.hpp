@@ -97,13 +97,19 @@ inline RectPx computeWindowRect(const DisplayConfig& config,
     const RectPx work = monitorWorkArea.valid()
         ? monitorWorkArea
         : (monitorBounds.valid() ? monitorBounds : RectPx{0, 0, clean.width, clean.height});
-    const int availW = work.width();
-    const int availH = work.height();
-    const int w = clean.width < availW ? clean.width : availW;
-    const int h = clean.height < availH ? clean.height : availH;
-    const int left = work.left + (availW - w) / 2;
-    const int top = work.top + (availH - h) / 2;
-    return RectPx{left, top, left + w, top + h};
+    const std::int64_t availW = static_cast<std::int64_t>(work.right) - static_cast<std::int64_t>(work.left);
+    const std::int64_t availH = static_cast<std::int64_t>(work.bottom) - static_cast<std::int64_t>(work.top);
+    const std::int64_t w = static_cast<std::int64_t>(clean.width) < availW ? static_cast<std::int64_t>(clean.width) : availW;
+    const std::int64_t h = static_cast<std::int64_t>(clean.height) < availH ? static_cast<std::int64_t>(clean.height) : availH;
+    const std::int64_t left64 = static_cast<std::int64_t>(work.left) + (availW - w) / 2;
+    const std::int64_t top64 = static_cast<std::int64_t>(work.top) + (availH - h) / 2;
+    const auto clampInt = [](std::int64_t v) noexcept -> int {
+        return static_cast<int>(std::clamp(
+            v,
+            static_cast<std::int64_t>(std::numeric_limits<int>::min()),
+            static_cast<std::int64_t>(std::numeric_limits<int>::max())));
+    };
+    return RectPx{clampInt(left64), clampInt(top64), clampInt(left64 + w), clampInt(top64 + h)};
 }
 
 inline std::vector<DisplayModeDesc> dedupeDisplayModes(std::vector<DisplayModeDesc> modes) {
