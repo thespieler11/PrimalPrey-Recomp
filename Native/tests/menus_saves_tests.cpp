@@ -19998,6 +19998,9 @@ void testMenusSavesGameLoopHook() {
         stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
         pp::require(live.menu().isConfirmingDeleteHunter(),
                     "clicking delete must arm delete confirmation");
+        pp::require(live.navigator().selectedItem() != nullptr &&
+                        live.navigator().selectedItem()->id == "cancel_delete",
+                    "arming delete confirmation must focus cancel_delete as safe default");
         pp::require(hook.lastDrawList().findHitById("confirm_delete") != nullptr &&
                         hook.lastDrawList().findHitById("cancel_delete") != nullptr,
                     "confirm delete state must expose confirm_delete and cancel_delete hit regions");

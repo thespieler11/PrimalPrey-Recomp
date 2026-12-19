@@ -437,8 +437,24 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
     return items;
 }
 
-void LiveMenuIntegration::syncNavigation() {
-    nav_.setItems(buildNavItemsForCurrentView());
+void LiveMenuIntegration::syncNavigation(bool preserveFocus) {
+    std::string prevId;
+    if (preserveFocus) {
+        if (const auto* sel = nav_.selectedItem(); sel != nullptr) {
+            prevId = sel->id;
+        }
+    }
+    auto items = buildNavItemsForCurrentView();
+    nav_.setItems(std::move(items));
+    if (preserveFocus && !prevId.empty()) {
+        const auto& newItems = nav_.items();
+        for (std::size_t i = 0; i < newItems.size(); ++i) {
+            if (newItems[i].enabled && newItems[i].id == prevId) {
+                nav_.selectIndex(static_cast<int>(i));
+                break;
+            }
+        }
+    }
     hoveredIndex_ = -1;
 }
 
@@ -545,7 +561,7 @@ bool LiveMenuIntegration::selectProfile(std::string_view hunterName) {
     const auto res = menu_.selectHunter(hunterName);
     lastStatus_ = menu_.lastStatusMessage();
     if (res.ok) {
-        syncNavigation();
+        syncNavigation(true);
     }
     return res.ok;
 }
@@ -570,7 +586,7 @@ bool LiveMenuIntegration::selectContract(std::string_view contractObjectName) {
     if (!res.ok) {
         return false;
     }
-    syncNavigation();
+    syncNavigation(true);
     return true;
 }
 
@@ -1119,7 +1135,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
                     lastStatus_ = out.message;
                     if (tr.ok) {
-                        syncNavigation();
+                        syncNavigation(true);
                     }
                     return out;
                 }
@@ -1198,6 +1214,17 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
             out.returnedToMenu = true;
         }
         syncNavigation();
+        if (screen == ScreenId::ProfileSelect &&
+            menu_.currentScreen() == ScreenId::ProfileSelect &&
+            menu_.isConfirmingDeleteHunter()) {
+            const auto& items = nav_.items();
+            for (std::size_t i = 0; i < items.size(); ++i) {
+                if (items[i].enabled && items[i].id == "cancel_delete") {
+                    nav_.selectIndex(static_cast<int>(i));
+                    break;
+                }
+            }
+        }
     }
     return out;
 }
