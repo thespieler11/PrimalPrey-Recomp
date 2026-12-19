@@ -7980,6 +7980,85 @@ void testPopulateFullSceneBatchParitySynthetic() {
           "buildCurrentZoneVisualFrame matches zero-dt stepZoneVisualFrame with active equip+portal");
 }
 
+void testZoneSessionTodWrapAndRefreshSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. wrapMinuteOfDay handles negative, period-boundary, and 32-bit extreme values.
+    check(detail::wrapMinuteOfDay(0) == 0, "wrapMinuteOfDay(0) == 0");
+    check(detail::wrapMinuteOfDay(1440) == 0, "wrapMinuteOfDay(1440) == 0");
+    check(detail::wrapMinuteOfDay(-1) == 1439, "wrapMinuteOfDay(-1) == 1439");
+    check(detail::wrapMinuteOfDay(-1441) == 1439, "wrapMinuteOfDay(-1441) == 1439");
+    check(detail::wrapMinuteOfDay(std::numeric_limits<std::int32_t>::max()) >= 0 &&
+              detail::wrapMinuteOfDay(std::numeric_limits<std::int32_t>::max()) < pp::kStockMinutesPerDay,
+          "wrapMinuteOfDay(INT32_MAX) stays in [0, 1440)");
+    check(detail::wrapMinuteOfDay(std::numeric_limits<std::int32_t>::min()) >= 0 &&
+              detail::wrapMinuteOfDay(std::numeric_limits<std::int32_t>::min()) < pp::kStockMinutesPerDay,
+          "wrapMinuteOfDay(INT32_MIN) stays in [0, 1440)");
+
+    // 2. Build a minimal VisualAssetPack with one mission TOD entry.
+    VisualAssetPack pack{};
+    MissionTodEntry mission{};
+    mission.objectName = "MissionTest";
+    mission.timeOfDayRaw = "18:30";
+    mission.minuteOfDay = 18 * 60 + 30;
+    pack.missionsTod.push_back(mission);
+
+    pp::StockTodSlotSpec daySlot{};
+    daySlot.slotIndex = 0;
+    daySlot.skyboxStem = "day";
+    daySlot.startMinute = 0;
+    daySlot.endMinute = 1440;
+    pp::StockSkyboxFogData dayFog{};
+    dayFog.hasFog = true;
+    dayFog.hasColorRgbTag = true;
+    dayFog.hasRangeNearTag = true;
+    dayFog.hasRangeFarTag = true;
+    dayFog.fogGateEnabled = true;
+    dayFog.colorRgb = {188u, 246u, 255u};
+    dayFog.rangeNearScaled = 250.0f;
+    dayFog.rangeFarScaled = 2000.0f;
+    dayFog.waterRgb = pp::StockRgb8{19u, 17u, 35u};
+    pack.skyboxFogByStem.emplace_back("day", dayFog);
+
+    ZoneWeatherFlags flags{};
+    ZoneVisualSession session = initializeZoneVisualSession(
+        pack, {daySlot}, flags, "wrap_test", "MissionTest", -15, false, 8u);
+    check(session.currentMinuteOfDay == 1110 && session.report.startMinuteFromMission,
+          "initializeZoneVisualSession matches MissionTest via shared helper");
+    check(session.skyboxBaseName == "day",
+          "initializeZoneVisualSession primes skyboxBaseName via shared refresh helper");
+
+    // 3. advanceSessionTimeOfDay avoids signed 32-bit overflow on extreme deltas.
+    setSessionTimeOfDay(session, 100);
+    const std::int32_t afterMax =
+        advanceSessionTimeOfDay(session, std::numeric_limits<std::int32_t>::max());
+    const std::int32_t expectedMax = detail::wrapMinuteOfDay(
+        static_cast<std::int64_t>(100) +
+        static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()));
+    check(afterMax == expectedMax && session.currentMinuteOfDay == expectedMax,
+          "advanceSessionTimeOfDay wraps INT32_MAX without overflow");
+
+    setSessionTimeOfDay(session, 100);
+    const std::int32_t afterMin =
+        advanceSessionTimeOfDay(session, std::numeric_limits<std::int32_t>::min());
+    const std::int32_t expectedMin = detail::wrapMinuteOfDay(
+        static_cast<std::int64_t>(100) +
+        static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()));
+    check(afterMin == expectedMin && session.currentMinuteOfDay == expectedMin,
+          "advanceSessionTimeOfDay wraps INT32_MIN without overflow");
+
+    // 4. applySessionMissionTod matches initialized mission state & wraps negative fallback.
+    check(!applySessionMissionTod(session, "NoSuchMission", -15),
+          "applySessionMissionTod returns false for unmatched mission");
+    check(session.currentMinuteOfDay == 1425 && !session.report.startMinuteFromMission,
+          "applySessionMissionTod wraps negative fallback cleanly");
+    check(applySessionMissionTod(session, "MissionTest", 720),
+          "applySessionMissionTod returns true for matched mission");
+    check(session.currentMinuteOfDay == 1110 && session.report.startMinuteFromMission &&
+              session.skyboxBaseName == "day",
+          "applySessionMissionTod matches initializeZoneVisualSession state and skybox");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -8097,6 +8176,7 @@ int main(int argc, char** argv) {
         testZoneSessionRebuildAndSequenceSynthetic();
         testZoneSessionFractionalTodSynthetic();
         testPopulateFullSceneBatchParitySynthetic();
+        testZoneSessionTodWrapAndRefreshSynthetic();
     }
 
     if (g_failures != 0) {

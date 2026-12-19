@@ -229,6 +229,37 @@ inline std::string resolveSkyboxStemFromFrame(const SkyTodRig& sky,
     return std::string(fallback);
 }
 
+[[nodiscard]] inline std::int32_t wrapMinuteOfDay(std::int64_t minuteOfDay) noexcept {
+    const std::int64_t period = static_cast<std::int64_t>(kStockMinutesPerDay);
+    return static_cast<std::int32_t>(((minuteOfDay % period) + period) % period);
+}
+
+inline std::pair<std::int32_t, bool> resolveMissionMinuteOrFallback(
+    const std::vector<MissionTodEntry>* missionsTod,
+    std::string_view missionObjectName,
+    std::int32_t fallbackMinuteOfDay) {
+    const std::int32_t wrappedFallback = wrapMinuteOfDay(fallbackMinuteOfDay);
+    if (!missionObjectName.empty() && missionsTod && !missionsTod->empty()) {
+        if (findMissionTodByObjectName(*missionsTod, missionObjectName) != nullptr) {
+            return {resolveMissionStartMinuteOfDay(
+                        *missionsTod, missionObjectName, wrappedFallback),
+                    true};
+        }
+    }
+    return {wrappedFallback, false};
+}
+
+inline const VisualFrameState& refreshSessionSkyForMinute(
+    ZoneVisualSession& session,
+    std::int32_t minuteOfDay,
+    const WindState& wind = WindState{}) {
+    const VisualFrameState& frame =
+        session.rig.step(minuteOfDay, 0.0f, wind, 1.0f);
+    session.skyboxBaseName = resolveSkyboxStemFromFrame(
+        session.rig.sky, frame.sky, session.skyboxBaseName);
+    return frame;
+}
+
 } // namespace detail
 
 // Initializes a synchronized ZoneVisualSession from a loaded VisualAssetPack,
@@ -251,17 +282,8 @@ inline ZoneVisualSession initializeZoneVisualSession(
     session.transientFx = TransientFxQueue(transientFxCapacity);
 
     // Resolve starting time-of-day from Missions.sss if available.
-    const std::int32_t wrappedFallback =
-        ((fallbackMinuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
-    std::int32_t startMinute = wrappedFallback;
-    bool fromMission = false;
-    if (!missionObjectName.empty() && !pack.missionsTod.empty()) {
-        if (findMissionTodByObjectName(pack.missionsTod, missionObjectName) != nullptr) {
-            startMinute = resolveMissionStartMinuteOfDay(
-                pack.missionsTod, missionObjectName, wrappedFallback);
-            fromMission = true;
-        }
-    }
+    const auto [startMinute, fromMission] = detail::resolveMissionMinuteOrFallback(
+        session.missionsTod, missionObjectName, fallbackMinuteOfDay);
     session.currentMinuteOfDay = startMinute;
 
     // Bind zone TOD slots to skybox *_top.stx FOG-* tags.
@@ -272,10 +294,8 @@ inline ZoneVisualSession initializeZoneVisualSession(
         session.rig.selectWeatherFromZone(pack.weatherProfile, weatherFlags, preferSnow);
 
     // Evaluate initial TOD frame (zero dt) to prime skybox stem & water fog RGB.
-    const WindState calmWind{};
-    const VisualFrameState& initialFrame = session.rig.step(startMinute, 0.0f, calmWind, 1.0f);
-    session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
-        session.rig.sky, initialFrame.sky, session.skyboxBaseName);
+    const VisualFrameState& initialFrame =
+        detail::refreshSessionSkyForMinute(session, startMinute);
 
     ZoneVisualReport r{};
     r.zoneName = std::string(zoneName);
@@ -533,8 +553,7 @@ inline const WeatherElementSpec* selectSessionWeatherElement(
 // and clears any accumulated fractional TOD remainder.
 inline void setSessionTimeOfDay(ZoneVisualSession& session,
                                 std::int32_t minuteOfDay) noexcept {
-    session.currentMinuteOfDay =
-        ((minuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
+    session.currentMinuteOfDay = detail::wrapMinuteOfDay(minuteOfDay);
     session.todRemainderMinutes = 0.0;
 }
 
@@ -605,27 +624,15 @@ inline void emitSessionLensFlare(ZoneVisualSession& session,
 inline bool applySessionMissionTod(ZoneVisualSession& session,
                                    std::string_view missionObjectName,
                                    std::int32_t fallbackMinuteOfDay = 720) {
-    const std::int32_t wrappedFallback =
-        ((fallbackMinuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
-    std::int32_t targetMinute = wrappedFallback;
-    bool matched = false;
-    if (!missionObjectName.empty() && session.missionsTod && !session.missionsTod->empty()) {
-        if (findMissionTodByObjectName(*session.missionsTod, missionObjectName) != nullptr) {
-            targetMinute = resolveMissionStartMinuteOfDay(
-                *session.missionsTod, missionObjectName, wrappedFallback);
-            matched = true;
-        }
-    }
+    const auto [targetMinute, matched] = detail::resolveMissionMinuteOrFallback(
+        session.missionsTod, missionObjectName, fallbackMinuteOfDay);
     session.currentMinuteOfDay = targetMinute;
     session.todRemainderMinutes = 0.0;
     session.report.startMinuteOfDay = targetMinute;
     session.report.startMinuteFromMission = matched;
 
-    const WindState calmWind{};
     const VisualFrameState& frame =
-        session.rig.step(targetMinute, 0.0f, calmWind, 1.0f);
-    session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
-        session.rig.sky, frame.sky, session.skyboxBaseName);
+        detail::refreshSessionSkyForMinute(session, targetMinute);
     session.report.activeSkyboxStem = session.skyboxBaseName;
     session.report.initialWaterFogRgb = frame.sky.waterFogRgb;
     return matched;
@@ -878,11 +885,11 @@ inline std::int32_t advanceSessionTimeOfDay(
     ZoneVisualSession& session,
     std::int32_t deltaMinutes,
     const WindState& wind = WindState{}) {
-    setSessionTimeOfDay(session, session.currentMinuteOfDay + deltaMinutes);
-    const VisualFrameState& frame =
-        session.rig.step(session.currentMinuteOfDay, 0.0f, wind, 1.0f);
-    session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
-        session.rig.sky, frame.sky, session.skyboxBaseName);
+    const std::int32_t wrapped = detail::wrapMinuteOfDay(
+        static_cast<std::int64_t>(session.currentMinuteOfDay) +
+        static_cast<std::int64_t>(deltaMinutes));
+    setSessionTimeOfDay(session, wrapped);
+    (void)detail::refreshSessionSkyForMinute(session, session.currentMinuteOfDay, wind);
     return session.currentMinuteOfDay;
 }
 
@@ -1137,12 +1144,8 @@ inline VisualDrawSubmission stepZoneVisualFrame(
         if (wholeMinutesD != 0.0) {
             const std::int64_t deltaMinutes = static_cast<std::int64_t>(wholeMinutesD);
             session.todRemainderMinutes -= wholeMinutesD;
-            const std::int64_t period = static_cast<std::int64_t>(kStockMinutesPerDay);
-            const std::int64_t wrapped =
-                ((static_cast<std::int64_t>(session.currentMinuteOfDay) + deltaMinutes) % period +
-                 period) %
-                period;
-            session.currentMinuteOfDay = static_cast<std::int32_t>(wrapped);
+            session.currentMinuteOfDay = detail::wrapMinuteOfDay(
+                static_cast<std::int64_t>(session.currentMinuteOfDay) + deltaMinutes);
         }
     }
 
