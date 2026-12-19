@@ -2172,25 +2172,29 @@ public:
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
         vm.screenKey = "profile_summaries";
-        vm.title = std::string(title);
+        const std::string_view trimmedTitle = trimAscii(title);
+        vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                         : std::string("Hunter Profiles");
 
-        const std::string activeName =
+        const std::string activeRaw =
             flow_.activeProfile().has_value() ? flow_.activeProfile()->name : std::string{};
-        std::string lastHunter;
+        const std::string_view activeName = trimAscii(activeRaw);
+        std::string lastRaw;
         try {
-            lastHunter = store_.loadConfig().lastHunter();
+            lastRaw = store_.loadConfig().lastHunter();
         } catch (const std::exception&) {
-            lastHunter.clear();
+            lastRaw.clear();
         }
+        const std::string_view lastHunter = trimAscii(lastRaw);
 
         const auto summaries = listProfileSummaries();
         std::size_t corruptCount = 0;
         vm.rows.reserve(summaries.size());
         for (const auto& sum : summaries) {
             std::string_view badge;
-            if (sum.name == activeName) {
+            if (!activeName.empty() && sum.name == activeName) {
                 badge = "Active";
-            } else if (sum.name == lastHunter) {
+            } else if (!lastHunter.empty() && sum.name == lastHunter) {
                 badge = "Last";
             }
             vm.rows.push_back(formatProfileSummaryRow(sum, badge, corruptCount));
@@ -2552,7 +2556,9 @@ public:
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
         vm.screenKey = "profile_backups";
-        vm.title = std::string(title);
+        const std::string_view trimmedTitle = trimAscii(title);
+        vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                         : std::string("Profile Backups");
         vm.actions.push_back({"back", "Back", true, {}, {}});
 
         std::vector<std::string> names;
@@ -2614,7 +2620,9 @@ public:
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
         vm.screenKey = "profile_backup_summaries";
-        vm.title = std::string(title);
+        const std::string_view trimmedTitle = trimAscii(title);
+        vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                         : std::string("Profile Backup Summaries");
         vm.actions.push_back({"back", "Back", true, {}, {}});
 
         const auto summaries = listProfileBackupSummaries();
@@ -6413,12 +6421,22 @@ private:
             listError = ex.what();
         }
 
-        std::string header = (isBackup ? "Backup: " : "Hunter: ") + std::string(ownerName);
+        const std::string_view trimmedOwner = trimAscii(ownerName);
+        std::string header;
+        if (!trimmedOwner.empty()) {
+            header = (isBackup ? "Backup: " : "Hunter: ") + std::string(trimmedOwner);
+        }
         if (unlockedEpisode.has_value()) {
-            header += " | Unlocked: E" + std::to_string(unlockedEpisode->baseEpisode) +
+            if (!header.empty()) {
+                header += " | ";
+            }
+            header += "Unlocked: E" + std::to_string(unlockedEpisode->baseEpisode) +
                       "M" + std::to_string(unlockedEpisode->subEpisode);
         }
-        header += " | Markers: " + std::to_string(markers.size());
+        if (!header.empty()) {
+            header += " | ";
+        }
+        header += "Markers: " + std::to_string(markers.size());
         vm.summaryLines.push_back(std::move(header));
 
         if (listFailed) {
@@ -6442,6 +6460,14 @@ private:
             ScreenRow row;
             row.id = base;
             row.title = base;
+            if (base.size() < 4 || base[2] < '0' || base[2] > '9' ||
+                base[3] < '0' || base[3] > '9') {
+                ++corruptCount;
+                row.subtitle = "Invalid episode marker basename";
+                row.badge = "Corrupt";
+                vm.rows.push_back(std::move(row));
+                continue;
+            }
             const int d1 = base[2] - '0';
             const int d2 = base[3] - '0';
             try {
@@ -6481,8 +6507,11 @@ private:
         vm.screenKey = std::string(screenKey);
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
-        vm.summaryLines.insert(vm.summaryLines.begin(),
-                               std::string(ownerLabel) + std::string(ownerName));
+        const std::string_view trimmedOwner = trimAscii(ownerName);
+        if (!trimmedOwner.empty()) {
+            vm.summaryLines.insert(vm.summaryLines.begin(),
+                                   std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         return vm;
     }
 
@@ -6500,7 +6529,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Personal bests: " + std::to_string(bests.size()));
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
 
@@ -6562,7 +6593,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
 
         std::string activeFilters;
@@ -6649,7 +6682,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Showing: " + std::to_string(shown) + " of " +
                                   std::to_string(total));
         vm.summaryLines.push_back("Total trophies: " + std::to_string(total));
@@ -6691,7 +6726,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Species: " + std::to_string(buckets.size()));
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
 
@@ -6830,7 +6867,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back(std::string(groupCountLabel) + std::to_string(buckets.size()));
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
 
@@ -6883,7 +6922,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         const std::string_view trimmedQuery = trimAscii(query);
         if (!trimmedQuery.empty()) {
             vm.summaryLines.push_back(std::string(label) + std::string(trimmedQuery));
@@ -6935,7 +6976,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Total trophies: " + std::to_string(overall.count));
         if (overall.empty()) {
             vm.summaryLines.push_back("No trophies recorded.");
@@ -6999,7 +7042,9 @@ private:
         vm.title = std::string(title);
         vm.creditsBadge = formatCreditsBadge(state.credits);
         vm.actions.push_back({"back", "Back", true, {}, {}});
-        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        if (const std::string_view trimmedOwner = trimAscii(ownerName); !trimmedOwner.empty()) {
+            vm.summaryLines.push_back(std::string(ownerLabel) + std::string(trimmedOwner));
+        }
         vm.summaryLines.push_back("Total trophies: " + std::to_string(gallery.totalCount()));
         vm.summaryLines.push_back("Species: " + std::to_string(uniqueSpeciesCount) +
                                   " | Zones: " + std::to_string(uniqueZonesCount) +

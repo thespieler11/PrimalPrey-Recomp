@@ -18108,6 +18108,53 @@ void testScreenModelsLastWinsDeduplication() {
                 "last-wins-dedup: buildLayoutsDiffView applies last-wins before emitting rows");
 }
 
+void testMenuControllerTitleAndOwnerTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const auto tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_mc_owner_trim";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    const SandboxRoot root = SandboxRoot::fromPath(tmpDir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController controller(store, catalog);
+
+    pp::require(controller.createHunter("Scout").ok,
+                "mc-owner-trim: createHunter Scout succeeds");
+    SettingsSnapshot snap;
+    snap.lastHunter = "  Scout  ";
+    controller.saveSettings(snap);
+
+    const ScreenViewModel sumBlank = controller.buildProfileSummariesViewModel("   ");
+    pp::require(sumBlank.title == "Hunter Profiles",
+                "mc-owner-trim: blank profile summaries title defaults cleanly");
+    pp::require(sumBlank.rows.size() == 1u && sumBlank.rows[0].badge == "Active",
+                "mc-owner-trim: trimmed active profile badge matches");
+
+    const ScreenViewModel sumTrim = controller.buildProfileSummariesViewModel("  Roster  ");
+    pp::require(sumTrim.title == "Roster",
+                "mc-owner-trim: profile summaries title is trimmed");
+
+    const ScreenViewModel backupsBlank = controller.buildProfileBackupsViewModel(" \t ");
+    pp::require(backupsBlank.title == "Profile Backups",
+                "mc-owner-trim: blank profile backups title defaults cleanly");
+
+    const ScreenViewModel backupSumsBlank = controller.buildProfileBackupSummariesViewModel("");
+    pp::require(backupSumsBlank.title == "Profile Backup Summaries",
+                "mc-owner-trim: blank profile backup summaries title defaults cleanly");
+
+    pp::require(controller.selectHunter("Scout").ok,
+                "mc-owner-trim: selectHunter Scout succeeds");
+    const auto markerVm = controller.buildActiveProfileEpisodeMarkersViewModel();
+    pp::require(markerVm.has_value() &&
+                    !markerVm->summaryLines.empty() &&
+                    markerVm->summaryLines[0].find("Hunter: Scout") == 0u,
+                "mc-owner-trim: active hunter episode markers header includes hunter");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18278,6 +18325,7 @@ int main(int argc, char** argv) {
         testScreenModelsProfileDedupAndBriefingParity();
         testScreenModelsBackupDedupAndHunterTrimParity();
         testScreenModelsLastWinsDeduplication();
+        testMenuControllerTitleAndOwnerTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
