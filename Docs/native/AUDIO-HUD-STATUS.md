@@ -2339,3 +2339,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2598` (no filter, 82 tests): `81/82` passed (caught `"1e400"` partially parsing as `1` in `weather_audio.cpp` `fieldAsInt()`).
 - Build `2599` (`Run-AudioHud.ps1 -Action build -Num 2599`): built Release x64 targets cleanly (`Exit=0`, `1.89s`).
 - Full CTest `2600` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).
+
+## Implemented (Turn 131)
+- `Native/audio/script_audio.cpp`:
+  - Hardened `fieldAsFloat()` to check `std::isfinite` on `double` values and, for string values, trim ASCII whitespace, clear/check `errno == 0`, require full-string consumption (`end == copy.c_str() + copy.size()`), and reject non-finite floats.
+- `Native/audio/weather_audio.cpp`:
+  - Hardened `parseThunderValue()` to clear/check `errno == 0`, require full-string consumption, and reject non-finite precipitation bounds (`minVal`, `maxVal`).
+- `Native/audio/sound_runtime.cpp`:
+  - Hardened `parseDoubleToken()` and `parseFloatToken()` to reject non-finite values (`std::isfinite`), protecting all console/emitter numeric parsing in `SoundRuntime`.
+  - Guarded `ambientGainScale()` and `sfxGainScale()` against non-finite `areaLimits_.soundPct`, failing closed to `0.0f` instead of propagating `NaN` through `std::clamp`.
+- `Native/hud/hud_runtime.cpp`:
+  - Hardened `parseFloatToken()` to clear/check `errno == 0`, require full-string consumption, and reject non-finite values (`std::isfinite`).
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added regression assertions for `parseWeatherAudioConfig` rejecting non-finite thunder bounds (`1e40`, `nan`), `parseDinoAudio` ignoring `"1e40"`, `SoundRuntime` rejecting `sound master 1e300` / `sound master nan`, `SoundRuntime::playCueById` silencing voices on `NaN` `AreaLimitations::soundPct`, and `HudRuntime` rejecting `set cl_fov nan` / `set cl_fov 1e40`.
+
+## Verification (Turn 131)
+- Build `2601` (`Run-AudioHud.ps1 -Action build -Num 2601`): failed on test helper method names (`setAreaLimitations` / private `ambientGainScale`).
+- Build `2602` (`Run-AudioHud.ps1 -Action build -Num 2602`): failed on `SoftwareAudioMixer::initialize` and `CuePlayResult::voice` in the new test.
+- Build `2603` (`Run-AudioHud.ps1 -Action build -Num 2603`): built Release x64 targets cleanly (`Exit=0`, `3.87s`).
+- Full CTest `2604` (no filter, 82 tests): `82/82` passed (`100%`, `21.09 sec`, `Exit=0`).

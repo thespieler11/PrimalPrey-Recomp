@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <set>
 #include <utility>
@@ -54,15 +56,29 @@ std::string fieldAsString(const pp::sss::Field& f) {
 
 std::optional<float> fieldAsFloat(const pp::sss::Field& f) {
     if (const auto* d = std::get_if<double>(&f.value)) {
-        return static_cast<float>(*d);
+        const float v = static_cast<float>(*d);
+        return std::isfinite(v) ? std::optional<float>(v) : std::nullopt;
     }
     if (const auto* i = std::get_if<std::int64_t>(&f.value)) {
         return static_cast<float>(*i);
     }
     if (const auto* s = std::get_if<std::string>(&f.value)) {
+        std::size_t start = 0;
+        std::size_t endIdx = s->size();
+        while (start < endIdx && std::isspace(static_cast<unsigned char>((*s)[start]))) {
+            ++start;
+        }
+        while (endIdx > start && std::isspace(static_cast<unsigned char>((*s)[endIdx - 1]))) {
+            --endIdx;
+        }
+        if (start == endIdx) {
+            return std::nullopt;
+        }
+        const std::string copy = s->substr(start, endIdx - start);
+        errno = 0;
         char* end = nullptr;
-        const float v = std::strtof(s->c_str(), &end);
-        if (end != s->c_str()) {
+        const float v = std::strtof(copy.c_str(), &end);
+        if (errno == 0 && end == copy.c_str() + copy.size() && std::isfinite(v)) {
             return v;
         }
     }

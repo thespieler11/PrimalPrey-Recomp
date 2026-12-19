@@ -113,11 +113,18 @@ bool parseThunderValue(std::string_view key,
 
     const std::string minStr(trimAscii(s.substr(0, firstColon)));
     const std::string maxStr(trimAscii(s.substr(firstColon + 1, secondColon - firstColon - 1)));
+    errno = 0;
     char* endMin = nullptr;
-    char* endMax = nullptr;
     const float minVal = std::strtof(minStr.c_str(), &endMin);
+    if (minStr.empty() || errno != 0 || endMin != minStr.c_str() + minStr.size() ||
+        !std::isfinite(minVal)) {
+        return false;
+    }
+    errno = 0;
+    char* endMax = nullptr;
     const float maxVal = std::strtof(maxStr.c_str(), &endMax);
-    if (endMin == minStr.c_str() || endMax == maxStr.c_str()) {
+    if (maxStr.empty() || errno != 0 || endMax != maxStr.c_str() + maxStr.size() ||
+        !std::isfinite(maxVal)) {
         return false;
     }
 

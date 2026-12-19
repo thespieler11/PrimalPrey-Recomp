@@ -1663,6 +1663,8 @@ object WeatherElementBad:WeatherElement
     set LoopMinVolume 1e400
     set MinElements -1e400
     set MaxElements 1e30
+    set Thunder00 1e40:1.0:[Weather:thunder_bad]
+    set Thunder01 nan:1.0:[Weather:thunder_nan]
 }
 )";
         const auto badCfg = parseWeatherAudioConfig(pp::sss::parse(kBadWeather));
@@ -1672,6 +1674,8 @@ object WeatherElementBad:WeatherElement
                   badElem->minElements == 0 &&
                   badElem->maxElements == 0,
               "parseWeatherAudioConfig ignores non-finite and out-of-range double fields");
+        check(badCfg.thunder.empty(),
+              "parseWeatherAudioConfig rejects non-finite thunder precipitation bounds");
     }
     if (snow) {
         check(snow->loopMinVolumeMb == -10000, "snow inherits LoopMinVolume=-10000");
@@ -1815,6 +1819,19 @@ object Raptor:BaseDino
               "Raptor ignores 'none' sound value");
     }
 
+    {
+        constexpr const char* kBadDinoSrc = R"(
+object BadDino
+{
+    set DeathDropSoundDelay "1e40"
+    set DeathSound00 "raptor_die"
+}
+)";
+        const auto badDinos = parseDinoAudio(pp::sss::parse(kBadDinoSrc));
+        check(badDinos.size() == 1 && near(badDinos[0].deathDropSoundDelaySec, 0.0f),
+              "parseDinoAudio ignores non-finite float string fields");
+    }
+
     AudioCueTable cues;
     const std::size_t bound = bindScriptAudioCues(cues, cfg);
     check(bound >= 10, "bindScriptAudioCues registers equip and dino cues");
@@ -1918,6 +1935,23 @@ void testSoundScene() {
     limits.soundPct = 25.0f;
     check(near(applyAreaSoundLimitation(base, limits).baseGain, 0.2f),
           "valid AreaLimitations scales baseGain by soundPct");
+    limits.soundPct = std::numeric_limits<float>::quiet_NaN();
+    {
+        SoftwareAudioMixer areaBackend(44100);
+        SoundRuntime areaRt(areaBackend);
+        pp::hud::HudSnapshot nanSnap{};
+        nanSnap.areaLimitations = limits;
+        areaRt.update(nanSnap, 0.016);
+        check(!areaRt.executeConsoleCommand("sound master 1e300", nullptr),
+              "sound master rejects overflowing float token");
+        check(!areaRt.executeConsoleCommand("sound master nan", nullptr),
+              "sound master rejects NaN float token");
+        AudioClip clip = makeConstClip("area_nan_clip", 44100, 128, 6000);
+        areaRt.bank().addClip(clip);
+        auto res = areaRt.playCueById("area_nan_clip");
+        check(res.ok() && near(areaBackend.voiceGain(res.handle), 0.0f),
+              "SoundRuntime playCueById silences voice on NaN AreaLimitations soundPct");
+    }
 
     AudioBank bank;
     auto addClip = [&](std::string stem, AudioCueCategory cat = AudioCueCategory::Unknown) {
@@ -5128,6 +5162,10 @@ void testHudRuntimeDiagnostics() {
           "hud crosshair reports SDECrosshair constants and showWeapon");
 
     // Equipment diagnostics
+    check(!session.executeConsoleCommand("set cl_fov nan", &msg),
+          "set cl_fov rejects NaN token");
+    check(!session.executeConsoleCommand("set cl_fov 1e40", &msg),
+          "set cl_fov rejects overflowing float token");
     check(session.executeConsoleCommand("usestasismine", &msg), "usestasismine queues event");
     check(session.executeConsoleCommand("usebait", &msg), "usebait queues event");
     msg.clear();

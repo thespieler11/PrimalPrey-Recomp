@@ -74,7 +74,7 @@ bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
         std::size_t consumed = 0;
         const std::string str(tok);
         const double parsed = std::stod(str, &consumed);
-        if (consumed == str.size()) {
+        if (consumed == str.size() && std::isfinite(parsed)) {
             outValue = parsed;
             return true;
         }
@@ -86,7 +86,9 @@ bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
 bool parseFloatToken(std::string_view tok, float& outValue) noexcept {
     double d = 0.0;
     if (!parseDoubleToken(tok, d)) return false;
-    outValue = static_cast<float>(d);
+    const float f = static_cast<float>(d);
+    if (!std::isfinite(f)) return false;
+    outValue = f;
     return true;
 }
 
@@ -202,14 +204,18 @@ void SoundRuntime::populateDefaultCues() {
 
 float SoundRuntime::ambientGainScale() const noexcept {
     const float areaScale = areaLimits_.valid
-        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+        ? (std::isfinite(areaLimits_.soundPct)
+               ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+               : 0.0f)
         : 1.0f;
     return areaScale * buses_.effectiveGain(AudioBus::Ambient);
 }
 
 float SoundRuntime::sfxGainScale() const noexcept {
     const float areaScale = areaLimits_.valid
-        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+        ? (std::isfinite(areaLimits_.soundPct)
+               ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+               : 0.0f)
         : 1.0f;
     return areaScale * buses_.effectiveGain(AudioBus::Sfx);
 }

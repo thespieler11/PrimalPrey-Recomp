@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
@@ -59,9 +61,10 @@ bool parseBoolToken(std::string_view tok, bool& out) noexcept {
 bool parseFloatToken(std::string_view tok, float& out) noexcept {
     if (tok.empty()) return false;
     std::string buf(tok);
+    errno = 0;
     char* end = nullptr;
     const float v = std::strtof(buf.c_str(), &end);
-    if (end == buf.c_str() || *end != '\0') return false;
+    if (errno != 0 || end != buf.c_str() + buf.size() || !std::isfinite(v)) return false;
     out = v;
     return true;
 }
