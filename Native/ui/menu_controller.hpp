@@ -993,6 +993,122 @@ public:
         return TransitionResult::success();
     }
 
+    // Lists named config backups stored under <sandbox>/config_backups/*.cfg.
+    std::vector<std::string> listConfigBackups() const {
+        try {
+            return store_.listConfigBackups();
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Saves a validated snapshot of sandbox config.cfg to config_backups/<snapshotName>.cfg.
+    TransitionResult backupConfig(std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "backup_config", snapshotName,
+                                "backup name must not be empty");
+        }
+        bool saved = false;
+        try {
+            saved = store_.backupConfig(snapshotName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "backup_config", snapshotName, ex.what());
+        }
+        if (!saved) {
+            return failAndTrace(cur, cur, "backup_config", snapshotName,
+                                "no config.cfg to back up");
+        }
+        lastStatus_ = "Backed up config to " + std::string(snapshotName);
+        recordTrace(cur, cur, "backup_config", snapshotName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Restores config_backups/<snapshotName>.cfg into sandbox config.cfg after validation.
+    TransitionResult restoreConfig(std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "restore_config", snapshotName,
+                                "backup name must not be empty");
+        }
+        bool restored = false;
+        try {
+            restored = store_.restoreConfig(snapshotName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "restore_config", snapshotName, ex.what());
+        }
+        if (!restored) {
+            return failAndTrace(cur, cur, "restore_config", snapshotName,
+                                "config backup not found: " + std::string(snapshotName));
+        }
+        lastStatus_ = "Restored config from " + std::string(snapshotName);
+        recordTrace(cur, cur, "restore_config", snapshotName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Deletes config_backups/<snapshotName>.cfg if present.
+    TransitionResult deleteConfigBackup(std::string_view snapshotName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "delete_config_backup", snapshotName,
+                                "backup name must not be empty");
+        }
+        bool removed = false;
+        try {
+            removed = store_.deleteConfigBackup(snapshotName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "delete_config_backup", snapshotName, ex.what());
+        }
+        if (!removed) {
+            return failAndTrace(cur, cur, "delete_config_backup", snapshotName,
+                                "config backup not found: " + std::string(snapshotName));
+        }
+        lastStatus_ = "Deleted config backup " + std::string(snapshotName);
+        recordTrace(cur, cur, "delete_config_backup", snapshotName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
+    // Returns std::nullopt if the backup is missing, invalid, or unreadable.
+    std::optional<ScreenViewModel> buildConfigBackupDiffViewModel(
+        std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return std::nullopt;
+        }
+        try {
+            auto backup = store_.loadConfigBackup(snapshotName);
+            if (!backup.has_value()) {
+                return std::nullopt;
+            }
+            return buildConfigDiffViewModel(*backup,
+                                            "Config Differences vs " + std::string(snapshotName));
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    // Atomically merges active `set`, `bind`, and `layout` records from a saved backup
+    // into sandbox config.cfg.
+    TransitionResult mergeConfigFromBackup(std::string_view snapshotName,
+                                           bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(snapshotName)) {
+            return failAndTrace(cur, cur, "merge_config", snapshotName,
+                                "backup name must not be empty");
+        }
+        std::optional<profile::GameConfig> backup;
+        try {
+            backup = store_.loadConfigBackup(snapshotName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "merge_config", snapshotName, ex.what());
+        }
+        if (!backup.has_value()) {
+            return failAndTrace(cur, cur, "merge_config", snapshotName,
+                                "config backup not found: " + std::string(snapshotName));
+        }
+        return mergeConfigFrom(*backup, overwriteExisting);
+    }
+
     // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
     // `bind`, `layout`, and other `set` records.
     TransitionResult setSetting(std::string_view key, std::string_view value) {

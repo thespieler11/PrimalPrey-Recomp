@@ -133,6 +133,7 @@ inline void validateTrophyWord(std::string_view word, const char* context) {
 
 // Exact filenames observed in Primal Prey 1.0.0.1 and core/saves.hpp.
 inline constexpr std::string_view kConfigFileName = "config.cfg";
+inline constexpr std::string_view kConfigBackupsDirName = "config_backups";
 inline constexpr std::string_view kDinoPrefsFileName = "DinoPrefs.txt";
 inline constexpr std::string_view kTrophiesFileName = "trophies.txt";
 
@@ -2510,6 +2511,54 @@ struct GameConfig {
         stats.layoutsMerged = mergeLayouts(source, overwriteExisting);
         return stats;
     }
+
+    struct ConfigSummary {
+        std::size_t setEntryCount = 0;
+        std::size_t bindEntryCount = 0;
+        std::size_t layoutEntryCount = 0;
+        std::size_t commentCount = 0;
+        std::size_t blankCount = 0;
+        std::size_t unknownCount = 0;
+        std::size_t activeSettingCount = 0;
+        std::size_t activeBindCount = 0;
+        std::size_t activeLayoutCount = 0;
+
+        std::size_t totalEntries() const noexcept {
+            return setEntryCount + bindEntryCount + layoutEntryCount +
+                   commentCount + blankCount + unknownCount;
+        }
+    };
+
+    // Summarizes raw script entry counts and active (last-wins) record counts.
+    ConfigSummary summary() const {
+        ConfigSummary s;
+        for (const auto& entry : script.entries) {
+            switch (entry.kind) {
+                case ScriptKind::set:
+                    ++s.setEntryCount;
+                    break;
+                case ScriptKind::bind:
+                    ++s.bindEntryCount;
+                    break;
+                case ScriptKind::layout:
+                    ++s.layoutEntryCount;
+                    break;
+                case ScriptKind::comment:
+                    ++s.commentCount;
+                    break;
+                case ScriptKind::blank:
+                    ++s.blankCount;
+                    break;
+                case ScriptKind::unknown:
+                    ++s.unknownCount;
+                    break;
+            }
+        }
+        s.activeSettingCount = settingCount();
+        s.activeBindCount = bindCount();
+        s.activeLayoutCount = layoutCount();
+        return s;
+    }
 };
 
 class SandboxProfileStore {
@@ -2530,6 +2579,88 @@ public:
 
     void saveConfig(const GameConfig& cfg) const {
         root_.writeTextFileAtomic(root_.resolveChild(kConfigFileName), serializeSaveScript(cfg.script));
+    }
+
+    static std::string configBackupFileName(std::string_view snapshotName) {
+        SandboxRoot::validateComponent(snapshotName);
+        std::string fileName(snapshotName);
+        fileName.append(".cfg");
+        SandboxRoot::validateComponent(fileName);
+        return fileName;
+    }
+
+    // Saves a validated snapshot of the current sandbox config.cfg to
+    // config_backups/<snapshotName>.cfg. Returns false if config.cfg does not exist.
+    bool backupConfig(std::string_view snapshotName) const {
+        const std::string fileName = configBackupFileName(snapshotName);
+        auto text = root_.readTextFileIfExists(root_.resolveChild(kConfigFileName));
+        if (!text) {
+            return false;
+        }
+        const SaveScript parsed = parseSaveScript(*text);
+        const std::string serialized = serializeSaveScript(parsed);
+        const auto backupsDir = root_.resolveChild(kConfigBackupsDirName);
+        const auto target = root_.resolveNested({kConfigBackupsDirName, fileName});
+        // Reject directory targets before creating config_backups/.
+        std::error_code ec;
+        if (std::filesystem::is_directory(target, ec) && !ec) {
+            throw std::runtime_error("config backup target is a directory: " + fileName);
+        }
+        root_.ensureDirectoryExists(backupsDir);
+        root_.writeTextFileAtomic(target, serialized);
+        return true;
+    }
+
+    std::optional<GameConfig> loadConfigBackup(std::string_view snapshotName) const {
+        const std::string fileName = configBackupFileName(snapshotName);
+        auto text = root_.readTextFileIfExists(root_.resolveNested({kConfigBackupsDirName, fileName}));
+        if (!text) {
+            return std::nullopt;
+        }
+        GameConfig cfg;
+        cfg.script = parseSaveScript(*text);
+        return cfg;
+    }
+
+    // Restores config_backups/<snapshotName>.cfg into config.cfg after validating
+    // its syntax. Returns false if the backup does not exist.
+    bool restoreConfig(std::string_view snapshotName) const {
+        const std::string fileName = configBackupFileName(snapshotName);
+        auto text = root_.readTextFileIfExists(root_.resolveNested({kConfigBackupsDirName, fileName}));
+        if (!text) {
+            return false;
+        }
+        const SaveScript parsed = parseSaveScript(*text);
+        const std::string serialized = serializeSaveScript(parsed);
+        root_.writeTextFileAtomic(root_.resolveChild(kConfigFileName), serialized);
+        return true;
+    }
+
+    std::vector<std::string> listConfigBackups() const {
+        const auto backupsDir = root_.resolveChild(kConfigBackupsDirName);
+        std::vector<std::string> names;
+        std::error_code ec;
+        if (!std::filesystem::is_directory(backupsDir, ec) || ec) {
+            return names;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(backupsDir, ec)) {
+            if (ec) break;
+            std::error_code entryEc;
+            if (!entry.is_regular_file(entryEc) || entryEc) {
+                continue;
+            }
+            const std::string fileName = entry.path().filename().string();
+            if (fileName.size() > 4u && fileName.compare(fileName.size() - 4u, 4u, ".cfg") == 0) {
+                names.push_back(fileName.substr(0u, fileName.size() - 4u));
+            }
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    bool deleteConfigBackup(std::string_view snapshotName) const {
+        const std::string fileName = configBackupFileName(snapshotName);
+        return root_.removeFileIfExists(root_.resolveNested({kConfigBackupsDirName, fileName}));
     }
 
     std::vector<std::string> listProfiles() const {

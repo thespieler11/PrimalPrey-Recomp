@@ -9562,6 +9562,157 @@ void testUnifiedConfigDiffMerge() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testConfigBackupsAndRestore() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const auto tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_config_backups_test";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+
+    SandboxRoot root = SandboxRoot::fromPath(tmpDir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // 1. Missing config.cfg and missing backup return false / empty cleanly.
+    pp::require(!store.backupConfig("initial"),
+                "backupConfig returns false when config.cfg is missing");
+    pp::require(store.listConfigBackups().empty(),
+                "listConfigBackups empty before any backup");
+    pp::require(!store.loadConfigBackup("initial").has_value(),
+                "loadConfigBackup returns nullopt when missing");
+    pp::require(!store.restoreConfig("initial"),
+                "restoreConfig returns false when missing");
+    pp::require(!store.deleteConfigBackup("initial"),
+                "deleteConfigBackup returns false when missing");
+
+    // MenuController reports clean failure traces for missing config/backup.
+    pp::require(!ctrl.backupConfig("initial").ok &&
+                    !ctrl.restoreConfig("initial").ok &&
+                    !ctrl.deleteConfigBackup("initial").ok,
+                "MenuController backup/restore/delete fail cleanly when missing");
+    pp::require(trace.failureCount() == 3u,
+                "MenuController records failures for missing config/backup");
+
+    // 2. Seed config.cfg with comment, duplicate set, bind, and layout; verify summary().
+    GameConfig base;
+    pp::ScriptEntry commentEntry;
+    commentEntry.kind = pp::ScriptKind::comment;
+    commentEntry.comment = "-- backup test header";
+    base.script.entries.push_back(commentEntry);
+    base.setFov(90);
+    pp::ScriptEntry dupFov;
+    dupFov.kind = pp::ScriptKind::set;
+    dupFov.command = "set";
+    dupFov.args.push_back({"cl_fov", false});
+    dupFov.args.push_back({"95", false});
+    dupFov.setInt = 95;
+    base.script.entries.push_back(dupFov); // duplicate raw entry -> active count stays 1
+    base.setShowWindEnabled(true);
+    base.setBind("SPACE", "+jump", "");
+    base.setLayout("s", "gameinfo", "screens.scr:missionstartdialog");
+
+    const auto sum = base.summary();
+    pp::require(sum.commentCount == 1u &&
+                    sum.setEntryCount == 3u &&
+                    sum.bindEntryCount == 1u &&
+                    sum.layoutEntryCount == 1u &&
+                    sum.activeSettingCount == 2u &&
+                    sum.activeBindCount == 1u &&
+                    sum.activeLayoutCount == 1u &&
+                    sum.totalEntries() == 6u,
+                "GameConfig::summary reports raw and active counts accurately");
+
+    store.saveConfig(base);
+
+    // 3. Create two named backups via MenuController and store, verify sorted listing.
+    pp::require(ctrl.backupConfig("zeta").ok, "backupConfig zeta succeeds");
+    pp::require(ctrl.backupConfig("alpha").ok, "backupConfig alpha succeeds");
+    const auto backups = ctrl.listConfigBackups();
+    pp::require(backups.size() == 2u && backups[0] == "alpha" && backups[1] == "zeta",
+                "listConfigBackups returns sorted snapshot names without .cfg");
+
+    const auto loadedAlpha = store.loadConfigBackup("alpha");
+    pp::require(loadedAlpha.has_value() &&
+                    loadedAlpha->fov() == 95 &&
+                    loadedAlpha->showWindEnabled() == 1 &&
+                    loadedAlpha->bindForKey("SPACE")->primaryCommand == "+jump" &&
+                    loadedAlpha->layoutForTarget("gameinfo")->mode == "s" &&
+                    !loadedAlpha->script.entries.empty() &&
+                    loadedAlpha->script.entries.front().kind == pp::ScriptKind::comment &&
+                    loadedAlpha->script.entries.front().comment == "-- backup test header",
+                "loadConfigBackup preserves comments, set, bind, and layout entries");
+
+    // 4. Modify live config.cfg and diff against backup.
+    GameConfig modified = base;
+    modified.setFov(110);
+    modified.setBind("E", "+use", "");
+    modified.setLayout("s", "screen:credit_screen", "screens.scr:credits");
+    store.saveConfig(modified);
+
+    const auto diffVm = ctrl.buildConfigBackupDiffViewModel("alpha");
+    pp::require(diffVm.has_value() &&
+                    diffVm->screenKey == "config_diff" &&
+                    diffVm->title == "Config Differences vs alpha" &&
+                    diffVm->rows.size() == 3u,
+                "buildConfigBackupDiffViewModel reports 3 diffs against alpha");
+    pp::require(!ctrl.buildConfigBackupDiffViewModel("does_not_exist").has_value(),
+                "buildConfigBackupDiffViewModel returns nullopt for missing backup");
+    pp::require(!ctrl.buildConfigBackupDiffViewModel("   ").has_value(),
+                "buildConfigBackupDiffViewModel returns nullopt for blank name");
+
+    // 5. Merge from backup with overwriteExisting=false preserves modified cl_fov=110.
+    GameConfig minimal;
+    minimal.setFov(75);
+    minimal.setHudEnabled(false);
+    store.saveConfig(minimal);
+
+    pp::require(ctrl.mergeConfigFromBackup("alpha", false).ok,
+                "mergeConfigFromBackup(false) succeeds");
+    const auto afterMerge = store.loadConfig();
+    pp::require(afterMerge.fov() == 75 &&
+                    afterMerge.hudEnabled() == 0 &&
+                    afterMerge.showWindEnabled() == 1 &&
+                    afterMerge.bindForKey("SPACE").has_value() &&
+                    afterMerge.layoutForTarget("gameinfo").has_value(),
+                "mergeConfigFromBackup(false) keeps existing fov and adds missing entries");
+
+    // 6. Full restoreConfig brings live config.cfg back to alpha snapshot.
+    pp::require(ctrl.restoreConfig("alpha").ok, "restoreConfig alpha succeeds");
+    pp::require(store.loadConfig().diff(*loadedAlpha).empty(),
+                "restoreConfig restores exact alpha state");
+
+    // 7. Corrupt backup is rejected without clobbering live config.cfg.
+    const auto corruptPath = root.resolveNested({kConfigBackupsDirName, "bad.cfg"});
+    root.writeTextFileAtomic(corruptPath, "set \"unterminated\n");
+    pp::require(!ctrl.restoreConfig("bad").ok,
+                "restoreConfig fails on corrupt backup");
+    pp::require(store.loadConfig().fov() == 95,
+                "live config.cfg unchanged after failed corrupt restore");
+
+    // 8. Delete backup cleanly and reject invalid/traversal snapshot names.
+    pp::require(ctrl.deleteConfigBackup("zeta").ok, "deleteConfigBackup zeta succeeds");
+    pp::require(ctrl.listConfigBackups().size() == 2u,
+                "listConfigBackups has alpha and bad after deleting zeta");
+    pp::require(!ctrl.backupConfig("   ").ok &&
+                    !ctrl.backupConfig("../escape").ok &&
+                    !ctrl.restoreConfig("CON").ok &&
+                    !ctrl.deleteConfigBackup("bad|name").ok,
+                "backup/restore/delete reject blank, traversal, reserved, and forbidden names");
+
+    // 9. Corrupt live config.cfg causes backupConfig to fail without throwing.
+    root.writeTextFileAtomic(root.resolveChild(kConfigFileName), "set \"broken\n");
+    pp::require(!ctrl.backupConfig("after_corrupt").ok &&
+                    !ctrl.lastStatusMessage().empty(),
+                "backupConfig fails cleanly with status message on corrupt live config.cfg");
+
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9649,6 +9800,7 @@ int main(int argc, char** argv) {
         testSetDiffMergeKindFilterAndResetSetting();
         testBindAndLayoutDiffMerge();
         testUnifiedConfigDiffMerge();
+        testConfigBackupsAndRestore();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
