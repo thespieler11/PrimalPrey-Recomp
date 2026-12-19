@@ -248,6 +248,16 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             if (outMessage) *outMessage = formatScreens();
             return true;
         }
+        if (tokens.size() == 2 && sub == "cvars") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatCvars();
+            return true;
+        }
+        if (tokens.size() == 2 && sub == "audit") {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = formatAudit();
+            return true;
+        }
         if (tokens.size() == 2 && sub == "optics") {
             ++stats_.consoleCommands;
             if (outMessage) *outMessage = formatOptics();
@@ -453,6 +463,8 @@ std::string HudRuntime::formatHelp() const {
     return "HUD commands:\n"
            " STATUS - Shows HUD cvar, optics, callbox, and frame stats\n"
            " STATS - Shows HUD runtime update, merge, event, and command counters\n"
+           " CVARS - Shows HUD console variables and PrimalPrey.exe VAs\n"
+           " AUDIT - Audits required HUD STX stems, fonts, and screen readiness\n"
            " HELP - Lists HUD diagnostic commands\n"
            " ANCHORS - Shows screens.scr anchor regions for active viewport\n"
            " FONTS - Shows f_16/f_11 bitmap font metrics and STX catalog size\n"
@@ -474,6 +486,64 @@ std::string HudRuntime::formatStats() const {
         << " drainedCallBox=" << stats_.drainedCallBoxEvents
         << " drainedEquip=" << stats_.drainedEquipmentEvents
         << " commands=" << stats_.consoleCommands;
+    return oss.str();
+}
+
+std::string HudRuntime::formatCvars() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << kCvarClHud << "=" << (config_.clHud ? 1 : 0) << " (0x005EECFC)\n"
+        << kCvarClAmmoString << "=" << (config_.clAmmoString ? 1 : 0) << " (0x005EED28)\n"
+        << kCvarClHudDepth << "=" << clHudDepth_ << " (0x005EED4C)\n"
+        << kCvarClShowWind << "=" << (config_.clShowWind ? 1 : 0) << " (0x005EEE04)\n"
+        << kCvarClLgunImage << "=" << (config_.clLgunImage ? 1 : 0) << " (0x005EEE24)\n"
+        << kCvarClFov << "=" << optics_.baseFovDeg() << " (0x005EEE5C)\n"
+        << "cl_scopeindex=" << optics_.scopeIndex() << " (0x005EEE38)\n"
+        << "tsu_key=" << (showTsuKeyLegend_ ? 1 : 0);
+    return oss.str();
+}
+
+std::string HudRuntime::formatAudit() const {
+    static constexpr const char* kCoreStems[] = {
+        "tsu",
+        "tsu_map",
+        "tsu_compass",
+        "tsu_beam",
+        "tsu_blip_player",
+        "tsu_blip_dino", // TSUBlips-tsu_blip_dino--24-0 (0x005F2534)
+        "hud_compass",
+        "hud_icon_0",
+        "hud_icon_1",
+        "hud_icon_2",
+        "hud_icon_3",
+        "hud_icon_4",
+        "hud_icon_5",
+        "hud_icon_6",
+        "hud_icon_7",
+        "hud_icon_8",
+        "hud_icon_9",
+    };
+    int present = 0;
+    std::ostringstream missing;
+    for (const char* stem : kCoreStems) {
+        if (catalog_.find(stem) != nullptr) {
+            ++present;
+        } else {
+            if (missing.tellp() > 0) missing << ",";
+            missing << stem;
+        }
+    }
+    const int total = static_cast<int>(sizeof(kCoreStems) / sizeof(kCoreStems[0]));
+    std::ostringstream oss;
+    oss << "hudAudit: catalog=" << catalog_.size()
+        << " coreStems=" << present << "/" << total
+        << " complete=" << (present == total ? 1 : 0)
+        << " f16Glyphs=" << largeFont_.glyphCount()
+        << " f11Glyphs=" << smallFont_.glyphCount()
+        << " modal=" << (screens_.hasModalDialog() ? 1 : 0);
+    if (missing.tellp() > 0) {
+        oss << " missing=" << missing.str();
+    }
     return oss.str();
 }
 

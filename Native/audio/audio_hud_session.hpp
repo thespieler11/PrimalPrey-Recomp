@@ -53,13 +53,14 @@ public:
 
     // Route a console command to session diagnostics, SoundRuntime, or HudRuntime.
     // Supported session commands:
-    //   "session [status|stats|help|?|reset]"
+    //   "session [status|stats|audit|help|?|reset]"
     // Returns true if handled.
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
     // Combined multi-line diagnostic report of session, HUD, and sound runtimes.
     std::string formatStatus() const;
     std::string formatStats() const;
+    std::string formatAudit() const;
     std::string formatHelp() const;
 
     // Reset HUD state, sound runtime state, and session counters.

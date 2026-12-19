@@ -126,6 +126,11 @@ bool AudioHudSession::executeConsoleCommand(std::string_view command, std::strin
                 if (outMessage) *outMessage = formatStats();
                 return true;
             }
+            if (sub == "audit") {
+                ++stats_.consoleCommands;
+                if (outMessage) *outMessage = formatAudit();
+                return true;
+            }
             if (sub == "reset") {
                 reset();
                 if (outMessage) *outMessage = "AudioHudSession reset.";
@@ -157,10 +162,26 @@ std::string AudioHudSession::formatStats() const {
     return oss.str();
 }
 
+std::string AudioHudSession::formatAudit() const {
+    const CueCoverageReport cues = sound_.auditCueCoverage();
+    const EmitterAuditReport emitters = sound_.auditEmitters();
+    std::ostringstream oss;
+    oss << hud_.formatAudit() << "\n"
+        << "audioAudit: clips=" << cues.totalClips
+        << " bound=" << cues.boundClips
+        << " unbound=" << cues.unboundStems.size()
+        << " missingCue=" << cues.missingCueStems.size()
+        << " complete=" << (cues.complete() ? 1 : 0)
+        << " emitters=" << emitters.resolvedEmitters << "/" << emitters.totalEmitters
+        << " unresolvedEmitters=" << emitters.unresolvedIds.size();
+    return oss.str();
+}
+
 std::string AudioHudSession::formatHelp() const {
     return "Session commands:\n"
            " STATUS - Shows combined session, HUD, and sound status\n"
            " STATS - Shows session and HUD runtime counters\n"
+           " AUDIT - Audits HUD STX/font readiness and audio cue/emitter coverage\n"
            " HELP - Lists session diagnostic commands\n"
            " RESET - Resets HUD, sound runtime, and session counters\n"
            "Also routes all SOUND ... and HUD ... commands.";

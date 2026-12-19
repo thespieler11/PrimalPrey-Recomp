@@ -89,7 +89,7 @@ public:
                           const HudRuntimeInputs& inputs = {});
 
     // Unified HUD console command dispatcher handling:
-    //   "hud <help|status|stats|anchors|fonts|screens|optics|callbox|crosshair|radar|equipment|sprite <stem>|sprites [prefix]>"
+    //   "hud <help|status|stats|cvars|audit|anchors|fonts|screens|optics|callbox|crosshair|radar|equipment|sprite <stem>|sprites [prefix]>"
     //   "layout s|h|sm <layer> [target]"     -> HudScreenState
     //   "[set] cl_hud <0|1|on|off>"
     //   "[set] cl_ammostring <0|1|on|off>"
@@ -112,6 +112,8 @@ public:
     std::string formatStatus() const;
     std::string formatHelp() const;
     std::string formatStats() const;
+    std::string formatCvars() const;
+    std::string formatAudit() const;
     std::string formatAnchors() const;
     std::string formatFonts() const;
     std::string formatScreens() const;

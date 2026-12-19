@@ -4442,15 +4442,43 @@ void testHudRuntimeDiagnostics() {
     // HUD help lists RADAR and STATS
     msg.clear();
     check(session.executeConsoleCommand("hud help", &msg), "hud help succeeds");
+    msg.clear();
+    check(session.executeConsoleCommand("hud cvars", &msg), "hud cvars succeeds");
+    check(msg.find("cl_hud=") != std::string::npos &&
+              msg.find("0x005EECFC") != std::string::npos &&
+              msg.find("cl_ammostring=") != std::string::npos &&
+              msg.find("cl_huddepth=") != std::string::npos &&
+              msg.find("cl_showwind=") != std::string::npos &&
+              msg.find("cl_lgunimage=") != std::string::npos &&
+              msg.find("cl_fov=") != std::string::npos &&
+              msg.find("cl_scopeindex=") != std::string::npos &&
+              msg.find("tsu_key=") != std::string::npos,
+          "hud cvars reports all HUD cvars with VAs");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud audit", &msg), "hud audit succeeds");
+    check(msg.find("hudAudit:") != std::string::npos &&
+              msg.find("coreStems=") != std::string::npos &&
+              msg.find("f16Glyphs=") != std::string::npos &&
+              msg.find("f11Glyphs=") != std::string::npos,
+          "hud audit reports STX and font readiness");
+
+    check(msg.find("RADAR") == std::string::npos, "hud audit is distinct from help");
+
+    msg.clear();
+    check(session.executeConsoleCommand("hud help", &msg), "hud help succeeds after cvars/audit");
     check(msg.find("RADAR") != std::string::npos &&
-              msg.find("STATS") != std::string::npos,
-          "hud help lists RADAR and STATS");
+              msg.find("STATS") != std::string::npos &&
+              msg.find("CVARS") != std::string::npos &&
+              msg.find("AUDIT") != std::string::npos,
+          "hud help lists RADAR, STATS, CVARS, and AUDIT");
 
     // Unified session diagnostic commands
     msg.clear();
     check(session.executeConsoleCommand("session help", &msg), "session help succeeds");
     check(msg.find("STATUS") != std::string::npos &&
               msg.find("STATS") != std::string::npos &&
+              msg.find("AUDIT") != std::string::npos &&
               msg.find("RESET") != std::string::npos,
           "session help lists commands");
 
@@ -4467,6 +4495,14 @@ void testHudRuntimeDiagnostics() {
           "session stats reports combined counters");
 
     msg.clear();
+    check(session.executeConsoleCommand("session audit", &msg), "session audit succeeds");
+    check(msg.find("hudAudit:") != std::string::npos &&
+              msg.find("audioAudit:") != std::string::npos &&
+              msg.find("clips=") != std::string::npos &&
+              msg.find("emitters=") != std::string::npos,
+          "session audit reports combined HUD and audio readiness");
+
+    msg.clear();
     check(session.executeConsoleCommand("session status", &msg), "session status succeeds");
     check(msg.find("AudioHudSession:") != std::string::npos &&
               msg.find("hud=") != std::string::npos,
@@ -4476,6 +4512,8 @@ void testHudRuntimeDiagnostics() {
           "session rejects unknown subcommand");
     check(!session.executeConsoleCommand("session stats extra", &msg),
           "session rejects extra arguments");
+    check(!session.executeConsoleCommand("session audit extra", &msg),
+          "session audit rejects extra arguments");
 
     msg.clear();
     check(session.executeConsoleCommand("session reset", &msg), "session reset succeeds");
@@ -4486,6 +4524,10 @@ void testHudRuntimeDiagnostics() {
 
     check(!session.executeConsoleCommand("hud unknown", &msg),
           "hud rejects unknown subcommand");
+    check(!session.executeConsoleCommand("hud cvars extra", &msg),
+          "hud cvars rejects extra arguments");
+    check(!session.executeConsoleCommand("hud audit extra", &msg),
+          "hud audit rejects extra arguments");
     check(!session.executeConsoleCommand("hud sprite", &msg),
           "hud sprite rejects missing stem argument");
     check(!session.executeConsoleCommand("hud sprites a b", &msg),

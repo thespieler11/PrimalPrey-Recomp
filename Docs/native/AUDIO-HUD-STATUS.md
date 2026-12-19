@@ -1243,3 +1243,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 64)
 - Build `2397` (`Run-AudioHud.ps1 -Action build -Num 2397`): Release x64 built cleanly (`Exit=0`, `4.96s`).
 - Full CTest `2398` (no filter, 82 tests): `82/82` passed (`100%`, `20.70 sec`, `Exit=0`).
+
+## Implemented (Turn 65)
+
+### 1. HUD (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `HudRuntime::formatCvars()` (`hud cvars`) reporting all authentic `PrimalPrey.exe` HUD cvars with VAs (`cl_hud` `0x005EECFC`, `cl_ammostring` `0x005EED28`, `cl_huddepth` `0x005EED4C`, `cl_showwind` `0x005EEE04`, `cl_lgunimage` `0x005EEE24`, `cl_fov` `0x005EEE5C`, `cl_scopeindex` `0x005EEE38`, and `tsu_key`).
+- Added `HudRuntime::formatAudit()` (`hud audit`) auditing core HUD STX stems (`tsu*`, `tsu_blip_dino` `0x005F2534`, `hud_compass`, `hud_icon_0..9`), `f_16`/`f_11` glyph counts, and active modal state.
+- Routed `hud cvars` and `hud audit` in `HudRuntime::executeConsoleCommand()` and added `CVARS` and `AUDIT` to `HudRuntime::formatHelp()`.
+
+### 2. Audio/HUD Session (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `AudioHudSession::formatAudit()` (`session audit`) combining `hud_.formatAudit()` with `sound_.auditCueCoverage()` and `sound_.auditEmitters()`.
+- Routed `session audit` in `AudioHudSession::executeConsoleCommand()` and added `AUDIT` to `AudioHudSession::formatHelp()`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Expanded `testHudRuntimeDiagnostics()` to verify `hud cvars`, `hud audit`, `session audit`, updated `hud help` and `session help`, and extra-argument rejection (`hud cvars extra`, `hud audit extra`, `session audit extra`).
+
+## Verification (Turn 65)
+- Build `2399` (`Run-AudioHud.ps1 -Action build -Num 2399`): built Release x64 targets cleanly (`Exit=0`, `4.76s`).
+- Full CTest `2400` (no filter, 82 tests): `82/82` passed (`100%`, `20.54 sec`, `Exit=0`).
