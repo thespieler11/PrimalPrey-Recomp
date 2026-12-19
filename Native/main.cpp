@@ -619,6 +619,8 @@ struct LiveGameApp {
     int weaponBarrelAxis = 2; // 0=X, 1=Y, 2=Z
     std::string weaponModelName;
     std::string activeWeaponId;
+    std::vector<std::string> equippedWeaponIds;
+    std::size_t activeWeaponSlot = 0u;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -1176,6 +1178,57 @@ struct LiveGameApp {
         }
     }
 
+    void applyActiveWeaponToFieldRuntime(std::string_view weaponId) {
+        if (!fieldRuntime.hasSession() || weaponId.empty()) {
+            return;
+        }
+        const OriginalWeaponSpec* spec = findOriginalWeaponSpecByProjectile(weaponId);
+        if (!spec) {
+            return;
+        }
+        FieldWeaponConfig cfg = fieldRuntime.session().weaponConfig();
+        applyOriginalWeaponSpecToWeaponConfig(cfg, *spec);
+        FieldWeaponState st = fieldRuntime.session().weaponState();
+        st.reloading = false;
+        st.reloadRemainingSeconds = 0.0f;
+        st.cooldownRemainingSeconds = 0.0f;
+        st.aiming = false;
+        st.aimLatched = false;
+        st.aimBlend = 0.0f;
+        st.effectiveZoom = 1.0f;
+        applyOriginalWeaponSpecToWeaponState(st, *spec);
+        (void)fieldRuntime.setWeapon(cfg, st);
+    }
+
+    bool selectWeaponSlot(std::size_t slot) {
+        if (slot >= equippedWeaponIds.size()) {
+            return false;
+        }
+        const std::string targetId = toLowerAscii(equippedWeaponIds[slot]);
+        if (targetId.empty()) {
+            return false;
+        }
+        if (slot == activeWeaponSlot && targetId == activeWeaponId) {
+            return false;
+        }
+        activeWeaponSlot = slot;
+        buildWeaponViewmodel(targetId);
+        uploadWeaponViewmodelTextures();
+        applyActiveWeaponToFieldRuntime(targetId);
+        return true;
+    }
+
+    bool cycleWeaponSlot(int delta) {
+        if (equippedWeaponIds.size() < 2u || delta == 0) {
+            return false;
+        }
+        const std::size_t count = equippedWeaponIds.size();
+        const std::size_t nextSlot = (delta > 0)
+            ? ((activeWeaponSlot + 1u) % count)
+            : ((activeWeaponSlot + count - 1u) % count);
+        return selectWeaponSlot(nextSlot);
+    }
+
     void bindTerrainTextures() {
         terrainTextureSrvs.assign(zoneMap ? zoneMap->textures.size() : 0u, {});
         loadedRealTextures = 0u;
@@ -1589,7 +1642,36 @@ struct LiveGameApp {
         }
         const std::string targetZoneAscii = fs::path(launch.zoneName).filename().string();
         const std::string targetMissionAscii = launch.contractObjectName;
-        const std::string targetWeaponLower = toLowerAscii(launch.weaponId);
+        std::string targetWeaponLower = toLowerAscii(launch.weaponId);
+
+        equippedWeaponIds.clear();
+        for (const std::string& rawId : launch.equippedWeaponIds) {
+            const std::string lower = toLowerAscii(rawId);
+            if (lower.empty()) {
+                continue;
+            }
+            if (std::find(equippedWeaponIds.begin(), equippedWeaponIds.end(), lower) ==
+                equippedWeaponIds.end()) {
+                equippedWeaponIds.push_back(lower);
+            }
+        }
+        if (equippedWeaponIds.empty() && !targetWeaponLower.empty()) {
+            equippedWeaponIds.push_back(targetWeaponLower);
+        }
+        activeWeaponSlot = 0u;
+        if (!targetWeaponLower.empty()) {
+            const auto it = std::find(
+                equippedWeaponIds.begin(), equippedWeaponIds.end(), targetWeaponLower);
+            if (it != equippedWeaponIds.end()) {
+                activeWeaponSlot = static_cast<std::size_t>(it - equippedWeaponIds.begin());
+            } else {
+                equippedWeaponIds.insert(equippedWeaponIds.begin(), targetWeaponLower);
+                activeWeaponSlot = 0u;
+            }
+        } else if (!equippedWeaponIds.empty()) {
+            targetWeaponLower = equippedWeaponIds.front();
+        }
+
         const bool zoneChanged =
             !targetZoneAscii.empty() &&
             toLowerAscii(targetZoneAscii) != toLowerAscii(activeZoneName);
@@ -1602,6 +1684,7 @@ struct LiveGameApp {
             if (weaponChanged) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
+                applyActiveWeaponToFieldRuntime(targetWeaponLower);
             }
             return;
         }
@@ -1612,6 +1695,7 @@ struct LiveGameApp {
         if (!initWorld(homePath, zoneW, missionW, nextSeed)) {
             return;
         }
+        applyActiveWeaponToFieldRuntime(activeWeaponId);
         if (device) {
             bindTerrainTextures();
             loadedModelTextures = 0u;
@@ -1728,10 +1812,32 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
+        case WM_MOUSEWHEEL: {
+            if (app &&
+                app->stepper.phase() == GameLoopPhase::Playing &&
+                !app->stepper.isPaused() &&
+                app->equippedWeaponIds.size() >= 2u &&
+                (GetKeyState(VK_RBUTTON) & 0x8000) == 0) {
+                const short wheelDelta = GET_WHEEL_DELTA_WPARAM(wParam);
+                if (wheelDelta != 0) {
+                    (void)app->cycleWeaponSlot(wheelDelta > 0 ? 1 : -1);
+                }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        }
         case WM_KEYDOWN:
         case WM_KEYUP: {
             if (app) {
                 const bool isDown = (msg == WM_KEYDOWN);
+                if (isDown && wParam >= '1' && wParam <= '9' &&
+                    app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                    const std::size_t slot = static_cast<std::size_t>(wParam - '1');
+                    if (slot < app->equippedWeaponIds.size()) {
+                        (void)app->selectWeaponSlot(slot);
+                        return 0;
+                    }
+                }
                 if (isDown && wParam == 'P' &&
                     (app->stepper.phase() == GameLoopPhase::Playing || app->stepper.isPaused())) {
                     const bool nextPaused = !app->stepper.isPaused();
@@ -1867,6 +1973,17 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     "audioHud adapter did not step");
             require(app.appShellHook.inputMergedFrames() >= 1u,
                     "appShell adapter did not merge controller input");
+
+            // In-hunt weapon slot switching between equipped loadout weapons.
+            app.equippedWeaponIds = {"rifleproj", "shotgunproj"};
+            app.activeWeaponSlot = 0u;
+            app.activeWeaponId = "rifleproj";
+            require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) failed");
+            require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
+                    "weapon slot did not switch to shotgunproj");
+            require(app.cycleWeaponSlot(-1), "cycleWeaponSlot(-1) failed");
+            require(app.activeWeaponSlot == 0u && app.activeWeaponId == "rifleproj",
+                    "weapon slot did not cycle back to rifleproj");
 
             // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);
