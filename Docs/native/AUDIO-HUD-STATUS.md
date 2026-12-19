@@ -1099,3 +1099,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 56)
 - Build `2370` (`Run-AudioHud.ps1 -Action build -Num 2370`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.1s` (`Exit=0`).
 - Full CTest `2371` (no filter, 82 tests): `82/82` passed (`100%`, `21.32 sec`, `Exit=0`).
+
+## Implemented (Turn 57)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `SWave`:
+  - `kMsgWaveOpenFailedPrefix` (`0x0060BDD8`).
+  - `kMsgWaveGetFormatInvalid` (`0x0060BE90`), `kMsgWaveGetFormatNoWave` (`0x0060BED8`), `kMsgWaveGetFormatNoFmt` (`0x0060BF10`).
+  - `kMsgWaveGetDataLengthInvalid` (`0x0060C084`), `kMsgWaveGetDataInvalid` (`0x0060C148`).
+  - `kMsgWaveConvertAcmMetrics` (`0x0060C29C`), `kMsgWaveConvertOpenStream` (`0x0060C308`), `kMsgWaveConvertFailed` (`0x0060C3E8`).
+- Added `SoundRuntime::formatWaveInfo()` reporting `SWave` format/data diagnostics (stem, `.wav` filename, rate, channels, 16-bit depth, frames, data byte length, and duration) or `kMsgWaveGetFormatInvalid` / `kMsgWaveGetDataLengthInvalid` when missing.
+- Added `SoundRuntime::resolveEmitterSoundPath()` matching `SSoundEmitter::GetSoundFilePath` (`0x0060BCA0`) and `SDinoSound::_GetActualPath` (`0x005FBD8C`).
+- Routed `sound wave <stem>` and `sound emitterpath <id>` through `SoundRuntime::executeConsoleCommand()`, and updated `SoundRuntime::formatSoundHelp()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added unit tests covering `sound wave <stem>` (loaded clip metadata and missing clip invalid-handle diagnostics) and `sound emitterpath <id>` (unknown emitter `Invalid Params`, resolved cue/clip to `<stem>.wav`, and unresolved emitter `_GetActualPath` missing-WAV diagnostic).
+
+## Verification (Turn 57)
+- Build `2372` (`Run-AudioHud.ps1 -Action build -Num 2372`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.17s` (`Exit=0`).
+- Full CTest `2373` (no filter, 82 tests): `82/82` passed (`100%`, `20.78 sec`, `Exit=0`).

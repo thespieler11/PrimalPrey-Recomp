@@ -1008,6 +1008,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " DURATION <stem> - Reports duration of a loaded sound buffer\n"
        << " FORMAT [<rate> <ch> <bits>] - Checks primary sound buffer format\n"
        << " BUFFER <stem> - Shows SDXSoundBuffer metadata for a loaded clip\n"
+       << " WAVE <stem> - Shows SWave format and data diagnostics for a loaded clip\n"
+       << " EMITTERPATH <id> - Resolves the WAV path for a registered map emitter\n"
        << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
        << " STOP [id] - Stops one or all playing sounds";
     return ss.str();
@@ -1204,6 +1206,77 @@ bool SoundRuntime::formatBufferInfo(std::string_view stem, std::string* outMessa
         *outMessage = ss.str();
     }
     return true;
+}
+
+bool SoundRuntime::formatWaveInfo(std::string_view stem, std::string* outMessage) const {
+    const AudioClip* clip = bank_.findClip(stem);
+    if (!clip) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgWaveGetFormatInvalid) + "\n" +
+                          std::string(kMsgWaveGetDataLengthInvalid);
+        }
+        return false;
+    }
+    if (clip->sampleRate == 0) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgWaveGetFormatNoFmt);
+        }
+        return false;
+    }
+    const std::size_t pcmBytes = clip->pcm.size() * sizeof(std::int16_t) * clip->channels;
+    const double sec =
+        static_cast<double>(clip->pcm.size()) / static_cast<double>(clip->sampleRate);
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << std::fixed << std::setprecision(3);
+        ss << "SWave stem=" << clip->stem
+           << " file=" << clip->stem << ".wav"
+           << " rate=" << clip->sampleRate
+           << " ch=" << clip->channels
+           << " bits=16"
+           << " frames=" << clip->pcm.size()
+           << " data_bytes=" << pcmBytes
+           << " duration=" << sec << "s";
+        *outMessage = ss.str();
+    }
+    return true;
+}
+
+bool SoundRuntime::resolveEmitterSoundPath(std::string_view id, std::string* outMessage) const {
+    if (id.empty()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundEmitterInvalidParams);
+        }
+        return false;
+    }
+    const AmbientEmitter* em = findEmitter(id);
+    if (!em) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgSoundEmitterInvalidParams);
+        }
+        return false;
+    }
+    if (const auto* stems = cues_.lookup(em->cueOrStem)) {
+        for (const auto& stem : *stems) {
+            if (const AudioClip* clip = bank_.findClip(stem)) {
+                if (outMessage) {
+                    *outMessage = em->id + " -> " + clip->stem + ".wav";
+                }
+                return true;
+            }
+        }
+    }
+    if (const AudioClip* clip = bank_.findClip(em->cueOrStem)) {
+        if (outMessage) {
+            *outMessage = em->id + " -> " + clip->stem + ".wav";
+        }
+        return true;
+    }
+    if (outMessage) {
+        *outMessage = std::string(kMsgGetActualPathNoWavPrefix) + em->cueOrStem +
+                      ") failed [no wav found]";
+    }
+    return false;
 }
 
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
@@ -1435,6 +1508,14 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         if (tokens.size() == 3 && tokens[1] == "buffer") {
             const auto rawTokens = tokenizePreserveCase(command);
             return formatBufferInfo(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 3 && tokens[1] == "wave") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return formatWaveInfo(rawTokens[2], outMessage);
+        }
+        if (tokens.size() == 3 && tokens[1] == "emitterpath") {
+            const auto rawTokens = tokenizePreserveCase(command);
+            return resolveEmitterSoundPath(rawTokens[2], outMessage);
         }
         if (tokens.size() == 3 && tokens[1] == "listener" && tokens[2] == "create") {
             if (!soundEnabled_) {

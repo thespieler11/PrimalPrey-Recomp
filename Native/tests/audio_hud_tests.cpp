@@ -3316,6 +3316,28 @@ void testSoundRuntimeConsoleAndToggles() {
             check(!drvRt.executeConsoleCommand("sound buffer no_such_clip", &diag) &&
                       diag == kMsgSoundBufferDurationInvalid,
                   "sound buffer reports Invalid Sound Buffer Object for missing clip");
+            check(drvRt.executeConsoleCommand("sound wave dur_clip", &diag) &&
+                      diag.find("SWave stem=dur_clip") == 0 &&
+                      diag.find("file=dur_clip.wav") != std::string::npos &&
+                      diag.find("data_bytes=44100") != std::string::npos &&
+                      diag.find("duration=1.000s") != std::string::npos,
+                  "sound wave reports SWave format and data diagnostics for loaded clip");
+            check(!drvRt.executeConsoleCommand("sound wave no_such_clip", &diag) &&
+                      diag.find(kMsgWaveGetFormatInvalid) == 0 &&
+                      diag.find(kMsgWaveGetDataLengthInvalid) != std::string::npos,
+                  "sound wave reports invalid handle diagnostics for missing clip");
+            check(!drvRt.executeConsoleCommand("sound emitterpath missing_em", &diag) &&
+                      diag == kMsgSoundEmitterInvalidParams,
+                  "sound emitterpath reports Invalid Params for unknown emitter");
+            drvRt.registerMapSoundEmitter("em_ok", "dur_clip", Vec3{1.0f, 0.0f, 2.0f}, false);
+            drvRt.registerMapSoundEmitter("em_bad", "missing_wav", Vec3{0.0f, 0.0f, 0.0f}, false);
+            check(drvRt.executeConsoleCommand("sound emitterpath em_ok", &diag) &&
+                      diag == "em_ok -> dur_clip.wav",
+                  "sound emitterpath resolves registered emitter to WAV filename");
+            check(!drvRt.executeConsoleCommand("sound emitterpath em_bad", &diag) &&
+                      diag.find(kMsgGetActualPathNoWavPrefix) == 0 &&
+                      diag.find("missing_wav") != std::string::npos,
+                  "sound emitterpath reports missing WAV for unresolved emitter");
             check(drvRt.executeConsoleCommand("sound listener create", &diag) &&
                       diag.find(kMsgListener3DCreated) == 0,
                   "sound listener create reports 3D-Listener Created when enabled");

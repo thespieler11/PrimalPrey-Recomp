@@ -155,6 +155,24 @@ inline constexpr std::string_view kMsgListener3DFailed =
     "[SDXSound3DListener::Create] : Failed to create 3D-Listener!";               // 0x0060BB38
 inline constexpr std::string_view kMsgSoundEmitterInvalidParams =
     "[SSoundEmitter::GetSoundFilePath] : Invalid Params";                         // 0x0060BCA0
+inline constexpr std::string_view kMsgWaveOpenFailedPrefix =
+    "[SWave::Load] : Unable to open file.(";                                      // 0x0060BDD8 ("%s)")
+inline constexpr std::string_view kMsgWaveGetFormatInvalid =
+    "[SWave::GetWaveFormat] : Wave file handle is Invalid.";                      // 0x0060BE90
+inline constexpr std::string_view kMsgWaveGetFormatNoWave =
+    "[SWave::GetWaveFormat] : Unable to find WAVE chunck.";                       // 0x0060BED8
+inline constexpr std::string_view kMsgWaveGetFormatNoFmt =
+    "[SWave::GetWaveFormat] : Unable to find fmt chunck.";                        // 0x0060BF10
+inline constexpr std::string_view kMsgWaveGetDataLengthInvalid =
+    "[SWave::GetWaveDataLength] : Wave file handle is Invalid.";                  // 0x0060C084
+inline constexpr std::string_view kMsgWaveGetDataInvalid =
+    "[SWave::GetWaveData] : Wave file handle is Invalid.";                        // 0x0060C148
+inline constexpr std::string_view kMsgWaveConvertAcmMetrics =
+    "[SWave::ConvertToPCM] Could not get acm metrics";                            // 0x0060C29C
+inline constexpr std::string_view kMsgWaveConvertOpenStream =
+    "[SWave::ConvertToPCM] Could not open a MM stream";                           // 0x0060C308
+inline constexpr std::string_view kMsgWaveConvertFailed =
+    "[SWave::ConvertToPCM] Could not convert the stream";                         // 0x0060C3E8
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -399,6 +417,15 @@ public:
     // emitting VAs 0x0060AE38 (when sound is disabled) or 0x0060AF10 (when missing).
     bool formatBufferInfo(std::string_view stem, std::string* outMessage = nullptr) const;
 
+    // Format authentic `SWave` format/data diagnostics for a loaded clip stem,
+    // emitting VAs 0x0060BE90 / 0x0060C084 when the stem is not loaded.
+    bool formatWaveInfo(std::string_view stem, std::string* outMessage = nullptr) const;
+
+    // Resolve a registered map emitter's sound file path matching
+    // `[SSoundEmitter::GetSoundFilePath]` (VA 0x0060BCA0) and
+    // `[SDinoSound::_GetActualPath]` (VA 0x005FBD8C).
+    bool resolveEmitterSoundPath(std::string_view id, std::string* outMessage = nullptr) const;
+
     // Unified console command dispatcher handling:
     //   "sound" / "sound help" / "sound ?"
     //   "sound init [driverName]"
@@ -409,6 +436,8 @@ public:
     //   "sound duration <stem>"
     //   "sound format [<rate> <channels> <bits>]"
     //   "sound buffer <stem>"
+    //   "sound wave <stem>"
+    //   "sound emitterpath <id>"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"
