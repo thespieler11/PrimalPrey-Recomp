@@ -623,6 +623,7 @@ struct LiveGameApp {
     std::size_t activeWeaponSlot = 0u;
     bool binocularsActive = false;
     bool nightVisionActive = false;
+    bool huntCompletionRouted = false;
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
@@ -1740,6 +1741,26 @@ struct LiveGameApp {
             swapChain.rtv(),
             swapChain.dsv(),
             &submitter);
+
+        if (!huntCompletionRouted &&
+            stepper.phase() == GameLoopPhase::Playing &&
+            !stepper.isPaused() &&
+            fieldRuntime.hasSession()) {
+            const MissionStatus missionStatus = fieldRuntime.missionSnapshot().status;
+            if (missionStatus == MissionStatus::Succeeded ||
+                missionStatus == MissionStatus::Failed) {
+                huntCompletionRouted = true;
+                binocularsActive = false;
+                nightVisionActive = false;
+                audioHudHook.clearOpticsState();
+                if (auto* menu = menusSavesHook.menu()) {
+                    (void)menu->completeHuntFromFieldRuntime(fieldRuntime);
+                }
+                stepper.setPaused(false);
+                stepper.setPhase(GameLoopPhase::Menu);
+                walkDevice.setCursorEngaged(false);
+            }
+        }
     }
 
     void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch) {
@@ -1786,7 +1807,11 @@ struct LiveGameApp {
             toLowerAscii(targetMissionAscii) != toLowerAscii(activeMissionName);
         const bool weaponChanged =
             !targetWeaponLower.empty() && targetWeaponLower != activeWeaponId;
-        if (!zoneChanged && !missionChanged) {
+        const bool huntFinished =
+            huntCompletionRouted ||
+            (fieldRuntime.hasSession() &&
+             fieldRuntime.missionSnapshot().status != MissionStatus::Active);
+        if (!zoneChanged && !missionChanged && !huntFinished) {
             if (weaponChanged) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
@@ -1794,6 +1819,7 @@ struct LiveGameApp {
             }
             return;
         }
+        huntCompletionRouted = false;
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
