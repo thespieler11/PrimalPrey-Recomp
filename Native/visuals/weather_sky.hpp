@@ -218,16 +218,22 @@ struct WindState {
     }
 
     void setFromMps(float dirDeg, float mps) noexcept {
-        directionDeg = std::fmod(dirDeg, 360.0f);
+        directionDeg = std::isfinite(dirDeg) ? std::fmod(dirDeg, 360.0f) : 0.0f;
         if (directionDeg < 0.0f) {
             directionDeg += 360.0f;
         }
-        speedMps = std::max(0.0f, mps);
-        speedMph = speedMps / kMphToMps;
+        speedMps = (std::isfinite(mps) && mps > 0.0f) ? mps : 0.0f;
+        const double mph = static_cast<double>(speedMps) / static_cast<double>(kMphToMps);
+        speedMph = (std::isfinite(mph) && mph <= static_cast<double>(std::numeric_limits<float>::max()))
+            ? static_cast<float>(mph)
+            : std::numeric_limits<float>::max();
     }
 
     // Horizontal wind velocity (x, z) in meters/second.
     std::array<float, 2> velocityXZ() const noexcept {
+        if (!std::isfinite(directionDeg) || !std::isfinite(speedMps)) {
+            return {0.0f, 0.0f};
+        }
         const float rad = directionDeg * kDegToRadF;
         return {std::sin(rad) * speedMps, std::cos(rad) * speedMps};
     }
@@ -935,10 +941,17 @@ struct CloudPlaneState {
     float windScrollFactor = 0.0025f; // PLACEHOLDER: pending original binary parity
 
     void step(const WindState& wind, float dtSec) noexcept {
-        const float dt = std::max(0.0f, dtSec);
+        const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+        const float safeScroll = std::isfinite(windScrollFactor) ? windScrollFactor : 0.0f;
         const auto v = wind.velocityXZ();
-        uvOffsetU = std::fmod(uvOffsetU + v[0] * windScrollFactor * dt, 1.0f);
-        uvOffsetV = std::fmod(uvOffsetV + v[1] * windScrollFactor * dt, 1.0f);
+        const float vx = std::isfinite(v[0]) ? v[0] : 0.0f;
+        const float vz = std::isfinite(v[1]) ? v[1] : 0.0f;
+        const float baseU = std::isfinite(uvOffsetU) ? uvOffsetU : 0.0f;
+        const float baseV = std::isfinite(uvOffsetV) ? uvOffsetV : 0.0f;
+        const float nextU = baseU + vx * safeScroll * dt;
+        const float nextV = baseV + vz * safeScroll * dt;
+        uvOffsetU = std::isfinite(nextU) ? std::fmod(nextU, 1.0f) : 0.0f;
+        uvOffsetV = std::isfinite(nextV) ? std::fmod(nextV, 1.0f) : 0.0f;
         if (uvOffsetU < 0.0f) {
             uvOffsetU += 1.0f;
         }

@@ -244,17 +244,21 @@ inline FloatingFloraPlacement evaluateFloatingWaterPlacement(
     FloatingFloraPlacement out{};
     out.probeRadiusRaw = kVegetationFloatingWaterProbeRadiusRaw;
     out.usesWaterSurface = (surfaceCode == kVegetationSurfaceMaskWater);
+    const float safeGroundY = std::isfinite(groundYRaw) ? groundYRaw : 0.0f;
     if (!out.usesWaterSurface) {
-        out.renderYRaw = groundYRaw;
+        out.renderYRaw = safeGroundY;
         return out;
     }
-    const float depth = water.elevationRaw - groundYRaw;
-    out.waterDepthRaw = std::max(0.0f, depth);
-    out.submerged = (depth > 0.0f);
+    const float safeWaterY = std::isfinite(water.elevationRaw) ? water.elevationRaw : 0.0f;
+    const double depthD = static_cast<double>(safeWaterY) - static_cast<double>(safeGroundY);
+    out.waterDepthRaw = (depthD > 0.0)
+        ? static_cast<float>(std::min(depthD, static_cast<double>(std::numeric_limits<float>::max())))
+        : 0.0f;
+    out.submerged = (depthD > 0.0);
     out.renderYRaw = out.submerged
-        ? computeFloatingWaterY(water.elevationRaw, candidateWaterRaw)
-        : groundYRaw;
-    out.shorelineFoam = water.shorelineFoamFactor(groundYRaw);
+        ? computeFloatingWaterY(safeWaterY, candidateWaterRaw)
+        : safeGroundY;
+    out.shorelineFoam = water.shorelineFoamFactor(safeGroundY);
     return out;
 }
 
@@ -1582,8 +1586,16 @@ struct DinoAnimMachine {
         const float safeScale = (std::isfinite(speedScale) && speedScale >= 0.0f) ? speedScale : 0.0f;
         const float dtRaw = safeDt * safeScale;
         const float dt = std::isfinite(dtRaw) ? dtRaw : 0.0f;
-        if (blendDurationSec > 0.0f && blendElapsedSec < blendDurationSec) {
-            blendElapsedSec = std::min(blendDurationSec, blendElapsedSec + dt);
+        if (std::isfinite(blendDurationSec) && blendDurationSec > 0.0f) {
+            if (!std::isfinite(blendElapsedSec) || blendElapsedSec < 0.0f) {
+                blendElapsedSec = 0.0f;
+            }
+            if (blendElapsedSec < blendDurationSec) {
+                const float nextBlend = blendElapsedSec + dt;
+                blendElapsedSec = std::isfinite(nextBlend)
+                    ? std::min(blendDurationSec, nextBlend)
+                    : blendDurationSec;
+            }
         }
 
         if (!std::isfinite(clipTimeSec) || clipTimeSec < 0.0f) {
@@ -2123,8 +2135,13 @@ struct AnimPlaybackBridge {
     }
 
     void step(float dtSec, float dinoSpeedScale = 1.0f) {
-        const float dt = std::max(0.0f, dtSec);
-        elapsedSec += dt;
+        const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+        const float nextElapsed = elapsedSec + dt;
+        if (std::isfinite(nextElapsed)) {
+            elapsedSec = nextElapsed;
+        } else if (!std::isfinite(elapsedSec)) {
+            elapsedSec = 0.0f;
+        }
         dinoTriggeredCountThisStep = 0;
 
         const DinoAnimState dinoBefore = dino.current;

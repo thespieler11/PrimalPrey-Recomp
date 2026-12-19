@@ -10720,6 +10720,69 @@ void testWeatherRoundingAndDigestOverflowSynthetic() {
           "fnv1aMixFloatQ saturates huge finite floats distinctly from NaN");
 }
 
+void testWindCloudWaterAndAnimSanitizationSynthetic() {
+    using namespace pp::visuals;
+
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+
+    // WindState::setFromMps and velocityXZ
+    WindState wind{};
+    wind.setFromMps(qnan, pinf);
+    check(wind.directionDeg == 0.0f && wind.speedMps == 0.0f && wind.speedMph == 0.0f,
+          "WindState::setFromMps sanitizes NaN dir and Inf mps");
+    wind.setFromMps(90.0f, std::numeric_limits<float>::max());
+    check(std::isfinite(wind.speedMps) && std::isfinite(wind.speedMph),
+          "WindState::setFromMps saturates speedMph on FLT_MAX mps");
+    wind.directionDeg = qnan;
+    wind.speedMps = pinf;
+    const auto vel = wind.velocityXZ();
+    check(vel[0] == 0.0f && vel[1] == 0.0f,
+          "WindState::velocityXZ returns zero on non-finite fields");
+
+    // CloudPlaneState::step
+    CloudPlaneState clouds{};
+    clouds.uvOffsetU = qnan;
+    clouds.uvOffsetV = pinf;
+    clouds.windScrollFactor = pinf;
+    wind.setFromMps(45.0f, 10.0f);
+    clouds.step(wind, pinf);
+    check(std::isfinite(clouds.uvOffsetU) && clouds.uvOffsetU >= 0.0f && clouds.uvOffsetU < 1.0f &&
+              std::isfinite(clouds.uvOffsetV) && clouds.uvOffsetV >= 0.0f && clouds.uvOffsetV < 1.0f,
+          "CloudPlaneState::step keeps UV offsets normalized and finite");
+
+    // evaluateFloatingWaterPlacement
+    WaterSurfaceState water{};
+    water.elevationRaw = 1e38f;
+    const auto deepPlace = evaluateFloatingWaterPlacement(water, -1e38f, 1e38f);
+    check(deepPlace.submerged && std::isfinite(deepPlace.waterDepthRaw) &&
+              std::isfinite(deepPlace.renderYRaw) && std::isfinite(deepPlace.shorelineFoam),
+          "evaluateFloatingWaterPlacement prevents depth overflow on extreme elevations");
+    water.elevationRaw = qnan;
+    const auto nanPlace = evaluateFloatingWaterPlacement(water, qnan, qnan);
+    check(std::isfinite(nanPlace.waterDepthRaw) && std::isfinite(nanPlace.renderYRaw),
+          "evaluateFloatingWaterPlacement sanitizes non-finite water/ground Y");
+    const auto dryNanPlace = evaluateFloatingWaterPlacement(water, qnan, qnan, 0x01u);
+    check(dryNanPlace.renderYRaw == 0.0f,
+          "evaluateFloatingWaterPlacement sanitizes non-finite dry ground Y");
+
+    // DinoAnimMachine::step blend recovery
+    DinoAnimMachine dino{};
+    dino.blendDurationSec = 0.2f;
+    dino.blendElapsedSec = qnan;
+    dino.step(0.05f, 1.0f);
+    check(std::isfinite(dino.blendElapsedSec) && dino.blendElapsedSec > 0.0f,
+          "DinoAnimMachine::step recovers finite blendElapsedSec from NaN");
+
+    // AnimPlaybackBridge::step ignores +inf dt
+    AnimPlaybackBridge bridge{};
+    bridge.step(1.0f);
+    bridge.step(pinf);
+    bridge.step(qnan);
+    check(std::isfinite(bridge.elapsedSec) && bridge.elapsedSec == 1.0f,
+          "AnimPlaybackBridge::step ignores non-finite dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -10848,6 +10911,7 @@ int main(int argc, char** argv) {
         testMaterialTagDrawStatePropagationSynthetic();
         testScriptParserAndCommandSanitizationSynthetic();
         testWeatherRoundingAndDigestOverflowSynthetic();
+        testWindCloudWaterAndAnimSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
