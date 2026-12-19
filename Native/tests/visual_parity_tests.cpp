@@ -6042,6 +6042,65 @@ void testDinoAnimGateAndStepCursorSynthetic() {
           "step cursor resets lastFrame on clip id switch");
 }
 
+void testDinoVocalTimerAndLookTrackSynthetic() {
+    using namespace pp::visuals;
+    // SDinosaur::vtable[42] (0x0044F08A) ambient vocal/call timer.
+    DinoVocalTimerState timer{};
+    timer.active = true;
+    timer.nextIntervalMs = 1500;
+    timer.remainingDurationMs = 3000;
+    timer.volumeScale = 0.5f;
+    timer.minIntervalMs = 1000;
+    timer.maxIntervalMs = 2000;
+
+    // Inactive timer is a no-op.
+    DinoVocalTimerState inactive{};
+    const auto noop = stepDinoVocalTimer(inactive, 1.0f, 1.0f, 0.5f, 0.5f);
+    check(!noop.triggeredSound && !noop.ended, "inactive dino vocal timer is no-op");
+
+    // First step: 1.0s decrements intervals without firing.
+    const auto s1 = stepDinoVocalTimer(timer, 1.0f, 2.0f, 0.5f, 0.25f);
+    check(!s1.triggeredSound && !s1.ended && timer.active, "dino vocal timer waits until interval <= 0");
+    check(timer.nextIntervalMs == 500 && timer.remainingDurationMs == 2000, "dino vocal timer decrements ms counters");
+
+    // Second step: 0.6s fires at volume base*scale*lerp(0.8,1.2,0.5) == 2.0*0.5*1.0 == 1.0 and reschedules.
+    const auto s2 = stepDinoVocalTimer(timer, 0.6f, 2.0f, 0.5f, 0.25f);
+    check(s2.triggeredSound && !s2.ended && timer.active, "dino vocal timer fires when interval <= 0");
+    check(std::fabs(s2.resolvedVolume - 1.0f) < 1e-4f, "dino vocal timer midpoint volume matches 0.8..1.2 range");
+    check(timer.nextIntervalMs == 1250 && timer.remainingDurationMs == 1400, "dino vocal timer reschedules [min,max]");
+
+    // Third step: 1.5s expires duration and clears active flag.
+    const auto s3 = stepDinoVocalTimer(timer, 1.5f, 2.0f, 1.0f, 0.0f);
+    check(s3.triggeredSound && s3.ended && !timer.active, "dino vocal timer ends when remainingDurationMs <= 0");
+    check(std::fabs(s3.resolvedVolume - 1.2f) < 1e-4f, "dino vocal timer max volume factor is 1.2");
+
+    // SDinosaur::vtable[45] (0x0044F73A) look/head angle step limiter.
+    DinoLookTrackInput look{};
+    look.suppressed = true;
+    look.trackPrimary = true;
+    look.currentAngleDeg = 0.0f;
+    look.targetAngleDeg = 45.0f;
+    look.currentTrackDeg = 12.0f;
+    check(std::fabs(stepDinoLookTrackAngle(look) - 12.0f) < 1e-5f, "suppressed dino look track keeps current angle");
+
+    look.suppressed = false;
+    look.trackPrimary = false;
+    look.trackSecondary = false;
+    check(std::fabs(stepDinoLookTrackAngle(look) - 0.0f) < 1e-5f, "untracked dino look angle resets to 0");
+
+    look.trackPrimary = true;
+    look.currentTrackDeg = 10.0f;
+    look.currentAngleDeg = 0.0f;
+    look.targetAngleDeg = 20.0f; // desired = (20-0)*2 = 40 > 10+5 -> 15
+    check(std::fabs(stepDinoLookTrackAngle(look) - 15.0f) < 1e-5f, "dino look track steps up by +5 deg");
+
+    look.targetAngleDeg = -20.0f; // desired = -40 < 10-5 -> 5
+    check(std::fabs(stepDinoLookTrackAngle(look) - 5.0f) < 1e-5f, "dino look track steps down by -5 deg");
+
+    look.targetAngleDeg = 5.0f; // desired = 10, within +-5 -> stays 10
+    check(std::fabs(stepDinoLookTrackAngle(look) - 10.0f) < 1e-5f, "dino look track holds within +-5 deg deadband");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6133,6 +6192,7 @@ int main(int argc, char** argv) {
         testClaimPortalAndDinoField1d4Synthetic();
         testCrosshairRangefinderAndWeaponLifecycleSynthetic();
         testDinoAnimGateAndStepCursorSynthetic();
+        testDinoVocalTimerAndLookTrackSynthetic();
     }
 
     if (g_failures != 0) {

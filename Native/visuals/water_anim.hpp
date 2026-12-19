@@ -961,6 +961,95 @@ inline std::vector<DinoTriggeredEvent> evaluateStepFramesForCursor(
     return out;
 }
 
+// Verified SDinosaur::vtable[42] (0x0044F08A, vt=0x005C1EA4) ambient vocal/call timer.
+inline constexpr float kStockDinoMsScale = 1000.0f; // .rdata 0x005C14A8, xref 0x0044F0B0
+inline constexpr double kStockDinoVocalVolumeMin = 0.800000011920929;  // double 0x3fe99999a0000000, pushed 0x0044F129
+inline constexpr double kStockDinoVocalVolumeMax = 1.2000000476837158; // double 0x3ff3333340000000, pushed 0x0044F11F
+
+struct DinoVocalTimerState {
+    bool active = false;                  // [this+0x328]
+    std::int32_t nextIntervalMs = 0;      // [this+0x32c]
+    std::int32_t remainingDurationMs = 0; // [this+0x330]
+    float volumeScale = 1.0f;             // [this+0x334]
+    std::int32_t minIntervalMs = 0;       // [this+0x338]
+    std::int32_t maxIntervalMs = 0;       // [this+0x33c]
+};
+
+struct DinoVocalTimerStepResult {
+    bool triggeredSound = false;
+    float resolvedVolume = 0.0f;
+    bool ended = false;
+};
+
+// Deterministic mirror of SDinosaur::vtable[42] (0x0044F08A):
+// - dtMs = trunc(dtSec * 1000.0f)
+// - decrements nextIntervalMs and remainingDurationMs when active
+// - when nextIntervalMs <= 0, emits sound scaled by baseVolume * volumeScale * lerp(0.8, 1.2, volumeRand01)
+//   and reschedules nextIntervalMs = minIntervalMs + trunc(intervalRand01 * (maxIntervalMs - minIntervalMs))
+// - when remainingDurationMs <= 0, clears active = false.
+inline DinoVocalTimerStepResult stepDinoVocalTimer(
+    DinoVocalTimerState& state,
+    float dtSec,
+    float baseVolume,
+    float volumeRand01,
+    float intervalRand01) noexcept {
+    DinoVocalTimerStepResult out{};
+    const std::int32_t dtMs = static_cast<std::int32_t>(dtSec * kStockDinoMsScale);
+    if (!state.active) {
+        return out;
+    }
+    state.nextIntervalMs -= dtMs;
+    state.remainingDurationMs -= dtMs;
+    if (state.nextIntervalMs <= 0) {
+        const double volFactor = kStockDinoVocalVolumeMin +
+            (kStockDinoVocalVolumeMax - kStockDinoVocalVolumeMin) *
+            static_cast<double>(std::clamp(volumeRand01, 0.0f, 1.0f));
+        out.triggeredSound = true;
+        out.resolvedVolume = static_cast<float>(
+            static_cast<double>(baseVolume) * static_cast<double>(state.volumeScale) * volFactor);
+        const std::int32_t spanMs = state.maxIntervalMs - state.minIntervalMs;
+        const std::int32_t offsetMs = static_cast<std::int32_t>(
+            std::clamp(intervalRand01, 0.0f, 1.0f) * static_cast<float>(spanMs));
+        state.nextIntervalMs = state.minIntervalMs + offsetMs;
+    }
+    if (state.remainingDurationMs <= 0) {
+        state.active = false;
+        out.ended = true;
+    }
+    return out;
+}
+
+// Verified SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4) look/head angle step limiter.
+inline constexpr float kStockDinoLookErrorScale = 2.0f; // fadd st(0), st(0) at 0x0044F7F6
+inline constexpr float kStockDinoLookStepMaxDeg = 5.0f; // .rdata 0x005C1674, xref 0x0044F810..0x0044F844
+
+struct DinoLookTrackInput {
+    bool suppressed = false;     // true when 0x44ca84 / 0x44ca2b / 0x44c97b return non-zero
+    bool trackPrimary = false;   // 0x44c8cc
+    bool trackSecondary = false; // 0x44c912
+    float currentAngleDeg = 0.0f;
+    float targetAngleDeg = 0.0f;
+    float currentTrackDeg = 0.0f;
+};
+
+// Mirrors SDinosaur::vtable[45] (0x0044F779..0x0044F876).
+inline float stepDinoLookTrackAngle(const DinoLookTrackInput& in) noexcept {
+    if (in.suppressed) {
+        return in.currentTrackDeg;
+    }
+    if (!in.trackPrimary && !in.trackSecondary) {
+        return 0.0f;
+    }
+    const float desiredDeg = (in.targetAngleDeg - in.currentAngleDeg) * kStockDinoLookErrorScale;
+    if (in.currentTrackDeg + kStockDinoLookStepMaxDeg < desiredDeg) {
+        return in.currentTrackDeg + kStockDinoLookStepMaxDeg;
+    }
+    if (in.currentTrackDeg - kStockDinoLookStepMaxDeg > desiredDeg) {
+        return in.currentTrackDeg - kStockDinoLookStepMaxDeg;
+    }
+    return in.currentTrackDeg;
+}
+
 // Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
 // dinosaur .ssm models without altering the 9-state DinoAnimState enum:
 //   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)
