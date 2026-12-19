@@ -112,6 +112,8 @@ enum class AttenuationModel {
     DinoLinearMillibel,
 };
 
+const char* attenuationModelName(AttenuationModel model) noexcept;
+
 struct SpatialSoundParams {
     Vec3 position{};
     float minDistance = 2.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity

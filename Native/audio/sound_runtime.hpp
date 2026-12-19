@@ -387,6 +387,15 @@ public:
     void setSound3DSoftware(bool software) noexcept { sound3DSoftware_ = software; }
     bool sound3DSoftware() const noexcept { return sound3DSoftware_; }
 
+    // 3D attenuation model selector (default InverseClamped; DinoLinearMillibel
+    // matches SDinoSound 0x004C009A..0x004C0144) and optional SSound 3D cull
+    // threshold at distance >= 400.0f (0x004C5A0C).
+    void setAttenuationModel(AttenuationModel model) noexcept { attenuationModel_ = model; }
+    AttenuationModel attenuationModel() const noexcept { return attenuationModel_; }
+
+    void setCull3DAt400(bool enabled) noexcept { cull3DAt400_ = enabled; }
+    bool cull3DAt400() const noexcept { return cull3DAt400_; }
+
     void setAmbientSoundsEnabled(bool enabled) noexcept;
     bool ambientSoundsEnabled() const noexcept { return ambientSoundsEnabled_; }
 
@@ -652,6 +661,8 @@ private:
     bool sound3DEnabled_ = true;
     int sound3DResolution_ = 1; // PLACEHOLDER: pending PrimalPrey.exe parity
     bool sound3DSoftware_ = true;
+    AttenuationModel attenuationModel_ = AttenuationModel::InverseClamped;
+    bool cull3DAt400_ = false;
     bool ambientSoundsEnabled_ = true;
     bool ambientAnimalsEnabled_ = true;
 };

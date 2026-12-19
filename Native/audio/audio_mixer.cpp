@@ -93,6 +93,14 @@ const char* outputLimiterModeName(OutputLimiterMode mode) noexcept {
     }
 }
 
+const char* attenuationModelName(AttenuationModel model) noexcept {
+    switch (model) {
+    case AttenuationModel::DinoLinearMillibel: return "dino";
+    case AttenuationModel::InverseClamped:
+    default:                                   return "inverse";
+    }
+}
+
 AudioCueCategory classifyWavStem(std::string_view wavName) {
     const std::string s = normalizeWavStem(wavName);
     if (s.empty()) return AudioCueCategory::Unknown;

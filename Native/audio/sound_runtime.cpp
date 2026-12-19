@@ -219,6 +219,7 @@ SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
     if (!sound3DEnabled_) {
         params.positional = false;
     }
+    params.attenuationModel = attenuationModel_;
     return buses_.applyBusGain(bus, applyAreaSoundLimitation(params, areaLimits_));
 }
 
@@ -344,8 +345,11 @@ void SoundRuntime::updateEmitters(double dtSec,
         const SpatialSoundParams scaled = scaleParams(em.params, AudioBus::Ambient);
         em.lastGains = computeSpatialGains(listener_, scaled);
 
+        const bool culledBy400 = cull3DAt400_ && scaled.positional &&
+                                 shouldCull3DSoundAtDistance(em.lastGains.distance);
         const bool inRange = !scaled.positional ||
-                             (scaled.maxDistance > 0.0f && em.lastGains.distance < scaled.maxDistance);
+                             (!culledBy400 && scaled.maxDistance > 0.0f &&
+                              em.lastGains.distance < scaled.maxDistance);
         const bool audible = ambientSoundsEnabled_ &&
                              (!em.isAmbientAnimal || ambientAnimalsEnabled_) &&
                              em.active && inRange && scaled.baseGain > 0.0f;
@@ -901,6 +905,19 @@ CuePlayResult SoundRuntime::playCueById(std::string_view cueOrStem,
     }
 
     const SpatialSoundParams scaled = scaleParams(params, AudioBus::Sfx);
+    if (cull3DAt400_ && scaled.positional) {
+        const SpatialGainResult checkGains = computeSpatialGains(listener_, scaled);
+        if (shouldCull3DSoundAtDistance(checkGains.distance)) {
+            if (outMessage) {
+                std::ostringstream ss;
+                ss << std::fixed << std::setprecision(1)
+                   << "Sound '" << cueOrStem << "' culled at distance "
+                   << checkGains.distance << " (>= " << kSoundCreate3DBufferRange400 << ")";
+                *outMessage = ss.str();
+            }
+            return {};
+        }
+    }
     CuePlayResult res{};
     if (cues_.lookup(cueOrStem) != nullptr) {
         res = playCueAt(backend_, bank_, cues_, cueOrStem, listener_, scaled);
@@ -1047,7 +1064,9 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " METER [reset] - Shows or resets output peak/RMS/clip telemetry\n"
        << " LIMITER [hard|soft|clip|tanh|toggle] - Shows or sets output limiter mode\n"
        << " BALANCE [center|-1.0..1.0] - Shows or sets output stereo balance\n"
-       << " MONO [on|off|toggle] - Shows or sets output mono folddown";
+       << " MONO [on|off|toggle] - Shows or sets output mono folddown\n"
+       << " ATTEN [inverse|dino|toggle] - Shows or sets 3D attenuation model\n"
+       << " CULL3D [on|off|toggle] - Shows or sets SSound 3D cull at >= 400.0";
     return ss.str();
 }
 
@@ -1492,12 +1511,22 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
     const ListenerState probeListener{};
     SpatialSoundParams params{};
     params.position = Vec3{clampedPanX * distance, 0.0f, forwardZ * distance};
-    params.minDistance = 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-    params.maxDistance = kSoundMaxDistance10000;
+    params.attenuationModel = attenuationModel_;
+    if (attenuationModel_ == AttenuationModel::DinoLinearMillibel) {
+        params.minDistance = kSoundDefaultMinDistance;
+        params.maxDistance = kSoundDefaultMaxDistance;
+    } else {
+        params.minDistance = 2.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        params.maxDistance = kSoundMaxDistance10000;
+    }
     params.baseGain = 1.0f;
     params.positional = true;
     const SpatialGainResult gains = computeSpatialGains(probeListener, params);
-    const int millibels = static_cast<int>(std::lround(linearToMillibels(gains.attenuation)));
+    const int millibels = (attenuationModel_ == AttenuationModel::DinoLinearMillibel)
+                              ? computeDinoSoundMillibels(distance,
+                                                          params.minDistance,
+                                                          params.maxDistance)
+                              : static_cast<int>(std::lround(linearToMillibels(gains.attenuation)));
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
@@ -1509,7 +1538,9 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
            << " gainL=" << gains.leftGain
            << " gainR=" << gains.rightGain
            << " in3DRange=" << (distance <= kSoundCreate3DBufferRange400 ? 1 : 0)
-           << " inMaxDist=" << (distance <= kSoundMaxDistance10000 ? 1 : 0);
+           << " inMaxDist=" << (distance <= kSoundMaxDistance10000 ? 1 : 0)
+           << " model=" << attenuationModelName(attenuationModel_)
+           << " culled=" << (shouldCull3DSoundAtDistance(distance) ? 1 : 0);
         *outMessage = ss.str();
     }
     return true;
@@ -2761,6 +2792,50 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) {
                 *outMessage = std::string("Output mono: ") +
                               (backend_.isOutputMono() ? "on" : "off");
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "atten") {
+            if (tokens.size() == 3) {
+                const std::string_view arg = tokens[2];
+                if (arg == "inverse" || arg == "inv") {
+                    setAttenuationModel(AttenuationModel::InverseClamped);
+                } else if (arg == "dino" || arg == "linear" || arg == "mb") {
+                    setAttenuationModel(AttenuationModel::DinoLinearMillibel);
+                } else if (arg == "toggle") {
+                    const auto next = (attenuationModel_ == AttenuationModel::DinoLinearMillibel)
+                                          ? AttenuationModel::InverseClamped
+                                          : AttenuationModel::DinoLinearMillibel;
+                    setAttenuationModel(next);
+                } else {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound atten [inverse|dino|toggle]";
+                    }
+                    return false;
+                }
+            }
+            if (outMessage) {
+                *outMessage = std::string("Attenuation model: ") +
+                              attenuationModelName(attenuationModel_);
+            }
+            return true;
+        }
+        if ((tokens.size() == 2 || tokens.size() == 3) && tokens[1] == "cull3d") {
+            if (tokens.size() == 3) {
+                bool targetCull = cull3DAt400_;
+                if (tokens[2] == "toggle") {
+                    targetCull = !targetCull;
+                } else if (!parseBoolToken(tokens[2], targetCull)) {
+                    if (outMessage) {
+                        *outMessage = "Usage: sound cull3d [on|off|toggle]";
+                    }
+                    return false;
+                }
+                setCull3DAt400(targetCull);
+            }
+            if (outMessage) {
+                *outMessage = std::string("3D cull at 400: ") +
+                              (cull3DAt400_ ? "on" : "off");
             }
             return true;
         }

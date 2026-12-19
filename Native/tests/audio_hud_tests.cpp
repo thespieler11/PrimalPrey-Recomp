@@ -6526,6 +6526,90 @@ void testDinoSoundAttenuationAndCullParity() {
     p.position = {0.0f, 0.0f, 401.0f};
     auto gFar = computeSpatialGains(listener, p);
     check(near(gFar.attenuation, 0.0f), "DinoLinearMillibel beyond maxDistance == 0.0");
+
+    check(std::string(attenuationModelName(AttenuationModel::InverseClamped)) == "inverse",
+          "attenuationModelName(InverseClamped) == inverse");
+    check(std::string(attenuationModelName(AttenuationModel::DinoLinearMillibel)) == "dino",
+          "attenuationModelName(DinoLinearMillibel) == dino");
+
+    // SoundRuntime console commands and runtime wiring for atten / cull3d.
+    SoftwareAudioMixer rtMixer;
+    SoundRuntime rt(rtMixer);
+    AudioClip clip = makeConstClip("dino_atten_clip", 22050, 2205, 16384);
+    rt.bank().addClip(clip);
+
+    std::string msg;
+    check(rt.executeConsoleCommand("sound atten", &msg) && msg == "Attenuation model: inverse",
+          "sound atten defaults to inverse");
+    check(rt.executeConsoleCommand("sound atten dino", &msg) &&
+              msg == "Attenuation model: dino" &&
+              rt.attenuationModel() == AttenuationModel::DinoLinearMillibel,
+          "sound atten dino switches runtime model");
+    check(rt.executeConsoleCommand("sound probe dino_atten_clip 225", &msg) &&
+              msg.find("mB=-2500") != std::string::npos &&
+              msg.find("model=dino") != std::string::npos &&
+              msg.find("culled=0") != std::string::npos,
+          "sound probe uses DinoLinearMillibel curve and reports model/culled");
+    check(rt.executeConsoleCommand("sound probe dino_atten_clip 400", &msg) &&
+              msg.find("mB=-5000") != std::string::npos &&
+              msg.find("culled=1") != std::string::npos,
+          "sound probe reports culled=1 at exact 400.0 boundary");
+    check(rt.executeConsoleCommand("sound atten toggle", &msg) &&
+              msg == "Attenuation model: inverse" &&
+              rt.attenuationModel() == AttenuationModel::InverseClamped,
+          "sound atten toggle switches back to inverse");
+    check(!rt.executeConsoleCommand("sound atten bogus", &msg) &&
+              msg.find("Usage: sound atten") != std::string::npos,
+          "sound atten rejects unknown mode");
+
+    check(rt.executeConsoleCommand("sound cull3d", &msg) && msg == "3D cull at 400: off",
+          "sound cull3d defaults to off");
+    check(rt.executeConsoleCommand("sound cull3d on", &msg) &&
+              msg == "3D cull at 400: on" && rt.cull3DAt400(),
+          "sound cull3d on enables cull");
+
+    // playCueById respects cull3d at >= 400.0f while allowing < 400.0f.
+    SpatialSoundParams farPlay{};
+    farPlay.position = {0.0f, 0.0f, 400.0f};
+    farPlay.minDistance = 50.0f;
+    farPlay.maxDistance = 1000.0f;
+    farPlay.positional = true;
+    auto culledRes = rt.playCueById("dino_atten_clip", farPlay, &msg);
+    check(!culledRes.ok() && msg.find("culled") != std::string::npos,
+          "playCueById culls positional sound at distance 400.0 when cull3d is on");
+
+    SpatialSoundParams nearPlay = farPlay;
+    nearPlay.position = {0.0f, 0.0f, 399.0f};
+    auto nearRes = rt.playCueById("dino_atten_clip", nearPlay, &msg);
+    check(nearRes.ok(), "playCueById allows positional sound at distance 399.0");
+
+    // updateEmitters respects cull3d even when emitter maxDistance > 400.0f.
+    rt.stopAllSounds();
+    AmbientEmitter em{};
+    em.id = "far_dino_em";
+    em.cueOrStem = "dino_atten_clip";
+    em.params.position = {0.0f, 0.0f, 450.0f};
+    em.params.minDistance = 50.0f;
+    em.params.maxDistance = 1000.0f;
+    em.params.loop = true;
+    em.params.positional = true;
+    rt.addEmitter(em);
+    pp::hud::HudSnapshot snap{};
+    snap.viewerX = 0.0f;
+    snap.viewerZ = 0.0f;
+    rt.update(snap, 0.016);
+    check(rt.stats().activeEmitters == 0,
+          "updateEmitters culls emitter at distance 450 when cull3d is on");
+
+    check(rt.executeConsoleCommand("sound cull3d toggle", &msg) &&
+              msg == "3D cull at 400: off" && !rt.cull3DAt400(),
+          "sound cull3d toggle disables cull");
+    rt.update(snap, 0.016);
+    check(rt.stats().activeEmitters == 1,
+          "updateEmitters resumes emitter at distance 450 when cull3d is off");
+    check(!rt.executeConsoleCommand("sound cull3d maybe", &msg) &&
+              msg.find("Usage: sound cull3d") != std::string::npos,
+          "sound cull3d rejects invalid boolean token");
 }
 
 int main(int argc, char** argv) {

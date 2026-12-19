@@ -1608,3 +1608,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 85)
 - Build `2462` (`Run-AudioHud.ps1 -Action build -Num 2462`): built Release x64 targets cleanly (`Exit=0`, `15.83s`).
 - Full CTest `2463` (no filter, 82 tests): `82/82` passed (`100%`, `26.67 sec`, `Exit=0`).
+
+
+## Implemented (Turn 86)
+
+### 1. Runtime Attenuation Model & 3D Cull Wiring (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `attenuationModelName(AttenuationModel)` (`"inverse"` / `"dino"`).
+- Added `SoundRuntime::setAttenuationModel()` / `attenuationModel()` (default `InverseClamped`) and `SoundRuntime::setCull3DAt400()` / `cull3DAt400()` (default `false`), wired into `scaleParams()`, `playCueById()`, `updateEmitters()`, and `probeClip3D()` (which now uses `kSoundDefaultMinDistance`/`kSoundDefaultMaxDistance` and `computeDinoSoundMillibels()` in `DinoLinearMillibel` mode and appends `model=`/`culled=`).
+- Added `SOUND ATTEN [inverse|dino|toggle]` and `SOUND CULL3D [on|off|toggle]` console commands and documented them in `formatSoundHelp()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testDinoSoundAttenuationAndCullParity()` to cover `attenuationModelName()`, `sound atten` / `sound cull3d` console commands and validation, `sound probe` with `DinoLinearMillibel`, `playCueById()` culling at `>= 400.0f`, and `updateEmitters()` culling at `>= 400.0f`.
+
+## Verification (Turn 86)
+- Build `2466` (`Run-AudioHud.ps1 -Action build -Num 2466`): built Release x64 targets cleanly (`Exit=0`, `4.2s`).
+- Full CTest `2467` (no filter, 82 tests): `82/82` passed (`100%`, `22.09 sec`, `Exit=0`).
