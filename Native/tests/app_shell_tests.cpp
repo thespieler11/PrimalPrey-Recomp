@@ -3476,6 +3476,110 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         std::filesystem::remove(tmpIni, ec);
     }
+
+    // Corpus PauseMenu distinct Pause/Cancel device switching + WM_SIZE minimize/restore during Loading.
+    {
+        const std::string sssArg = "--sss=" + missionsPath.string();
+        const std::string contractArg = "--contract=" + catalog.front().selection.contractId;
+        const char* argv[] = {"app_shell", sssArg.c_str(), contractArg.c_str()};
+
+        AppShellWin32Host host;
+        const ShellHostStartupResult startRes = host.startup(3, argv);
+        CHECK(startRes.ok && !startRes.exitEarly && startRes.loadedCatalog && startRes.selectedInitialContract);
+
+        auto& driver = host.driver();
+        auto& controller = driver.controller();
+        auto& router = controller.shell().router();
+        auto& loader = driver.loader();
+        auto& bindings = controller.shell().controls().bindings();
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Distinct Pause/Cancel bindings on both keyboard and gamepad.
+        bindings.bindKey(AppAction::Pause, AppKey::Tab, false);
+        bindings.bindKey(AppAction::Pause, AppKey::None, true);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape, false);
+        bindings.bindKey(AppAction::Cancel, AppKey::None, true);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(8);
+        tracker.reset(driver);
+
+        auto packWH = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+            return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+        };
+
+        // Startup with --contract already enters ContractBriefing -> start_hunt enters Loading via driver.
+        CHECK(router.state() == AppState::ContractBriefing);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 60.0, 0.001, noop).session);
+
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 60.0, 0.001, noop).session);
+
+        const int origW = controller.shell().display().width;
+        const int origH = controller.shell().display().height;
+
+        // Partial-zero WM_SIZE (1280x0) during Loading must be treated as minimized without clobbering display size.
+        const WindowPumpResult minRes = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1280, 0));
+        CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+        CHECK(host.isMinimized());
+        CHECK(controller.shell().display().width == origW);
+        CHECK(controller.shell().display().height == origH);
+
+        // Restore WM_SIZE (1600x900) during Loading updates client size and reports displayResized.
+        const WindowPumpResult restRes = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(1600, 900));
+        CHECK(restRes.handled && restRes.sizeChanged && !restRes.minimized);
+        CHECK(!host.isMinimized());
+        const Win32HostFrameReport restRep = host.stepFrame(1.0 / 60.0, 0.001, noop);
+        tracker.collectAndRecord(driver, restRep.session);
+        CHECK(restRep.displayResized && restRep.clientWidth == 1600 && restRep.clientHeight == 900);
+        CHECK(host.formatFrameDiagnostics(restRep).find("resized=1600x900") != std::string::npos);
+
+        // Complete Loading -> LiveHunt -> PauseMenu -> open settings overlay.
+        CHECK(loader.setStageProgress(controller, LoadStage::ZoneGeometry, 1.0f, "zone ok"));
+        CHECK(loader.complete(controller));
+        CHECK(router.state() == AppState::LiveHunt);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 60.0, 0.001, noop).session);
+
+        CHECK(router.requestPause() == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+        CHECK(router.state() == AppState::PauseMenu);
+        CHECK(driver.openSettings());
+        CHECK(controller.shouldSuppressPauseToggle());
+        CHECK(!controller.pauseAndCancelShareBinding());
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 60.0, 0.001, noop).session);
+
+        // Verify device-switching prompt hints for distinct Pause/Cancel bindings.
+        const ShellHudViewState kbView = host.buildOverlayViewState(PromptDeviceFamily::KeyboardMouse);
+        CHECK(kbView.pauseToggleSuppressed);
+        CHECK(kbView.promptBarText.find("[Esc] Close") != std::string::npos);
+        CHECK(kbView.promptBarText.find("[Tab] Pause (Suppressed)") != std::string::npos);
+
+        const ShellHudViewState padView = host.buildOverlayViewState(PromptDeviceFamily::Gamepad);
+        CHECK(padView.pauseToggleSuppressed);
+        CHECK(padView.promptBarText.find("[B] Close") != std::string::npos);
+        CHECK(padView.promptBarText.find("[Start] Pause (Suppressed)") != std::string::npos);
+
+        const ShellHudViewState autoView = host.buildOverlayViewState(PromptDeviceFamily::Auto);
+        CHECK(autoView.pauseToggleSuppressed);
+        CHECK(autoView.promptBarText.find("[Esc] Close") != std::string::npos);
+        CHECK(autoView.promptBarText.find("[Tab] Pause (Suppressed)") != std::string::npos);
+
+        const std::string padOverlay = host.formatOverlaySummary(PromptDeviceFamily::Gamepad);
+        CHECK(padOverlay.find("[B] Close") != std::string::npos);
+        CHECK(padOverlay.find("[Start] Pause (Suppressed)") != std::string::npos);
+        const std::size_t firstClose = padOverlay.find("[B] Close");
+        CHECK(padOverlay.find("[B] Close", firstClose + 1) == std::string::npos);
+
+        CHECK(tracker.history().size() <= 8u);
+        CHECK(tracker.history().size() > 0u);
+        host.shutdown(false);
+    }
 }
 
 } // namespace

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5934` (`Run-AppShell.ps1 -Action build -Num 5934`): `Exit=0`, `20.72s`.
-- Full CTest `5935` (`Run-AppShell.ps1 -Action test -Num 5935`): `Exit=0`, `81/81` tests passed (`100%`, `21.42s` elapsed / `21.36s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5942` (`Run-AppShell.ps1 -Action build -Num 5942`): `Exit=0`, `20.87s`.
+- Full CTest `5943` (`Run-AppShell.ps1 -Action test -Num 5943`): `Exit=0`, `81/81` tests passed (`100%`, `21.14s` elapsed / `21.08s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `shell_input_prompt_hints.hpp` and `shell_hud_bridge.hpp` for any remaining prompt-bar deduplication or device-switching edge cases when `Pause`/`Cancel` bindings are customized.
-2. Audit `win32_display.hpp` and `win32_window_pump.hpp` for any remaining multi-monitor negative-origin or partial-zero resize edge cases during `LiveHunt` and `PauseMenu`.
-3. Add a focused corpus test verifying `AppShellWin32Host` + `Win32WindowPump` + `ShellAudioCueTracker` across `PauseMenu` distinct `Pause`/`Cancel` device switching and `WM_SIZE` minimize/restore during `Loading`.
+1. Audit `contract_catalog.hpp`, `briefing_card.hpp`, and `trophy_card.hpp` for any remaining whitespace-trimming, filter, or non-finite formatting edge cases on corpus mission records.
+2. Audit `field_session_bridge.hpp`, `display_timing.hpp`, and `frame_limiter.hpp` for any remaining high-refresh (`120/144/240 Hz`) dt clamping or focus-loss delta-drop edge cases.
+3. Add a focused corpus test verifying `AppShellWin32Host` + `Win32WindowPump` + `ShellAudioCueTracker` across `ContractBriefing` load-failure retry, `TrophySummary` extreme elapsed/species formatting, and `240 Hz` vsync-toggle frame budget stats.
