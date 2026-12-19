@@ -9251,6 +9251,72 @@ object HexDino
         check(pp::hud::evaluateEquipUseGate(false, 2.0f, 1.0f, 0, nanVal, 1.0f) ==
                   pp::hud::EquipUseGateOutcome::BlockedLowEnergy,
               "evaluateEquipUseGate blocks on NaN currentEnergy");
+
+        // SoundRuntime::executeConsoleCommand("sound range") rejects negative/inverted ranges.
+        {
+            pp::audio::SoftwareAudioMixer rangeMixer;
+            pp::audio::SoundRuntime rangeRt(rangeMixer);
+            pp::audio::AudioClip clip{};
+            clip.stem = "range_clip";
+            clip.sampleRate = 22050;
+            clip.channels = 1;
+            clip.pcm.assign(22050, 1000);
+            rangeRt.bank().addClip(clip);
+            std::string msg;
+            pp::audio::SpatialSoundParams sp{};
+            sp.positional = true;
+            sp.loop = true;
+            const auto res = rangeRt.playCueById("range_clip", sp, &msg);
+            check(res.ok(), "range hardening clip plays");
+            const std::string hStr = std::to_string(res.handle);
+            check(!rangeRt.executeConsoleCommand("sound range " + hStr + " -1 10", &msg),
+                  "sound range rejects negative minDist");
+            check(!rangeRt.executeConsoleCommand("sound range " + hStr + " 20 10", &msg),
+                  "sound range rejects inverted minDist/maxDist");
+            check(!rangeRt.executeConsoleCommand("sound range " + hStr + " 5 50 0", &msg),
+                  "sound range rejects non-positive rolloff");
+        }
+
+        // ScheduledSoundQueue::schedule sanitizes NaN/negative range and rolloff.
+        {
+            pp::audio::ScheduledSoundQueue q;
+            pp::audio::SpatialSoundParams sp{};
+            sp.positional = true;
+            sp.minDistance = nanVal;
+            sp.maxDistance = -5.0f;
+            sp.rolloffFactor = 0.0f;
+            sp.baseGain = 1.0f;
+            q.schedule("missing", 0.0, sp, pp::audio::AudioCueCategory::UiClick, 0);
+            pp::audio::AudioBank qBank;
+            pp::audio::AudioClip clip{};
+            clip.stem = "click_ok";
+            clip.sampleRate = 22050;
+            clip.channels = 1;
+            clip.pcm.assign(1000, 500);
+            qBank.addClip(clip);
+            pp::audio::AudioCueTable qCues;
+            qCues.populateDefaultsFromBank(qBank);
+            pp::audio::SoftwareAudioMixer qMixer;
+            const pp::audio::ListenerState qListener{};
+            const auto fired = q.tick(0.1, qMixer, qBank, qCues, qListener);
+            check(fired.size() == 1, "ScheduledSoundQueue fires sanitized event");
+            check(std::isfinite(fired[0].gains.attenuation) &&
+                      std::isfinite(fired[0].gains.leftGain) &&
+                      std::isfinite(fired[0].gains.rightGain),
+                  "ScheduledSoundQueue sanitizes NaN/negative range and rolloff");
+        }
+
+        // BitmapFontAtlas::layoutTextBox rejects negative bounds dimensions.
+        {
+            const auto font = pp::hud::BitmapFontAtlas::makeDefaultSmall();
+            pp::hud::TextBoxStyle style{};
+            const auto negW = font.layoutTextBox("Hello", {0.0f, 0.0f, -10.0f, 20.0f}, style);
+            check(negW.truncated && negW.textCommands.empty() && negW.lines.empty(),
+                  "layoutTextBox rejects negative width");
+            const auto negH = font.layoutTextBox("Hello", {0.0f, 0.0f, 50.0f, -5.0f}, style);
+            check(negH.truncated && negH.textCommands.empty() && negH.lines.empty(),
+                  "layoutTextBox rejects negative height");
+        }
     }
 }
 

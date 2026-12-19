@@ -195,7 +195,7 @@ TextBoxLayout BitmapFontAtlas::layoutTextBox(std::string_view text,
                                              const TextBoxStyle& style) const {
     TextBoxLayout out{};
     out.bounds = bounds;
-    if (!isFiniteRect(bounds)) {
+    if (!isFiniteRect(bounds) || bounds.w < 0.0f || bounds.h < 0.0f) {
         out.truncated = !text.empty();
         return out;
     }

@@ -2688,3 +2688,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 154)
 - Build `2685` (`Run-AudioHud.ps1 -Action build -Num 2685`): built Release x64 targets cleanly (`Exit=0`, `7.27s`).
 - Full CTest `2686` (no filter, 82 tests): `82/82` passed (`100%`, `21.65 sec`, `Exit=0`).
+
+## Implemented (Turn 155)
+- `Native/audio/sound_runtime.cpp`:
+  - Guarded `linearToMillibels(gains.attenuation)` with `std::isfinite()` in `SoundRuntime::formatSpatialProbe()` before casting to `int` (falling back to `-10000`).
+  - Hardened `sound range` in `SoundRuntime::executeConsoleCommand()` to reject negative `minDist`, inverted `maxDist <= minDist`, and non-positive `rolloff`.
+  - Wrapped `v.baseGain * v.gains.attenuation`, `v.playbackRate`, `posSec`, `v.gains.distance`, `v.gains.pan`, `v.position.*`, `v.minDistance`, `v.maxDistance`, `v.rolloffFactor`, and `backend_.masterGain()` with `finiteOr()`/`finiteOrDouble()` in `sound info`, `sound mute`, and `sound master` output formatting.
+- `Native/audio/sound_scene.cpp`:
+  - Sanitized `minDistance`, `maxDistance`, and `rolloffFactor` in `ScheduledSoundQueue::schedule()` so NaN or non-positive range/rolloff inputs fall back safely to positive defaults.
+- `Native/hud/hud_font.cpp`:
+  - Hardened `BitmapFontAtlas::layoutTextBox()` to reject negative `bounds.w` or `bounds.h` alongside non-finite rectangles, setting `truncated = !text.empty()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `sound range` negative/inverted/zero-rolloff rejection, `ScheduledSoundQueue::schedule()` NaN/negative range and rolloff sanitization, and `BitmapFontAtlas::layoutTextBox()` negative width/height rejection.
+
+## Verification (Turn 155)
+- Build `2688` (`Run-AudioHud.ps1 -Action build -Num 2688`): built Release x64 targets cleanly (`Exit=0`, `4.49s`). (Initial run `2687` failed due to test constructor mismatch, fixed before `2688`.)
+- Full CTest `2689` (no filter, 82 tests): `82/82` passed (`100%`, `21.14 sec`, `Exit=0`).

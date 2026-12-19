@@ -1681,11 +1681,12 @@ bool SoundRuntime::formatSpatialProbe(std::string_view stem,
     params.baseGain = 1.0f;
     params.positional = true;
     const SpatialGainResult gains = computeSpatialGains(probeListener, params);
+    const float mbRaw = linearToMillibels(gains.attenuation);
     const int millibels = (attenuationModel_ == AttenuationModel::DinoLinearMillibel)
                               ? computeDinoSoundMillibels(distance,
                                                           params.minDistance,
                                                           params.maxDistance)
-                              : static_cast<int>(linearToMillibels(gains.attenuation));
+                              : (std::isfinite(mbRaw) ? static_cast<int>(mbRaw) : -10000);
     if (outMessage) {
         std::ostringstream ss;
         ss << std::fixed << std::setprecision(3);
@@ -2514,7 +2515,10 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             const bool rolloffOk = (tokens.size() == 5) || parseFloatToken(tokens[5], rolloff);
             if (parseFloatToken(tokens[3], minDist) &&
                 parseFloatToken(tokens[4], maxDist) &&
-                rolloffOk) {
+                rolloffOk &&
+                minDist >= 0.0f &&
+                maxDist > minDist &&
+                rolloff > 0.0f) {
                 if (tokens[2] == "all") {
                     const auto snapshots = backend_.activeVoiceSnapshots();
                     if (snapshots.empty()) {
@@ -2670,21 +2674,24 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(2)
                    << "Sound #" << v.handle << " " << v.stem
-                   << " vol=" << (v.baseGain * v.gains.attenuation)
-                   << " rate=" << v.playbackRate;
+                   << " vol=" << finiteOr(v.baseGain * v.gains.attenuation, 0.0f)
+                   << " rate=" << finiteOr(v.playbackRate, 1.0f);
                 if (v.sampleRate > 0 && v.totalFrames > 0) {
-                    const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
+                    const double posSec =
+                        finiteOrDouble(v.frameCursor / static_cast<double>(v.sampleRate), 0.0);
                     const double durSec = static_cast<double>(v.totalFrames) /
                                           static_cast<double>(v.sampleRate);
                     ss << " pos=" << posSec << "/" << durSec << "s";
                 }
                 if (v.positional) {
-                    ss << " dist=" << v.gains.distance
-                       << " pan=" << v.gains.pan
-                       << " xyz=(" << v.position.x << "," << v.position.y
-                       << "," << v.position.z << ")"
-                       << " range=(" << v.minDistance << ".." << v.maxDistance
-                       << ",r=" << v.rolloffFactor << ")";
+                    ss << " dist=" << finiteOr(v.gains.distance, 0.0f)
+                       << " pan=" << finiteOr(v.gains.pan, 0.0f)
+                       << " xyz=(" << finiteOr(v.position.x, 0.0f) << ","
+                       << finiteOr(v.position.y, 0.0f)
+                       << "," << finiteOr(v.position.z, 0.0f) << ")"
+                       << " range=(" << finiteOr(v.minDistance, 0.0f) << ".."
+                       << finiteOr(v.maxDistance, 0.0f)
+                       << ",r=" << finiteOr(v.rolloffFactor, 1.0f) << ")";
                 }
                 if (v.loop) ss << " [loop]";
                 if (v.paused) ss << " [paused]";
@@ -2772,7 +2779,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(2)
                    << "Output mute " << (targetMuted ? "on" : "off")
-                   << " (master=" << backend_.masterGain() << ").";
+                   << " (master=" << finiteOr(backend_.masterGain(), 0.0f) << ").";
                 *outMessage = ss.str();
             }
             return true;
@@ -2791,7 +2798,7 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) {
                 std::ostringstream ss;
                 ss << std::fixed << std::setprecision(2)
-                   << "Master gain " << backend_.masterGain()
+                   << "Master gain " << finiteOr(backend_.masterGain(), 0.0f)
                    << (backend_.isMuted() ? " [muted]." : ".");
                 *outMessage = ss.str();
             }

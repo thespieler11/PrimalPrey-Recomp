@@ -116,6 +116,17 @@ void ScheduledSoundQueue::schedule(std::string_view cueId,
     ev.params.baseGain = (std::isfinite(ev.params.baseGain) && ev.params.baseGain > 0.0f)
                              ? ev.params.baseGain
                              : 0.0f;
+    ev.params.minDistance = (std::isfinite(ev.params.minDistance) && ev.params.minDistance > 0.0f)
+                                ? ev.params.minDistance
+                                : kSoundDefaultMinDistance;
+    ev.params.maxDistance = (std::isfinite(ev.params.maxDistance) &&
+                             ev.params.maxDistance > ev.params.minDistance)
+                                ? ev.params.maxDistance
+                                : std::max(kSoundDefaultMaxDistance, ev.params.minDistance + 1.0f);
+    ev.params.rolloffFactor = (std::isfinite(ev.params.rolloffFactor) &&
+                               ev.params.rolloffFactor > 0.0f)
+                                  ? ev.params.rolloffFactor
+                                  : 1.0f;
     ev.fallbackVariantIndex = fallbackVariantIndex;
     pending_.push_back(std::move(ev));
 }
