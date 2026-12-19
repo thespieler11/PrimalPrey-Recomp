@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5954` (`Run-AppShell.ps1 -Action build -Num 5954`): `Exit=0`, `22.84s`.
-- Full CTest `5955` (`Run-AppShell.ps1 -Action test -Num 5955`): `Exit=0`, `81/81` tests passed (`100%`, `20.27s` elapsed / `20.20s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5964` (`Run-AppShell.ps1 -Action build -Num 5964`): `Exit=0`, `23.22s`.
+- Full CTest `5965` (`Run-AppShell.ps1 -Action test -Num 5965`): `Exit=0`, `81/81` tests passed (`100%`, `21.45s` elapsed / `21.38s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `contract_catalog.hpp`, `briefing_card.hpp`, and `trophy_card.hpp` for any remaining whitespace/non-finite or species-mask edge cases.
-2. Audit `app_settings.hpp`, `shell_cli_args.hpp`, and `shell_settings_presets.hpp` for any remaining INI/CLI/preset parity edge cases.
-3. Add a focused corpus test verifying `LoadingCoordinator::begin` whitespace fallback and `AppShellWin32Host` diagnostics formatting under `Missions.sss`.
+1. Audit `win32_input.hpp`, `win32_window_pump.hpp`, and `win32_display.hpp` for any remaining DPI, cursor-anchor, or raw-mouse overflow edge cases.
+2. Audit `shell_hud_bridge.hpp`, `shell_audio_cue_bridge.hpp`, and `shell_input_prompt_hints.hpp` for any remaining formatting or ring-buffer edge cases.
+3. Add a focused synthetic test covering `AppShellWin32Host` 240Hz frame pacing diagnostics with `WM_SIZE`/`WM_DPICHANGED`/`WM_DISPLAYCHANGE` transitions.

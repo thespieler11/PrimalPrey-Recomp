@@ -3800,6 +3800,68 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.lastShutdownSummary().find("budget=") != std::string::npos);
         CHECK(host.lastShutdownSummary().find("res=") != std::string::npos);
     }
+
+    // Corpus check: LoadingCoordinator::begin() whitespace fallback and
+    // AppShellWin32Host diagnostics formatting with non-finite pace values under Missions.sss.
+    {
+        AppShellWin32Host host;
+        const std::string sssStr = missionsPath.string();
+        const char* argv[] = {"app_shell", "--headless", "--sss", sssStr.c_str(), "--contract", "  Mission11  ", "--refresh", "144", "--no-vsync", "--fps-cap", "144"};
+        CHECK(host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv).ok);
+        CHECK(host.isInitialized());
+
+        ShellSessionDriver& driver = host.driver();
+        driver.setAutoBeginLoadOnEnter(false);
+        ShellController& controller = driver.controller();
+        GameStateRouter& router = controller.shell().router();
+        CHECK(router.state() == AppState::ContractBriefing);
+        CHECK(router.selectedContract().contractId == "Mission11");
+
+        // Start manual load and begin with whitespace-only message.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        CHECK(driver.beginLoad("  \t\r\n  "));
+        CHECK(driver.loader().status().statusMessage == "Loading zone geometry");
+
+        // Whitespace-only stage progress message preserves the fallback label.
+        CHECK(driver.loader().setStageProgress(controller, LoadStage::ZoneGeometry, 0.5f, "   "));
+        CHECK(driver.loader().status().statusMessage == "Loading zone geometry");
+
+        // Complete load into LiveHunt and verify diagnostics formatting.
+        CHECK(driver.completeLoad());
+        CHECK(router.state() == AppState::LiveHunt);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const Win32HostFrameReport liveFrame = host.stepFrame(1.0 / 144.0, 0.002, noop);
+        const std::string diag = host.formatFrameDiagnostics(liveFrame, PromptDeviceFamily::KeyboardMouse);
+        CHECK(diag.find("pace=ok(") != std::string::npos);
+        CHECK(diag.find("LiveHunt") != std::string::npos);
+        CHECK(diag.find("nan") == std::string::npos);
+        CHECK(diag.find("inf") == std::string::npos);
+
+        // Non-finite pace decision inside Win32HostFrameReport sanitizes cleanly.
+        Win32HostFrameReport badPace{};
+        badPace.pace.active = true;
+        badPace.pace.overBudget = true;
+        badPace.pace.elapsedSeconds = std::numeric_limits<double>::quiet_NaN();
+        badPace.pace.targetFrameSeconds = std::numeric_limits<double>::infinity();
+        const std::string badPaceText = formatWin32HostFrameReport(badPace);
+        CHECK(badPaceText.find("elapsed=0.00ms") != std::string::npos);
+        CHECK(badPaceText.find("target=0.00ms") != std::string::npos);
+        CHECK(badPaceText.find("over=0.00ms") != std::string::npos);
+
+        // AppShell diagnostics summary under real corpus hunt.
+        const std::string shellDiag = formatDiagnosticsSummary(controller.shell().diagnostics());
+        CHECK(shellDiag.find("frames=") != std::string::npos);
+        CHECK(shellDiag.find("nan") == std::string::npos);
+        CHECK(shellDiag.find("inf") == std::string::npos);
+
+        // Case-insensitive whitespace-trimmed catalog lookup and species filter.
+        CHECK(findContractById(catalog, "  mission11\t") != nullptr);
+        CHECK(!filterContractsBySpecies(catalog, "  gastonia  ").empty());
+
+        CHECK(host.shutdown(false));
+    }
 }
 
 } // namespace
