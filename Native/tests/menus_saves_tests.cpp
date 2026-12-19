@@ -12754,6 +12754,156 @@ void testTrophyRoomHeaviestAndSpeciesSummary() {
                 "trss: corrupt backup summary returns nullopt");
 }
 
+void testTrophyRoomLightestAndRecent() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophyRoomGallery;
+
+    ScopedTempDir tmp("tr_light_recent");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // 1. Direct TrophyRoomGallery::lightestForSpecies checks.
+    const std::vector<TrophyRecord> direct = {
+        TrophyRecord{"Rex", "male", 8500, "ZoneC", "M3"},
+        TrophyRecord{"raptor", "female", 400, "ZoneA", "M1"},
+        TrophyRecord{"RAPTOR", "male", 520, "ZoneB", "M2"},
+        TrophyRecord{"Raptor", "male", 390, "ZoneD", ""},
+    };
+    const auto gallery = TrophyRoomGallery::build(direct);
+    pp::require(gallery.lightestForSpecies("") == nullptr &&
+                    gallery.lightestForSpecies("   ") == nullptr &&
+                    gallery.lightestForSpecies("Trike") == nullptr,
+                "trlr: blank/missing species returns nullptr");
+    const auto* lightRaptor = gallery.lightestForSpecies("rApToR");
+    pp::require(lightRaptor != nullptr &&
+                    lightRaptor->trophy.weight == 390 &&
+                    lightRaptor->slotIndex == 3u,
+                "trlr: lightestForSpecies is case-insensitive and picks minimum weight");
+
+    // 2. Inactive profile guards.
+    pp::require(!ctrl.lightestActiveTrophyForSpecies("Rex").has_value(),
+                "trlr: inactive lightest returns nullopt");
+    pp::require(!ctrl.buildActiveTrophyRecentViewModel().has_value(),
+                "trlr: inactive recent view model returns nullopt");
+    pp::require(!ctrl.lightestHunterTrophyForSpecies("   ", "Rex").has_value() &&
+                    !ctrl.lightestHunterTrophyForSpecies("Missing", "Rex").has_value() &&
+                    !ctrl.lightestProfileBackupTrophyForSpecies("   ", "Rex").has_value() &&
+                    !ctrl.lightestProfileBackupTrophyForSpecies("Missing", "Rex").has_value(),
+                "trlr: blank/missing hunter or backup lightest returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyRecentViewModel("   ").has_value() &&
+                    !ctrl.buildHunterTrophyRecentViewModel("Missing").has_value() &&
+                    !ctrl.buildProfileBackupTrophyRecentViewModel("   ").has_value() &&
+                    !ctrl.buildProfileBackupTrophyRecentViewModel("Missing").has_value(),
+                "trlr: blank/missing hunter or backup recent view model returns nullopt");
+
+    // 3. Empty active hunter.
+    pp::require(ctrl.createHunter("EmptyLR", true).ok, "trlr: create EmptyLR");
+    const auto emptyRecent = ctrl.buildActiveTrophyRecentViewModel();
+    pp::require(emptyRecent.has_value() &&
+                    emptyRecent->screenKey == "active_trophy_recent" &&
+                    emptyRecent->rows.empty() &&
+                    emptyRecent->summaryLines.size() == 4u &&
+                    emptyRecent->summaryLines[1] == "Showing: 0 of 0" &&
+                    emptyRecent->summaryLines[2] == "Total trophies: 0" &&
+                    emptyRecent->summaryLines[3] == "No trophies recorded.",
+                "trlr: empty active recent view model has expected empty text");
+
+    // 4. Persist Ranger with 4 trophies (including one blank mission).
+    HunterProfileState ranger;
+    ranger.name = "Ranger";
+    ranger.credits = 4200;
+    ranger.trophies = direct;
+    pp::profile::saveProfileState(store, ranger);
+
+    // Query Ranger without mutating active EmptyLR.
+    const auto hunterLight = ctrl.lightestHunterTrophyForSpecies("Ranger", "raptor");
+    pp::require(hunterLight.has_value() &&
+                    hunterLight->weightLabel == "390 lbs" &&
+                    hunterLight->actorName == "Trophy-Raptor-3",
+                "trlr: lightest hunter lookup matches Raptor slot 3");
+    pp::require(!ctrl.lightestHunterTrophyForSpecies("Ranger", "   ").has_value() &&
+                    !ctrl.lightestHunterTrophyForSpecies("Ranger", "Stego").has_value(),
+                "trlr: blank/missing species on hunter returns nullopt");
+
+    const auto hunterRecent = ctrl.buildHunterTrophyRecentViewModel("Ranger", 2, "Last Two");
+    pp::require(hunterRecent.has_value() &&
+                    hunterRecent->screenKey == "profile_trophy_recent" &&
+                    hunterRecent->title == "Last Two" &&
+                    hunterRecent->creditsBadge == "CREDIT: $4200" &&
+                    hunterRecent->summaryLines[0] == "Hunter: Ranger" &&
+                    hunterRecent->summaryLines[1] == "Showing: 2 of 4" &&
+                    hunterRecent->summaryLines[2] == "Total trophies: 4" &&
+                    hunterRecent->rows.size() == 2u,
+                "trlr: hunter recent view model caps at maxCount=2");
+    pp::require(hunterRecent->rows[0].id == "Trophy-Raptor-3" &&
+                    hunterRecent->rows[0].badge == "#4" &&
+                    hunterRecent->rows[0].value == "390 lbs" &&
+                    hunterRecent->rows[0].subtitle == "390 lbs | male | ZoneD",
+                "trlr: first recent row is slot 3");
+    pp::require(hunterRecent->rows[1].id == "Trophy-RAPTOR-2" &&
+                    hunterRecent->rows[1].badge == "#3" &&
+                    hunterRecent->rows[1].value == "520 lbs" &&
+                    hunterRecent->rows[1].subtitle == "520 lbs | male | M2",
+                "trlr: second recent row is slot 2");
+
+    // Active profile untouched.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "EmptyLR",
+                "trlr: active profile unchanged after named hunter queries");
+
+    // 5. Select Ranger and check active helpers (including maxCount=0).
+    pp::require(ctrl.selectHunter("Ranger").ok, "trlr: select Ranger");
+    const auto activeLight = ctrl.lightestActiveTrophyForSpecies("REX");
+    pp::require(activeLight.has_value() &&
+                    activeLight->weightLabel == "8500 lbs" &&
+                    activeLight->actorName == "Trophy-Rex-0",
+                "trlr: active lightest lookup matches Rex");
+    const auto activeZero = ctrl.buildActiveTrophyRecentViewModel(0);
+    pp::require(activeZero.has_value() &&
+                    activeZero->rows.empty() &&
+                    activeZero->summaryLines[1] == "Showing: 0 of 4",
+                "trlr: maxCount=0 shows 0 of 4");
+
+    // 6. Backup isolation after clearing live Ranger trophies.
+    pp::require(store.backupProfile("Ranger", "snap_lr"), "trlr: backup Ranger");
+    ranger.trophies.clear();
+    pp::profile::saveProfileState(store, ranger);
+
+    pp::require(!ctrl.lightestHunterTrophyForSpecies("Ranger", "raptor").has_value(),
+                "trlr: cleared live hunter lightest returns nullopt");
+    const auto backupLight = ctrl.lightestProfileBackupTrophyForSpecies("snap_lr", "RAPTOR");
+    pp::require(backupLight.has_value() && backupLight->weightLabel == "390 lbs",
+                "trlr: backup lightest preserved after live clear");
+    const auto backupRecent =
+        ctrl.buildProfileBackupTrophyRecentViewModel("snap_lr", 3, "Snap Recent");
+    pp::require(backupRecent.has_value() &&
+                    backupRecent->screenKey == "profile_backup_trophy_recent" &&
+                    backupRecent->title == "Snap Recent" &&
+                    backupRecent->summaryLines[0] == "Snapshot: snap_lr" &&
+                    backupRecent->summaryLines[1] == "Showing: 3 of 4" &&
+                    backupRecent->rows.size() == 3u &&
+                    backupRecent->rows[0].id == "Trophy-Raptor-3" &&
+                    backupRecent->rows[2].id == "Trophy-raptor-1",
+                "trlr: backup recent view model preserved in reverse order");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_lr",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.lightestProfileBackupTrophyForSpecies("snap_lr", "raptor").has_value(),
+                "trlr: corrupt backup lightest returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyRecentViewModel("snap_lr").has_value(),
+                "trlr: corrupt backup recent view model returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -12866,6 +13016,7 @@ int main(int argc, char** argv) {
         testTrophyRoomHeaviestAndSpeciesSummary();
         testTrophyRoomZoneAndMissionSummary();
         testTrophyRoomSexSummaryAndOverview();
+        testTrophyRoomLightestAndRecent();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

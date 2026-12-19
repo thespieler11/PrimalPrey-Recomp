@@ -214,6 +214,19 @@ public:
         return best;
     }
 
+    const TrophyRoomSign* lightestForSpecies(std::string_view species) const noexcept {
+        if (!hasNonWhitespace(species)) return nullptr;
+        const TrophyRoomSign* best = nullptr;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
+                if (!best || s.trophy.weight < best->trophy.weight) {
+                    best = &s;
+                }
+            }
+        }
+        return best;
+    }
+
     std::vector<const TrophyRoomSign*> sortedSigns(TrophySortOrder order) const {
         std::vector<const TrophyRoomSign*> out;
         out.reserve(signs_.size());
