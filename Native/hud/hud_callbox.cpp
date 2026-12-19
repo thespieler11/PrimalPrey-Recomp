@@ -352,9 +352,12 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
     status.color.a = 255;
     layout.texts.push_back(std::move(status));
 
-    if (phase_ == CallBoxPhase::Calling && callDurationSec_ > 0.0) {
-        const float progress = static_cast<float>(
-            std::clamp(elapsedCallSec_ / callDurationSec_, 0.0, 1.0));
+    if (phase_ == CallBoxPhase::Calling && std::isfinite(callDurationSec_) &&
+        callDurationSec_ > 0.0) {
+        const double ratio =
+            std::isfinite(elapsedCallSec_) ? (elapsedCallSec_ / callDurationSec_) : 0.0;
+        const float progress =
+            std::isfinite(ratio) ? static_cast<float>(std::clamp(ratio, 0.0, 1.0)) : 0.0f;
         HudSpriteCommand bar;
         bar.id = "callbox_progress";
         bar.textureStem = "hud_bar_fill";

@@ -8251,6 +8251,50 @@ void testNonFiniteAndParseHardening() {
         }
         check(sawZeroWeight,
               "buildGameInfoPanel formats non-finite trophy weight and elapsed time as zero");
+
+        PlayerHurtFlashParams badFlash{};
+        badFlash.durationOrScale = pinf;
+        badFlash.alpha = pinf;
+        check(computePlayerHurtFlashAlpha(badFlash, pinf) == 0.0f &&
+                  computePlayerHurtFlashAlpha(badFlash, qnan) == 0.0f,
+              "computePlayerHurtFlashAlpha returns 0 for non-finite inputs");
+        const auto badFlashCmd =
+            buildPlayerHurtFlashOverlay(badFlash, 0.5f, qnan, pinf);
+        check(badFlashCmd.rect.w == 0.0f && badFlashCmd.rect.h == 0.0f &&
+                  badFlashCmd.tint.a == 0,
+              "buildPlayerHurtFlashOverlay sanitizes non-finite viewport and alpha");
+
+        RadarBlipInput badBlip{};
+        badBlip.id = "bad";
+        badBlip.worldX = qnan;
+        badBlip.worldZ = pinf;
+        const ProjectedBlip projBad =
+            projectRadarBlip(0.0f, 0.0f, qnan, qnan, qnan, badBlip);
+        check(std::isfinite(projBad.distance) && std::isfinite(projBad.worldBearingDeg) &&
+                  std::isfinite(projBad.relativeBearingDeg) &&
+                  std::isfinite(projBad.radarX) && std::isfinite(projBad.radarY) &&
+                  std::isfinite(projBad.compassStripU),
+              "projectRadarBlip produces finite outputs for non-finite inputs");
+
+        RadarDiscConfig badDisc{};
+        badDisc.diameter = qnan;
+        const auto badDiscSprites = computeRadarDiscLayout(badDisc, qnan, {projBad});
+        bool allDiscFinite = true;
+        for (const auto& s : badDiscSprites) {
+            if (!std::isfinite(s.rect.x) || !std::isfinite(s.rect.y) ||
+                !std::isfinite(s.rect.w) || !std::isfinite(s.rect.h)) {
+                allDiscFinite = false;
+            }
+        }
+        check(!badDiscSprites.empty() && allDiscFinite,
+              "computeRadarDiscLayout produces finite rects for non-finite diameter/yaw");
+
+        OpticsState optics;
+        optics.setBinoc(true, false);
+        const OpticsOverlayLayout badOptics =
+            optics.buildOverlayLayout(qnan, pinf, BitmapFontMetrics{});
+        check(badOptics.sprites.empty() && badOptics.texts.empty(),
+              "OpticsState::buildOverlayLayout rejects non-finite viewport");
     }
 }
 

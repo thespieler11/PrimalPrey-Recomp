@@ -2394,3 +2394,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 133)
 - Build `2610` (`Run-AudioHud.ps1 -Action build -Num 2610`): built Release x64 targets cleanly (`Exit=0`, `6.3s`).
 - Full CTest `2611` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+## Implemented (Turn 134)
+- `Native/audio/audio_hud_session.cpp`:
+  - Hardened `computePlayerHurtFlashAlpha()` to reject non-finite `remainingSec`, `durationOrScale`, and `alpha` (preventing `inf / inf` `NaN` or `+inf` alpha clamp bypasses).
+  - Hardened `buildPlayerHurtFlashOverlay()` to sanitize non-finite `viewportWidth` / `viewportHeight` to `0.0f`.
+- `Native/hud/hud_layout.cpp`:
+  - Hardened `projectRadarBlip()` to sanitize non-finite distance, `radarRange`, normalized distance, and `compassFovDeg` so all projected blip fields (`distance`, `worldBearingDeg`, `relativeBearingDeg`, `radarX`, `radarY`, `compassStripU`) stay finite.
+  - Guarded `computeRadarDiscLayout()` against non-finite `disc.diameter`.
+- `Native/hud/hud_callbox.cpp`:
+  - Guarded `CallBoxState::buildLayout()` against non-finite `callDurationSec_`, `elapsedCallSec_`, and `elapsedCallSec_ / callDurationSec_` before clamping `progress`.
+- `Native/hud/hud_optics.cpp`:
+  - Guarded `OpticsState::buildOverlayLayout()` against non-finite `viewportW` and `viewportH`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `computePlayerHurtFlashAlpha`, `buildPlayerHurtFlashOverlay`, `projectRadarBlip`, `computeRadarDiscLayout`, and `OpticsState::buildOverlayLayout` on non-finite inputs.
+
+## Verification (Turn 134)
+- Build `2612` (`Run-AudioHud.ps1 -Action build -Num 2612`): built Release x64 targets cleanly (`Exit=0`, `7.06s`).
+- Full CTest `2613` (no filter, 82 tests): `82/82` passed (`100%`, `20.69 sec`, `Exit=0`).

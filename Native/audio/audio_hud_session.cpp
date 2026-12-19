@@ -56,7 +56,9 @@ std::uint8_t floatToByte(float v) noexcept {
 
 float computePlayerHurtFlashAlpha(const PlayerHurtFlashParams& flash,
                                   float remainingSec) noexcept {
-    if (!(remainingSec > 0.0f) || !(flash.durationOrScale > 0.0f) || !(flash.alpha > 0.0f)) {
+    if (!std::isfinite(remainingSec) || !std::isfinite(flash.durationOrScale) ||
+        !std::isfinite(flash.alpha) || remainingSec <= 0.0f ||
+        flash.durationOrScale <= 0.0f || flash.alpha <= 0.0f) {
         return 0.0f;
     }
     const float t = std::clamp(remainingSec / flash.durationOrScale, 0.0f, 1.0f);
@@ -72,8 +74,8 @@ pp::hud::HudSpriteCommand buildPlayerHurtFlashOverlay(const PlayerHurtFlashParam
     cmd.rect = pp::hud::HudRect{
         0.0f,
         0.0f,
-        viewportWidth > 0.0f ? viewportWidth : 0.0f,
-        viewportHeight > 0.0f ? viewportHeight : 0.0f,
+        (std::isfinite(viewportWidth) && viewportWidth > 0.0f) ? viewportWidth : 0.0f,
+        (std::isfinite(viewportHeight) && viewportHeight > 0.0f) ? viewportHeight : 0.0f,
     };
     const float alpha = computePlayerHurtFlashAlpha(flash, remainingSec);
     cmd.tint = pp::hud::HudColorRgba{

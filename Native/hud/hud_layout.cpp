@@ -320,14 +320,17 @@ ProjectedBlip projectRadarBlip(float viewerX,
 
     const float dx = input.worldX - viewerX;
     const float dz = input.worldZ - viewerZ;
-    const float dist = std::sqrt(dx * dx + dz * dz);
+    const float rawDist = std::sqrt(dx * dx + dz * dz);
+    const float dist = std::isfinite(rawDist) ? rawDist : 0.0f;
     out.distance = dist;
     out.worldBearingDeg = computeBearingDegrees(dx, dz);
     out.relativeBearingDeg = computeRelativeBearingDegrees(out.worldBearingDeg, viewerYawDeg);
 
-    const float safeRange = (radarRange > 0.001f) ? radarRange : 1.0f;
+    const float safeRange = (std::isfinite(radarRange) && radarRange > 0.001f) ? radarRange : 1.0f;
     float normDist = dist / safeRange;
-    if (normDist > 1.0f) {
+    if (!std::isfinite(normDist) || normDist < 0.0f) {
+        normDist = 0.0f;
+    } else if (normDist > 1.0f) {
         normDist = 1.0f;
         out.clampedToEdge = true;
     }
@@ -336,7 +339,10 @@ ProjectedBlip projectRadarBlip(float viewerX,
     out.radarX = std::sin(relRad) * normDist;
     out.radarY = -std::cos(relRad) * normDist;
 
-    const float halfFov = (compassFovDeg > 1.0f ? compassFovDeg : 120.0f) * 0.5f;
+    const float halfFov = ((std::isfinite(compassFovDeg) && compassFovDeg > 1.0f)
+                               ? compassFovDeg
+                               : 120.0f) *
+                          0.5f;
     out.visibleOnCompassStrip = std::fabs(out.relativeBearingDeg) <= halfFov;
     out.compassStripU = clampf(0.5f + out.relativeBearingDeg / (2.0f * halfFov), 0.0f, 1.0f);
     return out;
@@ -347,7 +353,7 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
     float viewerYawDeg,
     const std::vector<ProjectedBlip>& projectedBlips) {
     std::vector<HudSpriteCommand> out;
-    const float d = (disc.diameter > 1.0f) ? disc.diameter : 1.0f;
+    const float d = (std::isfinite(disc.diameter) && disc.diameter > 1.0f) ? disc.diameter : 1.0f;
     const float r = d * 0.5f;
     const float left = disc.centerX - r;
     const float top = disc.centerY - r;

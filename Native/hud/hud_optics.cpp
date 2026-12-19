@@ -976,7 +976,8 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
                                                     const BitmapFontMetrics& font) const {
     OpticsOverlayLayout out;
     out.mode = mode_;
-    if (mode_ == OpticsMode::None || viewportW <= 0.0f || viewportH <= 0.0f) {
+    if (mode_ == OpticsMode::None || !std::isfinite(viewportW) || !std::isfinite(viewportH) ||
+        viewportW <= 0.0f || viewportH <= 0.0f) {
         return out;
     }
 
