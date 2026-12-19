@@ -32744,6 +32744,8 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
     CHECK(hook.display().width == 1920);
     CHECK(hook.display().height == 1080);
+    CHECK(hook.consumeFullscreenToggle());
+    CHECK(!hook.isCursorClipped());
 
     const auto r3 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altDown);
     CHECK(r3.handled);
@@ -32759,6 +32761,7 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(rDispWin.displayChanged);
     CHECK(hook.display().width == 1280);
     CHECK(hook.display().height == 720);
+    CHECK(!hook.consumeFullscreenToggle());
 
     // Pause via Escape without calling consumePauseToggle(), leave to Menu,
     // and re-enter Playing: stale paused_ / pauseTogglePending_ must be cleared.

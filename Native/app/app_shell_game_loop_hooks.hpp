@@ -107,6 +107,8 @@ public:
             next.height = res.height;
             display_ = sanitizeDisplayConfig(next);
             windowPump_.resetCursorAnchor();
+            updateCursorClip(false, false);
+            fullscreenTogglePending_ = true;
         }
         if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
             dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
