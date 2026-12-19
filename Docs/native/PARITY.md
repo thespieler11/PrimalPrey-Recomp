@@ -1,5 +1,29 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `footprint_hunter.stx` dry hunter footsteps and document `0x004500F7` blood-drop scale/jitter)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `_local_disasm/helium_extra3.txt`, `H:\PP-scratch\native\verify-1215\stx`):**
+  - Stock corpus contains `0035-footprint_hunter.stx` alongside the 8 walking dinosaur `footprint_*.stx` textures.
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) calls `0x004500F7` with `scale = (actor->scale * bloodDropScale) * rand_range(0.8, 1.2)` (`0x0044F11F..0x0044F148`).
+  - `0x004500F7..0x004501C0` (`helium_extra3.txt`) adds `rand(1.0)` jitter (callee `0x42c8e0`) to X and Y (`0x00450133..0x0045016C`), and when `arg0 == 0.0f` (`0x00450183..0x004501BD`) computes `u = rand_range(0.5, 1.0); scale = u * u * 2.0 + 1.0` (range `[1.5, 3.0]`, `f64[0x5C0EE0] = 1.0`).
+- **Changed:**
+  - `Native/core/field_session.hpp`: added opt-in `emitHunterFootprints` (`false`), `hunterFootprintScale` (`1.0f`, `PLACEHOLDER`), and `bool isHunter = false;` on `FieldFootprintEvent`; emitted dry hunter footprints (skipping `Water` and `Quicksand`) with yaw from `aimDirection` and alternating `leftFoot`.
+  - `Native/renderer/footprint_decals.hpp`: added `kHunterFootprintTextureLabel`, `isHunterFootprintTextureLabel(...)`, `buildHunterFootprintDecalBatch(...)`, and `filterHunterOnly` support so `buildFootprintDecalBatchForSpecies` excludes hunter events.
+  - `Native/renderer/field_runtime.hpp`: added `FieldRuntime::buildHunterFootprintDecalBatch(...)`.
+  - `Native/renderer/field_bridge.hpp`: added `hunterFootprintDecalSrv_`, `setHunterFootprintDecalSrv(...)`, `hasHunterFootprintDecalSrv()`, cleared it in `clearFootprintDecalSrv()`, submitted hunter footprints separately in `submitFootprintDecals(...)`, and logged `footprint_hunter_srv`.
+  - `Native/renderer/zone_capture.cpp`: loaded `footprint_hunter.stx` into `hunterFootprintDecalSrv_` and logged `hunter_footprint_srv_loaded=1/0`.
+  - `Native/renderer/blood_drop_decals.hpp`: documented verified `0x0044F08A..0x0044F148` -> `0x004500F7..0x004501C0` scale/jitter findings.
+  - `Native/tests/field_runtime_tests.cpp` & `Native/tests/boundary_render_tests.cpp`: added opt-in hunter dry footprint emission (alternation, yaw, `Water`/`Quicksand` skip) and species/hunter batch filter separation tests.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3159` (`x64 Release build`): failed (missing `GroundSampler` arg in new `field_runtime_tests.cpp` test).
+  - `3160` (`x64 Release build`): failed (`GroundSample::height` typo; should be `groundY`).
+  - `3161` (`x64 Release build`): `Exit=0`, `10.96s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3162` (`x64 Release test`): failed `2/79` (`boundary_render_synthetic` did not clear earlier `Unknown` test print; `field_runtime_synthetic` had empty mission objectives).
+  - `3163` (`x64 Release build`): `Exit=0`, `11.8s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3164` (`x64 Release test`): `Exit=0`, `20.85s` (`20.78s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3165` (`Win32 Release build`): `Exit=0`, `11.03s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3166` (`Win32 Release test`): `Exit=0`, `1.06s` (`0.98s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture verifying `blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`; `0x004501C0+` tail of blood-drop decal spawner and `0x42c8e0` callee (outside `_local_disasm/`; external `original-1.0.0.1.bin` read denied by sandbox); hunter footprint scale & exe footprint spawner VA; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Add per-species `footprint_*.stx` lookup and SRV binding)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\stx`, `Dinosaurs.sss`):**
   - Stock corpus footprint textures: `0034-footprint_gastonia.stx`, `0035-footprint_hunter.stx`, `0036-footprint_iguanadon.stx` (stock spelling), `0037-footprint_lambeosaurus.stx`, `0038-footprint_raptor.stx`, `0039-footprint_styrachosaurus.stx` (stock spelling), `0040-footprint_trex.stx`, `0041-footprint_triceratops.stx`, `0042-footprint_troodon.stx`, `0043-footprint_utahraptor.stx`.

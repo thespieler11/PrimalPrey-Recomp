@@ -12156,18 +12156,28 @@ void testFootprintDecalBatchBuilder() {
                "footprint_iguanadon.stx");
     BR_REQUIRE(pp::footprintTextureLabelForSpecies(pp::DinosaurSpecies::Quetzalcoatlus) == nullptr);
     BR_REQUIRE(pp::speciesFromFootprintTextureLabel("footprint_hunter.stx") == pp::DinosaurSpecies::Unknown);
+    BR_REQUIRE(pp::isHunterFootprintTextureLabel("footprint_hunter.stx"));
+    BR_REQUIRE(!pp::isHunterFootprintTextureLabel("footprint_trex.stx"));
     BR_REQUIRE(pp::speciesFromFootprintTextureLabel("footprint_raptor.stx") == pp::DinosaurSpecies::Unknown);
 
-    // Species-filtered batch emission.
+    // Species-filtered and hunter-filtered batch emission.
+    prints.clear();
     prints.push_back(pp::FieldFootprintEvent{
-        6u, 2u, pp::Point{0.f, 0.f, 0.f}, 0.f, 1.0f, false, pp::DinosaurSpecies::TRex});
+        6u, 2u, pp::Point{0.f, 0.f, 0.f}, 0.f, 1.0f, false, pp::DinosaurSpecies::TRex, false});
     prints.push_back(pp::FieldFootprintEvent{
-        7u, 3u, pp::Point{2.f, 0.f, 0.f}, 0.f, 1.0f, true, pp::DinosaurSpecies::Gastonia});
+        7u, 3u, pp::Point{2.f, 0.f, 0.f}, 0.f, 1.0f, true, pp::DinosaurSpecies::Gastonia, false});
+    prints.push_back(pp::FieldFootprintEvent{
+        8u, 0u, pp::Point{4.f, 0.f, 0.f}, 0.f, 1.0f, true, pp::DinosaurSpecies::Unknown, true});
     BR_REQUIRE(pp::buildFootprintDecalBatchForSpecies(
         prints, pp::DinosaurSpecies::TRex, opts, batch));
     BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
     BR_REQUIRE(pp::buildFootprintDecalBatchForSpecies(
         prints, pp::DinosaurSpecies::Gastonia, opts, batch));
+    BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
+    BR_REQUIRE(batch.vertices[0].u == 1.f);
+    BR_REQUIRE(!pp::buildFootprintDecalBatchForSpecies(
+        prints, pp::DinosaurSpecies::Unknown, opts, batch));
+    BR_REQUIRE(pp::buildHunterFootprintDecalBatch(prints, opts, batch));
     BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
     BR_REQUIRE(batch.vertices[0].u == 1.f);
     BR_REQUIRE(!pp::buildFootprintDecalBatchForSpecies(

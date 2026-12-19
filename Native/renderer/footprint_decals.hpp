@@ -47,6 +47,12 @@ inline DinosaurSpecies speciesFromFootprintTextureLabel(std::string_view lowerLa
     return DinosaurSpecies::Unknown;
 }
 
+inline constexpr const char* kHunterFootprintTextureLabel = "footprint_hunter.stx";
+
+inline bool isHunterFootprintTextureLabel(std::string_view lowerLabel) noexcept {
+    return lowerLabel == kHunterFootprintTextureLabel;
+}
+
 inline constexpr std::size_t kMaxDinosaurSpeciesSlot = 11u;
 
 inline std::size_t footprintSpeciesSlot(DinosaurSpecies species) noexcept {
@@ -82,6 +88,7 @@ inline bool buildFootprintDecalBatchFiltered(const std::vector<FieldFootprintEve
                                              const FootprintDecalBatchOptions& options,
                                              bool filterBySpecies,
                                              DinosaurSpecies speciesFilter,
+                                             bool filterHunterOnly,
                                              DrawBatch& out) {
     out = DrawBatch{};
     if (decals.empty()) {
@@ -112,8 +119,14 @@ inline bool buildFootprintDecalBatchFiltered(const std::vector<FieldFootprintEve
 
     std::size_t emitted = 0u;
     for (const FieldFootprintEvent& fp : decals) {
-        if (filterBySpecies && fp.species != speciesFilter) {
-            continue;
+        if (filterHunterOnly) {
+            if (!fp.isHunter) {
+                continue;
+            }
+        } else if (filterBySpecies) {
+            if (fp.isHunter || fp.species != speciesFilter) {
+                continue;
+            }
         }
         if (!std::isfinite(fp.position.x) || !std::isfinite(fp.position.y) ||
             !std::isfinite(fp.position.z) || !std::isfinite(fp.yawRad) ||
@@ -171,14 +184,22 @@ inline bool buildFootprintDecalBatch(const std::vector<FieldFootprintEvent>& dec
                                      const FootprintDecalBatchOptions& options,
                                      DrawBatch& out) {
     return buildFootprintDecalBatchFiltered(
-        decals, options, false, DinosaurSpecies::Unknown, out);
+        decals, options, false, DinosaurSpecies::Unknown, false, out);
 }
 
 inline bool buildFootprintDecalBatchForSpecies(const std::vector<FieldFootprintEvent>& decals,
                                                DinosaurSpecies species,
                                                const FootprintDecalBatchOptions& options,
                                                DrawBatch& out) {
-    return buildFootprintDecalBatchFiltered(decals, options, true, species, out);
+    return buildFootprintDecalBatchFiltered(
+        decals, options, true, species, false, out);
+}
+
+inline bool buildHunterFootprintDecalBatch(const std::vector<FieldFootprintEvent>& decals,
+                                           const FootprintDecalBatchOptions& options,
+                                           DrawBatch& out) {
+    return buildFootprintDecalBatchFiltered(
+        decals, options, false, DinosaurSpecies::Unknown, true, out);
 }
 
 } // namespace pp

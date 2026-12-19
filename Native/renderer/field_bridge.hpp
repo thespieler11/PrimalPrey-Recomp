@@ -748,9 +748,22 @@ public:
         }
     }
 
+    bool setHunterFootprintDecalSrv(d3d11::ComRef<ID3D11ShaderResourceView> srv) noexcept {
+        if (!srv) {
+            return false;
+        }
+        hunterFootprintDecalSrv_ = std::move(srv);
+        return true;
+    }
+
     void clearFootprintDecalSrv() noexcept {
         footprintDecalSrv_.reset();
+        hunterFootprintDecalSrv_.reset();
         clearFootprintDecalSpeciesSrvs();
+    }
+
+    bool hasHunterFootprintDecalSrv() const noexcept {
+        return static_cast<bool>(hunterFootprintDecalSrv_);
     }
 
     bool hasFootprintDecalSrvForSpecies(DinosaurSpecies species) const noexcept {
@@ -769,7 +782,9 @@ public:
     }
 
     bool hasFootprintDecalSrv() const noexcept {
-        return static_cast<bool>(footprintDecalSrv_) || loadedFootprintDecalSrvCount() > 0u;
+        return static_cast<bool>(footprintDecalSrv_) ||
+               static_cast<bool>(hunterFootprintDecalSrv_) ||
+               loadedFootprintDecalSrvCount() > 0u;
     }
 
     // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
@@ -1155,7 +1170,7 @@ public:
             opts.enableDepthTest = (target.depthTarget != nullptr);
             opts.texture.bound = true;
 
-            if (loadedFootprintDecalSrvCount() == 0u) {
+            if (loadedFootprintDecalSrvCount() == 0u && !hunterFootprintDecalSrv_) {
                 if (!footprintDecalSrv_ ||
                     !runtime_.buildFootprintDecalBatch(opts, footprintBatchScratch_)) {
                     return S_OK;
@@ -1171,8 +1186,13 @@ public:
             }
 
             std::array<bool, kMaxDinosaurSpeciesSlot> present{};
+            bool hasHunter = false;
             for (const FieldFootprintEvent& fp : decals) {
-                present[footprintSpeciesSlot(fp.species)] = true;
+                if (fp.isHunter) {
+                    hasHunter = true;
+                } else {
+                    present[footprintSpeciesSlot(fp.species)] = true;
+                }
             }
 
             HRESULT lastHr = S_OK;
@@ -1199,6 +1219,23 @@ public:
                 ++stats_.footprintDecalDrawCalls;
                 stats_.footprintDecalsSubmitted +=
                     static_cast<std::uint64_t>(footprintBatchScratch_.indices.size() / 6u);
+            }
+            if (hasHunter) {
+                ID3D11ShaderResourceView* hunterSrv =
+                    hunterFootprintDecalSrv_ ? hunterFootprintDecalSrv_.get()
+                                             : footprintDecalSrv_.get();
+                if (hunterSrv &&
+                    runtime_.buildHunterFootprintDecalBatch(opts, footprintBatchScratch_)) {
+                    const HRESULT hr =
+                        submitter.submitBatch(target, footprintBatchScratch_, hunterSrv);
+                    if (FAILED(hr)) {
+                        return hr;
+                    }
+                    lastHr = hr;
+                    ++stats_.footprintDecalDrawCalls;
+                    stats_.footprintDecalsSubmitted +=
+                        static_cast<std::uint64_t>(footprintBatchScratch_.indices.size() / 6u);
+                }
             }
             return lastHr;
         } catch (...) {
@@ -1952,8 +1989,9 @@ public:
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
            << " footprint_srv=" << (hasFootprintDecalSrv() ? 1 : 0)
            << " footprint_species_srvs=" << loadedFootprintDecalSrvCount()
+           << " footprint_hunter_srv=" << (hasHunterFootprintDecalSrv() ? 1 : 0)
 #else
-           << " footprint_srv=0 footprint_species_srvs=0"
+           << " footprint_srv=0 footprint_species_srvs=0 footprint_hunter_srv=0"
 #endif
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
@@ -2198,6 +2236,7 @@ private:
     d3d11::ComRef<ID3D11ShaderResourceView> bloodDropDecalSrv_;
     DrawBatch bloodDropBatchScratch_{};
     d3d11::ComRef<ID3D11ShaderResourceView> footprintDecalSrv_;
+    d3d11::ComRef<ID3D11ShaderResourceView> hunterFootprintDecalSrv_;
     std::array<d3d11::ComRef<ID3D11ShaderResourceView>, kMaxDinosaurSpeciesSlot>
         footprintDecalSpeciesSrvs_{};
     DrawBatch footprintBatchScratch_{};

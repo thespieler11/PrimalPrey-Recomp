@@ -13,7 +13,13 @@ namespace pp {
 
 // Batch-builder options for ground-projected blood-drop decals emitted by
 // SDinosaur::vtable[42] (0x0044F08A..0x0044F148, vt=0x005C1EA4) -> 0x004500F7.
-// The decal pool/quad parameters below remain placeholders until 0x004500F7 is
+// Verified in _local_disasm/helium_extra3.txt (0x004500F7..0x004501C0):
+//   - vt42 passes scale = (actor->scale * bloodDropScale) * rand_range(0.8, 1.2)
+//     (0x0044F11F..0x0044F148; 0x3FE99999A0000000 = 0.8, 0x3FF3333340000000 = 1.2).
+//   - 0x004500F7 adds rand(1.0) jitter (callee 0x42c8e0) to X and Y (0x00450133..0x0045016C).
+//   - When arg0 == 0.0f (0x00450183..0x004501BD), 0x004500F7 computes
+//     u = rand_range(0.5, 1.0); scale = u * u * 2.0 + 1.0 (range [1.5, 3.0], f64[0x5C0EE0] = 1.0).
+// The decal pool/quad parameters below remain placeholders until 0x004501C0+ is
 // added to _local_disasm/.
 struct BloodDropDecalBatchOptions {
     // PLACEHOLDER: pending PrimalPrey.exe parity (0x004500F7 ground lift offset).

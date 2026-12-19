@@ -1577,6 +1577,10 @@ public:
                                             DrawBatch& out) const {
         return pp::buildFootprintDecalBatchForSpecies(footprintDecals_, species, options, out);
     }
+    bool buildHunterFootprintDecalBatch(const FootprintDecalBatchOptions& options,
+                                        DrawBatch& out) const {
+        return pp::buildHunterFootprintDecalBatch(footprintDecals_, options, out);
+    }
     const std::vector<std::string>& missionAdapterWarnings() const noexcept { return adapterWarnings_; }
     HuntSummary summary() const { return session_.has_value() ? session_->summary() : HuntSummary{}; }
 

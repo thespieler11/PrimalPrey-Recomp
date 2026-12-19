@@ -6964,6 +6964,67 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(rtFp.stats().footprintsEmitted == 0u);
     }
 
+    // Verify FieldSession::step emits opt-in hunter dry footprint events (footprint_hunter.stx)
+    // and skips Water and Quicksand surfaces.
+    {
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+
+        pp::FieldSessionConfig cfg{};
+        cfg.player.emitFootstepAudioCues = false;
+        cfg.player.emitHunterFootprints = true;
+        cfg.player.hunterFootprintScale = 0.8f;
+        cfg.player.footstepStrideMeters = 1.0f;
+        cfg.mission.missionId = "hunter_footprint_test";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldSession session(cfg, {});
+        pp::FieldSessionInput in{};
+        in.player.present = true;
+        in.player.footPosition = pp::Point{0.f, 0.f, 0.f};
+        in.player.eyePosition = pp::Point{0.f, 1.7f, 0.f};
+        in.player.aimDirection = pp::Point{1.f, 0.f, 0.f}; // yaw = +pi/2
+        in.player.footstepSurface = pp::PlayerFootstepSurface::Default;
+        const auto s0 = session.step(in, 0.1f, flatGround);
+        FR_REQUIRE(s0.footprints.empty());
+
+        in.player.footPosition = pp::Point{1.2f, 0.f, 0.f};
+        const auto s1 = session.step(in, 0.1f, flatGround);
+        FR_REQUIRE(s1.footprints.size() == 1u);
+        FR_REQUIRE(s1.audioCues.empty());
+        FR_REQUIRE(s1.footprints[0].isHunter);
+        FR_REQUIRE(s1.footprints[0].species == pp::DinosaurSpecies::Unknown);
+        FR_REQUIRE(std::fabs(s1.footprints[0].scale - 0.8f) < 1e-4f);
+        FR_REQUIRE(std::fabs(s1.footprints[0].yawRad - 1.5707963f) < 1e-3f);
+        const bool firstLeft = s1.footprints[0].leftFoot;
+
+        // Second dry step alternates leftFoot.
+        in.player.footPosition = pp::Point{2.4f, 0.f, 0.f};
+        const auto s2 = session.step(in, 0.1f, flatGround);
+        FR_REQUIRE(s2.footprints.size() == 1u);
+        FR_REQUIRE(s2.footprints[0].leftFoot != firstLeft);
+
+        // Water and Quicksand skip hunter footprint decals.
+        in.player.footstepSurface = pp::PlayerFootstepSurface::Water;
+        in.player.footPosition = pp::Point{3.6f, 0.f, 0.f};
+        const auto sWater = session.step(in, 0.1f, flatGround);
+        FR_REQUIRE(sWater.footprints.empty());
+
+        in.player.footstepSurface = pp::PlayerFootstepSurface::Quicksand;
+        in.player.footPosition = pp::Point{4.8f, 0.f, 0.f};
+        const auto sSand = session.step(in, 0.1f, flatGround);
+        FR_REQUIRE(sSand.footprints.empty());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -12715,23 +12715,28 @@ int main(int argc, char** argv) {
                     }
                     std::cout << "blood_drop_srv_loaded=" << (bloodDropSrvLoaded ? 1 : 0) << "\n";
 
-                    // Bind per-species footprint decal STX SRVs from the stock corpus
+                    // Bind per-species and hunter footprint decal STX SRVs from the stock corpus
                     // (0034..0043-footprint_*.stx; Quetzalcoatlus is a flyer with no footprint).
                     // Exact exe footprint decal spawner VA is not yet in _local_disasm/.
                     std::size_t footprintSpeciesSrvsLoaded = 0u;
+                    bool footprintHunterSrvLoaded = false;
                     bool footprintFallbackSrvLoaded = false;
                     for (const StxCorpusEntry& stxEntry : corpus.entries) {
                         const std::string lowerLabel = toLowerAscii(stxEntry.indexLabel);
                         if (lowerLabel.rfind("footprint_", 0u) != 0u) {
                             continue;
                         }
+                        const bool isHunter = pp::isHunterFootprintTextureLabel(lowerLabel);
                         const pp::DinosaurSpecies species =
                             pp::speciesFromFootprintTextureLabel(lowerLabel);
-                        if (species == pp::DinosaurSpecies::Unknown &&
+                        if (isHunter && footprintHunterSrvLoaded) {
+                            continue;
+                        }
+                        if (!isHunter && species == pp::DinosaurSpecies::Unknown &&
                             (footprintFallbackSrvLoaded || footprintSpeciesSrvsLoaded > 0u)) {
                             continue;
                         }
-                        if (species != pp::DinosaurSpecies::Unknown &&
+                        if (!isHunter && species != pp::DinosaurSpecies::Unknown &&
                             fieldBridge->hasFootprintDecalSrvForSpecies(species)) {
                             continue;
                         }
@@ -12741,7 +12746,12 @@ int main(int argc, char** argv) {
                             UploadedStxGpu uploaded =
                                 uploadParsedStxGpu(device.get(), stex, false);
                             if (uploaded.ok && uploaded.srv) {
-                                if (species != pp::DinosaurSpecies::Unknown) {
+                                if (isHunter) {
+                                    if (fieldBridge->setHunterFootprintDecalSrv(
+                                            std::move(uploaded.srv))) {
+                                        footprintHunterSrvLoaded = true;
+                                    }
+                                } else if (species != pp::DinosaurSpecies::Unknown) {
                                     if (fieldBridge->setFootprintDecalSrvForSpecies(
                                             species, std::move(uploaded.srv))) {
                                         ++footprintSpeciesSrvsLoaded;
@@ -12758,7 +12768,9 @@ int main(int argc, char** argv) {
                     }
                     std::cout << "footprint_srv_loaded="
                               << (fieldBridge->hasFootprintDecalSrv() ? 1 : 0)
-                              << " footprint_species_srvs=" << footprintSpeciesSrvsLoaded << "\n";
+                              << " footprint_species_srvs=" << footprintSpeciesSrvsLoaded
+                              << " hunter_footprint_srv_loaded="
+                              << (footprintHunterSrvLoaded ? 1 : 0) << "\n";
 
                     if (opts.walkSeconds.has_value()) {
                         const pp::FieldTickResult finalTick =
