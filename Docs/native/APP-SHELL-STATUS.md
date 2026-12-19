@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5545` (`Run-AppShell.ps1 -Action build -Num 5545`): `Exit=0`, `11.07s`.
-- Full CTest `5546` (`Run-AppShell.ps1 -Action test -Num 5546`): `Exit=0`, `81/81` tests passed (`100%`, `20.54s` elapsed / `20.47s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5550` (`Run-AppShell.ps1 -Action build -Num 5550`): `Exit=0`, `11.08s`.
+- Full CTest `5551` (`Run-AppShell.ps1 -Action test -Num 5551`): `Exit=0`, `81/81` tests passed (`100%`, `21.29s` elapsed / `21.23s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `win32_display.hpp` test verifying `computeWindowRect` fallback order (`monitorWorkArea` -> `monitorBounds` -> `{0,0,w,h}`) and `dedupeDisplayModes` / `chooseClosestDisplayMode` `<16 bpp` rejection under mixed-refresh descriptors.
-2. Add a `menu_nav.hpp` + `shell_controller.hpp` test verifying disabled-item skipping on wrap-around in both directions, rising-edge confirm/cancel resets on blur, and `pauseToggleSuppressed` switching across rebound `Pause`/`Cancel` keys.
-3. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `collectSettingsDiff` / `formatSettingsDiffCompact` parity across every preset switch and full INI round-trip of `game_autoreload`, deadzones, and `setClipPlanes`.
+1. Add a `shell_host_entry.hpp` + `shell_cli_args.hpp` test verifying `--flag=value` vs `--flag value` parity for `--width`/`--height`/`--refresh`/`--mode`/`--fov`/`--fps-cap` and confirming `startupSummary` reports both effective preset and canonical `formatDisplaySummaryLine(...)`.
+2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `buildWeaponSlotPromptHints` / `formatWeaponSlotPromptBar` and `formatShellHudStatusLine` across `KeyboardMouse` and `Gamepad` families when `Pause`/`Cancel` are rebound and `settingsDirty` is toggled.
+3. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying repeated `advanceStage` completion guards, stage-specific failure rollback cues, and `formatShellAudioCueHistory` stability when `setMaxHistory` shrinks after cues are already queued.

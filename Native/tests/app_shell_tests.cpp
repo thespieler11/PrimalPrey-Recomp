@@ -18084,6 +18084,289 @@ void testFrameLimiterHybridBoundariesAndDisplayNonFiniteSanitization() {
     CHECK(approxEq(sanitizeDisplayConfig(clampedAspectHigh).aspectOverride, 6.0f, 1e-5f));
 }
 
+void testWin32DisplayFallbackOrderAndMixedRefreshBppRejection() {
+    using namespace pp::app;
+
+    // 1. computeWindowRect fallback order:
+    //    Windowed: monitorWorkArea -> monitorBounds -> {0, 0, w, h}
+    //    Borderless/Exclusive: monitorBounds -> monitorWorkArea -> {0, 0, w, h}
+    const RectPx invalidRect{100, 100, 100, 200};
+    const RectPx validWork{40, 20, 1960, 1060};   // 1920x1040
+    const RectPx validBounds{0, 0, 1920, 1080};   // 1920x1080
+
+    DisplayConfig winCfg{};
+    winCfg.mode = DisplayMode::Windowed;
+    winCfg.width = 1280;
+    winCfg.height = 720;
+
+    const RectPx rWork = computeWindowRect(winCfg, validWork, validBounds);
+    CHECK(rWork.left == 40 + (1920 - 1280) / 2);
+    CHECK(rWork.top == 20 + (1040 - 720) / 2);
+    CHECK(rWork.width() == 1280);
+    CHECK(rWork.height() == 720);
+
+    const RectPx rBoundsFallback = computeWindowRect(winCfg, invalidRect, validBounds);
+    CHECK(rBoundsFallback.left == (1920 - 1280) / 2);
+    CHECK(rBoundsFallback.top == (1080 - 720) / 2);
+    CHECK(rBoundsFallback.width() == 1280);
+    CHECK(rBoundsFallback.height() == 720);
+
+    const RectPx rZeroFallback = computeWindowRect(winCfg, invalidRect, invalidRect);
+    CHECK(rZeroFallback.left == 0);
+    CHECK(rZeroFallback.top == 0);
+    CHECK(rZeroFallback.right == 1280);
+    CHECK(rZeroFallback.bottom == 720);
+
+    for (DisplayMode fullMode : {DisplayMode::BorderlessFullscreen, DisplayMode::ExclusiveFullscreen}) {
+        DisplayConfig fullCfg = winCfg;
+        fullCfg.mode = fullMode;
+
+        const RectPx fBounds = computeWindowRect(fullCfg, validWork, validBounds);
+        CHECK(fBounds.left == validBounds.left && fBounds.top == validBounds.top);
+        CHECK(fBounds.right == validBounds.right && fBounds.bottom == validBounds.bottom);
+
+        const RectPx fWork = computeWindowRect(fullCfg, validWork, invalidRect);
+        CHECK(fWork.left == validWork.left && fWork.top == validWork.top);
+        CHECK(fWork.right == validWork.right && fWork.bottom == validWork.bottom);
+
+        const RectPx fZero = computeWindowRect(fullCfg, invalidRect, invalidRect);
+        CHECK(fZero.left == 0 && fZero.top == 0);
+        CHECK(fZero.right == 1280 && fZero.bottom == 720);
+    }
+
+    // 2. dedupeDisplayModes & chooseClosestDisplayMode reject <16 bpp under mixed refresh descriptors.
+    std::vector<DisplayModeDesc> rawModes = {
+        {1920, 1080, 144, 8},   // rejected (<16 bpp)
+        {1920, 1080, 144, 15},  // rejected (<16 bpp)
+        {1920, 1080, 144, 16},  // valid, lower bpp
+        {1920, 1080, 144, 32},  // valid, wins dedupe
+        {1920, 1080, 60, 24},
+        {1920, 1080, 240, 32},
+        {1280, 720, 0, 32},     // rejected (0 Hz)
+        {0, 720, 60, 32},       // rejected (0 width)
+        {1280, 0, 60, 32},      // rejected (0 height)
+        {1280, 720, 120, 32},
+        {1280, 720, 120, 16},
+    };
+    const auto deduped = dedupeDisplayModes(rawModes);
+    CHECK(deduped.size() == 4u);
+    CHECK(deduped[0] == (DisplayModeDesc{1280, 720, 120, 32}));
+    CHECK(deduped[1] == (DisplayModeDesc{1920, 1080, 60, 24}));
+    CHECK(deduped[2] == (DisplayModeDesc{1920, 1080, 144, 32}));
+    CHECK(deduped[3] == (DisplayModeDesc{1920, 1080, 240, 32}));
+
+    // All <16 bpp returns false.
+    DisplayModeDesc best{};
+    const std::vector<DisplayModeDesc> lowBppOnly = {
+        {1920, 1080, 60, 8},
+        {1920, 1080, 144, 15},
+    };
+    CHECK(!chooseClosestDisplayMode(lowBppOnly, 1920, 1080, 144, best));
+
+    // Exact resolution beats closer refresh on different resolution; higher Hz breaks equal refresh distance.
+    CHECK(chooseClosestDisplayMode(rawModes, 1920, 1080, 192, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 240, 32}));
+    CHECK(chooseClosestDisplayMode(deduped, 1920, 1080, 120, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 144, 32}));
+
+    // 3. Win32WindowPump WM_SIZE minimize -> WM_DISPLAYCHANGE -> restore behavior.
+    Win32WindowPump pump;
+    auto packSize = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+    };
+    const auto minRes = pump.dispatchMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+    CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+    const auto dispRes = pump.dispatchMessage(
+        win32_window_msg::kDisplayChange, 32, packSize(2560, 1440));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+    CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+    const auto restoreRes = pump.dispatchMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1920, 1080));
+    CHECK(restoreRes.handled && restoreRes.sizeChanged && !restoreRes.minimized);
+    CHECK(restoreRes.width == 1920 && restoreRes.height == 1080);
+}
+
+void testMenuNavDisabledWrapBlurAndPauseCancelRebindSuppression() {
+    using namespace pp::app;
+
+    // 1. Disabled-item skipping on wrap-around in both directions.
+    MenuNavigator nav({
+        {"a", "A", false},
+        {"b", "B", true},
+        {"c", "C", false},
+        {"d", "D", false},
+        {"e", "E", true},
+        {"f", "F", false},
+    });
+    CHECK(nav.selectedIndex() == 1);
+    CHECK(nav.moveNext());
+    CHECK(nav.selectedIndex() == 4);
+    CHECK(nav.moveNext()); // wraps past f, a to b
+    CHECK(nav.selectedIndex() == 1);
+    CHECK(nav.movePrev()); // wraps past a, f to e
+    CHECK(nav.selectedIndex() == 4);
+    CHECK(nav.movePrev()); // skips d, c to b
+    CHECK(nav.selectedIndex() == 1);
+
+    // Disabling current item auto-advances to next enabled; disabling all clears selection.
+    CHECK(nav.setItemEnabled(1, false));
+    CHECK(nav.selectedIndex() == 4);
+    CHECK(nav.setItemEnabled(4, false));
+    CHECK(nav.selectedIndex() == -1);
+    CHECK(!nav.moveNext());
+    CHECK(!nav.movePrev());
+
+    // 2. MenuNavEdgeTracker rising-edge confirm/cancel resets on blur.
+    ActionBindingTable binds;
+    MenuNavEdgeTracker tracker;
+    RawFrameInput held{};
+    held.focused = true;
+    held.setKey(AppKey::Enter, true);
+    held.setKey(AppKey::Escape, true);
+    MenuNavInput first = tracker.sample(held, binds);
+    CHECK(first.confirmPressed);
+    CHECK(first.cancelPressed);
+
+    // Held while focused -> no repeat edges.
+    MenuNavInput second = tracker.sample(held, binds);
+    CHECK(!second.confirmPressed);
+    CHECK(!second.cancelPressed);
+
+    // Blur clears edge state -> refocus emits fresh rising edges.
+    RawFrameInput blurred = held;
+    blurred.focused = false;
+    MenuNavInput duringBlur = tracker.sample(blurred, binds);
+    CHECK(!duringBlur.confirmPressed);
+    CHECK(!duringBlur.cancelPressed);
+
+    MenuNavInput refocused = tracker.sample(held, binds);
+    CHECK(refocused.confirmPressed);
+    CHECK(refocused.cancelPressed);
+
+    // 3. ShellController pauseToggleSuppressed across rebound Pause/Cancel keys.
+    ShellController ctrl;
+    ContractCatalogEntry c{};
+    c.selection.contractId = "rebind_suppress";
+    c.selection.title = "Rebind Suppress";
+    c.selection.zoneFile = "test.zon";
+    ctrl.setCatalog({c});
+    CHECK(ctrl.selectCatalogContractByIndex(0));
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+
+    // Default bindings share Escape between Pause and Cancel.
+    CHECK(ctrl.pauseAndCancelShareBinding());
+    CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.activateMenuItemId("settings"));
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(ctrl.shouldSuppressPauseToggle());
+
+    // Rebind Pause to F (distinct from Cancel=Escape).
+    ctrl.shell().controls().bindings().bindKey(AppAction::Pause, AppKey::F, false);
+    ctrl.shell().controls().bindings().bindKey(AppAction::Pause, AppKey::None, true);
+    ctrl.shell().controls().bindings().bindPad(AppAction::Pause, AppPadBtn::Start);
+    ctrl.shell().controls().bindings().bindPad(AppAction::Cancel, AppPadBtn::East);
+    CHECK(!ctrl.pauseAndCancelShareBinding());
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    RawFrameInput pauseOnly{};
+    pauseOnly.focused = true;
+    pauseOnly.setKey(AppKey::F, true);
+    const auto repPause = ctrl.advanceFrame(1.0 / 60.0, pauseOnly, noop);
+    CHECK(repPause.pauseToggleSuppressed);
+    CHECK(!repPause.cancelled);
+    CHECK(ctrl.isSettingsOpen());
+    CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+
+    // Distinct Cancel key (Escape) closes settings overlay without unpausing.
+    RawFrameInput cancelOnly{};
+    cancelOnly.focused = true;
+    cancelOnly.setKey(AppKey::Escape, true);
+    const auto repCancel = ctrl.advanceFrame(1.0 / 60.0, cancelOnly, noop);
+    CHECK(repCancel.pauseToggleSuppressed);
+    CHECK(repCancel.cancelled);
+    CHECK(!ctrl.isSettingsOpen());
+    CHECK(ctrl.shell().router().state() == AppState::PauseMenu);
+    CHECK(!ctrl.shouldSuppressPauseToggle());
+}
+
+void testSettingsPresetsDiffParityAndIniRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model;
+    model.syncFromShell(shell);
+    CHECK(collectSettingsDiff(model).empty());
+    CHECK(formatSettingsDiff(model).empty());
+    CHECK(formatSettingsDiffCompact(model).empty());
+
+    // 1. Preset switch diff parity across Default -> HighRefreshCompetitive -> ControllerCouch -> Default.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    const auto compEntries = collectSettingsDiff(model);
+    CHECK(!compEntries.empty());
+    const std::string compFull = formatSettingsDiff(model);
+    const std::string compCompact = formatSettingsDiffCompact(model, 3);
+    const std::string compZero = formatSettingsDiffCompact(model, 0);
+    CHECK(compFull.find("display.refresh_hz") != std::string::npos);
+    CHECK(compFull.find("display.vsync") != std::string::npos);
+    CHECK(compFull.find("display.cl_fov") != std::string::npos);
+    CHECK(compFull.find("input.game_autoreload") != std::string::npos);
+    CHECK(compCompact.find("display.refresh_hz:") != std::string::npos);
+    if (compEntries.size() > 3u) {
+        CHECK(compCompact.find("(+" + std::to_string(compEntries.size() - 3u) + " more)") != std::string::npos);
+    }
+    CHECK(compZero == std::to_string(compEntries.size()) + " changes");
+    CHECK(model.diffSummaryLine(3) == compCompact);
+
+    // Commit HighRefreshCompetitive, then switch to ControllerCouch so autoReload diff is also exercised.
+    CHECK(model.apply(shell));
+    CHECK(collectSettingsDiff(model).empty());
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    const auto couchEntries = collectSettingsDiff(model);
+    CHECK(!couchEntries.empty());
+    const std::string couchFull = formatSettingsDiff(model);
+    CHECK(couchFull.find("input.move_deadzone") != std::string::npos);
+    CHECK(couchFull.find("input.look_deadzone") != std::string::npos);
+    CHECK(couchFull.find("input.toggle_crouch") != std::string::npos);
+    CHECK(couchFull.find("input.toggle_sprint") != std::string::npos);
+    CHECK(couchFull.find("input.game_autoreload") != std::string::npos);
+
+    // Apply ControllerCouch, then switch back to Default and confirm diff is non-empty and reverts cleanly.
+    CHECK(model.apply(shell));
+    CHECK(collectSettingsDiff(model).empty());
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(!collectSettingsDiff(model).empty());
+    model.revert();
+    CHECK(collectSettingsDiff(model).empty());
+
+    // 2. Full INI round-trip of game_autoreload, deadzones, and setClipPlanes.
+    model.setAutoReload(false);
+    model.setDeadzones(0.22f, 0.19f);
+    model.setClipPlanes(0.25f, 8500.0f);
+    CHECK(model.apply(shell));
+
+    const AppSettings captured = captureSettings(shell);
+    const std::string ini = serializeAppSettings(captured);
+    CHECK(ini.find("game_autoreload=false") != std::string::npos);
+    CHECK(ini.find("moveDeadzone=") != std::string::npos);
+    CHECK(ini.find("lookDeadzone=") != std::string::npos);
+    CHECK(ini.find("nearClip=") != std::string::npos);
+    CHECK(ini.find("farClip=") != std::string::npos);
+
+    AppSettings parsed{};
+    const AppSettingsParseResult pr = parseAppSettings(ini, parsed);
+    CHECK(pr.ok);
+    CHECK(pr.malformedLines == 0);
+    CHECK(!parsed.sensitivity.autoReload);
+    CHECK(approxEq(parsed.sensitivity.moveDeadzone, 0.22f, 1e-4f));
+    CHECK(approxEq(parsed.sensitivity.lookDeadzone, 0.19f, 1e-4f));
+    CHECK(approxEq(parsed.display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(parsed.display.farClip, 8500.0f, 1e-2f));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -18271,6 +18554,9 @@ int main(int argc, char** argv) {
             testWin32RawMouseFlagsDisplayDpiLiveHuntAndCloseShutdown();
             testContractCatalogFiltersAndCardFormattingEdgeCases();
             testFrameLimiterHybridBoundariesAndDisplayNonFiniteSanitization();
+            testWin32DisplayFallbackOrderAndMixedRefreshBppRejection();
+            testMenuNavDisabledWrapBlurAndPauseCancelRebindSuppression();
+            testSettingsPresetsDiffParityAndIniRoundTrip();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
