@@ -1869,4 +1869,44 @@ inline ScreenViewModel buildLayoutsDiffView(
     return vm;
 }
 
+// Unified renderer-agnostic diff overview combining `set`, `bind`, and `layout`
+// differences with section counts and tagged rows.
+inline ScreenViewModel buildConfigDiffSummaryView(
+    const std::vector<CvarDiffEntry>& settingDiffs,
+    const std::vector<ControlBindDiffEntry>& bindDiffs,
+    const std::vector<LayoutDiffEntry>& layoutDiffs,
+    std::string_view title = "Config Differences") {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "config_diff";
+    vm.title = hasNonWhitespace(title) ? std::string(title)
+                                       : std::string("Config Differences");
+
+    const ScreenViewModel setVm = buildCvarsDiffView(settingDiffs);
+    const ScreenViewModel bindVm = buildControlsDiffView(bindDiffs);
+    const ScreenViewModel layoutVm = buildLayoutsDiffView(layoutDiffs);
+
+    auto appendTagged = [&](const ScreenViewModel& sectionVm,
+                            std::string_view prefix,
+                            std::string_view tag) {
+        for (const auto& src : sectionVm.rows) {
+            ScreenRow row = src;
+            row.id = std::string(prefix) + ":" + src.id;
+            row.title = std::string(tag) + " " + src.title;
+            vm.rows.push_back(std::move(row));
+        }
+    };
+    appendTagged(setVm, "set", "[Set]");
+    appendTagged(bindVm, "bind", "[Bind]");
+    appendTagged(layoutVm, "layout", "[Layout]");
+
+    vm.summaryLines.push_back("Total: " + std::to_string(vm.rows.size()));
+    vm.summaryLines.push_back("Settings: " + std::to_string(setVm.rows.size()) +
+                              ", Binds: " + std::to_string(bindVm.rows.size()) +
+                              ", Layouts: " + std::to_string(layoutVm.rows.size()));
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
 } // namespace pp::ui

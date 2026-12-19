@@ -9416,6 +9416,152 @@ void testBindAndLayoutDiffMerge() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testUnifiedConfigDiffMerge() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const auto tmpDir = std::filesystem::temp_directory_path() / "pp_unified_config_diff_merge";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+
+    // 1. GameConfig::diff() and GameConfig::merge()
+    GameConfig base;
+    {
+        pp::ScriptEntry commentEntry;
+        commentEntry.kind = pp::ScriptKind::comment;
+        commentEntry.line = 1u;
+        commentEntry.comment = "// header comment";
+        base.script.entries.push_back(std::move(commentEntry));
+    }
+    base.setFov(90);
+    base.setHudEnabled(true);
+    base.setBind("W", "+forward", "");
+    base.setBind("SPACE", "+jump", "");
+    base.setLayout("s", "screen:mainmenu", "mainmenu.scr", false);
+    base.setLayout("s", "gameinfo", "screens.scr:missionstartdialog", false);
+
+    GameConfig other;
+    other.setFov(105);               // changed
+    other.setHudEnabled(true);       // unchanged
+    other.setShowWindEnabled(true);  // added
+    other.setBind("W", "+forward", "");
+    other.setBind("E", "+use", "");  // added
+    other.setBind("SPACE", "+crouch", ""); // changed
+    other.setLayout("s", "screen:mainmenu", "mainmenu.scr", false);
+    other.setLayout("h", "gameinfo", "screens.scr:missionstartdialog", false); // changed
+    other.setLayout("s", "screen:credit_screen", "screens.scr:credits", false); // added
+
+    const auto diff = base.diff(other);
+    pp::require(!diff.empty(), "unified diff should be non-empty");
+    pp::require(diff.settings.size() == 2u, "diff.settings should have cl_fov and cl_showwind");
+    pp::require(diff.binds.size() == 2u, "diff.binds should have E and SPACE");
+    pp::require(diff.layouts.size() == 2u, "diff.layouts should have gameinfo and credit_screen");
+    pp::require(diff.totalCount() == 6u, "diff.totalCount should be 6");
+
+    // Merge without overwriting existing keys.
+    GameConfig noOverwrite = base;
+    const auto statsNoOw = noOverwrite.merge(other, false);
+    pp::require(statsNoOw.settingsMerged == 1u &&
+                    statsNoOw.bindsMerged == 1u &&
+                    statsNoOw.layoutsMerged == 1u &&
+                    statsNoOw.total() == 3u,
+                "merge(overwriteExisting=false) should only insert missing entries");
+    pp::require(noOverwrite.fov() == 90, "existing cl_fov preserved");
+    pp::require(noOverwrite.showWindEnabled() == 1, "missing cl_showwind inserted");
+    pp::require(noOverwrite.bindForKey("SPACE")->primaryCommand == "+jump",
+                "existing SPACE bind preserved");
+    pp::require(noOverwrite.bindForKey("E")->primaryCommand == "+use",
+                "missing E bind inserted");
+    pp::require(noOverwrite.layoutForTarget("gameinfo")->mode == "s",
+                "existing gameinfo layout preserved");
+    pp::require(noOverwrite.layoutForTarget("screen:credit_screen").has_value(),
+                "missing credit_screen layout inserted");
+    pp::require(!noOverwrite.script.entries.empty() &&
+                    noOverwrite.script.entries.front().kind == pp::ScriptKind::comment &&
+                    noOverwrite.script.entries.front().comment == "// header comment",
+                "comment entry preserved after merge");
+
+    // Merge with overwriting existing keys.
+    GameConfig withOverwrite = base;
+    const auto statsOw = withOverwrite.merge(other, true);
+    pp::require(statsOw.settingsMerged == 2u &&
+                    statsOw.bindsMerged == 2u &&
+                    statsOw.layoutsMerged == 2u &&
+                    statsOw.total() == 6u,
+                "merge(overwriteExisting=true) should insert and update all diffs");
+    pp::require(withOverwrite.diff(other).empty(),
+                "after merge(overwriteExisting=true), configs should have no diff");
+
+    // 2. MenuController unified diff view models & merge actions with tracing.
+    SandboxRoot root = SandboxRoot::fromPath(tmpDir);
+    SandboxProfileStore store(root);
+    store.saveConfig(base);
+
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    const auto unifiedVm = ctrl.buildConfigDiffViewModel(other);
+    pp::require(unifiedVm.screenKey == "config_diff" &&
+                    unifiedVm.title == "Config Differences" &&
+                    unifiedVm.rows.size() == 6u,
+                "buildConfigDiffViewModel returns 6 tagged rows");
+    pp::require(unifiedVm.findRow("set:cl_fov") != nullptr &&
+                    unifiedVm.findRow("set:cl_fov")->title == "[Set] cl_fov" &&
+                    unifiedVm.findRow("bind:SPACE") != nullptr &&
+                    unifiedVm.findRow("bind:SPACE")->title == "[Bind] SPACE" &&
+                    unifiedVm.findRow("layout:gameinfo") != nullptr &&
+                    unifiedVm.findRow("layout:gameinfo")->title == "[Layout] gameinfo",
+                "buildConfigDiffViewModel tags rows by section");
+    pp::require(unifiedVm.summaryLines.size() == 2u &&
+                    unifiedVm.summaryLines[0] == "Total: 6" &&
+                    unifiedVm.summaryLines[1] == "Settings: 2, Binds: 2, Layouts: 2",
+                "buildConfigDiffViewModel summary counts match");
+
+    const auto defVm = ctrl.buildConfigDefaultsDiffViewModel();
+    pp::require(defVm.screenKey == "config_diff" &&
+                    defVm.title == "Config Differences From Defaults" &&
+                    !defVm.rows.empty(),
+                "buildConfigDefaultsDiffViewModel returns defaults diff");
+    for (const auto& row : defVm.rows) {
+        pp::require(row.id.rfind("bind:", 0) != 0,
+                    "buildConfigDefaultsDiffViewModel leaves unverified bind defaults empty");
+    }
+
+    // Individual merge helpers with overwriteExisting=false.
+    pp::require(ctrl.mergeSettingsFromConfig(other, false).ok, "mergeSettingsFromConfig succeeds");
+    pp::require(ctrl.mergeBindsFromConfig(other, false).ok, "mergeBindsFromConfig succeeds");
+    pp::require(ctrl.mergeLayoutsFromConfig(other, false).ok, "mergeLayoutsFromConfig succeeds");
+    const auto afterPartial = store.loadConfig();
+    pp::require(afterPartial.fov() == 90 && afterPartial.showWindEnabled() == 1,
+                "mergeSettingsFromConfig(false) keeps cl_fov and adds cl_showwind");
+    pp::require(afterPartial.bindForKey("E").has_value() &&
+                    afterPartial.bindForKey("SPACE")->primaryCommand == "+jump",
+                "mergeBindsFromConfig(false) adds E and keeps SPACE");
+    pp::require(afterPartial.layoutForTarget("screen:credit_screen").has_value() &&
+                    afterPartial.layoutForTarget("gameinfo")->mode == "s",
+                "mergeLayoutsFromConfig(false) adds credit_screen and keeps gameinfo");
+
+    // Atomic full merge with overwriteExisting=true.
+    pp::require(ctrl.mergeConfigFrom(other, true).ok, "mergeConfigFrom succeeds");
+    pp::require(store.loadConfig().diff(other).empty(),
+                "mergeConfigFrom(true) brings sandbox config.cfg in sync");
+    pp::require(trace.entries().size() == 4u && trace.failureCount() == 0u,
+                "all four merge actions recorded in trace with no failures");
+
+    // Corrupt config.cfg fallback for diff view model and failure trace on merge.
+    root.writeTextFileAtomic(root.resolveChild(kConfigFileName), "set \"broken\n");
+    const auto corruptVm = ctrl.buildConfigDiffViewModel(other);
+    pp::require(corruptVm.screenKey == "config_diff" && !corruptVm.rows.empty(),
+                "buildConfigDiffViewModel falls back cleanly on corrupt config.cfg");
+    const auto failRes = ctrl.mergeConfigFrom(other, true);
+    pp::require(!failRes.ok && trace.failureCount() == 1u,
+                "mergeConfigFrom fails and records trace on corrupt config.cfg");
+
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9502,6 +9648,7 @@ int main(int argc, char** argv) {
         testSetRenameSwapToggleReplaceAndCvarsScope();
         testSetDiffMergeKindFilterAndResetSetting();
         testBindAndLayoutDiffMerge();
+        testUnifiedConfigDiffMerge();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -891,6 +891,108 @@ public:
         return buildLayoutsDiffView(diffLayoutsWithDefaults(), "Layout Differences From Defaults");
     }
 
+    // Builds a unified diff view model across `set`, `bind`, and `layout` records
+    // between sandbox config.cfg and <other>.
+    ScreenViewModel buildConfigDiffViewModel(
+        const profile::GameConfig& other,
+        std::string_view title = "Config Differences") const {
+        return buildConfigDiffSummaryView(diffSettingsWithConfig(other),
+                                          diffBindsWithConfig(other),
+                                          diffLayoutsWithConfig(other),
+                                          title);
+    }
+
+    // Builds a unified diff view model comparing verified cvar defaults and
+    // authentic layout defaults (kAuthenticLayouts) against sandbox config.cfg.
+    // Default keybind presets are not yet verified from disassembly, so bind
+    // diffs remain empty.
+    ScreenViewModel buildConfigDefaultsDiffViewModel() const {
+        return buildConfigDiffSummaryView(diffSettingsWithDefaults(),
+                                          {},
+                                          diffLayoutsWithDefaults(),
+                                          "Config Differences From Defaults");
+    }
+
+    // Merges active (last-wins) `set` records from <source> into sandbox config.cfg.
+    TransitionResult mergeSettingsFromConfig(const profile::GameConfig& source,
+                                             bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        std::size_t merged = 0;
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            merged = cfg.mergeSettings(source, overwriteExisting);
+            if (merged > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "merge_settings", {}, ex.what());
+        }
+        lastStatus_ = "Merged " + std::to_string(merged) + " setting(s)";
+        recordTrace(cur, cur, "merge_settings", std::to_string(merged), true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Merges active (last-wins) `bind` records from <source> into sandbox config.cfg.
+    TransitionResult mergeBindsFromConfig(const profile::GameConfig& source,
+                                          bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        std::size_t merged = 0;
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            merged = cfg.mergeBinds(source, overwriteExisting);
+            if (merged > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "merge_binds", {}, ex.what());
+        }
+        lastStatus_ = "Merged " + std::to_string(merged) + " bind(s)";
+        recordTrace(cur, cur, "merge_binds", std::to_string(merged), true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Merges active (last-wins) `layout` records from <source> into sandbox config.cfg.
+    TransitionResult mergeLayoutsFromConfig(const profile::GameConfig& source,
+                                            bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        std::size_t merged = 0;
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            merged = cfg.mergeLayouts(source, overwriteExisting);
+            if (merged > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "merge_layouts", {}, ex.what());
+        }
+        lastStatus_ = "Merged " + std::to_string(merged) + " layout(s)";
+        recordTrace(cur, cur, "merge_layouts", std::to_string(merged), true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Atomically merges active (last-wins) `set`, `bind`, and `layout` records
+    // from <source> into sandbox config.cfg in a single load/save cycle.
+    TransitionResult mergeConfigFrom(const profile::GameConfig& source,
+                                     bool overwriteExisting = true) {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig::ConfigMergeStats stats;
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            stats = cfg.merge(source, overwriteExisting);
+            if (stats.total() > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "merge_config", {}, ex.what());
+        }
+        lastStatus_ = "Merged " + std::to_string(stats.total()) + " config entry(ies) (" +
+                      std::to_string(stats.settingsMerged) + " set, " +
+                      std::to_string(stats.bindsMerged) + " bind, " +
+                      std::to_string(stats.layoutsMerged) + " layout)";
+        recordTrace(cur, cur, "merge_config", std::to_string(stats.total()), true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
     // `bind`, `layout`, and other `set` records.
     TransitionResult setSetting(std::string_view key, std::string_view value) {

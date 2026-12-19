@@ -2468,6 +2468,48 @@ struct GameConfig {
     std::size_t mergeLayouts(const GameConfig& source, bool overwriteExisting = true) {
         return mergeLayoutRecords(script, source.script, overwriteExisting);
     }
+
+    struct ConfigDiff {
+        std::vector<SetDiffEntry> settings;
+        std::vector<BindDiffEntry> binds;
+        std::vector<LayoutDiffEntry> layouts;
+
+        bool empty() const noexcept {
+            return settings.empty() && binds.empty() && layouts.empty();
+        }
+        std::size_t totalCount() const noexcept {
+            return settings.size() + binds.size() + layouts.size();
+        }
+    };
+
+    struct ConfigMergeStats {
+        std::size_t settingsMerged = 0;
+        std::size_t bindsMerged = 0;
+        std::size_t layoutsMerged = 0;
+
+        std::size_t total() const noexcept {
+            return settingsMerged + bindsMerged + layoutsMerged;
+        }
+    };
+
+    // Computes sorted last-wins differences across `set`, `bind`, and `layout` records.
+    ConfigDiff diff(const GameConfig& other) const {
+        ConfigDiff result;
+        result.settings = diffSettings(other);
+        result.binds = diffBinds(other);
+        result.layouts = diffLayouts(other);
+        return result;
+    }
+
+    // Merges active (last-wins) `set`, `bind`, and `layout` records from <source>
+    // into this config while preserving comments and unrelated entries.
+    ConfigMergeStats merge(const GameConfig& source, bool overwriteExisting = true) {
+        ConfigMergeStats stats;
+        stats.settingsMerged = mergeSettings(source, overwriteExisting);
+        stats.bindsMerged = mergeBinds(source, overwriteExisting);
+        stats.layoutsMerged = mergeLayouts(source, overwriteExisting);
+        return stats;
+    }
 };
 
 class SandboxProfileStore {
