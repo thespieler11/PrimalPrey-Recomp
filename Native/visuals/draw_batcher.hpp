@@ -131,6 +131,7 @@ inline DrawStateDiff computeDrawStateDiff(const DrawQueueItem& prev,
     diff.fogChanged = next.fogEnabled != prev.fogEnabled;
     diff.lightChanged = next.lightEnabled != prev.lightEnabled;
     diff.materialChanged = next.sortKey.value != prev.sortKey.value ||
+                           next.drawState.vertexColor != prev.drawState.vertexColor ||
                            diff.fogChanged || diff.lightChanged ||
                            diff.blendChanged || diff.alphaChanged ||
                            diff.depthChanged || diff.addressChanged ||
@@ -1432,6 +1433,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixFloatQ(qh, item.drawState.alphaReference);
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.depth));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.cull));
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.vertexColor));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressU));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressV));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.filter));
@@ -1689,6 +1691,8 @@ struct SubmissionInvariantReport {
                 static_cast<std::uint8_t>(DepthMode::Disabled) ||
             static_cast<std::uint8_t>(item.drawState.cull) >
                 static_cast<std::uint8_t>(CullMode::Front) ||
+            static_cast<std::uint8_t>(item.drawState.vertexColor) >
+                static_cast<std::uint8_t>(VertexColorMode::AlphaOnly) ||
             static_cast<std::uint8_t>(item.drawState.addressU) >
                 static_cast<std::uint8_t>(AddressMode::Clamp) ||
             static_cast<std::uint8_t>(item.drawState.addressV) >
@@ -1831,8 +1835,13 @@ struct SubmissionInvariantReport {
         submission.frame.anim.dinoBlendWeight > 1.0f ||
         static_cast<std::uint8_t>(submission.frame.anim.dinoState) >
             static_cast<std::uint8_t>(DinoAnimState::Death) ||
+        (submission.frame.anim.dinoTerminalDeath &&
+         submission.frame.anim.dinoState != DinoAnimState::Death) ||
         static_cast<std::uint8_t>(submission.frame.anim.weaponState) >
             static_cast<std::uint8_t>(WeaponAnimState::Lower) ||
+        (submission.frame.anim.weaponBusy !=
+         (submission.frame.anim.weaponState != WeaponAnimState::Idle &&
+          !submission.frame.anim.weaponLowered)) ||
         !std::isfinite(submission.frame.anim.weaponNormalizedTime) ||
         submission.frame.anim.weaponNormalizedTime < 0.0f ||
         submission.frame.anim.weaponNormalizedTime > 1.0f) {

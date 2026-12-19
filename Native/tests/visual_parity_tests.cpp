@@ -8812,6 +8812,47 @@ void testValidateVisualSubmissionSynthetic() {
             badFilter.sortedItems[0].drawState.filter = static_cast<pp::FilterMode>(99u);
             check(validateVisualSubmission(badFilter).has(SubmissionInvariantIssue::NonFiniteDrawItem),
                   "validator rejects out-of-range drawState.filter");
+
+            VisualDrawSubmission badVertexColor = valid;
+            badVertexColor.sortedItems[0].drawState.vertexColor =
+                static_cast<pp::VertexColorMode>(99u);
+            check(validateVisualSubmission(badVertexColor).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.vertexColor");
+
+            VisualDrawSubmission diffVertexColor = valid;
+            diffVertexColor.sortedItems[0].drawState.vertexColor =
+                (valid.sortedItems[0].drawState.vertexColor == pp::VertexColorMode::ModulateRgb)
+                    ? pp::VertexColorMode::Ignore
+                    : pp::VertexColorMode::ModulateRgb;
+            check(computeDrawStateDiff(valid.sortedItems[0], diffVertexColor.sortedItems[0]).materialChanged,
+                  "computeDrawStateDiff flags materialChanged on vertexColor change");
+            check(!(computeSubmissionDigest(valid) == computeSubmissionDigest(diffVertexColor)),
+                  "computeSubmissionDigest includes drawState.vertexColor");
+        }
+
+        {
+            VisualDrawSubmission badTerminalDeath = valid;
+            badTerminalDeath.frame.anim.dinoState = DinoAnimState::Idle;
+            badTerminalDeath.frame.anim.dinoTerminalDeath = true;
+            check(validateVisualSubmission(badTerminalDeath)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects dinoTerminalDeath when dinoState is not Death");
+
+            VisualDrawSubmission badWeaponBusy = valid;
+            badWeaponBusy.frame.anim.weaponState = WeaponAnimState::Idle;
+            badWeaponBusy.frame.anim.weaponLowered = false;
+            badWeaponBusy.frame.anim.weaponBusy = true;
+            check(validateVisualSubmission(badWeaponBusy)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects weaponBusy when weaponState is Idle");
+
+            VisualDrawSubmission badWeaponLoweredBusy = valid;
+            badWeaponLoweredBusy.frame.anim.weaponState = WeaponAnimState::Fire;
+            badWeaponLoweredBusy.frame.anim.weaponLowered = true;
+            badWeaponLoweredBusy.frame.anim.weaponBusy = true;
+            check(validateVisualSubmission(badWeaponLoweredBusy)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects weaponBusy when weaponLowered is true");
         }
 
         {
