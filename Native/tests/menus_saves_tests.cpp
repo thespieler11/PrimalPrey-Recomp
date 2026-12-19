@@ -17486,6 +17486,60 @@ static void testScreenModelsIdTrimAndDiffFormatParity() {
                 "screen-diff-fmt: buildLayoutsDiffView omits dangling space and falls back to baseLayout screenRef");
 }
 
+static void testScreenModelsControlDiffAndStoreLockReasonParity() {
+    using namespace pp::ui;
+
+    // 1. buildLoadoutStoreView uses trimmed item id in unaffordable lockReason.
+    CareerCatalog cat;
+    StoreItem w;
+    w.kind = StoreItem::Kind::Weapon;
+    w.id = "  HeavyRifle \t";
+    w.displayName = "Heavy Rifle";
+    w.price = 1000;
+    w.baseEpisode = 1;
+    w.subEpisode = 1;
+    cat.weapons.push_back(w);
+
+    CareerFlow flow;
+    HunterProfileState p;
+    p.name = "Alex";
+    p.credits = 100;
+    pp::require(flow.selectProfile(p).ok, "ctrl-diff-parity: selectProfile");
+
+    const ScreenViewModel loadoutVm = buildLoadoutStoreView(flow, cat);
+    const ScreenRow* row = loadoutVm.findRow("HeavyRifle");
+    pp::require(row != nullptr && row->locked &&
+                    row->lockReason == "HeavyRifle will cost 1000 Credits.",
+                "ctrl-diff-parity: buildLoadoutStoreView trims item id in lockReason");
+
+    // 2. buildControlsDiffView resolves secondaryCommand label on Added/Removed/Changed
+    //    and falls back to baseBind label on Changed when otherBind has no authentic label.
+    ControlBindDiffEntry addedSecondary;
+    addedSecondary.key = "r";
+    addedSecondary.otherBind = ActiveControlBind{"r", "  custom_cmd  ", "  reload  "};
+
+    ControlBindDiffEntry removedSecondary;
+    removedSecondary.key = "c";
+    removedSecondary.baseBind = ActiveControlBind{"c", "   ", "  crouch  "};
+
+    ControlBindDiffEntry changedFallback;
+    changedFallback.key = "b";
+    changedFallback.baseBind = ActiveControlBind{"b", "usebinoculars", ""};
+    changedFallback.otherBind = ActiveControlBind{"b", "custom_binoc", ""};
+
+    const ScreenViewModel diffVm =
+        buildControlsDiffView({addedSecondary, removedSecondary, changedFallback});
+    const ScreenRow* rRow = diffVm.findRow("r");
+    pp::require(rRow != nullptr && rRow->selected && rRow->tooltip == "Reload Weapon",
+                "ctrl-diff-parity: Added falls back to secondaryCommand label");
+    const ScreenRow* cRow = diffVm.findRow("c");
+    pp::require(cRow != nullptr && cRow->selected && cRow->tooltip == "Crouch",
+                "ctrl-diff-parity: Removed falls back to secondaryCommand label");
+    const ScreenRow* bRow = diffVm.findRow("b");
+    pp::require(bRow != nullptr && bRow->selected && bRow->tooltip == "Binoculars",
+                "ctrl-diff-parity: Changed falls back to baseBind label");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17644,6 +17698,7 @@ int main(int argc, char** argv) {
         testLoadoutSlotNormalizationAndDispatch();
         testScreenModelsProfileBriefingAndLayoutDiffParity();
         testScreenModelsIdTrimAndDiffFormatParity();
+        testScreenModelsControlDiffAndStoreLockReasonParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

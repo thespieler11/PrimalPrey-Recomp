@@ -691,8 +691,8 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
                                      formatEpisodeBadge(item.baseEpisode, item.subEpisode);
                 } else if (profile->credits < item.price) {
                     row.locked = true;
-                    row.lockReason = item.id + " will cost " + std::to_string(item.price) +
-                                     " Credits.";
+                    row.lockReason = std::string(itemId) + " will cost " +
+                                     std::to_string(item.price) + " Credits.";
                     row.tooltip = std::string(kNeedMoreMoneyPrompt);
                 }
             }
@@ -1801,6 +1801,13 @@ inline std::string formatControlBindSummary(const ActiveControlBind& bind) {
     }
     return std::string(primary);
 }
+inline std::string_view findControlLabelForBind(const ActiveControlBind& bind) noexcept {
+    if (const std::string_view primaryLabel = findControlLabel(trimAscii(bind.primaryCommand));
+        !primaryLabel.empty()) {
+        return primaryLabel;
+    }
+    return findControlLabel(trimAscii(bind.secondaryCommand));
+}
 } // namespace detail
 
 inline ScreenViewModel buildControlsDiffView(
@@ -1830,8 +1837,7 @@ inline ScreenViewModel buildControlsDiffView(
             row.badge = "Added";
             row.subtitle = "<unbound> -> " + otherText;
             row.value = otherText;
-            if (const std::string_view label =
-                    findControlLabel(trimAscii(diff.otherBind->primaryCommand));
+            if (const std::string_view label = detail::findControlLabelForBind(*diff.otherBind);
                 !label.empty()) {
                 row.tooltip = std::string(label);
                 row.selected = true;
@@ -1842,8 +1848,7 @@ inline ScreenViewModel buildControlsDiffView(
             row.badge = "Removed";
             row.subtitle = baseText + " -> <unbound>";
             row.value = baseText;
-            if (const std::string_view label =
-                    findControlLabel(trimAscii(diff.baseBind->primaryCommand));
+            if (const std::string_view label = detail::findControlLabelForBind(*diff.baseBind);
                 !label.empty()) {
                 row.tooltip = std::string(label);
                 row.selected = true;
@@ -1859,13 +1864,16 @@ inline ScreenViewModel buildControlsDiffView(
             row.badge = "Changed";
             row.subtitle = baseText + " -> " + otherText;
             row.value = otherText;
+            std::string_view label;
             if (diff.otherBind.has_value()) {
-                if (const std::string_view label =
-                        findControlLabel(trimAscii(diff.otherBind->primaryCommand));
-                    !label.empty()) {
-                    row.tooltip = std::string(label);
-                    row.selected = true;
-                }
+                label = detail::findControlLabelForBind(*diff.otherBind);
+            }
+            if (label.empty() && diff.baseBind.has_value()) {
+                label = detail::findControlLabelForBind(*diff.baseBind);
+            }
+            if (!label.empty()) {
+                row.tooltip = std::string(label);
+                row.selected = true;
             }
             ++changedCount;
         }
