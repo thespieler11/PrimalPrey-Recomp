@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5590` (`Run-AppShell.ps1 -Action build -Num 5590`): `Exit=0`, `11.36s`.
-- Full CTest `5591` (`Run-AppShell.ps1 -Action test -Num 5591`): `Exit=0`, `81/81` tests passed (`100%`, `20.81s` elapsed / `20.74s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5594` (`Run-AppShell.ps1 -Action build -Num 5594`): `Exit=0`, `12.11s`.
+- Full CTest `5595` (`Run-AppShell.ps1 -Action test -Num 5595`): `Exit=0`, `81/81` tests passed (`100%`, `21.17s` elapsed / `21.10s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DISPLAYCHANGE` and `WM_DPICHANGED` coalesced within a single frame alongside `WM_SIZE` (`kSizeMinimized`/`kSizeRestored`) preserve `prevClientWidth`/`prevClientHeight`, `prevDpi`, and `formatFrameDiagnostics(...)` output.
-2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` + `--mode`/`--refresh`/`--fov` CLI precedence over malformed/partial INI files and confirming failed parses preserve loaded INI values and populate `startupSummary`.
-3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying single-consumption look/reload/`zoomDelta` edges and `released`-gated weapon forwarding across dynamic 60/144/240 Hz refresh switches with focus loss.
+1. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying bounded cue history eviction (`maxHistory = 4`) across multi-stage load failure -> retry -> `LiveHunt` -> `HuntRestarted` from dirty `PauseMenu` settings.
+2. Add a `settings_menu_model.hpp` + `shell_settings_presets.hpp` + `app_settings.hpp` test verifying `rebind*WithReport` conflict clearing across weapon slots and `Pause`/`Cancel` followed by `revert`, `apply`, and INI round-trip preserving shared bindings via `setAll`.
+3. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `chooseClosestDisplayMode` exact-res vs refresh/bpp tie-breaks, negative-origin multi-monitor `computeWindowRect` fallback order, and `formatShutdownSummary` across `saved`/`failed`/`skipped` settings states.

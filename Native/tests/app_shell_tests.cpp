@@ -20360,6 +20360,312 @@ void testFrameLimiterBudgetStatsRollingWindowAndStateBreakdown() {
     }
 }
 
+void testWin32CoalescedDisplayDpiAndMinimizeRestoreDiagnostics() {
+    using namespace pp::app;
+
+    AppShellWin32Host host;
+    const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "144", "--no-vsync"};
+    const auto start = host.startup(8, argv);
+    CHECK(start.ok && !start.exitEarly);
+    CHECK(host.windowDpi() == kWin32DefaultDpi);
+    CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-4f));
+    CHECK(!host.isMinimized());
+
+    auto makeSizeLParam = [](int w, int h) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(h) << 16) | (static_cast<std::uint32_t>(w) & 0xFFFFu));
+    };
+    auto makeDpiWParam = [](int dpiX, int dpiY) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(dpiY) << 16) | (static_cast<std::uint32_t>(dpiX) & 0xFFFFu));
+    };
+
+    // Coalesce WM_DISPLAYCHANGE, multiple WM_DPICHANGED, and WM_SIZE (minimize + double restore)
+    // within a single frame before stepFrame().
+    const auto dispRes = host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, makeSizeLParam(1920, 1080));
+    CHECK(dispRes.displayChanged);
+
+    const auto dpi1 = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, makeDpiWParam(144, 144), 0);
+    CHECK(dpi1.dpiChanged && dpi1.dpiX == 144);
+    CHECK(host.windowDpi() == 144);
+    CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+
+    const auto dpi2 = host.dispatchWindowMessage(win32_window_msg::kDpiChanged, makeDpiWParam(192, 192), 0);
+    CHECK(dpi2.dpiChanged && dpi2.dpiX == 192);
+    CHECK(host.windowDpi() == 192);
+    CHECK(approxEq(host.windowDpiScale(), 2.0f, 1e-4f));
+
+    // Minimize must not clobber the active client size (1280x720).
+    const auto minRes = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, makeSizeLParam(0, 0));
+    CHECK(minRes.sizeChanged && minRes.minimized);
+    CHECK(host.isMinimized());
+    CHECK(host.driver().controller().shell().display().width == 1280);
+    CHECK(host.driver().controller().shell().display().height == 720);
+
+    // First restore (1600x900) records prevClient=1280x720; second restore (2560x1440) must preserve it.
+    const auto res1 = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, makeSizeLParam(1600, 900));
+    CHECK(res1.sizeChanged && !res1.minimized);
+    CHECK(!host.isMinimized());
+
+    const auto res2 = host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, makeSizeLParam(2560, 1440));
+    CHECK(res2.sizeChanged && !res2.minimized);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto report = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(report.displayResized);
+    CHECK(report.prevClientWidth == 1280 && report.prevClientHeight == 720);
+    CHECK(report.clientWidth == 2560 && report.clientHeight == 1440);
+    CHECK(report.displayChanged);
+    CHECK(report.displayChangeWidth == 1920 && report.displayChangeHeight == 1080);
+    CHECK(report.dpiChanged);
+    CHECK(report.prevDpi == 96 && report.dpiX == 192 && report.dpiY == 192);
+
+    const std::string diag = host.formatFrameDiagnostics(report);
+    CHECK(diag.find("resized=2560x1440(from 1280x720)") != std::string::npos);
+    CHECK(diag.find("displayChanged=1(1920x1080)") != std::string::npos);
+    CHECK(diag.find("dpi=192(from 96,scale=2.00)") != std::string::npos);
+    CHECK(diag.find("res=2560x1440@144Hz") != std::string::npos);
+
+    // Next frame clears all coalesced single-frame flags.
+    const auto next = host.stepFrame(1.0 / 144.0, 0.004, noop);
+    CHECK(!next.displayResized);
+    CHECK(!next.displayChanged);
+    CHECK(!next.dpiChanged);
+}
+
+void testCliPresetOverridesOverPartialMalformedIniAndFailedParsePreserves() {
+    using namespace pp::app;
+
+    const std::filesystem::path iniPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_cli_preset_partial.ini";
+    {
+        std::ofstream out(iniPath);
+        out << "[display]\n";
+        out << "width = 1600\n";
+        out << "height = not_a_number\n";
+        out << "refresh_hz = 60\n";
+        out << "mode = ExclusiveFullscreen\n";
+        out << "cl_fov = 55.0\n";
+        out << "this_line_has_no_equals\n";
+        out << "[controls]\n";
+        out << "mouse_yaw_deg_per_count = 0.25\n";
+    }
+    const std::string iniStr = iniPath.string();
+
+    // 1. Valid --preset + CLI overrides take precedence over partial/malformed INI.
+    {
+        ShellHostSession session;
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--mode", "windowed",
+            "--refresh", "240",
+            "--fov", "82",
+            "--fps-cap", "240"
+        };
+        const auto res = initializeShellHost(session, 13, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.loadedSettings);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(res.effectiveFpsCap == 240);
+
+        const DisplayConfig& disp = session.controller.shell().display();
+        CHECK(disp.mode == DisplayMode::Windowed);
+        CHECK(disp.refreshHz == 240);
+        CHECK(approxEq(disp.verticalFovDegrees, 82.0f, 1e-3f));
+
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("mode=Windowed") != std::string::npos);
+        CHECK(res.startupSummary.find("@240Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("fov=82.0") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+    }
+
+    // 2. Failed parse never mutates pre-existing display config or fpsCap.
+    {
+        DisplayConfig disp{};
+        disp.width = 1920;
+        disp.height = 1080;
+        disp.refreshHz = 144;
+        disp.mode = DisplayMode::BorderlessFullscreen;
+        disp.verticalFovDegrees = 74.0f;
+        int fpsCap = 120;
+
+        const char* badArgv[] = {"app_shell", "--width", "2560", "--fov", "999"};
+        const ShellCliArgs badArgs = parseShellCliArgs(5, badArgv);
+        CHECK(!badArgs.ok);
+        applyCliOverrides(badArgs, disp, fpsCap);
+        CHECK(disp.width == 1920 && disp.height == 1080);
+        CHECK(disp.refreshHz == 144);
+        CHECK(approxEq(disp.verticalFovDegrees, 74.0f, 1e-3f));
+        CHECK(fpsCap == 120);
+
+        ShellHostSession session;
+        const char* badPresetArgv[] = {"app_shell", "--settings", iniStr.c_str(), "--preset", "invalid_preset"};
+        const auto badRes = initializeShellHost(session, 5, badPresetArgv);
+        CHECK(!badRes.ok && badRes.exitEarly && !badRes.message.empty());
+    }
+
+    // 3. Invalid --contract without --sss fails early while still populating startupSummary.
+    {
+        ShellHostSession session;
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "controller_couch",
+            "--contract", "missing_contract"
+        };
+        const auto res = initializeShellHost(session, 7, argv);
+        CHECK(!res.ok && res.exitEarly);
+        CHECK(res.message.find("without a loaded --sss catalog") != std::string::npos);
+        CHECK(res.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(iniPath, ec);
+}
+
+void testFieldSessionBridgeEdgesAndWeaponGatingAcrossDynamicRefreshWithFocusLoss() {
+    using namespace pp::app;
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    auto makeSessionConfig = []() -> pp::FieldSessionConfig {
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = "edge_refresh_01";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_edge";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        return sCfg;
+    };
+
+    auto setupLiveShell = [](AppShell& shell) {
+        ContractSelection sel{};
+        sel.contractId = "edge_refresh_01";
+        sel.title = "Edge Refresh Test";
+        sel.zoneFile = "flat.zon";
+        CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        CHECK(shell.router().state() == AppState::LiveHunt);
+    };
+
+    // 1. Direct toFieldWeaponInput gating when snap.released or !focused.
+    {
+        FrameInputSnapshot snap{};
+        snap.primaryFire = true;
+        snap.secondaryAim = true;
+        snap.reloadPressed = true;
+        snap.released = false;
+
+        const auto active = toFieldWeaponInput(snap, true, 1.5f);
+        CHECK(active.fireHeld && active.aimHeld && active.reloadHeld && active.focused);
+        CHECK(approxEq(active.zoomDelta, 1.5f, 1e-5f));
+
+        const auto unfocused = toFieldWeaponInput(snap, false, 1.5f);
+        CHECK(!unfocused.fireHeld && !unfocused.aimHeld && !unfocused.reloadHeld && !unfocused.focused);
+        CHECK(unfocused.zoomDelta == 0.0f);
+
+        snap.released = true;
+        const auto released = toFieldWeaponInput(snap, true, 1.5f);
+        CHECK(!released.fireHeld && !released.aimHeld && !released.reloadHeld && !released.focused);
+        CHECK(released.zoomDelta == 0.0f);
+    }
+
+    // 2. Single-consumption look delta across 3 fixed steps at 60 Hz, compared against 1-step baseline.
+    AppShell shell3;
+    AppShell shell1;
+    setupLiveShell(shell3);
+    setupLiveShell(shell1);
+    pp::GroundWalkState walk3{};
+    pp::GroundWalkState walk1{};
+    pp::FieldSession session3(makeSessionConfig());
+    pp::FieldSession session1(makeSessionConfig());
+    {
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.mouseDeltaX = 12.0f;
+        raw.setMouse(AppMouseBtn::Left, true);
+        raw.setKey(AppKey::R, true);
+
+        const auto r3 = advanceAppShellWithFieldSession(
+            shell3, walk3, session3, 3.0 / 60.0, raw, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        const auto r1 = advanceAppShellWithFieldSession(
+            shell1, walk1, session1, 1.0 / 60.0, raw, flatSampler, pp::GroundWalkConfig{}, false, false, 1.0f);
+        CHECK(r3.frame.stepsExecuted == 3);
+        CHECK(r1.frame.stepsExecuted == 1);
+        CHECK(r3.walkedThisFrame && r3.steppedSessionThisFrame);
+        CHECK(approxEq(walk3.yaw, walk1.yaw, 1e-4f));
+    }
+
+    // 3. Dynamic refresh switch to 144 Hz + focus loss drops look/weapon deltas.
+    {
+        DisplayConfig disp = shell3.display();
+        disp.refreshHz = 144;
+        shell3.setDisplay(disp);
+        const float yawBefore = walk3.yaw;
+        const float pitchBefore = walk3.pitch;
+
+        RawFrameInput lost{};
+        lost.focused = false;
+        lost.mouseDeltaX = 40.0f;
+        lost.mouseDeltaY = -20.0f;
+        lost.setMouse(AppMouseBtn::Left, true);
+        lost.setMouse(AppMouseBtn::Right, true);
+        lost.setKey(AppKey::R, true);
+
+        const auto rLost = advanceAppShellWithFieldSession(
+            shell3, walk3, session3, 1.0 / 144.0, lost, flatSampler, pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(rLost.frame.inputReleased);
+        CHECK(approxEq(walk3.yaw, yawBefore, 1e-6f));
+        CHECK(approxEq(walk3.pitch, pitchBefore, 1e-6f));
+        CHECK(!rLost.walkedThisFrame);
+    }
+
+    // 4. Dynamic refresh switch to 240 Hz + focus restore re-enables clean stepping & alpha bounds.
+    {
+        DisplayConfig disp = shell3.display();
+        disp.refreshHz = 240;
+        shell3.setDisplay(disp);
+        const float yawBefore = walk3.yaw;
+
+        RawFrameInput regained{};
+        regained.focused = true;
+        regained.mouseDeltaX = 10.0f;
+        regained.setMouse(AppMouseBtn::Left, true);
+
+        // First 240 Hz tick (~4.16ms) accumulates alpha without stepping yet (fixed step = 1/60s).
+        const auto rAccum = advanceAppShellWithFieldSession(
+            shell3, walk3, session3, 1.0 / 240.0, regained, flatSampler);
+        CHECK(!rAccum.frame.inputReleased);
+        CHECK(rAccum.frame.interpolationAlpha >= 0.0 && rAccum.frame.interpolationAlpha < 1.0);
+
+        // Next 4 ticks at 240 Hz guarantee at least one fixed step executes with live look delta.
+        bool stepped = rAccum.walkedThisFrame;
+        for (int i = 0; i < 4; ++i) {
+            RawFrameInput move{};
+            move.focused = true;
+            move.mouseDeltaX = 5.0f;
+            const auto r = advanceAppShellWithFieldSession(
+                shell3, walk3, session3, 1.0 / 240.0, move, flatSampler);
+            stepped = stepped || r.walkedThisFrame;
+        }
+        CHECK(stepped);
+        CHECK(std::fabs(walk3.yaw - yawBefore) > 1e-4f);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -20571,6 +20877,9 @@ int main(int argc, char** argv) {
             testRawMouseFlagsScaleClampWheelCaptureAndSysKeyKillFocus();
             testHudPauseSettingsFooterAndWeaponSlotBarAcrossDevices();
             testFrameLimiterBudgetStatsRollingWindowAndStateBreakdown();
+            testWin32CoalescedDisplayDpiAndMinimizeRestoreDiagnostics();
+            testCliPresetOverridesOverPartialMalformedIniAndFailedParsePreserves();
+            testFieldSessionBridgeEdgesAndWeaponGatingAcrossDynamicRefreshWithFocusLoss();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
