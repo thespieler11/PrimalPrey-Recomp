@@ -2114,3 +2114,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 114)
 - Build `2541` (`Run-AudioHud.ps1 -Action build -Num 2541`): built Release x64 targets cleanly (`Exit=0`, `4.67s`).
 - Full CTest `2542` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).
+
+## Implemented (Turn 115)
+- `Native/audio/audio_hud_session.cpp`:
+  - Extended `AudioHudSession::step()` death-gating to use `!playerAlive` (`snapshot.vitals.health <= 0.0f || isPlayerDeadState(playerAnimState_)`) instead of `snapshot.vitals.health <= 0.0f` alone: stops `callBoxLoop` and `weaponLoop`, and filters `callBoxAudioEvents` to `CallBoxAudioEventKind::LoopStop` only even if a caller passes stale `health > 0` after `applyPlayerProjectileHit()` kills the player.
+  - Added deployable state fields (`bait=`, `mines=`, `mineArmed=`) to `AudioHudSession::formatStatus()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify `formatStatus()` deployable fields (`bait=`, `mines=`, `mineArmed=0`/`1`) and dead-state gating of mine beeps, active weapon loop, and non-`LoopStop` callbox events when `step()` receives stale `snapshot.vitals.health > 0`.
+
+## Verification (Turn 115)
+- Build `2545` (`Run-AudioHud.ps1 -Action build -Num 2545`): built Release x64 targets cleanly (`Exit=0`, `3.85s`).
+- Full CTest `2546` (no filter, 82 tests): `82/82` passed (`100%`, `20.56 sec`, `Exit=0`).

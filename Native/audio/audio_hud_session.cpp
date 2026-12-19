@@ -93,6 +93,10 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     // (usebait has no dedicated .wav in verify-1215/corpus/audio.)
     const bool playerAlive =
         snapshot.vitals.health > 0.0f && !isPlayerDeadState(static_cast<int>(playerAnimState_));
+    if (!playerAlive) {
+        sound_.stopCallBoxLoop();
+        sound_.stopWeaponLoop();
+    }
     if (playerAlive && !out.hudFrame.equipmentUseEvents.empty()) {
         for (const pp::hud::EquipmentUseKind kind : out.hudFrame.equipmentUseEvents) {
             if (kind == pp::hud::EquipmentUseKind::StasisMine && sound_.soundEnabled()) {
@@ -137,10 +141,11 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     }
 
     // Forward callbox audio events drained by HudRuntime through SoundRuntime.
-    // On player death (health <= 0), only forward LoopStop so queued
-    // LoopStart/Roar/Switch events cannot restart equipment audio after death.
+    // When the player is dead (health <= 0 or dead SPlayer anim state), only
+    // forward LoopStop so queued LoopStart/Roar/Switch events cannot restart
+    // equipment audio after death.
     if (!out.hudFrame.callBoxAudioEvents.empty()) {
-        if (snapshot.vitals.health <= 0.0f) {
+        if (!playerAlive) {
             std::vector<pp::hud::CallBoxAudioEvent> stopOnly;
             for (const auto& ev : out.hudFrame.callBoxAudioEvents) {
                 if (ev.kind == pp::hud::CallBoxAudioEventKind::LoopStop) {
@@ -476,7 +481,10 @@ std::string AudioHudSession::formatHelp() const {
 
 std::string AudioHudSession::formatStatus() const {
     std::ostringstream oss;
-    oss << "AudioHudSession: " << formatStats() << "\n";
+    oss << "AudioHudSession: " << formatStats()
+        << " bait=" << dinoBait_.remainingCount
+        << " mines=" << stasisMine_.remainingCount
+        << " mineArmed=" << (stasisMine_.handle != 0u ? 1 : 0) << "\n";
     oss << hud_.formatStatus() << "\n";
     oss << sound_.formatSoundStatus();
     return oss.str();
