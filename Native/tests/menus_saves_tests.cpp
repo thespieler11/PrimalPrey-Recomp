@@ -8535,6 +8535,147 @@ void testLayoutBulkOpsToggleAndModalMode() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testAuthenticLayoutsCatalogAndControllerActions() {
+    using namespace pp;
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1. Authentic layout catalog lookups and helpers
+    require(kAuthenticLayouts.size() == 14u, "kAuthenticLayouts has 14 authentic directives");
+    require(isAuthenticLayoutMode("s"), "'s' is an authentic layout mode");
+    require(isAuthenticLayoutMode("sm"), "'sm' is an authentic layout mode");
+    require(isAuthenticLayoutMode("h"), "'h' is an authentic layout mode");
+    require(!isAuthenticLayoutMode("x"), "'x' is not an authentic layout mode");
+
+    require(formatLayoutModeLabel("s") == "Show", "formatLayoutModeLabel('s')");
+    require(formatLayoutModeLabel("sm") == "Show (Modal)", "formatLayoutModeLabel('sm')");
+    require(formatLayoutModeLabel("h") == "Hide", "formatLayoutModeLabel('h')");
+    require(formatLayoutModeLabel("custom") == "Mode: custom", "formatLayoutModeLabel('custom')");
+
+    const auto* mainEntry = findAuthenticLayout("screen:mainmenu");
+    require(mainEntry != nullptr && mainEntry->mode == "s" &&
+                mainEntry->screenRef == "mainmenu.scr" && mainEntry->label == "Main Menu",
+            "findAuthenticLayout finds screen:mainmenu");
+    const auto* modalEntry = findAuthenticLayout("dialog:entername");
+    require(modalEntry != nullptr && modalEntry->mode == "sm" &&
+                modalEntry->screenRef == "screens.scr:GetHunterName",
+            "findAuthenticLayout finds dialog:entername modal");
+    require(findAuthenticLayout("nonexistent:target") == nullptr,
+            "findAuthenticLayout returns nullptr for unknown target");
+    require(isAuthenticLayoutTarget("screen:credit_screen"),
+            "isAuthenticLayoutTarget returns true for screen:credit_screen");
+    require(!isAuthenticLayoutTarget("unknown"),
+            "isAuthenticLayoutTarget returns false for unknown target");
+
+    const auto* byRef = findAuthenticLayoutByScreenRef("screens.scr:dinopedia");
+    require(byRef != nullptr && byRef->target == "screen:dinopedia_screen" &&
+                byRef->label == "Dinopedia",
+            "findAuthenticLayoutByScreenRef finds dinopedia");
+    require(findAuthenticLayoutByScreenRef("screens.scr:doesnotexist") == nullptr,
+            "findAuthenticLayoutByScreenRef returns nullptr for unknown ref");
+
+    // 2. buildLayoutsView enrichment (counts, tooltips, seed_layouts action)
+    {
+        const auto vmEmpty = buildLayoutsView({});
+        bool hasSeedAction = false;
+        for (const auto& a : vmEmpty.actions) {
+            if (a.id == "seed_layouts" && a.enabled) {
+                hasSeedAction = true;
+            }
+        }
+        require(hasSeedAction, "buildLayoutsView offers seed_layouts even when empty");
+        require(vmEmpty.summaryLines.size() == 1u,
+                "buildLayoutsView omits Shown/Hidden line when empty");
+
+        const auto vmPopulated = buildLayoutsView({
+            {"s", "screen:mainmenu", "mainmenu.scr"},
+            {"sm", "dialog:entername", "screens.scr:GetHunterName"},
+            {"h", "create_hunter", "screens.scr:confirmdeletehunter"},
+            {"s", "custom:panel", "screens.scr:dinopedia"},
+        });
+        require(vmPopulated.rows.size() == 4u, "buildLayoutsView populated row count");
+        require(vmPopulated.summaryLines.size() >= 2u &&
+                    vmPopulated.summaryLines[1] == "Shown: 3, Hidden: 1",
+                "buildLayoutsView counts s+sm as Shown and h as Hidden");
+        require(vmPopulated.rows[0].tooltip == "Main Menu",
+                "buildLayoutsView populates tooltip from authentic target");
+        require(vmPopulated.rows[1].subtitle == "Show (Modal)" &&
+                    vmPopulated.rows[1].selected,
+                "buildLayoutsView marks modal row as Show (Modal) and selected");
+        require(vmPopulated.rows[2].subtitle == "Hide" && !vmPopulated.rows[2].selected,
+                "buildLayoutsView marks hidden row as Hide and unselected");
+        require(vmPopulated.rows[3].tooltip == "Dinopedia",
+                "buildLayoutsView falls back to screenRef lookup for authentic tooltip");
+    }
+
+    // 3. MenuController seedAuthenticLayouts / restoreAuthenticLayout / dispatchAction
+    const auto tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_authentic_layouts_test";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    const SandboxRoot root = SandboxRoot::fromPath(tmpDir);
+    SandboxProfileStore store(root);
+
+    // Seed a cvar and bind to verify layout operations preserve them.
+    GameConfig initial;
+    initial.setLastHunter("PresetTester");
+    initial.setBind("space", "+jump", "");
+    store.saveConfig(initial);
+
+    CareerCatalog catalog;
+    MenuController controller(store, catalog);
+    ScreenFlowTrace trace;
+    controller.setFlowTrace(&trace);
+
+    require(controller.dispatchAction("seed_layouts").ok,
+            "dispatchAction seed_layouts succeeds on MainMenu");
+    require(controller.layoutCount() == kAuthenticLayouts.size(),
+            "seed_layouts writes all authentic layout directives");
+    const auto seededVm = controller.buildLayoutsViewModel();
+    require(seededVm.rows.size() == kAuthenticLayouts.size(),
+            "buildLayoutsViewModel surfaces all seeded authentic layouts");
+
+    // Mutate screen:mainmenu and restore it via dispatchAction restore_layout.
+    require(controller.setLayoutDirective("h", "screen:mainmenu", "custom.scr").ok,
+            "override screen:mainmenu before restore");
+    require(controller.layoutForTarget("screen:mainmenu")->mode == "h",
+            "override took effect");
+    require(controller.dispatchAction("restore_layout", "screen:mainmenu").ok,
+            "dispatchAction restore_layout restores screen:mainmenu");
+    const auto restored = controller.layoutForTarget("screen:mainmenu");
+    require(restored.has_value() && restored->mode == "s" &&
+                restored->screenRef == "mainmenu.scr",
+            "restore_layout restores authentic mode and screenRef");
+
+    // Error paths
+    require(!controller.restoreAuthenticLayout("").ok,
+            "restoreAuthenticLayout rejects empty target");
+    require(!controller.restoreAuthenticLayout("not:authentic").ok,
+            "restoreAuthenticLayout rejects unknown target");
+
+    // Verify set and bind records were preserved.
+    const GameConfig after = store.loadConfig();
+    require(after.lastHunter() == "PresetTester", "layout seed/restore preserves set cvars");
+    require(after.bindForKey("space").has_value() &&
+                after.bindForKey("space")->primaryCommand == "+jump",
+            "layout seed/restore preserves bind records");
+
+    // Verify ScreenFlowTrace recorded seed_layouts and restore_layout.
+    bool sawSeed = false;
+    bool sawRestore = false;
+    for (const auto& entry : trace.entries()) {
+        if (entry.actionId == "seed_layouts" && entry.ok) {
+            sawSeed = true;
+        } else if (entry.actionId == "restore_layout" && entry.ok &&
+                   entry.payload == "screen:mainmenu") {
+            sawRestore = true;
+        }
+    }
+    require(sawSeed && sawRestore,
+            "trace recorded seed_layouts and restore_layout");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8615,6 +8756,7 @@ int main(int argc, char** argv) {
         testLayoutScreenRefCopyAndModeRemoval();
         testLayoutRemapSwapAndViewModel();
         testLayoutBulkOpsToggleAndModalMode();
+        testAuthenticLayoutsCatalogAndControllerActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

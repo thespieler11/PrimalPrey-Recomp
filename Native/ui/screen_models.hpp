@@ -1302,6 +1302,73 @@ struct ActiveLayoutDirective {
     std::string screenRef; // e.g. "mainmenu.scr" or "screens.scr:credits"
 };
 
+struct AuthenticLayoutEntry {
+    std::string_view mode;
+    std::string_view target;
+    std::string_view screenRef;
+    std::string_view label;
+};
+
+// Authentic `layout <mode> <target> <screenRef>` directives extracted from
+// _local_disasm/strings_gameplay.txt (each target appears once with its default
+// or primary authentic directive).
+inline constexpr std::array<AuthenticLayoutEntry, 14> kAuthenticLayouts{{
+    {"s", "screen:mainmenu", "mainmenu.scr", "Main Menu"},                              // 0x005F0269
+    {"s", "screen:create_hunter", "screens.scr:createhunter", "Create Hunter"},         // 0x005F8900
+    {"h", "create_hunter", "screens.scr:confirmdeletehunter", "Confirm Delete Hunter"}, // 0x005F1200
+    {"sm", "dialog:entername", "screens.scr:GetHunterName", "Enter Hunter Name"},       // 0x005F7888
+    {"s", "screen:mission_select", "screens.scr:choosemission", "Choose Mission"},      // 0x005F6158
+    {"s", "screen:loading_screen", "screens.scr:loadingscreen", "Loading Screen"},      // 0x005F5FD4
+    {"s", "loadscreen", "screens.scr:loading", "Loading Overlay"},                      // 0x005F88B0
+    {"s", "screen:dinopedia_screen", "screens.scr:dinopedia", "Dinopedia"},             // 0x005FC6C4
+    {"s", "screen:credit_screen", "screens.scr:credits", "Credits"},                    // 0x005F04D4
+    {"s", "hud", "screens.scr:hudtime", "HUD Timer"},                                   // 0x005F563C
+    {"s", "hudweapon", "screens.scr:hudweapon", "HUD Weapon"},                          // 0x005F10E4
+    {"s", "hudcallbox", "screens.scr:hudcallbox", "HUD Callbox"},                       // 0x005F18E4
+    {"s", "binocinfo", "screens.scr:hiresbinoc", "Binoculars Info"},                    // 0x005F16B8
+    {"s", "gameinfo", "screens.scr:missioncompletedialog", "Mission Complete Dialog"},  // 0x005F543C
+}};
+
+inline bool isAuthenticLayoutMode(std::string_view mode) noexcept {
+    return mode == "s" || mode == "sm" || mode == "h";
+}
+
+inline std::string formatLayoutModeLabel(std::string_view mode) {
+    if (mode == "s") {
+        return "Show";
+    }
+    if (mode == "sm") {
+        return "Show (Modal)";
+    }
+    if (mode == "h") {
+        return "Hide";
+    }
+    return "Mode: " + std::string(mode);
+}
+
+inline const AuthenticLayoutEntry* findAuthenticLayout(std::string_view target) noexcept {
+    for (const auto& entry : kAuthenticLayouts) {
+        if (entry.target == target) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+inline const AuthenticLayoutEntry* findAuthenticLayoutByScreenRef(
+    std::string_view screenRef) noexcept {
+    for (const auto& entry : kAuthenticLayouts) {
+        if (entry.screenRef == screenRef) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+inline bool isAuthenticLayoutTarget(std::string_view target) noexcept {
+    return findAuthenticLayout(target) != nullptr;
+}
+
 // Renderer-agnostic layout directive view model built from active config.cfg
 // `layout <mode> <target> <screenRef>` records.
 // Binary / string citations (_local_disasm/strings_gameplay.txt):
@@ -1315,9 +1382,9 @@ inline ScreenViewModel buildLayoutsView(
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "layouts";
     vm.title = "Layouts";
-    vm.summaryLines.push_back("Active layout directives: " +
-                              std::to_string(activeLayouts.size()));
 
+    std::size_t shownCount = 0u;
+    std::size_t hiddenCount = 0u;
     for (const auto& layout : activeLayouts) {
         if (!hasNonWhitespace(layout.target)) {
             continue;
@@ -1327,22 +1394,34 @@ inline ScreenViewModel buildLayoutsView(
         row.title = layout.target;
         row.value = layout.screenRef;
         row.badge = layout.mode;
-        if (layout.mode == "s") {
-            row.subtitle = "Show";
+        row.subtitle = formatLayoutModeLabel(layout.mode);
+        if (layout.mode == "s" || layout.mode == "sm") {
             row.selected = true;
-        } else if (layout.mode == "sm") {
-            row.subtitle = "Show (Modal)";
-            row.selected = true;
-        } else if (layout.mode == "h") {
-            row.subtitle = "Hide";
-            row.selected = false;
+            ++shownCount;
         } else {
-            row.subtitle = "Mode: " + layout.mode;
             row.selected = false;
+            if (layout.mode == "h") {
+                ++hiddenCount;
+            }
+        }
+        if (const AuthenticLayoutEntry* known = findAuthenticLayout(layout.target)) {
+            row.tooltip = std::string(known->label);
+        } else if (const AuthenticLayoutEntry* byRef =
+                       findAuthenticLayoutByScreenRef(layout.screenRef)) {
+            row.tooltip = std::string(byRef->label);
         }
         vm.rows.push_back(std::move(row));
     }
 
+    vm.summaryLines.push_back("Active layout directives: " +
+                              std::to_string(activeLayouts.size()));
+    if (!vm.rows.empty()) {
+        vm.summaryLines.push_back("Shown: " + std::to_string(shownCount) +
+                                  ", Hidden: " + std::to_string(hiddenCount));
+    }
+
+    vm.actions.push_back({"seed_layouts", "Seed Authentic Layouts", true, ScreenId::MainMenu, {},
+                          "Populate config.cfg with authentic default layout directives"});
     if (!activeLayouts.empty()) {
         vm.actions.push_back({"clear_layouts", "Clear All Layouts", true, ScreenId::MainMenu, {},
                               "Remove all active layout directives from config.cfg"});

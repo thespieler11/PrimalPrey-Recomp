@@ -1328,6 +1328,55 @@ public:
         return TransitionResult::success();
     }
 
+    // Restores an authentic `layout <mode> <target> <screenRef>` directive from
+    // `kAuthenticLayouts` into sandbox config.cfg.
+    TransitionResult restoreAuthenticLayout(std::string_view target) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(target)) {
+            return failAndTrace(cur, cur, "restore_layout", target,
+                                "layout target must not be empty");
+        }
+        const AuthenticLayoutEntry* entry = findAuthenticLayout(target);
+        if (entry == nullptr) {
+            return failAndTrace(cur, cur, "restore_layout", target,
+                                "unknown authentic layout target: " +
+                                    std::string(target));
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            cfg.setLayout(entry->mode, entry->target, entry->screenRef, false);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "restore_layout", target, ex.what());
+        }
+        lastStatus_ = "Restored authentic layout for " + std::string(entry->target) +
+                      " (" + std::string(entry->mode) + " " +
+                      std::string(entry->screenRef) + ")";
+        recordTrace(cur, cur, "restore_layout", target, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Seeds all authentic default `layout` directives from `kAuthenticLayouts`
+    // into sandbox config.cfg while preserving existing `set` and `bind` entries.
+    TransitionResult seedAuthenticLayouts() {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            for (const auto& entry : kAuthenticLayouts) {
+                cfg.setLayout(entry.mode, entry.target, entry.screenRef, false);
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "seed_layouts", {}, ex.what());
+        }
+        lastStatus_ = "Seeded " + std::to_string(kAuthenticLayouts.size()) +
+                      " authentic layout directive(s)";
+        recordTrace(cur, cur, "seed_layouts", {}, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Removes all `layout` directives matching <mode> from sandbox config.cfg.
     TransitionResult removeLayoutsForMode(std::string_view mode) {
         const ScreenId cur = flow_.currentScreen();
@@ -1850,6 +1899,12 @@ public:
             }
             if (actionId == "toggle_layout_mode") {
                 return toggleLayoutMode(payload);
+            }
+            if (actionId == "restore_layout") {
+                return restoreAuthenticLayout(payload);
+            }
+            if (actionId == "seed_layouts") {
+                return seedAuthenticLayouts();
             }
             if (actionId == "remove_layouts_for_mode") {
                 return removeLayoutsForMode(payload);
