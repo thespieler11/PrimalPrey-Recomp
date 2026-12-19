@@ -3146,3 +3146,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2778`: Release x64 succeeded cleanly (`Exit=0`, `17.78s`).
   - Full CTest `2779`: `82/82` passed (`100%`, `32.40 sec`, `Exit=0`).
+
+## Turn 187 — Extreme-Float Overflow Hardening in `hud_layout.cpp`
+- **Changed**:
+  - `Native/hud/hud_layout.cpp`:
+    - Added `clampToFloat(double)` helper (returns `0.0f` for non-finite values, clamps to `[-FLT_MAX, FLT_MAX]`).
+    - Hardened `computeHudScreenAnchors()` to compute anchor dimensions and positions in `double` clamped via `clampToFloat()` so extreme finite inputs (`FLT_MAX` viewport or margin) cannot overflow to `±inf`.
+    - Hardened `computeRadarDiscLayout()` to compute disc bounds, player blip position, and projected blip positions in `double` clamped via `clampToFloat()`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `computeHudScreenAnchors()` and `computeRadarDiscLayout()` stay finite under `FLT_MAX` inputs.
+- **Verification**:
+  - Build `2781`: Release x64 succeeded cleanly (`Exit=0`, `7.53s`). (Build `2780` caught a duplicate local variable name `extAnchors`, renamed to `extScreenAnchors`.)
+  - Full CTest `2782`: `82/82` passed (`100%`, `21.25 sec`, `Exit=0`).

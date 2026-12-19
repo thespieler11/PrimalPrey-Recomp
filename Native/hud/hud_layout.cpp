@@ -24,6 +24,12 @@ float clampf(float v, float lo, float hi) noexcept {
     return v;
 }
 
+float clampToFloat(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+    return static_cast<float>(std::clamp(v, -kMaxF, kMaxF));
+}
+
 const sss::Object* findTagsObject(const sss::Document& doc) {
     const auto& objs = doc.objects();
     for (const auto& obj : objs) {
@@ -375,12 +381,12 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
     const std::vector<ProjectedBlip>& projectedBlips) {
     std::vector<HudSpriteCommand> out;
     const float d = (std::isfinite(disc.diameter) && disc.diameter > 1.0f) ? disc.diameter : 1.0f;
-    const float r = d * 0.5f;
-    const float cx = std::isfinite(disc.centerX) ? disc.centerX : 0.0f;
-    const float cy = std::isfinite(disc.centerY) ? disc.centerY : 0.0f;
-    const float left = cx - r;
-    const float top = cy - r;
-    const float usableR = r * 0.82f; // Keep blips inside the outer compass bezel.
+    const double r = static_cast<double>(d) * 0.5;
+    const double cx = std::isfinite(disc.centerX) ? static_cast<double>(disc.centerX) : 0.0;
+    const double cy = std::isfinite(disc.centerY) ? static_cast<double>(disc.centerY) : 0.0;
+    const float left = clampToFloat(cx - r);
+    const float top = clampToFloat(cy - r);
+    const double usableR = r * 0.82; // Keep blips inside the outer compass bezel.
 
     HudSpriteCommand bg;
     bg.id = "radar_disc_bg";
@@ -419,10 +425,11 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
 
     const float blipSize =
         (std::isfinite(disc.blipSize) && disc.blipSize > 1.0f) ? disc.blipSize : 10.0f;
+    const double halfBlip = static_cast<double>(blipSize) * 0.5;
     HudSpriteCommand player;
     player.id = "radar_blip_player";
     player.textureStem = blipSpriteStem(CompassBlipKind::Player);
-    player.rect = {cx - blipSize * 0.5f, cy - blipSize * 0.5f,
+    player.rect = {clampToFloat(cx - halfBlip), clampToFloat(cy - halfBlip),
                    blipSize, blipSize};
     player.layer = 4;
     out.push_back(std::move(player));
@@ -431,9 +438,11 @@ std::vector<HudSpriteCommand> computeRadarDiscLayout(
         HudSpriteCommand b;
         b.id = "radar_blip_" + p.id;
         b.textureStem = blipSpriteStem(p.kind);
-        const float px = cx + p.radarX * usableR;
-        const float py = cy + p.radarY * usableR;
-        b.rect = {px - blipSize * 0.5f, py - blipSize * 0.5f, blipSize, blipSize};
+        const double rx = std::isfinite(p.radarX) ? static_cast<double>(p.radarX) : 0.0;
+        const double ry = std::isfinite(p.radarY) ? static_cast<double>(p.radarY) : 0.0;
+        const double px = cx + rx * usableR;
+        const double py = cy + ry * usableR;
+        b.rect = {clampToFloat(px - halfBlip), clampToFloat(py - halfBlip), blipSize, blipSize};
         b.layer = 3;
         out.push_back(std::move(b));
     }
@@ -489,30 +498,48 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
                                          float viewportH,
                                          float margin) noexcept {
     HudScreenAnchors anchors{};
-    const float w = (std::isfinite(viewportW) && viewportW > 1.0f) ? viewportW : 1.0f;
-    const float h = (std::isfinite(viewportH) && viewportH > 1.0f) ? viewportH : 1.0f;
-    const float m = (std::isfinite(margin) && margin > 0.0f) ? margin : 0.0f;
+    const double w = (std::isfinite(viewportW) && viewportW > 1.0f)
+                         ? static_cast<double>(viewportW)
+                         : 1.0;
+    const double h = (std::isfinite(viewportH) && viewportH > 1.0f)
+                         ? static_cast<double>(viewportH)
+                         : 1.0;
+    const double m = (std::isfinite(margin) && margin > 0.0f)
+                         ? static_cast<double>(margin)
+                         : 0.0;
 
     // Exact pixel dimensions are provisional until screens.scr is parsed.
-    const float weaponW = std::min(220.0f, w * 0.28f); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float weaponH = 72.0f;                       // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudWeapon = {w - m - weaponW, h - m - weaponH, weaponW, weaponH};
+    const double weaponW = std::min(220.0, w * 0.28); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double weaponH = 72.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudWeapon = {clampToFloat(w - m - weaponW),
+                         clampToFloat(h - m - weaponH),
+                         clampToFloat(weaponW),
+                         clampToFloat(weaponH)};
 
-    const float callboxW = std::min(220.0f, w * 0.30f); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float callboxH = 44.0f;                       // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudCallbox = {w - m - callboxW, m, callboxW, callboxH};
+    const double callboxW = std::min(220.0, w * 0.30); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double callboxH = 44.0;                      // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudCallbox = {clampToFloat(w - m - callboxW),
+                          clampToFloat(m),
+                          clampToFloat(callboxW),
+                          clampToFloat(callboxH)};
 
-    const float timeW = 96.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float timeH = 24.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.hudTime = {w * 0.5f - timeW * 0.5f, h - m - timeH, timeW, timeH};
+    const double timeW = 96.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double timeH = 24.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.hudTime = {clampToFloat(w * 0.5 - timeW * 0.5),
+                       clampToFloat(h - m - timeH),
+                       clampToFloat(timeW),
+                       clampToFloat(timeH)};
 
     // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
-    anchors.binocHighRes = (w >= 800.0f); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float binocW = anchors.binocHighRes
-                             ? std::min(280.0f, w * 0.32f)
-                             : std::min(220.0f, w * 0.38f); // PLACEHOLDER: pending PrimalPrey.exe parity
-    const float binocH = anchors.binocHighRes ? 56.0f : 44.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-    anchors.binocInfo = {w * 0.5f - binocW * 0.5f, m + 40.0f, binocW, binocH};
+    anchors.binocHighRes = (w >= 800.0); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double binocW = anchors.binocHighRes
+                              ? std::min(280.0, w * 0.32)
+                              : std::min(220.0, w * 0.38); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const double binocH = anchors.binocHighRes ? 56.0 : 44.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.binocInfo = {clampToFloat(w * 0.5 - binocW * 0.5),
+                         clampToFloat(m + 40.0),
+                         clampToFloat(binocW),
+                         clampToFloat(binocH)};
 
     return anchors;
 }

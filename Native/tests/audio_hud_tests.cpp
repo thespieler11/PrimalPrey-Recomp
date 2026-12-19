@@ -10844,6 +10844,49 @@ object HexDino
                     }
                     check(legendFinite,
                           "computeTsuKeyLegend stays finite under FLT_MAX inputs");
+
+                    const auto extScreenAnchors = pp::hud::computeHudScreenAnchors(maxF, maxF, maxF);
+                    const bool anchorsFinite =
+                        std::isfinite(extScreenAnchors.hudWeapon.x) &&
+                        std::isfinite(extScreenAnchors.hudWeapon.y) &&
+                        std::isfinite(extScreenAnchors.hudWeapon.w) &&
+                        std::isfinite(extScreenAnchors.hudWeapon.h) &&
+                        std::isfinite(extScreenAnchors.hudCallbox.x) &&
+                        std::isfinite(extScreenAnchors.hudCallbox.y) &&
+                        std::isfinite(extScreenAnchors.hudCallbox.w) &&
+                        std::isfinite(extScreenAnchors.hudCallbox.h) &&
+                        std::isfinite(extScreenAnchors.hudTime.x) &&
+                        std::isfinite(extScreenAnchors.hudTime.y) &&
+                        std::isfinite(extScreenAnchors.hudTime.w) &&
+                        std::isfinite(extScreenAnchors.hudTime.h) &&
+                        std::isfinite(extScreenAnchors.binocInfo.x) &&
+                        std::isfinite(extScreenAnchors.binocInfo.y) &&
+                        std::isfinite(extScreenAnchors.binocInfo.w) &&
+                        std::isfinite(extScreenAnchors.binocInfo.h);
+                    check(anchorsFinite,
+                          "computeHudScreenAnchors stays finite under FLT_MAX inputs");
+
+                    pp::hud::RadarDiscConfig extDisc{};
+                    extDisc.centerX = maxF;
+                    extDisc.centerY = -maxF;
+                    extDisc.diameter = maxF;
+                    extDisc.blipSize = maxF;
+                    pp::hud::ProjectedBlip extBlip{};
+                    extBlip.id = "ext";
+                    extBlip.kind = pp::hud::CompassBlipKind::Dino;
+                    extBlip.radarX = 1.0f;
+                    extBlip.radarY = -1.0f;
+                    const auto extDiscSprites =
+                        pp::hud::computeRadarDiscLayout(extDisc, 0.0f, {extBlip});
+                    bool discFinite = !extDiscSprites.empty();
+                    for (const auto& s : extDiscSprites) {
+                        discFinite = discFinite && std::isfinite(s.rect.x) &&
+                                     std::isfinite(s.rect.y) &&
+                                     std::isfinite(s.rect.w) &&
+                                     std::isfinite(s.rect.h);
+                    }
+                    check(discFinite,
+                          "computeRadarDiscLayout stays finite under FLT_MAX inputs");
                 }
             }
         }
