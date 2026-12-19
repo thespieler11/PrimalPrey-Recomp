@@ -7830,11 +7830,48 @@ void testSessionDeployableLifecycle() {
               !session.sound().weaponLoop().isActive(),
           "lifecycle gates HUD equipment, triggers, mine beeps, and non-LoopStop callbox events when playerAnimState is dead");
 
+    const std::size_t equipStepsBeforeDead = session.stats().equipFrameSteps;
+    const int equipFrameBeforeDead = session.playerEquipFrame();
+    const auto deadEquipStep = session.stepPlayerEquipAnimation(0, true, 4);
+    check(!deadEquipStep.valid &&
+              deadEquipStep.nextFrame == equipFrameBeforeDead &&
+              !deadEquipStep.wrapped &&
+              session.playerEquipFrame() == equipFrameBeforeDead &&
+              session.stats().equipFrameSteps == equipStepsBeforeDead,
+          "lifecycle gates stepPlayerEquipAnimation when player is dead");
+
     // An armed stasis mine stays armed in the world and can still detonate after player death.
     const auto postDeathDet = session.detonateStasisMine(minePos);
     check(postDeathDet.size() == 1 && postDeathDet[0].ok() &&
               session.stasisMineState().handle == 0u,
           "lifecycle allows already-armed stasis mine to detonate after player death");
+
+    // 5. External death (snapshot.vitals.health <= 0 while playerAnimState_ is alive)
+    // clears stun, hurt flash, and itemuseddialog timers on step().
+    session.reset();
+    session.resetDeployables(1, 0);
+    const auto extEmpty = session.deployStasisMine(0xCCCCu);
+    check(!extEmpty.plan.allowed && session.lastItemUsedDialogMs() == kDeployableItemUsedDialogMs,
+          "lifecycle sets itemuseddialog before external death check");
+    const auto nonLethal = session.applyPlayerProjectileHit(
+        1.0f, false, 800.0f, kPlayerStunDamageType, true, 0, 1);
+    check(nonLethal.damage.applied &&
+              !isPlayerDeadState(static_cast<int>(session.playerAnimState())) &&
+              session.playerHurtFlashRemainingSec() > 0.0f &&
+              session.playerStunTimerSec() > 0.0f,
+          "lifecycle sets hurt flash and stun timers before external death check");
+    HudSnapshot deadSnap{};
+    deadSnap.vitals.health = 0.0f;
+    const auto extDeadStep = session.step(deadSnap, 0.01);
+    check(extDeadStep.hurtFlashRemainingSec == 0.0f &&
+              extDeadStep.stunTimerSec == 0.0f &&
+              extDeadStep.itemUsedDialogMs == 0u &&
+              extDeadStep.itemUsedDialogKey == nullptr &&
+              session.playerHurtFlashRemainingSec() == 0.0f &&
+              session.playerStunTimerSec() == 0.0f &&
+              session.lastItemUsedDialogMs() == 0u &&
+              session.lastItemUsedDialogKey() == nullptr,
+          "lifecycle clears stun, hurt flash, and itemuseddialog on external death");
 
     session.reset();
     check(session.stasisMineBeepTimerSec() == 0.0f &&

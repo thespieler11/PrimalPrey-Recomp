@@ -100,9 +100,13 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         return snapshot;
     }();
 
-    if (!playerAlive && lastItemUsedDialogMs_ > 0u) {
-        lastItemUsedDialogMs_ = 0u;
-        lastItemUsedDialogKey_ = nullptr;
+    if (!playerAlive) {
+        if (lastItemUsedDialogMs_ > 0u) {
+            lastItemUsedDialogMs_ = 0u;
+            lastItemUsedDialogKey_ = nullptr;
+        }
+        playerHurtFlashRemainingSec_ = 0.0f;
+        playerStunTimerSec_ = 0.0f;
     }
 
     out.hudFrame = hud_.update(effectiveSnapshot, dtSec, hudInputs);
@@ -304,6 +308,9 @@ PlayerAttachmentPose AudioHudSession::updatePlayerAttachmentPose(const Vec3& bas
 PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIndex,
                                                                bool loopEnabled,
                                                                int frameCount) noexcept {
+    if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
+        return PlayerEquipFrameStep{false, playerEquipFrame_, false};
+    }
     const PlayerEquipFrameStep step = stepPlayerEquipAnimationFrame(
         activeEquipIndex, loopEnabled, playerEquipFrame_, frameCount);
     if (step.valid) {

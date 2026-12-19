@@ -2169,3 +2169,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 118)
 - Build `2560` (`Run-AudioHud.ps1 -Action build -Num 2560`): built Release x64 targets cleanly (`Exit=0`, `4.61s`).
 - Full CTest `2561` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).
+
+## Implemented (Turn 119)
+- `Native/audio/audio_hud_session.cpp`:
+  - In `AudioHudSession::step()`, cleared `playerHurtFlashRemainingSec_` and `playerStunTimerSec_` alongside `lastItemUsedDialogMs_` / `lastItemUsedDialogKey_` whenever `!playerAlive` so external death (`snapshot.vitals.health <= 0.0f`) clears the same transient timers as lethal hits in `applyPlayerProjectileHit()`.
+  - Gated `AudioHudSession::stepPlayerEquipAnimation()` on `isPlayerDeadState(playerAnimState_)`, returning `PlayerEquipFrameStep{false, playerEquipFrame_, false}` without mutating `playerEquipFrame_` or incrementing `stats_.equipFrameSteps`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testSessionDeployableLifecycle()` to verify `stepPlayerEquipAnimation()` is gated when dead and that external death (`snapshot.vitals.health = 0.0f` while `playerAnimState_` is alive) clears `hurtFlashRemainingSec`, `stunTimerSec`, and `itemUsedDialogMs` / `itemUsedDialogKey` on both `AudioHudStepResult` and session getters.
+
+## Verification (Turn 119)
+- Build `2562` (`Run-AudioHud.ps1 -Action build -Num 2562`): built Release x64 targets cleanly (`Exit=0`, `4.53s`).
+- CTest `2563`: `81/82` (`audio_hud_synthetic` failed new test assertion due to `damageType = 1` instead of `kPlayerStunDamageType`).
+- Build `2564` (`Run-AudioHud.ps1 -Action build -Num 2564`): rebuilt Release x64 targets cleanly after using `kPlayerStunDamageType` (`Exit=0`, `3.81s`).
+- Full CTest `2565` (no filter, 82 tests): `82/82` passed (`100%`, `20.31 sec`, `Exit=0`).
