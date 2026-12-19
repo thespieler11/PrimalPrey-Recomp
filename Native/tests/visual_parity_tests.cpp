@@ -6419,6 +6419,67 @@ Object Tags
           "parseMaterialTagsSss matches TXT-D3DHint and TXT-TSMagFilt case-insensitively");
 }
 
+void testCallBoxAndScopeCmdSynthetic() {
+    using namespace pp::visuals;
+
+    // Verified scope console/command strings from original binary.
+    check(kStockGfxFastScopesKey == "gfx_fastscopes", "kStockGfxFastScopesKey matches 0x0060024C");
+    check(kStockScopeIndexCvar == "cl_scopeindex", "kStockScopeIndexCvar matches 0x005EEE38");
+    check(kStockLoadScopeCmd == "loadscope", "kStockLoadScopeCmd matches 0x005F3E34");
+    check(kStockUnuseScopeCmd == "unusescope", "kStockUnuseScopeCmd matches 0x005FAF88");
+
+    ScopedWeaponVisualState scope{};
+    scope.zoomFov = 18;
+    check(scope.handleCommand(kStockLoadScopeCmd) == 1 && scope.scopeLoaded,
+          "loadscope sets scopeLoaded");
+    check(scope.handleCommand("usescope") == 1 && scope.zoomed,
+          "usescope toggles zoomed on");
+    check(scope.handleCommand(kStockUnuseScopeCmd) == 0 && !scope.zoomed,
+          "unusescope clears zoomed and returns 0");
+
+    // Verified CallBox (SDECallBox) string constants & animation/beam state machine.
+    check(kStockCallBoxStandAnim == "stand", "CallBox stand anim matches 0x005F17F4");
+    check(kStockCallBoxCallAnim == "call", "CallBox call anim matches 0x005F1840");
+    check(kStockCallBoxChangeCallSound == "callbox-changecall-switch",
+          "CallBox switch sound matches 0x005F178C");
+    check(kStockCallBoxLoopSound == "callbox-loop",
+          "CallBox loop sound matches 0x005F17B4");
+    check(kStockCallBoxUseCmd == "usecallbox", "CallBox use cmd matches 0x005EF5C8");
+    check(kStockCallBoxDinoCvar == "callboxdino", "CallBox dino cvar matches 0x005EEAB0");
+    check(kStockCallBoxHudLayout == "screens.scr:hudcallbox",
+          "CallBox HUD layout matches 0x005F18E4");
+
+    CallBoxVisualState cb{};
+    check(cb.animState == CallBoxAnimState::Stand && cb.activeAnimKey() == "stand",
+          "CallBox starts in Stand anim");
+    check(!cb.beamVisible && cb.activeBeamStem().empty(),
+          "CallBox beam hidden in Stand");
+
+    cb.switchCallDino(2, "Triceratops");
+    check(cb.selectedDinoIndex == 2 && cb.selectedDinoName == "Triceratops" &&
+              cb.lastSoundKey == kStockCallBoxChangeCallSound,
+          "CallBox switchCallDino updates species and sound key");
+
+    cb.beginCall();
+    check(cb.animState == CallBoxAnimState::Call && cb.activeAnimKey() == "call" &&
+              cb.beamVisible && cb.activeBeamStem() == "call_box_beam" &&
+              cb.lastSoundKey == kStockCallBoxLoopSound,
+          "CallBox beginCall activates Call anim, beam, and loop sound");
+
+    cb.step(1.25f, 1.0f);
+    check(cb.callLoopCount == 1u && approx(cb.elapsedInStateSec, 0.25f),
+          "CallBox step wraps loop count deterministically");
+
+    cb.stopCall();
+    check(cb.animState == CallBoxAnimState::Stand && !cb.beamVisible &&
+              cb.activeBeamStem().empty() && cb.lastSoundKey.empty(),
+          "CallBox stopCall returns to Stand and hides beam");
+
+    cb.reset();
+    check(cb.selectedDinoIndex == 0 && cb.selectedDinoName.empty() && cb.callLoopCount == 0u,
+          "CallBox reset clears state");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6518,6 +6579,7 @@ int main(int argc, char** argv) {
         testEquipAndWeaponInitDefaultsSynthetic();
         testEquipDeployParitySynthetic();
         testMaterialTagExtendedKeysSynthetic();
+        testCallBoxAndScopeCmdSynthetic();
     }
 
     if (g_failures != 0) {

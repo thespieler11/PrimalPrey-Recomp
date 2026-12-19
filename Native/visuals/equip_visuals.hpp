@@ -520,6 +520,11 @@ struct CrosshairVisualState {
 //   - [this+0x1a0]: zoomed ("zoomed" returns value, "usescope" toggles if loaded)
 //   - weaponState ([this+0x80], signed 16-bit) == 3 or 4 auto-clears zoomed = 0.
 // ---------------------------------------------------------------------------
+inline constexpr std::string_view kStockGfxFastScopesKey = "gfx_fastscopes"; // 0x0060024C
+inline constexpr std::string_view kStockScopeIndexCvar = "cl_scopeindex";     // 0x005EEE38
+inline constexpr std::string_view kStockLoadScopeCmd = "loadscope";          // 0x005F3E34 / 0x005F4134 / 0x005F46AC / 0x005FABBC
+inline constexpr std::string_view kStockUnuseScopeCmd = "unusescope";        // 0x005FAF88
+
 struct RailgunScopeVisualState {
     bool scopeLoaded = false;         // [this+0x198]
     std::int32_t zoomFov = 0;         // [this+0x19c]
@@ -564,6 +569,10 @@ struct RailgunScopeVisualState {
                 zoomed = !zoomed;
                 return zoomed ? 1 : 0;
             }
+            return 0;
+        }
+        if (lowCmd == "unusescope") {
+            zoomed = false;
             return 0;
         }
         return 0;
@@ -967,5 +976,105 @@ inline constexpr EquipDeployResult evaluateStasisMineDeploy(std::int32_t remaini
     out.forwardDistance = kStockEquipDeployForwardDistance;
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// CallBox (SDECallBox) visual/animation state controller
+// Grounded in original binary strings:
+//   - "stand" animation required by SDECallBox::Init (0x005F17F4)
+//   - "call" animation required by SDECallBox::Init (0x005F1840)
+//   - "callbox-changecall-switch" sound key (0x005F178C)
+//   - "callbox-loop" sound key (0x005F17B4)
+//   - "usecallbox" command (0x005EF5C8 / 0x005FB1A0)
+//   - "callboxdino" cvar (0x005EEAB0)
+//   - "screens.scr:hudcallbox" HUD layout (0x005F18E4 / 0x005F1A00)
+//   - Holographic beam model stem "call_box_beam" (bound in kStockEquipAssetBindings)
+// ---------------------------------------------------------------------------
+inline constexpr std::string_view kStockCallBoxStandAnim = "stand";                        // 0x005F17F4
+inline constexpr std::string_view kStockCallBoxCallAnim = "call";                          // 0x005F1840
+inline constexpr std::string_view kStockCallBoxChangeCallSound = "callbox-changecall-switch"; // 0x005F178C
+inline constexpr std::string_view kStockCallBoxLoopSound = "callbox-loop";                 // 0x005F17B4
+inline constexpr std::string_view kStockCallBoxUseCmd = "usecallbox";                      // 0x005EF5C8 / 0x005FB1A0
+inline constexpr std::string_view kStockCallBoxDinoCvar = "callboxdino";                   // 0x005EEAB0
+inline constexpr std::string_view kStockCallBoxHudLayout = "screens.scr:hudcallbox";       // 0x005F18E4 / 0x005F1A00
+inline constexpr std::string_view kStockCallBoxBeamStem = "call_box_beam";
+inline constexpr float kPlaceholderCallBoxCallLoopSec = 1.0f; // PLACEHOLDER: pending original binary parity
+
+enum class CallBoxAnimState : std::uint8_t {
+    Stand = 0,
+    Call = 1,
+};
+
+inline constexpr std::string_view callBoxAnimKey(CallBoxAnimState state) noexcept {
+    switch (state) {
+        case CallBoxAnimState::Stand: return kStockCallBoxStandAnim;
+        case CallBoxAnimState::Call:  return kStockCallBoxCallAnim;
+    }
+    return kStockCallBoxStandAnim;
+}
+
+struct CallBoxVisualState {
+    CallBoxAnimState animState = CallBoxAnimState::Stand;
+    bool beamVisible = false;
+    std::int32_t selectedDinoIndex = 0;
+    std::string selectedDinoName{};
+    float elapsedInStateSec = 0.0f;
+    std::uint32_t callLoopCount = 0;
+    std::string_view lastSoundKey{};
+
+    void beginCall(std::string_view dinoName = {}) {
+        animState = CallBoxAnimState::Call;
+        beamVisible = true;
+        elapsedInStateSec = 0.0f;
+        lastSoundKey = kStockCallBoxLoopSound;
+        if (!dinoName.empty()) {
+            selectedDinoName.assign(dinoName.data(), dinoName.size());
+        }
+    }
+
+    void stopCall() noexcept {
+        animState = CallBoxAnimState::Stand;
+        beamVisible = false;
+        elapsedInStateSec = 0.0f;
+        lastSoundKey = {};
+    }
+
+    void switchCallDino(std::int32_t dinoIndex, std::string_view dinoName) {
+        selectedDinoIndex = dinoIndex;
+        selectedDinoName.assign(dinoName.data(), dinoName.size());
+        lastSoundKey = kStockCallBoxChangeCallSound;
+    }
+
+    void step(float dtSec, float callClipDurationSec = kPlaceholderCallBoxCallLoopSec) noexcept {
+        if (dtSec <= 0.0f) {
+            return;
+        }
+        elapsedInStateSec += dtSec;
+        if (animState == CallBoxAnimState::Call && callClipDurationSec > 0.0f) {
+            while (elapsedInStateSec >= callClipDurationSec) {
+                elapsedInStateSec -= callClipDurationSec;
+                ++callLoopCount;
+                lastSoundKey = kStockCallBoxLoopSound;
+            }
+        }
+    }
+
+    std::string_view activeBeamStem() const noexcept {
+        return beamVisible ? kStockCallBoxBeamStem : std::string_view{};
+    }
+
+    std::string_view activeAnimKey() const noexcept {
+        return callBoxAnimKey(animState);
+    }
+
+    void reset() {
+        animState = CallBoxAnimState::Stand;
+        beamVisible = false;
+        selectedDinoIndex = 0;
+        selectedDinoName.clear();
+        elapsedInStateSec = 0.0f;
+        callLoopCount = 0;
+        lastSoundKey = {};
+    }
+};
 
 } // namespace pp::visuals
