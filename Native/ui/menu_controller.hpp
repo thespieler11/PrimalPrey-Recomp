@@ -1441,6 +1441,123 @@ public:
         return exportRankedTrophySummaryTextFor(*state, TrophyGroupKind::Sex, order, heading);
     }
 
+    // Top-N Trophy Room bucket summary text export helpers.
+    std::optional<std::string> exportTopActiveTrophySpeciesSummaryText(
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *flow_.activeProfile(), TrophyGroupKind::Species, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopHunterTrophySpeciesSummaryText(
+        std::string_view hunterName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Species, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopProfileBackupTrophySpeciesSummaryText(
+        std::string_view snapshotName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Species, maxCount, order, heading);
+    }
+
+    std::optional<std::string> exportTopActiveTrophyZoneSummaryText(
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *flow_.activeProfile(), TrophyGroupKind::Zone, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopHunterTrophyZoneSummaryText(
+        std::string_view hunterName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Zone, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopProfileBackupTrophyZoneSummaryText(
+        std::string_view snapshotName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Zone, maxCount, order, heading);
+    }
+
+    std::optional<std::string> exportTopActiveTrophyMissionSummaryText(
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *flow_.activeProfile(), TrophyGroupKind::Mission, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopHunterTrophyMissionSummaryText(
+        std::string_view hunterName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Mission, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopProfileBackupTrophyMissionSummaryText(
+        std::string_view snapshotName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Mission, maxCount, order, heading);
+    }
+
+    std::optional<std::string> exportTopActiveTrophySexSummaryText(
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *flow_.activeProfile(), TrophyGroupKind::Sex, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopHunterTrophySexSummaryText(
+        std::string_view hunterName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Sex, maxCount, order, heading);
+    }
+    std::optional<std::string> exportTopProfileBackupTrophySexSummaryText(
+        std::string_view snapshotName,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return exportTopTrophySummaryTextFor(
+            *state, TrophyGroupKind::Sex, maxCount, order, heading);
+    }
+
     // Returns aggregate Trophy Room weight stats for the active in-memory
     // profile, or std::nullopt if no active profile is loaded.
     std::optional<TrophyWeightStats> activeTrophyWeightStats() const {
@@ -6503,6 +6620,17 @@ private:
             collectTrophyBuckets(gallery, kind), order, heading);
     }
 
+    static std::string exportTopTrophySummaryTextFor(
+        const HunterProfileState& state,
+        TrophyGroupKind kind,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order,
+        std::string_view heading) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        return TrophyRoomGallery::exportTopBucketSummaryText(
+            collectTrophyBuckets(gallery, kind), maxCount, order, heading);
+    }
+
     ScreenViewModel buildTrophyGroupSummaryViewModelFor(const HunterProfileState& state,
                                                         std::string_view screenKey,
                                                         std::string_view title,
@@ -6526,6 +6654,7 @@ private:
         vm.rows.reserve(buckets.size());
         for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
+            if (!sign) continue;
             const std::string bestSpecies =
                 hasNonWhitespace(sign->trophy.species) ? sign->trophy.species : "Unknown";
             ScreenRow row;

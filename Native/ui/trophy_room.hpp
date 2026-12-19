@@ -183,7 +183,8 @@ public:
 
         std::map<std::string, std::int32_t> maxWeight;
         for (const auto& t : trophies) {
-            const std::string key = toLowerKey(t.species);
+            const std::string key =
+                hasNonWhitespace(t.species) ? toLowerKey(t.species) : std::string("unknown");
             auto it = maxWeight.find(key);
             if (it == maxWeight.end() || t.weight > it->second) {
                 maxWeight[key] = t.weight;
@@ -193,12 +194,12 @@ public:
         std::map<std::string, bool> bestClaimed;
         for (std::size_t i = 0; i < trophies.size(); ++i) {
             const auto& t = trophies[i];
-            const std::string key = toLowerKey(t.species);
+            const std::string key =
+                hasNonWhitespace(t.species) ? toLowerKey(t.species) : std::string("unknown");
 
             TrophyRoomSign sign;
             sign.slotIndex = i;
-            const std::string signKey = hasNonWhitespace(t.species) ? key : std::string("unknown");
-            sign.signAssetKey = "ssm:trophy_sign_" + signKey;
+            sign.signAssetKey = "ssm:trophy_sign_" + key;
             sign.actorName = "Trophy-" + t.species + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
@@ -548,6 +549,15 @@ public:
         std::vector<TrophyBucketSnapshot> ranked = snapshotBuckets(buckets);
         sortBucketSnapshots(ranked, order);
         return exportBucketSnapshotText(ranked, heading);
+    }
+
+    static std::string exportTopBucketSummaryText(
+        const std::vector<TrophyBucketSummary>& buckets,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) {
+        return exportBucketSnapshotText(
+            takeTopBucketSnapshots(buckets, maxCount, order), heading);
     }
 
     std::vector<const TrophyRoomSign*> signsForZone(
