@@ -1499,22 +1499,61 @@ inline bool isVerifiedCvar(std::string_view key) noexcept {
     return findVerifiedCvar(key) != nullptr;
 }
 
+inline std::vector<const VerifiedCvarEntry*> findVerifiedCvarsByPrefix(std::string_view prefix) {
+    std::vector<const VerifiedCvarEntry*> out;
+    for (const auto& entry : kVerifiedCvars) {
+        if (prefix.empty() || entry.key.rfind(prefix, 0) == 0) {
+            out.push_back(&entry);
+        }
+    }
+    return out;
+}
+
+inline std::vector<const VerifiedCvarEntry*> findVerifiedCvarsByKind(CvarKind kind) {
+    std::vector<const VerifiedCvarEntry*> out;
+    for (const auto& entry : kVerifiedCvars) {
+        if (entry.kind == kind) {
+            out.push_back(&entry);
+        }
+    }
+    return out;
+}
+
+inline std::size_t countVerifiedCvarsByKind(CvarKind kind) noexcept {
+    std::size_t count = 0u;
+    for (const auto& entry : kVerifiedCvars) {
+        if (entry.kind == kind) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 struct ActiveCvarSetting {
     std::string key;
     std::string value;
 };
 
-// Renderer-agnostic cvar view model built from active config.cfg `set` records.
-inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings) {
+// Renderer-agnostic cvar view model built from active config.cfg `set` records,
+// with optional prefix filter (empty/whitespace-only shows all active cvars).
+inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings,
+                                      std::string_view prefixFilter) {
+    const std::string_view effectivePrefix = hasNonWhitespace(prefixFilter) ? prefixFilter : std::string_view{};
+
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "cvars";
     vm.title = "Config Variables";
 
+    std::size_t totalNonBlank = 0u;
     std::size_t verifiedCount = 0u;
     std::size_t customCount = 0u;
     for (const auto& setting : activeSettings) {
         if (!hasNonWhitespace(setting.key)) {
+            continue;
+        }
+        ++totalNonBlank;
+        if (!effectivePrefix.empty() && setting.key.rfind(effectivePrefix, 0) != 0) {
             continue;
         }
         ScreenRow row;
@@ -1536,7 +1575,11 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
         vm.rows.push_back(std::move(row));
     }
 
-    vm.summaryLines.push_back("Active cvars: " + std::to_string(vm.rows.size()));
+    vm.summaryLines.push_back("Active cvars: " + std::to_string(totalNonBlank));
+    if (!effectivePrefix.empty()) {
+        vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()) +
+                                  " (prefix: " + std::string(effectivePrefix) + ")");
+    }
     if (!vm.rows.empty()) {
         vm.summaryLines.push_back("Verified: " + std::to_string(verifiedCount) +
                                   ", Custom: " + std::to_string(customCount));
@@ -1549,9 +1592,13 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     return vm;
 }
 
+inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& activeSettings) {
+    return buildCvarsView(activeSettings, {});
+}
+
 inline ScreenViewModel buildCvarsView() {
     static const std::vector<ActiveCvarSetting> kEmptySettings;
-    return buildCvarsView(kEmptySettings);
+    return buildCvarsView(kEmptySettings, {});
 }
 
 } // namespace pp::ui

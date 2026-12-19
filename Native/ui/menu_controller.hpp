@@ -729,8 +729,9 @@ public:
 
     // Builds the renderer-agnostic cvar view model hydrated with active `set`
     // records from sandbox config.cfg (falls back to empty list on
-    // missing/corrupt/unreadable config.cfg).
-    ScreenViewModel buildCvarsViewModel() const {
+    // missing/corrupt/unreadable config.cfg). Empty/whitespace-only prefixFilter
+    // shows all active cvars.
+    ScreenViewModel buildCvarsViewModel(std::string_view prefixFilter = {}) const {
         std::vector<ActiveCvarSetting> active;
         try {
             const auto recs = store_.loadConfig().settings();
@@ -741,7 +742,106 @@ public:
         } catch (const std::exception&) {
             active.clear();
         }
-        return buildCvarsView(active);
+        return buildCvarsView(active, prefixFilter);
+    }
+
+    // Sets a `set <key> "<value>"` record in sandbox config.cfg while preserving
+    // `bind`, `layout`, and other `set` records.
+    TransitionResult setSetting(std::string_view key, std::string_view value) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(key)) {
+            return failAndTrace(cur, cur, "set_setting", key,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            profile::upsertSetRecord(cfg.script, key, value, true);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_setting", key, ex.what());
+        }
+        lastStatus_ = "Set " + std::string(key) + " to " + std::string(value);
+        recordTrace(cur, cur, "set_setting", key, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Copies the active `set` record from <srcKey> to <dstKey> in sandbox config.cfg.
+    TransitionResult copySetting(std::string_view srcKey, std::string_view dstKey) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(srcKey) || !hasNonWhitespace(dstKey)) {
+            return failAndTrace(cur, cur, "copy_setting", srcKey,
+                                "both source and destination setting keys must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.copySetting(srcKey, dstKey)) {
+                return failAndTrace(cur, cur, "copy_setting", srcKey,
+                                    "setting not found: " + std::string(srcKey));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_setting", srcKey, ex.what());
+        }
+        lastStatus_ = "Copied setting " + std::string(srcKey) + " to " + std::string(dstKey);
+        recordTrace(cur, cur, "copy_setting", dstKey, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all `set` records from sandbox config.cfg while preserving `bind` and `layout`.
+    TransitionResult clearSettings() {
+        const ScreenId cur = flow_.currentScreen();
+        profile::GameConfig cfg;
+        std::size_t removed = 0;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.clearSettings();
+            if (removed > 0) {
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_settings", {}, ex.what());
+        }
+        lastStatus_ = removed == 0 ? "No settings to clear"
+                                   : ("Cleared " + std::to_string(removed) + " setting(s)");
+        recordTrace(cur, cur, "clear_settings", {}, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Returns unique active `set` keys in sandbox config.cfg beginning with <prefix>.
+    std::vector<std::string> settingKeysWithPrefix(std::string_view prefix) const {
+        try {
+            return store_.loadConfig().settingKeysWithPrefix(prefix);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Removes all `set` records whose keys begin with <prefix> from sandbox config.cfg.
+    TransitionResult removeSettingsWithPrefix(std::string_view prefix) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(prefix)) {
+            return failAndTrace(cur, cur, "remove_settings_prefix", prefix,
+                                "setting prefix must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t removed = 0;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.removeSettingsWithPrefix(prefix);
+            if (removed == 0) {
+                return failAndTrace(cur, cur, "remove_settings_prefix", prefix,
+                                    "no settings found with prefix: " + std::string(prefix));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remove_settings_prefix", prefix, ex.what());
+        }
+        lastStatus_ = "Removed " + std::to_string(removed) +
+                      " setting(s) with prefix " + std::string(prefix);
+        recordTrace(cur, cur, "remove_settings_prefix", prefix, true, lastStatus_);
+        return TransitionResult::success();
     }
 
     // Persists a `bind <key> "<primary>" "<secondary>"` record in sandbox config.cfg.
@@ -1681,6 +1781,34 @@ public:
             }
             if (actionId == "remove_setting") {
                 return removeSetting(payload);
+            }
+            if (actionId == "set_setting") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<key>=<value>' payload for set_setting");
+                }
+                const std::string_view key = payload.substr(0, eq);
+                const std::string_view val = payload.substr(eq + 1);
+                if (!hasNonWhitespace(key)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "setting key must not be empty");
+                }
+                return setSetting(key, val);
+            }
+            if (actionId == "copy_setting") {
+                const std::size_t sep = payload.find("->");
+                if (sep == std::string_view::npos) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<srcKey>-><dstKey>' payload for copy_setting");
+                }
+                return copySetting(payload.substr(0, sep), payload.substr(sep + 2));
+            }
+            if (actionId == "clear_settings") {
+                return clearSettings();
+            }
+            if (actionId == "remove_settings_prefix") {
+                return removeSettingsWithPrefix(payload);
             }
             if (actionId == "set_setting_int") {
                 const std::size_t eq = payload.find('=');

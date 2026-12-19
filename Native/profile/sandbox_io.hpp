@@ -601,6 +601,93 @@ inline bool removeSetRecord(SaveScript& script, std::string_view key) {
     return script.entries.size() != before;
 }
 
+// Removes all `set` records while preserving `bind`, `layout`, and comments.
+// Returns the number of entries removed.
+inline std::size_t removeAllSetRecords(SaveScript& script) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [](const ScriptEntry& e) {
+                           return e.kind == ScriptKind::set;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
+}
+
+// Copies the last-wins `set` record from <srcKey> to <dstKey> (preserving
+// value, quoted flag, and optional parsed integer). Returns false if <srcKey>
+// has no active `set` record. Validates both keys against whitespace/control chars.
+inline bool copySetRecord(SaveScript& script,
+                          std::string_view srcKey,
+                          std::string_view dstKey) {
+    require(!srcKey.empty() && !dstKey.empty(), "set key must not be empty");
+    for (unsigned char c : srcKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    for (unsigned char c : dstKey) {
+        require(c > 0x20u && c != 0x7Fu,
+                "set key must not contain whitespace or control characters");
+    }
+    const auto matches = findSetRecords(script, srcKey);
+    if (matches.empty()) {
+        return false;
+    }
+    if (srcKey == dstKey) {
+        return true;
+    }
+    const SetRecord& src = matches.back();
+    upsertSetRecord(script, dstKey, src.value.text, src.value.quoted);
+    if (src.setInt.has_value()) {
+        for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+            if (it->kind == ScriptKind::set && it->args.size() == 2u &&
+                it->args[0].text == dstKey) {
+                it->setInt = src.setInt;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+// Returns unique active `set` keys whose names begin with <prefix> using
+// last-wins semantics. Empty prefix returns all unique active `set` keys.
+inline std::vector<std::string> findSetKeysWithPrefix(const SaveScript& script,
+                                                      std::string_view prefix) {
+    std::vector<std::string> keys;
+    for (const auto& rec : listSetRecords(script)) {
+        if (prefix.empty() || rec.key.rfind(prefix, 0) == 0) {
+            keys.push_back(rec.key);
+        }
+    }
+    return keys;
+}
+
+// Returns the count of unique active `set` keys whose names begin with <prefix>.
+inline std::size_t countSetKeysWithPrefix(const SaveScript& script,
+                                          std::string_view prefix) {
+    return findSetKeysWithPrefix(script, prefix).size();
+}
+
+// Removes all `set` records whose key begins with <prefix> while preserving
+// `bind`, `layout`, and non-matching `set` records. Empty prefix is a no-op
+// (use removeAllSetRecords to clear all). Returns the number of entries removed.
+inline std::size_t removeSetKeysWithPrefix(SaveScript& script,
+                                           std::string_view prefix) {
+    if (prefix.empty()) {
+        return 0;
+    }
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [prefix](const ScriptEntry& e) {
+                           return e.kind == ScriptKind::set && e.args.size() == 2u &&
+                                  e.args[0].text.rfind(prefix, 0) == 0;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
+}
+
 struct BindRecord {
     std::string key;
     std::string primaryCommand;
@@ -1798,6 +1885,21 @@ struct GameConfig {
     }
     bool removeSetting(std::string_view key) {
         return removeSetRecord(script, key);
+    }
+    std::size_t clearSettings() {
+        return removeAllSetRecords(script);
+    }
+    bool copySetting(std::string_view srcKey, std::string_view dstKey) {
+        return copySetRecord(script, srcKey, dstKey);
+    }
+    std::vector<std::string> settingKeysWithPrefix(std::string_view prefix) const {
+        return findSetKeysWithPrefix(script, prefix);
+    }
+    std::size_t countSettingsWithPrefix(std::string_view prefix) const {
+        return countSetKeysWithPrefix(script, prefix);
+    }
+    std::size_t removeSettingsWithPrefix(std::string_view prefix) {
+        return removeSetKeysWithPrefix(script, prefix);
     }
     std::vector<BindRecord> binds() const {
         return listBindRecords(script);

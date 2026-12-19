@@ -8816,6 +8816,148 @@ static void testSetRecordHelpersAndVerifiedCvarCatalog() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testSetBulkOpsPrefixQueriesAndCvarsFilter() {
+    using namespace pp;
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) SaveScript set bulk/copy/prefix helpers preserve bind and layout records.
+    pp::SaveScript script;
+    upsertSetRecord(script, "cl_hud", "1", false);
+    upsertSetInt(script, "cl_fov", 85, false);
+    upsertSetInt(script, "cl_fov", 90, false); // duplicate last-wins
+    upsertSetRecord(script, "snd_music", "0", false);
+    upsertSetRecord(script, "custom_foo", "bar", true);
+    upsertBindRecord(script, "space", "+jump");
+    upsertLayoutRecord(script, "s", "screen:mainmenu", "mainmenu.scr", false);
+
+    const auto clKeys = findSetKeysWithPrefix(script, "cl_");
+    require(clKeys.size() == 2u && countSetKeysWithPrefix(script, "cl_") == 2u,
+            "findSetKeysWithPrefix/countSetKeysWithPrefix deduplicate cl_ keys");
+    require(findSetKeysWithPrefix(script, "").size() == 4u,
+            "empty prefix returns all unique active set keys");
+    require(copySetRecord(script, "cl_fov", "cl_fov_backup"),
+            "copySetRecord copies active int set record");
+    require(getLastSetInt(script, "cl_fov_backup") == 90,
+            "copySetRecord preserves last-wins parsed integer");
+    require(copySetRecord(script, "cl_fov", "cl_fov"),
+            "copySetRecord self-copy returns true");
+    require(!copySetRecord(script, "missing_key", "dst_key"),
+            "copySetRecord returns false when source missing");
+    require(removeSetKeysWithPrefix(script, "") == 0u,
+            "removeSetKeysWithPrefix empty prefix is a no-op");
+    require(removeSetKeysWithPrefix(script, "cl_") == 3u,
+            "removeSetKeysWithPrefix removes all cl_ entries including backup");
+    require(!hasSetKey(script, "cl_fov") && hasSetKey(script, "snd_music") &&
+                hasSetKey(script, "custom_foo"),
+            "removeSetKeysWithPrefix preserves non-matching set records");
+    require(removeAllSetRecords(script) == 2u,
+            "removeAllSetRecords removes remaining set records");
+    require(countSetRecords(script) == 0u && hasBindKey(script, "space") &&
+                hasLayoutTarget(script, "screen:mainmenu"),
+            "removeAllSetRecords preserves bind and layout records");
+
+    // Invalid key validation in copySetRecord.
+    bool threwBadCopy = false;
+    try {
+        (void)copySetRecord(script, "bad key", "dst");
+    } catch (const std::exception&) {
+        threwBadCopy = true;
+    }
+    require(threwBadCopy, "copySetRecord rejects whitespace in key");
+
+    // 2) GameConfig wrappers.
+    GameConfig cfg;
+    upsertSetRecord(cfg.script, "snd_3denabled", "1", false);
+    upsertSetRecord(cfg.script, "snd_music", "0", false);
+    upsertSetRecord(cfg.script, "cl_hud", "1", false);
+    require(cfg.copySetting("cl_hud", "cl_hud_bak"), "GameConfig::copySetting works");
+    require(cfg.countSettingsWithPrefix("snd_") == 2u &&
+                cfg.settingKeysWithPrefix("snd_").size() == 2u,
+            "GameConfig prefix queries work");
+    require(cfg.removeSettingsWithPrefix("snd_") == 2u &&
+                cfg.settingCount() == 2u,
+            "GameConfig::removeSettingsWithPrefix works");
+    require(cfg.clearSettings() == 2u && cfg.settingCount() == 0u,
+            "GameConfig::clearSettings works");
+
+    // 3) Verified cvar catalog prefix/kind queries & filtered buildCvarsView.
+    require(!findVerifiedCvarsByPrefix("snd_").empty(),
+            "findVerifiedCvarsByPrefix finds snd_ cvars");
+    require(findVerifiedCvarsByPrefix("").size() == kVerifiedCvars.size(),
+            "empty prefix returns all verified cvars");
+    require(countVerifiedCvarsByKind(CvarKind::Int) ==
+                findVerifiedCvarsByKind(CvarKind::Int).size() &&
+                countVerifiedCvarsByKind(CvarKind::Bool) > 0u &&
+                countVerifiedCvarsByKind(CvarKind::String) == 2u,
+            "verified cvar kind helpers agree");
+
+    const std::vector<ActiveCvarSetting> active{
+        {"cl_fov", "85"},
+        {"cl_hud", "1"},
+        {"snd_music", "0"},
+        {"custom_alpha", "hi"},
+    };
+    const auto filtered = buildCvarsView(active, "cl_");
+    require(filtered.rows.size() == 2u && filtered.summaryLines.size() == 3u &&
+                filtered.summaryLines[0] == "Active cvars: 4" &&
+                filtered.summaryLines[1] == "Showing: 2 (prefix: cl_)",
+            "buildCvarsView filters by prefix and emits total/showing summary");
+    const auto unfiltered = buildCvarsView(active, "   ");
+    require(unfiltered.rows.size() == 4u && unfiltered.summaryLines.size() == 2u,
+            "buildCvarsView treats whitespace-only prefix as unfiltered");
+
+    // 4) MenuController helpers and dispatchAction shortcuts.
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_cvars_bulk_test";
+    std::filesystem::remove_all(tmpDir);
+    std::filesystem::create_directories(tmpDir);
+    SandboxProfileStore store(SandboxRoot::fromPath(tmpDir));
+    GameConfig seed;
+    seed.setBind("w", "+forward");
+    seed.setLayout("s", "screen:mainmenu", "mainmenu.scr", false);
+    store.saveConfig(seed);
+
+    CareerCatalog catalog;
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    require(!ctrl.dispatchAction("set_setting", "no_equals").ok,
+            "dispatchAction(set_setting) rejects missing '='");
+    require(!ctrl.dispatchAction("set_setting", "   =val").ok,
+            "dispatchAction(set_setting) rejects blank key");
+    require(ctrl.dispatchAction("set_setting", "custom_a=hello").ok &&
+                ctrl.dispatchAction("set_setting", "cl_fov=88").ok &&
+                ctrl.dispatchAction("set_setting", "cl_hud=1").ok,
+            "dispatchAction(set_setting) persists settings");
+    require(!ctrl.dispatchAction("copy_setting", "bad_payload").ok,
+            "dispatchAction(copy_setting) rejects missing '->'");
+    require(ctrl.dispatchAction("copy_setting", "custom_a->custom_b").ok,
+            "dispatchAction(copy_setting) copies setting");
+    require(ctrl.settingKeysWithPrefix("cl_").size() == 2u,
+            "MenuController::settingKeysWithPrefix returns cl_ keys");
+    const auto cvmCl = ctrl.buildCvarsViewModel("cl_");
+    require(cvmCl.rows.size() == 2u,
+            "MenuController::buildCvarsViewModel filters by prefix");
+    require(!ctrl.removeSettingsWithPrefix("   ").ok &&
+                !ctrl.removeSettingsWithPrefix("zzz_").ok,
+            "removeSettingsWithPrefix rejects blank and unmatched prefixes");
+    require(ctrl.dispatchAction("remove_settings_prefix", "cl_").ok &&
+                ctrl.settingKeysWithPrefix("cl_").empty(),
+            "dispatchAction(remove_settings_prefix) removes cl_ settings");
+    require(ctrl.dispatchAction("clear_settings").ok && ctrl.settingCount() == 0u,
+            "dispatchAction(clear_settings) removes remaining settings");
+    require(ctrl.dispatchAction("clear_settings").ok,
+            "clear_settings succeeds as no-op when already empty");
+
+    const GameConfig after = store.loadConfig();
+    require(after.bindForKey("w").has_value() &&
+                after.hasLayoutTarget("screen:mainmenu"),
+            "clear_settings preserves bind and layout records");
+    std::filesystem::remove_all(tmpDir);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -8898,6 +9040,7 @@ int main(int argc, char** argv) {
         testLayoutBulkOpsToggleAndModalMode();
         testAuthenticLayoutsCatalogAndControllerActions();
         testSetRecordHelpersAndVerifiedCvarCatalog();
+        testSetBulkOpsPrefixQueriesAndCvarsFilter();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
