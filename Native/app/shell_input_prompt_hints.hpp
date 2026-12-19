@@ -191,6 +191,49 @@ inline std::vector<ActionPromptHint> buildStatePromptHints(
     return hints;
 }
 
+inline bool pauseAndCancelShareBindingForDevice(
+    const ActionBindingTable& bindings,
+    PromptDeviceFamily family = PromptDeviceFamily::KeyboardMouse) noexcept {
+    const ActionBinding& p = bindings.get(AppAction::Pause);
+    const ActionBinding& c = bindings.get(AppAction::Cancel);
+    const auto shareKb = [&]() noexcept {
+        if (p.primaryKey != AppKey::None &&
+            (p.primaryKey == c.primaryKey || p.primaryKey == c.secondaryKey)) {
+            return true;
+        }
+        if (p.secondaryKey != AppKey::None &&
+            (p.secondaryKey == c.primaryKey || p.secondaryKey == c.secondaryKey)) {
+            return true;
+        }
+        if (p.mouse != AppMouseBtn::None && p.mouse == c.mouse) {
+            return true;
+        }
+        return false;
+    };
+    const auto sharePad = [&]() noexcept {
+        return p.pad != AppPadBtn::None && p.pad == c.pad;
+    };
+
+    if (family == PromptDeviceFamily::KeyboardMouse) {
+        return shareKb();
+    }
+    if (family == PromptDeviceFamily::Gamepad) {
+        return sharePad();
+    }
+    // Auto: compare the device source that will actually be displayed.
+    const bool pHasKb = (p.primaryKey != AppKey::None || p.secondaryKey != AppKey::None ||
+                         p.mouse != AppMouseBtn::None);
+    const bool cHasKb = (c.primaryKey != AppKey::None || c.secondaryKey != AppKey::None ||
+                         c.mouse != AppMouseBtn::None);
+    if (pHasKb && cHasKb) {
+        return shareKb();
+    }
+    if (!pHasKb && !cHasKb) {
+        return sharePad();
+    }
+    return false;
+}
+
 inline std::vector<ActionPromptHint> buildPauseSettingsPromptHints(
     const ActionBindingTable& bindings,
     bool pauseAndCancelShareBinding,

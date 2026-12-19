@@ -114,8 +114,10 @@ inline ShellHudViewState buildShellHudViewState(
 
     out.promptDevice = promptDevice;
     if (out.pauseToggleSuppressed) {
+        const bool shareForDevice = pauseAndCancelShareBindingForDevice(
+            shell.controls().bindings(), promptDevice);
         out.promptHints = buildPauseSettingsPromptHints(
-            shell.controls().bindings(), out.pauseAndCancelShareBinding, promptDevice);
+            shell.controls().bindings(), shareForDevice, promptDevice);
     } else {
         out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
     }

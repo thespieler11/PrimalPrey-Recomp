@@ -2657,6 +2657,73 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.shutdown(false));
         CHECK(tracker.history().size() >= 5);
     }
+
+    // Corpus HighRefreshCompetitive preset + custom aspectOverride/nearClip/farClip INI
+    // persistence + exclusive-fullscreen CLI override via AppShellWin32Host.
+    {
+        const std::string iniPath = "test_corpus_hrc_excl_fs.ini";
+        {
+            std::remove(iniPath.c_str());
+        }
+
+        // Phase 1: Seed INI with HighRefreshCompetitive preset + custom aspect/clip planes.
+        {
+            AppSettings seeded{};
+            seeded.display = buildShellSettingsPreset(ShellSettingsPreset::HighRefreshCompetitive).display;
+            seeded.sensitivity = buildShellSettingsPreset(ShellSettingsPreset::HighRefreshCompetitive).sensitivity;
+            seeded.display.aspectOverride = 2.388889f; // 21.5:9 ultrawide custom aspect
+            seeded.display.nearClip = 0.25f;
+            seeded.display.farClip = 4500.0f;
+            CHECK(saveAppSettingsFile(iniPath, seeded));
+        }
+
+        // Phase 2: Boot AppShellWin32Host with --settings, --sss, --preset, --mode exclusive-fullscreen.
+        {
+            AppShellWin32Host host;
+            const std::string sssFile = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+            const std::string sssArg = "--sss=" + sssFile;
+            const std::string iniArg = "--settings=" + iniPath;
+            const char* argv[] = {
+                "app",
+                sssArg.c_str(),
+                iniArg.c_str(),
+                "--preset=high_refresh_competitive",
+                "--mode=exclusive-fullscreen",
+                "--headless",
+            };
+            const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+            CHECK(host.startup(argc, const_cast<char**>(argv)).ok);
+            CHECK(host.driver().controller().catalog().size() > 0);
+
+            const DisplayConfig disp = host.driver().controller().shell().display();
+            CHECK(disp.mode == DisplayMode::ExclusiveFullscreen);
+            CHECK(approxEq(disp.aspectOverride, 2.388889f, 1e-4f));
+            CHECK(approxEq(disp.nearClip, 0.25f, 1e-4f));
+            CHECK(approxEq(disp.farClip, 4500.0f, 1e-2f));
+            CHECK(host.startupSummary().find("mode=ExclusiveFullscreen") != std::string::npos);
+
+            // Enter LiveHunt, step 240 Hz frame, verify budget & clean shutdown persist.
+            CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+            auto noopStep = [](double, const FrameInputSnapshot&) {};
+            const auto rep = host.stepFrame(1.0 / 240.0, 0.0025, noopStep);
+            CHECK(host.formatFrameDiagnostics(rep).find("mode=ExclusiveFullscreen") != std::string::npos);
+            CHECK(host.shutdown(true));
+        }
+
+        // Phase 3: Reload INI and confirm exclusive-fullscreen + custom aspect/clip persisted.
+        {
+            AppSettings reloaded{};
+            CHECK(loadAppSettingsFile(iniPath, reloaded).ok);
+            CHECK(reloaded.display.mode == DisplayMode::ExclusiveFullscreen);
+            CHECK(approxEq(reloaded.display.aspectOverride, 2.388889f, 1e-4f));
+            CHECK(approxEq(reloaded.display.nearClip, 0.25f, 1e-4f));
+            CHECK(approxEq(reloaded.display.farClip, 4500.0f, 1e-2f));
+        }
+        std::remove(iniPath.c_str());
+    }
 }
 
 } // namespace
@@ -5812,7 +5879,7 @@ void testPauseSettingsFooterAndResetToMainMenuDirty() {
         CHECK(cleanKb.pauseAndCancelShareBinding);
         CHECK(cleanKb.pauseSettingsFooterText == "[Esc] Close");
         const auto cleanPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
-        CHECK(cleanPad.pauseSettingsFooterText == "[B] Close");
+        CHECK(cleanPad.pauseSettingsFooterText == "[B] Close  |  [Start] Pause (Suppressed)");
 
         // Dirty settings -> includes Apply / Revert and compact diff.
         const float origFov = driver.controller().shell().display().verticalFovDegrees;
@@ -5912,7 +5979,7 @@ void testHostPauseSettingsOverlayAndRestartDirty() {
         const std::string cleanKbOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
         CHECK(cleanKbOverlay == "PauseMenu | Host Overlay Restart | [Esc] Close");
         const std::string cleanPadOverlay = host.formatOverlaySummary(PromptDeviceFamily::Gamepad);
-        CHECK(cleanPadOverlay == "PauseMenu | Host Overlay Restart | [B] Close");
+        CHECK(cleanPadOverlay == "PauseMenu | Host Overlay Restart | [B] Close  |  [Start] Pause (Suppressed)");
 
         // Dirty settings include Apply / Revert + compact diff once (no "pending:" duplicate).
         host.driver().settingsModel().setVerticalFovDegrees(84.0f);
@@ -29502,6 +29569,188 @@ void testAppSettingsCliModeAliasesAndFocusEdgeAudit() {
     }
 }
 
+void testBridgeResumeHeldInputAndPromptDeviceAudit() {
+    using namespace pp::app;
+
+    // 1. FieldSessionBridge held-input re-latching & scope-zoom edge stability across
+    //    PauseMenu -> LiveHunt resumes at 144 Hz and 240 Hz.
+    {
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return g;
+        };
+
+        auto runAtHz = [&](int refreshHz, double frameDt) {
+            AppShell shell;
+            DisplayConfig disp = shell.display();
+            disp.refreshHz = refreshHz;
+            disp.vsync = true;
+            shell.setDisplay(disp);
+            ClockConfig clkCfg{};
+            clkCfg.fixedStepSeconds = 1.0 / 60.0;
+            clkCfg.maxFrameDtSeconds = 0.1;
+            clkCfg.maxStepsPerFrame = 8;
+            shell.clock().setConfig(clkCfg);
+
+            ContractSelection c{};
+            c.contractId = "resume_zoom_audit";
+            c.title = "Resume Zoom Audit";
+            c.zoneFile = "cretaceous13.zon";
+            CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+            CHECK(shell.router().startLoad() == TransitionResult::Ok);
+            CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+            CHECK(shell.router().state() == AppState::LiveHunt);
+
+            pp::GroundWalkState walk{};
+            pp::FieldSessionConfig sCfg{};
+            sCfg.mission.missionId = "resume_zoom_audit";
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "obj_1";
+            obj.targetCount = 1u;
+            obj.reward = 500;
+            sCfg.mission.objectives.push_back(obj);
+            pp::FieldSession session(sCfg);
+            CHECK(session.isValid());
+
+            // Pause via Escape, then resume while holding SecondaryAim (RMB) + Reload (R).
+            RawFrameInput pauseIn{};
+            pauseIn.focused = true;
+            pauseIn.setKey(AppKey::Escape, true);
+            const auto rPause = advanceAppShellWithFieldSession(
+                shell, walk, session, frameDt, pauseIn, flatGround);
+            CHECK(rPause.frame.state == AppState::PauseMenu);
+            CHECK(!rPause.steppedSessionThisFrame);
+
+            // Release Escape while holding RMB and R in PauseMenu.
+            RawFrameInput heldInPause{};
+            heldInPause.focused = true;
+            heldInPause.setMouse(AppMouseBtn::Right, true);
+            heldInPause.setKey(AppKey::R, true);
+            const auto rPausedTick = advanceAppShellWithFieldSession(
+                shell, walk, session, frameDt, heldInPause, flatGround);
+            CHECK(rPausedTick.frame.state == AppState::PauseMenu);
+
+            // Resume via Escape while RMB and R are already held down.
+            RawFrameInput resumeHold{};
+            resumeHold.focused = true;
+            resumeHold.setKey(AppKey::Escape, true);
+            resumeHold.setMouse(AppMouseBtn::Right, true);
+            resumeHold.setKey(AppKey::R, true);
+            resumeHold.mouseDeltaX = 10.0f;
+
+            const auto rResume = advanceAppShellWithFieldSession(
+                shell, walk, session, frameDt, resumeHold, flatGround,
+                pp::GroundWalkConfig{}, false, false, 1.0f);
+            CHECK(rResume.frame.state == AppState::LiveHunt);
+            // On the PauseMenu -> LiveHunt transition frame, allowGameplayControls is false
+            // and inputReleased is true, so Reload edge, SecondaryAim, and look/zoom deltas drop.
+            CHECK(!rResume.frame.input.reloadPressed);
+            CHECK(!rResume.frame.input.secondaryAim);
+            CHECK(rResume.frame.inputReleased);
+
+            // Next steady multi-step frame (0.04s -> >=2 ticks at 60 Hz): Escape/R still held
+            // (no spurious pause/reload edge), zoomDelta applied at most once across ticks.
+            const float zoomBefore = session.weaponState().effectiveZoom;
+            const auto rMulti = advanceAppShellWithFieldSession(
+                shell, walk, session, 0.04, resumeHold, flatGround,
+                pp::GroundWalkConfig{}, false, false, 0.5f);
+            CHECK(rMulti.frame.state == AppState::LiveHunt);
+            CHECK(rMulti.frame.stepsExecuted >= 2);
+            CHECK(!rMulti.frame.input.pausePressed);
+            CHECK(!rMulti.frame.input.reloadPressed);
+            CHECK(rMulti.frame.input.secondaryAim);
+            CHECK(session.weaponState().effectiveZoom >= zoomBefore);
+            CHECK(std::isfinite(rMulti.frame.effectiveVerticalFovDeg));
+        };
+
+        runAtHz(144, 1.0 / 144.0);
+        runAtHz(240, 1.0 / 240.0);
+    }
+
+    // 2. pauseAndCancelShareBindingForDevice() & buildShellHudViewState() consistency
+    //    across KeyboardMouse, Gamepad, and Auto when Pause/Cancel differ per device.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "prompt_device_audit";
+        c.selection.title = "Prompt Device Audit";
+        c.selection.zoneFile = "cretaceous13.zon";
+        driver.controller().setCatalog({c});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+
+        // Default bindings: KB shares Escape (Pause==Cancel), Gamepad is distinct (Start vs East).
+        const auto& defaultBindings = driver.controller().shell().controls().bindings();
+        CHECK(driver.pauseAndCancelShareBinding());
+        CHECK(pauseAndCancelShareBindingForDevice(defaultBindings, PromptDeviceFamily::KeyboardMouse));
+        CHECK(!pauseAndCancelShareBindingForDevice(defaultBindings, PromptDeviceFamily::Gamepad));
+        CHECK(pauseAndCancelShareBindingForDevice(defaultBindings, PromptDeviceFamily::Auto));
+
+        const auto kbDefault = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(kbDefault.pauseToggleSuppressed);
+        CHECK(kbDefault.pauseSettingsFooterText == "[Esc] Close");
+
+        const auto padDefault = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(padDefault.pauseToggleSuppressed);
+        CHECK(padDefault.pauseSettingsFooterText == "[B] Close  |  [Start] Pause (Suppressed)");
+
+        // Inverse: KB distinct (M vs Escape), Gamepad intentionally shared (Start vs Start via setAll).
+        ActionBindingTable inv = defaultBindings;
+        inv.bindKey(AppAction::Pause, AppKey::M, true);
+        inv.bindKey(AppAction::Cancel, AppKey::Escape, true);
+        auto invArr = inv.all();
+        invArr[static_cast<std::size_t>(AppAction::Pause)].pad = AppPadBtn::Start;
+        invArr[static_cast<std::size_t>(AppAction::Cancel)].pad = AppPadBtn::Start;
+        driver.controller().shell().controls().bindings().setAll(invArr);
+        driver.syncSettingsFromShell();
+
+        const auto& invBindings = driver.controller().shell().controls().bindings();
+        CHECK(driver.pauseAndCancelShareBinding());
+        CHECK(!pauseAndCancelShareBindingForDevice(invBindings, PromptDeviceFamily::KeyboardMouse));
+        CHECK(pauseAndCancelShareBindingForDevice(invBindings, PromptDeviceFamily::Gamepad));
+        CHECK(!pauseAndCancelShareBindingForDevice(invBindings, PromptDeviceFamily::Auto));
+
+        const auto kbInv = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(kbInv.pauseSettingsFooterText == "[Esc] Close  |  [M] Pause (Suppressed)");
+        const auto padInv = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(padInv.pauseSettingsFooterText == "[Start] Close");
+
+        // Both Pause and Cancel unbound on all slots -> Unbound labels shown, no crash.
+        ActionBindingTable unbound = defaultBindings;
+        auto pauseB = unbound.get(AppAction::Pause);
+        pauseB.primaryKey = AppKey::None;
+        pauseB.secondaryKey = AppKey::None;
+        pauseB.mouse = AppMouseBtn::None;
+        pauseB.pad = AppPadBtn::None;
+        auto cancelB = unbound.get(AppAction::Cancel);
+        cancelB.primaryKey = AppKey::None;
+        cancelB.secondaryKey = AppKey::None;
+        cancelB.mouse = AppMouseBtn::None;
+        cancelB.pad = AppPadBtn::None;
+        auto arr = unbound.all();
+        arr[static_cast<std::size_t>(AppAction::Pause)] = pauseB;
+        arr[static_cast<std::size_t>(AppAction::Cancel)] = cancelB;
+        driver.controller().shell().controls().bindings().setAll(arr);
+        driver.syncSettingsFromShell();
+
+        const auto& unbBindings = driver.controller().shell().controls().bindings();
+        CHECK(!driver.pauseAndCancelShareBinding());
+        CHECK(!pauseAndCancelShareBindingForDevice(unbBindings, PromptDeviceFamily::KeyboardMouse));
+        CHECK(!pauseAndCancelShareBindingForDevice(unbBindings, PromptDeviceFamily::Gamepad));
+        CHECK(!pauseAndCancelShareBindingForDevice(unbBindings, PromptDeviceFamily::Auto));
+        const auto unbHud = buildShellHudViewState(driver, PromptDeviceFamily::Auto);
+        CHECK(unbHud.pauseSettingsFooterText == "[Unbound] Close  |  [Unbound] Pause (Suppressed)");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -29814,6 +30063,7 @@ int main(int argc, char** argv) {
             testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys();
             testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays();
             testAppSettingsCliModeAliasesAndFocusEdgeAudit();
+            testBridgeResumeHeldInputAndPromptDeviceAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
