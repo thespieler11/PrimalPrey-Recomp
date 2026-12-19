@@ -334,6 +334,7 @@ public:
 
         AppState stateNow = shell_.router().state();
         if (stateNow != stateBefore) {
+            settingsOpen_ = false;
             syncMenuForState(stateNow);
             syncCardsForState(stateNow);
             // Prevent the same Pause key edge that entered PauseMenu from immediately cancelling out.
@@ -384,6 +385,9 @@ public:
     // (e.g. async loader calling completeLoad() or FieldSession calling completeHunt()).
     void syncAfterExternalTransition() {
         const AppState st = shell_.router().state();
+        if (st != lastSyncedState_) {
+            settingsOpen_ = false;
+        }
         syncMenuForState(st);
         syncCardsForState(st);
     }
@@ -404,6 +408,7 @@ private:
 
 private:
     void syncMenuForState(AppState state) {
+        lastSyncedState_ = state;
         auto items = defaultMenuItemsForState(state);
         if (state == AppState::MainMenu && !items.empty() && catalog_.empty()) {
             // Disable contract entry button until a catalog is loaded.
@@ -443,6 +448,7 @@ private:
     std::vector<ContractCatalogEntry> catalog_{};
     int browsedContractIndex_ = -1;
     bool settingsOpen_ = false;
+    AppState lastSyncedState_ = AppState::MainMenu;
     double elapsedHuntSeconds_ = 0.0;
 
     BriefingCard briefingCard_{};

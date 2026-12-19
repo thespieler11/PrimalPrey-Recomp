@@ -91,8 +91,8 @@ inline BriefingCard buildBriefingCard(const ContractCatalogEntry& entry) {
 
     if (entry.hasParsedTrigger1) {
         const auto& t = entry.parsedTrigger1;
-        card.targetSpecies = t.species;
-        card.gender = t.gender;
+        card.targetSpecies = detail::trimAsciiWhitespace(t.species);
+        card.gender = detail::trimAsciiWhitespace(t.gender);
         card.payDollars = t.pay;
         card.quantity = t.quantity;
         card.weightReqPounds = t.weightReqPounds;

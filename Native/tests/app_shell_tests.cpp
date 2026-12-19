@@ -2286,6 +2286,80 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(live240.frame.interpolationAlpha >= 0.0 && live240.frame.interpolationAlpha < 1.0);
         CHECK(host.shutdown(false));
     }
+
+    // ShellController + BriefingCard + PauseSnapshot + TrophyCard across multiple
+    // Missions.sss contracts including a failed/aborted hunt summary and external
+    // transitions while settingsOpen_ is true.
+    {
+        ShellController ctrl;
+        ctrl.setCatalog(catalog);
+        CHECK(ctrl.catalog().size() == catalog.size());
+
+        // Browse and verify BriefingCard formatting on up to 3 distinct corpus contracts.
+        const std::size_t sampleCount = std::min<std::size_t>(catalog.size(), 3);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            CHECK(ctrl.selectCatalogContractByIndex(static_cast<int>(i)));
+            const auto& card = ctrl.briefingCard();
+            CHECK(card.valid());
+            const std::string text = formatBriefingCardText(card);
+            CHECK(text.find("Contract: ") != std::string::npos);
+            CHECK(text.find("Zone: ") != std::string::npos);
+            CHECK(text.find(card.contractId) != std::string::npos);
+            CHECK(text.find(card.zoneFile) != std::string::npos);
+            if (card.hasTriggerData) {
+                CHECK(text.find("Target: ") != std::string::npos);
+                CHECK(text.find("Pay: $") != std::string::npos);
+            }
+        }
+
+        // Open PauseMenu settings on the first corpus contract, verify PauseSnapshot,
+        // then complete with a Failed/Aborted summary and verify TrophyCard closes settings.
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+
+        const std::string pauseText = formatPauseSnapshotText(ctrl.pauseSnapshot());
+        CHECK(pauseText.find("Paused: ") != std::string::npos);
+        CHECK(pauseText.find(catalog[0].selection.zoneFile) != std::string::npos);
+
+        // Idempotent sync on same state preserves settingsOpen_.
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.isSettingsOpen());
+
+        pp::HuntSummary aborted{};
+        aborted.missionId = catalog[0].selection.contractId;
+        aborted.missionName = catalog[0].selection.title;
+        aborted.mapName = catalog[0].selection.zoneFile;
+        aborted.status = pp::MissionStatus::Failed;
+        aborted.failureReason = pp::MissionFailureReason::Aborted;
+        aborted.failureDetail = "Player aborted contract from pause menu";
+        aborted.elapsedSeconds = 42.5;
+        aborted.timeLimitSeconds = std::numeric_limits<double>::quiet_NaN();
+        aborted.hasTimeLimit = true;
+        CHECK(ctrl.shell().router().completeHunt(aborted) == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+        CHECK(!ctrl.trophyCard().succeeded());
+        const std::string trophyText = formatTrophyCardText(ctrl.trophyCard());
+        CHECK(trophyText.find("Status: Failed (Aborted)") != std::string::npos);
+        CHECK(trophyText.find("Detail: Player aborted contract from pause menu") != std::string::npos);
+        CHECK(trophyText.find("/ 0:00") == std::string::npos);
+
+        // Return to MainMenu, open settings, then external requestExit() clears settingsOpen_.
+        CHECK(ctrl.activateMenuItemId("main_menu"));
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().requestExit() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().isExiting());
+    }
 }
 
 } // namespace
@@ -28663,6 +28737,102 @@ void testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni() {
     }
 }
 
+void testExternalTransitionsCloseSettingsAndCardWhitespace() {
+    using namespace pp::app;
+
+    // 1. Repeated external transitions (backToMenu, completeHunt, requestExit) while
+    //    settingsOpen_ is true on MainMenu and PauseMenu cleanly clear settingsOpen_.
+    {
+        ShellController ctrl;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "ext_trans_01";
+        entry.selection.title = "External Transition Hunt";
+        entry.selection.zoneFile = "cretaceous13.zon";
+        ctrl.setCatalog({entry});
+
+        // MainMenu -> open settings -> idempotent sync preserves -> requestExit clears.
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().requestExit() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().isExiting());
+        CHECK(ctrl.shell().router().requestExit() == TransitionResult::TerminalState);
+
+        // Reset -> PauseMenu -> open settings -> external backToMenu() clears settingsOpen_.
+        ctrl.reset();
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().backToMenu() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+        CHECK(ctrl.shell().router().backToMenu() == TransitionResult::IgnoredSameState);
+
+        // PauseMenu -> open settings -> external completeHunt() clears settingsOpen_.
+        CHECK(ctrl.selectCatalogContractByIndex(0));
+        CHECK(ctrl.activateMenuItemId("start_hunt"));
+        CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.shell().router().requestPause() == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(ctrl.activateMenuItemId("settings"));
+        CHECK(ctrl.isSettingsOpen());
+        pp::HuntSummary summary{};
+        summary.missionId = "ext_trans_01";
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(ctrl.shell().router().completeHunt(summary) == TransitionResult::Ok);
+        ctrl.syncAfterExternalTransition();
+        CHECK(!ctrl.isSettingsOpen());
+        CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+        CHECK(ctrl.shell().router().completeHunt(summary) == TransitionResult::InvalidTransition);
+    }
+
+    // 2. BriefingCard trims whitespace-only trigger1 species/gender; PauseSnapshot trims
+    //    whitespace-only contract metadata.
+    {
+        ContractCatalogEntry ws{};
+        ws.selection.contractId = "  ws_01  ";
+        ws.selection.title = "   ";
+        ws.selection.zoneFile = "  zone_a.zon  ";
+        ws.hasParsedTrigger1 = true;
+        ws.parsedTrigger1.species = "   ";
+        ws.parsedTrigger1.gender = " \t ";
+        ws.parsedTrigger1.pay = 250;
+        const BriefingCard card = buildBriefingCard(ws);
+        CHECK(card.contractId == "ws_01");
+        CHECK(card.title == "ws_01");
+        CHECK(card.zoneFile == "zone_a.zon");
+        CHECK(card.targetSpecies.empty());
+        CHECK(card.gender.empty());
+        const std::string bText = formatBriefingCardText(card);
+        CHECK(bText.find("Target: Unknown (Any)") != std::string::npos);
+        CHECK(bText.find("[]") == std::string::npos);
+
+        AppShell shell;
+        ContractSelection sel{};
+        sel.contractId = "  ws_01  ";
+        sel.title = "   ";
+        sel.zoneFile = "  zone_a.zon  ";
+        CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+        const PauseSnapshot snap = buildPauseSnapshot(shell, 12.0);
+        CHECK(snap.contractId == "ws_01");
+        CHECK(snap.contractTitle == "ws_01");
+        CHECK(snap.zoneFile == "zone_a.zon");
+        const std::string pText = formatPauseSnapshotText(snap);
+        CHECK(pText.find("Paused: ws_01") != std::string::npos);
+        CHECK(pText.find("Zone: zone_a.zon") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -28971,6 +29141,7 @@ int main(int argc, char** argv) {
             testPresetsDirtyRebindConflictsAndTrigger1Extremes();
             testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize();
             testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni();
+            testExternalTransitionsCloseSettingsAndCardWhitespace();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

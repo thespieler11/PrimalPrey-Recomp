@@ -2,6 +2,7 @@
 
 #include "app/app_settings.hpp"
 #include "app/app_shell.hpp"
+#include "app/contract_catalog.hpp"
 #include "app/trophy_card.hpp"
 
 #include <cmath>
@@ -59,9 +60,10 @@ inline PauseSnapshot buildPauseSnapshot(const AppShell& shell, double elapsedHun
     snap.state = shell.router().state();
 
     const auto& contract = shell.router().selectedContract();
-    snap.contractId = contract.contractId;
-    snap.contractTitle = contract.title.empty() ? contract.contractId : contract.title;
-    snap.zoneFile = contract.zoneFile;
+    snap.contractId = detail::trimAsciiWhitespace(contract.contractId);
+    const std::string trimmedTitle = detail::trimAsciiWhitespace(contract.title);
+    snap.contractTitle = trimmedTitle.empty() ? snap.contractId : trimmedTitle;
+    snap.zoneFile = detail::trimAsciiWhitespace(contract.zoneFile);
     snap.elapsedHuntSeconds = (std::isfinite(elapsedHuntSeconds) && elapsedHuntSeconds > 0.0)
         ? elapsedHuntSeconds
         : 0.0;
