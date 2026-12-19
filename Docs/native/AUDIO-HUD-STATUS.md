@@ -1741,3 +1741,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 93)
 - Build `2482` (`Run-AudioHud.ps1 -Action build -Num 2482`): built Release x64 targets cleanly (`Exit=0`, `5.77s`).
 - Full CTest `2483` (no filter, 82 tests): `82/82` passed (`100%`, `20.66 sec`, `Exit=0`).
+
+## Implemented (Turn 94)
+
+### 1. Deployable Equipment & Static Readout Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded `SDECrosshair` / `SDEMap` `vtable[6]` (`0x0043F7E0..0x0043F7F6`): added `kCrosshairStaticReadout = 10` (`0x0A`).
+- Grounded `SDEDinoBait::vtable[6]` (`0x00441EC8..0x00441EE2`) and `SDEStasisMine::vtable[6]` (`0x0044317F..0x00443199`): added `computeDeployableReadout(int remainingCount)` returning `[this + 0x16c]` directly without `solidbar` branching or clamping.
+- Grounded `SDEDinoBait::vtable[13]` (`0x00441A60..0x00441AE5`) and `SDEStasisMine::vtable[13]` (`0x00442CFE..0x00442D73`) deployable consumption & empty-item feedback (contrasting with deployable `vtable[10]` returning `1` at `0x00441F20`/`0x00443DD0` vs `0` at `0x0043F800`):
+  - Added `kDeployableItemUsedDialog = "screens.scr:itemuseddialog"` (`0x005F21C0`), `kDeployableItemUsedDialogMs = 5000u` (`0x1388`), and `kDinoBaitMaxCount = 3` (`0x00441AE0`).
+  - Added `DeployableUseResult` and `tryConsumeDeployableItem(int& remainingCount, int initialMaxCount, bool showItemUsedOnEmpty)` returning 0-based `slotIndex = initialMaxCount - remainingCount` and decrementing remaining count, or emitting `screens.scr:itemuseddialog` for `5000` ms when empty.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying `kCrosshairStaticReadout == 10`, `computeDeployableReadout` raw passthrough (including `0` and `-1`), `DinoBait` 3-slot consumption order (`0, 1, 2`) blocking at `0`, and `StasisMine` empty-item `screens.scr:itemuseddialog` / `5000 ms` feedback.
+
+## Verification (Turn 94)
+- Build `2484` (`Run-AudioHud.ps1 -Action build -Num 2484`): built Release x64 targets cleanly (`Exit=0`, `6.05s`).
+- Full CTest `2485` (no filter, 82 tests): `82/82` passed (`100%`, `20.17 sec`, `Exit=0`).

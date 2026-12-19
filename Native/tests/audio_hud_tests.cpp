@@ -2556,6 +2556,39 @@ void testHudOptics() {
               "finishEquipReload clears reloading bit, zeros timer, and returns false when ammo<maxAmmo");
     }
 
+    // Deployable equipment & static-readout parity:
+    // - SDECrosshair/SDEMap::vtable[6] (0x0043F7E0): constant 10
+    // - SDEDinoBait/SDEStasisMine::vtable[6] (0x00441EC8 / 0x0044317F): raw [this + 0x16c]
+    // - SDEDinoBait::vtable[13] (0x00441A60..0x00441AE5): slot = 3 - remaining
+    // - SDEStasisMine::vtable[13] (0x00442CFE..0x00442D73): itemuseddialog for 5000 ms when empty
+    {
+        check(kCrosshairStaticReadout == 10,
+              "SDECrosshair/SDEMap static vtable[6] readout is 10");
+        check(computeDeployableReadout(3) == 3 && computeDeployableReadout(0) == 0 &&
+                  computeDeployableReadout(-1) == -1,
+              "computeDeployableReadout returns raw [this + 0x16c] without clamping");
+
+        int baitCount = kDinoBaitMaxCount;
+        const auto d0 = tryConsumeDeployableItem(baitCount, kDinoBaitMaxCount, false);
+        const auto d1 = tryConsumeDeployableItem(baitCount, kDinoBaitMaxCount, false);
+        const auto d2 = tryConsumeDeployableItem(baitCount, kDinoBaitMaxCount, false);
+        const auto d3 = tryConsumeDeployableItem(baitCount, kDinoBaitMaxCount, false);
+        check(d0.deployed && d0.slotIndex == 0 &&
+                  d1.deployed && d1.slotIndex == 1 &&
+                  d2.deployed && d2.slotIndex == 2 &&
+                  !d3.deployed && d3.dialogId == nullptr && baitCount == 0,
+              "DinoBait deployable consumes 3 slots in order 0,1,2 and blocks at 0");
+
+        int mineCount = 1;
+        const auto m0 = tryConsumeDeployableItem(mineCount, 1, true);
+        const auto m1 = tryConsumeDeployableItem(mineCount, 1, true);
+        check(m0.deployed && m0.slotIndex == 0 && mineCount == 0 &&
+                  !m1.deployed && m1.dialogId != nullptr &&
+                  std::string_view(m1.dialogId) == kDeployableItemUsedDialog &&
+                  m1.dialogDurationMs == kDeployableItemUsedDialogMs,
+              "StasisMine empty deployable emits screens.scr:itemuseddialog for 5000 ms");
+    }
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");

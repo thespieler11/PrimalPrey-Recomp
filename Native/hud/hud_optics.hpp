@@ -68,16 +68,44 @@ inline constexpr std::size_t kEquipTimerCount = 5;
 inline constexpr float kEquipTimerSaturated = std::numeric_limits<float>::max(); // 0x7F7FFFFF
 inline constexpr std::uint32_t kEquipFlagReloading = 0x02u;
 
+// Deployable equipment & static-readout constants grounded in PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDECrosshair/SDEMap::vtable[6] (0x0043F7E0..0x0043F7F6): always returns 0x0A (10).
+// - SDEDinoBait::vtable[6]         (0x00441EC8..0x00441EE2): returns [this + 0x16c] directly.
+// - SDEStasisMine::vtable[6]       (0x0044317F..0x00443199): returns [this + 0x16c] directly.
+// - Shared vtable[10]              (0x0043F800..0x0043F814): returns 0 (non-deployable).
+// - SDEDinoBait/SDEStasisMine::vtable[10] (0x00441F20 / 0x00443DD0): returns 1 (deployable).
+// - SDEDinoBait::vtable[13]        (0x00441A60..0x00441AE5): checks [this + 0x16c] > 0;
+//                                  slot index = 3 - [this + 0x16c].
+// - SDEStasisMine::vtable[13]      (0x00442CFE..0x00442D73): when [this + 0x16c] == 0,
+//                                  triggers "screens.scr:itemuseddialog" (0x005F21C0) for
+//                                  5000 ms (0x1388) and returns 0; else decrements [this + 0x16c].
+inline constexpr int kCrosshairStaticReadout = 10;
+inline constexpr const char* kDeployableItemUsedDialog = "screens.scr:itemuseddialog";
+inline constexpr std::uint32_t kDeployableItemUsedDialogMs = 5000u;
+inline constexpr int kDinoBaitMaxCount = 3;
+
 struct EquipTimerBank {
     std::array<float, kEquipTimerCount> timers{}; // [this + 0x144 .. +0x154]
     std::array<float, kEquipTimerCount> limits{}; // [this + 0x158 .. +0x168]
 };
 
+struct DeployableUseResult {
+    bool deployed = false;
+    int slotIndex = -1;                  // 0..maxCount-1 when deployed (e.g. 3 - [this + 0x16c])
+    const char* dialogId = nullptr;      // kDeployableItemUsedDialog when empty
+    std::uint32_t dialogDurationMs = 0;  // kDeployableItemUsedDialogMs when empty
+};
+
 int computeEquipReadoutValue(bool solidBar, int ammoValue, float chargeValue) noexcept;
 int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept;
+int computeDeployableReadout(int remainingCount) noexcept;
 bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost) noexcept;
 void tickEquipTimers(EquipTimerBank& bank, bool active, float dt) noexcept;
 bool finishEquipReload(std::uint32_t& flags, int ammoValue, int maxAmmo, float& reloadTimer) noexcept;
+DeployableUseResult tryConsumeDeployableItem(int& remainingCount,
+                                             int initialMaxCount,
+                                             bool showItemUsedOnEmpty) noexcept;
 
 // Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
 // - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)

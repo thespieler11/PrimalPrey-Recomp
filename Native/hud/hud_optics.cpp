@@ -115,6 +115,13 @@ int computeEquipMaxAmmo(bool solidBar, int maxAmmo) noexcept {
     return solidBar ? maxAmmo : kEquipContinuousMaxAmmo;
 }
 
+int computeDeployableReadout(int remainingCount) noexcept {
+    // SDEDinoBait::vtable[6] (0x00441EC8..0x00441EE2) and
+    // SDEStasisMine::vtable[6] (0x0044317F..0x00443199):
+    //   return [this + 0x16c] directly without solidbar branching or clamping.
+    return remainingCount;
+}
+
 bool isEquipUseBlocked(bool solidBar, float timer, float cooldown, int ammoValue, float chargeValue, float cost) noexcept {
     // Shared vtable[13] (0x00461E4E..0x00461EF3):
     //   Returns 1 (blocked) when [this + 0x144] < [this + 0x13c] (cooldown active),
@@ -164,6 +171,28 @@ bool finishEquipReload(std::uint32_t& flags, int ammoValue, int maxAmmo, float& 
     }
     reloadTimer = 0.0f;
     return false;
+}
+
+DeployableUseResult tryConsumeDeployableItem(int& remainingCount,
+                                             int initialMaxCount,
+                                             bool showItemUsedOnEmpty) noexcept {
+    // SDEStasisMine::vtable[13] (0x00442CFE..0x00442D73):
+    //   when [this + 0x16c] == 0, push 0x1388 (5000 ms) and "screens.scr:itemuseddialog"
+    //   (0x005F21C0), then return 0.
+    // SDEDinoBait::vtable[13] (0x00441A60..0x00441AE5):
+    //   checks [this + 0x16c] > 0 and computes slot index = 3 - [this + 0x16c].
+    DeployableUseResult result{};
+    if (remainingCount <= 0) {
+        if (showItemUsedOnEmpty) {
+            result.dialogId = kDeployableItemUsedDialog;
+            result.dialogDurationMs = kDeployableItemUsedDialogMs;
+        }
+        return result;
+    }
+    result.deployed = true;
+    result.slotIndex = initialMaxCount - remainingCount;
+    --remainingCount;
+    return result;
 }
 
 int WeaponScopeState::loadScope() noexcept {
