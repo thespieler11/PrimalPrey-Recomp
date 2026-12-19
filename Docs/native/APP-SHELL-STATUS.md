@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5474` (`Run-AppShell.ps1 -Action build -Num 5474`): `Exit=0`, `10.45s` (prior: `5471` built clean; `5472`–`5473` caught `" | LiveHunt"` vs `" || LiveHunt"` separator in `formatFrameDiagnostics` assertion).
-- Full CTest `5475` (`Run-AppShell.ps1 -Action test -Num 5475`): `Exit=0`, `81/81` tests passed (`100%`, `20.29s` elapsed / `20.23s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5484` (`Run-AppShell.ps1 -Action build -Num 5484`): `Exit=0`, `10.54s` (prior: `5481`–`5483` caught `parseAppSettings` `AppSettingsParseResult::ok`, `AppAction::Slot1`/`Slot2`, `std::array` indexing, `collectSettingsDiff(model)`, and `RebindResult::ok`).
+- Full CTest `5485` (`Run-AppShell.ps1 -Action test -Num 5485`): `Exit=0`, `81/81` tests passed (`100%`, `21.4s` elapsed / `21.33s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `chooseClosestDisplayMode` with ultrawide/portrait aspect candidates and `formatShutdownSummary` across `saved`, `skipped`, and `failed` states.
-2. Add a `shell_input_prompt_hints.hpp` + `shell_hud_bridge.hpp` test verifying `buildWeaponSlotPromptHints` / `formatWeaponSlotPromptBar` when slots `1..6` include unbound (`None`) actions across keyboard and gamepad families.
-3. Add a `field_session_bridge.hpp` + `shell_session_driver.hpp` test verifying `advanceAppShellWithZoneWalkSession` transitions cleanly to `TrophySummary` on mission completion with `PauseSnapshot` cleared.
+1. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` + `--fps-cap` + `--fov` precedence with both `--flag value` and `--flag=value` syntax and failed-parse non-mutation.
+2. Add a `game_state_router.hpp` + `menu_nav.hpp` test verifying `Exiting` terminal-state rejection across all router transitions and `MenuNavEdgeTracker` reset on focus loss while keys remain held.
+3. Add a `frame_limiter.hpp` + `app_shell_win32_host.hpp` test verifying `FrameLimiter` uncapped vs VSync vs explicit refresh modes and `Win32FrameBudgetStats` rolling percentile bounds after `resetBudgetStats()`.

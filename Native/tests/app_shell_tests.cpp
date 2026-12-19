@@ -14882,6 +14882,504 @@ void testContractCatalogFilteringAndBriefingCardMultiObjective() {
     CHECK(eggText.find("Type: Egg Retrieval") != std::string::npos);
 }
 
+void testWin32DisplayUltrawidePortraitAndShutdownStates() {
+    using namespace pp::app;
+
+    // 1. chooseClosestDisplayMode with ultrawide and portrait candidates.
+    {
+        const std::vector<DisplayModeDesc> candidates = {
+            {2560, 1080, 60, 32},
+            {2560, 1080, 144, 32},
+            {2560, 1080, 144, 16},
+            {3440, 1440, 120, 32},
+            {3440, 1440, 240, 32},
+            {3440, 1440, 240, 8},  // sub-16bpp rejected
+            {1080, 1920, 60, 32},
+            {1080, 1920, 120, 32},
+            {720, 1280, 144, 32},
+            {1920, 1080, 240, 32},
+        };
+
+        DisplayModeDesc best{};
+        // Ultrawide exact match prefers exact refresh and 32bpp over 16bpp.
+        CHECK(chooseClosestDisplayMode(candidates, 2560, 1080, 144, best));
+        CHECK(best.width == 2560 && best.height == 1080 && best.refreshHz == 144 && best.bitsPerPixel == 32);
+
+        // Ultrawide equidistant refresh tie (180 is equidistant from 120 and 240) prefers higher Hz (240) and 32bpp.
+        CHECK(chooseClosestDisplayMode(candidates, 3440, 1440, 180, best));
+        CHECK(best.width == 3440 && best.height == 1440 && best.refreshHz == 240 && best.bitsPerPixel == 32);
+
+        // Portrait exact match picks portrait over higher-refresh landscape (1920x1080@240).
+        CHECK(chooseClosestDisplayMode(candidates, 1080, 1920, 240, best));
+        CHECK(best.width == 1080 && best.height == 1920 && best.refreshHz == 120 && best.bitsPerPixel == 32);
+
+        // Portrait equidistant refresh tie (90 is equidistant from 60 and 120) prefers 120Hz.
+        CHECK(chooseClosestDisplayMode(candidates, 1080, 1920, 90, best));
+        CHECK(best.width == 1080 && best.height == 1920 && best.refreshHz == 120);
+
+        // Sub-16bpp portrait candidate list returns false.
+        const std::vector<DisplayModeDesc> lowBppPortrait = {{1080, 1920, 120, 8}};
+        CHECK(!chooseClosestDisplayMode(lowBppPortrait, 1080, 1920, 120, best));
+    }
+
+    // 2. formatShutdownSummary across saved, skipped (no persist / empty path), and failed states.
+    {
+        AppShellWin32Host host;
+        DisplayConfig disp = host.driver().controller().shell().display();
+        disp.width = 3440;
+        disp.height = 1440;
+        disp.refreshHz = 144;
+        disp.mode = DisplayMode::BorderlessFullscreen;
+        disp.vsync = false;
+        disp.verticalFovDegrees = 82.0f;
+        host.driver().controller().shell().setDisplay(disp);
+        host.driver().syncSettingsFromShell();
+        host.frameLimiter().configureFromDisplay(disp, 0);
+
+        const std::string expectedDisp = formatDisplaySummaryLine(disp);
+
+        // Without settingsPath, even persistRequested=true reports skipped.
+        host.hostSession().startup.settingsPath.clear();
+        CHECK(host.formatShutdownSummary(true, true) ==
+              "shutdown settings=skipped budget=off " + expectedDisp);
+        CHECK(host.formatShutdownSummary(false, false) ==
+              "shutdown settings=skipped budget=off " + expectedDisp);
+
+        // With settingsPath present: persistRequested=false -> skipped; saved=true -> saved; saved=false -> failed.
+        host.hostSession().startup.settingsPath = "user_settings.ini";
+        CHECK(host.formatShutdownSummary(true, false) ==
+              "shutdown settings=skipped budget=off " + expectedDisp);
+        CHECK(host.formatShutdownSummary(true, true) ==
+              "shutdown settings=saved budget=off " + expectedDisp);
+        CHECK(host.formatShutdownSummary(false, true) ==
+              "shutdown settings=failed budget=off " + expectedDisp);
+    }
+}
+
+void testWeaponSlotPromptHintsWithUnboundSlotsAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ActionBindingTable bindings = driver.controller().shell().controls().bindings();
+
+    // Slot 2: unbound on keyboard/mouse, bound on gamepad (North/Y).
+    bindings.bindKey(AppAction::Slot2, AppKey::None, false);
+    bindings.bindKey(AppAction::Slot2, AppKey::None, true);
+    bindings.bindMouse(AppAction::Slot2, AppMouseBtn::None);
+    bindings.bindPad(AppAction::Slot2, AppPadBtn::North);
+
+    // Slot 4: bound on keyboard (Digit4), unbound on gamepad.
+    bindings.bindKey(AppAction::Slot4, AppKey::Digit4, false);
+    bindings.bindKey(AppAction::Slot4, AppKey::None, true);
+    bindings.bindMouse(AppAction::Slot4, AppMouseBtn::None);
+    bindings.bindPad(AppAction::Slot4, AppPadBtn::None);
+
+    // Slot 6: completely unbound on all devices.
+    bindings.bindKey(AppAction::Slot6, AppKey::None, false);
+    bindings.bindKey(AppAction::Slot6, AppKey::None, true);
+    bindings.bindMouse(AppAction::Slot6, AppMouseBtn::None);
+    bindings.bindPad(AppAction::Slot6, AppPadBtn::None);
+
+    driver.controller().shell().controls().bindings().setAll(bindings.all());
+    driver.syncSettingsFromShell();
+
+    // Direct helper checks across KeyboardMouse, Gamepad, and Auto.
+    const auto kbHints = buildWeaponSlotPromptHints(bindings, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbHints.size() == 6);
+    CHECK(kbHints[1].preferredLabel == "Unbound");
+    CHECK(kbHints[3].preferredLabel == "4");
+    CHECK(kbHints[5].preferredLabel == "Unbound");
+    const std::string kbBar = formatWeaponSlotPromptBar(kbHints);
+    CHECK(kbBar.find("[Unbound] 2") != std::string::npos);
+    CHECK(kbBar.find("[4] 4") != std::string::npos);
+    CHECK(kbBar.find("[Unbound] 6") != std::string::npos);
+
+    const auto padHints = buildWeaponSlotPromptHints(bindings, PromptDeviceFamily::Gamepad);
+    CHECK(padHints.size() == 6);
+    CHECK(padHints[1].preferredLabel == "Y");
+    CHECK(padHints[3].preferredLabel == "4"); // Gamepad falls back to keyboard label when pad unbound.
+    CHECK(padHints[5].preferredLabel == "Unbound");
+    const std::string padBar = formatWeaponSlotPromptBar(padHints);
+    CHECK(padBar.find("[Y] 2") != std::string::npos);
+    CHECK(padBar.find("[4] 4") != std::string::npos);
+    CHECK(padBar.find("[Unbound] 6") != std::string::npos);
+
+    const auto autoHints = buildWeaponSlotPromptHints(bindings, PromptDeviceFamily::Auto);
+    CHECK(autoHints.size() == 6);
+    CHECK(autoHints[1].preferredLabel == "Y"); // Auto falls back to gamepad when keyboard unbound.
+    CHECK(autoHints[3].preferredLabel == "4");
+    CHECK(autoHints[5].preferredLabel == "Unbound");
+
+    // Enter LiveHunt so buildShellHudViewState populates weaponSlotHints and weaponSlotBarText.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "slot_unbound_01";
+    entry.selection.title = "Unbound Slots Hunt";
+    entry.selection.zoneFile = "slot.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    const ShellHudViewState liveKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveKb.weaponSlotHints.size() == 6);
+    CHECK(liveKb.weaponSlotBarText == kbBar);
+
+    const ShellHudViewState livePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(livePad.weaponSlotHints.size() == 6);
+    CHECK(livePad.weaponSlotBarText == padBar);
+}
+
+void testZoneWalkFieldBridgeCompletionClearsPauseSnapshot() {
+    using namespace pp::app;
+
+    // Minimal valid SMAP with single PlayerStart actor and flat terrain quad.
+    std::vector<char> bytes;
+    auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+    auto pushU16 = [&](std::uint16_t v) {
+        pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+        pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    };
+    auto pushU32 = [&](std::uint32_t v) {
+        pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    };
+    auto pushF32 = [&](float v) {
+        std::uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        pushU32(bits);
+    };
+    auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+    auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+    pushRaw("SMAP", 4u);
+    pushU16(0x0202u);
+    pushU32(1u); pushU32(1u);
+    pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+    pushZeros(14u); pushU32(0u);
+    const char psName[] = "PlayerStart";
+    pushU16(5u); pushU32(66u); pushU32(1u);
+    pushU16(11u); pushRaw(psName, 11u);
+    pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+    pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+    pushZeros(29u);
+    pushU16(7u); pushU32(4u); pushU32(0u);
+    pushU16(10u); pushU32(4u); pushU32(0u);
+    pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+    pushU16(13u); pushU32(4u); pushU32(0u);
+    pushU16(15u); pushU32(4u); pushU16(0u);
+    pushU16(16u); pushU32(4u); pushU32(0u);
+    pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+    pushU16(20u); pushU32(1u); pushU8(0u);
+    pushU16(21u); pushU32(1u); pushU8(0u);
+    pushU16(22u); pushU32(0u); pushU32(0u);
+    pushU16(23u); pushU32(4u); pushU32(0u);
+    pushU8(2u);
+
+    pp::Reader reader(bytes);
+    pp::ZoneMap map(reader);
+    map.vertices = {
+        {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+    };
+    pp::ZoneMap::Triangle t0{};
+    t0.code = 0x07u;
+    t0.vertices = {0u, 2u, 1u};
+    pp::ZoneMap::Triangle t1{};
+    t1.code = 0x07u;
+    t1.vertices = {0u, 3u, 2u};
+    map.triangles = {t0, t1};
+
+    pp::ZoneWalkSamplerOptions sOpts{};
+    sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+    pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+    pp::ZonePlayerStartInfo start{};
+    start.found = true;
+    start.x = 50.0f;
+    start.z = 50.0f;
+    start.yawRadians = 0.0f;
+    pp::ZoneWalkOptions wOpts{};
+    wOpts.sampler = sOpts;
+    wOpts.syncBoundsFromSampler = false;
+    pp::ZoneWalkSession zoneWalk(std::move(sampler), start, wOpts);
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "zw_complete_01";
+    entry.selection.title = "ZoneWalk Extraction Hunt";
+    entry.selection.zoneFile = "zw.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    pp::FieldSessionConfig sCfg{};
+    pp::FieldSession session(sCfg);
+
+    // Pause once to verify PauseSnapshot is active before completion.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(!driver.controller().pauseSnapshot().contractId.empty());
+    CHECK(buildShellHudViewState(driver).hasActivePause);
+
+    // Resume into LiveHunt and trigger mission completion via advanceAppShellWithZoneWalkSession.
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(driver.controller().pauseSnapshot().contractId.empty());
+
+    RawFrameInput input{};
+    input.focused = true;
+    const auto bridgeRes = advanceAppShellWithZoneWalkSession(
+        driver.controller().shell(),
+        zoneWalk,
+        session,
+        1.0 / 60.0,
+        input,
+        /*requestExtract=*/true,
+        /*requestAbort=*/false,
+        /*zoomDelta=*/0.0f);
+
+    CHECK(bridgeRes.walkedThisFrame);
+    CHECK(bridgeRes.steppedSessionThisFrame);
+    CHECK(bridgeRes.missionCompletedThisFrame);
+    CHECK(bridgeRes.frame.state == AppState::TrophySummary);
+    CHECK(driver.controller().shell().router().state() == AppState::TrophySummary);
+
+    // Syncing after external transition populates TrophyCard and keeps PauseSnapshot cleared.
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().pauseSnapshot().contractId.empty());
+    CHECK(!driver.controller().trophyCard().statusText.empty());
+    const ShellHudViewState trophyHud = buildShellHudViewState(driver);
+    CHECK(trophyHud.state == AppState::TrophySummary);
+    CHECK(!trophyHud.hasActivePause);
+    CHECK(trophyHud.hasActiveTrophy);
+    CHECK(!trophyHud.trophy.statusText.empty());
+}
+
+void testSettingsPresetSwitchDiffsAndRevertsRebinds() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+
+    const std::size_t slot1 = static_cast<std::size_t>(AppAction::Slot1);
+    const std::size_t slot2 = static_cast<std::size_t>(AppAction::Slot2);
+
+    // Custom rebind weapon slot 1 to F and slot 2 to Q on committed settings.
+    const auto r1 = model.rebindKeyWithReport(AppAction::Slot1, AppKey::F, false);
+    const auto r2 = model.rebindKeyWithReport(AppAction::Slot2, AppKey::Q, false);
+    CHECK(r1.ok);
+    CHECK(r2.ok);
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    CHECK(model.committed().bindings[slot1].primaryKey == AppKey::F);
+    CHECK(model.committed().bindings[slot2].primaryKey == AppKey::Q);
+
+    // HighRefreshCompetitive preserves custom weapon slot rebinds from working().
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(model.working().display.refreshHz == 240);
+    CHECK(!model.working().display.vsync);
+    CHECK(model.working().bindings[slot1].primaryKey == AppKey::F);
+    CHECK(model.working().bindings[slot2].primaryKey == AppKey::Q);
+    const std::string compDiff = model.diffSummaryLine();
+    CHECK(compDiff.find("display.refresh_hz:") != std::string::npos);
+
+    // ControllerCouch also preserves custom weapon slot rebinds while switching display/input.
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    CHECK(model.working().display.refreshHz == 60);
+    CHECK(model.working().display.vsync);
+    CHECK(model.working().sensitivity.autoReload);
+    CHECK(model.working().bindings[slot1].primaryKey == AppKey::F);
+    CHECK(model.working().bindings[slot2].primaryKey == AppKey::Q);
+
+    // Default calls resetWorkingToDefaults(), which diffs the custom weapon slot rebinds.
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    CHECK(model.working().bindings[slot1].primaryKey == AppKey::Digit1);
+    CHECK(model.working().bindings[slot2].primaryKey == AppKey::Digit2);
+    const auto defaultDiff = collectSettingsDiff(model);
+    CHECK(!defaultDiff.empty());
+
+    // Revert restores committed custom weapon slot rebinds cleanly.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(model.working().bindings[slot1].primaryKey == AppKey::F);
+    CHECK(model.working().bindings[slot2].primaryKey == AppKey::Q);
+
+    // Applying HighRefreshCompetitive preserves custom rebinds through INI round-trip.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.apply(shell));
+    const std::string ini = serializeAppSettings(captureSettings(shell));
+    AppSettings parsed{};
+    const auto parseRes = parseAppSettings(ini, parsed);
+    CHECK(parseRes.ok);
+    CHECK(parsed.display.refreshHz == 240);
+    CHECK(!parsed.display.vsync);
+    CHECK(parsed.bindings[slot1].primaryKey == AppKey::F);
+    CHECK(parsed.bindings[slot2].primaryKey == AppKey::Q);
+}
+
+void testWin32RawMouseFlagsAndScaleSanitization() {
+    using namespace pp::app;
+
+    // 1. computeRawMouseFlags combinations.
+    {
+        RawMouseRegistrationOptions opts{};
+        CHECK(computeRawMouseFlags(true, opts) == 0u);
+
+        opts.disableLegacyMouseMessages = true;
+        CHECK(computeRawMouseFlags(true, opts) == win32_raw_input::kFlagNoLegacy);
+
+        opts.captureMouse = true;
+        CHECK(computeRawMouseFlags(true, opts) ==
+              (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse));
+
+        opts.inputSink = true;
+        CHECK(computeRawMouseFlags(true, opts) ==
+              (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse |
+               win32_raw_input::kFlagInputSink));
+
+        // Disabling raw mouse always returns kFlagRemove regardless of option bits.
+        CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+    }
+
+    // 2. setRawMouseScale sanitization for non-finite, zero, negative, and huge values.
+    {
+        Win32InputAccumulator acc;
+        acc.handleMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+        acc.setRawMouseScale(2.5f);
+        CHECK(approxEq(acc.rawMouseScale(), 2.5f));
+
+        // Non-finite inputs reset to 1.0f.
+        acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+        acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+        acc.setRawMouseScale(-std::numeric_limits<float>::infinity());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0f));
+
+        // Zero and negative clamp to lower bound 0.05f.
+        acc.setRawMouseScale(0.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05f));
+
+        acc.setRawMouseScale(-3.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05f));
+
+        // Excessive scale clamps to upper bound 10.0f.
+        acc.setRawMouseScale(50.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 10.0f));
+
+        // addRawMouseDelta ignores non-finite counts while scaling finite counts.
+        acc.setRawMouseScale(2.0f);
+        acc.addRawMouseDelta(std::numeric_limits<float>::quiet_NaN(), 3.0f);
+        acc.addRawMouseDelta(4.0f, std::numeric_limits<float>::infinity());
+        const RawFrameInput snap = acc.consumeFrameInput();
+        CHECK(approxEq(snap.mouseDeltaX, 8.0f));
+        CHECK(approxEq(snap.mouseDeltaY, 6.0f));
+
+        // addWin32RawMouseCounts flips Y (+Y down -> +Y up) and scales.
+        acc.addWin32RawMouseCounts(5, 7);
+        const RawFrameInput winSnap = acc.consumeFrameInput();
+        CHECK(approxEq(winSnap.mouseDeltaX, 10.0f));
+        CHECK(approxEq(winSnap.mouseDeltaY, -14.0f));
+    }
+}
+
+void testLoadingCoordinatorStagesAndAudioCueRollover() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "lc_rollover_01";
+    entry.selection.title = "Loading Rollover Test";
+    entry.selection.zoneFile = "rollover.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    LoadingCoordinator& loader = driver.loader();
+    ShellAudioCueTracker cues;
+    cues.setMaxHistory(4u);
+    cues.reset(driver);
+
+    // Reject calls when router is not in AppState::Loading.
+    CHECK(!loader.begin(driver.controller()));
+    CHECK(!loader.setStageProgress(driver.controller(), LoadStage::ZoneGeometry, 0.5f));
+    CHECK(!loader.advanceStage(driver.controller()));
+    CHECK(!loader.complete(driver.controller()));
+    CHECK(!loader.fail(driver.controller(), "not loading"));
+
+    // Enter Loading and verify non-loading stage targets are rejected.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(loader.isActive());
+    CHECK(!loader.setStageProgress(driver.controller(), LoadStage::Idle, 0.5f));
+    CHECK(!loader.setStageProgress(driver.controller(), LoadStage::Completed, 0.5f));
+    CHECK(!loader.setStageProgress(driver.controller(), LoadStage::Failed, 0.5f));
+
+    // Stage fraction clamping stays inside [base, end].
+    CHECK(loader.setStageProgress(driver.controller(), LoadStage::ZoneGeometry, 2.5f));
+    CHECK(approxEq(loader.progress(), loadStageEndProgress(LoadStage::ZoneGeometry)));
+    CHECK(loader.setStageProgress(driver.controller(), LoadStage::ZoneGeometry, -1.0f));
+    CHECK(approxEq(loader.progress(), loadStageBaseProgress(LoadStage::ZoneGeometry)));
+
+    // Step through all stages and record cues into bounded ring of size 4.
+    ShellSessionStepReport step{};
+    step.loadStatus = loader.status();
+    cues.collectAndRecord(driver, step);
+
+    CHECK(loader.advanceStage(driver.controller())); // CatalogAssets
+    step.loadStatus = loader.status();
+    cues.collectAndRecord(driver, step);
+
+    CHECK(loader.advanceStage(driver.controller())); // SessionEntities
+    step.loadStatus = loader.status();
+    cues.collectAndRecord(driver, step);
+
+    CHECK(loader.advanceStage(driver.controller())); // Finalize
+    step.loadStatus = loader.status();
+    cues.collectAndRecord(driver, step);
+
+    CHECK(loader.advanceStage(driver.controller())); // Completed -> LiveHunt
+    step.loadStatus = loader.status();
+    cues.collectAndRecord(driver, step);
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(loader.isCompleted());
+
+    // History ring keeps only the 4 newest cues in chronological order:
+    //   [0] LoadStageAdvanced(SessionEntities)
+    //   [1] LoadStageAdvanced(Finalize)
+    //   [2] StateEnterLiveHunt
+    //   [3] LoadCompleted
+    const auto& hist = cues.history();
+    CHECK(hist.size() == 4u);
+    CHECK(hist[0].id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(hist[0].loadStage == LoadStage::SessionEntities);
+    CHECK(hist[1].id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(hist[1].loadStage == LoadStage::Finalize);
+    CHECK(hist[2].id == ShellAudioCueId::StateEnterLiveHunt);
+    CHECK(hist[3].id == ShellAudioCueId::LoadCompleted);
+
+    // Idle steady LiveHunt frames emit zero duplicate cues and leave ring untouched.
+    const std::size_t sizeBeforeIdle = cues.history().size();
+    for (int i = 0; i < 5; ++i) {
+        ShellSessionStepReport idleStep{};
+        idleStep.loadStatus = loader.status();
+        const auto idleEvents = cues.collectAndRecord(driver, idleStep);
+        CHECK(idleEvents.empty());
+    }
+    CHECK(cues.history().size() == sizeBeforeIdle);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -15033,6 +15531,12 @@ int main(int argc, char** argv) {
             testWin32FocusMinimizeInterleavingAndDiagnosticsStability();
             testHudStatusAndPauseFooterWithAspectAndClipChanges();
             testContractCatalogFilteringAndBriefingCardMultiObjective();
+            testWin32DisplayUltrawidePortraitAndShutdownStates();
+            testWeaponSlotPromptHintsWithUnboundSlotsAcrossDevices();
+            testZoneWalkFieldBridgeCompletionClearsPauseSnapshot();
+            testSettingsPresetSwitchDiffsAndRevertsRebinds();
+            testWin32RawMouseFlagsAndScaleSanitization();
+            testLoadingCoordinatorStagesAndAudioCueRollover();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
