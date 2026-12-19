@@ -1050,6 +1050,74 @@ inline float stepDinoLookTrackAngle(const DinoLookTrackInput& in) noexcept {
     return in.currentTrackDeg;
 }
 
+// Verified SDinosaur::vtable[34] (0x0044927A, vt=0x005C1EA4) numeric species IDs
+// ([this+0x1c4]) visible in _local_disasm/disasm_gameplay.txt before truncation.
+inline std::optional<std::int32_t> resolveVerifiedDinoSpeciesId(std::string_view name) noexcept {
+    if (name.find("Gastonia") != std::string_view::npos) {
+        return 2; // 0x005F2800 -> [this+0x1c4] = 2 (0x0044934B)
+    }
+    if (name.find("Utahraptor") != std::string_view::npos) {
+        return 3; // 0x005F280C -> [this+0x1c4] = 3 (0x00449376)
+    }
+    if (name.find("Styracosaurus") != std::string_view::npos) {
+        return 4; // 0x005F2818 -> [this+0x1c4] = 4 (0x004493A1)
+    }
+    if (name.find("Iguanodon") != std::string_view::npos) {
+        return 5; // 0x005F2828 -> [this+0x1c4] = 5 (0x004493CC)
+    }
+    return std::nullopt;
+}
+
+// Verified SDinosaur::vtable[35] (0x00449933, vt=0x005C1EA4) female skin swap loop:
+// when sex ([this+0x1c0]) == 1, replaces 3 texture slots ([this+0x354 + i*4])
+// with their corresponding female skin textures ([this+0x36c + i*4]).
+inline constexpr std::size_t kStockDinoSkinSlotCount = 3;
+
+struct DinoSkinSlotState {
+    std::int32_t sex = 0; // [this+0x1c0] (1 == female)
+    std::array<std::string, kStockDinoSkinSlotCount> activeTextures{}; // [this+0x354..0x35c]
+    std::array<std::string, kStockDinoSkinSlotCount> femaleTextures{}; // [this+0x36c..0x374]
+};
+
+inline std::size_t applyDinoFemaleSkinSwap(DinoSkinSlotState& state) {
+    if (state.sex != 1) {
+        return 0;
+    }
+    std::size_t swapped = 0;
+    for (std::size_t i = 0; i < kStockDinoSkinSlotCount; ++i) {
+        if (!state.femaleTextures[i].empty() && state.activeTextures[i] != state.femaleTextures[i]) {
+            state.activeTextures[i] = state.femaleTextures[i];
+            ++swapped;
+        }
+    }
+    return swapped;
+}
+
+// Verified SDinosaur::vtable[36] (0x00449BA1, vt=0x005C1EA4) initialization keys
+// and vtable[40]/[41] (0x0044ECCD / 0x0044ECE8) accessors.
+inline constexpr std::string_view kStockDinoAgeKey = "Age";                 // 0x005F293C -> [this+0x1bc]
+inline constexpr std::string_view kStockDinoHitPointsKey = "HitPoints";     // 0x005F2940 -> [this+0x384]
+inline constexpr std::string_view kStockDinoTranqPointsKey = "TranqPoints"; // 0x005F294C -> [this+0x38c]
+inline constexpr std::string_view kStockDinoShrinkPctKey = "ShrinkPct";     // 0x005F2958 -> [this+0x39c]
+
+struct DinoInstanceStats {
+    std::int32_t age = 0;         // [this+0x1bc]
+    std::int32_t field380 = 0;    // [this+0x380] (returned by vtable[41])
+    std::int32_t hitPoints = 0;   // [this+0x384] (returned by vtable[40])
+    std::int32_t tranqPoints = 0; // [this+0x38c]
+    float shrinkPct = 0.0f;       // [this+0x39c]
+};
+
+// Mirrors SDinosaur::vtable[40] (0x0044ECCD, vt=0x005C1EA4): mov eax, [ecx+0x384].
+inline std::int32_t getDinoHitPoints(const DinoInstanceStats& stats) noexcept {
+    return stats.hitPoints;
+}
+
+// Mirrors SDinosaur::vtable[41] (0x0044ECE8, vt=0x005C1EA4): mov eax, [ecx+0x380].
+inline std::int32_t getDinoField380(const DinoInstanceStats& stats) noexcept {
+    return stats.field380;
+}
+
 // Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
 // dinosaur .ssm models without altering the 9-state DinoAnimState enum:
 //   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)

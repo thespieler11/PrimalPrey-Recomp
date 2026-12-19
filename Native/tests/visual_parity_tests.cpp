@@ -6101,6 +6101,46 @@ void testDinoVocalTimerAndLookTrackSynthetic() {
     check(std::fabs(stepDinoLookTrackAngle(look) - 10.0f) < 1e-5f, "dino look track holds within +-5 deg deadband");
 }
 
+void testDinoSpeciesSkinSwapAndStatsSynthetic() {
+    using namespace pp::visuals;
+
+    // SDinosaur::vtable[34] (0x0044927A) visible verified species IDs
+    check(resolveVerifiedDinoSpeciesId("Gastonia_M") == 2, "species ID Gastonia == 2");
+    check(resolveVerifiedDinoSpeciesId("Utahraptor_F") == 3, "species ID Utahraptor == 3");
+    check(resolveVerifiedDinoSpeciesId("Styracosaurus") == 4, "species ID Styracosaurus == 4");
+    check(resolveVerifiedDinoSpeciesId("Iguanodon_01") == 5, "species ID Iguanodon == 5");
+    check(!resolveVerifiedDinoSpeciesId("UnknownCreature").has_value(), "unknown species ID returns nullopt");
+
+    // SDinosaur::vtable[35] (0x00449933) 3-slot female skin swap
+    DinoSkinSlotState skin{};
+    skin.sex = 0; // male
+    skin.activeTextures = {"male_0", "male_1", "male_2"};
+    skin.femaleTextures = {"fem_0", "", "fem_2"};
+    check(applyDinoFemaleSkinSwap(skin) == 0, "male dino performs 0 female skin swaps");
+    check(skin.activeTextures[0] == "male_0" && skin.activeTextures[2] == "male_2",
+          "male dino keeps active skin slots");
+
+    skin.sex = 1; // female
+    check(applyDinoFemaleSkinSwap(skin) == 2, "female dino swaps 2 non-empty texture slots");
+    check(skin.activeTextures[0] == "fem_0" && skin.activeTextures[1] == "male_1" &&
+              skin.activeTextures[2] == "fem_2",
+          "female dino swaps populated slots and preserves empty female slot");
+    check(applyDinoFemaleSkinSwap(skin) == 0, "repeated female skin swap is idempotent");
+
+    // SDinosaur::vtable[36] (0x00449BA1) keys + vtable[40]/[41] getters
+    check(kStockDinoAgeKey == "Age" && kStockDinoHitPointsKey == "HitPoints" &&
+              kStockDinoTranqPointsKey == "TranqPoints" && kStockDinoShrinkPctKey == "ShrinkPct",
+          "dino initialization stat keys match original binary");
+    DinoInstanceStats stats{};
+    stats.age = 4;
+    stats.field380 = 17;
+    stats.hitPoints = 250;
+    stats.tranqPoints = 90;
+    stats.shrinkPct = 0.5f;
+    check(getDinoHitPoints(stats) == 250, "vtable[40] returns hitPoints (+0x384)");
+    check(getDinoField380(stats) == 17, "vtable[41] returns field380 (+0x380)");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6193,6 +6233,7 @@ int main(int argc, char** argv) {
         testCrosshairRangefinderAndWeaponLifecycleSynthetic();
         testDinoAnimGateAndStepCursorSynthetic();
         testDinoVocalTimerAndLookTrackSynthetic();
+        testDinoSpeciesSkinSwapAndStatsSynthetic();
     }
 
     if (g_failures != 0) {
