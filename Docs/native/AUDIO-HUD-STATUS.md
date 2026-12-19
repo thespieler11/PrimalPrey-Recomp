@@ -1449,3 +1449,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 76)
 - Build `2429` (`Run-AudioHud.ps1 -Action build -Num 2429`): built Release x64 targets cleanly (`Exit=0`, `12.02s`).
 - Full CTest `2430` (no filter, 82 tests): `82/82` passed (`100%`, `20.38 sec`, `Exit=0`).
+
+## Implemented (Turn 77)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setStemLoop(stem, loop)`, `setStemPositional(stem, positional)`, and `setStemRange(stem, minDistance, maxDistance, rolloffFactor)` with default no-op implementations returning `0`.
+- Implemented all three in `SoftwareAudioMixer` (case-insensitive stem matching, rejecting empty stems, non-finite values, negative `minDistance`/`rolloffFactor`, and `maxDistance <= minDistance`, and recomputing spatial gains for `setStemPositional` and `setStemRange`). Forwarded all three under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND LOOP <id|stem> <on|off>`, `SOUND 3D <id|stem> <on|off>`, and `SOUND RANGE <id|stem> <min> <max> [rolloff]` to support non-numeric stem targets (case-insensitive).
+- Updated `formatSoundHelp()` entries for `LOOP`, `3D`, and `RANGE`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testStemLoopPositionalAndRange()` covering `NullAudioBackend` defaults, `setStemLoop`, `setStemPositional`, `setStemRange` (case-insensitive matching and invalid range rejection), and `SoundRuntime` `sound loop <stem>`, `sound 3d <stem>`, `sound range <stem>`, and `sound help`.
+- Updated `sound help` assertions for `3D <id|stem> <on|off>` and `RANGE <id|stem> <min> <max> [rolloff]` in `testVoicePosition()` and `testVoiceRange()`.
+
+## Verification (Turn 77)
+- Build `2433` (`Run-AudioHud.ps1 -Action build -Num 2433`): built Release x64 targets cleanly (`Exit=0`, `3.59s`). (Initial build `2431` succeeded in `11.8s`; test `2432` passed `81/82` and caught the two old `sound help` assertions in `testVoicePosition()` and `testVoiceRange()`, fixed in `2433`.)
+- Full CTest `2434` (no filter, 82 tests): `82/82` passed (`100%`, `20.86 sec`, `Exit=0`).

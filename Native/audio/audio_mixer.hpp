@@ -315,6 +315,24 @@ public:
     virtual std::size_t setStemPlaybackRate(std::string_view /*stem*/, float /*rate*/) {
         return 0;
     }
+    // Enable or disable looping on all active voices matching stem
+    // (case-insensitive). Returns voices updated.
+    virtual std::size_t setStemLoop(std::string_view /*stem*/, bool /*loop*/) {
+        return 0;
+    }
+    // Toggle 3D positional processing on all active voices matching stem
+    // (case-insensitive) and recompute spatial gains. Returns voices updated.
+    virtual std::size_t setStemPositional(std::string_view /*stem*/, bool /*positional*/) {
+        return 0;
+    }
+    // Update 3D attenuation range [minDistance, maxDistance] and rolloffFactor
+    // on all active voices matching stem (case-insensitive). Returns voices updated.
+    virtual std::size_t setStemRange(std::string_view /*stem*/,
+                                     float /*minDistance*/,
+                                     float /*maxDistance*/,
+                                     float /*rolloffFactor*/ = 1.0f) {
+        return 0;
+    }
     // Smoothly ramp gain on all active voices matching stem (case-insensitive).
     // Returns the number of voices updated.
     virtual std::size_t fadeStem(std::string_view /*stem*/,
@@ -431,6 +449,12 @@ public:
     std::size_t activeStemCount(std::string_view stem) const override;
     std::size_t setStemGain(std::string_view stem, float gain) override;
     std::size_t setStemPlaybackRate(std::string_view stem, float rate) override;
+    std::size_t setStemLoop(std::string_view stem, bool loop) override;
+    std::size_t setStemPositional(std::string_view stem, bool positional) override;
+    std::size_t setStemRange(std::string_view stem,
+                             float minDistance,
+                             float maxDistance,
+                             float rolloffFactor = 1.0f) override;
     std::size_t fadeStem(std::string_view stem,
                          float targetGain,
                          double durationSec,

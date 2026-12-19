@@ -5182,7 +5182,7 @@ static void testVoicePosition() {
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
     check(msg.find("POS <id> <x> <y> <z>") != std::string::npos,
           "sound help documents POS command");
-    check(msg.find("3D <id> <on|off>") != std::string::npos,
+    check(msg.find("3D <id|stem> <on|off>") != std::string::npos,
           "sound help documents 3D command");
 }
 
@@ -5316,7 +5316,7 @@ static void testVoiceRange() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("RANGE <id> <min> <max> [rolloff]") != std::string::npos,
+    check(msg.find("RANGE <id|stem> <min> <max> [rolloff]") != std::string::npos,
           "sound help documents RANGE command");
 }
 
@@ -5686,6 +5686,140 @@ static void testStemGainRateAndPauseAll() {
           "sound help documents GAIN <id|stem> <gain>");
 }
 
+static void testStemLoopPositionalAndRange() {
+    using namespace pp::audio;
+
+    NullAudioBackend nullBackend;
+    check(nullBackend.setStemLoop("tone", true) == 0,
+          "NullAudioBackend setStemLoop returns 0");
+    check(nullBackend.setStemPositional("tone", true) == 0,
+          "NullAudioBackend setStemPositional returns 0");
+    check(nullBackend.setStemRange("tone", 2.0f, 50.0f, 1.0f) == 0,
+          "NullAudioBackend setStemRange returns 0");
+
+    SoftwareAudioMixer mixer(44100);
+    AudioClip clipA;
+    clipA.stem = "Spatial_One";
+    clipA.basename = "Spatial_One.wav";
+    clipA.sampleRate = 44100;
+    clipA.channels = 1;
+    clipA.pcm.assign(44100, 12000);
+    clipA.decodedFrames = clipA.pcm.size();
+
+    AudioClip clipB;
+    clipB.stem = "Spatial_Two";
+    clipB.basename = "Spatial_Two.wav";
+    clipB.sampleRate = 44100;
+    clipB.channels = 1;
+    clipB.pcm.assign(44100, 12000);
+    clipB.decodedFrames = clipB.pcm.size();
+
+    SpatialSoundParams pA{};
+    pA.positional = true;
+    pA.loop = false;
+    pA.position = Vec3{0.0f, 0.0f, 20.0f};
+    pA.minDistance = 2.0f;
+    pA.maxDistance = 100.0f;
+    pA.rolloffFactor = 1.0f;
+    pA.baseGain = 1.0f;
+
+    SpatialSoundParams pB = pA;
+    pB.position = Vec3{0.0f, 0.0f, 5.0f};
+
+    const VoiceHandle hA1 = mixer.play(clipA, pA);
+    const VoiceHandle hA2 = mixer.play(clipA, pA);
+    const VoiceHandle hB = mixer.play(clipB, pB);
+
+    // setStemLoop
+    check(mixer.setStemLoop("", true) == 0, "setStemLoop ignores empty stem");
+    check(mixer.setStemLoop("missing", true) == 0, "setStemLoop returns 0 for unknown stem");
+    check(mixer.setStemLoop("spatial_one", true) == 2,
+          "setStemLoop enables looping case-insensitively");
+    check(mixer.isVoiceLooping(hA1) && mixer.isVoiceLooping(hA2) && !mixer.isVoiceLooping(hB),
+          "setStemLoop only updated matching voices");
+
+    // setStemPositional
+    check(mixer.setStemPositional("", false) == 0, "setStemPositional ignores empty stem");
+    check(mixer.setStemPositional("missing", false) == 0,
+          "setStemPositional returns 0 for unknown stem");
+    check(mixer.setStemPositional("SPATIAL_ONE", false) == 2,
+          "setStemPositional toggles 3D off case-insensitively");
+    check(!mixer.isVoicePositional(hA1) && !mixer.isVoicePositional(hA2) &&
+              mixer.isVoicePositional(hB),
+          "setStemPositional only updated matching voices");
+    check(mixer.setStemPositional("spatial_one", true) == 2,
+          "setStemPositional toggles 3D back on");
+    check(mixer.isVoicePositional(hA1) && mixer.isVoicePositional(hA2),
+          "setStemPositional restored 3D on matching voices");
+
+    // setStemRange validation and gain update
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    check(mixer.setStemRange("", 2.0f, 50.0f, 1.0f) == 0,
+          "setStemRange ignores empty stem");
+    check(mixer.setStemRange("spatial_one", nan, 50.0f, 1.0f) == 0,
+          "setStemRange rejects NaN minDistance");
+    check(mixer.setStemRange("spatial_one", 50.0f, 20.0f, 1.0f) == 0,
+          "setStemRange rejects max <= min");
+    check(mixer.setStemRange("spatial_one", 2.0f, 50.0f, -1.0f) == 0,
+          "setStemRange rejects negative rolloff");
+    check(mixer.setStemRange("spatial_one", 4.0f, 80.0f, 1.5f) == 2,
+          "setStemRange updates matching voices case-insensitively");
+    check(near(mixer.voiceMinDistance(hA1), 4.0f, 1e-5f) &&
+              near(mixer.voiceMaxDistance(hA2), 80.0f, 1e-5f) &&
+              near(mixer.voiceRolloffFactor(hA1), 1.5f, 1e-5f) &&
+              near(mixer.voiceMaxDistance(hB), 100.0f, 1e-5f),
+          "setStemRange only updated matching voices");
+
+    // SoundRuntime console commands: LOOP <stem>, 3D <stem>, RANGE <stem>, HELP
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+    runtime.cues().bind("spatial_one", "spatial_one");
+    runtime.cues().bind("spatial_two", "spatial_two");
+
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play Spatial_One 0 0 10 1 0", &msg),
+          "play Spatial_One #1 for stem loop/3d/range");
+    check(runtime.executeConsoleCommand("sound play Spatial_One 0 0 10 1 0", &msg),
+          "play Spatial_One #2 for stem loop/3d/range");
+    check(runtime.executeConsoleCommand("sound play Spatial_Two 0 0 10 1 0", &msg),
+          "play Spatial_Two for stem loop/3d/range");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound loop spatial_one on", &msg),
+          "sound loop <stem> on succeeds");
+    check(msg.find("2 voice(s): spatial_one loop=1") != std::string::npos,
+          "sound loop <stem> reports count, stem, and loop=1");
+    check(!runtime.executeConsoleCommand("sound loop unknown_stem on", &msg),
+          "sound loop <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound 3d spatial_one off", &msg),
+          "sound 3d <stem> off succeeds");
+    check(msg.find("2 voice(s): spatial_one 3d=0") != std::string::npos,
+          "sound 3d <stem> reports count, stem, and 3d=0");
+    check(!runtime.executeConsoleCommand("sound 3d unknown_stem off", &msg),
+          "sound 3d <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound range spatial_one 3 60 1.25", &msg),
+          "sound range <stem> succeeds");
+    check(msg.find("2 voice(s): spatial_one min=3.00 max=60.00 rolloff=1.25") != std::string::npos,
+          "sound range <stem> reports count, stem, min, max, rolloff");
+    check(!runtime.executeConsoleCommand("sound range unknown_stem 3 60", &msg),
+          "sound range <unknown> returns false");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("LOOP <id|stem> <on|off>") != std::string::npos,
+          "sound help documents LOOP <id|stem> <on|off>");
+    check(msg.find("3D <id|stem> <on|off>") != std::string::npos,
+          "sound help documents 3D <id|stem> <on|off>");
+    check(msg.find("RANGE <id|stem> <min> <max> [rolloff]") != std::string::npos,
+          "sound help documents RANGE <id|stem> <min> <max> [rolloff]");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -5723,6 +5857,7 @@ int main(int argc, char** argv) {
         testVoiceQueriesAndBulkControls();
         testStemFadeAndPause();
         testStemGainRateAndPauseAll();
+        testStemLoopPositionalAndRange();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
