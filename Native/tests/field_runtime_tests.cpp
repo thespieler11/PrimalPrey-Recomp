@@ -4404,6 +4404,62 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[9].name) == "death3" && !pp::kPlayerAnimTable[9].looping);
     }
 
+    // 45. SClientPhysics (0x0042AF90..0x0042B441) constants/helpers & wired SDinosaur::vtable[27] WildlifeShotImpact fields
+    {
+        FR_REQUIRE_NEAR(pp::kClientPhysicsTurnRateScale, 40.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsTiltScaleAlt, 0.3, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsTiltScaleDefault, 0.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsTurnDeadzone, 0.05, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsSnapTurnDegPerSec, 180.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsPitchSlopeRefDeg, 90.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedBase, 100.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedMinRange, 50.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kClientPhysicsSpeedMaxRange, 70.0, 1e-6);
+
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(0.049f, 0.1f), 0.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(-0.049f, 0.1f), 0.0, 1e-6);
+        // Binary32 0.05f widens to 0.050000000745 > double 0.05 (matches x87 fstp qword at 0x0042AFD6).
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(0.05f, 0.1f), 18.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(0.2f, 0.1f), 18.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(-0.2f, 0.1f), -18.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsSnapTurnStepDeg(std::numeric_limits<float>::quiet_NaN(), 0.1f), 0.0, 1e-6);
+
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsPitchTiltDeg(20.0f, 90.0f, false), 20.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsPitchTiltDeg(20.0f, 0.0f, false), 10.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsPitchTiltDeg(20.0f, 0.0f, true), 14.0, 1e-5);
+
+        // At distance=10, tan(45 deg)=1 -> radius=10, circumference=20*pi -> full circle=360 deg.
+        const float fullCirc = static_cast<float>(2.0 * 3.14159265358979323846 * 10.0);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsArcDegrees(10.0f, fullCirc), 360.0, 1e-3);
+        FR_REQUIRE_NEAR(pp::computeClientPhysicsArcDegrees(0.0f, 10.0f), 0.0, 1e-6);
+
+        // Verify applyWildlifeShot populates SDinosaur::vtable[27] derived outputs.
+        pp::WildlifeAgent agent{};
+        agent.vitals.maxHealth = 100.0f;
+        agent.vitals.health = 100.0f;
+        agent.vitals.sleepThreshold = 100.0f;
+        agent.vitals.sleepMeter = 0.0f;
+        agent.vitals.shrinkScale = 0.25f;
+        pp::WildlifeSpeciesTuning species{};
+        species.defaultDamageScale = 1.0f;
+        pp::ShotPayload dmgPayload{};
+        dmgPayload.mode = pp::ShotEffectMode::Damage;
+        dmgPayload.healthDamage = 25.0f;
+        const pp::WildlifeShotImpact dmgImpact = pp::applyWildlifeShot(agent, dmgPayload, species);
+        FR_REQUIRE_NEAR(dmgImpact.hitVfxScale.scaleA, 1.75, 1e-5);
+        FR_REQUIRE_NEAR(dmgImpact.hitVfxScale.scaleB, 0.8875, 1e-5);
+        FR_REQUIRE_NEAR(dmgImpact.remainingHealthRatio, 0.75, 1e-5);
+        FR_REQUIRE_NEAR(dmgImpact.remainingTranqRatio, 1.0, 1e-5);
+        FR_REQUIRE(dmgImpact.triggersKnockback);
+
+        // Tiny sub-1.0 damage does not trigger knockback (0x0044BD37).
+        pp::ShotPayload tinyPayload{};
+        tinyPayload.mode = pp::ShotEffectMode::Damage;
+        tinyPayload.healthDamage = 0.5f;
+        const pp::WildlifeShotImpact tinyImpact = pp::applyWildlifeShot(agent, tinyPayload, species);
+        FR_REQUIRE(!tinyImpact.triggersKnockback);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

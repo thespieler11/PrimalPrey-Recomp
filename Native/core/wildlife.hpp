@@ -486,6 +486,11 @@ struct WildlifeShotImpact {
     bool behaviorChanged = false;
     bool incapacitated = false;
     bool provoked = false;
+    // Verified SDinosaur::vtable[27] (0x0044BA54..0x0044BF50) derived outputs:
+    DinosaurHitVfxScale hitVfxScale{};       // 0x0044BA65..0x0044BAC9
+    float remainingHealthRatio = 0.0f;       // 0x0044BC1A..0x0044BC59
+    float remainingTranqRatio = 0.0f;        // 0x0044BEBD..0x0044BF1E
+    bool triggersKnockback = false;          // 0x0044BD37 (damage >= 1.0f)
 };
 
 struct WildlifeShotResolution {
@@ -1160,6 +1165,14 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
                                    : kDefaultDamageScale;
     scaledPayload.damageScale = payloadScale * speciesScale;
     out.vital = applyShotPayload(agent.vitals, scaledPayload);
+
+    // Populate verified SDinosaur::vtable[27] (0x0044BA54..0x0044BF50) outputs.
+    out.hitVfxScale = computeDinosaurHitVfxScale(agent.vitals.shrinkScale);
+    out.remainingHealthRatio =
+        normalizeDinosaurRemainingRatio(agent.vitals.health, agent.vitals.maxHealth);
+    out.remainingTranqRatio = normalizeDinosaurRemainingRatio(
+        agent.vitals.sleepThreshold - agent.vitals.sleepMeter, agent.vitals.sleepThreshold);
+    out.triggersKnockback = (out.vital.damageApplied >= kDinosaurMinKnockbackDamage);
 
     if (agent.vitals.status == ActorVitalStatus::Defeated) {
         agent.behavior = WildlifeBehaviorState::Defeated;

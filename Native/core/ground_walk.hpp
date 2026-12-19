@@ -137,6 +137,66 @@ inline constexpr bool shouldTriggerOutOfBoundsMessage(std::uint32_t collisionFla
         collisionFlags, terrainOutOfBoundsFlag, messageAlreadyShowing);
 }
 
+// Verified SClientPhysics (vt=0x005C1694, 0x0042AF90..0x0042B441) steering, tilt,
+// deadzone, range, and arc-angle constants from original-1.0.0.1.bin
+// (SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278).
+inline constexpr float kClientPhysicsTurnRateScale = 40.0f;       // 0x005C16D0 @ 0x0042AF93, 0x0042AFA8
+inline constexpr float kClientPhysicsTiltScaleAlt = 0.3f;         // 0x3E99999A @ 0x0042AF9C (when 0x411000 != 0)
+inline constexpr float kClientPhysicsTiltScaleDefault = 0.5f;     // 0x3F000000 @ 0x0042AFB1, 0x0042AFBD
+inline constexpr double kClientPhysicsTurnDeadzone = 0.05;        // 0x005C16C8 @ 0x0042AFE1
+inline constexpr float kClientPhysicsSnapTurnDegPerSec = 180.0f;  // 0x005C16B0 @ 0x0042B00A, 0x0042B018
+inline constexpr float kClientPhysicsPitchSlopeRefDeg = 90.0f;    // 0x005C16C0 @ 0x0042B158, 0x0042B1A2
+inline constexpr float kClientPhysicsSpeedBase = 100.0f;          // 0x005C16A8 @ 0x0042B2CB, 0x0042B2DA
+inline constexpr float kClientPhysicsSpeedMinRange = 50.0f;       // 100.0f / 2.0f @ 0x0042B2CB..0x0042B2D7
+inline constexpr float kClientPhysicsSpeedMaxRange = 70.0f;       // 100.0f * 0.7f @ 0x0042B2DA..0x0042B2E6 (0x005C16D4)
+inline constexpr float kClientPhysicsArcRefHalfAngleDeg = 45.0f;  // 180.0f - 45.0f - 90.0f @ 0x0042B3E8..0x0042B3F4
+
+// Mirrors 0x0042AFE1..0x0042B049: deadzone 0.05, snaps turn step to +/-180 deg/s * dtSeconds.
+inline float computeClientPhysicsSnapTurnStepDeg(float input, float dtSeconds) noexcept {
+    if (!std::isfinite(input) || !std::isfinite(dtSeconds)) {
+        return 0.0f;
+    }
+    if (std::abs(static_cast<double>(input)) <= kClientPhysicsTurnDeadzone) {
+        return 0.0f;
+    }
+    return (input > 0.0f ? kClientPhysicsSnapTurnDegPerSec : -kClientPhysicsSnapTurnDegPerSec) *
+           dtSeconds;
+}
+
+// Mirrors 0x0042B156..0x0042B1BB:
+//   tilt = pitchDeg - pitchDeg * tiltScale * (|targetSlopeDeg - 90.0f| / 90.0f)
+inline float computeClientPhysicsPitchTiltDeg(float pitchDeg,
+                                              float targetSlopeDeg,
+                                              bool altTilt) noexcept {
+    if (!std::isfinite(pitchDeg) || !std::isfinite(targetSlopeDeg)) {
+        return 0.0f;
+    }
+    const float tiltScale = altTilt ? kClientPhysicsTiltScaleAlt : kClientPhysicsTiltScaleDefault;
+    const float slopeDelta = std::abs(targetSlopeDeg - kClientPhysicsPitchSlopeRefDeg);
+    return pitchDeg - (pitchDeg * tiltScale * (slopeDelta / kClientPhysicsPitchSlopeRefDeg));
+}
+
+// Mirrors 0x0042B3CD..0x0042B441:
+//   halfAngle = (180 - 45 - 90) deg = 45 deg
+//   radius = distance / tan(halfAngle * pi / 180)
+//   angleDeg = (arcLength / (radius * 2*pi)) * 360
+inline float computeClientPhysicsArcDegrees(float distance, float arcLength) noexcept {
+    constexpr double kPi = 3.14159265358979323846;
+    if (!std::isfinite(distance) || !std::isfinite(arcLength) || distance == 0.0f) {
+        return 0.0f;
+    }
+    const double halfRad =
+        (static_cast<double>(180.0f) - static_cast<double>(kClientPhysicsArcRefHalfAngleDeg) -
+         static_cast<double>(kClientPhysicsPitchSlopeRefDeg)) *
+        kPi / 180.0;
+    const double radius = static_cast<double>(distance) / std::tan(halfRad);
+    if (!std::isfinite(radius) || radius == 0.0) {
+        return 0.0f;
+    }
+    const double angle = (static_cast<double>(arcLength) / (radius * (2.0 * kPi))) * 360.0;
+    return std::isfinite(angle) ? static_cast<float>(angle) : 0.0f;
+}
+
 struct GroundSample {
     bool valid = false;             // false if outside terrain coverage or missing surface
     float groundY = 0.0f;           // walkable terrain altitude at (x, z)
