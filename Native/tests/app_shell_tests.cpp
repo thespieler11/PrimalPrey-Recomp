@@ -17261,6 +17261,270 @@ void testShellSessionDriverHoverWrapAndRestartClearsDirtySettings() {
     CHECK(driver.loader().isActive());
 }
 
+void testHudWeaponSlotsAllUnboundAndConflictingAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_slots_unbound_conflict";
+    entry.selection.title = "HUD Slots Unbound Conflict";
+    entry.selection.zoneFile = "ZoneHud.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    // 1. Unbind all weapon slots 1..6 across keyboard, mouse, and gamepad.
+    auto& bindings = driver.controller().shell().controls().bindings();
+    constexpr AppAction kSlotActions[6] = {
+        AppAction::Slot1, AppAction::Slot2, AppAction::Slot3,
+        AppAction::Slot4, AppAction::Slot5, AppAction::Slot6,
+    };
+    auto allBindings = bindings.all();
+    for (AppAction act : kSlotActions) {
+        allBindings[static_cast<std::size_t>(act)] =
+            ActionBinding{act, AppKey::None, AppKey::None, AppMouseBtn::None, AppPadBtn::None};
+    }
+    bindings.setAll(allBindings);
+
+    const auto kbUnboundView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto padUnboundView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(kbUnboundView.weaponSlotHints.size() == 6);
+    CHECK(padUnboundView.weaponSlotHints.size() == 6);
+    for (int i = 0; i < 6; ++i) {
+        const std::string expected = "[Unbound] " + std::to_string(i + 1);
+        CHECK(kbUnboundView.weaponSlotHints[static_cast<std::size_t>(i)].preferredLabel == "Unbound");
+        CHECK(padUnboundView.weaponSlotHints[static_cast<std::size_t>(i)].preferredLabel == "Unbound");
+        CHECK(kbUnboundView.weaponSlotBarText.find(expected) != std::string::npos);
+        CHECK(padUnboundView.weaponSlotBarText.find(expected) != std::string::npos);
+    }
+
+    // 2. Rebind all weapon slots to conflicting key/pad values via setAll.
+    for (AppAction act : kSlotActions) {
+        allBindings[static_cast<std::size_t>(act)] =
+            ActionBinding{act, AppKey::Digit1, AppKey::None, AppMouseBtn::None, AppPadBtn::South};
+    }
+    bindings.setAll(allBindings);
+
+    const auto kbConflictView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const auto padConflictView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    for (int i = 0; i < 6; ++i) {
+        const std::string slotLabel = std::to_string(i + 1);
+        CHECK(kbConflictView.weaponSlotBarText.find("[1] " + slotLabel) != std::string::npos);
+        CHECK(padConflictView.weaponSlotBarText.find("[A] " + slotLabel) != std::string::npos);
+    }
+
+    // 3. PauseMenu settings footer with distinct Pause/Cancel bindings across devices.
+    allBindings[static_cast<std::size_t>(AppAction::Pause)] =
+        ActionBinding{AppAction::Pause, AppKey::Escape, AppKey::None, AppMouseBtn::None, AppPadBtn::Start};
+    allBindings[static_cast<std::size_t>(AppAction::Cancel)] =
+        ActionBinding{AppAction::Cancel, AppKey::M, AppKey::None, AppMouseBtn::None, AppPadBtn::East};
+    bindings.setAll(allBindings);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    const auto kbPauseView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(kbPauseView.hasActivePause && kbPauseView.settingsOpen && kbPauseView.settingsDirty);
+    CHECK(kbPauseView.pauseToggleSuppressed);
+    CHECK(kbPauseView.pauseSettingsFooterText.find("[M] Close") != std::string::npos);
+    CHECK(kbPauseView.pauseSettingsFooterText.find("[Esc] Pause (Suppressed)") != std::string::npos);
+    CHECK(kbPauseView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+    const auto padPauseView = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(padPauseView.pauseToggleSuppressed);
+    CHECK(padPauseView.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+    CHECK(padPauseView.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+    CHECK(padPauseView.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+}
+
+void testSettingsRebindConflictClearingPauseCancelConfirmAndIniRoundTrip() {
+    using namespace pp::app;
+
+    AppShell shell;
+    SettingsMenuModel model(shell);
+
+    // Baseline default: Confirm=Enter/South, Cancel=Escape/East, Pause=Escape/Start.
+    // 1. Rebind Confirm primaryKey -> Escape: conflicts with Pause & Cancel (PrimaryKey).
+    const auto rConfirmKey = model.rebindKeyWithReport(AppAction::Confirm, AppKey::Escape, false);
+    CHECK(rConfirmKey.ok && rConfirmKey.hadConflict());
+    CHECK(rConfirmKey.conflicts.size() == 2);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Confirm)].primaryKey == AppKey::Escape);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey == AppKey::None);
+
+    // 2. Rebind Pause primaryKey -> Enter, then Confirm primaryKey -> Enter to clear Pause.
+    const auto rPauseKey = model.rebindKeyWithReport(AppAction::Pause, AppKey::Enter, false);
+    CHECK(rPauseKey.ok && !rPauseKey.hadConflict());
+    const auto rConfirmEnter = model.rebindKeyWithReport(AppAction::Confirm, AppKey::Enter, false);
+    CHECK(rConfirmEnter.ok && rConfirmEnter.hadConflict());
+    CHECK(rConfirmEnter.conflicts.size() == 1);
+    CHECK(rConfirmEnter.conflicts[0].action == AppAction::Pause);
+    CHECK(rConfirmEnter.conflicts[0].slot == SettingsRebindSlot::PrimaryKey);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::None);
+
+    // 3. Rebind Cancel pad -> Start: conflicts with Pause (Pad), clearing Pause's pad binding.
+    const auto rCancelPad = model.rebindPadWithReport(AppAction::Cancel, AppPadBtn::Start);
+    CHECK(rCancelPad.ok && rCancelPad.hadConflict());
+    CHECK(rCancelPad.conflicts.size() == 1);
+    CHECK(rCancelPad.conflicts[0].action == AppAction::Pause);
+    CHECK(rCancelPad.conflicts[0].slot == SettingsRebindSlot::Pad);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Cancel)].pad == AppPadBtn::Start);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Pause)].pad == AppPadBtn::None);
+
+    // 4. Rebind Pause primaryKey -> M: conflicts with ToggleRadar (PrimaryKey), preserving its secondary Tab.
+    const auto rPauseM = model.rebindKeyWithReport(AppAction::Pause, AppKey::M, false);
+    CHECK(rPauseM.ok && rPauseM.hadConflict());
+    CHECK(rPauseM.conflicts.size() == 1);
+    CHECK(rPauseM.conflicts[0].action == AppAction::ToggleRadar);
+    CHECK(rPauseM.conflicts[0].slot == SettingsRebindSlot::PrimaryKey);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::ToggleRadar)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::ToggleRadar)].secondaryKey == AppKey::Tab);
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+
+    // 5. Full INI round-trip preserves all 23 bindings, display, and sensitivity verbatim.
+    const AppSettings captured = captureSettings(shell);
+    const std::string ini = serializeAppSettings(captured);
+    AppSettings parsed{};
+    const auto parseRes = parseAppSettings(ini, parsed);
+    CHECK(parseRes.ok && parseRes.malformedLines == 0 && parseRes.ignoredKeys == 0);
+    CHECK(appSettingsEquals(captured, parsed));
+
+    AppShell restored;
+    applySettings(restored, parsed);
+    CHECK(appSettingsEquals(captured, captureSettings(restored)));
+    CHECK(restored.controls().bindings().get(AppAction::Pause).primaryKey == AppKey::M);
+    CHECK(restored.controls().bindings().get(AppAction::Pause).pad == AppPadBtn::None);
+    CHECK(restored.controls().bindings().get(AppAction::Cancel).pad == AppPadBtn::Start);
+    CHECK(restored.controls().bindings().get(AppAction::Confirm).primaryKey == AppKey::Enter);
+}
+
+void testFieldSessionBridgeAlphaMonotonicityAndRefreshTransitions() {
+    using namespace pp::app;
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    AppShell shell;
+    DisplayConfig disp = shell.display();
+    disp.refreshHz = 60;
+    shell.setDisplay(disp);
+    CHECK(!shell.display().isHighRefresh());
+
+    ContractSelection contract{};
+    contract.contractId = "alpha_mono_hz";
+    contract.title = "Alpha Monotonicity Hz";
+    contract.zoneFile = "ZoneAlpha.zon";
+    CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+    (void)shell.router().consumeInputRelease();
+    shell.clock().reset();
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "alpha_mono_hz";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+    pp::GroundWalkState walkState{};
+
+    RawFrameInput input{};
+    input.focused = true;
+    input.setKey(AppKey::W, true);
+
+    // 1. 60 Hz sub-step accumulation: alpha strictly increases inside [0, 1) and wraps on step.
+    double prevAlpha = -1.0;
+    for (int i = 0; i < 3; ++i) {
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walkState, session, 0.004, input, flatSampler);
+        CHECK(res.frame.stepsExecuted == 0);
+        CHECK(!res.walkedThisFrame && !res.steppedSessionThisFrame);
+        CHECK(res.frame.interpolationAlpha >= 0.0 && res.frame.interpolationAlpha < 1.0);
+        CHECK(res.frame.interpolationAlpha > prevAlpha);
+        prevAlpha = res.frame.interpolationAlpha;
+    }
+    const auto stepRes60 = advanceAppShellWithFieldSession(
+        shell, walkState, session, 0.005, input, flatSampler);
+    CHECK(stepRes60.frame.stepsExecuted == 1);
+    CHECK(stepRes60.walkedThisFrame && stepRes60.steppedSessionThisFrame);
+    CHECK(stepRes60.frame.interpolationAlpha >= 0.0 &&
+          stepRes60.frame.interpolationAlpha < prevAlpha);
+
+    // 2. Dynamic refresh transition 60 -> 144 Hz: sub-step alpha stays monotonic in [0, 1).
+    disp.refreshHz = 144;
+    shell.setDisplay(disp);
+    CHECK(shell.display().refreshHz == 144 && shell.display().isHighRefresh());
+    const double dt144 = 1.0 / 144.0;
+    prevAlpha = shell.clock().accumulatorSeconds() / shell.clock().config().fixedStepSeconds;
+    bool sawStep144 = false;
+    for (int i = 0; i < 4; ++i) {
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walkState, session, dt144, input, flatSampler);
+        CHECK(res.frame.interpolationAlpha >= 0.0 && res.frame.interpolationAlpha < 1.0);
+        if (res.frame.stepsExecuted == 0) {
+            CHECK(res.frame.interpolationAlpha > prevAlpha);
+        } else {
+            sawStep144 = true;
+        }
+        prevAlpha = res.frame.interpolationAlpha;
+    }
+    CHECK(sawStep144);
+
+    // 3. Dynamic refresh transition 144 -> 240 Hz: sub-step alpha stays monotonic in [0, 1).
+    disp.refreshHz = 240;
+    shell.setDisplay(disp);
+    CHECK(shell.display().refreshHz == 240 && shell.display().isHighRefresh());
+    const double dt240 = 1.0 / 240.0;
+    const auto sub1 = advanceAppShellWithFieldSession(
+        shell, walkState, session, dt240, input, flatSampler);
+    CHECK(sub1.frame.interpolationAlpha >= 0.0 && sub1.frame.interpolationAlpha < 1.0);
+    if (shell.clock().accumulatorSeconds() <= 0.0) {
+        (void)advanceAppShellWithFieldSession(
+            shell, walkState, session, dt240, input, flatSampler);
+    }
+    CHECK(shell.clock().accumulatorSeconds() > 0.0);
+
+    // 4. PauseMenu clears clock residual and suppresses sim stepping.
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    const auto pausedRes = advanceAppShellWithFieldSession(
+        shell, walkState, session, dt240, pauseIn, flatSampler);
+    CHECK(pausedRes.frame.state == AppState::PauseMenu);
+    CHECK(pausedRes.frame.stepsExecuted == 0);
+    CHECK(!pausedRes.walkedThisFrame && !pausedRes.steppedSessionThisFrame);
+    CHECK(shell.clock().accumulatorSeconds() == 0.0);
+    CHECK(pausedRes.frame.interpolationAlpha == 0.0);
+
+    // 5. Resume followed by focus-loss also keeps residual cleared and steps zero.
+    CHECK(shell.router().resume() == TransitionResult::Ok);
+    RawFrameInput blurIn{};
+    blurIn.focused = false;
+    const auto blurRes = advanceAppShellWithFieldSession(
+        shell, walkState, session, 0.025, blurIn, flatSampler);
+    CHECK(blurRes.frame.stepsExecuted == 0);
+    CHECK(!blurRes.walkedThisFrame && !blurRes.steppedSessionThisFrame);
+    CHECK(shell.clock().accumulatorSeconds() == 0.0);
+    CHECK(blurRes.frame.interpolationAlpha == 0.0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -17439,6 +17703,9 @@ int main(int argc, char** argv) {
             testAudioCueLoadFailedCatalogVsFinalizeBoundedRing3();
             testWin32DisplayExactResTieBreakMixedBppAndExtremeDpiClamp();
             testShellSessionDriverHoverWrapAndRestartClearsDirtySettings();
+            testHudWeaponSlotsAllUnboundAndConflictingAcrossDevices();
+            testSettingsRebindConflictClearingPauseCancelConfirmAndIniRoundTrip();
+            testFieldSessionBridgeAlphaMonotonicityAndRefreshTransitions();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5528` (`Run-AppShell.ps1 -Action build -Num 5528`): `Exit=0`, `11.37s`.
-- Full CTest `5529` (`Run-AppShell.ps1 -Action test -Num 5529`): `Exit=0`, `81/81` tests passed (`100%`, `22.22s` elapsed / `22.15s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5532` (`Run-AppShell.ps1 -Action build -Num 5532`): `Exit=0`, `10.98s`.
+- Full CTest `5533` (`Run-AppShell.ps1 -Action test -Num 5533`): `Exit=0`, `81/81` tests passed (`100%`, `21.42s` elapsed / `21.35s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `weaponSlotBarText` and `pauseSettingsFooterText` when all weapon slots `1..6` are unbound or rebound to conflicting keys across `KeyboardMouse` and `Gamepad`.
-2. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `rebindKeyWithReport` / `rebindPadWithReport` conflict clearing on `Pause`/`Cancel`/`Confirm` and full INI round-trip preservation.
-3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying `SimulationClock` alpha monotonicity, residual clearing on `PauseMenu`/focus-loss, and `setRefreshHz` transitions (`60 -> 144 -> 240 Hz`).
+1. Add a `win32_input.hpp` + `win32_window_pump.hpp` test verifying `WM_MOUSEWHEEL` accumulation across direction flips, `WM_CAPTURECHANGED`, and `WM_KILLFOCUS` clearing pointer state without dropping unrelated held keys or focus.
+2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `parseShellCliArgs` error cases leave `AppSettings` display and `fpsCap` unmutated while valid `--preset`, `--refresh`, and `--fov` flags override INI values.
+3. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `SettingsApplied` vs `SettingsReverted` cue emission when toggling settings overlays from `MainMenu` and `PauseMenu` under a bounded cue ring.
