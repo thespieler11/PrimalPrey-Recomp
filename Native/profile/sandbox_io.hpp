@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -115,9 +114,13 @@ inline bool isWindowsReservedName(std::string_view name) {
     return false;
 }
 
+inline bool isSpaceAscii(unsigned char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
 inline bool hasNonWhitespace(std::string_view s) noexcept {
     for (unsigned char c : s) {
-        if (!std::isspace(c)) {
+        if (!isSpaceAscii(c)) {
             return true;
         }
     }

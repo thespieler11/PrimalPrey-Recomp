@@ -3,7 +3,6 @@
 #include "core/sss.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -23,6 +22,14 @@ namespace pp::ui {
 //   0x005EE348  "dinopedia_screen"
 //   0x005FC6C4  "layout s screen:dinopedia_screen screens.scr:dinopedia"
 //   0x005F7BF0  ".?AVSLayoutDinopedia@@"
+
+namespace detail::dinopedia {
+
+inline bool isSpaceAscii(unsigned char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+} // namespace detail::dinopedia
 
 struct StatRange8 {
     // Order verified in Dinosaurs.sss comment:
@@ -60,7 +67,7 @@ struct StatRange8 {
             const std::size_t colon = text.find(':', start);
             const std::size_t end = (colon == std::string_view::npos) ? text.size() : colon;
             const std::string_view tok = text.substr(start, end - start);
-            if (tok.empty() || std::isspace(static_cast<unsigned char>(tok.front()))) {
+            if (tok.empty() || detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(tok.front()))) {
                 return r;
             }
             std::string tmp(tok);
@@ -122,10 +129,10 @@ public:
         };
 
         auto trimAscii = [](std::string_view s) noexcept -> std::string_view {
-            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+            while (!s.empty() && detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(s.front()))) {
                 s.remove_prefix(1);
             }
-            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+            while (!s.empty() && detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(s.back()))) {
                 s.remove_suffix(1);
             }
             return s;
@@ -258,8 +265,8 @@ public:
                     const std::string lhs = s->substr(0, col);
                     const std::string rhs = s->substr(col + 1);
                     if (lhs.empty() || rhs.empty() ||
-                        std::isspace(static_cast<unsigned char>(lhs.front())) ||
-                        std::isspace(static_cast<unsigned char>(rhs.front()))) {
+                        detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(lhs.front())) ||
+                        detail::dinopedia::isSpaceAscii(static_cast<unsigned char>(rhs.front()))) {
                         return;
                     }
                     errno = 0;
@@ -321,7 +328,7 @@ public:
     const DinopediaCard* find(std::string_view speciesName) const noexcept {
         bool hasContent = false;
         for (unsigned char c : speciesName) {
-            if (!std::isspace(c)) {
+            if (!detail::dinopedia::isSpaceAscii(c)) {
                 hasContent = true;
                 break;
             }

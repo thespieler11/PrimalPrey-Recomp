@@ -14528,6 +14528,35 @@ object BlankParent:
                 "ascii: dinopedia find rejects blank/whitespace queries");
 }
 
+void testAsciiWhitespaceHelpers() {
+    // sandbox_io: only ASCII whitespace counts as blank; high-bit bytes like NBSP (0xA0) do not.
+    pp::require(!pp::profile::detail::hasNonWhitespace(" \t\r\n\v\f"),
+                "ascii-ws: sandbox_io treats all ASCII whitespace as blank");
+    pp::require(pp::profile::detail::hasNonWhitespace("\xA0"),
+                "ascii-ws: sandbox_io does not treat high-bit byte 0xA0 as ASCII whitespace");
+
+    // store_assets: trimAscii and normalizeAssetKey trim ASCII whitespace only.
+    pp::require(pp::ui::detail::store_assets::trimAscii(" \t\nssm:Gun.ssm\r\v\f ") == "ssm:Gun.ssm",
+                "ascii-ws: store_assets trims ASCII whitespace");
+    pp::require(pp::ui::detail::store_assets::normalizeAssetKey("  SSM: \tWeapons\\Gun_\xA0.SSM  ") ==
+                    "weapons/gun_\xA0.ssm",
+                "ascii-ws: store_assets preserves high-bit bytes while normalizing ASCII and prefix");
+    pp::require(pp::ui::detail::store_assets::normalizeAssetKey("SSM: \t\v\f ").empty(),
+                "ascii-ws: store_assets bare ssm prefix with ASCII whitespace normalizes empty");
+
+    // dinopedia: StatRange8::parse rejects ASCII whitespace-prefixed tokens; find treats 0xA0 as non-blank.
+    pp::require(!pp::ui::StatRange8::parse(" 1:2:3:4:5:6:7:8").valid,
+                "ascii-ws: StatRange8 rejects leading ASCII space");
+    pp::require(!pp::ui::StatRange8::parse("1:2:\t3:4:5:6:7:8").valid,
+                "ascii-ws: StatRange8 rejects leading ASCII tab");
+    const char* sss = "object Rex\xA0:Carnivore\n{\n  set Desc \"Non-ASCII suffix\"\n}\n";
+    const auto cat = pp::ui::DinopediaCatalog::buildFromSss(sss);
+    pp::require(cat.find(" \t\r\n\v\f") == nullptr,
+                "ascii-ws: dinopedia find rejects ASCII whitespace-only queries");
+    pp::require(cat.find("rex\xA0") != nullptr,
+                "ascii-ws: dinopedia find matches ASCII case-insensitively with high-bit byte");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14653,6 +14682,7 @@ int main(int argc, char** argv) {
         testBlankSpeciesActorNameSortAndWeaponDisplayFallback();
         testUnknownBucketQueryConsistencyAndStoreAssets();
         testAsciiCaseAndDinopediaParentTrimming();
+        testAsciiWhitespaceHelpers();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

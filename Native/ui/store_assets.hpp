@@ -3,7 +3,6 @@
 #include "core/catalog.hpp"
 #include "ui/career_flow.hpp"
 
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -18,11 +17,15 @@ namespace pp::ui {
 
 namespace detail::store_assets {
 
+inline bool isSpaceAscii(unsigned char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
 inline std::string_view trimAscii(std::string_view raw) noexcept {
-    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) {
+    while (!raw.empty() && isSpaceAscii(static_cast<unsigned char>(raw.front()))) {
         raw.remove_prefix(1);
     }
-    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) {
+    while (!raw.empty() && isSpaceAscii(static_cast<unsigned char>(raw.back()))) {
         raw.remove_suffix(1);
     }
     return raw;
