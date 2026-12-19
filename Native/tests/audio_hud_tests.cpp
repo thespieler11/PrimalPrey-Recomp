@@ -12066,6 +12066,11 @@ void testHudD3D11OverlayWarp() {
               "buildHudOverlayDrawList forwards sprite uvOffsetU and uvWidth");
         check(spq.color.b < 0.01f && spq.color.a < 0.5f && spq.color.a > 0.35f,
               "buildHudOverlayDrawList normalizes sprite uint8_t tint RGBA");
+        check(std::fabs(spq.spriteTint.r - 1.0f) < 1e-3f &&
+                  std::fabs(spq.spriteTint.g - (128.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(spq.spriteTint.b) < 1e-3f &&
+                  std::fabs(spq.spriteTint.a - (128.0f / 255.0f)) < 1e-3f,
+              "buildHudOverlayDrawList preserves un-darkened spriteTint RGBA for textured SRVs");
         check(std::fabs(txq.color.r - 1.0f) < 1e-3f &&
                   std::fabs(txq.color.g - (128.0f / 255.0f)) < 1e-3f &&
                   std::fabs(txq.color.b - (64.0f / 255.0f)) < 1e-3f &&
@@ -12126,6 +12131,38 @@ void testHudD3D11OverlayWarp() {
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
               overlay.lastSubmittedQuadCount() >= overlay.lastTextGlyphQuadCount(),
           "HudD3D11Overlay renders full drawList with bitmap text glyphs enabled");
+
+    // Verify textured SRVs use spriteTint instead of dark untextured fallback color.
+    if (stageTex) {
+        pp::TextureUploadPlan whitePlan{};
+        whitePlan.width = 1u;
+        whitePlan.height = 1u;
+        whitePlan.levels.push_back({0u, 1u, 1u, 4u, 4u, {255u, 255u, 255u, 255u}});
+        check(SUCCEEDED(overlay.registerTexturePlan("scope_tint_test", whitePlan)),
+              "HudD3D11Overlay registered white SRV for scope_tint_test");
+
+        pp::hud::HudFrameOutput scopeFrame{};
+        pp::hud::HudSpriteCommand scopeSp{};
+        scopeSp.textureStem = "scope_tint_test";
+        scopeSp.rect = {0.0f, 0.0f, 128.0f, 128.0f};
+        scopeSp.tint = {255u, 255u, 255u, 255u};
+        scopeFrame.mergedSprites.push_back(scopeSp);
+        const auto scopeList = pp::hud::buildHudOverlayDrawList(scopeFrame, 128.0f, 128.0f);
+
+        context->ClearRenderTargetView(rtv.get(), clearBlack);
+        check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, scopeList)) &&
+                  overlay.lastTexturedQuadCount() == 1u,
+              "HudD3D11Overlay draws cached scope_tint_test SRV");
+        context->CopyResource(stageTex.get(), rtTex.get());
+        D3D11_MAPPED_SUBRESOURCE sm{};
+        if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &sm))) {
+            const auto* px = static_cast<const std::uint8_t*>(sm.pData) + 64u * sm.RowPitch + 64u * 4u;
+            const bool brightWhite = (px[0] > 240u && px[1] > 240u && px[2] > 240u);
+            context->Unmap(stageTex.get(), 0u);
+            check(brightWhite,
+                  "textured Optics/scope SRV renders at full brightness using spriteTint");
+        }
+    }
 
     overlay.setRenderTextGlyphs(false);
     overlay.setSkipUntexturedTextQuads(false);

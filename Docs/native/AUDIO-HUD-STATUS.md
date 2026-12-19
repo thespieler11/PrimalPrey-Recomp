@@ -3457,3 +3457,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 211)
 - Build `2919` (`Run-AudioHud.ps1 -Action build -Num 2919`): Release x64 succeeded cleanly (`Exit=0`, `14.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2920` (no filter, 88 tests): `88/88` passed (`100%`, `25.47 sec`, `Exit=0`, `audio_hud_synthetic` 3.28s).
+
+## Implemented (Turn 212 - Preserve Un-darkened `spriteTint` for Textured STX Overlay SRVs)
+- `Native/hud/hud_d3d11_overlay.hpp` / `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added `HudOverlayQuad::spriteTint` storing the pure normalized `sp.tint` RGBA (without multiplying by untextured `defaultColorForCategory()` fallback tints such as dark Optics/scope `{0.06, 0.08, 0.06}` or Radar `{0.15, 0.45, 0.22}`).
+  - Populated `spriteTint` in `buildHudOverlayDrawList()` for sprites, text, night vision, and hurt flash overlays while keeping `color` unchanged for untextured fallback quads.
+  - Updated `HudD3D11Overlay::drawImpl()` to use `q.spriteTint` when drawing against a real cached STX SRV (`isTextured == true`), ensuring authentic STX artwork renders at full brightness and color fidelity.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify `spriteTint` preservation on `hud_compass` and added a WARP D3D11 pixel-readback check confirming a cached white SRV registered as `scope_tint_test` renders bright white (`> 240`) instead of being darkened by the untextured Optics fallback color.
+
+## Verification (Turn 212)
+- Build `2922` (`Run-AudioHud.ps1 -Action build -Num 2922`): Release x64 succeeded cleanly (`Exit=0`, `12.91s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2923` (no filter, 88 tests): `88/88` passed (`100%`, `24.80 sec`, `Exit=0`, `audio_hud_synthetic` 3.13s).

@@ -189,6 +189,7 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         nvg.blendMode = CrosshairBlendMode::Additive;
         nvg.category = HudOverlayCategory::NightVision;
         nvg.color = {0.15f, 0.90f, 0.25f, clamp01(options.nightVisionTintAlpha)};
+        nvg.spriteTint = nvg.color;
         nvg.stem = "night_vision_overlay";
         fillQuadNdc(nvg, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, nvg.category);
@@ -212,10 +213,14 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         q.blendMode = sp.blend;
         q.category = classifySpriteStem(sp.textureStem);
         q.color = defaultColorForCategory(q.category, sp.textureStem);
-        q.color.r = clamp01(q.color.r * (static_cast<float>(sp.tint.r) / 255.0f));
-        q.color.g = clamp01(q.color.g * (static_cast<float>(sp.tint.g) / 255.0f));
-        q.color.b = clamp01(q.color.b * (static_cast<float>(sp.tint.b) / 255.0f));
-        q.color.a = clamp01(q.color.a * (static_cast<float>(sp.tint.a) / 255.0f));
+        q.spriteTint.r = clamp01(static_cast<float>(sp.tint.r) / 255.0f);
+        q.spriteTint.g = clamp01(static_cast<float>(sp.tint.g) / 255.0f);
+        q.spriteTint.b = clamp01(static_cast<float>(sp.tint.b) / 255.0f);
+        q.spriteTint.a = clamp01(static_cast<float>(sp.tint.a) / 255.0f);
+        q.color.r = clamp01(q.color.r * q.spriteTint.r);
+        q.color.g = clamp01(q.color.g * q.spriteTint.g);
+        q.color.b = clamp01(q.color.b * q.spriteTint.b);
+        q.color.a = clamp01(q.color.a * q.spriteTint.a);
         if (std::isfinite(sp.uvOffsetU) && std::isfinite(sp.uvWidth) && sp.uvWidth > 0.0f) {
             q.uvMinX = sp.uvOffsetU;
             q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
@@ -273,6 +278,7 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
             q.color.g = clamp01(static_cast<float>(txt.color.g) / 255.0f);
             q.color.b = clamp01(static_cast<float>(txt.color.b) / 255.0f);
             q.color.a = clamp01(static_cast<float>(txt.color.a) / 255.0f);
+            q.spriteTint = q.color;
             q.stem = txt.id;
             q.label = txt.text;
             fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
@@ -304,6 +310,7 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         hf.blendMode = CrosshairBlendMode::AlphaBlend;
         hf.category = HudOverlayCategory::HurtFlash;
         hf.color = {1.0f, 0.05f, 0.05f, clampedHurtAlpha};
+        hf.spriteTint = hf.color;
         fillQuadNdc(hf, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, hf.category);
         out.quads.push_back(std::move(hf));
@@ -896,8 +903,9 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
             continue;
         }
 
+        const HudOverlayColor drawColor = isTextured ? q.spriteTint : q.color;
         const HRESULT hr = pushQuad(srv, mode, q.ndcMinX, q.ndcMinY, q.ndcMaxX, q.ndcMaxY,
-                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, q.color, isTextured);
+                                    q.uvMinX, q.uvMinY, q.uvMaxX, q.uvMaxY, drawColor, isTextured);
         if (FAILED(hr)) {
             return hr;
         }

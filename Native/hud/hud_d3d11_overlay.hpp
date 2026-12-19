@@ -58,6 +58,10 @@ struct HudOverlayQuad {
     CrosshairBlendMode blendMode = CrosshairBlendMode::AlphaBlend;
     HudOverlayCategory category = HudOverlayCategory::Other;
     HudOverlayColor color{};
+    // Pure normalized sprite/overlay tint (without category fallback color) used
+    // when drawing against a real cached STX SRV so authentic artwork is not
+    // darkened by untextured placeholder tints.
+    HudOverlayColor spriteTint{};
     std::string stem;
     std::string label;
 };
