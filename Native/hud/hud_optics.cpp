@@ -37,11 +37,13 @@ std::vector<std::string> splitTokens(std::string_view s) {
 }
 
 bool parseBoolInt(std::string_view token, bool& out) noexcept {
-    if (token == "1" || toLowerAscii(token) == "true" || toLowerAscii(token) == "on") {
+    // Accepts "yes"/"no" to match SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4).
+    const std::string lower = toLowerAscii(token);
+    if (token == "1" || lower == "true" || lower == "on" || lower == "yes") {
         out = true;
         return true;
     }
-    if (token == "0" || toLowerAscii(token) == "false" || toLowerAscii(token) == "off") {
+    if (token == "0" || lower == "false" || lower == "off" || lower == "no") {
         out = false;
         return true;
     }

@@ -127,7 +127,9 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
     const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     out.distance = dist;
 
-    const float minD = (params.minDistance > 0.001f) ? params.minDistance : 0.001f;
+    const float minD = (params.minDistance > kSoundDistanceEpsilon001)
+        ? params.minDistance
+        : kSoundDistanceEpsilon001;
     const float maxD = (params.maxDistance > minD) ? params.maxDistance : minD;
     const float rolloff = (params.rolloffFactor >= 0.0f) ? params.rolloffFactor : 0.0f;
 

@@ -120,6 +120,18 @@ void testSpatialAttenuationAndPan() {
     p.position = {0.0f, 0.0f, 100.0f};
     auto gMax = computeSpatialGains(listener, p);
     check(near(gMax.attenuation, 0.0f), "maxDistance atten == 0");
+
+    // Zero/negative minDistance clamps to kSoundDistanceEpsilon001 (0x005C1FC0).
+    p.minDistance = 0.0f;
+    p.maxDistance = 10.0f;
+    p.position = {0.0f, 0.0f, kSoundDistanceEpsilon001 * 0.5f};
+    auto gEps = computeSpatialGains(listener, p);
+    check(near(gEps.attenuation, 1.0f),
+          "distance inside kSoundDistanceEpsilon001 keeps atten == 1");
+    p.position = {0.0f, 0.0f, kSoundDistanceEpsilon001 * 2.0f};
+    auto gEpsFar = computeSpatialGains(listener, p);
+    check(gEpsFar.attenuation < 1.0f && gEpsFar.attenuation > 0.0f,
+          "distance past kSoundDistanceEpsilon001 begins attenuating");
 }
 
 void testSoftwareMixer() {
@@ -2414,6 +2426,18 @@ void testHudOptics() {
           "setscopefov clamps minimum FOV to 2.0 deg");
     check(!optics.executeConsoleCommand("unknown_cmd 1"),
           "executeConsoleCommand rejects unknown commands");
+
+    // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
+    check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
+          "setbinoc yes activates binoculars");
+    check(optics.executeConsoleCommand("setbinoc NO") && optics.mode() == OpticsMode::None,
+          "setbinoc NO clears binoculars");
+    check(optics.executeConsoleCommand("setscope yes") && optics.isScopeActive(),
+          "setscope yes activates scope");
+    check(optics.executeConsoleCommand("setscope no") && optics.mode() == OpticsMode::None,
+          "setscope no clears scope");
+    check(optics.executeConsoleCommand("setscope 1") && optics.isScopeActive(),
+          "setscope 1 restored for snapshot integration check");
 
     // Snapshot integration & scope overlay.
     HudSnapshot snap{};

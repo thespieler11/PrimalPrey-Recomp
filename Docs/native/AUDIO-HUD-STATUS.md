@@ -1261,3 +1261,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 65)
 - Build `2399` (`Run-AudioHud.ps1 -Action build -Num 2399`): built Release x64 targets cleanly (`Exit=0`, `4.76s`).
 - Full CTest `2400` (no filter, 82 tests): `82/82` passed (`100%`, `20.54 sec`, `Exit=0`).
+
+## Implemented (Turn 66)
+
+### 1. HUD (`Native/hud/hud_optics.cpp`)
+- Updated `parseBoolInt()` to accept `"yes"` / `"no"` (case-insensitive) matching `SDECrosshair::vtable[2]` (`0x0044125C`, string `"yes"` at VA `0x005F1DB4` in `_local_disasm/disasm_gameplay.txt`), covering `setbinoc`, `setscope`, `usebinoculars`, `usenightvision`, `usethermal`, and `usescope`.
+
+### 2. Audio (`Native/audio/audio_mixer.cpp`)
+- Replaced the magic `0.001f` minimum-distance clamp in `computeSpatialGains()` with the disassembly-grounded constant `kSoundDistanceEpsilon001` (`0x005C1FC0`, xref `0x004C0271` `SDinoSound::vtable[0]`).
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions in `testSpatialAttenuationAndPan()` verifying `minDistance <= 0.0f` clamps to `kSoundDistanceEpsilon001` (inside epsilon keeps attenuation `1.0f`, past epsilon begins attenuating).
+- Added assertions in `testHudOptics()` verifying `setbinoc yes`/`NO` and `setscope yes`/`no`.
+
+## Verification (Turn 66)
+- Build `2401` (`Run-AudioHud.ps1 -Action build -Num 2401`): built Release x64 targets cleanly (`Exit=0`, `5.02s`).
+- Full CTest `2402` (no filter, 82 tests): `82/82` passed (`100%`, `21.01 sec`, `Exit=0`).
