@@ -169,7 +169,9 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
     if (low.rfind("v_", 0u) == 0u) {
         const std::string_view suffix = std::string_view(low).substr(2u);
         if (suffix == "tsu") {
-            return {ModelVisualCategory::WeaponViewmodel, VisualDrawPass::WorldOpaque, "tsu", false, false, true, false};
+            // tsu.sss sets TXT-SortType="Alpha", TXT-RSAlphaBlend="Yes", TXT-RSZWrite="False", TXT-RSZTest="False"
+            // (matching submitEquipVisual's submitAuto(cache, "tsu", ...)).
+            return {ModelVisualCategory::WeaponViewmodel, VisualDrawPass::WorldAlphaBlend, "tsu", false, false, true, false};
         }
         if (suffix == "player" || detail::isStockWeaponModelStem(suffix) ||
             detail::isStockEquipmentModelStem(suffix)) {
@@ -182,8 +184,10 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
         return {ModelVisualCategory::WeaponWorld, VisualDrawPass::WorldOpaque, "bark", false, false, false, false};
     }
     if (detail::isStockEquipmentModelStem(low)) {
-        const std::string_view mat = (low == "tsu") ? "tsu" : "bark";
-        return {ModelVisualCategory::EquipmentWorld, VisualDrawPass::WorldOpaque, mat, false, false, false, false};
+        const bool isTsu = (low == "tsu");
+        const std::string_view mat = isTsu ? "tsu" : "bark";
+        const VisualDrawPass pass = isTsu ? VisualDrawPass::WorldAlphaBlend : VisualDrawPass::WorldOpaque;
+        return {ModelVisualCategory::EquipmentWorld, pass, mat, false, false, false, false};
     }
 
     // 11. Floating water plants & aquatic flora

@@ -5363,8 +5363,15 @@ void testModelRoutingSynthetic() {
 
     const ModelVisualRoute vTsu = resolveModelVisualRoute("v_tsu.SSM");
     check(vTsu.category == ModelVisualCategory::WeaponViewmodel &&
+              vTsu.pass == VisualDrawPass::WorldAlphaBlend &&
               vTsu.materialStem == "tsu" && vTsu.isViewmodel,
-          "v_tsu routes as viewmodel with tsu material");
+          "v_tsu routes as viewmodel to WorldAlphaBlend with tsu material");
+
+    const ModelVisualRoute wTsu = resolveModelVisualRoute("tsu.SSM");
+    check(wTsu.category == ModelVisualCategory::EquipmentWorld &&
+              wTsu.pass == VisualDrawPass::WorldAlphaBlend &&
+              wTsu.materialStem == "tsu" && !wTsu.isViewmodel,
+          "tsu world model routes to WorldAlphaBlend with tsu material");
 
     const ModelVisualRoute rail = resolveModelVisualRoute("rail_trail.SSM");
     check(rail.category == ModelVisualCategory::ProjectileFx &&
@@ -9417,6 +9424,75 @@ void testCorpusDrawBatcherRoutingParity(const std::filesystem::path& sssRoot,
                   "submitParticleByKey agrees with resolveTextureVisualRoute and corpus alpha.sss");
         }
     }
+    // 9. submitEquipVisual, submitClaimPortal, and all 113 SSM / 307 STX
+    //    material-bucket pass parity against the loaded stock .sss cache.
+    if (const EquipAssetBinding* tsuBind = resolveEquipAssetBinding("MappingDevice")) {
+        RenderDrawBatcher b{};
+        std::uint32_t localMesh = meshId;
+        const std::size_t n = submitEquipVisual(b, cache, *tsuBind, true, 1.5f, localMesh);
+        meshId = localMesh;
+        const ModelVisualRoute worldRoute = resolveModelVisualRoute(tsuBind->worldModelStem);
+        const ModelVisualRoute beamRoute = resolveModelVisualRoute(tsuBind->beamModelStem);
+        check(n == 2u && b.size() == 2u, "submitEquipVisual submits TSU world + beam");
+        if (b.size() == 2u) {
+            check(b.items[0].pass == worldRoute.pass &&
+                      b.items[0].materialStem == worldRoute.materialStem &&
+                      b.items[0].fogEnabled == cache.isFogEnabled(worldRoute.materialStem),
+                  "TSU submitEquipVisual world agrees with model_routing and tsu.sss");
+            check(b.items[1].pass == beamRoute.pass &&
+                      b.items[1].materialStem == beamRoute.materialStem &&
+                      b.items[1].fogEnabled == !beamRoute.noFog,
+                  "TSU submitEquipVisual beam agrees with model_routing and no_fog.sss");
+        }
+    }
+    {
+        ClaimPortalVisualState portal{};
+        RenderDrawBatcher b{};
+        const bool ok = submitClaimPortal(b, cache, portal, meshId++, 12.0f, 10u);
+        const ModelVisualRoute portalRoute = resolveModelVisualRoute(portal.modelStem);
+        check(ok && b.size() == 1u, "submitClaimPortal submits visible portal");
+        if (b.size() == 1u) {
+            check(b.items[0].pass == portalRoute.pass &&
+                      b.items[0].materialStem == portalRoute.materialStem &&
+                      b.items[0].fogEnabled == !portalRoute.noFog,
+                  "submitClaimPortal agrees with model_routing and no_fog.sss");
+        }
+    }
+    // Verify world pass matches loaded .sss sortBucket() for every non-no_fog corpus asset.
+    std::size_t bucketCheckedModels = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".ssm") continue;
+        const ModelVisualRoute route = resolveModelVisualRoute(entry.path().filename().string());
+        if (route.category == ModelVisualCategory::Unknown) continue;
+        ++bucketCheckedModels;
+        if (route.pass != VisualDrawPass::Sky &&
+            route.pass != VisualDrawPass::Water &&
+            route.pass != VisualDrawPass::Overlay &&
+            route.materialStem != "no_fog") {
+            const VisualDrawPass expectedPass = passForMaterialBucket(cache.sortBucket(route.materialStem));
+            check(route.pass == expectedPass,
+                  "corpus SSM world pass matches .sss sortBucket");
+        }
+    }
+    std::size_t bucketCheckedTextures = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) continue;
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".stx") continue;
+        const TextureVisualRoute route = resolveTextureVisualRoute(entry.path().filename().string());
+        if (route.category == TextureVisualCategory::Unknown) continue;
+        ++bucketCheckedTextures;
+        if (route.pass != VisualDrawPass::Sky &&
+            route.pass != VisualDrawPass::Water &&
+            route.pass != VisualDrawPass::Overlay &&
+            route.materialStem != "no_fog") {
+            const VisualDrawPass expectedPass = passForMaterialBucket(cache.sortBucket(route.materialStem));
+            check(route.pass == expectedPass,
+                  "corpus STX world pass matches .sss sortBucket");
+        }
+    }
+    check(bucketCheckedModels == 113u, "material-bucket pass parity verified all 113 SSMs");
+    check(bucketCheckedTextures == 307u, "material-bucket pass parity verified all 307 STXs");
     (void)textureRoot;
 }
 

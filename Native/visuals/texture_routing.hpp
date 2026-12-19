@@ -350,8 +350,11 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::Weapon, VisualDrawPass::WorldOpaque, "bark", false, false, false};
     }
     if (detail::isStockEquipmentStem(low)) {
-        const std::string_view mat = (low == "tsu") ? "tsu" : "bark";
-        return {TextureVisualCategory::Equipment, VisualDrawPass::WorldOpaque, mat, false, false, false};
+        const bool isTsu = (low == "tsu");
+        const std::string_view mat = isTsu ? "tsu" : "bark";
+        // tsu.sss sets TXT-SortType="Alpha", TXT-RSAlphaBlend="Yes", TXT-RSZWrite="False", TXT-RSZTest="False".
+        const VisualDrawPass pass = isTsu ? VisualDrawPass::WorldAlphaBlend : VisualDrawPass::WorldOpaque;
+        return {TextureVisualCategory::Equipment, pass, mat, isTsu, false, false};
     }
 
     // 13. Dinosaur skins (0101..0169, incl. stys_c_a)
