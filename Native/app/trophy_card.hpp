@@ -199,7 +199,7 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
         " optional");
 
     if (std::isfinite(card.heaviestTargetWeight) && card.heaviestTargetWeight > 0.0f) {
-        char numBuf[32];
+        char numBuf[64];
         std::snprintf(numBuf, sizeof(numBuf), "%.1f lb", static_cast<double>(card.heaviestTargetWeight));
         card.summaryLines.push_back(std::string("Heaviest Target: ") + numBuf);
     }
@@ -209,10 +209,10 @@ inline TrophyCard buildTrophyCard(const pp::HuntSummary& summary) {
             (std::isfinite(sp.heaviestWeight) && sp.heaviestWeight > 0.0f)
                 ? sp.heaviestWeight
                 : 0.0f;
-        char weightBuf[32];
+        char weightBuf[64];
         std::snprintf(weightBuf, sizeof(weightBuf), "%.1f", static_cast<double>(safeWeight));
         std::string line = "Species: ";
-        line += sp.speciesTag;
+        line += sp.speciesTag.empty() ? std::string("Unknown") : sp.speciesTag;
         line += " (total=" + std::to_string(sp.totalTaken) +
                 ", defeated=" + std::to_string(sp.defeatedCount) +
                 ", sedated=" + std::to_string(sp.sedatedCount) +

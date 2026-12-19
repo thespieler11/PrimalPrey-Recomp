@@ -24684,6 +24684,134 @@ void testAppSettingsAndCliExtremeRoundTripStability() {
     CHECK(disp.width == 320 && fpsCap == 0);
 }
 
+void testCatalogBriefingAndTrophyExtremeMetadata() {
+    using namespace pp::app;
+
+    // 1. Multi-species bitmask decoding ignores unknown high bits cleanly.
+    const std::int32_t mixedMask =
+        dino_species_mask::kAllKnownBits | (1 << 20);
+    const auto speciesNames = decodeOtherDinosMask(mixedMask);
+    CHECK(speciesNames.size() == 9);
+    CHECK(speciesNames.front() == "Gastonia");
+    CHECK(speciesNames.back() == "TRex");
+
+    // 2. parseMissionTrigger1 rejects <12 tokens and handles overflow tokens safely.
+    MissionTrigger1 trig{};
+    CHECK(!parseMissionTrigger1("TRex 500 M 1 1 0 300 0 0 0 1", trig));
+    CHECK(parseMissionTrigger1(
+        "TRex 99999999999999999999 M 1 2 257 2147483647 0 0 4 42 5000 extra_token", trig));
+    CHECK(trig.species == "TRex");
+    CHECK(trig.pay == 0); // overflow rejected to fallback 0
+    CHECK(trig.aliveRequired);
+    CHECK(trig.quantity == 2);
+    CHECK(trig.otherDinosMask == (dino_species_mask::kGastonia | dino_species_mask::kTRex));
+    CHECK(trig.timeSeconds == std::numeric_limits<std::int32_t>::max());
+    CHECK(trig.isPayByPound());
+    CHECK(trig.weightReqPounds == 5000);
+
+    // 3. BriefingCard extreme time limit and empty target metadata formatting.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "extreme_brief";
+    entry.selection.title = "";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.timeOfDay = "";
+    entry.hasParsedTrigger1 = true;
+    entry.parsedTrigger1 = trig;
+    entry.parsedTrigger1.species = "";
+    const auto brief = buildBriefingCard(entry);
+    CHECK(brief.valid());
+    CHECK(brief.title == "extreme_brief");
+    CHECK(brief.timeOfDay == "12:00");
+    const std::string briefText = formatBriefingCardText(brief);
+    CHECK(briefText.find("Target: Unknown x2 [M] (Alive)") != std::string::npos);
+    CHECK(briefText.find("Gastonia, TRex") != std::string::npos);
+    CHECK(briefText.find("Limit: 35791394:07") != std::string::npos);
+    CHECK(formatBriefingTimeLimit(std::numeric_limits<std::int32_t>::min()) == "Unlimited");
+
+    // 4. TrophyCard huge finite float weights must not truncate and empty speciesTag uses "Unknown".
+    pp::HuntSummary summary{};
+    summary.missionId = "extreme_trophy";
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.heaviestTargetWeight = std::numeric_limits<float>::max();
+    summary.hasTimeLimit = true;
+    summary.timeLimitSeconds = std::numeric_limits<double>::quiet_NaN();
+    decltype(summary.speciesTallies)::value_type emptyTagTally{};
+    emptyTagTally.speciesTag = "";
+    emptyTagTally.totalTaken = 1;
+    emptyTagTally.defeatedCount = 1;
+    emptyTagTally.heaviestWeight = std::numeric_limits<float>::max();
+    summary.speciesTallies.push_back(emptyTagTally);
+
+    const auto trophy = buildTrophyCard(summary);
+    const std::string trophyText = formatTrophyCardText(trophy);
+    CHECK(trophyText.find("Heaviest Target: 340282346638528859811704183484516925440.0 lb") != std::string::npos);
+    CHECK(trophyText.find("Species: Unknown (total=1, defeated=1, sedated=0, max=340282346638528859811704183484516925440.0 lb)") != std::string::npos);
+    CHECK(trophyText.find(" / 0:00") == std::string::npos);
+}
+
+void testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "retry_cancel";
+    entry.selection.title = "Retry Cancel Hunt";
+    entry.selection.zoneFile = "test.zon";
+    driver.controller().setCatalog({entry});
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Entering Loading auto-starts loader; resetToMainMenu() resets loader cleanly.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.5f, "Halfway"));
+    CHECK(driver.loader().progress() > 0.4f);
+
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.loader().isActive());
+    CHECK(driver.loader().stage() == LoadStage::Idle);
+    CHECK(approxEq(driver.loader().progress(), 0.0));
+
+    // 2. Repeated failLoad -> retry -> external backToMenu() synced in advanceFrame clears loader.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.failLoad("missing texture"));
+    CHECK(driver.loader().isFailed());
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().isActive());
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.setLoadStageProgress(LoadStage::SessionEntities, 0.25f, "Spawning"));
+    CHECK(driver.controller().shell().router().backToMenu() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.loader().isActive());
+    CHECK(driver.loader().stage() == LoadStage::Idle);
+
+    // 3. Complete load -> pause -> open dirty settings -> restartHunt cleans overlay & edits.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(95.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    CHECK(driver.restartHunt("Clean restart"));
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -24971,6 +25099,8 @@ int main(int argc, char** argv) {
             testHostEntryAndWin32HostRepeatedStartupBudgetEdgeCases();
             testFieldSessionBridgeMultiStepDynamicRefreshAndPauseResume();
             testAppSettingsAndCliExtremeRoundTripStability();
+            testCatalogBriefingAndTrophyExtremeMetadata();
+            testSessionDriverRepeatedCancelRetryAndDirtyPauseSettings();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

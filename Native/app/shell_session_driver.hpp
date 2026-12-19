@@ -78,6 +78,9 @@ public:
             settingsModel_.revert();
         }
         const AppState stateAfter = controller_.shell().router().state();
+        if (ok && stateBefore == AppState::Loading && stateAfter != AppState::Loading) {
+            loader_.reset();
+        }
         if (ok && stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
             loader_.reset();
             if (autoBeginLoadOnEnter_) {
@@ -223,6 +226,10 @@ public:
                 settingsModel_.syncFromShell(controller_.shell());
             }
             out.settingsSynced = true;
+        }
+        if ((stateBefore == AppState::Loading || loader_.isActive()) &&
+            stateAfter != AppState::Loading) {
+            loader_.reset();
         }
         if (stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
             const bool isRestartActivation =
