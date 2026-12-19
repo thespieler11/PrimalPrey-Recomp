@@ -2098,3 +2098,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 113)
 - Build `2539` (`Run-AudioHud.ps1 -Action build -Num 2539`): built Release x64 targets cleanly (`Exit=0`, `3.76s`).
 - Full CTest `2540` (no filter, 82 tests): `82/82` passed (`100%`, `20.62 sec`, `Exit=0`).
+
+## Implemented (Turn 114)
+
+### 1. Spatialized Stasis Mine Cues & SFX Gain Consolidation (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `stasisMinePosition_` and `stasisMinePosition()` to `AudioHudSession`, plus optional `const Vec3* deployPosition = nullptr` on `deployStasisMine()` (defaulting to `sound_.listener().position`).
+- Emitted both `kWeaponCueStasisMine` (`ws-stasis-mine`) on deploy and periodic `kWeaponCueMineBeep` (`"ws-mine-beep"`, VA `0x005F21A8`) in `step()` from `stasisMinePosition_` so distance attenuation and stereo pan respond to mine placement.
+- Cleared `stasisMinePosition_` on `reclaimStasisMine()`, `detonateStasisMine()`, and `resetDeployables()`.
+- Consolidated the repeated `AreaLimitations::soundPct` + `AudioBus::Sfx` clamping logic into a local `computeSfxAreaGain()` helper used across `step()`, `applyPlayerProjectileHit()`, `deployStasisMine()`, and `detonateStasisMine()`.
+- Gated `EquipmentUseKind::StasisMine` cue forwarding in `step()` on `!isPlayerDeadState(static_cast<int>(playerAnimState_))` in addition to `snapshot.vitals.health > 0.0f`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Updated `testSessionDeployableLifecycle()` to deploy a stasis mine at an explicit 3D position (`{12, 0, 0}`), verify distance attenuation and positive stereo pan on both the deploy cue and periodic `ws-mine-beep`, and verify `detonateStasisMine()` clears `stasisMinePosition()`.
+
+## Verification (Turn 114)
+- Build `2541` (`Run-AudioHud.ps1 -Action build -Num 2541`): built Release x64 targets cleanly (`Exit=0`, `4.67s`).
+- Full CTest `2542` (no filter, 82 tests): `82/82` passed (`100%`, `20.49 sec`, `Exit=0`).

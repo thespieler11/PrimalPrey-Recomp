@@ -7696,11 +7696,19 @@ void testSessionDeployableLifecycle() {
     HudSnapshot snap{};
     snap.vitals.health = 100.0f;
 
-    // 1. Armed stasis mine emits periodic ws-mine-beep cue across step().
-    const auto dep = session.deployStasisMine(0x7777u);
+    // 1. Armed stasis mine emits periodic ws-mine-beep cue at its deployed 3D position.
+    const Vec3 minePos{12.0f, 0.0f, 0.0f};
+    const auto dep = session.deployStasisMine(0x7777u, nullptr, &minePos);
     check(dep.plan.allowed && session.stasisMineState().handle == 0x7777u &&
-              session.stasisMineBeepTimerSec() == 0.0f,
-          "lifecycle deploys stasis mine and zeroes beep timer");
+              session.stasisMineBeepTimerSec() == 0.0f &&
+              session.stasisMinePosition().x == 12.0f &&
+              session.stasisMinePosition().y == 0.0f &&
+              session.stasisMinePosition().z == 0.0f,
+          "lifecycle deploys stasis mine at 3D position and zeroes beep timer");
+    check(dep.soundEvents.size() == 1 &&
+              dep.soundEvents[0].gains.distance > 11.0f &&
+              dep.soundEvents[0].gains.pan > 0.5f,
+          "lifecycle emits deploy cue attenuated/panned from mine 3D position");
 
     const auto s1 = session.step(snap, 0.6);
     check(session.stats().stasisMineBeeps == 0 &&
@@ -7709,8 +7717,10 @@ void testSessionDeployableLifecycle() {
 
     const auto s2 = session.step(snap, 0.5);
     check(session.stats().stasisMineBeeps == 1 &&
-              !s2.soundEvents.empty() && s2.soundEvents.back().ok(),
-          "lifecycle emits ws-mine-beep once interval elapses");
+              !s2.soundEvents.empty() && s2.soundEvents.back().ok() &&
+              s2.soundEvents.back().gains.distance > 11.0f &&
+              s2.soundEvents.back().gains.pan > 0.5f,
+          "lifecycle emits ws-mine-beep from mine 3D position once interval elapses");
 
     // 2. Empty deploy triggers itemuseddialog which decays across step().
     const auto empty = session.deployStasisMine(0x8888u);
@@ -7729,13 +7739,16 @@ void testSessionDeployableLifecycle() {
               session.lastItemUsedDialogKey() == nullptr,
           "lifecycle clears itemuseddialog when timer expires");
 
-    // 3. Detonate clears handle/timer and plays ws-mine-explosion once.
+    // 3. Detonate clears handle/timer/position and plays ws-mine-explosion once.
     const auto det1 = session.detonateStasisMine(Vec3{2.0f, 0.0f, 3.0f});
     check(det1.size() == 1 && det1[0].ok() &&
               session.stasisMineState().handle == 0u &&
               session.stasisMineBeepTimerSec() == 0.0f &&
+              session.stasisMinePosition().x == 0.0f &&
+              session.stasisMinePosition().y == 0.0f &&
+              session.stasisMinePosition().z == 0.0f &&
               session.stats().stasisMineDetonations == 1,
-          "lifecycle detonates armed stasis mine and clears handle");
+          "lifecycle detonates armed stasis mine and clears handle/position");
 
     const auto det2 = session.detonateStasisMine(Vec3{2.0f, 0.0f, 3.0f});
     check(det2.empty() && session.stats().stasisMineDetonations == 1,

@@ -30,6 +30,18 @@ std::vector<std::string_view> splitTokens(std::string_view sv) {
     return tokens;
 }
 
+float computeSfxAreaGain(const SoundRuntime& sound,
+                         const pp::hud::AreaLimitations* areaLimitations,
+                         float baseScale = 1.0f) noexcept {
+    float gain = baseScale * sound.buses().effectiveGain(AudioBus::Sfx);
+    if (areaLimitations && areaLimitations->valid) {
+        const float pct = areaLimitations->soundPct;
+        const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
+        gain *= clamped * 0.01f;
+    }
+    return gain;
+}
+
 } // namespace
 
 bool AudioHudSession::loadCorpus(const std::filesystem::path& audioDir,
@@ -79,17 +91,14 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
 
     // Forward queued usestasismine equipment cue when alive.
     // (usebait has no dedicated .wav in verify-1215/corpus/audio.)
-    if (snapshot.vitals.health > 0.0f && !out.hudFrame.equipmentUseEvents.empty()) {
+    const bool playerAlive =
+        snapshot.vitals.health > 0.0f && !isPlayerDeadState(static_cast<int>(playerAnimState_));
+    if (playerAlive && !out.hudFrame.equipmentUseEvents.empty()) {
         for (const pp::hud::EquipmentUseKind kind : out.hudFrame.equipmentUseEvents) {
             if (kind == pp::hud::EquipmentUseKind::StasisMine && sound_.soundEnabled()) {
                 SpatialSoundParams params{};
                 params.position = sound_.listener().position;
-                params.baseGain = 0.9f * sound_.buses().effectiveGain(AudioBus::Sfx);
-                if (snapshot.areaLimitations.valid) {
-                    const float pct = snapshot.areaLimitations.soundPct;
-                    const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
-                    params.baseGain *= clamped * 0.01f;
-                }
+                params.baseGain = computeSfxAreaGain(sound_, &snapshot.areaLimitations, 0.9f);
                 const CuePlayResult res = playCueAt(
                     sound_.backend(), sound_.bank(), sound_.cues(),
                     kWeaponCueStasisMine, sound_.listener(), params);
@@ -102,8 +111,9 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
         }
     }
 
-    // Tick armed stasis mine periodic beep cue ("ws-mine-beep", VA 0x005F21A8).
-    if (stasisMine_.handle != 0u && snapshot.vitals.health > 0.0f && dtSec > 0.0) {
+    // Tick armed stasis mine periodic beep cue ("ws-mine-beep", VA 0x005F21A8)
+    // emitted from the mine's deployed 3D world position.
+    if (stasisMine_.handle != 0u && playerAlive && dtSec > 0.0) {
         stasisMineBeepTimerSec_ += static_cast<float>(dtSec);
         if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
             stasisMineBeepTimerSec_ -= kStasisMineBeepIntervalSec;
@@ -112,13 +122,8 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
             }
             if (sound_.soundEnabled()) {
                 SpatialSoundParams params{};
-                params.position = sound_.listener().position;
-                params.baseGain = 0.8f * sound_.buses().effectiveGain(AudioBus::Sfx);
-                if (snapshot.areaLimitations.valid) {
-                    const float pct = snapshot.areaLimitations.soundPct;
-                    const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
-                    params.baseGain *= clamped * 0.01f;
-                }
+                params.position = stasisMinePosition_;
+                params.baseGain = computeSfxAreaGain(sound_, &snapshot.areaLimitations, 0.8f);
                 const CuePlayResult res = playCueAt(
                     sound_.backend(), sound_.bank(), sound_.cues(),
                     kWeaponCueMineBeep, sound_.listener(), params);
@@ -177,12 +182,7 @@ AudioHudPlayerHitResult AudioHudSession::applyPlayerProjectileHit(
         playerStunTimerSec_ = out.damage.stunTimerSec;
     }
 
-    float gain = sound_.buses().effectiveGain(AudioBus::Sfx);
-    if (areaLimitations && areaLimitations->valid) {
-        const float pct = areaLimitations->soundPct;
-        const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
-        gain *= clamped * 0.01f;
-    }
+    const float gain = computeSfxAreaGain(sound_, areaLimitations, 1.0f);
 
     if (out.damage.triggeredDeath) {
         out.death = planPlayerDeathReaction(curState, attackerKind);
@@ -298,7 +298,8 @@ DinoBaitDeployResult AudioHudSession::deployDinoBait(std::uintptr_t handle) noex
 
 StasisMineDeployResult AudioHudSession::deployStasisMine(
     std::uintptr_t handle,
-    const pp::hud::AreaLimitations* areaLimitations) {
+    const pp::hud::AreaLimitations* areaLimitations,
+    const Vec3* deployPosition) {
     StasisMineDeployResult out{};
     if (isPlayerDeadState(static_cast<int>(playerAnimState_))) {
         out.newCount = stasisMine_.remainingCount;
@@ -308,17 +309,13 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
     if (out.plan.allowed) {
         stasisMine_.remainingCount = out.plan.nextCount;
         stasisMine_.handle = handle;
+        stasisMinePosition_ = deployPosition ? *deployPosition : sound_.listener().position;
         stasisMineBeepTimerSec_ = 0.0f;
         ++stats_.deployablesDeployed;
         if (sound_.soundEnabled()) {
             SpatialSoundParams params{};
-            params.position = sound_.listener().position;
-            params.baseGain = 0.9f * sound_.buses().effectiveGain(AudioBus::Sfx);
-            if (areaLimitations && areaLimitations->valid) {
-                const float pct = areaLimitations->soundPct;
-                const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
-                params.baseGain *= clamped * 0.01f;
-            }
+            params.position = stasisMinePosition_;
+            params.baseGain = computeSfxAreaGain(sound_, areaLimitations, 0.9f);
             const CuePlayResult res = playCueAt(
                 sound_.backend(), sound_.bank(), sound_.cues(),
                 kWeaponCueStasisMine, sound_.listener(), params);
@@ -344,6 +341,7 @@ pp::hud::ReclaimResult AudioHudSession::reclaimDinoBait(std::uintptr_t targetHan
 
 pp::hud::ReclaimResult AudioHudSession::reclaimStasisMine() noexcept {
     const pp::hud::ReclaimResult res = pp::hud::reclaimStasisMine(stasisMine_);
+    stasisMinePosition_ = Vec3{};
     stasisMineBeepTimerSec_ = 0.0f;
     ++stats_.deployablesReclaimed;
     return res;
@@ -357,17 +355,13 @@ std::vector<CuePlayResult> AudioHudSession::detonateStasisMine(
         return events;
     }
     stasisMine_.handle = 0u;
+    stasisMinePosition_ = Vec3{};
     stasisMineBeepTimerSec_ = 0.0f;
     ++stats_.stasisMineDetonations;
     if (sound_.soundEnabled()) {
         SpatialSoundParams params{};
         params.position = position;
-        params.baseGain = 1.0f * sound_.buses().effectiveGain(AudioBus::Sfx);
-        if (areaLimitations && areaLimitations->valid) {
-            const float pct = areaLimitations->soundPct;
-            const float clamped = pct < 0.0f ? 0.0f : (pct > 100.0f ? 100.0f : pct);
-            params.baseGain *= clamped * 0.01f;
-        }
+        params.baseGain = computeSfxAreaGain(sound_, areaLimitations, 1.0f);
         const CuePlayResult res = playCueAt(
             sound_.backend(), sound_.bank(), sound_.cues(),
             kWeaponCueMineExplosion, sound_.listener(), params);
@@ -382,6 +376,7 @@ std::vector<CuePlayResult> AudioHudSession::detonateStasisMine(
 void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
     dinoBait_ = pp::hud::DinoBaitReclaimState{baitCount, {}};
     stasisMine_ = pp::hud::StasisMineReclaimState{mineCount, 0u};
+    stasisMinePosition_ = Vec3{};
     stasisMineBeepTimerSec_ = 0.0f;
     lastItemUsedDialogKey_ = nullptr;
     lastItemUsedDialogMs_ = 0u;

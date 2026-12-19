@@ -121,7 +121,8 @@ public:
     DinoBaitDeployResult deployDinoBait(std::uintptr_t handle) noexcept;
     StasisMineDeployResult deployStasisMine(
         std::uintptr_t handle,
-        const pp::hud::AreaLimitations* areaLimitations = nullptr);
+        const pp::hud::AreaLimitations* areaLimitations = nullptr,
+        const Vec3* deployPosition = nullptr);
     pp::hud::ReclaimResult reclaimDinoBait(std::uintptr_t targetHandle) noexcept;
     pp::hud::ReclaimResult reclaimStasisMine() noexcept;
     std::vector<CuePlayResult> detonateStasisMine(
@@ -164,6 +165,7 @@ public:
     const pp::hud::DinoBaitReclaimState& dinoBaitState() const noexcept { return dinoBait_; }
     const pp::hud::StasisMineReclaimState& stasisMineState() const noexcept { return stasisMine_; }
     float stasisMineBeepTimerSec() const noexcept { return stasisMineBeepTimerSec_; }
+    const Vec3& stasisMinePosition() const noexcept { return stasisMinePosition_; }
     const char* lastItemUsedDialogKey() const noexcept { return lastItemUsedDialogKey_; }
     std::uint32_t lastItemUsedDialogMs() const noexcept { return lastItemUsedDialogMs_; }
 
@@ -181,6 +183,7 @@ private:
     pp::hud::DinoBaitReclaimState dinoBait_{pp::hud::kDinoBaitMaxCount, {}};
     pp::hud::StasisMineReclaimState stasisMine_{1, 0u};
     float stasisMineBeepTimerSec_ = 0.0f;
+    Vec3 stasisMinePosition_{};
     const char* lastItemUsedDialogKey_ = nullptr;
     std::uint32_t lastItemUsedDialogMs_ = 0u;
 };
