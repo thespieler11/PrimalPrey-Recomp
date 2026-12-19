@@ -463,14 +463,22 @@ struct CrosshairVisualState {
 };
 
 // ---------------------------------------------------------------------------
-// Railgun scope visual state controller (SDWRail, vt=0x005C2254)
-// Grounded in SDWRail::vtable[2] (0x00463E2B):
-//   - "zoomfov"   (0x005F3E20): returns [this+0x19c]
-//   - "zoomed"    (0x005F3E28): returns [this+0x1a0]
-//   - "loadscope" (0x005F3E34): sets [this+0x198] = 1, returns 1
-//   - "usescope"  (0x005F3E40): scope toggle/query
-//   - weaponState ([this+0x80]) == 3 or 4 auto-clears zoomed ([this+0x1a0] = 0)
-//     at 0x00463F1B..0x00463F49.
+// Scoped weapon visual state controller
+// Shared identical layout/command logic across all three scoped weapons:
+//   - SDWRail::vtable[2]   (0x00463E2B, vt=0x005C2254):
+//       "zoomfov" (0x005F3E20), "zoomed" (0x005F3E28),
+//       "loadscope" (0x005F3E34), "usescope" (0x005F3E40)
+//   - SDWRifle::vtable[2]  (0x00465025, vt=0x005C22A8):
+//       "zoomfov" (0x005F4124), "zoomed" (0x005F412C),
+//       "loadscope" (0x005F4134), "usescope" (0x005F4140)
+//   - SDWTranqR::vtable[2] (0x00466C68, vt=0x005C24A0):
+//       "zoomed" (0x005F469C), "zoomfov" (0x005F46A4),
+//       "loadscope" (0x005F46AC), "usescope" (0x005F46B8)
+// Common layout:
+//   - [this+0x198]: scopeLoaded ("loadscope" sets 1, returns 1)
+//   - [this+0x19c]: zoomFov ("zoomfov" returns value)
+//   - [this+0x1a0]: zoomed ("zoomed" returns value, "usescope" toggles if loaded)
+//   - weaponState ([this+0x80], signed 16-bit) == 3 or 4 auto-clears zoomed = 0.
 // ---------------------------------------------------------------------------
 struct RailgunScopeVisualState {
     bool scopeLoaded = false;         // [this+0x198]
@@ -484,7 +492,7 @@ struct RailgunScopeVisualState {
         }
     }
 
-    // Dispatches SDWRail::vtable[2] (0x00463E2B) string commands.
+    // Dispatches SDWRail/SDWRifle/SDWTranqR::vtable[2] string commands.
     // Matches stock auto-unzoom check on weaponState 3/4 before "loadscope"/"usescope".
     std::int32_t handleCommand(std::string_view cmd, std::string_view /*arg*/ = {}) noexcept {
         const std::string lowCmd = detail::toLowerAscii(cmd);
@@ -514,6 +522,44 @@ struct RailgunScopeVisualState {
         if (zoomed && zoomFov > 0) {
             crosshair.scopeFovDeg = zoomFov;
         }
+    }
+};
+
+using ScopedWeaponVisualState = RailgunScopeVisualState;
+
+// ---------------------------------------------------------------------------
+// Shrink-ray arc visual state controller (SDWShrink, vt=0x005C2350)
+// Grounded in SDWShrink::vtable[4] (0x00465A8D):
+//   - weaponState = word ptr [this+0x80]
+//   - inputFlags  = dword ptr [this+0x188]
+//   - arcPtr      = dword ptr [this+0x194], active flag = dword ptr [arcPtr+0x14]
+//   - If weaponState != 2 -> arc.active = false
+//   - Else if (inputFlags & 1) != 0 -> arc.active = true
+//   - Else -> arc.active = false
+//   - Then advances arc actor timer with dt (0x5184b0).
+// ---------------------------------------------------------------------------
+struct ShrinkArcVisualState {
+    std::int16_t weaponState = 0;   // [this+0x80]
+    std::uint32_t inputFlags = 0;   // [this+0x188]
+    bool arcActive = false;         // [arc+0x14]
+    float arcElapsedSec = 0.0f;
+
+    void step(float dtSec) noexcept {
+        if (weaponState != 2) {
+            arcActive = false;
+        } else {
+            arcActive = ((inputFlags & 1u) != 0u);
+        }
+        if (dtSec > 0.0f) {
+            arcElapsedSec += dtSec;
+        }
+    }
+
+    void reset() noexcept {
+        weaponState = 0;
+        inputFlags = 0;
+        arcActive = false;
+        arcElapsedSec = 0.0f;
     }
 };
 

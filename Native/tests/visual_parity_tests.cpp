@@ -5800,6 +5800,59 @@ void testRailgunScopeAndDinoMaxRunSpeedSynthetic() {
     check(approx(kStockDinoSpeedMod060, 0.6f), "kStockDinoSpeedMod060 = 0.6f");
 }
 
+void testScopedWeaponsShrinkArcAndDinoScaleSynthetic() {
+    using namespace pp::visuals;
+
+    // ScopedWeaponVisualState alias verified identical across SDWRail (0x00463E2B),
+    // SDWRifle (0x00465025), and SDWTranqR (0x00466C68).
+    ScopedWeaponVisualState rifleScope{};
+    rifleScope.zoomFov = 18;
+    check(rifleScope.handleCommand("zoomfov") == 18, "ScopedWeapon zoomfov returns 18");
+    check(rifleScope.handleCommand("usescope") == 0, "ScopedWeapon usescope blocked until loaded");
+    check(rifleScope.handleCommand("loadscope") == 1 && rifleScope.scopeLoaded,
+          "ScopedWeapon loadscope sets scopeLoaded");
+    check(rifleScope.handleCommand("usescope") == 1 && rifleScope.handleCommand("zoomed") == 1,
+          "ScopedWeapon usescope toggles zoomed on");
+    rifleScope.weaponState = 4;
+    check(rifleScope.handleCommand("usescope") == 0 && !rifleScope.zoomed,
+          "ScopedWeapon auto-unzooms on weaponState 4");
+
+    // ShrinkArcVisualState mirrors SDWShrink::vtable[4] (0x00465A8D).
+    ShrinkArcVisualState shrink{};
+    shrink.weaponState = 1;
+    shrink.inputFlags = 1u;
+    shrink.step(0.1f);
+    check(!shrink.arcActive && approx(shrink.arcElapsedSec, 0.1f),
+          "ShrinkArc inactive when weaponState != 2");
+    shrink.weaponState = 2;
+    shrink.inputFlags = 0u;
+    shrink.step(0.2f);
+    check(!shrink.arcActive && approx(shrink.arcElapsedSec, 0.3f),
+          "ShrinkArc inactive when trigger flag bit 0 is clear");
+    shrink.inputFlags = 1u;
+    shrink.step(0.25f);
+    check(shrink.arcActive && approx(shrink.arcElapsedSec, 0.55f),
+          "ShrinkArc active when weaponState == 2 and flag bit 0 is set");
+    shrink.weaponState = 3;
+    shrink.step(0.05f);
+    check(!shrink.arcActive && approx(shrink.arcElapsedSec, 0.6f),
+          "ShrinkArc deactivates when leaving weaponState 2");
+    shrink.reset();
+    check(!shrink.arcActive && shrink.weaponState == 0 && approx(shrink.arcElapsedSec, 0.0f),
+          "ShrinkArc reset clears state and timer");
+
+    // computeDinoInstanceScale mirrors SDinosaur::vtable[39] (0x0044DBB6).
+    DinoLocomotionSpeedInput din{};
+    din.hasAnimData = true;
+    din.runSpeed = 20.0f;
+    din.baseSpeedFactor = 1.5f;
+    din.instanceScale = 0.8f;
+    check(approx(computeDinoInstanceScale(din), 0.8f),
+          "computeDinoInstanceScale returns [this+0x1d4] instanceScale");
+    check(approx(computeDinoMaxRunSpeed(din), 24.0f),
+          "computeDinoMaxRunSpeed uses computeDinoInstanceScale");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -5887,6 +5940,7 @@ int main(int argc, char** argv) {
         testZoneVisualsSynthetic();
         testCrosshairStateAndDinoSpeedSynthetic();
         testRailgunScopeAndDinoMaxRunSpeedSynthetic();
+        testScopedWeaponsShrinkArcAndDinoScaleSynthetic();
     }
 
     if (g_failures != 0) {

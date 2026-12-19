@@ -956,6 +956,12 @@ inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
     return out;
 }
 
+// Mirrors SDinosaur::vtable[39] (0x0044DBB6, vt=0x005C1EA4):
+//   fld dword ptr [ecx + 0x1d4]
+inline float computeDinoInstanceScale(const DinoLocomotionSpeedInput& in) noexcept {
+    return in.instanceScale;
+}
+
 // Mirrors SDinosaur::vtable[38] (0x0044DB44, vt=0x005C1EA4):
 //   if (animData == nullptr) return 0.0f (0x005C0F10);
 //   return runSpeed * (baseSpeedFactor * instanceScale);
@@ -963,7 +969,7 @@ inline float computeDinoMaxRunSpeed(const DinoLocomotionSpeedInput& in) noexcept
     if (!in.hasAnimData) {
         return 0.0f;
     }
-    const float effectiveScale = in.baseSpeedFactor * in.instanceScale;
+    const float effectiveScale = in.baseSpeedFactor * computeDinoInstanceScale(in);
     return in.runSpeed * effectiveScale;
 }
 
