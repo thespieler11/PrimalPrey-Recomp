@@ -4,6 +4,7 @@
 #include "visuals/draw_batcher.hpp"
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
+#include "visuals/surface_flora.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -4637,6 +4638,186 @@ void testCorpusSpecialWeaponFx(const std::filesystem::path& textureRoot,
     check(hasTextureStem(kStockGenericShadowTextureStem), "corpus Generic_Shadow STX present");
 }
 
+void testSurfaceFloraSynthetic() {
+    using namespace pp::visuals;
+
+    // Asset stem normalization
+    check(detail::stripAssetStemAndPrefix("0205-Lilly_pad.stx") == "Lilly_pad",
+          "strip prefix and ext from Lilly_pad");
+    check(detail::stripAssetStemAndPrefix("Textures\\0095-swamp_water.STX") == "swamp_water",
+          "strip path prefix and ext from swamp_water");
+    check(detail::stripAssetStemAndPrefix("araucaria.SSM") == "araucaria",
+          "strip ext from SSM");
+
+    // Flora rules & material tag routing
+    const auto* lily = resolveFloraAssetRule("0205-Lilly_pad.stx");
+    check(lily != nullptr && lily->isFloating && !lily->isUnderwater &&
+              lily->renderClass == FloraRenderClass::FloatingWaterPlant &&
+              floraMaterialTagStem(lily->renderClass) == "alpha",
+          "Lilly_pad classified as floating alpha plant");
+    const auto* todite = resolveFloraAssetRule("todite");
+    check(todite != nullptr && todite->renderClass == FloraRenderClass::Todite &&
+              floraMaterialTagStem(todite->renderClass) == "todite",
+          "todite mapped to todite material tag");
+    const auto* bark = resolveFloraAssetRule("metasequoia_bark.stx");
+    check(bark != nullptr && bark->renderClass == FloraRenderClass::Bark &&
+              floraMaterialTagStem(bark->renderClass) == "bark",
+          "metasequoia_bark mapped to bark material tag");
+    const auto* coral = resolveFloraAssetRule("coral_fan");
+    check(coral != nullptr && coral->isUnderwater && !coral->isFloating &&
+              coral->renderClass == FloraRenderClass::UnderwaterCoral,
+          "coral_fan classified as underwater coral");
+    const auto* seaweed = resolveFloraAssetRule("0212-seaweed01.stx");
+    check(seaweed != nullptr && seaweed->isUnderwater &&
+              seaweed->renderClass == FloraRenderClass::UnderwaterSeaweed,
+          "seaweed01 classified as underwater seaweed");
+    check(resolveFloraAssetRule("unknown_tree") == nullptr, "unknown flora returns null");
+
+    // Water & terrain surface classification
+    check(classifyWaterSurfaceStem("0096-water.stx") == WaterSurfaceKind::OpenWater,
+          "open water classified");
+    check(classifyWaterSurfaceStem("0095-swamp_water.stx") == WaterSurfaceKind::SwampWater,
+          "swamp water classified");
+    check(classifyWaterSurfaceStem("sand") == WaterSurfaceKind::None, "sand is not water");
+
+    const auto* sand = resolveTerrainSurfaceRule("0021-sand.stx");
+    check(sand != nullptr && sand->terrainClass == TerrainSurfaceClass::Sand &&
+              sand->impactSurface == ImpactSurfaceKind::Dirt,
+          "sand terrain rule resolves to Dirt impact");
+    const auto* dtBark = resolveTerrainSurfaceRule("Dt_bark");
+    check(dtBark != nullptr && dtBark->impactSurface == ImpactSurfaceKind::Wood,
+          "Dt_bark resolves to Wood impact");
+    const auto* marble = resolveTerrainSurfaceRule("white_marble2");
+    check(marble != nullptr && marble->terrainClass == TerrainSurfaceClass::Marble &&
+              marble->impactSurface == ImpactSurfaceKind::Generic,
+          "white_marble2 resolves to Marble/Generic");
+    const auto* lava = resolveTerrainSurfaceRule("Lava");
+    check(lava != nullptr && lava->terrainClass == TerrainSurfaceClass::Lava,
+          "Lava terrain class");
+
+    // Decals & particles
+    check(resolveImpactDecalTextureStem(ImpactSurfaceKind::Water).empty(),
+          "water has no bullet decal");
+    check(resolveImpactDecalTextureStem(ImpactSurfaceKind::Dirt) == "bullet hole ground",
+          "dirt decal stem");
+    check(resolveImpactDecalTextureStem(ImpactSurfaceKind::Wood) == "bullet hole general",
+          "wood decal stem");
+    check(resolveImpactDecalTextureStem(ImpactSurfaceKind::Animal, false) == "Blood",
+          "animal blood decal stem");
+    check(resolveImpactDecalTextureStem(ImpactSurfaceKind::Animal, true) == "bullet_entry_wound",
+          "animal entry wound decal stem");
+
+    check(resolveParticleTextureStem("rain") == "Rain01", "rain particle alias");
+    check(resolveParticleTextureStem("shock") == "Electron", "shock particle alias");
+    check(resolveParticleTextureStem("railgun") == "Rail", "railgun particle alias");
+    check(resolveParticleTextureStem("shrinkray") == "Shrink", "shrinkray particle alias");
+    check(resolveParticleTextureStem("splash") == "Water", "splash particle alias");
+    check(resolveParticleTextureStem("DinoBloodSpray") == "Blood", "blood spray alias");
+    check(resolveParticleTextureStem("unknown_fx").empty(), "unknown particle empty");
+
+    // Dinosaur skin prefix resolver
+    const auto* gas = resolveDinoSkinPrefix("Gastonia");
+    check(gas != nullptr && gas->prefix == "gas" && gas->hasCorpseVariant, "gastonia prefix");
+    const auto* igu = resolveDinoSkinPrefix("iguanadon");
+    check(igu != nullptr && igu->prefix == "igu" && igu->hasCorpseVariant, "iguanadon alias");
+    const auto* sty = resolveDinoSkinPrefix("styrachosaurus");
+    check(sty != nullptr && sty->prefix == "sty" && sty->hasCorpseVariant, "styrachosaurus alias");
+    const auto* trex = resolveDinoSkinPrefix("trex");
+    check(trex != nullptr && trex->prefix == "trex" && !trex->hasCorpseVariant, "trex prefix");
+    const auto* que = resolveDinoSkinPrefix("Quetzalcoatlus");
+    check(que != nullptr && que->prefix == "que" && !que->hasCorpseVariant, "quetzalcoatlus prefix");
+    const auto* uta = resolveDinoSkinPrefix("raptor");
+    check(uta != nullptr && uta->prefix == "uta" && uta->hasCorpseVariant, "raptor alias");
+    check(resolveDinoSkinPrefix("stegosaurus") == nullptr, "unknown dino returns null");
+
+    // World prop categories
+    check(classifyWorldPropStem("0097-dragonfly_body.stx") == WorldPropCategory::AmbientFauna,
+          "dragonfly_body is ambient fauna");
+    check(classifyWorldPropStem("Fallen_log.ssm") == WorldPropCategory::TerrainProp,
+          "Fallen_log is terrain prop");
+    check(classifyWorldPropStem("Triceratops_eggs") == WorldPropCategory::NestOrEggs,
+          "Triceratops_eggs is nest/eggs");
+    check(classifyWorldPropStem("0296-time_portal.stx") == WorldPropCategory::TimePortal,
+          "time_portal category");
+    check(classifyWorldPropStem("0304-sign_trex.stx") == WorldPropCategory::TrophyGallery,
+          "sign_trex is trophy gallery");
+    check(classifyWorldPropStem("trophy_sign_gas.SSM") == WorldPropCategory::TrophyGallery,
+          "trophy_sign_gas is trophy gallery");
+    check(classifyWorldPropStem("random_prop") == WorldPropCategory::Unknown,
+          "unknown prop returns Unknown");
+}
+
+void testCorpusSurfaceFlora(const std::filesystem::path& textureRoot,
+                            const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+
+    auto hasTextureStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string stem =
+                detail::toLowerAscii(detail::stripAssetStemAndPrefix(entry.path().filename().string()));
+            if (stem == lowWant) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto hasModelStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+            if (!entry.is_regular_file()) continue;
+            if (detail::toLowerAscii(entry.path().stem().string()) == lowWant) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (const auto& rule : kStockFloraAssetRules) {
+        check(hasTextureStem(rule.stem), "corpus flora STX present");
+    }
+    check(hasTextureStem(kStockOpenWaterTextureStem), "corpus open water STX present");
+    check(hasTextureStem(kStockSwampWaterTextureStem), "corpus swamp water STX present");
+
+    for (const auto& rule : kStockTerrainSurfaceRules) {
+        check(hasTextureStem(rule.stem), "corpus terrain STX present");
+    }
+    for (const auto& decal : kStockImpactDecalTextureStems) {
+        check(hasTextureStem(decal), "corpus impact decal STX present");
+    }
+    for (const auto& particle : kStockParticleTextureStems) {
+        check(hasTextureStem(particle), "corpus particle STX present");
+    }
+
+    // Verify floating flora SSMs & underwater coral SSMs exist in corpus.
+    check(hasModelStem("Lilly_pad"), "corpus Lilly_pad SSM present");
+    check(hasModelStem("Lilly_Blossom"), "corpus Lilly_Blossom SSM present");
+    check(hasModelStem("coral_cluster"), "corpus coral_cluster SSM present");
+    check(hasModelStem("coral_fan"), "corpus coral_fan SSM present");
+    check(hasModelStem("coral_red"), "corpus coral_red SSM present");
+    check(hasModelStem("todite"), "corpus todite SSM present");
+
+    // Verify every dino skin prefix matches at least one STX texture in corpus.
+    for (const auto& entry : kStockDinoSkinPrefixes) {
+        const std::string prefix = std::string(entry.prefix) + "_";
+        bool found = false;
+        for (const auto& file : std::filesystem::directory_iterator(textureRoot)) {
+            if (!file.is_regular_file()) continue;
+            const std::string stem =
+                detail::toLowerAscii(detail::stripAssetStemAndPrefix(file.path().filename().string()));
+            if (stem.rfind(prefix, 0) == 0) {
+                found = true;
+                break;
+            }
+        }
+        check(found, "corpus dino skin prefix STX present");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4684,6 +4865,7 @@ int main(int argc, char** argv) {
             testCorpusMuzzleFlashAndRailTrailAssets(textureRoot, modelRoot, sssRoot);
             testCorpusEquipVisuals(sssRoot, textureRoot, modelRoot);
             testCorpusSpecialWeaponFx(textureRoot, modelRoot);
+            testCorpusSurfaceFlora(textureRoot, modelRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
@@ -4712,6 +4894,7 @@ int main(int argc, char** argv) {
         testMuzzleFlashAndRailTrailSynthetic();
         testEquipVisualsSynthetic();
         testSpecialWeaponFxSynthetic();
+        testSurfaceFloraSynthetic();
     }
 
     if (g_failures != 0) {
