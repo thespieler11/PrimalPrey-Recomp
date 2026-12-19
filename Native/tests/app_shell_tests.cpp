@@ -32668,6 +32668,11 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
     CHECK(hook.windowPump().isFocused());
 
+    // Seed cursor anchor before Alt+Enter so we can verify no camera jump after mode toggle.
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{200} << 16) | std::uint32_t{300}));
+
     // Alt+Enter (WM_SYSKEYDOWN, VK_RETURN, Alt bit 29) toggles Windowed <-> BorderlessFullscreen
     // without leaking AppKey::Enter / confirmPressed.
     const std::intptr_t altDown = static_cast<std::intptr_t>(std::uintptr_t{1} << 29);
@@ -32678,8 +32683,14 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().mode == DisplayMode::BorderlessFullscreen);
     CHECK(hook.consumeFullscreenToggle());
     CHECK(!hook.consumeFullscreenToggle());
+    CHECK(!hook.hasCursorPos());
+    hook.routeWindowMessage(
+        win32_msg::kMouseMove, 0u,
+        static_cast<std::intptr_t>((std::uint32_t{500} << 16) | std::uint32_t{700}));
     stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(!hook.lastSnapshot().confirmPressed);
+    CHECK(hook.lastSnapshot().lookYawDeltaRad == 0.0f);
+    CHECK(hook.lastSnapshot().lookPitchDeltaRad == 0.0f);
 
     // Auto-repeat Alt+Enter must be swallowed without toggling back.
     const auto r2 = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du, altRepeat);

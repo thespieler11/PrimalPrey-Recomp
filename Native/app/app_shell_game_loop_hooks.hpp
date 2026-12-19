@@ -166,6 +166,7 @@ public:
             }
         }
         setDisplay(next);
+        windowPump_.resetCursorAnchor();
         fullscreenTogglePending_ = true;
     }
     bool quitRequested() const noexcept { return quitRequested_; }
