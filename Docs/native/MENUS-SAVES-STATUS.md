@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6041`: all targets compiled and linked cleanly (`Exit=0`, `11.49s`).
+- Full CTest run `6042`: **81/81 passed (100%)** (`20.91 sec`; `menus_saves_synthetic` `2.73 sec`).
+- Earlier runs: `6037` (build failed: test typos `MenuController` arg order / `loadGameConfig`), `6038` (build failed: test helper names `makeTempSandboxDir` / `makeSyntheticCatalog` / `findLayout`), `6039` (build OK, `10.81s`), `6040` (`menus_saves_synthetic` failed on `dispatchAction("settings")` in new test because bind/layout/backup actions run on `MainMenu`; fixed before `6041`).
 - Build `6035`: all targets compiled and linked cleanly (`Exit=0`, `10.66s`).
 - Full CTest run `6036`: **81/81 passed (100%)** (`21.05 sec`; `menus_saves_synthetic` `2.63 sec`).
 - Earlier runs: `6033` (build OK, `11.22s`), `6034` (`menus_saves_synthetic` failed: caught existing strictness contract requiring `StatRange8::parse` and `herdsize` string parsing to reject leading ASCII whitespace; restored strict token parsing while keeping shared `detail::dinopedia::trimAscii` helper and `buildDinopediaView` subtitle trimming before `6035`).

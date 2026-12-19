@@ -15471,6 +15471,96 @@ void testDinopediaAsciiTrimming() {
     pp::require(sawRaptor && sawCompy, "dinopedia-trim: expected Raptor and Compy rows");
 }
 
+void testMenuControllerDelimitedDispatchAsciiTrimming() {
+    ScopedTempDir tmp("dispatch_delim_trim");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    const pp::ui::CareerCatalog catalog{};
+    pp::ui::MenuController ctrl(store, catalog);
+
+    // MainMenu: bind, layout, and config backup delimited payload trimming.
+    pp::require(ctrl.dispatchAction("set_bind", "  f  =  +fire  ").ok, "delim-trim: set_bind");
+    pp::require(ctrl.dispatchAction("set_secondary_bind", "  f  =  +altfire  ").ok,
+                "delim-trim: set_secondary_bind");
+    pp::require(ctrl.dispatchAction("replace_bind_command", "  +altfire  =  +zoom  ").ok,
+                "delim-trim: replace_bind_command");
+    pp::require(ctrl.dispatchAction("copy_bind", "  f  =  g  ").ok,
+                "delim-trim: copy_bind");
+    pp::require(ctrl.dispatchAction("remap_bind", "  g  =  h  ").ok,
+                "delim-trim: remap_bind");
+    pp::require(ctrl.dispatchAction("swap_binds", "  f  =  h  ").ok,
+                "delim-trim: swap_binds");
+    const auto cfgAfterBinds = store.loadConfig();
+    const auto bindHIt = std::find_if(
+        cfgAfterBinds.script.entries.begin(), cfgAfterBinds.script.entries.end(),
+        [](const pp::ScriptEntry& e) {
+            return e.kind == pp::ScriptKind::bind && !e.args.empty() && e.args[0].text == "h";
+        });
+    pp::require(bindHIt != cfgAfterBinds.script.entries.end() &&
+                    bindHIt->args.size() == 3u &&
+                    bindHIt->args[1].text == "+fire" &&
+                    bindHIt->args[2].text == "+zoom",
+                "delim-trim: bind commands preserved after trimmed dispatch");
+
+    pp::require(ctrl.dispatchAction("set_layout", "  myhud  =  s  |  screens.scr:hud  ").ok,
+                "delim-trim: set_layout");
+    pp::require(ctrl.dispatchAction("set_layout_mode", "  myhud  =  h  ").ok,
+                "delim-trim: set_layout_mode");
+    pp::require(ctrl.dispatchAction("set_layout_screen", "  myhud  =  screens.scr:hud2  ").ok,
+                "delim-trim: set_layout_screen");
+    pp::require(ctrl.dispatchAction("copy_layout", "  myhud  =  myhud_copy  ").ok,
+                "delim-trim: copy_layout");
+    pp::require(ctrl.dispatchAction("remap_layout", "  myhud_copy  =  myhud_alt  ").ok,
+                "delim-trim: remap_layout");
+    pp::require(ctrl.dispatchAction("swap_layouts", "  myhud  =  myhud_alt  ").ok,
+                "delim-trim: swap_layouts");
+    pp::require(ctrl.dispatchAction("replace_layout_screen", "  screens.scr:hud2  =  screens.scr:hud3  ").ok,
+                "delim-trim: replace_layout_screen");
+    pp::require(ctrl.dispatchAction("replace_layout_mode", "  h  =  s  ").ok,
+                "delim-trim: replace_layout_mode");
+    const auto cfgAfterLayouts = store.loadConfig();
+    const auto layoutAlt = pp::profile::getLastLayoutRecord(cfgAfterLayouts.script, "myhud_alt");
+    pp::require(layoutAlt.has_value() && layoutAlt->mode == "s" &&
+                    layoutAlt->screenRef == "screens.scr:hud3",
+                "delim-trim: layout preserved after trimmed dispatch");
+
+    pp::require(ctrl.dispatchAction("backup_config", "cfg_a").ok, "delim-trim: backup_config");
+    pp::require(ctrl.dispatchAction("copy_config_backup", "  cfg_a  =  cfg_b  ").ok,
+                "delim-trim: copy_config_backup");
+    pp::require(ctrl.dispatchAction("rename_config_backup", "  cfg_b  =  cfg_c  ").ok,
+                "delim-trim: rename_config_backup");
+    pp::require(ctrl.dispatchAction("merge_config_backup", "  cfg_c  |  keep  ").ok,
+                "delim-trim: merge_config_backup");
+    pp::require(!ctrl.dispatchAction("merge_config_backup", "  cfg_c  |  invalid  ").ok,
+                "delim-trim: merge_config_backup rejects invalid trimmed mode");
+
+    // ProfileSelect: hunter copy/rename/backup/episode markers delimited payload trimming.
+    pp::require(ctrl.flow().transitionTo(pp::ui::ScreenId::ProfileSelect).ok,
+                "delim-trim: enter profile select");
+    pp::require(ctrl.dispatchAction("create", "Alice").ok, "delim-trim: create Alice");
+    pp::require(ctrl.dispatchAction("copy_hunter", "  Alice  =  Bob  ").ok,
+                "delim-trim: copy_hunter");
+    pp::require(ctrl.dispatchAction("rename_hunter", "  Bob  =  Carol  ").ok,
+                "delim-trim: rename_hunter");
+    pp::require(ctrl.dispatchAction("save_episode_marker", "  Carol  :  12  =  ABCDE  ").ok,
+                "delim-trim: save_episode_marker");
+    pp::require(ctrl.dispatchAction("delete_episode_marker", "  Carol  :  12  ").ok,
+                "delim-trim: delete_episode_marker");
+    pp::require(ctrl.dispatchAction("backup_hunter", "  Carol  =  snap1  ").ok,
+                "delim-trim: backup_hunter");
+    pp::require(ctrl.dispatchAction("copy_hunter_backup", "  snap1  =  snap2  ").ok,
+                "delim-trim: copy_hunter_backup");
+    pp::require(ctrl.dispatchAction("rename_hunter_backup", "  snap2  =  snap3  ").ok,
+                "delim-trim: rename_hunter_backup");
+    pp::require(ctrl.dispatchAction("restore_hunter_backup", "  snap3  =  Dave  ").ok,
+                "delim-trim: restore_hunter_backup");
+    pp::require(ctrl.dispatchAction("select_profile", "Alice").ok, "delim-trim: reselect Alice");
+    pp::require(ctrl.dispatchAction("save_active_episode_marker", "  23  =  FGHIJ  ").ok,
+                "delim-trim: save_active_episode_marker");
+    pp::require(ctrl.dispatchAction("delete_active_episode_marker", "  23  ").ok,
+                "delim-trim: delete_active_episode_marker");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15609,6 +15699,7 @@ int main(int argc, char** argv) {
         testProfileAdapterAndMainMenuDispatchAsciiTrimming();
         testSettingsSnapshotAndConfigViewsAsciiTrimming();
         testDinopediaAsciiTrimming();
+        testMenuControllerDelimitedDispatchAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
