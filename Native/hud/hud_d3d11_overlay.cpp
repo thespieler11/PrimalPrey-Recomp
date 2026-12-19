@@ -212,7 +212,14 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
         q.blendMode = sp.blend;
         q.category = classifySpriteStem(sp.textureStem);
         q.color = defaultColorForCategory(q.category, sp.textureStem);
-        q.color.a = clamp01(q.color.a * sp.tint.a);
+        q.color.r = clamp01(q.color.r * (static_cast<float>(sp.tint.r) / 255.0f));
+        q.color.g = clamp01(q.color.g * (static_cast<float>(sp.tint.g) / 255.0f));
+        q.color.b = clamp01(q.color.b * (static_cast<float>(sp.tint.b) / 255.0f));
+        q.color.a = clamp01(q.color.a * (static_cast<float>(sp.tint.a) / 255.0f));
+        if (std::isfinite(sp.uvOffsetU) && std::isfinite(sp.uvWidth) && sp.uvWidth > 0.0f) {
+            q.uvMinX = sp.uvOffsetU;
+            q.uvMaxX = sp.uvOffsetU + sp.uvWidth;
+        }
         q.stem = sp.textureStem;
         fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
         incrementCategoryCount(out, q.category);
@@ -242,7 +249,10 @@ HudOverlayDrawList buildHudOverlayDrawList(const HudFrameOutput& frame,
                              : ((txt.id.find("callbox") != std::string::npos)
                                     ? HudOverlayCategory::CallBox
                                     : HudOverlayCategory::HudText);
-            q.color = defaultColorForCategory(q.category, txt.id);
+            q.color.r = clamp01(static_cast<float>(txt.color.r) / 255.0f);
+            q.color.g = clamp01(static_cast<float>(txt.color.g) / 255.0f);
+            q.color.b = clamp01(static_cast<float>(txt.color.b) / 255.0f);
+            q.color.a = clamp01(static_cast<float>(txt.color.a) / 255.0f);
             q.stem = txt.id;
             q.label = txt.text;
             fillQuadNdc(q, out.viewportWidth, out.viewportHeight);
@@ -793,28 +803,55 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
             static constexpr float kTexW = kCols * kCellW;
             static constexpr float kTexH = kRows * kCellH;
 
-            const std::size_t n = q.label.size();
-            const float stepX = (q.ndcMaxX - q.ndcMinX) / static_cast<float>(n);
-            for (std::size_t i = 0u; i < n; ++i) {
-                const unsigned char ch = static_cast<unsigned char>(q.label[i]);
-                if (ch <= 32u || ch > 126u) {
-                    continue;
+            // Split into lines on '\n' (ignoring '\r') so multi-line labels
+            // such as callbox prompts wrap vertically inside the quad bounds.
+            std::vector<std::string_view> lines;
+            std::size_t maxCols = 0u;
+            std::size_t lineStart = 0u;
+            const std::size_t totalLen = q.label.size();
+            for (std::size_t i = 0u; i <= totalLen; ++i) {
+                if (i == totalLen || q.label[i] == '\n') {
+                    std::size_t lineEnd = i;
+                    if (lineEnd > lineStart && q.label[lineEnd - 1u] == '\r') {
+                        --lineEnd;
+                    }
+                    const std::string_view line(q.label.data() + lineStart, lineEnd - lineStart);
+                    maxCols = std::max(maxCols, line.size());
+                    lines.push_back(line);
+                    lineStart = i + 1u;
                 }
-                const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
-                const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
-                const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
-                const float u0 = gx / kTexW;
-                const float v0 = gy / kTexH;
-                const float u1 = (gx + 5.0f) / kTexW;
-                const float v1 = (gy + 7.0f) / kTexH;
-                const float gMinX = q.ndcMinX + stepX * static_cast<float>(i);
-                const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
-                const HRESULT hr = pushQuad(fontSrv_, mode, gMinX, q.ndcMinY, gMaxX, q.ndcMaxY,
-                                            u0, v0, u1, v1, q.color, true);
-                if (FAILED(hr)) {
-                    return hr;
+            }
+            if (maxCols == 0u || lines.empty()) {
+                continue;
+            }
+
+            const float stepX = (q.ndcMaxX - q.ndcMinX) / static_cast<float>(maxCols);
+            const float stepY = (q.ndcMaxY - q.ndcMinY) / static_cast<float>(lines.size());
+            for (std::size_t row = 0u; row < lines.size(); ++row) {
+                const std::string_view line = lines[row];
+                const float rowMaxY = q.ndcMaxY - stepY * static_cast<float>(row);
+                const float rowMinY = rowMaxY - stepY;
+                for (std::size_t col = 0u; col < line.size(); ++col) {
+                    const unsigned char ch = static_cast<unsigned char>(line[col]);
+                    if (ch <= 32u || ch > 126u) {
+                        continue;
+                    }
+                    const std::uint32_t glyphIdx = static_cast<std::uint32_t>(ch - 32u);
+                    const float gx = static_cast<float>((glyphIdx % 16u) * 6u);
+                    const float gy = static_cast<float>((glyphIdx / 16u) * 8u);
+                    const float u0 = gx / kTexW;
+                    const float v0 = gy / kTexH;
+                    const float u1 = (gx + 5.0f) / kTexW;
+                    const float v1 = (gy + 7.0f) / kTexH;
+                    const float gMinX = q.ndcMinX + stepX * static_cast<float>(col);
+                    const float gMaxX = gMinX + stepX * (5.0f / 6.0f);
+                    const HRESULT hr = pushQuad(fontSrv_, mode, gMinX, rowMinY, gMaxX, rowMaxY,
+                                                u0, v0, u1, v1, q.color, true);
+                    if (FAILED(hr)) {
+                        return hr;
+                    }
+                    ++lastTextGlyphQuadCount_;
                 }
-                ++lastTextGlyphQuadCount_;
             }
             continue;
         }

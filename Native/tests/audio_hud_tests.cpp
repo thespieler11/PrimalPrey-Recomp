@@ -12024,6 +12024,55 @@ void testHudD3D11OverlayWarp() {
               overlay.lastDrawCallCount() == 1u,
           "HudD3D11Overlay skips space when rendering glyph quads for 'A B'");
 
+    // Multi-line label wrapping (e.g. callbox prompts) splits on '\n' and ignores '\r'.
+    pp::hud::HudOverlayDrawList multiLineText = textOnly;
+    multiLineText.quads[0].label = "AB\r\nCD";
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, multiLineText)) &&
+              overlay.lastTextGlyphQuadCount() == 4u &&
+              overlay.lastSubmittedQuadCount() == 4u &&
+              overlay.lastTexturedQuadCount() == 4u &&
+              overlay.lastDrawCallCount() == 1u,
+          "HudD3D11Overlay wraps multi-line labels into 4 batched textured glyph quads");
+
+    // Verify buildHudOverlayDrawList normalizes uint8_t sprite/text RGBA colors
+    // and forwards UV sub-rectangle fields (uvOffsetU / uvWidth).
+    {
+        pp::hud::HudFrameOutput tintFrame{};
+        pp::hud::HudSpriteCommand sp{};
+        sp.textureStem = "hud_compass";
+        sp.rect = {10.0f, 12.0f, 100.0f, 20.0f};
+        sp.tint = {255, 128, 0, 128};
+        sp.uvOffsetU = 0.25f;
+        sp.uvWidth = 0.5f;
+        sp.layer = 1;
+        tintFrame.mergedSprites.push_back(sp);
+
+        pp::hud::HudTextCommand tx{};
+        tx.id = "hud_time";
+        tx.text = "01:23";
+        tx.x = 20.0f;
+        tx.y = 40.0f;
+        tx.color = {255, 128, 64, 128};
+        tx.layer = 2;
+        tintFrame.mergedTexts.push_back(tx);
+
+        const auto tintedList = pp::hud::buildHudOverlayDrawList(tintFrame, 1024.0f, 768.0f);
+        check(tintedList.quads.size() == 2u,
+              "buildHudOverlayDrawList emits sprite and text quads");
+        const auto& spq = tintedList.quads[0];
+        const auto& txq = tintedList.quads[1];
+        check(std::fabs(spq.uvMinX - 0.25f) < 1e-5f &&
+                  std::fabs(spq.uvMaxX - 0.75f) < 1e-5f,
+              "buildHudOverlayDrawList forwards sprite uvOffsetU and uvWidth");
+        check(spq.color.b < 0.01f && spq.color.a < 0.5f && spq.color.a > 0.35f,
+              "buildHudOverlayDrawList normalizes sprite uint8_t tint RGBA");
+        check(std::fabs(txq.color.r - 1.0f) < 1e-3f &&
+                  std::fabs(txq.color.g - (128.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(txq.color.b - (64.0f / 255.0f)) < 1e-3f &&
+                  std::fabs(txq.color.a - (128.0f / 255.0f)) < 1e-3f,
+              "buildHudOverlayDrawList normalizes text uint8_t color RGBA");
+    }
+
     context->ClearRenderTargetView(rtv.get(), clearBlack);
     check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
               overlay.lastSubmittedQuadCount() >= overlay.lastTextGlyphQuadCount(),

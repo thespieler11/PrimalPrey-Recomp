@@ -3425,3 +3425,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 208)
 - Build `2911` (`Run-AudioHud.ps1 -Action build -Num 2911`): Release x64 succeeded cleanly (`Exit=0`, `17.48s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2912` (no filter, 88 tests): `88/88` passed (`100%`, `23.99 sec`, `Exit=0`, `audio_hud_synthetic` 3.22s).
+
+## Implemented (Turn 209 - Sprite/Text RGBA Normalization, UV Forwarding, and Multi-Line Glyph Wrapping)
+- `Native/hud/hud_d3d11_overlay.cpp`:
+  - Fixed `buildHudOverlayDrawList()` to normalize `uint8_t` `HudColorRgba` values (`0..255` -> `0.0f..1.0f`) for both `HudSpriteCommand::tint` (full RGBA multiply instead of clamping raw `tint.a` directly to `1.0f` and ignoring RGB) and `HudTextCommand::color`.
+  - Forwarded `HudSpriteCommand::uvOffsetU` / `uvWidth` into `HudOverlayQuad::uvMinX` / `uvMaxX` so scrolling compass strips and cropped bar fills sample the intended UV sub-rectangle.
+  - Updated `HudD3D11Overlay::drawImpl` bitmap text glyph emission to split multi-line labels on `'\n'` (ignoring `'\r'`), wrapping lines vertically inside the quad bounds (e.g. multi-line callbox prompts) while staying batched in a single draw call.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify multi-line label wrapping (`"AB\r\nCD"` -> 4 batched textured glyph quads, 1 draw call), sprite `uvOffsetU`/`uvWidth` forwarding, sprite `uint8_t` RGBA tint normalization, and text `uint8_t` RGBA color normalization.
+
+## Verification (Turn 209)
+- Build `2915` (`Run-AudioHud.ps1 -Action build -Num 2915`): Release x64 succeeded cleanly (`Exit=0`, `14.74s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2916` (no filter, 88 tests): `88/88` passed (`100%`, `22.88 sec`, `Exit=0`, `audio_hud_synthetic` 3.17s).
