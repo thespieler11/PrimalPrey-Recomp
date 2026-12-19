@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5532` (`Run-AppShell.ps1 -Action build -Num 5532`): `Exit=0`, `10.98s`.
-- Full CTest `5533` (`Run-AppShell.ps1 -Action test -Num 5533`): `Exit=0`, `81/81` tests passed (`100%`, `21.42s` elapsed / `21.35s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5539` (`Run-AppShell.ps1 -Action build -Num 5539`): `Exit=0`, `10.76s`.
+- Full CTest `5540` (`Run-AppShell.ps1 -Action test -Num 5540`): `Exit=0`, `81/81` tests passed (`100%`, `20.76s` elapsed / `20.70s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_input.hpp` + `win32_window_pump.hpp` test verifying `WM_MOUSEWHEEL` accumulation across direction flips, `WM_CAPTURECHANGED`, and `WM_KILLFOCUS` clearing pointer state without dropping unrelated held keys or focus.
-2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `parseShellCliArgs` error cases leave `AppSettings` display and `fpsCap` unmutated while valid `--preset`, `--refresh`, and `--fov` flags override INI values.
-3. Add a `shell_audio_cue_bridge.hpp` + `shell_session_driver.hpp` test verifying `SettingsApplied` vs `SettingsReverted` cue emission when toggling settings overlays from `MainMenu` and `PauseMenu` under a bounded cue ring.
+1. Add a `win32_raw_input_reg.hpp` + `app_shell_win32_host.hpp` test verifying `computeRawMouseFlags` combinations, `WM_DISPLAYCHANGE` + `WM_DPICHANGED` diagnostics formatting during active `LiveHunt`, and clean `WM_CLOSE`/`WM_DESTROY` shutdown summary reporting.
+2. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying `filterContractsBySpecies` / `filterTrophyHunts` and formatting edge cases for empty objectives, zero time limits, and multi-species decode masks.
+3. Add a `frame_limiter.hpp` + `display_timing.hpp` test verifying `FrameLimiter` hybrid sleep/spin boundaries across `60/120/144/240/360 Hz` and `DisplayConfig` aspect override/clip-plane sanitization under non-finite inputs.

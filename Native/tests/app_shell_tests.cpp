@@ -17525,6 +17525,256 @@ void testFieldSessionBridgeAlphaMonotonicityAndRefreshTransitions() {
     CHECK(blurRes.frame.interpolationAlpha == 0.0);
 }
 
+void testWin32WheelDirectionFlipsCaptureChangedAndKillFocusState() {
+    using namespace pp::app;
+
+    Win32WindowPump pump;
+    auto& acc = pump.accumulator();
+
+    // 1. Focus window and establish held keys, mouse button, and cursor delta.
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+    CHECK(pump.isFocused());
+    CHECK(pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kKeyDown, 0xA0u, 0).handled); // VK_LSHIFT
+    CHECK(pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0).handled);
+
+    const std::intptr_t pos0 = (static_cast<std::intptr_t>(200) << 16) | 100;
+    const std::intptr_t pos1 = (static_cast<std::intptr_t>(180) << 16) | 125;
+    CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0, pos0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0, pos1).handled);
+
+    // 2. High-DPI WM_MOUSEWHEEL accumulation across direction flips.
+    const auto sendWheel = [&](std::int16_t delta) {
+        const std::uintptr_t wp =
+            (static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16);
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, wp, 0).handled);
+    };
+
+    sendWheel(60);
+    CHECK(acc.wheelDeltaRemainder() == 60);
+    // Reversing direction resets residual before adding the new notch.
+    sendWheel(-40);
+    CHECK(acc.wheelDeltaRemainder() == -40);
+    // Completing a full negative notch triggers WheelDown with zero remainder.
+    sendWheel(-80);
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    // Reversing to +180 triggers WheelUp and preserves +60 remainder.
+    sendWheel(180);
+    CHECK(acc.wheelDeltaRemainder() == 60);
+
+    // 3. WM_CAPTURECHANGED clears pointer/wheel state and cursor anchor while
+    //    preserving window focus and unrelated held keyboard keys.
+    CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0).handled);
+    CHECK(pump.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+
+    const RawFrameInput afterCapture = pump.consumeFrameInput();
+    CHECK(afterCapture.focused);
+    CHECK(afterCapture.hasKey(AppKey::W));
+    CHECK(afterCapture.hasKey(AppKey::LeftShift));
+    CHECK(afterCapture.mouseMask == 0);
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Left));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(approxEq(afterCapture.mouseDeltaX, 0.0f, 1e-6f));
+    CHECK(approxEq(afterCapture.mouseDeltaY, 0.0f, 1e-6f));
+
+    // Anchor reset verified: first WM_MOUSEMOVE after WM_CAPTURECHANGED yields zero delta.
+    const std::intptr_t pos2 = (static_cast<std::intptr_t>(300) << 16) | 400;
+    CHECK(pump.dispatchMessage(win32_msg::kMouseMove, 0, pos2).handled);
+    const RawFrameInput afterFirstMove = pump.consumeFrameInput();
+    CHECK(approxEq(afterFirstMove.mouseDeltaX, 0.0f, 1e-6f));
+    CHECK(approxEq(afterFirstMove.mouseDeltaY, 0.0f, 1e-6f));
+
+    // 4. WM_KILLFOCUS clears focus, held keys, mouse buttons, deltas, and wheel remainder.
+    CHECK(pump.dispatchMessage(win32_msg::kRButtonDown, 0, 0).handled);
+    sendWheel(60);
+    CHECK(acc.wheelDeltaRemainder() == 60);
+    CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0, 0).handled);
+    CHECK(!pump.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+
+    const RawFrameInput afterKill = pump.consumeFrameInput();
+    CHECK(!afterKill.focused);
+    CHECK(afterKill.keyMask == 0);
+    CHECK(afterKill.mouseMask == 0);
+    CHECK(approxEq(afterKill.mouseDeltaX, 0.0f, 1e-6f));
+    CHECK(approxEq(afterKill.mouseDeltaY, 0.0f, 1e-6f));
+}
+
+void testCliErrorCasesPreserveIniDisplayAndFpsCapVsValidOverrides() {
+    using namespace pp::app;
+
+    // Seed non-default baseline display & fpsCap matching a persisted INI file.
+    AppSettings iniSettings{};
+    iniSettings.display.width = 1600;
+    iniSettings.display.height = 900;
+    iniSettings.display.refreshHz = 120;
+    iniSettings.display.mode = DisplayMode::Windowed;
+    iniSettings.display.vsync = true;
+    iniSettings.display.verticalFovDegrees = 72.0f;
+    const DisplayConfig baseDisplay = iniSettings.display;
+    const int baseFpsCap = 120;
+
+    // 1. parseShellCliArgs error cases must fail cleanly and leave display/fpsCap unmutated.
+    const char* badWidth[] = {"app_shell", "--width", "100"};
+    const char* badRefresh[] = {"app_shell", "--refresh", "1000"};
+    const char* badFovNan[] = {"app_shell", "--fov", "nan"};
+    const char* badPreset[] = {"app_shell", "--preset", "ultra_turbo"};
+    const char* missingMode[] = {"app_shell", "--mode"};
+    const char* unknownFlag[] = {"app_shell", "--bogus-flag", "1"};
+
+    const struct {
+        int argc;
+        const char* const* argv;
+    } errorCases[] = {
+        {3, badWidth},
+        {3, badRefresh},
+        {3, badFovNan},
+        {3, badPreset},
+        {2, missingMode},
+        {3, unknownFlag},
+    };
+
+    for (const auto& tc : errorCases) {
+        const ShellCliArgs args = parseShellCliArgs(tc.argc, tc.argv);
+        CHECK(!args.ok);
+        CHECK(!args.error.empty());
+
+        DisplayConfig disp = baseDisplay;
+        int fpsCap = baseFpsCap;
+        applyCliOverrides(args, disp, fpsCap);
+        CHECK(disp.width == baseDisplay.width);
+        CHECK(disp.height == baseDisplay.height);
+        CHECK(disp.refreshHz == baseDisplay.refreshHz);
+        CHECK(disp.mode == baseDisplay.mode);
+        CHECK(disp.vsync == baseDisplay.vsync);
+        CHECK(approxEq(disp.verticalFovDegrees, baseDisplay.verticalFovDegrees, 1e-5f));
+        CHECK(fpsCap == baseFpsCap);
+    }
+
+    // 2. Valid --preset, --refresh, --fov, and --fps-cap override INI values via initializeShellHost.
+    const std::filesystem::path tmpIni =
+        std::filesystem::temp_directory_path() / "pp_app_shell_cli_override_test.ini";
+    CHECK(saveAppSettingsFile(tmpIni.string(), iniSettings));
+    const std::string iniStr = tmpIni.string();
+
+    const char* validArgv[] = {
+        "app_shell",
+        "--settings", iniStr.c_str(),
+        "--preset", "high_refresh_competitive",
+        "--refresh", "240",
+        "--fov", "88.5",
+        "--fps-cap", "240",
+        "--headless",
+    };
+    ShellHostSession host{};
+    const auto res = initializeShellHost(host, 11, validArgv);
+    CHECK(res.ok);
+    CHECK(!res.exitEarly);
+    CHECK(res.loadedSettings);
+    const DisplayConfig& actual = host.controller.shell().display();
+    CHECK(actual.refreshHz == 240);
+    CHECK(approxEq(actual.verticalFovDegrees, 88.5f, 1e-4f));
+    CHECK(!actual.vsync);
+    CHECK(host.frameLimiter.config().targetFps == 240);
+    CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+    CHECK(res.startupSummary.find("240Hz") != std::string::npos);
+    CHECK(res.startupSummary.find("fpsCap=240") != std::string::npos);
+
+    std::error_code ec;
+    std::filesystem::remove(tmpIni, ec);
+}
+
+void testAudioCueSettingsAppliedVsRevertedMainMenuAndPauseBoundedRing() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_settings_ring";
+    entry.selection.title = "Cue Settings Ring";
+    entry.selection.zoneFile = "ZoneCue.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+
+    const auto pumpStep = [&]() {
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+        return tracker.collectAndRecord(driver, step);
+    };
+
+    // 1. MainMenu: open settings, dirty edit, revert (explicit cue), close.
+    CHECK(driver.openSettings());
+    (void)pumpStep();
+    driver.settingsModel().setVerticalFovDegrees(78.0f);
+    CHECK(driver.settingsModel().isDirty());
+    driver.revertSettings();
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsRevertedCue(
+        driver.controller().shell().router().state(), "MainMenu revert")});
+    driver.controller().closeSettings();
+    CHECK(!driver.controller().isSettingsOpen());
+    (void)pumpStep();
+    CHECK(tracker.history().size() == 3);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsReverted);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::SettingsClosed);
+
+    // 2. MainMenu: reopen settings, edit FOV, apply (explicit cue), close -> ring capped at 4.
+    CHECK(driver.openSettings());
+    (void)pumpStep();
+    driver.settingsModel().setVerticalFovDegrees(82.0f);
+    CHECK(driver.applySettings());
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsAppliedCue(
+        driver.controller().shell().router().state(), "MainMenu apply")});
+    driver.controller().closeSettings();
+    CHECK(!driver.controller().isSettingsOpen());
+    (void)pumpStep();
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsClosed);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history()[3].id == ShellAudioCueId::SettingsClosed);
+
+    // 3. PauseMenu: enter LiveHunt -> PauseMenu, open settings, revert then apply, close.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+    (void)pumpStep();
+
+    CHECK(driver.openSettings());
+    (void)pumpStep();
+    driver.settingsModel().setMouseSensitivity(0.25f, 0.25f);
+    CHECK(driver.settingsModel().isDirty());
+    driver.revertSettings();
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsRevertedCue(
+        AppState::PauseMenu, "PauseMenu revert")});
+    driver.settingsModel().setMouseSensitivity(0.18f, 0.18f);
+    CHECK(driver.applySettings());
+    tracker.recordHistory({ShellAudioCueTracker::makeSettingsAppliedCue(
+        AppState::PauseMenu, "PauseMenu apply")});
+    driver.controller().closeSettings();
+    CHECK(!driver.controller().isSettingsOpen());
+    (void)pumpStep();
+
+    CHECK(tracker.history().size() == 4);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::SettingsOpened);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::SettingsReverted);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::SettingsApplied);
+    CHECK(tracker.history()[3].id == ShellAudioCueId::SettingsClosed);
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) ==
+          "SettingsOpened -> SettingsReverted -> SettingsApplied -> SettingsClosed");
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -17706,6 +17956,9 @@ int main(int argc, char** argv) {
             testHudWeaponSlotsAllUnboundAndConflictingAcrossDevices();
             testSettingsRebindConflictClearingPauseCancelConfirmAndIniRoundTrip();
             testFieldSessionBridgeAlphaMonotonicityAndRefreshTransitions();
+            testWin32WheelDirectionFlipsCaptureChangedAndKillFocusState();
+            testCliErrorCasesPreserveIniDisplayAndFpsCapVsValidOverrides();
+            testAudioCueSettingsAppliedVsRevertedMainMenuAndPauseBoundedRing();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
