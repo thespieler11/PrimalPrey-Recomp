@@ -2468,6 +2468,78 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(driver.completeLoad());
         CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
     }
+
+    // Corpus AppShellWin32Host + --preset controller_couch + setStickSensitivity + INI reload + TrophySummary shutdown.
+    {
+        const std::filesystem::path iniPath =
+            std::filesystem::temp_directory_path() / "pp_app_shell_corpus_couch_host.ini";
+        std::error_code ec;
+        std::filesystem::remove(iniPath, ec);
+        const std::string iniStr = iniPath.string();
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssArg.c_str(),
+            "--settings", iniStr.c_str(),
+            "--preset", "controller_couch",
+            "--no-vsync",
+            "--fps-cap", "120",
+        };
+        const auto start = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(host.isInitialized());
+        CHECK(start.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(start.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(host.driver().controller().catalog().size() >= 1);
+
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // Open Pause settings overlay, tune stick sensitivity directly via setStickSensitivity, apply & persist.
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().openSettings());
+        host.driver().settingsModel().setStickSensitivity(265.0f, 175.0f);
+        CHECK(host.driver().settingsModel().isDirty());
+        CHECK(host.applyWorkingSettings());
+        CHECK(!host.driver().settingsModel().isDirty());
+        CHECK(approxEq(host.driver().controller().shell().controls().settings().stickYawDegPerSec, 265.0f, 1e-4));
+        CHECK(approxEq(host.driver().controller().shell().controls().settings().stickPitchDegPerSec, 175.0f, 1e-4));
+
+        // Resume -> TrophySummary -> shutdown(persist=true).
+        host.driver().controller().closeSettings();
+        CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        pp::HuntSummary summary{};
+        summary.status = pp::MissionStatus::Succeeded;
+        summary.missionId = host.driver().controller().catalog()[0].selection.contractId;
+        summary.elapsedSeconds = 42.5f;
+        CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(host.shutdown(true));
+        CHECK(!host.isInitialized());
+        CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+
+        // Reload INI into a second host and verify persisted stick sensitivity survives.
+        AppShellWin32Host hostReload;
+        const char* argvReload[] = {
+            "app_shell",
+            "--sss", sssArg.c_str(),
+            "--settings", iniStr.c_str(),
+        };
+        const auto startReload = hostReload.startup(static_cast<int>(sizeof(argvReload) / sizeof(argvReload[0])), argvReload);
+        CHECK(startReload.ok && !startReload.exitEarly);
+        CHECK(startReload.loadedSettings);
+        CHECK(approxEq(hostReload.driver().controller().shell().controls().settings().stickYawDegPerSec, 265.0f, 1e-4));
+        CHECK(approxEq(hostReload.driver().controller().shell().controls().settings().stickPitchDegPerSec, 175.0f, 1e-4));
+        CHECK(hostReload.shutdown(false));
+        std::filesystem::remove(iniPath, ec);
+    }
 }
 
 } // namespace
@@ -29056,6 +29128,133 @@ void testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys() {
     }
 }
 
+void testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays() {
+    using namespace pp::app;
+
+    // 1. Dynamic refresh transitions (60 -> 144 -> 240 Hz) + non-finite zoomFactor / externalZoomSensScale recovery.
+    {
+        AppShell shell;
+        ContractSelection sel{};
+        sel.contractId = "dyn_zoom_nf_01";
+        sel.title = "Dynamic Zoom NonFinite";
+        sel.zoneFile = "flat.zon";
+        CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        FrameLimiter limiter;
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float pinf = std::numeric_limits<float>::infinity();
+        const float ninf = -std::numeric_limits<float>::infinity();
+
+        // Non-finite zoomFactor in zoomedVerticalFovDegrees falls back safely to base FOV.
+        CHECK(approxEq(zoomedVerticalFovDegrees(65.0f, qnan), 65.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(65.0f, pinf), 65.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(65.0f, ninf), 65.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(65.0f, 0.0f), 65.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(qnan, 2.0f), zoomedVerticalFovDegrees(60.0f, 2.0f), 1e-4));
+
+        const int refreshRates[] = {60, 144, 240};
+        const float badZooms[] = {qnan, pinf, ninf};
+        const float badScales[] = {qnan, pinf, -1.0f};
+        for (int i = 0; i < 3; ++i) {
+            DisplayConfig disp = shell.display();
+            disp.refreshHz = refreshRates[i];
+            disp.vsync = false;
+            shell.setDisplay(disp);
+            limiter.configureFromDisplay(disp);
+            CHECK(limiter.isActive());
+            CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / static_cast<double>(refreshRates[i]), 1e-9));
+
+            RawFrameInput raw{};
+            raw.focused = true;
+            raw.mouseDeltaX = 10.0f;
+            float seenYaw = 0.0f;
+            const auto report = shell.advanceFrame(
+                1.0 / 60.0,
+                raw,
+                [&](double, const FrameInputSnapshot& snap) {
+                    seenYaw = snap.lookYawDeltaRad;
+                },
+                badZooms[i],
+                badScales[i]);
+            CHECK(report.stepsExecuted == 1);
+            CHECK(std::isfinite(seenYaw) && std::fabs(seenYaw) > 0.0f);
+        }
+    }
+
+    // 2. WM_SIZE minimize/restore paired with WM_DPICHANGED and WM_KILLFOCUS in Loading & PauseMenu settings overlay.
+    {
+        auto makeSizeLParam = [](int w, int h) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(h) << 16) | (static_cast<std::uint32_t>(w) & 0xFFFFu));
+        };
+        auto makeDpiWParam = [](int dpiX, int dpiY) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                (static_cast<std::uint32_t>(dpiY) << 16) | (static_cast<std::uint32_t>(dpiX) & 0xFFFFu));
+        };
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "120", "--no-vsync"};
+        CHECK(host.startup(8, argv).ok);
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "win32_overlay_min";
+        entry.selection.title = "Overlay Min Test";
+        entry.selection.zoneFile = "flat.zon";
+        host.driver().controller().setCatalog({entry});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+
+        // Seed focus + cursor anchor in Loading.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.dispatchWindowMessage(win32_msg::kMouseMove, 0, makeSizeLParam(100, 100));
+
+        // Minimize resets cursor anchor and keeps logical 1280x720 intact.
+        const auto minRes = host.dispatchWindowMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, makeSizeLParam(0, 0));
+        CHECK(minRes.minimized && host.isMinimized());
+        CHECK(host.driver().controller().shell().display().width == 1280);
+        CHECK(host.driver().controller().shell().display().height == 720);
+        // First mouse move after minimize must not produce a giant jump delta.
+        host.dispatchWindowMessage(win32_msg::kMouseMove, 0, makeSizeLParam(600, 400));
+        const RawFrameInput postMinInput = host.windowPump().consumeFrameInput();
+        CHECK(approxEq(postMinInput.mouseDeltaX, 0.0f, 1e-5));
+        CHECK(approxEq(postMinInput.mouseDeltaY, 0.0f, 1e-5));
+
+        // WM_DPICHANGED + WM_KILLFOCUS while still in Loading.
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, makeDpiWParam(144, 144), 0);
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!host.windowPump().isFocused());
+        const auto loadReport = host.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(loadReport.dpiChanged && loadReport.dpiX == 144 && host.windowDpi() == 144);
+
+        // Complete load -> PauseMenu -> open dirty settings overlay -> minimize/restore/DPI/killfocus.
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().openSettings());
+        host.driver().settingsModel().setVerticalFovDegrees(78.0f);
+        CHECK(host.driver().settingsModel().isDirty());
+
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, makeSizeLParam(0, 0));
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, makeDpiWParam(192, 192), 0);
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, makeSizeLParam(1920, 1080));
+        const auto pauseReport = host.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(!host.isMinimized());
+        CHECK(pauseReport.displayResized && pauseReport.clientWidth == 1920 && pauseReport.clientHeight == 1080);
+        CHECK(pauseReport.dpiChanged && pauseReport.prevDpi == 144 && pauseReport.dpiX == 192);
+        CHECK(host.driver().controller().isSettingsOpen());
+        CHECK(host.driver().settingsModel().isDirty());
+        CHECK(approxEq(host.driver().settingsModel().working().display.verticalFovDegrees, 78.0f, 1e-4));
+        CHECK(host.driver().controller().shell().display().width == 1920);
+        CHECK(host.driver().controller().shell().display().height == 1080);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -29366,6 +29565,7 @@ int main(int argc, char** argv) {
             testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni();
             testExternalTransitionsCloseSettingsAndCardWhitespace();
             testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys();
+            testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
