@@ -313,6 +313,7 @@ public:
 
     std::int32_t windowDpi() const noexcept { return windowDpi_; }
     float windowDpiScale() const noexcept { return dpiScaleFactor(windowDpi_); }
+    bool isMinimized() const noexcept { return minimized_; }
 
     bool isInitialized() const noexcept { return initialized_; }
     const std::string& startupSummary() const noexcept {
@@ -415,6 +416,7 @@ public:
                 driver_.controller().shell().display(),
                 hostSession_.startup.effectiveFpsCap);
             closeRequested_ = false;
+            minimized_ = false;
             pendingResize_ = false;
             pendingDisplayChange_ = false;
             pendingDpiChange_ = false;
@@ -473,18 +475,23 @@ public:
             driver_.controller().syncAfterExternalTransition();
         }
 
-        if (res.sizeChanged && res.width > 0 && res.height > 0) {
-            DisplayConfig cfg = driver_.controller().shell().display();
-            if (!pendingResize_) {
-                pendingPrevWidth_ = cfg.width;
-                pendingPrevHeight_ = cfg.height;
+        if (res.sizeChanged) {
+            if (res.minimized || res.width <= 0 || res.height <= 0) {
+                minimized_ = true;
+            } else {
+                minimized_ = false;
+                DisplayConfig cfg = driver_.controller().shell().display();
+                if (!pendingResize_) {
+                    pendingPrevWidth_ = cfg.width;
+                    pendingPrevHeight_ = cfg.height;
+                }
+                cfg.width = res.width;
+                cfg.height = res.height;
+                driver_.controller().shell().setDisplay(sanitizeDisplayConfig(cfg));
+                lastClientWidth_ = res.width;
+                lastClientHeight_ = res.height;
+                pendingResize_ = true;
             }
-            cfg.width = res.width;
-            cfg.height = res.height;
-            driver_.controller().shell().setDisplay(sanitizeDisplayConfig(cfg));
-            lastClientWidth_ = res.width;
-            lastClientHeight_ = res.height;
-            pendingResize_ = true;
         }
 
         if (res.displayChanged) {
@@ -624,6 +631,7 @@ private:
     Win32WindowPump windowPump_{};
     bool initialized_ = false;
     bool closeRequested_ = false;
+    bool minimized_ = false;
     bool pendingResize_ = false;
     bool pendingDisplayChange_ = false;
     bool pendingDpiChange_ = false;

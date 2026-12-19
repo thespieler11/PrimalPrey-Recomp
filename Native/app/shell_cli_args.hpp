@@ -4,6 +4,7 @@
 #include "app/shell_settings_presets.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -223,6 +224,9 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
 }
 
 inline void applyCliOverrides(const ShellCliArgs& args, DisplayConfig& display, int& fpsCap) noexcept {
+    if (!args.ok) {
+        return;
+    }
     if (args.width) display.width = *args.width;
     if (args.height) display.height = *args.height;
     if (args.refreshHz) display.refreshHz = *args.refreshHz;

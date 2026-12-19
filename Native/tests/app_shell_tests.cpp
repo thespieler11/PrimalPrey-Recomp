@@ -6223,6 +6223,266 @@ void testWin32RawMouseScaleAndFirstFrameAfterLoad() {
     }
 }
 
+void testWin32WindowMinimizeAndRestore() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Win32WindowPump flags WM_SIZE minimize (SIZE_MINIMIZED or 0x0) without losing dimensions.
+    {
+        Win32WindowPump pump;
+        const auto minZero = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, 0);
+        CHECK(minZero.handled);
+        CHECK(minZero.sizeChanged);
+        CHECK(minZero.minimized);
+        CHECK(minZero.width == 0 && minZero.height == 0);
+
+        const std::intptr_t lParam1280x720 = (static_cast<std::intptr_t>(720) << 16) | 1280;
+        const auto minFlag = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeMinimized, lParam1280x720);
+        CHECK(minFlag.handled);
+        CHECK(minFlag.sizeChanged);
+        CHECK(minFlag.minimized);
+
+        const auto restored = pump.dispatchMessage(
+            win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1280x720);
+        CHECK(restored.handled);
+        CHECK(restored.sizeChanged);
+        CHECK(!restored.minimized);
+        CHECK(restored.width == 1280 && restored.height == 720);
+    }
+
+    // 2. AppShellWin32Host ignores minimized WM_SIZE for display config & prevClient* tracking.
+    {
+        AppShellWin32Host host;
+        DisplayConfig cfg = host.driver().controller().shell().display();
+        cfg.width = 1600;
+        cfg.height = 900;
+        cfg.refreshHz = 144;
+        host.driver().controller().shell().setDisplay(cfg);
+        host.driver().syncSettingsFromShell();
+        CHECK(!host.isMinimized());
+
+        // Minimize directly: display stays 1600x900, displayResized stays false.
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(host.isMinimized());
+        CHECK(host.driver().controller().shell().display().width == 1600);
+        CHECK(host.driver().controller().shell().display().height == 900);
+        const auto minRep = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+        CHECK(!minRep.displayResized);
+        CHECK(minRep.prevClientWidth == 0 && minRep.prevClientHeight == 0);
+
+        // Resize to 1920x1080, then minimize (0x0), then restore to 1920x1080 before stepping:
+        // prevClient* must remain 1600x900 and isMinimized() clears on restore.
+        const std::intptr_t lParam1920x1080 = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1920x1080);
+        CHECK(!host.isMinimized());
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, 0);
+        CHECK(host.isMinimized());
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, lParam1920x1080);
+        CHECK(!host.isMinimized());
+
+        const auto rep = host.stepFrame(1.0 / 144.0, 0.002, noopStep);
+        CHECK(rep.displayResized);
+        CHECK(rep.prevClientWidth == 1600 && rep.prevClientHeight == 900);
+        CHECK(rep.clientWidth == 1920 && rep.clientHeight == 1080);
+        CHECK(host.driver().controller().shell().display().width == 1920);
+        CHECK(host.driver().controller().shell().display().height == 1080);
+        const std::string diag = formatWin32HostFrameReport(rep);
+        CHECK(diag.find("resized=1920x1080(from 1600x900)") != std::string::npos);
+    }
+}
+
+void testAudioCueReplayToQuitToMenuHistory() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_replay_seq";
+    entry.selection.title = "Cue Replay Seq";
+    entry.selection.zoneFile = "ZoneReplay.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    // Finish first hunt into TrophySummary.
+    pp::HuntSummary summary{};
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.elapsedSeconds = 12.0;
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::TrophySummary);
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(4);
+    tracker.reset(driver);
+    CHECK(tracker.maxHistory() == 4);
+    CHECK(tracker.history().empty());
+
+    // Step 1: TrophySummary -> replay -> Loading.
+    ShellSessionStepReport replayStep{};
+    CHECK(driver.activateMenuItemId("replay"));
+    replayStep.controller.activatedItemId = "replay";
+    replayStep.controller.stateAfter = driver.controller().shell().router().state();
+    const auto replayCues = tracker.collectAndRecord(driver, replayStep);
+    CHECK(!replayCues.empty());
+    bool sawConfirmReplay = false;
+    bool sawEnterLoading = false;
+    bool sawHuntRestarted = false;
+    for (const auto& ev : replayCues) {
+        if (ev.id == ShellAudioCueId::MenuConfirm && ev.detail == "replay") sawConfirmReplay = true;
+        if (ev.id == ShellAudioCueId::StateEnterLoading) sawEnterLoading = true;
+        if (ev.id == ShellAudioCueId::HuntRestarted) sawHuntRestarted = true;
+    }
+    CHECK(sawConfirmReplay);
+    CHECK(sawEnterLoading);
+    CHECK(sawHuntRestarted);
+
+    // Step 2: Advance load through completion into LiveHunt.
+    CHECK(driver.completeLoad());
+    ShellSessionStepReport loadDoneStep{};
+    loadDoneStep.controller.stateAfter = driver.controller().shell().router().state();
+    const auto loadDoneCues = tracker.collectAndRecord(driver, loadDoneStep);
+    bool sawEnterLiveHunt = false;
+    bool sawLoadCompleted = false;
+    for (const auto& ev : loadDoneCues) {
+        if (ev.id == ShellAudioCueId::StateEnterLiveHunt) sawEnterLiveHunt = true;
+        if (ev.id == ShellAudioCueId::LoadCompleted) sawLoadCompleted = true;
+    }
+    CHECK(sawEnterLiveHunt);
+    CHECK(sawLoadCompleted);
+
+    // Step 3: LiveHunt -> PauseMenu via Escape.
+    RawFrameInput pauseIn{};
+    pauseIn.setKey(AppKey::Escape, true);
+    const auto pauseStep = driver.advanceFrame(1.0 / 60.0, pauseIn, noopStep);
+    CHECK(pauseStep.controller.stateAfter == AppState::PauseMenu);
+    const auto pauseCues = tracker.collectAndRecord(driver, pauseStep);
+    bool sawEnterPause = false;
+    for (const auto& ev : pauseCues) {
+        if (ev.id == ShellAudioCueId::StateEnterPauseMenu) sawEnterPause = true;
+    }
+    CHECK(sawEnterPause);
+
+    // Step 4: PauseMenu -> QuitToMenu -> MainMenu.
+    CHECK(driver.activateMenuItemId("main_menu"));
+    ShellSessionStepReport quitMenuStep{};
+    quitMenuStep.controller.activatedItemId = "main_menu";
+    quitMenuStep.controller.stateAfter = driver.controller().shell().router().state();
+    CHECK(quitMenuStep.controller.stateAfter == AppState::MainMenu);
+    const auto quitCues = tracker.collectAndRecord(driver, quitMenuStep);
+    bool sawEnterMainMenu = false;
+    for (const auto& ev : quitCues) {
+        if (ev.id == ShellAudioCueId::StateEnterMainMenu) sawEnterMainMenu = true;
+    }
+    CHECK(sawEnterMainMenu);
+
+    // Verify bounded history eviction kept exactly the newest 4 cues.
+    CHECK(tracker.history().size() == 4);
+    const std::string histText = formatShellAudioCueHistory(tracker.history(), true);
+    CHECK(histText.find("StateEnterMainMenu") != std::string::npos);
+    CHECK(histText.find("MenuConfirm(replay)") == std::string::npos);
+
+    tracker.clearHistory();
+    CHECK(tracker.history().empty());
+}
+
+void testCliInvalidOverridePreservesIniAndDisplaySummary() {
+    using namespace pp::app;
+
+    namespace fs = std::filesystem;
+    const fs::path tmpIni = fs::temp_directory_path() / "pp_app_shell_cli_invalid_fallback.ini";
+
+    // Write valid persisted INI settings first.
+    AppSettings persisted{};
+    persisted.display.width = 2560;
+    persisted.display.height = 1440;
+    persisted.display.refreshHz = 165;
+    persisted.display.mode = DisplayMode::Windowed;
+    persisted.display.vsync = true;
+    persisted.display.verticalFovDegrees = 75.0f;
+    CHECK(saveAppSettingsFile(tmpIni, persisted));
+
+    // 1. Valid earlier flags followed by an invalid flag must NOT mutate persisted DisplayConfig or fpsCap.
+    {
+        const char* badArgv[] = {
+            "app_shell",
+            "--width=1920",
+            "--height=1080",
+            "--fps-cap=120",
+            "--fov=999",
+        };
+        const ShellCliArgs badCli = parseShellCliArgs(5, badArgv);
+        CHECK(!badCli.ok);
+        CHECK(badCli.error.find("--fov") != std::string::npos);
+
+        DisplayConfig disp = persisted.display;
+        int fpsCap = 60;
+        applyCliOverrides(badCli, disp, fpsCap);
+        CHECK(disp.width == 2560);
+        CHECK(disp.height == 1440);
+        CHECK(disp.refreshHz == 165);
+        CHECK(disp.mode == DisplayMode::Windowed);
+        CHECK(disp.vsync);
+        CHECK(approxEq(disp.verticalFovDegrees, 75.0f));
+        CHECK(fpsCap == 60);
+    }
+
+    // 2. initializeShellHost with invalid CLI fails cleanly without modifying persisted INI.
+    {
+        const std::string iniStr = tmpIni.string();
+        const char* hostBadArgv[] = {
+            "app_shell",
+            "--settings",
+            iniStr.c_str(),
+            "--mode=not_a_mode",
+        };
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 4, hostBadArgv);
+        CHECK(!res.ok);
+        CHECK(res.exitEarly);
+        CHECK(res.message.find("--mode") != std::string::npos);
+
+        AppSettings reloaded{};
+        const auto parseRes = loadAppSettingsFile(tmpIni, reloaded);
+        CHECK(parseRes.ok);
+        CHECK(reloaded.display.width == 2560);
+        CHECK(reloaded.display.height == 1440);
+        CHECK(reloaded.display.refreshHz == 165);
+        CHECK(reloaded.display.mode == DisplayMode::Windowed);
+        CHECK(reloaded.display.vsync);
+        CHECK(approxEq(reloaded.display.verticalFovDegrees, 75.0f));
+    }
+
+    // 3. Valid startup loading persisted INI emits canonical formatDisplaySummaryLine() in startupSummary.
+    {
+        const std::string iniStr = tmpIni.string();
+        const char* goodArgv[] = {
+            "app_shell",
+            "--settings",
+            iniStr.c_str(),
+            "--fps-cap=165",
+        };
+        ShellHostSession session;
+        const auto res = initializeShellHost(session, 4, goodArgv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.loadedSettings);
+        const std::string expectedDisp = formatDisplaySummaryLine(session.controller.shell().display());
+        CHECK(res.startupSummary.find(expectedDisp) != std::string::npos);
+        CHECK(res.startupSummary.find("res=2560x1440@165Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=165") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+    }
+
+    std::error_code ec;
+    fs::remove(tmpIni, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -6272,6 +6532,9 @@ int main(int argc, char** argv) {
             testMultiMonitorDpiBridgeReleaseAndRefreshSoak();
             testDpiChangedAndDisplayChangePump();
             testWin32RawMouseScaleAndFirstFrameAfterLoad();
+            testWin32WindowMinimizeAndRestore();
+            testAudioCueReplayToQuitToMenuHistory();
+            testCliInvalidOverridePreservesIniAndDisplaySummary();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -16,6 +16,9 @@ namespace win32_window_msg {
 #ifdef _WIN32
 inline constexpr std::uint32_t kDestroy = WM_DESTROY;
 inline constexpr std::uint32_t kSize = WM_SIZE;
+inline constexpr std::uintptr_t kSizeRestored = SIZE_RESTORED;
+inline constexpr std::uintptr_t kSizeMinimized = SIZE_MINIMIZED;
+inline constexpr std::uintptr_t kSizeMaximized = SIZE_MAXIMIZED;
 inline constexpr std::uint32_t kClose = WM_CLOSE;
 inline constexpr std::uint32_t kDisplayChange = WM_DISPLAYCHANGE;
 #ifdef WM_DPICHANGED
@@ -26,6 +29,9 @@ inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #else
 inline constexpr std::uint32_t kDestroy = 0x0002u;
 inline constexpr std::uint32_t kSize = 0x0005u;
+inline constexpr std::uintptr_t kSizeRestored = 0u;
+inline constexpr std::uintptr_t kSizeMinimized = 1u;
+inline constexpr std::uintptr_t kSizeMaximized = 2u;
 inline constexpr std::uint32_t kClose = 0x0010u;
 inline constexpr std::uint32_t kDisplayChange = 0x007Eu;
 inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
@@ -37,6 +43,7 @@ struct WindowPumpResult {
     bool closeRequested = false;
     bool destroyReceived = false;
     bool sizeChanged = false;
+    bool minimized = false;
     bool displayChanged = false;
     bool dpiChanged = false;
     std::int32_t width = 0;
@@ -115,6 +122,8 @@ public:
             res.sizeChanged = true;
             res.width = static_cast<std::int32_t>(static_cast<std::uint32_t>(lParam) & 0xFFFFu);
             res.height = static_cast<std::int32_t>((static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
+            res.minimized = (wParam == win32_window_msg::kSizeMinimized) ||
+                            (res.width == 0 && res.height == 0);
             return res;
 
         case win32_window_msg::kDisplayChange:
