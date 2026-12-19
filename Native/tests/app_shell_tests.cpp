@@ -31766,6 +31766,8 @@ void testLiveAppHostEndToEnd() {
         LiveGameHostConfig cfg{};
         cfg.headless = true;
         cfg.attachDefaultFlatField = true;
+        cfg.enableZoneVisuals = true;
+        cfg.todMinutesPerSecond = 60.0f;
         cfg.displayModeOverride = DisplayMode::Windowed;
         cfg.targetRefreshHz = 144;
         cfg.enableCursorClip = true;
@@ -31777,6 +31779,8 @@ void testLiveAppHostEndToEnd() {
         CHECK(host.isInitialized());
         CHECK(host.fieldRuntime() != nullptr);
         CHECK(host.zoneWalk() != nullptr);
+        CHECK(host.hasZoneVisualSession());
+        CHECK(!host.lastVisualSubmission().has_value());
         CHECK(!host.isCursorClipped());
 
         // Populate a contract and verify CareerSessionBridge launch descriptor generation.
@@ -31829,13 +31833,22 @@ void testLiveAppHostEndToEnd() {
         moveAimFire.mouseDeltaX = 12.0f;
 
         LiveGameHostFrameResult last{};
+        bool sawTransientFx = false;
         for (int i = 0; i < 6; ++i) {
             moveAimFire.mouseDeltaX = (i == 1) ? 18.0f : 0.0f;
             last = host.stepFrame(dt, 0.002, &moveAimFire);
             CHECK(last.stateAfter == AppState::LiveHunt);
             CHECK(last.fieldStepped);
+            CHECK(last.visualStepped);
             CHECK(last.cursorClipped);
+            if (last.visualSnapshot.transientFxCount > 0u) {
+                sawTransientFx = true;
+            }
         }
+        CHECK(host.lastVisualSubmission().has_value());
+        CHECK(last.visualSummary.totalItems > 0u);
+        CHECK(sawTransientFx);
+        CHECK(last.visualSnapshot.minuteOfDay > 720);
 
         const pp::ZoneWalkFrame movedFrame = host.zoneWalk()->currentFrame();
         const float dx = movedFrame.footPosition.x - startX;
@@ -31854,6 +31867,7 @@ void testLiveAppHostEndToEnd() {
         const auto opticCallStep = host.stepFrame(dt, 0.002, &reloadInput);
         CHECK(opticCallStep.opticsBinocActive);
         CHECK(opticCallStep.callBoxTriggered);
+        CHECK(opticCallStep.visualStepped);
         CHECK(opticCallStep.audioHud.hudFrame.mergedSprites.size() > 0u);
 
         // Inject XInput controller stick input (verify merge path works)
@@ -31877,6 +31891,7 @@ void testLiveAppHostEndToEnd() {
         CHECK(!pauseStep.cursorClipped);
         CHECK(!host.isCursorClipped());
         CHECK(!pauseStep.opticsScopeActive);
+        CHECK(!pauseStep.visualStepped);
         bool sawPauseCue = false;
         for (const auto& cue : pauseStep.shellAudioCues) {
             if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
@@ -31918,6 +31933,8 @@ void testLiveAppHostEndToEnd() {
         CHECK(!shut.savedSettings);
         CHECK(shut.finalState == AppState::Exiting);
         CHECK(!host.isInitialized());
+        CHECK(!host.hasZoneVisualSession());
+        CHECK(!host.lastVisualSubmission().has_value());
         CHECK(!host.isCursorClipped());
     }
 }

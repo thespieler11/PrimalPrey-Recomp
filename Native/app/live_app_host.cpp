@@ -241,6 +241,10 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     cursorClipped_ = false;
     hasExternalControllerInput_ = false;
     externalControllerInput_ = RawFrameInput{};
+    windState_ = config_.initialWind.sanitized();
+    todMinutesPerSecond_ = std::isfinite(config_.todMinutesPerSecond) ? config_.todMinutesPerSecond : 0.0f;
+    lastVisualSubmission_.reset();
+    visualSessionInitialized_ = false;
 
 #ifdef _WIN32
     if (config_.enableDpiAwareness && !config_.headless) {
@@ -305,6 +309,17 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
         visualPack_ = pp::visuals::loadVisualAssetPack(config_.scriptsDir, config_.texturesDir, true);
     }
 
+    if (config_.enableZoneVisuals || !config_.zonePath.empty()) {
+        std::string visErr;
+        if (!initializeZoneVisuals(config_.zonePath,
+                                   {},
+                                   config_.fallbackStartMinuteOfDay,
+                                   config_.preferSnowWeather,
+                                   &visErr)) {
+            warnings_.push_back("zone_visuals: " + visErr);
+        }
+    }
+
     if (config_.attachDefaultFlatField) {
         std::string fieldErr;
         if (!attachFlatSyntheticField(config_.fieldConfig, config_.loadedActors, &fieldErr)) {
@@ -364,6 +379,32 @@ bool LiveGameHost::attachFieldRuntime(const ZoneWalkSampler& sampler,
     }
 }
 
+bool LiveGameHost::initializeZoneVisuals(const std::filesystem::path& zonePath,
+                                         std::string_view missionObjectName,
+                                         std::int32_t fallbackMinuteOfDay,
+                                         bool preferSnow,
+                                         std::string* outError) {
+    try {
+        if (!zonePath.empty()) {
+            visualSession_ = pp::visuals::loadZoneVisualSessionFromFile(
+                visualPack_, zonePath, missionObjectName, fallbackMinuteOfDay, preferSnow);
+        } else {
+            visualSession_ = pp::visuals::initializeZoneVisualSession(
+                visualPack_, {}, {}, "synthetic_zone", missionObjectName, fallbackMinuteOfDay, preferSnow);
+        }
+        lastVisualSubmission_.reset();
+        visualSessionInitialized_ = true;
+        return true;
+    } catch (const std::exception& e) {
+        visualSessionInitialized_ = false;
+        lastVisualSubmission_.reset();
+        if (outError != nullptr) {
+            *outError = e.what();
+        }
+        return false;
+    }
+}
+
 bool LiveGameHost::attachFlatSyntheticField(const FieldRuntimeConfig& fieldConfig,
                                             const std::vector<FieldLoadedActor>& loadedActors,
                                             std::string* outError) {
@@ -398,6 +439,9 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
 
 bool LiveGameHost::triggerCallBox() noexcept {
     pendingCallBoxTrigger_ = true;
+    if (visualSessionInitialized_) {
+        pp::visuals::handleSessionEquipCommand(visualSession_, "usecallbox");
+    }
     auto& cb = audioHudSession_->hud().callBox();
     cb.equip(&audioHudSession_->hud().screens());
     return cb.triggerCall();
@@ -406,6 +450,17 @@ bool LiveGameHost::triggerCallBox() noexcept {
 void LiveGameHost::applyOpticsToHud(bool binocActive, bool scopeActive) noexcept {
     if (fieldRuntime_ != nullptr && fieldRuntime_->hasSession()) {
         fieldRuntime_->setBinocularsActive(binocActive);
+    }
+    if (visualSessionInitialized_) {
+        visualSession_.equip.binoc.activeOptic =
+            binocActive ? pp::visuals::OpticsOverlayKind::Binoculars
+                        : pp::visuals::OpticsOverlayKind::None;
+        visualSession_.equip.scope.zoomed = scopeActive;
+        if (binocActive || scopeActive) {
+            visualSession_.equip.callBox.stopCall();
+        }
+        visualSession_.equip.binoc.syncToCrosshair(visualSession_.equip.crosshair);
+        visualSession_.equip.scope.syncToCrosshair(visualSession_.equip.crosshair);
     }
     std::string msg;
     if (binocActive) {
@@ -634,6 +689,22 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             static_cast<float>(fixedDtSeconds));
         fieldStepped = true;
 
+        if (visualSessionInitialized_) {
+            if (lastFieldTick.sim.weapon.shotResolved) {
+                pp::visuals::fireSessionWeapon(visualSession_);
+                const std::array<float, 3> muzzlePos = {
+                    walkFrame.cameraPose.eye.x,
+                    walkFrame.cameraPose.eye.y,
+                    walkFrame.cameraPose.eye.z,
+                };
+                pp::visuals::emitWeaponFireFx(
+                    visualSession_, "rifle", muzzlePos, zoneWalk_->controller().state().yaw);
+            }
+            if (lastFieldTick.sim.weapon.reloadStarted) {
+                pp::visuals::reloadSessionWeapon(visualSession_);
+            }
+        }
+
         if (lastFieldTick.mission.status != MissionStatus::Active &&
             host_.driver().controller().shell().router().state() == AppState::LiveHunt) {
             host_.driver().controller().shell().router().completeHunt(fieldRuntime_->summary());
@@ -687,6 +758,36 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
     // Export ShellHudViewState for UI/overlay layers.
     out.shellHud = buildShellHudViewState(host_.driver(), config_.promptDevice);
 
+    // Step live ZoneVisualSession during active LiveHunt (paused during PauseMenu/Settings/etc.).
+    if (visualSessionInitialized_) {
+        if (out.stateAfter == AppState::LiveHunt && !host_.driver().controller().isSettingsOpen()) {
+            std::array<float, 3> cameraPos = {0.0f, 0.0f, 0.0f};
+            if (zoneWalk_ != nullptr) {
+                const auto& eye = zoneWalk_->currentFrame().cameraPose.eye;
+                cameraPos = {eye.x, eye.y, eye.z};
+            }
+            const float opticsIntensity = (opticsBinocActive_ || opticsScopeActive_) ? 1.0f : 0.0f;
+            lastVisualSubmission_ = pp::visuals::stepZoneVisualFrame(
+                visualSession_,
+                static_cast<float>(safeDt),
+                windState_,
+                {},
+                {},
+                1.0f,
+                nullptr,
+                todMinutesPerSecond_,
+                cameraPos,
+                opticsIntensity,
+                15.0f);
+            out.visualStepped = true;
+            out.visualSnapshot = pp::visuals::snapshotSessionRuntime(visualSession_);
+            out.visualSummary = pp::visuals::summarizeSessionSubmission(*lastVisualSubmission_);
+        } else {
+            out.visualStepped = false;
+            out.visualSnapshot = pp::visuals::snapshotSessionRuntime(visualSession_);
+        }
+    }
+
     // Release cursor clip cleanly on Pause, Alt-Tab/focus loss, Settings, or Exit.
     updateCursorClipState(combinedInput.focused);
     out.cursorClipped = cursorClipped_;
@@ -719,6 +820,11 @@ LiveGameHostResult LiveGameHost::shutdown(bool persistSettings) {
         res.finalState = AppState::Exiting;
     }
 
+    if (visualSessionInitialized_) {
+        pp::visuals::resetZoneVisualRuntime(visualSession_);
+        visualSessionInitialized_ = false;
+    }
+    lastVisualSubmission_.reset();
     audioHudSession_->reset();
     fieldRuntime_.reset();
     zoneWalk_.reset();

@@ -59,6 +59,7 @@ struct LiveGameHostConfig {
     bool enableCursorClip = true;
     bool loadVisualAssetPack = false;
     bool loadAudioHudCorpus = false;
+    bool enableZoneVisuals = false;
     bool enableDpiAwareness = true;
     std::size_t maxFrames = 0; // 0 = run until quit/close (non-headless) or caller stops
     std::size_t maxAudioCueHistory = 64;
@@ -68,6 +69,13 @@ struct LiveGameHostConfig {
     std::filesystem::path scriptsDir;
     std::filesystem::path audioDir;
     std::filesystem::path texturesDir;
+    std::filesystem::path zonePath;
+
+    // Optional visual environment settings.
+    pp::visuals::WindState initialWind{};
+    float todMinutesPerSecond = 0.0f;
+    std::int32_t fallbackStartMinuteOfDay = 720;
+    bool preferSnowWeather = false;
 
     // Optional display overrides applied after CLI/INI load.
     std::optional<DisplayMode> displayModeOverride;
@@ -93,11 +101,14 @@ struct LiveGameHostFrameResult {
     bool opticsBinocActive = false;
     bool opticsScopeActive = false;
     bool callBoxTriggered = false;
+    bool visualStepped = false;
     bool exitRequested = false;
     FieldTickResult fieldTick{};
     std::vector<ShellAudioCueEvent> shellAudioCues;
     pp::audio::AudioHudStepResult audioHud{};
     ShellHudViewState shellHud{};
+    pp::visuals::SessionRuntimeSnapshot visualSnapshot{};
+    pp::visuals::SessionDrawSummary visualSummary{};
     std::size_t callBoxEventsForwarded = 0;
 };
 
@@ -155,6 +166,22 @@ public:
     bool attachFlatSyntheticField(const FieldRuntimeConfig& fieldConfig = {},
                                   const std::vector<FieldLoadedActor>& loadedActors = {},
                                   std::string* outError = nullptr);
+
+    // Initializes (or reloads) the live ZoneVisualSession from an optional .zon path
+    // or from the loaded VisualAssetPack with default empty TOD slots.
+    bool initializeZoneVisuals(const std::filesystem::path& zonePath = {},
+                               std::string_view missionObjectName = {},
+                               std::int32_t fallbackMinuteOfDay = 720,
+                               bool preferSnow = false,
+                               std::string* outError = nullptr);
+
+    void setWindState(const pp::visuals::WindState& wind) noexcept {
+        windState_ = wind.sanitized();
+    }
+    const pp::visuals::WindState& windState() const noexcept { return windState_; }
+    void setTodMinutesPerSecond(float rate) noexcept {
+        todMinutesPerSecond_ = std::isfinite(rate) ? rate : 0.0f;
+    }
 
     // Forwards a Win32 message to AppShellWin32Host and releases cursor clip on focus
     // loss, minimize, or close/destroy.
@@ -236,7 +263,12 @@ public:
     const ShellAudioCueTracker& audioCueTracker() const noexcept { return audioCueTracker_; }
 
     const pp::visuals::VisualAssetPack& visualPack() const noexcept { return visualPack_; }
+    pp::visuals::ZoneVisualSession& visualSession() noexcept { return visualSession_; }
     const pp::visuals::ZoneVisualSession& visualSession() const noexcept { return visualSession_; }
+    bool hasZoneVisualSession() const noexcept { return visualSessionInitialized_; }
+    const std::optional<pp::visuals::VisualDrawSubmission>& lastVisualSubmission() const noexcept {
+        return lastVisualSubmission_;
+    }
 
     bool isInitialized() const noexcept { return initialized_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
@@ -259,6 +291,10 @@ private:
     std::unique_ptr<FieldRuntime> fieldRuntime_;
     pp::visuals::VisualAssetPack visualPack_{};
     pp::visuals::ZoneVisualSession visualSession_{};
+    std::optional<pp::visuals::VisualDrawSubmission> lastVisualSubmission_;
+    pp::visuals::WindState windState_{};
+    float todMinutesPerSecond_ = 0.0f;
+    bool visualSessionInitialized_ = false;
 
     RawFrameInput externalControllerInput_{};
     bool hasExternalControllerInput_ = false;
