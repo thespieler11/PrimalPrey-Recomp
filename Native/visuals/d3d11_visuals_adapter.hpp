@@ -1028,13 +1028,19 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     }
 
     // 5. Weather particle box (rain streaks / snow sprites).
+    // Use Standard alpha blending for snow sprites so flakes stay visible against
+    // bright daytime skies; keep Additive blending for translucent rain streaks.
     if (!frame.weatherParticles.empty() && input.maxWeatherParticles > 0u &&
         input.weatherSrv != nullptr) {
+        const pp::d3d11::BlendMode weatherBlend =
+            frame.weatherParticles.front().isSprite
+                ? pp::d3d11::BlendMode::Standard
+                : pp::d3d11::BlendMode::Additive;
         hr = submitWeatherParticlesWithVisualFrame(
             submitter, target, binding, frame.weatherParticles, input.viewProjection,
             input.weatherTexture, input.weatherSrv,
             input.weatherRibbonHalfWidth, input.maxWeatherParticles,
-            pp::d3d11::BlendMode::Additive, &input.cameraRight, &input.cameraUp);
+            weatherBlend, &input.cameraRight, &input.cameraUp);
         if (FAILED(hr)) {
             result.firstError = hr;
             return result;

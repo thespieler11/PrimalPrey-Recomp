@@ -880,6 +880,29 @@ object WeatherElementRain:WeatherElement
                       std::abs(snowBatch.vertices[2].position.x - 0.10f) < 1e-5f,
                   "buildWeatherParticleBatch billboards snow sprites along cameraRight and cameraUp");
 
+            // Snow sprites submit cleanly via submitLiveVisualsFrame using Standard alpha blend.
+            LiveVisualsFrameOutput snowFrame = wf2;
+            WeatherParticleInstance liveSnowP{};
+            liveSnowP.isSprite = true;
+            liveSnowP.spriteScale = 8.0f;
+            liveSnowP.headPos = {0.0f, 0.0f, 0.2f};
+            liveSnowP.headRgba = {245u, 248u, 255u, 230u};
+            liveSnowP.tailRgba = {245u, 248u, 255u, 230u};
+            snowFrame.weatherParticles = {liveSnowP};
+            LiveVisualsFramePassInput snowPassIn{};
+            snowPassIn.frame = &snowFrame;
+            snowPassIn.materials = &windPipe.session().rig.materials;
+            snowPassIn.weatherTexture = rainTex;
+            snowPassIn.weatherSrv = whiteSrv.get();
+            snowPassIn.maxWeatherParticles = 16u;
+            snowPassIn.viewProjection = pp::identityMatrix();
+            snowPassIn.cameraRight = {1.0f, 0.0f, 0.0f};
+            snowPassIn.cameraUp = {0.0f, 1.0f, 0.0f};
+            const LiveVisualsFramePassResult snowPassRes =
+                submitLiveVisualsFrame(submitter, target, snowPassIn);
+            check(snowPassRes.succeeded() && snowPassRes.weatherSubmitted,
+                  "submitLiveVisualsFrame submits snow sprites with Standard alpha blend");
+
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
             // VertexColorMode::Ignore -> ModulateRgb, and boosts cool blue-white on lightning.
             pp::DrawBatch todBatch =
