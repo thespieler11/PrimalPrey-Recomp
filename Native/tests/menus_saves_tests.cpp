@@ -17426,6 +17426,66 @@ void testScreenModelsProfileBriefingAndLayoutDiffParity() {
                 "screen-parity: buildLayoutsDiffView falls back to baseLayout screenRef");
 }
 
+static void testScreenModelsIdTrimAndDiffFormatParity() {
+    using namespace pp::ui;
+
+    // 1. buildContractSelectView, buildLoadoutStoreView, and buildDinopediaView trim row ids
+    //    so ScreenViewModel::findRow matches trimmed queries even with padded inputs.
+    CareerCatalog cat;
+    ContractEntry c;
+    c.objectName = "  Mission11 \t";
+    c.displayName = " First Hunt ";
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    cat.contracts.push_back(c);
+
+    StoreItem w;
+    w.kind = StoreItem::Kind::Weapon;
+    w.id = "  Rifle \t";
+    w.displayName = "   ";
+    cat.weapons.push_back(w);
+
+    CareerFlow flow;
+    HunterProfileState p;
+    p.name = "Alex";
+    p.credits = 500;
+    pp::require(flow.selectProfile(p).ok, "screen-id-trim: selectProfile");
+
+    const ScreenViewModel contractVm = buildContractSelectView(flow, cat, false);
+    pp::require(contractVm.rows.size() == 1u && contractVm.findRow("Mission11") != nullptr,
+                "screen-id-trim: buildContractSelectView trims row id");
+
+    const ScreenViewModel loadoutVm = buildLoadoutStoreView(flow, cat);
+    const ScreenRow* rifleRow = loadoutVm.findRow("Rifle");
+    pp::require(rifleRow != nullptr && rifleRow->title == "Rifle",
+                "screen-id-trim: buildLoadoutStoreView trims row id and fallback title");
+
+    // 2. buildControlsDiffView omits dangling " / " when primaryCommand is blank.
+    ControlBindDiffEntry bindDiff;
+    bindDiff.key = "  f \t";
+    bindDiff.otherBind = ActiveControlBind{"f", "   ", "  reload  "};
+    const ScreenViewModel bindDiffVm = buildControlsDiffView({bindDiff});
+    const ScreenRow* bindRow = bindDiffVm.findRow("f");
+    pp::require(bindRow != nullptr &&
+                    bindRow->value == "reload" &&
+                    bindRow->subtitle == "<unbound> -> reload",
+                "screen-diff-fmt: buildControlsDiffView omits dangling slash");
+
+    // 3. buildLayoutsDiffView omits dangling space and falls back to baseLayout screenRef on Changed.
+    LayoutDiffEntry layoutDiff;
+    layoutDiff.target = "  custom_panel  ";
+    layoutDiff.baseLayout = ActiveLayoutDirective{"s", "custom_panel", "screens.scr:credits"};
+    layoutDiff.otherLayout = ActiveLayoutDirective{"  ", "custom_panel", "  custom.scr  "};
+    const ScreenViewModel layoutDiffVm = buildLayoutsDiffView({layoutDiff});
+    const ScreenRow* layoutRow = layoutDiffVm.findRow("custom_panel");
+    pp::require(layoutRow != nullptr &&
+                    layoutRow->value == "custom.scr" &&
+                    layoutRow->subtitle == "s screens.scr:credits -> custom.scr" &&
+                    layoutRow->selected &&
+                    layoutRow->tooltip == "Credits",
+                "screen-diff-fmt: buildLayoutsDiffView omits dangling space and falls back to baseLayout screenRef");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17583,6 +17643,7 @@ int main(int argc, char** argv) {
         testLoadoutIdDeduplication();
         testLoadoutSlotNormalizationAndDispatch();
         testScreenModelsProfileBriefingAndLayoutDiffParity();
+        testScreenModelsIdTrimAndDiffFormatParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

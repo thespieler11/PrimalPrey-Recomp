@@ -561,7 +561,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         const std::string_view displayName = trimAscii(c.displayName);
         const std::string_view objectName = trimAscii(c.objectName);
         const std::string_view mapName = trimAscii(c.mapName);
-        row.id = c.objectName;
+        row.id.assign(objectName);
         row.title = !displayName.empty() ? std::string(displayName) : std::string(objectName);
         row.subtitle = (c.isRandom && mapName.empty())
                            ? std::string(kRandomHuntSubtitle)
@@ -645,9 +645,10 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
 
     auto appendItem = [&](const StoreItem& item, bool owned, bool equipped) {
         ScreenRow row;
+        const std::string_view itemId = trimAscii(item.id);
         const std::string_view displayName = trimAscii(item.displayName);
-        row.id = item.id;
-        row.title = !displayName.empty() ? std::string(displayName) : item.id;
+        row.id.assign(itemId);
+        row.title = !displayName.empty() ? std::string(displayName) : std::string(itemId);
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
         const std::string stats = formatStoreItemStats(item);
         if (!stats.empty()) {
@@ -990,12 +991,16 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
         if (carnivoreFilter.has_value() && c.isCarnivore != *carnivoreFilter) {
             continue;
         }
+        const std::string_view speciesName = trimAscii(c.speciesName);
+        if (speciesName.empty()) {
+            continue;
+        }
         ScreenRow row;
-        row.id = c.speciesName;
-        row.title = c.speciesName;
+        row.id.assign(speciesName);
+        row.title.assign(speciesName);
         row.subtitle = std::string(trimAscii(c.description));
         row.badge = c.isCarnivore ? "Carnivore" : "Herbivore";
-        row.previewAssetKey = dinopediaPreviewAssetKey(c.speciesName);
+        row.previewAssetKey = dinopediaPreviewAssetKey(speciesName);
         if (c.weightLbs.valid) {
             row.value = std::to_string(c.weightLbs.minValue()) + "-" +
                         std::to_string(c.weightLbs.maxValue()) + " lbs";
@@ -1788,6 +1793,9 @@ namespace detail {
 inline std::string formatControlBindSummary(const ActiveControlBind& bind) {
     const std::string_view primary = trimAscii(bind.primaryCommand);
     const std::string_view secondary = trimAscii(bind.secondaryCommand);
+    if (primary.empty()) {
+        return std::string(secondary);
+    }
     if (!secondary.empty()) {
         return std::string(primary) + " / " + std::string(secondary);
     }
@@ -1904,7 +1912,15 @@ inline ScreenViewModel buildLayoutsDiffView(
         row.id.assign(target);
         row.title.assign(target);
         auto formatLayout = [](const ActiveLayoutDirective& l) {
-            return std::string(trimAscii(l.mode)) + " " + std::string(trimAscii(l.screenRef));
+            const std::string_view mode = trimAscii(l.mode);
+            const std::string_view ref = trimAscii(l.screenRef);
+            if (mode.empty()) {
+                return std::string(ref);
+            }
+            if (ref.empty()) {
+                return std::string(mode);
+            }
+            return std::string(mode) + " " + std::string(ref);
         };
         if (!diff.baseLayout.has_value() && diff.otherLayout.has_value()) {
             const std::string otherText = formatLayout(*diff.otherLayout);
@@ -1931,18 +1947,16 @@ inline ScreenViewModel buildLayoutsDiffView(
         if (const AuthenticLayoutEntry* known = findAuthenticLayout(target)) {
             row.tooltip = std::string(known->label);
             row.selected = true;
-        } else if (diff.otherLayout.has_value()) {
-            if (const AuthenticLayoutEntry* byRef =
-                    findAuthenticLayoutByScreenRef(diff.otherLayout->screenRef)) {
-                row.tooltip = std::string(byRef->label);
-                row.selected = true;
-            }
-        } else if (diff.baseLayout.has_value()) {
-            if (const AuthenticLayoutEntry* byRef =
-                    findAuthenticLayoutByScreenRef(diff.baseLayout->screenRef)) {
-                row.tooltip = std::string(byRef->label);
-                row.selected = true;
-            }
+        } else if (const AuthenticLayoutEntry* otherRef = diff.otherLayout.has_value()
+                       ? findAuthenticLayoutByScreenRef(diff.otherLayout->screenRef)
+                       : nullptr) {
+            row.tooltip = std::string(otherRef->label);
+            row.selected = true;
+        } else if (const AuthenticLayoutEntry* baseRef = diff.baseLayout.has_value()
+                       ? findAuthenticLayoutByScreenRef(diff.baseLayout->screenRef)
+                       : nullptr) {
+            row.tooltip = std::string(baseRef->label);
+            row.selected = true;
         }
         vm.rows.push_back(std::move(row));
     }
