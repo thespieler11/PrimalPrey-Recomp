@@ -490,6 +490,10 @@ inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
                           std::string(kMainMenuTrophiesTip)});
     vm.actions.push_back({"dinopedia", "Dinopedia", true, ScreenId::Dinopedia, {}});
     vm.actions.push_back({"credits", "Credits", true, ScreenId::Credits, {}});
+    vm.actions.push_back({"settings", "Settings", true, std::nullopt, {},
+                          "Configure audio, display, and gameplay options."});
+    vm.actions.push_back({"exit", "Exit Game", true, std::nullopt, {},
+                          "Exit Primal Prey."});
     return vm;
 }
 

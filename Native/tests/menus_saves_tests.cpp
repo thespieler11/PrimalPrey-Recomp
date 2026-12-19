@@ -19956,6 +19956,44 @@ void testMenusSavesGameLoopHook() {
                     "phase must return to Menu after leaving PostHuntSummary");
     }
 
+    // MainMenu must expose clickable Settings and Exit Game buttons in the live loop.
+    {
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        const auto* settingsHit = hook.lastDrawList().findHitById("settings");
+        const auto* exitHit = hook.lastDrawList().findHitById("exit");
+        pp::require(settingsHit != nullptr && settingsHit->enabled,
+                    "MainMenu draw list must expose enabled settings hit region");
+        pp::require(exitHit != nullptr && exitHit->enabled,
+                    "MainMenu draw list must expose enabled exit hit region");
+
+        LiveMenuInputEvent clickSettings{};
+        clickSettings.hasMousePos = true;
+        clickSettings.mouseClick = true;
+        clickSettings.mouseX = settingsHit->rect.x + settingsHit->rect.w * 0.5f;
+        clickSettings.mouseY = settingsHit->rect.y + settingsHit->rect.h * 0.5f;
+        hook.enqueueInput(clickSettings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(live.isSettingsOpen(), "clicking Settings on MainMenu must open Settings overlay");
+
+        LiveMenuInputEvent escSettings{};
+        escSettings.cancel = true;
+        hook.enqueueInput(escSettings);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        pp::require(!live.isSettingsOpen() && live.currentScreen() == ScreenId::MainMenu,
+                    "Escape from MainMenu Settings must return to MainMenu");
+
+        LiveMenuInputEvent clickExit{};
+        clickExit.hasMousePos = true;
+        clickExit.mouseClick = true;
+        clickExit.mouseX = exitHit->rect.x + exitHit->rect.w * 0.5f;
+        clickExit.mouseY = exitHit->rect.y + exitHit->rect.h * 0.5f;
+        hook.enqueueInput(clickExit);
+        stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+        stepper.setPhase(hook.desiredPhase());
+        pp::require(stepper.phase() == pp::GameLoopPhase::Exiting,
+                    "clicking Exit Game on MainMenu must transition phase to Exiting");
+    }
+
     stepper.shutdown();
     pp::require(!hook.isInitialized(), "hook must clear initialized flag on shutdown");
 }
