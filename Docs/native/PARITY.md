@@ -1,5 +1,29 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Map exact 14-slot `PlayerSounds` table; port `SDWShrink` vt16, `SDEStasisMine` vt13, `SDEDinoBait` vt13 tail, and `SPlayer` vt27/37/38/39 rules)
+- **Added / Fixed:**
+  - `Native/core/sound_refs.hpp`:
+    - Upgraded `kPlayerSoundNames` (`.data` `0x005FAC64..0x005FAE1C`, `[SPlayer+0x1ac]` code xrefs `0x004B0B75..0x004B153C`) from 12 strings to all 14 exact slot-indexed bindings (`0..7` footsteps, `8` `"player-in-quicksand"`, `9` `"player-death"`, `10` `"bone crunch"`, `11..13` `"player-pain01..03"` matching `SPlayer::vtable[37]`). Added `resolvePlayerSoundName(std::uint32_t slot)`.
+  - `Native/core/field_weapon.hpp`:
+    - `SDWShrink::vtable[16]` (`0x00465EB2..0x00465ECD`, `vt=0x005C2350`): `kShrinkRayAnimPlayingState = 1`, `shouldStopShrinkRayAnimOnDeactivate`.
+    - `SDEStasisMine::vtable[13]` (`0x00442CFE..0x00442E3E`, `vt=0x005C1C78`): `kStasisMineInitialState = 0u`, `kStasisMineThrowDistance = 5.0f`, `StasisMineDeployExeResult`, `deployStasisMineExe` (renamed from duplicate `StasisMineDeployResult`/`deployStasisMine` found at line 483).
+    - `SDEDinoBait::vtable[13]` tail (`0x00441C9D..0x00441D68`): `kDinoBaitSpawnMode = 2u`, `kDinoBaitModelSection = "ModelFiles"` (`0x005F1E6C`), `kDinoBaitModelGroup = "Equipment"` (`0x005F1E60`), `kDinoBaitModelName = "Bait"` (`0x005F1E58`).
+  - `Native/core/field_session.hpp`:
+    - `SPlayer::vtable[38]` (`0x004B67EE`) & `[39]` (`0x004B6836`, `vt=0x005C43A0`): `resolvePlayerActionStateOnEvent` (removed invalid `constexpr` since `playerStateIsDead` is non-`constexpr`).
+    - `SPlayer::vtable[27]` (`0x004B5FE6..0x004B60FA`): `PlayerDamageExeResult`, `evaluatePlayerDamageFromExe`.
+    - `SPlayer::vtable[37]` (`0x004B669C..0x004B67DA`): `PlayerHurtReactionExe`, `evaluatePlayerHurtReactionFromExe`.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Updated block 57 (`kPlayerSoundNames` size `14u`, back `"player-pain03"`), fixed block 58 (`deployStasisMineExe`, `std::fabs`), and added block 59 verifying all 14 `PlayerSounds` slot bindings (`0..13`), pain slot cross-check, and `SDEDinoBait::vtable[13]` tail constants.
+  - Also verified `SDinosaur::vtable[34]` species IDs `2..5` (`Gastonia=2` `0x0044932F`, `Utahraptor=3` `0x0044935A`, `Styracosaurus=4` `0x00449385`, `Iguanodon=5` `0x004493B0`) directly from `original-1.0.0.1.bin` via `H:\PP-scratch\native\helium-dump4.py` and `helium-dump5.py` (outputs in git-excluded `_local_disasm\helium_extra4.txt` and `helium_extra5.txt`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2933` (`x64 Release build`, `Exit=1`, `6.33s`): caught duplicate `StasisMineDeployResult` and missing `approxEq` in block 58.
+  - `2934` (`x64 Release build`, `Exit=1`, `8.15s`): caught `constexpr` on `resolvePlayerActionStateOnEvent`.
+  - `2935` (`x64 Release build`, `Exit=0`, `19.08s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`).
+  - `2936` (`x64 Release test`, `Exit=0`, `22.3s`, archive manifest verified), **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2937` (`Win32 Release build`, `Exit=0`, `11.84s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`).
+  - `2938` (`Win32 Release test`, `Exit=0`, `2.99s`, archive manifest verified), **77/77 (100%)** excl. `installed_assets`.
+- **Still pending (placeholders):** recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights (`+0xe0`/`+0xf4`) are recovered, `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire opt-in sound distance cull; add `PlayerSounds` `.data` table, `SGameConfig` key helpers, and full `SDinosaur::vtable[34]` species ID dispatch)
 - **Added / Wired:**
   - `Native/core/audio_router.hpp`:

@@ -172,21 +172,28 @@ inline constexpr bool shouldCullSoundByDistance(float distance) noexcept {
     return distance > kSoundCullDistance;
 }
 
-// PrimalPrey.exe "PlayerSounds" string table from .data (0x005FAC64..0x005FAE1C).
-// Slot-index-to-name binding order is not yet confirmed from code xrefs.
-inline constexpr std::array<std::string_view, 12> kPlayerSoundNames = {
-    "footstep01",       // 0x005FAC64
-    "footstep02",       // 0x005FAC80
-    "footstep-water01", // 0x005FAC9C
-    "footstep-water02", // 0x005FACC0
-    "footstep-mud01",   // 0x005FACE4
-    "footstep-mud02",   // 0x005FAD04
-    "footstep-stone01", // 0x005FAD24
-    "footstep-stone02", // 0x005FAD48
-    "player-pain01",    // 0x005FAD90
-    "player-pain02",    // 0x005FADB0
-    "player-pain03",    // 0x005FADD0
-    "bone crunch",      // 0x005FAE10
+// PrimalPrey.exe "PlayerSounds" slot-to-name table ([SPlayer+0x1ac], 0x004B0B75..0x004B153C,
+// .data 0x005FAC64..0x005FAE1C). Exact slot indices verified from code xrefs:
+//   0..7 footsteps, 8 quicksand, 9 death, 10 bone crunch, 11..13 pain (matches vtable[37]).
+inline constexpr std::array<std::string_view, 14> kPlayerSoundNames = {
+    "footstep01",          // slot 0:  0x004B0BB0, 0x005FAC64
+    "footstep02",          // slot 1:  0x004B0C50, 0x005FAC80
+    "footstep-water01",    // slot 2:  0x004B0CF6, 0x005FAC9C
+    "footstep-water02",    // slot 3:  0x004B0DA8, 0x005FACC0
+    "footstep-mud01",      // slot 4:  0x004B0E66, 0x005FACE4
+    "footstep-mud02",      // slot 5:  0x004B0F24, 0x005FAD04
+    "footstep-stone01",    // slot 6:  0x004B0FE2, 0x005FAD24
+    "footstep-stone02",    // slot 7:  0x004B10A0, 0x005FAD48
+    "player-in-quicksand", // slot 8:  0x004B115E, 0x005FAD6C
+    "player-death",        // slot 9:  0x004B1456, 0x005FADF0
+    "bone crunch",         // slot 10: 0x004B1514, 0x005FAE10
+    "player-pain01",       // slot 11: 0x004B121C, 0x005FAD90
+    "player-pain02",       // slot 12: 0x004B12DA, 0x005FADB0
+    "player-pain03",       // slot 13: 0x004B1398, 0x005FADD0
 };
+
+inline constexpr std::string_view resolvePlayerSoundName(std::uint32_t slot) noexcept {
+    return slot < kPlayerSoundNames.size() ? kPlayerSoundNames[slot] : std::string_view{};
+}
 
 } // namespace pp

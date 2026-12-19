@@ -259,6 +259,85 @@ inline bool shouldResetPlayerToAction1(std::uint32_t state) noexcept {
     return !playerStateIsDead(state) && !playerStateIsHurt(state);
 }
 
+// PrimalPrey.exe SPlayer::vtable[38] (0x004B67EE) & vtable[39] (0x004B6836, vt=0x005C43A0):
+//   Transitions to kPlayerStateAction1 (1) or kPlayerStateAction2 (2) only when not dead.
+inline std::uint32_t resolvePlayerActionStateOnEvent(std::uint32_t currentState,
+                                                     bool isAction2) noexcept {
+    if (playerStateIsDead(currentState)) return currentState;
+    return isAction2 ? kPlayerStateAction2 : kPlayerStateAction1;
+}
+
+struct PlayerDamageExeResult {
+    bool applied = false;
+    float scaledDamage = 0.0f;
+    float newHealth = 0.0f;
+    bool setType3EffectTimer = false;
+    float type3EffectTimerSeconds = 0.0f;
+    bool shouldTriggerDeath = false;
+};
+
+// Mirrors SPlayer::vtable[27] (0x004B5FE6..0x004B60FA, vt=0x005C43A0):
+//   - Returns early if invulnMode (0x47094f -> 0x43b390 -> 0x578c10) is non-zero.
+//   - Scales rawDamage / 2000.0f (and / 2.0f + 30.0f status timer when damageType == 3).
+//   - Subtracts from currentHealth and requests death if newHealth <= 0.0f and not already dead.
+inline PlayerDamageExeResult evaluatePlayerDamageFromExe(float currentHealth,
+                                                         float maxHealth,
+                                                         std::uint32_t currentState,
+                                                         float rawDamage,
+                                                         std::uint32_t damageType,
+                                                         bool invulnMode) noexcept {
+    PlayerDamageExeResult out{};
+    out.newHealth = currentHealth;
+    if (invulnMode) return out;
+    out.applied = true;
+    out.scaledDamage = scalePlayerDamageFromExe(rawDamage, damageType, maxHealth);
+    if (damageType == 3u) {
+        out.setType3EffectTimer = true;
+        out.type3EffectTimerSeconds = kPlayerType3EffectTimerSeconds;
+    }
+    out.newHealth = currentHealth - out.scaledDamage;
+    if (out.newHealth <= 0.0f && !playerStateIsDead(currentState)) {
+        out.shouldTriggerDeath = true;
+    }
+    return out;
+}
+
+struct PlayerHurtReactionExe {
+    bool applied = false;
+    std::uint32_t nextState = kPlayerStateUnhurt;
+    bool emitFlash = false;
+    FieldPlayerHurtFlashEvent flash{};
+    std::uint32_t painSoundSlot = 0u;
+};
+
+// Mirrors SPlayer::vtable[37] (0x004B669C..0x004B67DA, vt=0x005C43A0):
+//   - Dead players ignore hurt reaction.
+//   - Selects state 4 (>0.5), 5 (>0.25), or 6 (<=0.25).
+//   - When hurt sound is not already playing (!vtable[36]), emits screen flash
+//     (1.125f, 1.0f, 0.0f, 0.0f, 0.8f) and pain slot in {11, 12, 13}.
+inline PlayerHurtReactionExe evaluatePlayerHurtReactionFromExe(std::uint32_t currentState,
+                                                               float health,
+                                                               float maxHealth,
+                                                               bool wasHurtSoundPlaying,
+                                                               std::uint32_t randSample) noexcept {
+    PlayerHurtReactionExe out{};
+    out.nextState = currentState;
+    if (playerStateIsDead(currentState)) return out;
+    out.applied = true;
+    out.nextState = playerHurtStateFromHealth(health, maxHealth);
+    if (!wasHurtSoundPlaying) {
+        out.emitFlash = true;
+        out.flash.active = true;
+        out.flash.durationOrScale = kPlayerHurtFlashArg0;
+        out.flash.r = kPlayerHurtFlashR;
+        out.flash.g = kPlayerHurtFlashG;
+        out.flash.b = kPlayerHurtFlashB;
+        out.flash.alpha = kPlayerHurtFlashAlpha;
+        out.painSoundSlot = selectPlayerHurtSoundSlot(randSample);
+    }
+    return out;
+}
+
 // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask and
 // "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 

@@ -114,10 +114,48 @@ inline constexpr const char* kShrinkArcModelSection = "ModelFiles";
 inline constexpr const char* kShrinkArcModelGroup = "Weapons";
 inline constexpr const char* kShrinkArcModelName = "shrink_arc";
 inline constexpr std::uint16_t kShrinkDataOffset64Init = 2u;
+inline constexpr std::int32_t kShrinkRayAnimPlayingState = 1; // SDWShrink::vtable[16] (0x00465EBD)
 inline constexpr std::uint32_t kDinoBaitMaxCount = 3u;
 inline constexpr float kDinoBaitThrowDistance = 5.0f;
+inline constexpr std::uint32_t kDinoBaitSpawnMode = 2u;              // SDEDinoBait::vtable[13] (0x00441C9D)
+inline constexpr const char* kDinoBaitModelSection = "ModelFiles";   // SDEDinoBait::vtable[13] (0x00441D2D, 0x005F1E6C)
+inline constexpr const char* kDinoBaitModelGroup = "Equipment";      // SDEDinoBait::vtable[13] (0x00441D08, 0x005F1E60)
+inline constexpr const char* kDinoBaitModelName = "Bait";            // SDEDinoBait::vtable[13] (0x00441CE3, 0x005F1E58)
 inline constexpr const char* kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog";
 inline constexpr std::uint32_t kStasisMineEmptyMessageDurationMs = 5000u;
+inline constexpr std::uint32_t kStasisMineInitialState = 0u; // SDEStasisMine::vtable[13] (0x00442E14)
+inline constexpr float kStasisMineThrowDistance = 5.0f;      // SDEStasisMine::vtable[13] (0x00442E3E, 0x40a00000)
+
+// Mirrors SDWShrink::vtable[16] (0x00465EB2..0x00465ECD, vt=0x005C2350):
+// stops the weapon animation when isPlaying() (0x518750) returns 1.
+inline constexpr bool shouldStopShrinkRayAnimOnDeactivate(std::int32_t animPlayingState) noexcept {
+    return animPlayingState == kShrinkRayAnimPlayingState;
+}
+
+struct StasisMineDeployExeResult {
+    bool deployed = false;
+    std::uint32_t initialMineState = kStasisMineInitialState;
+    float throwDistance = 0.0f;
+    const char* emptyMessageKey = nullptr;
+    std::uint32_t emptyMessageDurationMs = 0u;
+};
+
+// Mirrors SDEStasisMine::vtable[13] (0x00442CFE..0x00442E3E, vt=0x005C1C78):
+// shows "screens.scr:itemuseddialog" for 5000 ms when count == 0; otherwise
+// decrements count, initializes mine state ([mine+0x1f0] = 0), and throws 5.0f forward.
+inline StasisMineDeployExeResult deployStasisMineExe(std::uint32_t& remainingCount) noexcept {
+    StasisMineDeployExeResult out{};
+    if (remainingCount == 0u) {
+        out.emptyMessageKey = kStasisMineEmptyMessageKey;
+        out.emptyMessageDurationMs = kStasisMineEmptyMessageDurationMs;
+        return out;
+    }
+    --remainingCount;
+    out.deployed = true;
+    out.initialMineState = kStasisMineInitialState;
+    out.throwDistance = kStasisMineThrowDistance;
+    return out;
+}
 inline constexpr const char* kRailTrailTexturePrefix = "rail_trail"; // 0x005F3FE8
 inline constexpr const char* kRailTrailActorName = "RailTrailTempActor"; // 0x005F3FF4
 inline constexpr std::uint32_t kRailTrailFrameDurationMs = 100u; // 0x64 at 0x0046456D

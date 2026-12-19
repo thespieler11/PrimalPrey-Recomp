@@ -5117,9 +5117,9 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!weaponRec.culledByDistance);
         FR_REQUIRE(weaponRec.voiceId != 0u);
 
-        FR_REQUIRE(pp::kPlayerSoundNames.size() == 12u);
+        FR_REQUIRE(pp::kPlayerSoundNames.size() == 14u);
         FR_REQUIRE(pp::kPlayerSoundNames.front() == "footstep01");
-        FR_REQUIRE(pp::kPlayerSoundNames.back() == "bone crunch");
+        FR_REQUIRE(pp::kPlayerSoundNames.back() == "player-pain03");
 
         FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Gastonia_f") == pp::kDinosaurExeIdGastonia);
         FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Utahraptor") == pp::kDinosaurExeIdUtahraptor);
@@ -5131,6 +5131,113 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("Lambeosaurus") == pp::kDinosaurExeIdLambeosaurus);
         FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("TRex_alpha") == pp::kDinosaurExeIdTRex);
         FR_REQUIRE(pp::resolveDinosaurExeSpeciesId("UnknownCreature") == pp::kDinosaurExeIdFallback);
+    }
+
+    // 58. SDWShrink::vtable[16] (0x00465E87), SDEStasisMine::vtable[13] (0x00442CFE..0x00442E3E),
+    //     SPlayer::vtable[27]/[37]/[38]/[39] (0x004B5FE6, 0x004B669C, 0x004B67EE, 0x004B6836).
+    {
+        FR_REQUIRE(pp::shouldStopShrinkRayAnimOnDeactivate(1));
+        FR_REQUIRE(!pp::shouldStopShrinkRayAnimOnDeactivate(0));
+        FR_REQUIRE(!pp::shouldStopShrinkRayAnimOnDeactivate(2));
+
+        std::uint32_t mineCount = 1u;
+        const auto deployed = pp::deployStasisMineExe(mineCount);
+        FR_REQUIRE(deployed.deployed);
+        FR_REQUIRE(mineCount == 0u);
+        FR_REQUIRE(deployed.initialMineState == pp::kStasisMineInitialState);
+        FR_REQUIRE(std::fabs(deployed.throwDistance - 5.0f) < 1e-6f);
+        FR_REQUIRE(deployed.emptyMessageKey == nullptr);
+
+        const auto emptyDeploy = pp::deployStasisMineExe(mineCount);
+        FR_REQUIRE(!emptyDeploy.deployed);
+        FR_REQUIRE(mineCount == 0u);
+        FR_REQUIRE(std::string_view(emptyDeploy.emptyMessageKey) == pp::kStasisMineEmptyMessageKey);
+        FR_REQUIRE(emptyDeploy.emptyMessageDurationMs == pp::kStasisMineEmptyMessageDurationMs);
+
+        // SPlayer::vtable[27]: invulnMode early-out, normal damage, type 3 halving + 30s timer, lethal trigger.
+        const auto godDmg = pp::evaluatePlayerDamageFromExe(
+            1.0f, 1.0f, pp::kPlayerStateUnhurt, 800.0f, 0u, true);
+        FR_REQUIRE(!godDmg.applied);
+        FR_REQUIRE(std::fabs(godDmg.newHealth - 1.0f) < 1e-6f);
+        FR_REQUIRE(!godDmg.shouldTriggerDeath);
+
+        const auto type3Dmg = pp::evaluatePlayerDamageFromExe(
+            1.0f, 1.0f, pp::kPlayerStateUnhurt, 800.0f, 3u, false);
+        FR_REQUIRE(type3Dmg.applied);
+        FR_REQUIRE(std::fabs(type3Dmg.scaledDamage - 0.2f) < 1e-6f);
+        FR_REQUIRE(std::fabs(type3Dmg.newHealth - 0.8f) < 1e-6f);
+        FR_REQUIRE(type3Dmg.setType3EffectTimer);
+        FR_REQUIRE(std::fabs(type3Dmg.type3EffectTimerSeconds - 30.0f) < 1e-6f);
+        FR_REQUIRE(!type3Dmg.shouldTriggerDeath);
+
+        const auto lethalDmg = pp::evaluatePlayerDamageFromExe(
+            0.25f, 1.0f, pp::kPlayerStateUnhurt, 800.0f, 0u, false);
+        FR_REQUIRE(lethalDmg.applied);
+        FR_REQUIRE(lethalDmg.newHealth <= 0.0f);
+        FR_REQUIRE(lethalDmg.shouldTriggerDeath);
+
+        const auto alreadyDeadDmg = pp::evaluatePlayerDamageFromExe(
+            0.0f, 1.0f, pp::kPlayerStateDeathDefault, 800.0f, 0u, false);
+        FR_REQUIRE(!alreadyDeadDmg.shouldTriggerDeath);
+
+        // SPlayer::vtable[37]: dead early-out, state 4/5/6, flash + pain slot suppressed while playing.
+        const auto deadHurt = pp::evaluatePlayerHurtReactionFromExe(
+            pp::kPlayerStateDeathAnim1, 0.0f, 1.0f, false, 0u);
+        FR_REQUIRE(!deadHurt.applied);
+        FR_REQUIRE(deadHurt.nextState == pp::kPlayerStateDeathAnim1);
+        FR_REQUIRE(!deadHurt.emitFlash);
+
+        const auto lightHurt = pp::evaluatePlayerHurtReactionFromExe(
+            pp::kPlayerStateUnhurt, 0.75f, 1.0f, false, 2u);
+        FR_REQUIRE(lightHurt.applied);
+        FR_REQUIRE(lightHurt.nextState == pp::kPlayerStateHurtLight);
+        FR_REQUIRE(lightHurt.emitFlash);
+        FR_REQUIRE(std::fabs(lightHurt.flash.durationOrScale - 1.125f) < 1e-6f);
+        FR_REQUIRE(std::fabs(lightHurt.flash.r - 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(lightHurt.flash.alpha - 0.8f) < 1e-6f);
+        FR_REQUIRE(lightHurt.painSoundSlot == 13u);
+
+        const auto suppressedHurt = pp::evaluatePlayerHurtReactionFromExe(
+            pp::kPlayerStateHurtLight, 0.40f, 1.0f, true, 1u);
+        FR_REQUIRE(suppressedHurt.applied);
+        FR_REQUIRE(suppressedHurt.nextState == pp::kPlayerStateHurtMedium);
+        FR_REQUIRE(!suppressedHurt.emitFlash);
+
+        // SPlayer::vtable[38]/[39]: action 1/2 transition only when alive.
+        FR_REQUIRE(pp::resolvePlayerActionStateOnEvent(pp::kPlayerStateUnhurt, false) == pp::kPlayerStateAction1);
+        FR_REQUIRE(pp::resolvePlayerActionStateOnEvent(pp::kPlayerStateUnhurt, true) == pp::kPlayerStateAction2);
+        FR_REQUIRE(pp::resolvePlayerActionStateOnEvent(pp::kPlayerStateDeathDefault, true) == pp::kPlayerStateDeathDefault);
+    }
+
+    // 59. PlayerSounds exact slot-to-name table (0x004B0B75..0x004B153C, .data 0x005FAC64..0x005FAE1C)
+    //     and SDEDinoBait::vtable[13] tail constants (0x00441C9D..0x00441D68).
+    {
+        FR_REQUIRE(pp::kPlayerSoundNames.size() == 14u);
+        FR_REQUIRE(pp::resolvePlayerSoundName(0u) == "footstep01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(1u) == "footstep02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(2u) == "footstep-water01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(3u) == "footstep-water02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(4u) == "footstep-mud01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(5u) == "footstep-mud02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(6u) == "footstep-stone01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(7u) == "footstep-stone02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(8u) == "player-in-quicksand");
+        FR_REQUIRE(pp::resolvePlayerSoundName(9u) == "player-death");
+        FR_REQUIRE(pp::resolvePlayerSoundName(10u) == "bone crunch");
+        FR_REQUIRE(pp::resolvePlayerSoundName(11u) == "player-pain01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(12u) == "player-pain02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(13u) == "player-pain03");
+        FR_REQUIRE(pp::resolvePlayerSoundName(14u).empty());
+
+        // Cross-check SPlayer::vtable[37] hurt pain slots {11, 12, 13} map to player-pain01..03.
+        FR_REQUIRE(pp::resolvePlayerSoundName(pp::selectPlayerHurtSoundSlot(0u)) == "player-pain01");
+        FR_REQUIRE(pp::resolvePlayerSoundName(pp::selectPlayerHurtSoundSlot(1u)) == "player-pain02");
+        FR_REQUIRE(pp::resolvePlayerSoundName(pp::selectPlayerHurtSoundSlot(2u)) == "player-pain03");
+
+        FR_REQUIRE(pp::kDinoBaitSpawnMode == 2u);
+        FR_REQUIRE(std::string_view(pp::kDinoBaitModelSection) == "ModelFiles");
+        FR_REQUIRE(std::string_view(pp::kDinoBaitModelGroup) == "Equipment");
+        FR_REQUIRE(std::string_view(pp::kDinoBaitModelName) == "Bait");
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
