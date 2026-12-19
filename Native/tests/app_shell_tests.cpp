@@ -1650,6 +1650,151 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
             CHECK(host.shutdown(false));
         }
 
+        // Focused corpus test: AppShellWin32Host + ShellAudioCueTracker across Missions.sss
+        // briefing, load failure/retry, pause settings revert, minimize/DPI/killfocus in
+        // Loading & TrophySummary, repeated restartHunt() with maxHistory=3, and teardown.
+        {
+            auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+                return static_cast<std::intptr_t>(
+                    (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+                    ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+            };
+            const std::string missionsStr = missionsPath.string();
+            const std::string targetId = catalog.front().selection.contractId;
+            const char* argvCue[] = {
+                "app_shell",
+                "--sss", missionsStr.c_str(),
+                "--contract", targetId.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto sr = host.startup(6, argvCue);
+            CHECK(sr.ok && !sr.exitEarly);
+            CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+            ShellAudioCueTracker cues;
+            cues.setMaxHistory(3);
+            cues.reset(host.driver());
+            auto noop = [](double, const FrameInputSnapshot&) {};
+
+            // 1. Enter Loading -> fail load #1 -> return to ContractBriefing with error surfaced.
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().failLoad("Corpus zone missing"));
+            const auto failStep1 = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto failCues1 = cues.collectAndRecord(host.driver(), failStep1.session);
+            CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+            CHECK(host.driver().loader().stage() == LoadStage::Failed);
+            CHECK(host.formatOverlaySummary().find("Corpus zone missing") != std::string::npos);
+            bool sawLoadFailed1 = false;
+            for (const auto& ev : failCues1) {
+                if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "Corpus zone missing") {
+                    sawLoadFailed1 = true;
+                }
+            }
+            CHECK(sawLoadFailed1);
+            CHECK(cues.history().size() <= 3);
+
+            // 2. Retry load -> WM_SIZE minimize/restore, WM_DPICHANGED, WM_KILLFOCUS during Loading.
+            CHECK(host.driver().activateMenuItemId("start_hunt"));
+            CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+            host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+            host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1280, 720));
+            (void)host.stepFrame(1.0 / 60.0, 0.002, noop);
+            CHECK(!host.isMinimized());
+
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+            host.dispatchWindowMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(144u | (144u << 16)), 0);
+            host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+            const auto minLoadRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            CHECK(host.isMinimized());
+            CHECK(!minLoadRep.displayResized); // minimize preserves pre-minimize DisplayConfig
+            CHECK(host.driver().controller().shell().display().width == 1280);
+            CHECK(host.driver().controller().shell().display().height == 720);
+            CHECK(minLoadRep.dpiChanged && minLoadRep.dpiX == 144);
+            CHECK(host.windowDpi() == 144);
+            CHECK(!host.windowPump().isFocused());
+            (void)cues.collectAndRecord(host.driver(), minLoadRep.session);
+            CHECK(cues.history().size() <= 3);
+
+            // Restore and advance to LiveHunt -> PauseMenu -> open dirty settings -> revert via close.
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1600, 900));
+            host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+            CHECK(host.driver().completeLoad());
+            CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+            CHECK(host.driver().openSettings());
+            const float origFov = host.driver().controller().shell().display().verticalFovDegrees;
+            host.driver().settingsModel().setVerticalFovDegrees(origFov + 12.0f);
+            CHECK(host.driver().settingsModel().isDirty());
+            const auto openSettingsRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            (void)cues.collectAndRecord(host.driver(), openSettingsRep.session);
+
+            RawFrameInput escDown{};
+            escDown.setKey(AppKey::Escape, true);
+            const auto revertRep = host.driver().advanceFrame(1.0 / 60.0, escDown, noop);
+            const auto revertCues = cues.collectAndRecord(host.driver(), revertRep);
+            CHECK(!host.driver().controller().isSettingsOpen());
+            CHECK(!host.driver().settingsModel().isDirty());
+            CHECK(approxEq(host.driver().controller().shell().display().verticalFovDegrees, origFov, 1e-4));
+            bool sawSettingsClosed = false;
+            for (const auto& ev : revertCues) {
+                if (ev.id == ShellAudioCueId::SettingsClosed) {
+                    sawSettingsClosed = true;
+                }
+            }
+            CHECK(sawSettingsClosed);
+            CHECK(cues.history().size() <= 3);
+
+            // 3. Repeated restartHunt() from PauseMenu & TrophySummary with maxHistory=3.
+            CHECK(host.driver().restartHunt("Corpus restart 1"));
+            const auto r1Rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto r1Cues = cues.collectAndRecord(host.driver(), r1Rep.session);
+            bool sawRestart1 = false;
+            for (const auto& ev : r1Cues) {
+                if (ev.id == ShellAudioCueId::HuntRestarted) {
+                    sawRestart1 = true;
+                }
+            }
+            CHECK(sawRestart1);
+            CHECK(cues.history().size() == 3);
+
+            CHECK(host.driver().completeLoad());
+            pp::HuntSummary hs{};
+            hs.missionId = targetId;
+            hs.status = pp::MissionStatus::Succeeded;
+            hs.earnedReward = 1500;
+            CHECK(host.driver().controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+            host.driver().controller().syncAfterExternalTransition();
+
+            // Minimize, DPI change, and kill focus while in TrophySummary.
+            host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+            host.dispatchWindowMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(120u | (120u << 16)), 0);
+            host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+            const auto trophyWinRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            CHECK(host.isMinimized());
+            CHECK(!trophyWinRep.displayResized);
+            CHECK(trophyWinRep.dpiChanged && trophyWinRep.prevDpi == 144 && trophyWinRep.dpiX == 120);
+            CHECK(!host.windowPump().isFocused());
+            CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+            (void)cues.collectAndRecord(host.driver(), trophyWinRep.session);
+
+            // Second restartHunt() from TrophySummary.
+            CHECK(host.driver().restartHunt("Corpus restart 2"));
+            const auto r2Rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+            const auto r2Cues = cues.collectAndRecord(host.driver(), r2Rep.session);
+            bool sawRestart2 = false;
+            for (const auto& ev : r2Cues) {
+                if (ev.id == ShellAudioCueId::HuntRestarted && ev.loadStage == LoadStage::ZoneGeometry) {
+                    sawRestart2 = true;
+                }
+            }
+            CHECK(sawRestart2);
+            CHECK(cues.history().size() == 3);
+            CHECK(host.shutdown(false));
+            CHECK(host.shouldQuit());
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 }
@@ -27519,6 +27664,104 @@ void testDistinctPauseCancelHoverAndPromptWheelEdgeCases() {
     }
 }
 
+void testWin32LifecycleDuringLoadTrophyAndRestartRing() {
+    using namespace pp::app;
+
+    auto packXY = [](std::int32_t x, std::int32_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+    };
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    AppShellWin32Host host;
+    ContractCatalogEntry c{};
+    c.selection.contractId = "lifecycle_ring_01";
+    c.selection.title = "Lifecycle Ring";
+    c.selection.zoneFile = "lr.zon";
+    host.driver().controller().setCatalog({c});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+
+    // Manual-load mode (autoBeginLoadOnEnter = false): repeated restartHunt() should not emit
+    // spurious LoadStageAdvanced when curLoadStage stays Idle, and maxHistory=2 must never overshoot.
+    host.driver().setAutoBeginLoadOnEnter(false);
+    ShellAudioCueTracker cues;
+    cues.setMaxHistory(2);
+    cues.reset(host.driver());
+
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+
+    // Single-axis WM_DPICHANGED (dpiX == 0, dpiY == 168), minimize, and WM_KILLFOCUS during Loading.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1440, 900));
+    host.dispatchWindowMessage(win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>(168u << 16), 0);
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    const auto loadRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    CHECK(host.isMinimized());
+    CHECK(loadRep.displayResized && loadRep.clientWidth == 1440 && loadRep.clientHeight == 900);
+    CHECK(loadRep.dpiChanged && loadRep.dpiX == 168 && loadRep.dpiY == 168);
+    CHECK(host.windowDpi() == 168);
+    CHECK(!host.windowPump().isFocused());
+    const auto loadCues = cues.collectAndRecord(host.driver(), loadRep.session);
+    CHECK(cues.history().size() == 1);
+    CHECK(loadCues.size() == 1 && loadCues[0].id == ShellAudioCueId::StateEnterLoading);
+
+    // Restore, complete load -> TrophySummary -> minimize/restore/DPI/killfocus -> restartHunt() twice.
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1920, 1080));
+    CHECK(!host.isMinimized());
+    const auto restoreRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    CHECK(restoreRep.displayResized && restoreRep.clientWidth == 1920 && restoreRep.clientHeight == 1080);
+    (void)cues.collectAndRecord(host.driver(), restoreRep.session);
+    CHECK(host.driver().completeLoad());
+    pp::HuntSummary hs{};
+    hs.missionId = "lifecycle_ring_01";
+    hs.status = pp::MissionStatus::Succeeded;
+    CHECK(host.driver().controller().shell().router().completeHunt(hs) == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+
+    host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    const auto trRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    CHECK(host.isMinimized());
+    CHECK(!trRep.displayResized); // minimize keeps 1920x1080
+    CHECK(host.driver().controller().shell().display().width == 1920);
+    CHECK(host.driver().controller().shell().display().height == 1080);
+    (void)cues.collectAndRecord(host.driver(), trRep.session);
+
+    // First restartHunt() from TrophySummary with autoBeginLoadOnEnter=false.
+    CHECK(host.driver().restartHunt("Manual restart 1"));
+    const auto r1Rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    const auto r1Cues = cues.collectAndRecord(host.driver(), r1Rep.session);
+    CHECK(r1Cues.size() == 2);
+    CHECK(r1Cues[0].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(r1Cues[1].id == ShellAudioCueId::HuntRestarted);
+    CHECK(r1Cues[1].loadStage == LoadStage::Idle);
+    CHECK(cues.history().size() == 2);
+
+    // Restart rejected while already in Loading.
+    CHECK(!host.driver().restartHunt("Should fail in Loading"));
+
+    // Second restartHunt() from PauseMenu with autoBeginLoadOnEnter=true.
+    host.driver().setAutoBeginLoadOnEnter(true);
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    const auto pRep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    (void)cues.collectAndRecord(host.driver(), pRep.session);
+
+    CHECK(host.driver().restartHunt("Auto restart 2"));
+    const auto r2Rep = host.stepFrame(1.0 / 60.0, 0.002, noop);
+    const auto r2Cues = cues.collectAndRecord(host.driver(), r2Rep.session);
+    CHECK(r2Cues.size() == 3);
+    CHECK(r2Cues[0].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(r2Cues[1].id == ShellAudioCueId::HuntRestarted);
+    CHECK(r2Cues[2].id == ShellAudioCueId::LoadStageAdvanced);
+    CHECK(cues.history().size() == 2);
+    CHECK(cues.history()[0].id == ShellAudioCueId::HuntRestarted);
+    CHECK(cues.history()[1].id == ShellAudioCueId::LoadStageAdvanced);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -27822,6 +28065,7 @@ int main(int argc, char** argv) {
             testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni();
             testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload();
             testDistinctPauseCancelHoverAndPromptWheelEdgeCases();
+            testWin32LifecycleDuringLoadTrophyAndRestartRing();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

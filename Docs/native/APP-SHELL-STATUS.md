@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5821` (`Run-AppShell.ps1 -Action build -Num 5821`): `Exit=0`, `13.43s`.
-- Full CTest `5822` (`Run-AppShell.ps1 -Action test -Num 5822`): `Exit=0`, `81/81` tests passed (`100%`, `20.49s` elapsed / `20.42s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5826` (`Run-AppShell.ps1 -Action build -Num 5826`): `Exit=0`, `13.44s`.
+- Full CTest `5827` (`Run-AppShell.ps1 -Action test -Num 5827`): `Exit=0`, `81/81` tests passed (`100%`, `21.04s` elapsed / `20.97s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `app_shell_win32_host.hpp` and `win32_window_pump.hpp` when `WM_SIZE` minimize/restore, `WM_DPICHANGED`, and `WM_KILLFOCUS` occur during `Loading` or `TrophySummary`.
-2. Audit `shell_audio_cue_bridge.hpp` and `loading_coordinator.hpp` when `restartHunt()` is triggered repeatedly from `TrophySummary` or `PauseMenu` with a custom `maxHistory` ring size.
-3. Add a focused corpus test exercising `AppShellWin32Host` + `ShellAudioCueTracker` across `Missions.sss` briefing, load failure/retry, pause settings revert, and trophy summary teardown.
+1. Audit `field_session_bridge.hpp` when `WM_SIZE` minimize/restore and `WM_KILLFOCUS` occur mid-frame during a multi-step 240 Hz `LiveHunt` transition to `TrophySummary`.
+2. Audit `shell_host_entry.hpp` and `app_settings.hpp` for duplicate CLI flags combined with `--preset` and `--settings` paths containing trailing whitespace or mixed slashes.
+3. Add a focused corpus test exercising `ShellHostSession` + `FrameLimiter` + `AppShellWin32Host` 144/240 Hz budget breakdown stats across `Missions.sss` briefing, `Loading`, `LiveHunt`, and `TrophySummary`.
