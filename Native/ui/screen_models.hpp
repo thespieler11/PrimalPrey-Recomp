@@ -1832,14 +1832,19 @@ inline ScreenViewModel buildControlsDiffView(
         if (key.empty()) {
             continue;
         }
-        if (!diff.baseBind.has_value() && !diff.otherBind.has_value()) {
+        const std::string baseText =
+            diff.baseBind.has_value() ? detail::formatControlBindSummary(*diff.baseBind)
+                                      : std::string{};
+        const std::string otherText =
+            diff.otherBind.has_value() ? detail::formatControlBindSummary(*diff.otherBind)
+                                       : std::string{};
+        if (baseText.empty() && otherText.empty()) {
             continue;
         }
         ScreenRow row;
         row.id.assign(key);
         row.title.assign(key);
         if (!diff.baseBind.has_value() && diff.otherBind.has_value()) {
-            const std::string otherText = detail::formatControlBindSummary(*diff.otherBind);
             row.badge = "Added";
             row.subtitle = "<unbound> -> " + otherText;
             row.value = otherText;
@@ -1850,7 +1855,6 @@ inline ScreenViewModel buildControlsDiffView(
             }
             ++addedCount;
         } else if (diff.baseBind.has_value() && !diff.otherBind.has_value()) {
-            const std::string baseText = detail::formatControlBindSummary(*diff.baseBind);
             row.badge = "Removed";
             row.subtitle = baseText + " -> <unbound>";
             row.value = baseText;
@@ -1861,20 +1865,12 @@ inline ScreenViewModel buildControlsDiffView(
             }
             ++removedCount;
         } else {
-            const std::string baseText =
-                diff.baseBind.has_value() ? detail::formatControlBindSummary(*diff.baseBind)
-                                          : std::string{};
-            const std::string otherText =
-                diff.otherBind.has_value() ? detail::formatControlBindSummary(*diff.otherBind)
-                                           : std::string{};
             row.badge = "Changed";
-            row.subtitle = baseText + " -> " + otherText;
+            row.subtitle = (baseText.empty() ? std::string("<unbound>") : baseText) + " -> " +
+                           (otherText.empty() ? std::string("<unbound>") : otherText);
             row.value = otherText;
-            std::string_view label;
-            if (diff.otherBind.has_value()) {
-                label = detail::findControlLabelForBind(*diff.otherBind);
-            }
-            if (label.empty() && diff.baseBind.has_value()) {
+            std::string_view label = detail::findControlLabelForBind(*diff.otherBind);
+            if (label.empty()) {
                 label = detail::findControlLabelForBind(*diff.baseBind);
             }
             if (!label.empty()) {
@@ -1922,12 +1918,6 @@ inline ScreenViewModel buildLayoutsDiffView(
         if (target.empty()) {
             continue;
         }
-        if (!diff.baseLayout.has_value() && !diff.otherLayout.has_value()) {
-            continue;
-        }
-        ScreenRow row;
-        row.id.assign(target);
-        row.title.assign(target);
         auto formatLayout = [](const ActiveLayoutDirective& l) {
             const std::string_view mode = trimAscii(l.mode);
             const std::string_view ref = trimAscii(l.screenRef);
@@ -1939,25 +1929,30 @@ inline ScreenViewModel buildLayoutsDiffView(
             }
             return std::string(mode) + " " + std::string(ref);
         };
+        const std::string baseText =
+            diff.baseLayout.has_value() ? formatLayout(*diff.baseLayout) : std::string{};
+        const std::string otherText =
+            diff.otherLayout.has_value() ? formatLayout(*diff.otherLayout) : std::string{};
+        if (baseText.empty() && otherText.empty()) {
+            continue;
+        }
+        ScreenRow row;
+        row.id.assign(target);
+        row.title.assign(target);
         if (!diff.baseLayout.has_value() && diff.otherLayout.has_value()) {
-            const std::string otherText = formatLayout(*diff.otherLayout);
             row.badge = "Added";
             row.subtitle = "<unset> -> " + otherText;
             row.value = otherText;
             ++addedCount;
         } else if (diff.baseLayout.has_value() && !diff.otherLayout.has_value()) {
-            const std::string baseText = formatLayout(*diff.baseLayout);
             row.badge = "Removed";
             row.subtitle = baseText + " -> <unset>";
             row.value = baseText;
             ++removedCount;
         } else {
-            const std::string baseText =
-                diff.baseLayout.has_value() ? formatLayout(*diff.baseLayout) : std::string{};
-            const std::string otherText =
-                diff.otherLayout.has_value() ? formatLayout(*diff.otherLayout) : std::string{};
             row.badge = "Changed";
-            row.subtitle = baseText + " -> " + otherText;
+            row.subtitle = (baseText.empty() ? std::string("<unset>") : baseText) + " -> " +
+                           (otherText.empty() ? std::string("<unset>") : otherText);
             row.value = otherText;
             ++changedCount;
         }

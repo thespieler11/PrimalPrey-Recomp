@@ -17601,6 +17601,77 @@ void testScreenModelsBlankBindsAndNulloptDiffParity() {
                 "nullopt-diff-parity: summary diff excludes all both-nullopt entries");
 }
 
+void testScreenModelsBlankBindAndLayoutDiffs() {
+    using namespace pp::ui;
+
+    ControlBindDiffEntry bothBlankBind;
+    bothBlankBind.key = "space";
+    bothBlankBind.baseBind = ActiveControlBind{"space", "   ", ""};
+    bothBlankBind.otherBind = ActiveControlBind{"space", "", "\t"};
+
+    ControlBindDiffEntry changedToBlankBind;
+    changedToBlankBind.key = "r";
+    changedToBlankBind.baseBind = ActiveControlBind{"r", "reload", ""};
+    changedToBlankBind.otherBind = ActiveControlBind{"r", "   ", ""};
+
+    ControlBindDiffEntry changedFromBlankBind;
+    changedFromBlankBind.key = "c";
+    changedFromBlankBind.baseBind = ActiveControlBind{"c", "", " "};
+    changedFromBlankBind.otherBind = ActiveControlBind{"c", "crouch", ""};
+
+    const ScreenViewModel bindVm =
+        buildControlsDiffView({bothBlankBind, changedToBlankBind, changedFromBlankBind});
+    pp::require(bindVm.rows.size() == 2u && bindVm.findRow("space") == nullptr,
+                "blank-diff: controls diff skips both-blank bind entry");
+    const ScreenRow* rRow = bindVm.findRow("r");
+    const ScreenRow* cRow = bindVm.findRow("c");
+    pp::require(rRow != nullptr && rRow->subtitle == "reload -> <unbound>" &&
+                    rRow->tooltip == "Reload Weapon",
+                "blank-diff: controls diff renders <unbound> for blank otherBind");
+    pp::require(cRow != nullptr && cRow->subtitle == "<unbound> -> crouch" &&
+                    cRow->tooltip == "Crouch",
+                "blank-diff: controls diff renders <unbound> for blank baseBind");
+
+    LayoutDiffEntry bothBlankLayout;
+    bothBlankLayout.target = "screen:blank";
+    bothBlankLayout.baseLayout = ActiveLayoutDirective{"   ", "screen:blank", ""};
+    bothBlankLayout.otherLayout = ActiveLayoutDirective{"", "screen:blank", "  "};
+
+    LayoutDiffEntry changedToBlankLayout;
+    changedToBlankLayout.target = "screen:mainmenu";
+    changedToBlankLayout.baseLayout =
+        ActiveLayoutDirective{"s", "screen:mainmenu", "mainmenu.scr"};
+    changedToBlankLayout.otherLayout =
+        ActiveLayoutDirective{" ", "screen:mainmenu", "  "};
+
+    LayoutDiffEntry changedFromBlankLayout;
+    changedFromBlankLayout.target = "screen:credit_screen";
+    changedFromBlankLayout.baseLayout =
+        ActiveLayoutDirective{"", "screen:credit_screen", "   "};
+    changedFromBlankLayout.otherLayout =
+        ActiveLayoutDirective{"s", "screen:credit_screen", "screens.scr:credits"};
+
+    const ScreenViewModel layoutVm =
+        buildLayoutsDiffView({bothBlankLayout, changedToBlankLayout, changedFromBlankLayout});
+    pp::require(layoutVm.rows.size() == 2u && layoutVm.findRow("screen:blank") == nullptr,
+                "blank-diff: layouts diff skips both-blank layout entry");
+    const ScreenRow* mainRow = layoutVm.findRow("screen:mainmenu");
+    const ScreenRow* credRow = layoutVm.findRow("screen:credit_screen");
+    pp::require(mainRow != nullptr && mainRow->subtitle == "s mainmenu.scr -> <unset>",
+                "blank-diff: layouts diff renders <unset> for blank otherLayout");
+    pp::require(credRow != nullptr && credRow->subtitle == "<unset> -> s screens.scr:credits",
+                "blank-diff: layouts diff renders <unset> for blank baseLayout");
+
+    const ScreenViewModel summaryVm = buildConfigDiffSummaryView(
+        {},
+        {bothBlankBind, changedToBlankBind, changedFromBlankBind},
+        {bothBlankLayout, changedToBlankLayout, changedFromBlankLayout});
+    pp::require(summaryVm.rows.size() == 4u &&
+                    summaryVm.summaryLines[0] == "Total: 4" &&
+                    summaryVm.summaryLines[1] == "Settings: 0, Binds: 2, Layouts: 2",
+                "blank-diff: summary diff counts exclude both-blank binds and layouts");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -17761,6 +17832,7 @@ int main(int argc, char** argv) {
         testScreenModelsIdTrimAndDiffFormatParity();
         testScreenModelsControlDiffAndStoreLockReasonParity();
         testScreenModelsBlankBindsAndNulloptDiffParity();
+        testScreenModelsBlankBindAndLayoutDiffs();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
