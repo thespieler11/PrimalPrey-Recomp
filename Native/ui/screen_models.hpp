@@ -1909,4 +1909,88 @@ inline ScreenViewModel buildConfigDiffSummaryView(
     return vm;
 }
 
+struct ConfigBackupInfo {
+    std::string name;
+    std::size_t activeSettingCount = 0;
+    std::size_t activeBindCount = 0;
+    std::size_t activeLayoutCount = 0;
+    std::size_t commentCount = 0;
+    bool valid = true;
+    std::string error;
+};
+
+// Renderer-agnostic view model listing saved config backups inside the sandbox.
+inline ScreenViewModel buildConfigBackupsView(
+    const std::vector<ConfigBackupInfo>& backups,
+    std::string_view title = "Config Backups") {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "config_backups";
+    vm.title = hasNonWhitespace(title) ? std::string(title)
+                                       : std::string("Config Backups");
+
+    std::size_t validCount = 0u;
+    std::size_t corruptCount = 0u;
+
+    for (const auto& info : backups) {
+        if (!hasNonWhitespace(info.name)) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = info.name;
+        row.title = info.name;
+        if (info.valid) {
+            row.badge = "Valid";
+            row.subtitle = std::to_string(info.activeSettingCount) + " set, " +
+                           std::to_string(info.activeBindCount) + " bind, " +
+                           std::to_string(info.activeLayoutCount) + " layout";
+            if (info.commentCount > 0u) {
+                row.subtitle += ", " + std::to_string(info.commentCount) + " comment";
+            }
+            row.value = info.name + ".cfg";
+            ++validCount;
+        } else {
+            row.badge = "Corrupt";
+            row.subtitle = hasNonWhitespace(info.error) ? info.error : "Invalid config backup";
+            row.value = info.name + ".cfg";
+            row.locked = true;
+            row.lockReason = row.subtitle;
+            ++corruptCount;
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Backups: " + std::to_string(vm.rows.size()));
+    if (corruptCount > 0u) {
+        vm.summaryLines.push_back("Valid: " + std::to_string(validCount) +
+                                  ", Corrupt: " + std::to_string(corruptCount));
+    }
+
+    const bool hasBackups = !vm.rows.empty();
+    const bool hasValid = validCount > 0u;
+    vm.actions.push_back({"backup_config", "New Backup", true, std::nullopt, {},
+                          "Save a validated snapshot of config.cfg"});
+    vm.actions.push_back({"restore_config", "Restore", hasValid, std::nullopt,
+                          hasValid ? "" : "No valid backup available",
+                          "Restore config.cfg from a saved backup"});
+    vm.actions.push_back({"merge_config_backup", "Merge", hasValid, std::nullopt,
+                          hasValid ? "" : "No valid backup available",
+                          "Merge records from a saved backup into config.cfg"});
+    vm.actions.push_back({"copy_config_backup", "Copy", hasValid, std::nullopt,
+                          hasValid ? "" : "No valid backup available",
+                          "Copy a saved config backup"});
+    vm.actions.push_back({"rename_config_backup", "Rename", hasValid, std::nullopt,
+                          hasValid ? "" : "No valid backup available",
+                          "Rename a saved config backup"});
+    vm.actions.push_back({"delete_config_backup", "Delete", hasBackups, std::nullopt,
+                          hasBackups ? "" : "No backups to delete",
+                          "Delete a saved config backup"});
+    vm.actions.push_back({"clear_config_backups", "Clear All", hasBackups, std::nullopt,
+                          hasBackups ? "" : "No backups to clear",
+                          "Delete all saved config backups"});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
+    return vm;
+}
+
 } // namespace pp::ui

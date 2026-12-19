@@ -1068,6 +1068,125 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns true if config_backups/<snapshotName>.cfg exists as a regular file.
+    bool configBackupExists(std::string_view snapshotName) const {
+        if (!hasNonWhitespace(snapshotName)) {
+            return false;
+        }
+        try {
+            return store_.configBackupExists(snapshotName);
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+
+    // Copies config_backups/<sourceName>.cfg to config_backups/<destName>.cfg after validation.
+    TransitionResult copyConfigBackup(std::string_view sourceName,
+                                      std::string_view destName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(sourceName)) {
+            return failAndTrace(cur, cur, "copy_config_backup", sourceName,
+                                "source backup name must not be empty");
+        }
+        if (!hasNonWhitespace(destName)) {
+            return failAndTrace(cur, cur, "copy_config_backup", destName,
+                                "destination backup name must not be empty");
+        }
+        bool copied = false;
+        try {
+            copied = store_.copyConfigBackup(sourceName, destName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "copy_config_backup", destName, ex.what());
+        }
+        if (!copied) {
+            return failAndTrace(cur, cur, "copy_config_backup", sourceName,
+                                "config backup not found: " + std::string(sourceName));
+        }
+        lastStatus_ = "Copied config backup " + std::string(sourceName) + " to " +
+                      std::string(destName);
+        recordTrace(cur, cur, "copy_config_backup", destName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Renames config_backups/<oldName>.cfg to config_backups/<newName>.cfg after validation.
+    TransitionResult renameConfigBackup(std::string_view oldName,
+                                        std::string_view newName) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(oldName)) {
+            return failAndTrace(cur, cur, "rename_config_backup", oldName,
+                                "old backup name must not be empty");
+        }
+        if (!hasNonWhitespace(newName)) {
+            return failAndTrace(cur, cur, "rename_config_backup", newName,
+                                "new backup name must not be empty");
+        }
+        bool renamed = false;
+        try {
+            renamed = store_.renameConfigBackup(oldName, newName);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "rename_config_backup", newName, ex.what());
+        }
+        if (!renamed) {
+            return failAndTrace(cur, cur, "rename_config_backup", oldName,
+                                "config backup not found: " + std::string(oldName));
+        }
+        lastStatus_ = "Renamed config backup " + std::string(oldName) + " to " +
+                      std::string(newName);
+        recordTrace(cur, cur, "rename_config_backup", newName, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Deletes all regular *.cfg files under config_backups/ while leaving other files intact.
+    TransitionResult clearConfigBackups() {
+        const ScreenId cur = flow_.currentScreen();
+        std::size_t removed = 0;
+        try {
+            removed = store_.clearConfigBackups();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "clear_config_backups", {}, ex.what());
+        }
+        lastStatus_ = removed == 0u ? "No config backups to clear"
+                                    : ("Cleared " + std::to_string(removed) +
+                                       " config backup(s)");
+        recordTrace(cur, cur, "clear_config_backups", std::to_string(removed), true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Builds a renderer-agnostic view model listing all saved config backups and
+    // their summary counts. Corrupt backups are reported cleanly without throwing.
+    ScreenViewModel buildConfigBackupsViewModel(
+        std::string_view title = "Config Backups") const {
+        std::vector<ConfigBackupInfo> items;
+        std::vector<std::string> names;
+        try {
+            names = store_.listConfigBackups();
+        } catch (const std::exception&) {
+            names.clear();
+        }
+        items.reserve(names.size());
+        for (const auto& name : names) {
+            ConfigBackupInfo info;
+            info.name = name;
+            try {
+                auto loaded = store_.loadConfigBackup(name);
+                if (!loaded.has_value()) {
+                    continue;
+                }
+                const auto sum = loaded->summary();
+                info.activeSettingCount = sum.activeSettingCount;
+                info.activeBindCount = sum.activeBindCount;
+                info.activeLayoutCount = sum.activeLayoutCount;
+                info.commentCount = sum.commentCount;
+                info.valid = true;
+            } catch (const std::exception& ex) {
+                info.valid = false;
+                info.error = ex.what();
+            }
+            items.push_back(std::move(info));
+        }
+        return buildConfigBackupsView(items, title);
+    }
+
     // Builds a unified diff view model comparing sandbox config.cfg against a saved backup.
     // Returns std::nullopt if the backup is missing, invalid, or unreadable.
     std::optional<ScreenViewModel> buildConfigBackupDiffViewModel(
@@ -2644,6 +2763,67 @@ public:
             }
             if (actionId == "clear_layouts") {
                 return clearLayoutDirectives();
+            }
+            if (actionId == "backup_config") {
+                return backupConfig(payload);
+            }
+            if (actionId == "restore_config") {
+                return restoreConfig(payload);
+            }
+            if (actionId == "delete_config_backup") {
+                return deleteConfigBackup(payload);
+            }
+            if (actionId == "copy_config_backup") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<sourceName>=<destName>' payload for copy_config_backup");
+                }
+                const std::string_view srcName = payload.substr(0, eq);
+                const std::string_view dstName = payload.substr(eq + 1);
+                if (!hasNonWhitespace(srcName) || !hasNonWhitespace(dstName)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<sourceName>=<destName>' payload for copy_config_backup");
+                }
+                return copyConfigBackup(srcName, dstName);
+            }
+            if (actionId == "rename_config_backup") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldName>=<newName>' payload for rename_config_backup");
+                }
+                const std::string_view oldName = payload.substr(0, eq);
+                const std::string_view newName = payload.substr(eq + 1);
+                if (!hasNonWhitespace(oldName) || !hasNonWhitespace(newName)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<oldName>=<newName>' payload for rename_config_backup");
+                }
+                return renameConfigBackup(oldName, newName);
+            }
+            if (actionId == "merge_config_backup") {
+                const std::size_t pipe = payload.find('|');
+                const std::string_view name =
+                    pipe == std::string_view::npos ? payload : payload.substr(0, pipe);
+                const std::string_view mode =
+                    pipe == std::string_view::npos ? std::string_view{} : payload.substr(pipe + 1);
+                if (!hasNonWhitespace(name)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "backup name must not be empty");
+                }
+                if (!mode.empty() && mode != "overwrite" && mode != "keep") {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "unknown merge_config_backup mode: " + std::string(mode));
+                }
+                const bool overwriteExisting = (mode != "keep");
+                return mergeConfigFromBackup(name, overwriteExisting);
+            }
+            if (actionId == "clear_config_backups") {
+                return clearConfigBackups();
             }
         }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {

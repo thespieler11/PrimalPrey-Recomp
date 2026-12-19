@@ -2663,6 +2663,72 @@ public:
         return root_.removeFileIfExists(root_.resolveNested({kConfigBackupsDirName, fileName}));
     }
 
+    bool configBackupExists(std::string_view snapshotName) const {
+        const std::string fileName = configBackupFileName(snapshotName);
+        const auto target = root_.resolveNested({kConfigBackupsDirName, fileName});
+        std::error_code ec;
+        return std::filesystem::is_regular_file(target, ec) && !ec;
+    }
+
+    // Copies config_backups/<sourceName>.cfg to config_backups/<destName>.cfg after
+    // validating both names and the source script syntax. Returns false if source
+    // does not exist.
+    bool copyConfigBackup(std::string_view sourceName, std::string_view destName) const {
+        const std::string srcFile = configBackupFileName(sourceName);
+        const std::string dstFile = configBackupFileName(destName);
+        auto text = root_.readTextFileIfExists(root_.resolveNested({kConfigBackupsDirName, srcFile}));
+        if (!text) {
+            return false;
+        }
+        const SaveScript parsed = parseSaveScript(*text);
+        const std::string serialized = serializeSaveScript(parsed);
+        const auto target = root_.resolveNested({kConfigBackupsDirName, dstFile});
+        std::error_code ec;
+        if (std::filesystem::is_directory(target, ec) && !ec) {
+            throw std::runtime_error("config backup target is a directory: " + dstFile);
+        }
+        root_.writeTextFileAtomic(target, serialized);
+        return true;
+    }
+
+    // Renames config_backups/<oldName>.cfg to config_backups/<newName>.cfg after
+    // validating both names and the source script syntax. Returns false if source
+    // does not exist. If oldName == newName and exists, returns true after validating.
+    bool renameConfigBackup(std::string_view oldName, std::string_view newName) const {
+        const std::string oldFile = configBackupFileName(oldName);
+        const std::string newFile = configBackupFileName(newName);
+        auto text = root_.readTextFileIfExists(root_.resolveNested({kConfigBackupsDirName, oldFile}));
+        if (!text) {
+            return false;
+        }
+        const SaveScript parsed = parseSaveScript(*text);
+        const std::string serialized = serializeSaveScript(parsed);
+        if (oldFile == newFile) {
+            return true;
+        }
+        const auto target = root_.resolveNested({kConfigBackupsDirName, newFile});
+        std::error_code ec;
+        if (std::filesystem::is_directory(target, ec) && !ec) {
+            throw std::runtime_error("config backup target is a directory: " + newFile);
+        }
+        root_.writeTextFileAtomic(target, serialized);
+        root_.removeFileIfExists(root_.resolveNested({kConfigBackupsDirName, oldFile}));
+        return true;
+    }
+
+    // Removes all regular *.cfg backup files inside config_backups/ while leaving
+    // subdirectories and non-.cfg files untouched. Returns the number deleted.
+    std::size_t clearConfigBackups() const {
+        const auto names = listConfigBackups();
+        std::size_t removed = 0;
+        for (const auto& name : names) {
+            if (deleteConfigBackup(name)) {
+                ++removed;
+            }
+        }
+        return removed;
+    }
+
     std::vector<std::string> listProfiles() const {
         const auto profilesDir = root_.resolveChild("profiles");
         std::vector<std::string> names;

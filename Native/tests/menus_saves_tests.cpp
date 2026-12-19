@@ -9713,6 +9713,142 @@ void testConfigBackupsAndRestore() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testConfigBackupManagementAndDispatchActions() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const auto tmpDir = std::filesystem::temp_directory_path() / "pp_menus_saves_cfg_backup_mgr";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir);
+
+    const auto root = SandboxRoot::fromPath(tmpDir);
+    SandboxProfileStore store(root);
+    const CareerCatalog catalog =
+        CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // 1. Empty backup state & view model.
+    pp::require(!ctrl.configBackupExists("alpha") &&
+                    !store.copyConfigBackup("alpha", "beta") &&
+                    !store.renameConfigBackup("alpha", "beta") &&
+                    store.clearConfigBackups() == 0u,
+                "empty backup store reports missing and clears 0");
+    const auto emptyVm = ctrl.buildConfigBackupsViewModel();
+    pp::require(emptyVm.screenKey == "config_backups" &&
+                    emptyVm.rows.empty() &&
+                    emptyVm.summaryLines.size() == 1u &&
+                    emptyVm.summaryLines[0] == "Backups: 0",
+                "empty buildConfigBackupsViewModel shape");
+    pp::require(emptyVm.findAction("backup_config") && emptyVm.findAction("backup_config")->enabled &&
+                    emptyVm.findAction("restore_config") && !emptyVm.findAction("restore_config")->enabled &&
+                    emptyVm.findAction("clear_config_backups") && !emptyVm.findAction("clear_config_backups")->enabled,
+                "empty backup view disables restore/clear actions");
+
+    // 2. Seed config.cfg and create backups via dispatchAction.
+    GameConfig cfg;
+    cfg.script = pp::parseSaveScript(
+        "-- base comment\n"
+        "set cl_fov 75\n"
+        "bind space \"+jump\" \"\"\n"
+        "layout s screen:mainmenu mainmenu.scr\n");
+    store.saveConfig(cfg);
+
+    pp::require(ctrl.dispatchAction("backup_config", "base").ok &&
+                    ctrl.configBackupExists("base"),
+                "dispatchAction backup_config creates base backup");
+    pp::require(ctrl.dispatchAction("copy_config_backup", "base=copy1").ok &&
+                    ctrl.configBackupExists("copy1"),
+                "dispatchAction copy_config_backup duplicates backup");
+    pp::require(ctrl.dispatchAction("rename_config_backup", "copy1=renamed").ok &&
+                    !ctrl.configBackupExists("copy1") &&
+                    ctrl.configBackupExists("renamed"),
+                "dispatchAction rename_config_backup moves backup");
+
+    // Self-rename validates and succeeds cleanly.
+    pp::require(ctrl.renameConfigBackup("renamed", "renamed").ok &&
+                    ctrl.configBackupExists("renamed"),
+                "self-rename preserves backup");
+
+    // Bad dispatch payloads fail cleanly.
+    pp::require(!ctrl.dispatchAction("copy_config_backup", "no_equals").ok &&
+                    !ctrl.dispatchAction("copy_config_backup", " =dst").ok &&
+                    !ctrl.dispatchAction("rename_config_backup", "old= ").ok &&
+                    !ctrl.dispatchAction("merge_config_backup", "base|bogus").ok &&
+                    !ctrl.dispatchAction("merge_config_backup", " ").ok,
+                "dispatchAction rejects malformed backup payloads");
+
+    // 3. Merge from backup with keep vs overwrite modes via dispatchAction.
+    GameConfig live;
+    live.script = pp::parseSaveScript(
+        "set cl_fov 90\n"
+        "set cl_hud 1\n");
+    store.saveConfig(live);
+    pp::require(ctrl.dispatchAction("merge_config_backup", "base|keep").ok,
+                "dispatchAction merge_config_backup keep mode succeeds");
+    auto afterKeep = store.loadConfig();
+    pp::require(getLastSetValue(afterKeep.script, "cl_fov") == "90" &&
+                    getLastSetValue(afterKeep.script, "cl_hud") == "1" &&
+                    getLastBindRecord(afterKeep.script, "space").has_value() &&
+                    getLastLayoutRecord(afterKeep.script, "screen:mainmenu").has_value(),
+                "keep mode preserves live cl_fov and merges missing bind/layout");
+    pp::require(ctrl.dispatchAction("merge_config_backup", "base|overwrite").ok,
+                "dispatchAction merge_config_backup overwrite mode succeeds");
+    auto afterOverwrite = store.loadConfig();
+    pp::require(getLastSetValue(afterOverwrite.script, "cl_fov") == "75",
+                "overwrite mode updates live cl_fov from backup");
+
+    // 4. Corrupt backup + non-.cfg file + subdirectory handling.
+    const auto backupsDir = root.resolveChild(kConfigBackupsDirName);
+    root.writeTextFileAtomic(root.resolveNested({kConfigBackupsDirName, "corrupt.cfg"}),
+                             "set \"unterminated\n");
+    root.writeTextFileAtomic(root.resolveNested({kConfigBackupsDirName, "notes.txt"}),
+                             "keep me\n");
+    std::filesystem::create_directories(root.resolveNested({kConfigBackupsDirName, "dir_target.cfg"}));
+
+    pp::require(!ctrl.copyConfigBackup("corrupt", "copy_bad").ok &&
+                    !ctrl.configBackupExists("copy_bad") &&
+                    !ctrl.renameConfigBackup("corrupt", "ren_bad").ok &&
+                    !ctrl.copyConfigBackup("base", "dir_target").ok &&
+                    !ctrl.renameConfigBackup("base", "dir_target").ok,
+                "copy/rename reject corrupt source and directory destination");
+
+    const auto vm = ctrl.buildConfigBackupsViewModel("Saved Backups");
+    pp::require(vm.title == "Saved Backups" &&
+                    vm.rows.size() == 3u &&
+                    vm.summaryLines.size() == 2u &&
+                    vm.summaryLines[0] == "Backups: 3" &&
+                    vm.summaryLines[1] == "Valid: 2, Corrupt: 1",
+                "buildConfigBackupsViewModel reports valid and corrupt backups");
+    const ScreenRow* corruptRow = vm.findRow("corrupt");
+    const ScreenRow* baseRow = vm.findRow("base");
+    pp::require(corruptRow != nullptr && corruptRow->badge == "Corrupt" && corruptRow->locked &&
+                    baseRow != nullptr && baseRow->badge == "Valid" &&
+                    baseRow->subtitle == "1 set, 1 bind, 1 layout, 1 comment",
+                "backup rows expose accurate badges, locking, and summary counts");
+
+    // 5. Restore, delete, and clear via dispatchAction leave notes.txt and dir_target.cfg intact.
+    pp::require(ctrl.dispatchAction("restore_config", "base").ok &&
+                    ctrl.dispatchAction("delete_config_backup", "renamed").ok &&
+                    !ctrl.configBackupExists("renamed"),
+                "dispatchAction restore_config and delete_config_backup succeed");
+    pp::require(ctrl.dispatchAction("clear_config_backups").ok &&
+                    store.listConfigBackups().empty() &&
+                    std::filesystem::is_regular_file(backupsDir / "notes.txt") &&
+                    std::filesystem::is_directory(backupsDir / "dir_target.cfg"),
+                "clear_config_backups removes *.cfg backups and leaves non-.cfg/dirs intact");
+
+    // Verify trace recorded backup actions cleanly.
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "clear_config_backups" &&
+                    trace.entries().back().ok,
+                "flow trace records backup dispatch actions");
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -9801,6 +9937,7 @@ int main(int argc, char** argv) {
         testBindAndLayoutDiffMerge();
         testUnifiedConfigDiffMerge();
         testConfigBackupsAndRestore();
+        testConfigBackupManagementAndDispatchActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
