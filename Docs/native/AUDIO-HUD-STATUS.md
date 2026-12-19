@@ -3051,3 +3051,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2760`: Release x64 succeeded cleanly (`Exit=0`, `7.54s`).
   - Full CTest `2761`: `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).
+
+
+## Turn 181 — Extreme-Float & Integer-Overflow Audit of `audio_bus.cpp` & `sound_runtime.cpp`
+- **Changed**:
+  - `Native/audio/audio_bus.cpp`:
+    - Updated `AudioBusController::updateDuck()` to compute the ramp step in `double` instead of `static_cast<float>(dtSec)`, eliminating out-of-range `double`-to-`float` cast UB when `dtSec > FLT_MAX` (e.g. `1e308`).
+    - Added `!std::isfinite(rampSec)` guard and clamped `delta` to `1.0` before casting back to `float`.
+  - `Native/audio/sound_runtime.cpp`:
+    - Replaced `(totalBytes + 1023u) / 1024u` in `SoundRuntime::formatSoundBankStatus()` with overflow-free `(totalBytes / 1024u) + ((totalBytes % 1024u) != 0u ? 1u : 0u)`.
+    - Audited `parseUnsignedToken`, `parseFloatToken`, `parseDoubleToken`, `parseIntToken`, and `formatSpatialProbe`: confirmed all remaining integer and float paths are safe.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 3 regression assertions verifying `AudioBusController::updateDuck(1e308)` snaps cleanly on attack and release and interpolates linearly at normal `dtSec`.
+- **Verification**:
+  - Build `2762`: Release x64 succeeded cleanly (`Exit=0`, `9.57s`).
+  - Full CTest `2763`: `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).

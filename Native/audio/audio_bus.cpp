@@ -147,24 +147,25 @@ void AudioBusController::setDuckRampTimes(float attackSec, float releaseSec) noe
 
 void AudioBusController::updateDuck(double dtSec) noexcept {
     const float target = duckActive_ ? duckLevel_ : 1.0f;
-    const float stepSec = (std::isfinite(dtSec) && dtSec > 0.0) ? static_cast<float>(dtSec) : 0.0f;
-    if (stepSec <= 0.0f || currentDuckGain_ == target) {
+    if (!std::isfinite(dtSec) || dtSec <= 0.0 || currentDuckGain_ == target) {
         return;
     }
     const float rampSec = (target < currentDuckGain_) ? duckAttackSec_ : duckReleaseSec_;
-    if (rampSec <= 0.0f) {
+    if (!std::isfinite(rampSec) || rampSec <= 0.0f) {
         currentDuckGain_ = target;
         return;
     }
-    const float delta = (1.0f - duckLevel_) * (stepSec / rampSec);
-    if (!std::isfinite(delta) || delta <= 0.0f) {
+    const double delta =
+        (1.0 - static_cast<double>(duckLevel_)) * (dtSec / static_cast<double>(rampSec));
+    if (!std::isfinite(delta) || delta <= 0.0) {
         currentDuckGain_ = target;
         return;
     }
+    const float step = (delta > 1.0) ? 1.0f : static_cast<float>(delta);
     if (target < currentDuckGain_) {
-        currentDuckGain_ = std::max(target, currentDuckGain_ - delta);
+        currentDuckGain_ = std::max(target, currentDuckGain_ - step);
     } else {
-        currentDuckGain_ = std::min(target, currentDuckGain_ + delta);
+        currentDuckGain_ = std::min(target, currentDuckGain_ + step);
     }
 }
 

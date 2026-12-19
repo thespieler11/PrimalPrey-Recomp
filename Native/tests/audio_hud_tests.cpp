@@ -10597,6 +10597,27 @@ object HexDino
                     }
                     check(allFiniteClamped,
                           "SoftwareAudioMixer::mixFloat outputs finite clamped samples under extreme floats");
+
+                    // Extreme-double dtSec safety in AudioBusController::updateDuck.
+                    pp::audio::AudioBusController extremeBus;
+                    extremeBus.setDuckLevel(0.25f);
+                    extremeBus.setDuckRampTimes(1e-30f, 1e-30f);
+                    extremeBus.setDuckActive(true);
+                    extremeBus.updateDuck(1e308);
+                    check(std::isfinite(extremeBus.currentDuckGain()) &&
+                              near(extremeBus.currentDuckGain(), 0.25f, 1e-5f),
+                          "AudioBusController::updateDuck snaps cleanly on 1e308 dtSec attack");
+                    extremeBus.setDuckActive(false);
+                    extremeBus.updateDuck(1e308);
+                    check(std::isfinite(extremeBus.currentDuckGain()) &&
+                              near(extremeBus.currentDuckGain(), 1.0f, 1e-5f),
+                          "AudioBusController::updateDuck snaps cleanly on 1e308 dtSec release");
+                    extremeBus.setDuckRampTimes(1.0f, 1.0f);
+                    extremeBus.setDuckActive(true);
+                    extremeBus.updateDuck(0.5);
+                    check(std::isfinite(extremeBus.currentDuckGain()) &&
+                              near(extremeBus.currentDuckGain(), 0.625f, 1e-4f),
+                          "AudioBusController::updateDuck interpolates linearly at normal dtSec");
                 }
             }
         }

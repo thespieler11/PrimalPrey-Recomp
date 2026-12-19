@@ -1164,7 +1164,7 @@ std::string SoundRuntime::formatQueuedSounds() const {
 
 std::string SoundRuntime::formatSoundBankStatus() const {
     const std::uint64_t totalBytes = bank_.totalPcmBytes();
-    const std::uint64_t totalKb = (totalBytes + 1023u) / 1024u;
+    const std::uint64_t totalKb = (totalBytes / 1024u) + ((totalBytes % 1024u) != 0u ? 1u : 0u);
     const auto audit = auditCueCoverage();
     std::ostringstream ss;
     ss << "SoundBank clips=" << bank_.clips().size()
