@@ -1966,7 +1966,11 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) *outMessage = formatSoundDriversReport();
             return true;
         }
-        if (tokens.size() == 3 && tokens[1] == "driver") {
+        if (tokens.size() >= 2 && tokens[1] == "driver") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound driver <module>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return findDriverIndexByModule(rawTokens[2], outMessage) >= 0;
         }
@@ -1974,40 +1978,60 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) *outMessage = formatSoundCapsReport();
             return true;
         }
-        if (tokens.size() == 3 && tokens[1] == "duration") {
+        if (tokens.size() >= 2 && tokens[1] == "duration") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound duration <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             if (outMessage) *outMessage = formatBufferDuration(rawTokens[2]);
             return bank_.findClip(rawTokens[2]) != nullptr;
         }
-        if (tokens.size() == 2 && tokens[1] == "format") {
-            return formatSoundFormatReport(backend_.outputSampleRate(), 2, 16, outMessage);
-        }
-        if (tokens.size() == 5 && tokens[1] == "format") {
-            unsigned long long r = 0, ch = 0, b = 0;
-            if (parseUnsignedToken(tokens[2], std::numeric_limits<std::uint32_t>::max(), r) &&
-                parseUnsignedToken(tokens[3], std::numeric_limits<std::uint16_t>::max(), ch) &&
-                parseUnsignedToken(tokens[4], std::numeric_limits<std::uint16_t>::max(), b)) {
-                return formatSoundFormatReport(static_cast<std::uint32_t>(r),
-                                               static_cast<std::uint16_t>(ch),
-                                               static_cast<std::uint16_t>(b),
-                                               outMessage);
+        if (tokens.size() >= 2 && tokens[1] == "format") {
+            if (tokens.size() == 2) {
+                return formatSoundFormatReport(backend_.outputSampleRate(), 2, 16, outMessage);
+            }
+            if (tokens.size() == 5) {
+                unsigned long long r = 0, ch = 0, b = 0;
+                if (parseUnsignedToken(tokens[2], std::numeric_limits<std::uint32_t>::max(), r) &&
+                    parseUnsignedToken(tokens[3], std::numeric_limits<std::uint16_t>::max(), ch) &&
+                    parseUnsignedToken(tokens[4], std::numeric_limits<std::uint16_t>::max(), b)) {
+                    return formatSoundFormatReport(static_cast<std::uint32_t>(r),
+                                                   static_cast<std::uint16_t>(ch),
+                                                   static_cast<std::uint16_t>(b),
+                                                   outMessage);
+                }
             }
             if (outMessage) {
                 *outMessage = "Usage: sound format [rate channels bits]";
             }
             return false;
         }
-        if (tokens.size() == 3 && tokens[1] == "buffer") {
+        if (tokens.size() >= 2 && tokens[1] == "buffer") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound buffer <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return formatBufferInfo(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "3dbuffer") {
+        if (tokens.size() >= 2 && tokens[1] == "3dbuffer") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound 3dbuffer <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return format3DBufferInfo(rawTokens[2], outMessage);
         }
-        if ((tokens.size() == 4 || tokens.size() == 5) && tokens[1] == "probe") {
+        if (tokens.size() >= 2 && tokens[1] == "probe") {
             static constexpr const char* kProbeUsage =
                 "Usage: sound probe <stem> <dist> [panX]";
+            if (tokens.size() != 4 && tokens.size() != 5) {
+                if (outMessage) {
+                    *outMessage = kProbeUsage;
+                }
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             float dist = 0.0f;
             float panX = 0.0f;
@@ -2025,38 +2049,60 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return formatSpatialProbe(rawTokens[2], dist, panX, outMessage);
         }
-        if (tokens.size() == 2 && tokens[1] == "error") {
-            if (outMessage) *outMessage = formatSoundError(0);
-            return true;
-        }
-        if (tokens.size() == 3 && tokens[1] == "error") {
-            int code = 0;
-            if (parseIntToken(tokens[2], code)) {
-                if (outMessage) *outMessage = formatSoundError(code);
+        if (tokens.size() >= 2 && tokens[1] == "error") {
+            if (tokens.size() == 2) {
+                if (outMessage) *outMessage = formatSoundError(0);
                 return true;
+            }
+            if (tokens.size() == 3) {
+                int code = 0;
+                if (parseIntToken(tokens[2], code)) {
+                    if (outMessage) *outMessage = formatSoundError(code);
+                    return true;
+                }
             }
             if (outMessage) {
                 *outMessage = "Usage: sound error [code]";
             }
             return false;
         }
-        if (tokens.size() == 3 && tokens[1] == "wave") {
+        if (tokens.size() >= 2 && tokens[1] == "wave") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound wave <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return formatWaveInfo(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "waveload") {
+        if (tokens.size() >= 2 && tokens[1] == "waveload") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound waveload <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return formatWaveLoadReport(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "waveconvert") {
+        if (tokens.size() >= 2 && tokens[1] == "waveconvert") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound waveconvert <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return formatWaveConvertReport(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "wavechunks") {
+        if (tokens.size() >= 2 && tokens[1] == "wavechunks") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound wavechunks <stem>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return formatWaveChunkReport(rawTokens[2], outMessage);
         }
-        if (tokens.size() == 3 && tokens[1] == "emitterpath") {
+        if (tokens.size() >= 2 && tokens[1] == "emitterpath") {
+            if (tokens.size() != 3) {
+                if (outMessage) *outMessage = "Usage: sound emitterpath <id>";
+                return false;
+            }
             const auto rawTokens = tokenizePreserveCase(command);
             return resolveEmitterSoundPath(rawTokens[2], outMessage);
         }
@@ -3101,27 +3147,44 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
         const std::string_view valTok = tokens[varIdx + 1];
         bool flag = false;
 
-        if (var == "sound" && parseBoolToken(valTok, flag)) {
-            setSoundEnabled(flag);
-            if (outMessage) {
-                *outMessage = std::string(flag ? kMsgSoundOn : kMsgSoundOff);
+        if (var == "sound") {
+            if (parseBoolToken(valTok, flag)) {
+                setSoundEnabled(flag);
+                if (outMessage) {
+                    *outMessage = std::string(flag ? kMsgSoundOn : kMsgSoundOff);
+                }
+                return true;
             }
-            return true;
+            if (outMessage) {
+                *outMessage = "Usage: sound <0|1|on|off>";
+            }
+            return false;
         }
-        if ((var == "sound3d" || var == "3dsound" || var == kCvarSnd3DEnabled) &&
-            parseBoolToken(valTok, flag)) {
-            setSound3DEnabled(flag);
-            if (outMessage) {
-                *outMessage = std::string(flag ? kMsgSound3DOn : kMsgSound3DOff);
+        if (var == "sound3d" || var == "3dsound" || var == kCvarSnd3DEnabled) {
+            if (parseBoolToken(valTok, flag)) {
+                setSound3DEnabled(flag);
+                if (outMessage) {
+                    *outMessage = std::string(flag ? kMsgSound3DOn : kMsgSound3DOff);
+                }
+                return true;
             }
-            return true;
+            if (outMessage) {
+                *outMessage = "Usage: " + std::string(var) + " <0|1|on|off>";
+            }
+            return false;
         }
-        if (var == kCvarSnd3DSoftware && parseBoolToken(valTok, flag)) {
-            setSound3DSoftware(flag);
-            if (outMessage) {
-                *outMessage = flag ? "3D software mixing enabled." : "3D software mixing disabled.";
+        if (var == kCvarSnd3DSoftware) {
+            if (parseBoolToken(valTok, flag)) {
+                setSound3DSoftware(flag);
+                if (outMessage) {
+                    *outMessage = flag ? "3D software mixing enabled." : "3D software mixing disabled.";
+                }
+                return true;
             }
-            return true;
+            if (outMessage) {
+                *outMessage = "Usage: " + std::string(kCvarSnd3DSoftware) + " <0|1|on|off>";
+            }
+            return false;
         }
         if (var == kCvarSnd3DResolution) {
             int parsed = 0;
@@ -3132,22 +3195,36 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                 }
                 return true;
             }
+            if (outMessage) {
+                *outMessage = "Usage: " + std::string(kCvarSnd3DResolution) + " <int>";
+            }
             return false;
         }
-        if (var == kCmdAmbiSounds && parseBoolToken(valTok, flag)) {
-            setAmbientSoundsEnabled(flag);
-            if (outMessage) {
-                *outMessage = flag ? "Ambient sounds enabled." : "Ambient sounds disabled.";
+        if (var == kCmdAmbiSounds) {
+            if (parseBoolToken(valTok, flag)) {
+                setAmbientSoundsEnabled(flag);
+                if (outMessage) {
+                    *outMessage = flag ? "Ambient sounds enabled." : "Ambient sounds disabled.";
+                }
+                return true;
             }
-            return true;
+            if (outMessage) {
+                *outMessage = "Usage: " + std::string(kCmdAmbiSounds) + " <0|1|on|off>";
+            }
+            return false;
         }
-        if ((var == kCvarAmbientAnimals || var == kCvarAmbientAnimalsAlias) &&
-            parseBoolToken(valTok, flag)) {
-            setAmbientAnimalsEnabled(flag);
-            if (outMessage) {
-                *outMessage = std::string(flag ? kMsgAmbientAnimalsOn : kMsgAmbientAnimalsOff);
+        if (var == kCvarAmbientAnimals || var == kCvarAmbientAnimalsAlias) {
+            if (parseBoolToken(valTok, flag)) {
+                setAmbientAnimalsEnabled(flag);
+                if (outMessage) {
+                    *outMessage = std::string(flag ? kMsgAmbientAnimalsOn : kMsgAmbientAnimalsOff);
+                }
+                return true;
             }
-            return true;
+            if (outMessage) {
+                *outMessage = "Usage: " + std::string(var) + " <0|1|on|off>";
+            }
+            return false;
         }
     }
 

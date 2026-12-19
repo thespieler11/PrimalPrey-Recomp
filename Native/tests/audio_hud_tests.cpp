@@ -9660,6 +9660,62 @@ object HexDino
             check(!rt.executeConsoleCommand("sound error notanint", &cmdMsg) &&
                       cmdMsg.find("Usage: sound error") == 0,
                   "sound error rejects non-integer code with usage message");
+
+            // Single-arg sound diagnostic commands and cvar handlers usage-error symmetry.
+            check(!rt.executeConsoleCommand("sound driver", &cmdMsg) &&
+                      cmdMsg == "Usage: sound driver <module>",
+                  "sound driver with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound duration", &cmdMsg) &&
+                      cmdMsg == "Usage: sound duration <stem>",
+                  "sound duration with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound format 44100", &cmdMsg) &&
+                      cmdMsg == "Usage: sound format [rate channels bits]",
+                  "sound format with wrong arity returns usage message");
+            check(!rt.executeConsoleCommand("sound buffer", &cmdMsg) &&
+                      cmdMsg == "Usage: sound buffer <stem>",
+                  "sound buffer with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound 3dbuffer", &cmdMsg) &&
+                      cmdMsg == "Usage: sound 3dbuffer <stem>",
+                  "sound 3dbuffer with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound probe reset_test_clip", &cmdMsg) &&
+                      cmdMsg == "Usage: sound probe <stem> <dist> [panX]",
+                  "sound probe with missing dist returns usage message");
+            check(!rt.executeConsoleCommand("sound error 1 2", &cmdMsg) &&
+                      cmdMsg == "Usage: sound error [code]",
+                  "sound error with extra arg returns usage message");
+            check(!rt.executeConsoleCommand("sound wave", &cmdMsg) &&
+                      cmdMsg == "Usage: sound wave <stem>",
+                  "sound wave with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound waveload", &cmdMsg) &&
+                      cmdMsg == "Usage: sound waveload <stem>",
+                  "sound waveload with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound waveconvert", &cmdMsg) &&
+                      cmdMsg == "Usage: sound waveconvert <stem>",
+                  "sound waveconvert with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound wavechunks", &cmdMsg) &&
+                      cmdMsg == "Usage: sound wavechunks <stem>",
+                  "sound wavechunks with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("sound emitterpath", &cmdMsg) &&
+                      cmdMsg == "Usage: sound emitterpath <id>",
+                  "sound emitterpath with missing arg returns usage message");
+            check(!rt.executeConsoleCommand("set snd_3dresolution nope", &cmdMsg) &&
+                      cmdMsg == "Usage: snd_3dresolution <int>",
+                  "set snd_3dresolution rejects invalid int with usage message");
+            check(!rt.executeConsoleCommand("set sound maybe", &cmdMsg) &&
+                      cmdMsg == "Usage: sound <0|1|on|off>",
+                  "set sound rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("sound3d maybe", &cmdMsg) &&
+                      cmdMsg == "Usage: sound3d <0|1|on|off>",
+                  "sound3d rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("set snd_3dsoftware maybe", &cmdMsg) &&
+                      cmdMsg == "Usage: snd_3dsoftware <0|1|on|off>",
+                  "set snd_3dsoftware rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("set ambisounds maybe", &cmdMsg) &&
+                      cmdMsg == "Usage: ambisounds <0|1|on|off>",
+                  "set ambisounds rejects invalid bool with usage message");
+            check(!rt.executeConsoleCommand("set ambientanimals maybe", &cmdMsg) &&
+                      cmdMsg == "Usage: ambientanimals <0|1|on|off>",
+                  "set ambientanimals rejects invalid bool with usage message");
         }
     }
 }

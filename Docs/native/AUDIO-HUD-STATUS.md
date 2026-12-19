@@ -2817,3 +2817,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 163)
 - Build `2706` (`Run-AudioHud.ps1 -Action build -Num 2706`): built Release x64 targets cleanly (`Exit=0`, `7.17s`).
 - Full CTest `2707` (no filter, 82 tests): `82/82` passed (`100%`, `21.25 sec`, `Exit=0`).
+
+## Implemented (Turn 164)
+- `Native/audio/sound_runtime.cpp`:
+  - Audited single-arg / arity-checked `sound` diagnostic subcommands (`driver`, `duration`, `format`, `buffer`, `3dbuffer`, `probe`, `error`, `wave`, `waveload`, `waveconvert`, `wavechunks`, `emitterpath`) and `set` / cvar handlers (`sound`, `sound3d`/`3dsound`/`snd_3denabled`, `snd_3dsoftware`, `snd_3dresolution`, `ambisounds`, `ambientanimals`).
+  - Added early-return `Usage: ...` messages on wrong arity for all 12 `sound` diagnostic subcommands while preserving `sound <0|1|on|off>` fall-through to the cvar block.
+  - Added explicit `Usage: <cvar> <0|1|on|off>` / `Usage: snd_3dresolution <int>` error messages for invalid boolean or integer cvar values instead of silent `false` returns or fall-through.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with 18 regression assertions covering the diagnostic subcommand arity checks and `set`/cvar validation errors.
+
+## Verification (Turn 164)
+- Build `2708` (`Run-AudioHud.ps1 -Action build -Num 2708`): built Release x64 targets cleanly (`Exit=0`, `7.03s`).
+- Full CTest `2709` (no filter, 82 tests): `82/82` passed (`100%`, `20.78 sec`, `Exit=0`).
