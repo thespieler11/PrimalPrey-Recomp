@@ -2159,6 +2159,8 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.audioHudHook.framesStepped() >= 1u &&
                         app.audioHudHook.overlayQuadsEmitted() >= 1u,
                     "audioHud adapter did not step");
+            require(app.audioHudHook.overlayDrawsSubmitted() >= 1u,
+                    "audioHud D3D11 HUD overlay did not draw");
             require(app.appShellHook.inputMergedFrames() >= 1u,
                     "appShell adapter did not merge controller input");
 
