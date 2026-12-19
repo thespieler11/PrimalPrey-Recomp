@@ -19779,6 +19779,21 @@ void testMenusSavesGameLoopHook() {
     pp::require(hook.lastDrawList().viewportW == 800.0f && hook.lastDrawList().viewportH == 600.0f,
                 "resized draw list dimensions must match viewport");
 
+    // Fresh player clicking/confirming "Create Hunter" on ProfileSelect with empty sandbox
+    // must create and select unique default hunter profiles ("Hunter", "Hunter 2").
+    {
+        pp::require(live.openProfileSelect(), "openProfileSelect failed");
+        const auto c1 = live.activateItem("create");
+        pp::require(c1.handled && live.flow().activeProfile().has_value() &&
+                        live.flow().activeProfile()->name == "Hunter",
+                    "Create Hunter on empty sandbox must create and select 'Hunter'");
+        const auto c2 = live.activateItem("create");
+        pp::require(c2.handled && live.flow().activeProfile().has_value() &&
+                        live.flow().activeProfile()->name == "Hunter 2",
+                    "Second Create Hunter must create and select unique 'Hunter 2'");
+        pp::require(live.returnToMainMenu(), "returnToMainMenu after default hunter creation failed");
+    }
+
     // Create profile, verify Escape/cancel on TrophyRoom/Dinopedia returns to MainMenu,
     // then select contract, enter briefing, and test cancel from Loading clears launch.
     pp::require(live.createAndSelectProfile("HookHunter"), "create HookHunter failed");

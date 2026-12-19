@@ -1019,6 +1019,29 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         out.message = lastStatus_;
         return out;
     }
+    if (screen == ScreenId::ProfileSelect && itemId == "create") {
+        std::vector<std::string> existing;
+        try {
+            existing = store_.listProfiles();
+        } catch (...) {
+        }
+        auto nameExists = [&](std::string_view candidate) noexcept {
+            for (const auto& name : existing) {
+                if (pp::detail::hunt::iequalsAscii(name, candidate)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        std::string defaultName = "Hunter";
+        for (int n = 2; nameExists(defaultName) && n < 1000; ++n) {
+            defaultName = "Hunter " + std::to_string(n);
+        }
+        out.handled = createAndSelectProfile(defaultName);
+        out.stateChanged = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::InHunt && itemId == "pause") {
         out.handled = openPauseMenu();
         out.stateChanged = out.handled;
