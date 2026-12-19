@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Propagate original mission scoring/recap fields into `FieldMissionSnapshot` and `FieldBridge::logSummary`)
+- **Changed:**
+  - `Native/renderer/field_runtime.hpp`: added `totalWeightTaken`, `winWeightLbs`, `winTimeSeconds`, `metWinWeight`, `metWinTime`, `episodeNumber`, `missionIndex`, `specialKind`, `missionPay`, `perTakePayFlag`, `payDisplay`, `rescueCostCredits`, and `starsEligible` to `FieldMissionSnapshot`, and populated them from `HuntSummary` in `refreshMissionSnapshot()`.
+  - `Native/renderer/field_bridge.hpp`: extended `logSummary()` to emit `total_weight`, `win_weight`, `met_win_weight`, `win_time`, `met_win_time`, `episode`, `mission_index`, `special_kind`, `mission_pay`, `per_take_pay`, `pay_display`, `rescue_cost`, and `stars_eligible`.
+  - `Native/tests/field_runtime_tests.cpp`: added synthetic block 78 verifying `FieldRuntime::missionSnapshot()` and `FieldBridge::logSummary()` carry and format those fields (using `PayByPound` / `special=4`, `pay=1000`, `episode=2`, `missionIndex=3`, `winWeightLbs=5000`, `winTimeSeconds=180`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3256` (`x64 Release build`): `Exit=0`, `11.01s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`. (`3255` failed compile C2039 on `map.mapName` in the new test block before changing to `"synthetic"`.)
+  - `3257` (`x64 Release test`): `Exit=0`, `20.78s` (`20.71s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3258` (`Win32 Release build`): `Exit=0`, `9.39s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3259` (`Win32 Release test`): `Exit=0`, `0.94s` (`0.88s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Exact runtime rounding/formula for `special == 4` ton payout (`0x0041C7A3`); direct reader/consumer of `[this+0xa0]` in `SDW*` ctors; base-FOV conversion for `zoomFov19c`; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SClientPhysics` gravity/slope/water limits.
+
 ## 2026-12-19 (Integrate mission pay formatter, rescue cost, star eligibility, and `evaluateMissionStars` into `HuntSummary`)
 - **Original binary evidence (`_local_disasm/helium_extra19.txt`..`helium_extra24.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `formatPayString()` (`0x004AC681..0x004AC752`) and caller `"PAYS: $%s"` (`0x0049AE5F`), `computeRescueCreditCost()` (`0x00420A9D..0x00420AEB` / `0x00433FA5..0x00433FF3`), `kMaxStarMissionIndex` (`6` at `0x00421848` / `0x0048D2BD`), and `evaluateMissionStars()` (`0x0048F34D..0x0048F43A`).

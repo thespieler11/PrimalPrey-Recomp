@@ -7445,6 +7445,69 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(sSand.footprints.empty());
     }
 
+    // 78) FieldMissionSnapshot & FieldBridge::logSummary propagate original mission scoring/recap fields.
+    {
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+
+        pp::FieldMissionConfig mCfg{};
+        mCfg.missionId = "recap-test";
+        mCfg.missionName = "Recap Test";
+        mCfg.mapName = "synthetic";
+        mCfg.episodeNumber = 2;
+        mCfg.missionIndex = 3;
+        mCfg.specialKind = static_cast<std::int32_t>(pp::MissionSpecialKind::PayByPound);
+        mCfg.missionPay = 1000;
+        mCfg.perTakePayFlag = false;
+        mCfg.winWeightLbs = 5000;
+        mCfg.winTimeSeconds = 180;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj-1";
+        obj.targetCount = 1u;
+        obj.reward = 1000;
+        mCfg.objectives.push_back(obj);
+
+        pp::FieldBridgeConfig bCfg{};
+        bCfg.enableReticle = false;
+        bCfg.runtime.missionOverride = mCfg;
+        pp::FieldBridge bridge = pp::FieldBridge::create(
+            walkRuntime, emptyPlayback, emptyHunt, nullptr, nullptr, bCfg);
+
+        const pp::FieldMissionSnapshot& snap = bridge.runtime().missionSnapshot();
+        FR_REQUIRE(snap.episodeNumber == 2);
+        FR_REQUIRE(snap.missionIndex == 3);
+        FR_REQUIRE(snap.specialKind == static_cast<std::int32_t>(pp::MissionSpecialKind::PayByPound));
+        FR_REQUIRE(snap.missionPay == 1000);
+        FR_REQUIRE(!snap.perTakePayFlag);
+        FR_REQUIRE(snap.payDisplay == "1000 / ton");
+        FR_REQUIRE(snap.rescueCostCredits == 500);
+        FR_REQUIRE(snap.starsEligible);
+        FR_REQUIRE(snap.winWeightLbs == 5000);
+        FR_REQUIRE(snap.winTimeSeconds == 180);
+        FR_REQUIRE(!snap.metWinWeight);
+        FR_REQUIRE(!snap.metWinTime);
+        FR_REQUIRE_NEAR(snap.totalWeightTaken, 0.0, 1e-6);
+
+        std::ostringstream oss;
+        bridge.logSummary(oss, "recap-test");
+        const std::string log = oss.str();
+        FR_REQUIRE(log.find("total_weight=0.0000") != std::string::npos);
+        FR_REQUIRE(log.find("win_weight=5000") != std::string::npos);
+        FR_REQUIRE(log.find("met_win_weight=0") != std::string::npos);
+        FR_REQUIRE(log.find("win_time=180") != std::string::npos);
+        FR_REQUIRE(log.find("met_win_time=0") != std::string::npos);
+        FR_REQUIRE(log.find("episode=2") != std::string::npos);
+        FR_REQUIRE(log.find("mission_index=3") != std::string::npos);
+        FR_REQUIRE(log.find("special_kind=4") != std::string::npos);
+        FR_REQUIRE(log.find("mission_pay=1000") != std::string::npos);
+        FR_REQUIRE(log.find("per_take_pay=0") != std::string::npos);
+        FR_REQUIRE(log.find("pay_display=\"1000 / ton\"") != std::string::npos);
+        FR_REQUIRE(log.find("rescue_cost=500") != std::string::npos);
+        FR_REQUIRE(log.find("stars_eligible=1") != std::string::npos);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
