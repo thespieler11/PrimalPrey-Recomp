@@ -5028,25 +5028,44 @@ void testSurfaceFloraEndToEndPipelineSynthetic() {
     // 3. submitWorldPropByStem routing
     VisualMaterialCache cache;
     cache.loadFromSss("bark",
-                      "Object Tags\n{\n  set TXT-SortType 0\n  set TXT-RSAlphaBlend 0\n  set TXT-RSFog 1\n}\n");
+                      "Object Tags\n{\n  set TXT-SortType \"Opaque\"\n  set TXT-RSAlphaBlend \"No\"\n  set TXT-RSFog \"Yes\"\n}\n");
+    cache.loadFromSss("branches",
+                      "Object Tags\n{\n  set TXT-SortType \"Opaque\"\n  set TXT-RSAlphaBlend \"Yes\"\n  set TXT-RSAlphaTest \"Yes\"\n  set TXT-RSZWrite \"Yes\"\n  set TXT-RSZTest \"Yes\"\n}\n");
     cache.loadFromSss("alpha",
-                      "Object Tags\n{\n  set TXT-SortType 2\n  set TXT-RSAlphaBlend 1\n  set TXT-RSFog 1\n}\n");
+                      "Object Tags\n{\n  set TXT-SortType \"Alpha\"\n  set TXT-RSAlphaBlend \"Yes\"\n  set TXT-RSZWrite \"No\"\n  set TXT-RSZTest \"No\"\n  set TXT-RSFog \"No\"\n}\n");
     cache.loadFromSss("no_fog",
-                      "Object Tags\n{\n  set TXT-SortType 2\n  set TXT-RSAlphaBlend 1\n  set TXT-RSFog 0\n}\n");
+                      "Object Tags\n{\n  set TXT-RSFog \"No\"\n}\n");
 
     RenderDrawBatcher propBatcher;
     check(submitWorldPropByStem(propBatcher, cache, "0296-time_portal.stx", 1u, 10u, 30.0f) ==
               WorldPropCategory::TimePortal,
           "submitWorldPropByStem classifies TimePortal");
     check(propBatcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
-              propBatcher.items.back().materialStem == "no_fog",
+              propBatcher.items.back().materialStem == "no_fog" &&
+              !propBatcher.items.back().fogEnabled,
           "TimePortal routes to WorldAlphaBlend no_fog");
 
     check(submitWorldPropByStem(propBatcher, cache, "0098-dragonfly_wings.stx", 2u, 11u, 12.0f) ==
               WorldPropCategory::AmbientFauna,
           "submitWorldPropByStem classifies dragonfly_wings");
-    check(propBatcher.items.back().materialStem == "alpha",
-          "dragonfly_wings uses alpha material");
+    check(propBatcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              propBatcher.items.back().materialStem == "branches" &&
+              propBatcher.items.back().fogEnabled &&
+              propBatcher.items.back().drawState.depth == pp::DepthMode::ReadWrite,
+          "dragonfly_wings uses branches material in WorldAlphaTest with fog and Z-test");
+
+    check(submitWorldPropByStem(propBatcher, cache, "dragonfly.SSM", 7u, 16u, 12.0f) ==
+              WorldPropCategory::AmbientFauna &&
+              propBatcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              propBatcher.items.back().materialStem == "branches",
+          "dragonfly model uses branches material in WorldAlphaTest");
+
+    check(submitWorldPropByStem(propBatcher, cache, "0100-fish_a.stx", 8u, 17u, 12.0f) ==
+              WorldPropCategory::AmbientFauna &&
+              propBatcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              propBatcher.items.back().materialStem == "branches" &&
+              propBatcher.items.back().fogEnabled,
+          "fish_a uses branches material in WorldAlphaTest with fog");
 
     check(submitWorldPropByStem(propBatcher, cache, "0298-kiosk_screen.stx", 3u, 12u, 5.0f) ==
               WorldPropCategory::TrophyGallery,
@@ -5176,7 +5195,8 @@ void testWeaponCrosshairAndTrophyRegistriesSynthetic() {
     // 4. Draw-batcher routing helpers
     VisualMaterialCache cache;
     cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSFog \"Yes\"\n}\n");
-    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+    cache.loadFromSss("branches", "Object Tags\n{\n    set TXT-SortType \"Opaque\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSZWrite \"Yes\"\n    set TXT-RSZTest \"Yes\"\n}\n");
+    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-SortType \"Alpha\"\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSFog \"No\"\n}\n");
     cache.loadFromSss("crosshair", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSFog \"No\"\n}\n");
     cache.loadFromSss("crosshair_add", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n    set TXT-RSFog \"No\"\n}\n");
     cache.loadFromSss("crosshair_multiply", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"Zero\"\n    set TXT-RSDstBlend \"SrcColor\"\n    set TXT-RSFog \"No\"\n}\n");
@@ -5198,6 +5218,11 @@ void testWeaponCrosshairAndTrophyRegistriesSynthetic() {
     std::uint32_t nextId = 10u;
     const std::size_t trexSheets = submitTrophyMountByStem(batcher, cache, "t_rex_m_troph.SSM", nextId, 20u, 5.0f);
     check(trexSheets == 3u, "t_rex_m_troph submits primary, secondary, and alpha sheets");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              batcher.items.back().materialStem == "branches" &&
+              batcher.items.back().fogEnabled &&
+              batcher.items.back().drawState.depth == pp::DepthMode::ReadWrite,
+          "t_rex_m_troph alpha sheet routes via branches in WorldAlphaTest with fog and Z-test");
     const std::size_t troSheets = submitTrophyMountByStem(batcher, cache, "troodon_f_troph.SSM", nextId, 21u, 6.0f);
     check(troSheets == 1u, "troodon_f_troph submits single primary sheet");
     const std::size_t badSheets = submitTrophyMountByStem(batcher, cache, "not_a_mount.SSM", nextId, 22u, 7.0f);

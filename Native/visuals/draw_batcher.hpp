@@ -633,7 +633,7 @@ inline std::string_view submitParticleByKey(
 // Submits a corpus world prop, ambient fauna, nest/egg, time portal, or trophy
 // gallery stem using classifyWorldPropStem:
 //   - TimePortal            -> WorldAlphaBlend with "no_fog"
-//   - AmbientFauna          -> "alpha" for dragonfly_wings/fish_a, else "bark" via submitAuto
+//   - AmbientFauna          -> "branches" for dragonfly/dragonfly_wings/fish_a, else "bark" via submitAuto
 //   - TrophyGallery         -> "no_fog" for kiosk_screen, else "bark" via submitAuto
 //   - TerrainProp/NestOrEggs-> "bark" via submitAuto
 //   - Unknown               -> returns WorldPropCategory::Unknown without submitting.
@@ -656,7 +656,9 @@ inline WorldPropCategory submitWorldPropByStem(
             break;
         case WorldPropCategory::AmbientFauna: {
             const std::string_view mat =
-                (low == "dragonfly_wings" || low == "fish_a") ? "alpha" : "bark";
+                (low == "dragonfly" || low == "dragonfly_wings" || low == "fish_a")
+                    ? "branches"
+                    : "bark";
             batcher.submitAuto(cache, mat, meshId, materialId, cameraDistance);
             break;
         }
@@ -740,7 +742,7 @@ inline const CrosshairTextureRule* submitCrosshairTextureByStem(
 
 // Routes a corpus trophy mount model stem ("*_m_troph.SSM" / "*_f_troph.SSM")
 // through parseTrophyMountStem / resolveDinoSkinTextureStem, submitting distinct
-// Primary ("bark"), Secondary ("bark"), and Alpha ("alpha") sheets when present.
+// Primary ("bark"), Secondary ("bark"), and Alpha ("branches") sheets when present.
 // Returns the number of draw items submitted (0 if stem is not a valid trophy mount).
 inline std::size_t submitTrophyMountByStem(
     RenderDrawBatcher& batcher,
@@ -769,7 +771,7 @@ inline std::size_t submitTrophyMountByStem(
     const std::string_view alpha =
         resolveDinoSkinTextureStem(info->species, info->variant, DinoSkinPart::Alpha);
     if (!alpha.empty()) {
-        batcher.submitAuto(cache, "alpha", nextMeshId++, materialId, cameraDistance);
+        batcher.submitAuto(cache, "branches", nextMeshId++, materialId, cameraDistance);
         ++submitted;
     }
     return submitted;
@@ -972,7 +974,7 @@ inline std::size_t buildWeatherDrawBatch(RenderDrawBatcher& batcher,
 //   - ImpactParticle / ImpactDecal /
 //     FootprintDecal                  -> VisualDrawPass::WorldAlphaBlend ("alpha")
 //   - MuzzleFlash / RailTrail         -> VisualDrawPass::WorldAlphaBlend ("no_fog")
-//   - ImpactModel                     -> VisualDrawPass::WorldOpaque (submitAuto "todite")
+//   - ImpactModel                     -> VisualDrawPass::WorldAlphaTest (submitAuto "todite")
 // Returns the number of draw items queued.
 inline std::size_t submitTransientFx(
     RenderDrawBatcher& batcher,
