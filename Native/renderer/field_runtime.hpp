@@ -240,6 +240,7 @@ struct FieldActorSyncState {
     float sleepThreshold = 100.0f;
     float sleepRemainingSeconds = 0.0f;
     float sleepPendingSeconds = 0.0f;
+    float stunDelaySpeedScale = 1.0f; // computeDinosaurStunDelaySpeedScale [0.2, 1.0] (0x0044D9B5..0x0044DA20)
     std::uint64_t timesHit = 0u;
 };
 
@@ -1643,6 +1644,7 @@ private:
             out.sleepThreshold = sim.agent.vitals.sleepThreshold;
             out.sleepRemainingSeconds = sim.agent.vitals.sleepRemainingSeconds;
             out.sleepPendingSeconds = sim.agent.vitals.sleepPendingSeconds;
+            out.stunDelaySpeedScale = static_cast<float>(wildlifeStunDelaySpeedFactor(sim.agent.vitals));
             out.shrinkScale = (std::isfinite(sim.agent.vitals.shrinkScale) && sim.agent.vitals.shrinkScale > 0.0f)
                                   ? sim.agent.vitals.shrinkScale
                                   : 1.0f;

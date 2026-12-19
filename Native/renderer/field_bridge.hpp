@@ -1343,6 +1343,23 @@ public:
         return latest;
     }
 
+    // Propagates FieldRuntime per-actor SDinosaur stun-delay speed multipliers
+    // (0x0044D9B5..0x0044DA20, floor 0.2f at 0x005C0EF8) into ActorPlaybackScene
+    // clip advance rates before advance(dt). Zero heap allocations.
+    void syncActorPlaybackSpeeds(ActorPlaybackScene& playback) const noexcept {
+        const auto& simActors = runtime_.actors();
+        for (const VisualActor& va : visualActors_) {
+            if (va.simActorIndex >= simActors.size()) {
+                continue;
+            }
+            const FieldActorSyncState& sim = simActors[va.simActorIndex];
+            const double scale = sim.freezeAnimation
+                                     ? 0.0
+                                     : static_cast<double>(sim.stunDelaySpeedScale);
+            playback.setActorPlaybackSpeedScale(va.playbackActorIndex, scale);
+        }
+    }
+
     // Synchronizes mirrored actor batches with current ActorPlaybackScene local poses and
     // FieldRuntime simulated world transforms/incapacitation states (zero per-frame heap allocs).
     void syncVisualActors(const ActorPlaybackScene& playback) {

@@ -323,6 +323,7 @@ struct AnimatedActorState {
     AnimatedActorSpec spec{};
     ActorClipSelection clip{};
     double clipTimeSeconds = 0.0;
+    double playbackSpeedScale = 1.0; // Multiplier applied to dt in advance(); 1.0 = normal speed
     PlaybackSample lastSample{};
     bool poseInitialized = false;
     std::vector<AnimatedActorBatch> batches;
@@ -546,9 +547,13 @@ public:
             }
             const Model& model = modelIt->second;
             if (actor.clip.clipIndex.has_value()) {
+                const double actorScale =
+                    (std::isfinite(actor.playbackSpeedScale) && actor.playbackSpeedScale > 0.0)
+                        ? actor.playbackSpeedScale
+                        : 0.0;
                 actor.clipTimeSeconds = advanceClipTime(
                     actor.clipTimeSeconds,
-                    dt,
+                    dt * actorScale,
                     model,
                     *actor.clip.clipIndex,
                     actor.spec.playbackOptions.wrap);
@@ -705,6 +710,23 @@ public:
     std::size_t diskReadsAtBuild() const noexcept { return diskReadsAtBuild_; }
     std::size_t diskReadsPerFrame() const noexcept { return 0u; }
     double elapsedSeconds() const noexcept { return elapsedSeconds_; }
+    // Sets the per-actor animation time multiplier applied during advance(deltaSeconds).
+    // Non-finite or negative values are clamped to 0.0.
+    void setActorPlaybackSpeedScale(std::size_t actorIndex, double speedScale) noexcept {
+        if (actorIndex >= actors_.size()) {
+            return;
+        }
+        const double s = (std::isfinite(speedScale) && speedScale > 0.0) ? speedScale : 0.0;
+        actors_[actorIndex].playbackSpeedScale = s;
+    }
+
+    double actorPlaybackSpeedScale(std::size_t actorIndex) const noexcept {
+        if (actorIndex >= actors_.size()) {
+            return 1.0;
+        }
+        return actors_[actorIndex].playbackSpeedScale;
+    }
+
     const std::vector<AnimatedActorState>& actors() const noexcept { return actors_; }
 
 private:

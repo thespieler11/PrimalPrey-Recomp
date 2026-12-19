@@ -13457,6 +13457,7 @@ int main(int argc, char** argv) {
                                     tick.sim.simulationFrozen
                                         ? 0.0
                                         : static_cast<double>(frame.dtSeconds);
+                                fieldBridge->syncActorPlaybackSpeeds(placedModels->actorPlayback);
                                 placedModels->actorPlayback.advance(animStepDt);
                                 fieldBridge->syncVisualActors(placedModels->actorPlayback);
                             }

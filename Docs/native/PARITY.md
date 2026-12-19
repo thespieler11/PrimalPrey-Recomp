@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Propagate `SDinosaur` stun-delay speed multiplier into `ActorPlaybackScene` animation playback speed)
+- **Changed:**
+  - `Native/renderer/actor_playback.hpp`:
+    - Added `AnimatedActorState::playbackSpeedScale` (`double`, default `1.0`), multiplied into `dt` inside `ActorPlaybackScene::advance(double deltaSeconds)` so `clipTimeSeconds` scales per actor while `elapsedSeconds_` advances by wall `dt`.
+    - Added `ActorPlaybackScene::setActorPlaybackSpeedScale(std::size_t, double)` (clamps negative/non-finite to `0.0`, safe no-op out of bounds) and `actorPlaybackSpeedScale(std::size_t)` (returns `1.0` out of bounds).
+  - `Native/renderer/field_runtime.hpp`:
+    - Added `FieldActorSyncState::stunDelaySpeedScale` (`float`, default `1.0f`), populated in `syncActorsFromSession` via `wildlifeStunDelaySpeedFactor(sim.agent.vitals)` (`0x0044D9B5..0x0044DA20`, floor `0.2f` at `0x005C0EF8`).
+  - `Native/renderer/field_bridge.hpp`:
+    - Added `FieldBridge::syncActorPlaybackSpeeds(ActorPlaybackScene&)` propagating `sim.freezeAnimation ? 0.0 : sim.stunDelaySpeedScale` to each actor's playback speed scale with zero heap allocations.
+  - `Native/renderer/zone_capture.cpp`:
+    - Called `fieldBridge->syncActorPlaybackSpeeds(placedModels->actorPlayback)` before `placedModels->actorPlayback.advance(animStepDt)` in the live walk loop.
+  - `Native/tests/field_runtime_tests.cpp`:
+    - Extended block 77 with `FieldActorSyncState::stunDelaySpeedScale` default check, `ActorPlaybackScene` per-actor speed scaling test on `pp_test::makeAnimatedTriangle()` (`0.5` -> `0.2s` clip time for `0.4s` elapsed; negative/NaN clamp to `0.0`; out-of-bounds safety), and empty `FieldBridge::syncActorPlaybackSpeeds` safety check.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3034` (`x64 Release build`): `Exit=0`, `27.85s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3035` (`x64 Release test`): `Exit=0`, `22.14s` (`22.07s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3036` (`Win32 Release build`): `Exit=0`, `9.18s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3037` (`Win32 Release test`): `Exit=0`, `1.01s` (`0.94s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live hardware capture with a stunned actor confirming slowed animation frame advance on screen, wiring `computeDinosaurShrinkScaleStep` into `ShotEffectMode::Shrink` payload path (still uses `[0, 100]` shell mapping), exact `SDENightVision` tint/alpha curve, and `SPlayer` `WalkSpeed`/`RunSpeed` / eye-height values.
+
 ## 2026-12-19 (Wire `SDinosaur` stun-delay speed multiplier into `wildlife.hpp` movement during `sleepPendingSeconds`)
 - **Changed:**
   - `Native/core/wildlife.hpp`:

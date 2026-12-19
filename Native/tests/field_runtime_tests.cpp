@@ -6300,6 +6300,32 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(rDelayed.stunDelaySpeedScale, 0.5, 1e-5);
         FR_REQUIRE_NEAR(rDelayed.horizontalDistance, rNorm.horizontalDistance * 0.5f, 1e-4);
         FR_REQUIRE_NEAR(delayedA.vitals.sleepPendingSeconds, 0.6, 1e-5);
+
+        // Per-actor ActorPlaybackScene speed scaling driven by stunDelaySpeedScale.
+        FR_REQUIRE_NEAR(pp::FieldActorSyncState{}.stunDelaySpeedScale, 1.0, 1e-6);
+        pp::ActorPlaybackScene scaledPlayback = pp_test::makeAnimatedTriangle();
+        FR_REQUIRE(scaledPlayback.actorCount() >= 1u);
+        FR_REQUIRE_NEAR(scaledPlayback.actorPlaybackSpeedScale(0u), 1.0, 1e-6);
+        FR_REQUIRE_NEAR(scaledPlayback.actorPlaybackSpeedScale(999u), 1.0, 1e-6);
+        scaledPlayback.setActorPlaybackSpeedScale(0u, 0.5);
+        FR_REQUIRE_NEAR(scaledPlayback.actorPlaybackSpeedScale(0u), 0.5, 1e-6);
+        scaledPlayback.advance(0.4);
+        FR_REQUIRE_NEAR(scaledPlayback.elapsedSeconds(), 0.4, 1e-6);
+        FR_REQUIRE_NEAR(scaledPlayback.actors()[0].clipTimeSeconds, 0.2, 1e-6);
+        scaledPlayback.setActorPlaybackSpeedScale(0u, -2.0);
+        FR_REQUIRE_NEAR(scaledPlayback.actorPlaybackSpeedScale(0u), 0.0, 1e-6);
+        scaledPlayback.advance(0.2);
+        FR_REQUIRE_NEAR(scaledPlayback.elapsedSeconds(), 0.6, 1e-6);
+        FR_REQUIRE_NEAR(scaledPlayback.actors()[0].clipTimeSeconds, 0.2, 1e-6);
+        scaledPlayback.setActorPlaybackSpeedScale(
+            0u, std::numeric_limits<double>::quiet_NaN());
+        FR_REQUIRE_NEAR(scaledPlayback.actorPlaybackSpeedScale(0u), 0.0, 1e-6);
+        // Out-of-bounds setter is a safe no-op.
+        scaledPlayback.setActorPlaybackSpeedScale(999u, 0.25);
+
+        // FieldBridge::syncActorPlaybackSpeeds on an empty runtime/playback pair is a safe no-op.
+        const pp::FieldBridge emptySpeedBridge{};
+        emptySpeedBridge.syncActorPlaybackSpeeds(scaledPlayback);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
