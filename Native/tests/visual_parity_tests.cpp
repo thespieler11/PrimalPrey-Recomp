@@ -7838,6 +7838,69 @@ object WeatherElementSnow
           "stepZoneVisualSequence outLastSubmission matches across identical runs");
 }
 
+void testZoneSessionFractionalTodSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.materials.loadFromSss(
+        "no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    pack.materials.loadFromSss(
+        "alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+    pack.missionsTod.push_back(MissionTodEntry{
+        "Mission01", "Dawn Patrol", "cretaceous13", "06:00", 360});
+
+    ZoneWeatherFlags flags{};
+    const auto makeSession = [&]() {
+        return initializeZoneVisualSession(pack, {}, flags, "tod_zone", {}, 720);
+    };
+
+    // 1. 60 frames at dt=1/60s with minutesPerSecond=10 advances exactly 10 minutes
+    //    (matching a single 1s step; previously truncated to 0 at 60 FPS).
+    ZoneVisualSession s60 = makeSession();
+    ZoneVisualSession s1 = makeSession();
+    WindState wind{};
+    stepZoneVisualSequence(s60, 60u, 1.0f / 60.0f, wind, {}, {}, 1.0f, 10.0f);
+    stepZoneVisualFrame(s1, 1.0f, wind, {}, {}, 1.0f, nullptr, 10.0f);
+    check(s60.currentMinuteOfDay == 730,
+          "60x 1/60s frames at 10 min/s advance currentMinuteOfDay by 10");
+    check(s60.currentMinuteOfDay == s1.currentMinuteOfDay,
+          "fractional 60 FPS TOD advancement matches 1s step");
+    check(sessionTimeOfDayExact(s60) >= 729.999 && sessionTimeOfDayExact(s60) <= 730.001,
+          "sessionTimeOfDayExact tracks accumulated fractional minutes");
+
+    // 2. Negative minutesPerSecond wraps backwards cleanly across midnight.
+    ZoneVisualSession sWrap = makeSession();
+    setSessionTimeOfDay(sWrap, 2);
+    stepZoneVisualSequence(sWrap, 30u, 0.1f, wind, {}, {}, 1.0f, -2.0f); // -6 minutes total
+    check(sWrap.currentMinuteOfDay == 1436,
+          "negative fractional TOD wraps cleanly across midnight (2 - 6 -> 1436)");
+    check(sessionTimeOfDayExact(sWrap) >= 1435.999 && sessionTimeOfDayExact(sWrap) <= 1436.001,
+          "sessionTimeOfDayExact stays wrapped in [0, 1440) for negative rate");
+
+    // 3. setSessionTimeOfDay and applySessionMissionTod clear todRemainderMinutes.
+    stepZoneVisualFrame(sWrap, 0.25f, wind, {}, {}, 1.0f, nullptr, 2.0f); // +0.5 min remainder
+    check(sWrap.todRemainderMinutes > 0.49 && sWrap.todRemainderMinutes < 0.51,
+          "sub-minute remainder stored before reset");
+    setSessionTimeOfDay(sWrap, 500);
+    check(sWrap.currentMinuteOfDay == 500 && sWrap.todRemainderMinutes == 0.0,
+          "setSessionTimeOfDay clears todRemainderMinutes");
+    stepZoneVisualFrame(sWrap, 0.25f, wind, {}, {}, 1.0f, nullptr, 2.0f); // +0.5 min remainder
+    check(applySessionMissionTod(sWrap, "Mission01", 900),
+          "applySessionMissionTod matches Mission01");
+    check(sWrap.currentMinuteOfDay == 360 && sWrap.todRemainderMinutes == 0.0,
+          "applySessionMissionTod clears todRemainderMinutes");
+
+    // 4. Deterministic rolling digest with fractional minutesPerSecond.
+    ZoneVisualSession a = makeSession();
+    ZoneVisualSession b = makeSession();
+    const VisualSequenceDigest da =
+        stepZoneVisualSequence(a, 12u, 1.0f / 60.0f, wind, {}, {}, 1.0f, 15.0f);
+    const VisualSequenceDigest db =
+        stepZoneVisualSequence(b, 12u, 1.0f / 60.0f, wind, {}, {}, 1.0f, 15.0f);
+    check(da.hash == db.hash && a.currentMinuteOfDay == 723 && b.currentMinuteOfDay == 723,
+          "fractional TOD sequence digest is deterministic (12/60s * 15 = +3 min)");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7953,6 +8016,7 @@ int main(int argc, char** argv) {
         testZoneSessionEventAndSummaryHelpersSynthetic();
         testZoneSessionEnvAndQueryHelpersSynthetic();
         testZoneSessionRebuildAndSequenceSynthetic();
+        testZoneSessionFractionalTodSynthetic();
     }
 
     if (g_failures != 0) {

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -205,6 +206,7 @@ struct ZoneVisualSession {
     const std::vector<MissionTodEntry>* missionsTod = nullptr;
     std::string skyboxBaseName = "sky";
     std::int32_t currentMinuteOfDay = 720;
+    double todRemainderMinutes = 0.0;
     ZoneVisualReport report{};
 };
 
@@ -527,11 +529,27 @@ inline const WeatherElementSpec* selectSessionWeatherElement(
     return selected;
 }
 
-// Sets session.currentMinuteOfDay wrapped cleanly into [0..kStockMinutesPerDay-1].
+// Sets session.currentMinuteOfDay wrapped cleanly into [0..kStockMinutesPerDay-1]
+// and clears any accumulated fractional TOD remainder.
 inline void setSessionTimeOfDay(ZoneVisualSession& session,
                                 std::int32_t minuteOfDay) noexcept {
     session.currentMinuteOfDay =
         ((minuteOfDay % kStockMinutesPerDay) + kStockMinutesPerDay) % kStockMinutesPerDay;
+    session.todRemainderMinutes = 0.0;
+}
+
+// Returns the exact wrapped time-of-day in [0, kStockMinutesPerDay) including
+// any sub-minute fractional remainder accumulated by stepZoneVisualFrame.
+[[nodiscard]] inline double sessionTimeOfDayExact(
+    const ZoneVisualSession& session) noexcept {
+    const double period = static_cast<double>(kStockMinutesPerDay);
+    double exact = std::fmod(
+        static_cast<double>(session.currentMinuteOfDay) + session.todRemainderMinutes,
+        period);
+    if (exact < 0.0) {
+        exact += period;
+    }
+    return exact;
 }
 
 // Spawns a transient ground shadow decal (0000 Generic_Shadow.stx) on session.transientFx.
@@ -599,6 +617,7 @@ inline bool applySessionMissionTod(ZoneVisualSession& session,
         }
     }
     session.currentMinuteOfDay = targetMinute;
+    session.todRemainderMinutes = 0.0;
     session.report.startMinuteOfDay = targetMinute;
     session.report.startMinuteFromMission = matched;
 
@@ -1144,12 +1163,19 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     float opticsIntensity01 = 1.0f,
     float claimPortalDistance = 15.0f) {
     if (dtSec > 0.0f && minutesPerSecond != 0.0f) {
-        const std::int32_t deltaMinutes =
-            static_cast<std::int32_t>(minutesPerSecond * dtSec);
-        session.currentMinuteOfDay =
-            ((session.currentMinuteOfDay + deltaMinutes) % kStockMinutesPerDay +
-             kStockMinutesPerDay) %
-            kStockMinutesPerDay;
+        session.todRemainderMinutes +=
+            static_cast<double>(minutesPerSecond) * static_cast<double>(dtSec);
+        const double wholeMinutesD = std::trunc(session.todRemainderMinutes);
+        if (wholeMinutesD != 0.0) {
+            const std::int64_t deltaMinutes = static_cast<std::int64_t>(wholeMinutesD);
+            session.todRemainderMinutes -= wholeMinutesD;
+            const std::int64_t period = static_cast<std::int64_t>(kStockMinutesPerDay);
+            const std::int64_t wrapped =
+                ((static_cast<std::int64_t>(session.currentMinuteOfDay) + deltaMinutes) % period +
+                 period) %
+                period;
+            session.currentMinuteOfDay = static_cast<std::int32_t>(wrapped);
+        }
     }
 
     if (dtSec > 0.0f) {
