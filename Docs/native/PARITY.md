@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Propagate `Missions.sss` `winweight`/`wintime` and document `timeLimit` seconds proof)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
+  - Header lines 11–12 define `winweight` in pounds (`"In pounds"`) and `wintime` in seconds (`"In seconds"`), populated across campaign missions (e.g. `Mission11`: `4000` / `200`, `Mission42`: `16250` / `240`, `Mission45`: `10750` / `300`).
+  - Trigger `timeLimit` is in seconds (`timeLimitUnitSeconds = 1.0`): `Mission42` description says `"five minutes of portal access"` with `timeLimit=300`; `Mission45` says `"nine minutes of portal time"` with `timeLimit=540`.
+- **Changed:**
+  - `Native/core/field_objectives.hpp`: added `winWeightLbs` and `winTimeSeconds` to `FieldMissionConfig` and `HuntSummary`; added `totalWeightTaken`, `metWinWeight`, and `metWinTime` advisory telemetry fields to `HuntSummary` (does not alter objective pass/fail rules); validated non-negative `winWeightLbs`/`winTimeSeconds` in `validateMissionConfig`; propagated both from `MissionSpec` in `adaptHuntMissionSpec`; documented the `Missions.sss` `timeLimitUnitSeconds = 1.0` proof.
+  - `Native/tests/field_objectives_tests.cpp`: added `testWinWeightAndWinTimePropagation()` covering validation, `adaptHuntMissionSpec` propagation (`Mission45` `10750` / `300` / `540s`), `totalWeightTaken`, and `metWinWeight`/`metWinTime` on active, succeeded, and missed-par cases.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3180` (`x64 Release build`): cancelled mid-compile (stale lock released cleanly).
+  - `3182` (`x64 Release build`): failed (`pp::MissionGender` -> `pp::MissionGenderReq` typo in new test).
+  - `3184` (`x64 Release build`): `Exit=0`, `3.33s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3185` (`x64 Release test`): failed `1/79` (`field_objectives_synthetic` expected `advanceTime` to return `true` while Active; it returns `true` only on timeout failure).
+  - `3186` (`x64 Release build`): `Exit=0`, `3.22s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3187` (`x64 Release test`): `Exit=0`, `21.03s` (`20.95s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Win32 build/test not run this turn; `special == 4` pay-by-the-pound reward formula and exact original binary win/scoring evaluator using `winweight`/`wintime`; `0x42c8e0` jitter sign convention; `0x004501C0+` blood-drop decal spawner tail; `SDW*` weapon constructors; `SClientPhysics` gravity/slope/water limits; real-map offscreen capture for decal SRVs.
+
 ## 2026-12-19 (Align `ActorVitalState::stunDurationSeconds` with `SDinosaur` `StunDelayTime` at `0x00448CEA` / `0x0044BD74..0x0044BDE0`)
 - **Original binary evidence (`_local_disasm/helium_extra2.txt`, `_local_disasm/helium_extra12.txt`, `_local_disasm/helium_extra13.txt`):**
   - `SDinosaur` constructor (`0x00448CEA`): `mov dword ptr [ecx + 0x3a8], 0x3e8` (default `StunDelayTime` = `1000` ms).

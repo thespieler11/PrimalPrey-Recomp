@@ -1058,6 +1058,98 @@ void testValidationAndFailClosed() {
     }
 }
 
+void testWinWeightAndWinTimePropagation() {
+    // 1. validateMissionConfig rejects negative winWeightLbs / winTimeSeconds.
+    {
+        pp::FieldMissionConfig cfg{};
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "req1";
+        obj.filter.speciesTag = "Gastonia";
+        obj.targetCount = 1u;
+        cfg.objectives.push_back(obj);
+
+        cfg.winWeightLbs = -1;
+        FO_REQUIRE(!pp::validateMissionConfig(cfg).valid);
+        cfg.winWeightLbs = 0;
+
+        cfg.winTimeSeconds = -1;
+        FO_REQUIRE(!pp::validateMissionConfig(cfg).valid);
+        cfg.winTimeSeconds = 0;
+        FO_REQUIRE(pp::validateMissionConfig(cfg).valid);
+    }
+
+    // 2. adaptHuntMissionSpec propagates Missions.sss winweight/wintime and 1s trigger timeLimit.
+    {
+        pp::MissionSpec spec{};
+        spec.objectName = "Mission45";
+        spec.displayName = "T-Rex Capture";
+        spec.mapName = "cretaceous24.zon";
+        spec.winWeightLbs = 10750;
+        spec.winTimeSeconds = 300;
+        pp::MissionTrigger trig{};
+        trig.key = "trigger1";
+        trig.targetSpeciesRaw = "TRex";
+        trig.targetSpecies = pp::DinosaurSpecies::TRex;
+        trig.pay = 4500;
+        trig.gender = pp::MissionGenderReq::Female;
+        trig.aliveFlag = 1;
+        trig.quantity = 1;
+        trig.timeLimit = 540; // Missions.sss: "nine minutes of portal time" -> 540s
+        spec.triggers.push_back(trig);
+
+        const auto adapted = pp::adaptHuntMissionSpec(spec);
+        FO_REQUIRE(adapted.ok);
+        FO_REQUIRE(adapted.config.winWeightLbs == 10750);
+        FO_REQUIRE(adapted.config.winTimeSeconds == 300);
+        FO_REQUIRE(adapted.config.objectives.size() == 1u);
+        FO_REQUIRE_NEAR(adapted.config.objectives[0].timeLimitSeconds, 540.0, 1e-9);
+
+        // Before completion: metWinTime is false even while elapsed <= winTimeSeconds.
+        pp::FieldMissionTracker tracker(adapted.config);
+        FO_REQUIRE(!tracker.advanceTime(120.0));
+        auto s0 = tracker.summary();
+        FO_REQUIRE(s0.winWeightLbs == 10750);
+        FO_REQUIRE(s0.winTimeSeconds == 300);
+        FO_REQUIRE_NEAR(s0.totalWeightTaken, 0.0, 1e-6);
+        FO_REQUIRE(!s0.metWinWeight);
+        FO_REQUIRE(!s0.metWinTime);
+
+        // Completing within 300s with weight >= 10750 lbs sets both advisory flags true.
+        auto r1 = tracker.recordTargetEvent(
+            makeEvent(1u, "TRex", pp::TargetSex::Female, 10800.0f, pp::TargetOutcome::Sedated));
+        FO_REQUIRE(r1.missionStatus == pp::MissionStatus::Succeeded);
+        auto s1 = tracker.summary();
+        verifySummaryInvariants(s1);
+        FO_REQUIRE_NEAR(s1.totalWeightTaken, 10800.0, 1e-3);
+        FO_REQUIRE(s1.metWinWeight);
+        FO_REQUIRE(s1.metWinTime);
+    }
+
+    // 3. Completing over winTimeSeconds or under winWeightLbs leaves the corresponding flag false.
+    {
+        pp::FieldMissionConfig cfg{};
+        cfg.missionId = "par_miss";
+        cfg.winWeightLbs = 5000;
+        cfg.winTimeSeconds = 200;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "req1";
+        obj.filter.speciesTag = "Gastonia";
+        obj.targetCount = 1u;
+        cfg.objectives.push_back(obj);
+
+        pp::FieldMissionTracker tracker(cfg);
+        FO_REQUIRE(!tracker.advanceTime(201.0));
+        auto r = tracker.recordTargetEvent(
+            makeEvent(1u, "Gastonia", pp::TargetSex::Male, 4200.0f, pp::TargetOutcome::Defeated));
+        FO_REQUIRE(r.missionStatus == pp::MissionStatus::Succeeded);
+        auto s = tracker.summary();
+        verifySummaryInvariants(s);
+        FO_REQUIRE_NEAR(s.totalWeightTaken, 4200.0, 1e-3);
+        FO_REQUIRE(!s.metWinWeight);
+        FO_REQUIRE(!s.metWinTime);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1068,6 +1160,7 @@ int main() {
         testHuntSummaryAndDeterminism();
         testHuntAdapterAndShotTraceBridge();
         testValidationAndFailClosed();
+        testWinWeightAndWinTimePropagation();
         std::cout << "field_objectives_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -151,6 +151,8 @@ struct FieldMissionConfig {
     std::string mapName;
     std::vector<FieldObjectiveSpec> objectives;
     double missionTimeLimitSeconds = 0.0; // 0 = no mission-wide timer
+    std::int32_t winWeightLbs = 0;        // Missions.sss "winweight" (pounds; 0 = unset)
+    std::int32_t winTimeSeconds = 0;      // Missions.sss "wintime" (seconds; 0 = unset)
     std::uint32_t maxUnauthorizedTakes = 0u; // 0 = unlimited non-objective takes
     bool autoCompleteOnRequiredMet = true;
     bool normalizeSpeciesAliases = true;
@@ -241,6 +243,11 @@ struct HuntSummary {
     std::int64_t earnedReward = 0;
     std::int64_t maxPossibleReward = 0;
     float heaviestTargetWeight = 0.0f;
+    double totalWeightTaken = 0.0;
+    std::int32_t winWeightLbs = 0;        // Missions.sss "winweight" (pounds; 0 = unset)
+    std::int32_t winTimeSeconds = 0;      // Missions.sss "wintime" (seconds; 0 = unset)
+    bool metWinWeight = false;            // Advisory: winWeightLbs > 0 && totalWeightTaken >= winWeightLbs
+    bool metWinTime = false;              // Advisory: winTimeSeconds > 0 && Succeeded && elapsedSeconds <= winTimeSeconds
     std::vector<ObjectiveProgressSnapshot> objectives;
     std::vector<SpeciesTally> speciesTallies;
     std::vector<RecordedTargetTake> recordedTakes;
@@ -258,6 +265,8 @@ struct HuntMissionAdapterOptions {
     bool failOnWrongOutcomeForAliveTriggers = true;
     bool failOnWrongOutcomeForLethalTriggers = false;
     bool failOnWrongOutcomeForEitherTriggers = false;
+    // Verified against Missions.sss: Mission42 ("five minutes") has trigger timeLimit=300,
+    // Mission45 ("nine minutes") has trigger timeLimit=540 -> 1 unit = 1.0 second.
     double timeLimitUnitSeconds = 1.0;    // Multiplier for positive MissionTrigger::timeLimit (0 disables)
     double missionTimeLimitOverrideSeconds = 0.0;
     bool applyWeightReqAsMinimum = true;
@@ -499,6 +508,12 @@ inline MissionConfigValidation validateMissionConfig(const FieldMissionConfig& c
     if (!std::isfinite(config.missionTimeLimitSeconds) || config.missionTimeLimitSeconds < 0.0) {
         return fail("missionTimeLimitSeconds must be finite and non-negative");
     }
+    if (config.winWeightLbs < 0) {
+        return fail("winWeightLbs cannot be negative");
+    }
+    if (config.winTimeSeconds < 0) {
+        return fail("winTimeSeconds cannot be negative");
+    }
     if (!detail::field_objectives::isValidDeduplicationMode(config.deduplicationMode)) {
         return fail("invalid deduplicationMode");
     }
@@ -616,6 +631,8 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
                           : mission.objectName;
     cfg.mapName = mission.mapName;
     cfg.missionTimeLimitSeconds = options.missionTimeLimitOverrideSeconds;
+    cfg.winWeightLbs = mission.winWeightLbs;
+    cfg.winTimeSeconds = mission.winTimeSeconds;
     cfg.maxUnauthorizedTakes = options.maxUnauthorizedTakes;
     cfg.autoCompleteOnRequiredMet = options.autoCompleteOnRequiredMet;
     cfg.normalizeSpeciesAliases = options.normalizeSpeciesAliases;
@@ -1033,6 +1050,8 @@ public:
         s.failureDetail = failureDetail_;
         s.elapsedSeconds = elapsedSeconds_;
         s.timeLimitSeconds = config_.missionTimeLimitSeconds;
+        s.winWeightLbs = config_.winWeightLbs;
+        s.winTimeSeconds = config_.winTimeSeconds;
         s.hasTimeLimit = (config_.missionTimeLimitSeconds > 0.0);
         if (s.hasTimeLimit) {
             const double rem = config_.missionTimeLimitSeconds - elapsedSeconds_;
@@ -1112,6 +1131,9 @@ public:
             if (take.weight > s.heaviestTargetWeight) {
                 s.heaviestTargetWeight = take.weight;
             }
+            if (std::isfinite(take.weight) && take.weight > 0.0f) {
+                s.totalWeightTaken += static_cast<double>(take.weight);
+            }
 
             const std::string displayTag = take.speciesTag.empty() ? "Unknown" : take.speciesTag;
             const std::string sortKey = detail::field_objectives::toLowerAscii(displayTag);
@@ -1134,6 +1156,12 @@ public:
         for (auto& kv : tallyByLower) {
             s.speciesTallies.push_back(std::move(kv.second));
         }
+
+        s.metWinWeight = (s.winWeightLbs > 0 &&
+                          s.totalWeightTaken >= static_cast<double>(s.winWeightLbs));
+        s.metWinTime = (s.winTimeSeconds > 0 &&
+                        s.status == MissionStatus::Succeeded &&
+                        s.elapsedSeconds <= static_cast<double>(s.winTimeSeconds));
 
         return s;
     }
