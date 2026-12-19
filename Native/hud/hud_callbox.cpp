@@ -395,6 +395,10 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
 bool CallBoxState::executeCommand(std::string_view command,
                                   HudScreenState* screens,
                                   std::string* outMessage) {
+    if (command.find_first_of("\r\n") != std::string_view::npos) {
+        if (outMessage) *outMessage = "Single-line callbox command required.";
+        return false;
+    }
     const auto tokens = splitTokens(command);
     if (tokens.empty()) {
         if (outMessage) *outMessage = "Usage: callbox <on|off|next|prev|use|stop|select <dino>>";

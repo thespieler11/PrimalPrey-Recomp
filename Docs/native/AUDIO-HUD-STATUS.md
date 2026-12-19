@@ -2929,3 +2929,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2732`: Release x64 succeeded cleanly (`Exit=0`, `5.88s`).
   - Full CTest `2733`: `82/82` passed (`100%`, `21.80 sec`, `Exit=0`).
+
+## Turn 172 — HUD Command Parsers Empty/Multi-Line Symmetry
+- **Changed**:
+  - `Native/hud/hud_runtime.cpp`:
+    - Populated `outMessage` with `"Empty HUD command (try: hud help)"` on empty/whitespace input in `HudRuntime::executeConsoleCommand`.
+    - Rejected multi-line commands (`\r`/`\n`) at the top of `HudRuntime::executeConsoleCommand` with `"Single-line HUD command required."`.
+  - `Native/hud/hud_callbox.cpp`:
+    - Rejected multi-line commands (`\r`/`\n`) in `CallBoxState::executeCommand` with `"Single-line callbox command required."`.
+  - `Native/hud/hud_optics.cpp`:
+    - Rejected multi-line commands (`\r`/`\n`) in `OpticsState::executeConsoleCommand` with `"Single-line optics command required."`.
+  - `Native/hud/hud_screens.cpp`:
+    - Rejected multi-line commands (`\r`/`\n`) in `HudScreenState::executeCommand` with `"Single-line layout command required."`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added 11 regression assertions covering empty/whitespace input and LF/CRLF/CR multi-line rejection across `HudRuntime`, `CallBoxState`, `OpticsState`, and `HudScreenState`.
+- **Verification**:
+  - Build `2734`: Release x64 succeeded cleanly (`Exit=0`, `8.86s`).
+  - Full CTest `2735`: `82/82` passed (`100%`, `21.38 sec`, `Exit=0`).

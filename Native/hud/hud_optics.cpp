@@ -853,6 +853,10 @@ void OpticsState::setTargetTelemetry(bool hasTarget,
 }
 
 bool OpticsState::executeConsoleCommand(std::string_view command, std::string* outMessage) {
+    if (command.find_first_of("\r\n") != std::string_view::npos) {
+        if (outMessage) *outMessage = "Single-line optics command required.";
+        return false;
+    }
     const auto tokens = splitTokens(command);
     if (tokens.empty()) {
         if (outMessage) *outMessage = "Usage: <optics command> [args]";

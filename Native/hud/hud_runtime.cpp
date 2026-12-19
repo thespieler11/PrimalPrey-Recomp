@@ -251,10 +251,20 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
 
 bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const std::string_view trimmed = trimAscii(command);
-    if (trimmed.empty()) return false;
+    if (trimmed.empty()) {
+        if (outMessage) *outMessage = "Empty HUD command (try: hud help)";
+        return false;
+    }
+    if (trimmed.find_first_of("\r\n") != std::string_view::npos) {
+        if (outMessage) *outMessage = "Single-line HUD command required.";
+        return false;
+    }
 
     const auto tokens = splitTokens(trimmed);
-    if (tokens.empty()) return false;
+    if (tokens.empty()) {
+        if (outMessage) *outMessage = "Empty HUD command (try: hud help)";
+        return false;
+    }
 
     const std::string first = toLowerAscii(tokens[0]);
 

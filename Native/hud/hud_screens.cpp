@@ -187,6 +187,10 @@ void HudScreenState::setBinocVisible(bool visible, float viewportW) {
 }
 
 bool HudScreenState::executeCommand(std::string_view command, std::string* outMessage) {
+    if (command.find_first_of("\r\n") != std::string_view::npos) {
+        if (outMessage) *outMessage = "Single-line layout command required.";
+        return false;
+    }
     ScreenLayoutCommand parsed{};
     if (!parseLayoutCommand(command, parsed)) {
         if (outMessage) *outMessage = "Usage: layout s|h|sm <layer> [target]";

@@ -10219,6 +10219,52 @@ object HexDino
                           msg == "Usage: mapsound <id> <cue|stem> <x> <y> <z> [interval] [maxDist] [gain] [animal]",
                       "AudioHudSession preserves mapsound multi-line Usage error");
             }
+
+            // HudRuntime, CallBoxState, OpticsState, and HudScreenState empty/multi-line symmetry.
+            {
+                pp::hud::HudRuntime hr;
+                std::string msg = "stale";
+                check(!hr.executeConsoleCommand("", &msg) &&
+                          msg == "Empty HUD command (try: hud help)",
+                      "HudRuntime empty command sets message");
+                check(!hr.executeConsoleCommand("  \t ", &msg) &&
+                          msg == "Empty HUD command (try: hud help)",
+                      "HudRuntime whitespace command sets message");
+                check(!hr.executeConsoleCommand("hud status\nhud stats", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects LF multi-line command");
+                check(!hr.executeConsoleCommand("hud status\r\nset cl_hud 0", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects CRLF multi-line command");
+                check(!hr.executeConsoleCommand("set cl_hud 1\rset cl_hud 0", &msg) &&
+                          msg == "Single-line HUD command required.",
+                      "HudRuntime rejects CR multi-line command");
+
+                pp::hud::CallBoxState cb;
+                pp::hud::HudScreenState cbScreens;
+                check(!cb.executeCommand("callbox on\ncallbox off", &cbScreens, &msg) &&
+                          msg == "Single-line callbox command required.",
+                      "CallBoxState rejects LF multi-line command");
+                check(!cb.executeCommand("usecallbox 1\rusecallbox 0", &cbScreens, &msg) &&
+                          msg == "Single-line callbox command required.",
+                      "CallBoxState rejects CR multi-line command");
+
+                pp::hud::OpticsState op;
+                check(!op.executeConsoleCommand("setbinoc 1\nsetbinoc 0", &msg) &&
+                          msg == "Single-line optics command required.",
+                      "OpticsState rejects LF multi-line command");
+                check(!op.executeConsoleCommand("setscope 1\r\nsetscope 0", &msg) &&
+                          msg == "Single-line optics command required.",
+                      "OpticsState rejects CRLF multi-line command");
+
+                pp::hud::HudScreenState sc;
+                check(!sc.executeCommand("layout h binocinfo\nlayout h hud", &msg) &&
+                          msg == "Single-line layout command required.",
+                      "HudScreenState rejects LF multi-line command");
+                check(!sc.executeCommand("layout h binocinfo\rlayout h hud", &msg) &&
+                          msg == "Single-line layout command required.",
+                      "HudScreenState rejects CR multi-line command");
+            }
         }
     }
 }
