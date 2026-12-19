@@ -4968,8 +4968,22 @@ OBJECT TestDino:Dinosaur
         // Unknown command still runs auto-unzoom for state 4.
         sw.actorState = pp::kEquipmentStateAutoUnzoomB;
         const auto qOther = pp::queryScopedWeaponCommand(sw, "other");
-        FR_REQUIRE(!qOther.handled && qOther.autoUnzoomed);
+        FR_REQUIRE(!qOther.handled && qOther.autoUnzoomed && !qOther.invokeRailUse);
         FR_REQUIRE(sw.zoomed == 0);
+
+        // SDWRail::vtable[2] "use" branch (0x00463EEE..0x00463F1B) flags invokeRailUse
+        // and falls through to auto-unzoom.
+        sw.actorState = pp::kEquipmentStateAutoUnzoomA;
+        sw.zoomed = 1;
+        const auto qRailUse = pp::queryScopedWeaponCommand(sw, "use", true);
+        FR_REQUIRE(!qRailUse.handled && qRailUse.invokeRailUse && qRailUse.autoUnzoomed);
+        FR_REQUIRE(sw.zoomed == 0);
+
+        sw.actorState = pp::kEquipmentStateActive;
+        sw.zoomed = 1;
+        const auto qRifleUse = pp::queryScopedWeaponCommand(sw, "use", false);
+        FR_REQUIRE(!qRifleUse.handled && !qRifleUse.invokeRailUse && !qRifleUse.autoUnzoomed);
+        FR_REQUIRE(sw.zoomed == 1);
 
         // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
         std::int32_t multiCount = 2;

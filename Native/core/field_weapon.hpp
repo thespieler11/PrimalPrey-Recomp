@@ -398,9 +398,11 @@ inline constexpr float kTranqRifleInitOffset3C = -4.0f;
 // Query order matches the original binary:
 //   1. "zoomfov" -> returns [this+0x19c] (before auto-unzoom)
 //   2. "zoomed"  -> returns [this+0x1a0] (before auto-unzoom)
-//   3. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
-//   4. "loadscope" -> sets [this+0x198] = 1, returns 1
-//   5. "usescope"  -> returns 0 immediately if [this+0x198] == 0; else toggles
+//   3. (SDWRail only, 0x00463EEE..0x00463F1B) "use" -> flags rail use check
+//      (0x0046410B -> 0x00463950) and falls through to auto-unzoom
+//   4. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
+//   5. "loadscope" -> sets [this+0x198] = 1, returns 1
+//   6. "usescope"  -> returns 0 immediately if [this+0x198] == 0; else toggles
 //                     [this+0x1a0] (1 -> 0, otherwise -> 1) and falls through to
 //                     base equipment vtable[2] (0x461156)
 //                     (0x00463F9B..0x0046403F, 0x00465168..0x0046520C, 0x00466DAB..0x00466E4F)
@@ -415,11 +417,13 @@ struct ScopedWeaponQueryResult {
     bool handled = false;
     bool autoUnzoomed = false;
     bool fellThroughToBase = false;
+    bool invokeRailUse = false;
     std::int32_t value = 0;
 };
 
 inline ScopedWeaponQueryResult queryScopedWeaponCommand(ScopedWeaponState& state,
-                                                        std::string_view cmd) noexcept {
+                                                        std::string_view cmd,
+                                                        bool isRailgun = false) noexcept {
     ScopedWeaponQueryResult out{};
     if (cmd == "zoomfov") {
         out.handled = true;
@@ -430,6 +434,9 @@ inline ScopedWeaponQueryResult queryScopedWeaponCommand(ScopedWeaponState& state
         out.handled = true;
         out.value = state.zoomed;
         return out;
+    }
+    if (isRailgun && cmd == "use") {
+        out.invokeRailUse = true;
     }
     bool zoomedBool = (state.zoomed != 0);
     if (updateScopedWeaponZoomState(state.actorState, zoomedBool)) {

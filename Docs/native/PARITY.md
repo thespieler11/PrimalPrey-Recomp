@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SDWRail::vtable[2]` `"use"` branch `0x00463EEE..0x00463F1B` into `queryScopedWeaponCommand`)
+- **Original binary evidence (`_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDWRail::vtable[2]` (`0x00463E2B`, `vt=0x005C2254`):
+    - `0x00463E62..0x00463EA3` (`"zoomfov"`), `0x00463EA8..0x00463EE9` (`"zoomed"`): return `[this+0x19c]` / `[this+0x1a0]` early without auto-unzoom.
+    - `0x00463EEE..0x00463F1B` (`"use"`): calls `0x0046410B`, and if low byte != 0 calls `0x00463950`, then falls through directly into the `word [this+0x80] == 3 || 4` auto-unzoom check (`0x00463F1B..0x00463F53`).
+  - `SDWRifle::vtable[2]` (`0x00465025`, `vt=0x005C22A8`) and `SDWTranqR::vtable[2]` (`0x00466C68`, `vt=0x005C24A0`) do **not** have the `"use"` branch.
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: extended existing `ScopedWeaponQueryResult` with `invokeRailUse` and `queryScopedWeaponCommand` with optional `bool isRailgun = false` so `"use"` sets `invokeRailUse = true` only for `SDWRail` and falls through to auto-unzoom (preserving full compatibility with existing callers).
+  - `Native/tests/field_runtime_tests.cpp`: added assertions for `queryScopedWeaponCommand` `"use"` with `isRailgun=true` (sets `invokeRailUse` and auto-unzooms on state 3/4) and `isRailgun=false` (does not set `invokeRailUse`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3203` (`x64 Release build`): `Exit=0`, `26.36s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`. (`3202` caught duplicate declaration against existing `queryScopedWeaponCommand`, fixed immediately before `3203`.)
+  - `3204` (`x64 Release test`): `Exit=0`, `22.62s` (`22.55s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3205` (`Win32 Release build`): `Exit=0`, `9.46s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3206` (`Win32 Release test`): `Exit=0`, `1.03s` (`0.96s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Implement shared base equipment `vtable[2]` queries `0x00461156..0x004612EE` and refresh footprint spawner VA)
 - **Original binary evidence (`_local_disasm/disasm_gameplay.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `0x00461156..0x004612EE` (shared `SDEBinoc::vtable[2]`, `SDEDinoBait::vtable[2]`, `SDEStasisMine::vtable[2]`, `+5 more`):
