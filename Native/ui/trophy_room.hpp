@@ -111,6 +111,17 @@ struct TrophyBucketSummary {
     const TrophyRoomSign* lightest = nullptr;
 };
 
+// Owning, value-typed snapshot of a TrophyBucketSummary (safe to return beyond
+// the lifetime of the TrophyRoomGallery that produced it).
+struct TrophyBucketSnapshot {
+    std::string key;
+    std::string label;
+    std::string signAssetKey;
+    TrophyWeightStats stats;
+    std::optional<TrophyRoomSign> heaviest;
+    std::optional<TrophyRoomSign> lightest;
+};
+
 // Renderer-agnostic display card for "layout s gameinfo screens.scr:trophyroominfo" (VA 0x005FAFB4).
 struct TrophyRoomInfoCard {
     std::size_t slotIndex = 0;
@@ -348,6 +359,41 @@ public:
             }
         }
         return nullptr;
+    }
+
+    static TrophyBucketSnapshot makeBucketSnapshot(const TrophyBucketSummary& bucket) {
+        TrophyBucketSnapshot out;
+        out.key = bucket.key;
+        out.label = bucket.label;
+        out.signAssetKey = bucket.signAssetKey;
+        out.stats = bucket.stats;
+        if (bucket.heaviest) {
+            out.heaviest = *bucket.heaviest;
+        }
+        if (bucket.lightest) {
+            out.lightest = *bucket.lightest;
+        }
+        return out;
+    }
+
+    static std::vector<TrophyBucketSnapshot> snapshotBuckets(
+        const std::vector<TrophyBucketSummary>& buckets) {
+        std::vector<TrophyBucketSnapshot> out;
+        out.reserve(buckets.size());
+        for (const auto& bucket : buckets) {
+            out.push_back(makeBucketSnapshot(bucket));
+        }
+        return out;
+    }
+
+    static std::optional<TrophyBucketSnapshot> findBucketSnapshotByKey(
+        const std::vector<TrophyBucketSummary>& buckets,
+        std::string_view query) {
+        const TrophyBucketSummary* found = findBucketByKey(buckets, query);
+        if (!found) {
+            return std::nullopt;
+        }
+        return makeBucketSnapshot(*found);
     }
 
     static std::string exportBucketSummaryText(

@@ -921,6 +921,157 @@ public:
         return exportTrophySummaryTextFor(*state, TrophyGroupKind::Sex, heading);
     }
 
+    // Owning bucket summary snapshots (species/zone/mission/sex) for active,
+    // persisted hunter, and backup snapshot profiles.
+    std::optional<std::vector<TrophyBucketSnapshot>> activeTrophySpeciesSummaries() const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*flow_.activeProfile(), TrophyGroupKind::Species);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> hunterTrophySpeciesSummaries(
+        std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Species);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> profileBackupTrophySpeciesSummaries(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Species);
+    }
+
+    std::optional<std::vector<TrophyBucketSnapshot>> activeTrophyZoneSummaries() const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*flow_.activeProfile(), TrophyGroupKind::Zone);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> hunterTrophyZoneSummaries(
+        std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Zone);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> profileBackupTrophyZoneSummaries(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Zone);
+    }
+
+    std::optional<std::vector<TrophyBucketSnapshot>> activeTrophyMissionSummaries() const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*flow_.activeProfile(), TrophyGroupKind::Mission);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> hunterTrophyMissionSummaries(
+        std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Mission);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> profileBackupTrophyMissionSummaries(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Mission);
+    }
+
+    std::optional<std::vector<TrophyBucketSnapshot>> activeTrophySexSummaries() const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*flow_.activeProfile(), TrophyGroupKind::Sex);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> hunterTrophySexSummaries(
+        std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Sex);
+    }
+    std::optional<std::vector<TrophyBucketSnapshot>> profileBackupTrophySexSummaries(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return collectTrophyBucketSnapshotsFor(*state, TrophyGroupKind::Sex);
+    }
+
+    // Case-insensitive bucket snapshot lookups (species/zone/mission/sex).
+    std::optional<TrophyBucketSnapshot> findActiveTrophySpeciesSummary(
+        std::string_view query) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*flow_.activeProfile(), TrophyGroupKind::Species, query);
+    }
+    std::optional<TrophyBucketSnapshot> findHunterTrophySpeciesSummary(
+        std::string_view hunterName,
+        std::string_view query) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Species, query);
+    }
+    std::optional<TrophyBucketSnapshot> findProfileBackupTrophySpeciesSummary(
+        std::string_view snapshotName,
+        std::string_view query) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Species, query);
+    }
+
+    std::optional<TrophyBucketSnapshot> findActiveTrophyZoneSummary(
+        std::string_view query) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*flow_.activeProfile(), TrophyGroupKind::Zone, query);
+    }
+    std::optional<TrophyBucketSnapshot> findHunterTrophyZoneSummary(
+        std::string_view hunterName,
+        std::string_view query) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Zone, query);
+    }
+    std::optional<TrophyBucketSnapshot> findProfileBackupTrophyZoneSummary(
+        std::string_view snapshotName,
+        std::string_view query) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Zone, query);
+    }
+
+    std::optional<TrophyBucketSnapshot> findActiveTrophyMissionSummary(
+        std::string_view query) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*flow_.activeProfile(), TrophyGroupKind::Mission, query);
+    }
+    std::optional<TrophyBucketSnapshot> findHunterTrophyMissionSummary(
+        std::string_view hunterName,
+        std::string_view query) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Mission, query);
+    }
+    std::optional<TrophyBucketSnapshot> findProfileBackupTrophyMissionSummary(
+        std::string_view snapshotName,
+        std::string_view query) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Mission, query);
+    }
+
+    std::optional<TrophyBucketSnapshot> findActiveTrophySexSummary(
+        std::string_view query) const {
+        if (!flow_.activeProfile().has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*flow_.activeProfile(), TrophyGroupKind::Sex, query);
+    }
+    std::optional<TrophyBucketSnapshot> findHunterTrophySexSummary(
+        std::string_view hunterName,
+        std::string_view query) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Sex, query);
+    }
+    std::optional<TrophyBucketSnapshot> findProfileBackupTrophySexSummary(
+        std::string_view snapshotName,
+        std::string_view query) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) return std::nullopt;
+        return findTrophyBucketSnapshotFor(*state, TrophyGroupKind::Sex, query);
+    }
+
     // Returns aggregate Trophy Room weight stats for the active in-memory
     // profile, or std::nullopt if no active profile is loaded.
     std::optional<TrophyWeightStats> activeTrophyWeightStats() const {
@@ -5928,6 +6079,22 @@ private:
         const auto gallery = TrophyRoomGallery::build(state.trophies);
         return TrophyRoomGallery::exportBucketSummaryText(
             collectTrophyBuckets(gallery, kind), heading);
+    }
+
+    static std::vector<TrophyBucketSnapshot> collectTrophyBucketSnapshotsFor(
+        const HunterProfileState& state,
+        TrophyGroupKind kind) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        return TrophyRoomGallery::snapshotBuckets(collectTrophyBuckets(gallery, kind));
+    }
+
+    static std::optional<TrophyBucketSnapshot> findTrophyBucketSnapshotFor(
+        const HunterProfileState& state,
+        TrophyGroupKind kind,
+        std::string_view query) {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        return TrophyRoomGallery::findBucketSnapshotByKey(
+            collectTrophyBuckets(gallery, kind), query);
     }
 
     ScreenViewModel buildTrophyGroupSummaryViewModelFor(const HunterProfileState& state,

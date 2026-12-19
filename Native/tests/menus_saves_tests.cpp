@@ -13681,6 +13681,154 @@ void testMenuControllerTrophyBucketSummaryExports() {
                 "tbse: active sex export");
 }
 
+void testMenuControllerTrophyBucketSnapshots() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyBucketSnapshot;
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophyRoomGallery;
+
+    // Value-safety check: snapshot survives destruction of TrophyRoomGallery.
+    std::optional<TrophyBucketSnapshot> detached;
+    {
+        TrophyRecord r;
+        r.species = "TRex";
+        r.sex = "Male";
+        r.weight = 9200;
+        r.mapName = "Basin";
+        r.missionName = "E1M1";
+        const auto gallery = TrophyRoomGallery::build({r});
+        detached = TrophyRoomGallery::findBucketSnapshotByKey(gallery.speciesSummaries(), "trex");
+        pp::require(!TrophyRoomGallery::findBucketSnapshotByKey(gallery.speciesSummaries(), "   ").has_value(),
+                    "tbs: blank query nullopt");
+        pp::require(!TrophyRoomGallery::findBucketSnapshotByKey(gallery.speciesSummaries(), "Raptor").has_value(),
+                    "tbs: missing query nullopt");
+    }
+    pp::require(detached.has_value(), "tbs: detached snapshot present");
+    pp::require(detached->label == "TRex" && detached->stats.count == 1u &&
+                    detached->stats.totalWeight == 9200 &&
+                    detached->heaviest.has_value() &&
+                    detached->heaviest->trophy.species == "TRex" &&
+                    detached->lightest.has_value() &&
+                    detached->lightest->trophy.weight == 9200,
+                "tbs: detached snapshot fields intact");
+
+    ScopedTempDir tmp("menus_saves_bucket_snapshots");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Inactive profile -> nullopt across all list and lookup helpers.
+    pp::require(!ctrl.activeTrophySpeciesSummaries().has_value() &&
+                    !ctrl.activeTrophyZoneSummaries().has_value() &&
+                    !ctrl.activeTrophyMissionSummaries().has_value() &&
+                    !ctrl.activeTrophySexSummaries().has_value() &&
+                    !ctrl.findActiveTrophySpeciesSummary("TRex").has_value() &&
+                    !ctrl.findActiveTrophyZoneSummary("Basin").has_value() &&
+                    !ctrl.findActiveTrophyMissionSummary("E1M1").has_value() &&
+                    !ctrl.findActiveTrophySexSummary("Male").has_value(),
+                "tbs: inactive active helpers nullopt");
+
+    // Missing/blank hunter and backup -> nullopt.
+    pp::require(!ctrl.hunterTrophySpeciesSummaries("").has_value() &&
+                    !ctrl.hunterTrophyZoneSummaries("   ").has_value() &&
+                    !ctrl.findHunterTrophyMissionSummary("NoSuch", "E1M1").has_value() &&
+                    !ctrl.findProfileBackupTrophySexSummary("NoSnap", "Male").has_value(),
+                "tbs: missing/blank hunter and backup nullopt");
+
+    // Empty active profile returns empty vector (not nullopt), lookup returns nullopt.
+    pp::require(ctrl.createHunter("EmptyBS").ok, "tbs: create EmptyBS");
+    const auto emptySpecies = ctrl.activeTrophySpeciesSummaries();
+    pp::require(emptySpecies.has_value() && emptySpecies->empty(), "tbs: empty active species list");
+    pp::require(!ctrl.findActiveTrophySpeciesSummary("TRex").has_value(), "tbs: empty active lookup nullopt");
+
+    // Persist ScoutBS without making it active.
+    HunterProfileState scout;
+    scout.name = "ScoutBS";
+    scout.credits = 400;
+    {
+        TrophyRecord t1;
+        t1.species = "TRex";
+        t1.sex = "Male";
+        t1.weight = 10000;
+        t1.mapName = "Crater";
+        t1.missionName = "HuntA";
+        scout.trophies.push_back(std::move(t1));
+
+        TrophyRecord t2;
+        t2.species = "TRex";
+        t2.sex = "Female";
+        t2.weight = 7000;
+        t2.mapName = "Swamp";
+        t2.missionName = "HuntB";
+        scout.trophies.push_back(std::move(t2));
+    }
+    pp::profile::saveProfileState(store, scout);
+
+    const auto hunterSpecies = ctrl.hunterTrophySpeciesSummaries("ScoutBS");
+    pp::require(hunterSpecies.has_value() && hunterSpecies->size() == 1u &&
+                    (*hunterSpecies)[0].stats.count == 2u &&
+                    (*hunterSpecies)[0].stats.minWeight == 7000 &&
+                    (*hunterSpecies)[0].stats.maxWeight == 10000,
+                "tbs: hunter species summary list");
+
+    const auto hunterZone = ctrl.findHunterTrophyZoneSummary("ScoutBS", "crater");
+    pp::require(hunterZone.has_value() && hunterZone->label == "Crater" &&
+                    hunterZone->heaviest.has_value() &&
+                    hunterZone->heaviest->trophy.weight == 10000,
+                "tbs: hunter zone lookup case-insensitive");
+
+    const auto hunterMission = ctrl.findHunterTrophyMissionSummary("ScoutBS", "huntb");
+    pp::require(hunterMission.has_value() && hunterMission->label == "HuntB" &&
+                    hunterMission->stats.totalWeight == 7000,
+                "tbs: hunter mission lookup");
+
+    const auto hunterSex = ctrl.findHunterTrophySexSummary("ScoutBS", "FEMALE");
+    pp::require(hunterSex.has_value() && hunterSex->label == "Female" &&
+                    hunterSex->lightest.has_value() &&
+                    hunterSex->lightest->trophy.weight == 7000,
+                "tbs: hunter sex lookup");
+
+    // Active profile remains unaffected (still EmptyBS).
+    pp::require(ctrl.activeTrophyZoneSummaries()->empty(), "tbs: active isolated from hunter");
+
+    // Snapshot ScoutBS to backup, clear live ScoutBS trophies, verify backup preserved.
+    pp::require(store.backupProfile("ScoutBS", "SnapBS"), "tbs: backup ScoutBS");
+    scout.trophies.clear();
+    pp::profile::saveProfileState(store, scout);
+    pp::require(ctrl.hunterTrophySpeciesSummaries("ScoutBS")->empty(), "tbs: live ScoutBS cleared");
+    pp::require(ctrl.profileBackupTrophySpeciesSummaries("SnapBS")->size() == 1u,
+                "tbs: backup species preserved");
+    pp::require(ctrl.findProfileBackupTrophyZoneSummary("SnapBS", "Swamp").has_value() &&
+                    ctrl.findProfileBackupTrophyMissionSummary("SnapBS", "HuntA").has_value() &&
+                    ctrl.findProfileBackupTrophySexSummary("SnapBS", "Male").has_value(),
+                "tbs: backup lookups preserved");
+
+    // Select ScoutBS with a new trophy and verify active list & lookup helpers.
+    TrophyRecord t3;
+    t3.species = "Utahraptor";
+    t3.sex = "Male";
+    t3.weight = 1100;
+    t3.mapName = "Basin";
+    t3.missionName = "Mini";
+    scout.trophies.push_back(std::move(t3));
+    pp::profile::saveProfileState(store, scout);
+    pp::require(ctrl.selectHunter("ScoutBS").ok, "tbs: select ScoutBS");
+    pp::require(ctrl.activeTrophyZoneSummaries()->size() == 1u &&
+                    ctrl.activeTrophyMissionSummaries()->size() == 1u &&
+                    ctrl.activeTrophySexSummaries()->size() == 1u,
+                "tbs: active lists populated");
+    pp::require(ctrl.findActiveTrophySpeciesSummary("utahraptor").has_value() &&
+                    ctrl.findActiveTrophyZoneSummary("basin").has_value() &&
+                    ctrl.findActiveTrophyMissionSummary("mini").has_value() &&
+                    ctrl.findActiveTrophySexSummary("male").has_value(),
+                "tbs: active lookups populated");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13799,6 +13947,7 @@ int main(int argc, char** argv) {
         testTrophyRoomWeightStatsAndSummary();
         testTrophyRoomBucketSummariesAndUniqueLists();
         testMenuControllerTrophyBucketSummaryExports();
+        testMenuControllerTrophyBucketSnapshots();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
