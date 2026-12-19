@@ -1,5 +1,31 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SDinosaur::vtable[37]` foam & tranq slowdown multipliers + Win32 `3046`/`3047` baseline)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDinosaur::vtable[36]` (`0x00449BA1`): `"TranqPoints"` -> `int [this+0x38c]` (`0x00449C57..0x00449C72`), `"FoamPoints"` -> `int [this+0x394]` (`0x00449D38..0x00449D53`).
+  - `SDinosaur::vtable[37]` (`0x0044DA38..0x0044DA95`): foam slowdown multiplier when `0 < [this+0x390] != [this+0x394]`:
+    `0.75f * (foamRemaining / foamMax) + 0.25f` (`0x0044DA58: 0x3f400000`, `0x0044DA7D: fadd [0x5c1f84]`).
+  - `SDinosaur::vtable[37]` (`0x0044DA98..0x0044DADC`): tranq slowdown multiplier when `[this+0x388] < [this+0x38c]`:
+    `0.4f * (tranqRemaining / tranqMax) + 0.6f` (`0x0044DABE: fmul [0x5c1f80]`, `0x0044DAC4: fadd [0x5c1f7c]`).
+  - Both multiply `speed` and `animRate` alongside the already-ported stun-delay multiplier (`0x0044D9B5..0x0044DA20`).
+  - Also confirmed `WalkSpeed`/`RunSpeed` string refs (`0x005EDFC0` -> `0x0041996C`, `0x005EDFCC` -> `0x0041999A`) are `SDinoData` fields (`[+0x28]` / `[+0x24]`), not `SPlayer` fields.
+- **Changed:**
+  - `Native/core/shot_trace.hpp`: added `kDinosaurFoamSlowdownSlope` (`0.75f`), `kDinosaurFoamSlowdownFloor` (`0.25f`), `kDinosaurTranqSlowdownSlope` (`0.4f`), `kDinosaurTranqSlowdownFloor` (`0.6f`), `computeDinosaurFoamSpeedScale`, and `computeDinosaurTranqSpeedScale`.
+  - `Native/core/wildlife.hpp`: added `wildlifeFoamSpeedFactor` (supporting both `useDiscreteFoamHits` and continuous `foamMeter`/`foamThreshold`) and `wildlifeTranqSpeedFactor`; multiplied both into `speedScale` in `stepWildlifeAgent`; exposed `foamSpeedScale` and `tranqSpeedScale` on `WildlifeStepResult`.
+  - `Native/renderer/field_runtime.hpp`: added `foamSpeedScale` and `tranqSpeedScale` on `FieldActorSyncState`, populated in `syncActorsFromSession`.
+  - `Native/renderer/field_bridge.hpp`: multiplied `stunDelaySpeedScale * foamSpeedScale * tranqSpeedScale` in `syncActorPlaybackSpeeds`.
+  - `Native/tests/field_runtime_tests.cpp`: added curve, discrete-foam, live `stepWildlifeAgent` movement slowdown, and combined `stunDelay * tranq` (`0.5 * 0.6 = 0.3`) assertions in block 77.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3046` (`Win32 Release build`, HEAD `af02569`): `Exit=0`, `10s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3047` (`Win32 Release test`, HEAD `af02569`): `Exit=0`, `1.22s` (`1.15s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3048` (`x64 Release build`): `Exit=0`, `25.88s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3049` (`x64 Release test`): `Exit=8`, `78/79` (single failure in `field_runtime_synthetic` line 6354: `rDelayed.horizontalDistance` was `0.12` because `stunDelay=0.5 * tranq=0.6 = 0.3`, confirming combined multiplication).
+  - `3050` (`x64 Release build`): `Exit=0`, `9.51s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3051` (`x64 Release test`): `Exit=0`, `20.94s` (`20.86s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `46/46`: `41/41` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3052` (`Win32 Release build`): `Exit=0`, `9.53s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3053` (`Win32 Release test`): `Exit=0`, `1.15s` (`1.08s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Live hardware capture with a foamed/tranq'd dinosaur showing slowed animation on screen, exact `SDENightVision` tint/alpha curve, and `SPlayer` movement speeds/eye heights.
+
 ## 2026-12-19 (Verify `Dinosaurs.sss` `ShrinkPct` / `Projectiles.sss` `ShrinkProj` units & enable `useExeShrinkFormula` by default)
 - **Evidence verified:**
   - `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`: `ShrinkPct` is `"00090:00110"` (Gastonia, Triceratops, Lambeosaurus, Quetzalcoatlus, Troodon, TRex) or `"00050:00075"` (Styracosaurus, Iguanodon, Utahraptor).

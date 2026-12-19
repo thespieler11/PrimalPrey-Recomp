@@ -1343,9 +1343,11 @@ public:
         return latest;
     }
 
-    // Propagates FieldRuntime per-actor SDinosaur stun-delay speed multipliers
-    // (0x0044D9B5..0x0044DA20, floor 0.2f at 0x005C0EF8) into ActorPlaybackScene
-    // clip advance rates before advance(dt). Zero heap allocations.
+    // Propagates FieldRuntime per-actor SDinosaur::vtable[37] speed multipliers:
+    //   - stun-delay (0x0044D9B5..0x0044DA20, floor 0.2f at 0x005C0EF8)
+    //   - foam slowdown (0x0044DA38..0x0044DA95, floor 0.25f at 0x005C1F84)
+    //   - tranq slowdown (0x0044DA98..0x0044DADC, floor 0.6f at 0x005C1F7C)
+    // into ActorPlaybackScene clip advance rates before advance(dt). Zero heap allocations.
     void syncActorPlaybackSpeeds(ActorPlaybackScene& playback) const noexcept {
         const auto& simActors = runtime_.actors();
         for (const VisualActor& va : visualActors_) {
@@ -1355,7 +1357,9 @@ public:
             const FieldActorSyncState& sim = simActors[va.simActorIndex];
             const double scale = sim.freezeAnimation
                                      ? 0.0
-                                     : static_cast<double>(sim.stunDelaySpeedScale);
+                                     : static_cast<double>(sim.stunDelaySpeedScale) *
+                                           static_cast<double>(sim.foamSpeedScale) *
+                                           static_cast<double>(sim.tranqSpeedScale);
             playback.setActorPlaybackSpeedScale(va.playbackActorIndex, scale);
         }
     }

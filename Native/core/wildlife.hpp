@@ -589,6 +589,8 @@ struct WildlifeStepResult {
     float clampedDtSeconds = 0.0f;
     float horizontalDistance = 0.0f;
     float stunDelaySpeedScale = 1.0f;
+    float foamSpeedScale = 1.0f;
+    float tranqSpeedScale = 1.0f;
     float sightSignal = 0.0f;
     float noiseSignal = 0.0f;
     float scentSignal = 0.0f;
@@ -1158,6 +1160,37 @@ inline double wildlifeStunDelaySpeedFactor(const ActorVitalState& vitals) noexce
         computeDinosaurStunDelaySpeedScale(vitals.sleepPendingSeconds, vitals.sleepDelaySeconds));
 }
 
+// Mirrors SDinosaur::vtable[37] foam slowdown multiplier (0x0044DA38..0x0044DA95):
+// returns 1.0 when unfoamed, disabled, or invalid; otherwise 0.75 * (rem / max) + 0.25.
+inline double wildlifeFoamSpeedFactor(const ActorVitalState& vitals) noexcept {
+    if (vitals.status != ActorVitalStatus::Awake) {
+        return 1.0;
+    }
+    if (vitals.useDiscreteFoamHits) {
+        const float maxFoam = vitals.foamThreshold;
+        const float remFoam = static_cast<float>(vitals.foamHitsRemaining);
+        return static_cast<double>(computeDinosaurFoamSpeedScale(remFoam, maxFoam));
+    }
+    if (!(std::isfinite(vitals.foamThreshold) && vitals.foamThreshold > 0.0f) ||
+        !(std::isfinite(vitals.foamMeter) && vitals.foamMeter > 0.0f)) {
+        return 1.0;
+    }
+    const float remFoam = vitals.foamThreshold - vitals.foamMeter;
+    return static_cast<double>(computeDinosaurFoamSpeedScale(remFoam, vitals.foamThreshold));
+}
+
+// Mirrors SDinosaur::vtable[37] tranq slowdown multiplier (0x0044DA98..0x0044DADC):
+// returns 1.0 when untranq'd or invalid; otherwise 0.4 * (rem / max) + 0.6.
+inline double wildlifeTranqSpeedFactor(const ActorVitalState& vitals) noexcept {
+    if (vitals.status != ActorVitalStatus::Awake ||
+        !(std::isfinite(vitals.sleepThreshold) && vitals.sleepThreshold > 0.0f) ||
+        !(std::isfinite(vitals.sleepMeter) && vitals.sleepMeter > 0.0f)) {
+        return 1.0;
+    }
+    const float remTranq = vitals.sleepThreshold - vitals.sleepMeter;
+    return static_cast<double>(computeDinosaurTranqSpeedScale(remTranq, vitals.sleepThreshold));
+}
+
 inline float resolveDinosaurExeSpeed(const WildlifeSpeciesTuning& species,
                                      std::uint32_t exeState,
                                      float scaleFactor = 1.0f,
@@ -1583,11 +1616,17 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
     const Point startPos = agent.position;
     const float stunDelayScale = static_cast<float>(wildlifeStunDelaySpeedFactor(agent.vitals));
+    const float foamScale = static_cast<float>(wildlifeFoamSpeedFactor(agent.vitals));
+    const float tranqScale = static_cast<float>(wildlifeTranqSpeedFactor(agent.vitals));
     result.stunDelaySpeedScale = stunDelayScale;
+    result.foamSpeedScale = foamScale;
+    result.tranqSpeedScale = tranqScale;
     const double speedScale =
         dw::sanitizeNonNegativeD(mission.speedScale) *
         wildlifeShrinkSpeedFactor(agent.vitals) *
-        static_cast<double>(stunDelayScale);
+        static_cast<double>(stunDelayScale) *
+        static_cast<double>(foamScale) *
+        static_cast<double>(tranqScale);
     const dw::ReactionPolicy policy = dw::resolveReactionPolicy(species, mission);
     const double arrivalRadius = dw::sanitizeNonNegativeD(species.waypointArrivalRadius);
 

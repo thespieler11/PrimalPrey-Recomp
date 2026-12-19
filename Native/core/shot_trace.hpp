@@ -90,11 +90,17 @@ inline constexpr std::uint32_t kDinosaurDamageTypeShrink = 5u;       // 0x0044BF
 //   - 0x0044BF6A..0x0044BFDC: DmgType 5 (Shrink) subtracts (damage * shrinkPct) / (10000.0f * damageScale),
 //     clamped to minimum floor 0.1f (0x005C1638 / 0x3dcccccd).
 //   - 0x0044D9B5..0x0044DA20: stun-delay speed multiplier = min(1.0f, remainingMs / stunDelayMs + 0.2f).
+//   - 0x0044DA38..0x0044DA95: foam slowdown multiplier = 0.75f * (foamRem / foamMax) + 0.25f (when 0 < foamRem != foamMax).
+//   - 0x0044DA98..0x0044DADC: tranq slowdown multiplier = 0.4f * (tranqRem / tranqMax) + 0.6f (when tranqRem < tranqMax).
 inline constexpr float kDinosaurDefaultShrinkPct = 1.0f;             // 0x00448CDD (loaded at 0x00449CC6)
 inline constexpr std::uint32_t kDinosaurDefaultStunDelayMs = 1000u;  // 0x00448CEA (loaded at 0x00449D26)
 inline constexpr float kDinosaurShrinkScaleDivisor = 10000.0f;       // 0x0044BF93: fld [0x5c1f78]
 inline constexpr float kDinosaurShrinkMinScale = 0.1f;               // 0x0044BFC5: [0x5c1638], 0x0044BFD8: 0x3dcccccd
 inline constexpr float kDinosaurStunDelayScaleFloor = 0.2f;          // 0x0044DA00: fadd [0x5c0ef8]
+inline constexpr float kDinosaurFoamSlowdownSlope = 0.75f;           // 0x0044DA58: 0x3f400000
+inline constexpr float kDinosaurFoamSlowdownFloor = 0.25f;           // 0x0044DA7D: fadd [0x5c1f84]
+inline constexpr float kDinosaurTranqSlowdownSlope = 0.4f;           // 0x0044DABE: fmul [0x5c1f80]
+inline constexpr float kDinosaurTranqSlowdownFloor = 0.6f;           // 0x0044DAC4: fadd [0x5c1f7c]
 
 // Mirrors SDinosaur::vtable[27] DmgType 5 (Shrink) scale step (0x0044BF6A..0x0044BFDC):
 // nextScale = max(0.1f, currentScale - (damage * shrinkPct) / (10000.0f * damageScale)).
@@ -132,6 +138,50 @@ inline float computeDinosaurStunDelaySpeedScale(float remainingSeconds,
     }
     if (raw <= static_cast<double>(kDinosaurStunDelayScaleFloor)) {
         return kDinosaurStunDelayScaleFloor;
+    }
+    return static_cast<float>(raw);
+}
+
+// Mirrors SDinosaur::vtable[37] foam slowdown multiplier (0x0044DA38..0x0044DA95):
+// When 0 < foamRemaining != foamMax, returns 0.75f * (foamRemaining / foamMax) + 0.25f.
+// When unfoamed (foamRemaining == foamMax), invalid, or <= 0, returns 1.0f.
+inline float computeDinosaurFoamSpeedScale(float foamRemaining, float foamMax) noexcept {
+    if (!std::isfinite(foamMax) || foamMax <= 0.0f ||
+        !std::isfinite(foamRemaining) || foamRemaining <= 0.0f ||
+        foamRemaining >= foamMax) {
+        return 1.0f;
+    }
+    const double raw = static_cast<double>(kDinosaurFoamSlowdownSlope) *
+                           (static_cast<double>(foamRemaining) / static_cast<double>(foamMax)) +
+                       static_cast<double>(kDinosaurFoamSlowdownFloor);
+    if (raw >= 1.0) {
+        return 1.0f;
+    }
+    if (raw <= static_cast<double>(kDinosaurFoamSlowdownFloor)) {
+        return kDinosaurFoamSlowdownFloor;
+    }
+    return static_cast<float>(raw);
+}
+
+// Mirrors SDinosaur::vtable[37] tranq slowdown multiplier (0x0044DA98..0x0044DADC):
+// When tranqRemaining < tranqMax, returns 0.4f * (tranqRemaining / tranqMax) + 0.6f.
+// When untranq'd (tranqRemaining >= tranqMax) or invalid, returns 1.0f.
+inline float computeDinosaurTranqSpeedScale(float tranqRemaining, float tranqMax) noexcept {
+    if (!std::isfinite(tranqMax) || tranqMax <= 0.0f ||
+        !std::isfinite(tranqRemaining) || tranqRemaining >= tranqMax) {
+        return 1.0f;
+    }
+    if (tranqRemaining <= 0.0f) {
+        return kDinosaurTranqSlowdownFloor;
+    }
+    const double raw = static_cast<double>(kDinosaurTranqSlowdownSlope) *
+                           (static_cast<double>(tranqRemaining) / static_cast<double>(tranqMax)) +
+                       static_cast<double>(kDinosaurTranqSlowdownFloor);
+    if (raw >= 1.0) {
+        return 1.0f;
+    }
+    if (raw <= static_cast<double>(kDinosaurTranqSlowdownFloor)) {
+        return kDinosaurTranqSlowdownFloor;
     }
     return static_cast<float>(raw);
 }

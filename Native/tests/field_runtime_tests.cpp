@@ -6350,8 +6350,13 @@ OBJECT Quetzalcoatlus:Dinosaur
         const auto rDelayed = pp::stepWildlifeAgent(delayedA, stim, 0.1f, sp, mt, flatGround);
         FR_REQUIRE(rNorm.moved && rDelayed.moved);
         FR_REQUIRE_NEAR(rNorm.stunDelaySpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rNorm.foamSpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rNorm.tranqSpeedScale, 1.0, 1e-6);
         FR_REQUIRE_NEAR(rDelayed.stunDelaySpeedScale, 0.5, 1e-5);
-        FR_REQUIRE_NEAR(rDelayed.horizontalDistance, rNorm.horizontalDistance * 0.5f, 1e-4);
+        FR_REQUIRE_NEAR(rDelayed.foamSpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rDelayed.tranqSpeedScale, 0.6, 1e-5); // sleepMeter == sleepThreshold -> 0.4*0+0.6
+        // SDinosaur::vtable[37] multiplies stunDelay * foam * tranq (0.5 * 1.0 * 0.6 = 0.3).
+        FR_REQUIRE_NEAR(rDelayed.horizontalDistance, rNorm.horizontalDistance * 0.5f * 0.6f, 1e-4);
         FR_REQUIRE_NEAR(delayedA.vitals.sleepPendingSeconds, 0.6, 1e-5);
 
         // Per-actor ActorPlaybackScene speed scaling driven by stunDelaySpeedScale.
@@ -6379,6 +6384,55 @@ OBJECT Quetzalcoatlus:Dinosaur
         // FieldBridge::syncActorPlaybackSpeeds on an empty runtime/playback pair is a safe no-op.
         const pp::FieldBridge emptySpeedBridge{};
         emptySpeedBridge.syncActorPlaybackSpeeds(scaledPlayback);
+
+        // SDinosaur::vtable[37] foam slowdown (0x0044DA38..0x0044DA95) & tranq slowdown (0x0044DA98..0x0044DADC).
+        FR_REQUIRE_NEAR(pp::kDinosaurFoamSlowdownSlope, 0.75, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurFoamSlowdownFloor, 0.25, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurTranqSlowdownSlope, 0.4, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurTranqSlowdownFloor, 0.6, 1e-6);
+
+        FR_REQUIRE_NEAR(pp::computeDinosaurFoamSpeedScale(10.0f, 10.0f), 1.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurFoamSpeedScale(5.0f, 10.0f), 0.625, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurFoamSpeedScale(2.0f, 10.0f), 0.4, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurFoamSpeedScale(0.0f, 10.0f), 1.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurFoamSpeedScale(5.0f, 0.0f), 1.0, 1e-5);
+
+        FR_REQUIRE_NEAR(pp::computeDinosaurTranqSpeedScale(100.0f, 100.0f), 1.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurTranqSpeedScale(50.0f, 100.0f), 0.8, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurTranqSpeedScale(0.0f, 100.0f), 0.6, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurTranqSpeedScale(-10.0f, 100.0f), 0.6, 1e-5);
+        FR_REQUIRE_NEAR(pp::computeDinosaurTranqSpeedScale(50.0f, 0.0f), 1.0, 1e-5);
+
+        pp::ActorVitalState foamDiscreteVitals{};
+        foamDiscreteVitals.useDiscreteFoamHits = true;
+        foamDiscreteVitals.foamThreshold = 4.0f;
+        foamDiscreteVitals.foamHitsRemaining = 2;
+        FR_REQUIRE_NEAR(pp::wildlifeFoamSpeedFactor(foamDiscreteVitals), 0.625, 1e-5);
+        foamDiscreteVitals.foamHitsRemaining = 4;
+        FR_REQUIRE_NEAR(pp::wildlifeFoamSpeedFactor(foamDiscreteVitals), 1.0, 1e-5);
+
+        pp::WildlifeAgent foamedA = normalA;
+        foamedA.id = 7703u;
+        foamedA.vitals.foamThreshold = 100.0f;
+        foamedA.vitals.foamMeter = 50.0f; // rem=50 -> 0.75*0.5+0.25 = 0.625
+        const auto rFoamed = pp::stepWildlifeAgent(foamedA, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(rFoamed.moved);
+        FR_REQUIRE_NEAR(rFoamed.foamSpeedScale, 0.625, 1e-5);
+        FR_REQUIRE_NEAR(rFoamed.tranqSpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rFoamed.horizontalDistance, rNorm.horizontalDistance * 0.625f, 1e-4);
+
+        pp::WildlifeAgent tranqA = normalA;
+        tranqA.id = 7704u;
+        tranqA.vitals.sleepThreshold = 100.0f;
+        tranqA.vitals.sleepMeter = 50.0f; // rem=50 -> 0.4*0.5+0.6 = 0.8
+        const auto rTranq = pp::stepWildlifeAgent(tranqA, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(rTranq.moved);
+        FR_REQUIRE_NEAR(rTranq.foamSpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(rTranq.tranqSpeedScale, 0.8, 1e-5);
+        FR_REQUIRE_NEAR(rTranq.horizontalDistance, rNorm.horizontalDistance * 0.8f, 1e-4);
+
+        FR_REQUIRE_NEAR(pp::FieldActorSyncState{}.foamSpeedScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::FieldActorSyncState{}.tranqSpeedScale, 1.0, 1e-6);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
