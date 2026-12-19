@@ -1249,15 +1249,16 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         if (!activeBinds.empty()) {
             std::string keys;
             for (const auto& b : activeBinds) {
-                if (!hasNonWhitespace(b.key)) {
+                const std::string_view key = trimAscii(b.key);
+                if (key.empty()) {
                     continue;
                 }
-                if (b.primaryCommand == binding.command ||
-                    b.secondaryCommand == binding.command) {
+                if (trimAscii(b.primaryCommand) == binding.command ||
+                    trimAscii(b.secondaryCommand) == binding.command) {
                     if (!keys.empty()) {
                         keys += ", ";
                     }
-                    keys += b.key;
+                    keys.append(key);
                 }
             }
             row.selected = !keys.empty();
@@ -1270,11 +1271,12 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
     // so custom keybinds are never silently hidden from the UI.
     std::vector<std::string> customCommands;
     for (const auto& b : activeBinds) {
-        if (!hasNonWhitespace(b.key)) {
+        if (trimAscii(b.key).empty()) {
             continue;
         }
-        auto addIfCustom = [&](const std::string& cmd) {
-            if (!hasNonWhitespace(cmd)) {
+        auto addIfCustom = [&](std::string_view rawCmd) {
+            const std::string_view cmd = trimAscii(rawCmd);
+            if (cmd.empty()) {
                 return;
             }
             if (!findControlLabel(cmd).empty()) {
@@ -1282,7 +1284,7 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
             }
             if (std::find(customCommands.begin(), customCommands.end(), cmd) ==
                 customCommands.end()) {
-                customCommands.push_back(cmd);
+                customCommands.emplace_back(cmd);
             }
         };
         addIfCustom(b.primaryCommand);
@@ -1291,14 +1293,15 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
     for (const auto& cmd : customCommands) {
         std::string keys;
         for (const auto& b : activeBinds) {
-            if (!hasNonWhitespace(b.key)) {
+            const std::string_view key = trimAscii(b.key);
+            if (key.empty()) {
                 continue;
             }
-            if (b.primaryCommand == cmd || b.secondaryCommand == cmd) {
+            if (trimAscii(b.primaryCommand) == cmd || trimAscii(b.secondaryCommand) == cmd) {
                 if (!keys.empty()) {
                     keys += ", ";
                 }
-                keys += b.key;
+                keys.append(key);
             }
         }
         ScreenRow row;
@@ -1414,28 +1417,31 @@ inline ScreenViewModel buildLayoutsView(
     std::size_t shownCount = 0u;
     std::size_t hiddenCount = 0u;
     for (const auto& layout : activeLayouts) {
-        if (!hasNonWhitespace(layout.target)) {
+        const std::string_view target = trimAscii(layout.target);
+        if (target.empty()) {
             continue;
         }
+        const std::string_view mode = trimAscii(layout.mode);
+        const std::string_view screenRef = trimAscii(layout.screenRef);
         ScreenRow row;
-        row.id = layout.target;
-        row.title = layout.target;
-        row.value = layout.screenRef;
-        row.badge = layout.mode;
-        row.subtitle = formatLayoutModeLabel(layout.mode);
-        if (layout.mode == "s" || layout.mode == "sm") {
+        row.id.assign(target);
+        row.title.assign(target);
+        row.value.assign(screenRef);
+        row.badge.assign(mode);
+        row.subtitle = formatLayoutModeLabel(mode);
+        if (mode == "s" || mode == "sm") {
             row.selected = true;
             ++shownCount;
         } else {
             row.selected = false;
-            if (layout.mode == "h") {
+            if (mode == "h") {
                 ++hiddenCount;
             }
         }
-        if (const AuthenticLayoutEntry* known = findAuthenticLayout(layout.target)) {
+        if (const AuthenticLayoutEntry* known = findAuthenticLayout(target)) {
             row.tooltip = std::string(known->label);
         } else if (const AuthenticLayoutEntry* byRef =
-                       findAuthenticLayoutByScreenRef(layout.screenRef)) {
+                       findAuthenticLayoutByScreenRef(screenRef)) {
             row.tooltip = std::string(byRef->label);
         }
         vm.rows.push_back(std::move(row));
@@ -1588,7 +1594,7 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
                                       std::string_view prefixFilter,
                                       CvarFilterScope filterScope,
                                       std::optional<CvarKind> kindFilter) {
-    const std::string_view effectivePrefix = hasNonWhitespace(prefixFilter) ? prefixFilter : std::string_view{};
+    const std::string_view effectivePrefix = trimAscii(prefixFilter);
 
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
@@ -1599,14 +1605,15 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
     std::size_t verifiedCount = 0u;
     std::size_t customCount = 0u;
     for (const auto& setting : activeSettings) {
-        if (!hasNonWhitespace(setting.key)) {
+        const std::string_view key = trimAscii(setting.key);
+        if (key.empty()) {
             continue;
         }
         ++totalNonBlank;
-        if (!effectivePrefix.empty() && setting.key.rfind(effectivePrefix, 0) != 0) {
+        if (!effectivePrefix.empty() && key.rfind(effectivePrefix, 0) != 0) {
             continue;
         }
-        const VerifiedCvarEntry* known = findVerifiedCvar(setting.key);
+        const VerifiedCvarEntry* known = findVerifiedCvar(key);
         if (filterScope == CvarFilterScope::VerifiedOnly && known == nullptr) {
             continue;
         }
@@ -1617,8 +1624,8 @@ inline ScreenViewModel buildCvarsView(const std::vector<ActiveCvarSetting>& acti
             continue;
         }
         ScreenRow row;
-        row.id = setting.key;
-        row.title = setting.key;
+        row.id.assign(key);
+        row.title.assign(key);
         row.value = setting.value;
         if (known != nullptr) {
             row.badge = std::string(cvarKindName(known->kind));
@@ -1691,19 +1698,21 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "cvars_diff";
-    vm.title = hasNonWhitespace(title) ? std::string(title) : std::string("Config Differences");
+    const std::string_view trimmedTitle = trimAscii(title);
+    vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle) : std::string("Config Differences");
 
     std::size_t addedCount = 0u;
     std::size_t removedCount = 0u;
     std::size_t changedCount = 0u;
 
     for (const auto& diff : diffs) {
-        if (!hasNonWhitespace(diff.key)) {
+        const std::string_view key = trimAscii(diff.key);
+        if (key.empty()) {
             continue;
         }
         ScreenRow row;
-        row.id = diff.key;
-        row.title = diff.key;
+        row.id.assign(key);
+        row.title.assign(key);
         if (!diff.baseValue.has_value() && diff.otherValue.has_value()) {
             row.badge = "Added";
             row.subtitle = "<unset> -> " + *diff.otherValue;
@@ -1720,7 +1729,7 @@ inline ScreenViewModel buildCvarsDiffView(const std::vector<CvarDiffEntry>& diff
             row.value = diff.otherValue.value_or("");
             ++changedCount;
         }
-        if (const VerifiedCvarEntry* known = findVerifiedCvar(diff.key)) {
+        if (const VerifiedCvarEntry* known = findVerifiedCvar(key)) {
             row.tooltip = std::string(known->label);
             row.selected = true;
         }
@@ -1746,10 +1755,12 @@ struct ControlBindDiffEntry {
 
 namespace detail {
 inline std::string formatControlBindSummary(const ActiveControlBind& bind) {
-    if (!bind.secondaryCommand.empty()) {
-        return bind.primaryCommand + " / " + bind.secondaryCommand;
+    const std::string_view primary = trimAscii(bind.primaryCommand);
+    const std::string_view secondary = trimAscii(bind.secondaryCommand);
+    if (!secondary.empty()) {
+        return std::string(primary) + " / " + std::string(secondary);
     }
-    return bind.primaryCommand;
+    return std::string(primary);
 }
 } // namespace detail
 
@@ -1759,26 +1770,29 @@ inline ScreenViewModel buildControlsDiffView(
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "controls_diff";
-    vm.title = hasNonWhitespace(title) ? std::string(title)
-                                       : std::string("Control Bind Differences");
+    const std::string_view trimmedTitle = trimAscii(title);
+    vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                     : std::string("Control Bind Differences");
 
     std::size_t addedCount = 0u;
     std::size_t removedCount = 0u;
     std::size_t changedCount = 0u;
 
     for (const auto& diff : diffs) {
-        if (!hasNonWhitespace(diff.key)) {
+        const std::string_view key = trimAscii(diff.key);
+        if (key.empty()) {
             continue;
         }
         ScreenRow row;
-        row.id = diff.key;
-        row.title = diff.key;
+        row.id.assign(key);
+        row.title.assign(key);
         if (!diff.baseBind.has_value() && diff.otherBind.has_value()) {
             const std::string otherText = detail::formatControlBindSummary(*diff.otherBind);
             row.badge = "Added";
             row.subtitle = "<unbound> -> " + otherText;
             row.value = otherText;
-            if (const std::string_view label = findControlLabel(diff.otherBind->primaryCommand);
+            if (const std::string_view label =
+                    findControlLabel(trimAscii(diff.otherBind->primaryCommand));
                 !label.empty()) {
                 row.tooltip = std::string(label);
                 row.selected = true;
@@ -1789,7 +1803,8 @@ inline ScreenViewModel buildControlsDiffView(
             row.badge = "Removed";
             row.subtitle = baseText + " -> <unbound>";
             row.value = baseText;
-            if (const std::string_view label = findControlLabel(diff.baseBind->primaryCommand);
+            if (const std::string_view label =
+                    findControlLabel(trimAscii(diff.baseBind->primaryCommand));
                 !label.empty()) {
                 row.tooltip = std::string(label);
                 row.selected = true;
@@ -1806,7 +1821,8 @@ inline ScreenViewModel buildControlsDiffView(
             row.subtitle = baseText + " -> " + otherText;
             row.value = otherText;
             if (diff.otherBind.has_value()) {
-                if (const std::string_view label = findControlLabel(diff.otherBind->primaryCommand);
+                if (const std::string_view label =
+                        findControlLabel(trimAscii(diff.otherBind->primaryCommand));
                     !label.empty()) {
                     row.tooltip = std::string(label);
                     row.selected = true;
@@ -1840,22 +1856,24 @@ inline ScreenViewModel buildLayoutsDiffView(
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "layouts_diff";
-    vm.title = hasNonWhitespace(title) ? std::string(title)
-                                       : std::string("Layout Differences");
+    const std::string_view trimmedTitle = trimAscii(title);
+    vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                     : std::string("Layout Differences");
 
     std::size_t addedCount = 0u;
     std::size_t removedCount = 0u;
     std::size_t changedCount = 0u;
 
     for (const auto& diff : diffs) {
-        if (!hasNonWhitespace(diff.target)) {
+        const std::string_view target = trimAscii(diff.target);
+        if (target.empty()) {
             continue;
         }
         ScreenRow row;
-        row.id = diff.target;
-        row.title = diff.target;
+        row.id.assign(target);
+        row.title.assign(target);
         auto formatLayout = [](const ActiveLayoutDirective& l) {
-            return l.mode + " " + l.screenRef;
+            return std::string(trimAscii(l.mode)) + " " + std::string(trimAscii(l.screenRef));
         };
         if (!diff.baseLayout.has_value() && diff.otherLayout.has_value()) {
             const std::string otherText = formatLayout(*diff.otherLayout);
@@ -1879,7 +1897,7 @@ inline ScreenViewModel buildLayoutsDiffView(
             row.value = otherText;
             ++changedCount;
         }
-        if (const AuthenticLayoutEntry* known = findAuthenticLayout(diff.target)) {
+        if (const AuthenticLayoutEntry* known = findAuthenticLayout(target)) {
             row.tooltip = std::string(known->label);
             row.selected = true;
         }
@@ -1907,8 +1925,9 @@ inline ScreenViewModel buildConfigDiffSummaryView(
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "config_diff";
-    vm.title = hasNonWhitespace(title) ? std::string(title)
-                                       : std::string("Config Differences");
+    const std::string_view trimmedTitle = trimAscii(title);
+    vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                     : std::string("Config Differences");
 
     const ScreenViewModel setVm = buildCvarsDiffView(settingDiffs);
     const ScreenViewModel bindVm = buildControlsDiffView(bindDiffs);
@@ -1954,19 +1973,21 @@ inline ScreenViewModel buildConfigBackupsView(
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "config_backups";
-    vm.title = hasNonWhitespace(title) ? std::string(title)
-                                       : std::string("Config Backups");
+    const std::string_view trimmedTitle = trimAscii(title);
+    vm.title = !trimmedTitle.empty() ? std::string(trimmedTitle)
+                                     : std::string("Config Backups");
 
     std::size_t validCount = 0u;
     std::size_t corruptCount = 0u;
 
     for (const auto& info : backups) {
-        if (!hasNonWhitespace(info.name)) {
+        const std::string_view name = trimAscii(info.name);
+        if (name.empty()) {
             continue;
         }
         ScreenRow row;
-        row.id = info.name;
-        row.title = info.name;
+        row.id.assign(name);
+        row.title.assign(name);
         if (info.valid) {
             row.badge = "Valid";
             row.subtitle = std::to_string(info.activeSettingCount) + " set, " +
@@ -1975,12 +1996,13 @@ inline ScreenViewModel buildConfigBackupsView(
             if (info.commentCount > 0u) {
                 row.subtitle += ", " + std::to_string(info.commentCount) + " comment";
             }
-            row.value = info.name + ".cfg";
+            row.value = std::string(name) + ".cfg";
             ++validCount;
         } else {
             row.badge = "Corrupt";
-            row.subtitle = hasNonWhitespace(info.error) ? info.error : "Invalid config backup";
-            row.value = info.name + ".cfg";
+            const std::string_view err = trimAscii(info.error);
+            row.subtitle = !err.empty() ? std::string(err) : "Invalid config backup";
+            row.value = std::string(name) + ".cfg";
             row.locked = true;
             row.lockReason = row.subtitle;
             ++corruptCount;

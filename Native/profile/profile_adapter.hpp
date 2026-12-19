@@ -923,12 +923,14 @@ inline ui::TransitionResult finishHuntAndSave(const SandboxProfileStore& store,
 inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     ui::SettingsSnapshot s;
     const std::string last = cfg.lastHunter();
-    if (ui::hasNonWhitespace(last)) {
-        s.lastHunter = last;
+    const std::string_view trimmedLast = ui::trimAscii(last);
+    if (!trimmedLast.empty()) {
+        s.lastHunter.assign(trimmedLast);
     }
     const std::string lastMission = cfg.lastMission();
-    if (ui::hasNonWhitespace(lastMission)) {
-        s.lastMission = lastMission;
+    const std::string_view trimmedLastMission = ui::trimAscii(lastMission);
+    if (!trimmedLastMission.empty()) {
+        s.lastMission.assign(trimmedLastMission);
     }
     if (auto v = cfg.hudEnabled()) s.hudEnabled = (*v != 0);
     if (auto v = cfg.ammoStringEnabled()) s.ammoStringEnabled = (*v != 0);
@@ -954,11 +956,13 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
 }
 
 inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s) {
-    if (ui::hasNonWhitespace(s.lastHunter)) {
-        cfg.setLastHunter(s.lastHunter);
+    const std::string_view trimmedLast = ui::trimAscii(s.lastHunter);
+    if (!trimmedLast.empty()) {
+        cfg.setLastHunter(trimmedLast);
     }
-    if (ui::hasNonWhitespace(s.lastMission)) {
-        cfg.setLastMission(s.lastMission);
+    const std::string_view trimmedLastMission = ui::trimAscii(s.lastMission);
+    if (!trimmedLastMission.empty()) {
+        cfg.setLastMission(trimmedLastMission);
     }
     cfg.setHudEnabled(s.hudEnabled);
     cfg.setAmmoStringEnabled(s.ammoStringEnabled);

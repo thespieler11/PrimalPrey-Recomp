@@ -15309,6 +15309,115 @@ void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
                 "mm-trim: reset_settings trims unknown mode in error");
 }
 
+void testSettingsSnapshotAndConfigViewsAsciiTrimming() {
+    // profile_adapter: applySettingsSnapshot / toSettingsSnapshot trim last_hunter and last_mission.
+    pp::profile::GameConfig cfg;
+    pp::ui::SettingsSnapshot snap;
+    snap.lastHunter = " \t RexHunter \t ";
+    snap.lastMission = " \t M01_Jungle \t ";
+    pp::profile::applySettingsSnapshot(cfg, snap);
+    pp::require(cfg.lastHunter() == "RexHunter",
+                "snap-trim: applySettingsSnapshot trims lastHunter");
+    pp::require(cfg.lastMission() == "M01_Jungle",
+                "snap-trim: applySettingsSnapshot trims lastMission");
+    const auto roundTrip = pp::profile::toSettingsSnapshot(cfg);
+    pp::require(roundTrip.lastHunter == "RexHunter" && roundTrip.lastMission == "M01_Jungle",
+                "snap-trim: toSettingsSnapshot returns trimmed values");
+
+    // screen_models: buildControlsView trims bind keys and commands.
+    const std::vector<pp::ui::ActiveControlBind> binds = {
+        {" \t r \t ", " \t reload \t ", " \t +custom_cmd \t "},
+        {"   ", "crouch", ""},
+    };
+    const auto controlsVm = pp::ui::buildControlsView(binds);
+    bool foundReload = false;
+    bool foundCustom = false;
+    for (const auto& row : controlsVm.rows) {
+        if (row.id == "reload") {
+            foundReload = (row.subtitle == "Bound: r" && row.selected);
+        } else if (row.id == "+custom_cmd") {
+            foundCustom = (row.subtitle == "Custom bind: r" && row.selected);
+        }
+    }
+    pp::require(foundReload && foundCustom,
+                "cfg-view-trim: buildControlsView trims key/primary/secondary commands");
+
+    // screen_models: buildLayoutsView trims mode/target/screenRef.
+    const std::vector<pp::ui::ActiveLayoutDirective> layouts = {
+        {" \t s \t ", " \t screen:mainmenu \t ", " \t mainmenu.scr \t "},
+        {"s", "   ", "ignored.scr"},
+    };
+    const auto layoutsVm = pp::ui::buildLayoutsView(layouts);
+    pp::require(layoutsVm.rows.size() == 1u &&
+                    layoutsVm.rows[0].id == "screen:mainmenu" &&
+                    layoutsVm.rows[0].badge == "s" &&
+                    layoutsVm.rows[0].value == "mainmenu.scr" &&
+                    layoutsVm.rows[0].selected,
+                "cfg-view-trim: buildLayoutsView trims mode/target/screenRef");
+
+    // screen_models: buildCvarsView trims prefixFilter and setting keys.
+    const std::vector<pp::ui::ActiveCvarSetting> settings = {
+        {" \t cl_fov \t ", "90"},
+        {"   ", "ignored"},
+        {" \t snd_music \t ", "1"},
+    };
+    const auto cvarsVm = pp::ui::buildCvarsView(settings, " \t cl_ \t ");
+    pp::require(cvarsVm.rows.size() == 1u &&
+                    cvarsVm.rows[0].id == "cl_fov" &&
+                    cvarsVm.rows[0].title == "cl_fov" &&
+                    cvarsVm.rows[0].badge != "Custom",
+                "cfg-view-trim: buildCvarsView trims prefixFilter and setting keys");
+
+    // screen_models: diff views and backup view trim titles/keys/targets/names/errors.
+    const auto cvarsDiffVm = pp::ui::buildCvarsDiffView(
+        {{" \t cl_fov \t ", std::string("90"), std::string("100")}},
+        " \t Custom Cvar Diff \t ");
+    pp::require(cvarsDiffVm.title == "Custom Cvar Diff" &&
+                    cvarsDiffVm.rows.size() == 1u &&
+                    cvarsDiffVm.rows[0].id == "cl_fov" &&
+                    cvarsDiffVm.rows[0].selected,
+                "cfg-view-trim: buildCvarsDiffView trims title and key");
+
+    const auto bindsDiffVm = pp::ui::buildControlsDiffView(
+        {{" \t mouse1 \t ",
+          std::nullopt,
+          pp::ui::ActiveControlBind{"mouse1", " \t fire \t ", " \t reload \t "}}},
+        " \t Custom Bind Diff \t ");
+    pp::require(bindsDiffVm.title == "Custom Bind Diff" &&
+                    bindsDiffVm.rows.size() == 1u &&
+                    bindsDiffVm.rows[0].id == "mouse1" &&
+                    bindsDiffVm.rows[0].value == "fire / reload",
+                "cfg-view-trim: buildControlsDiffView trims title, key, and commands");
+
+    const auto layoutsDiffVm = pp::ui::buildLayoutsDiffView(
+        {{" \t screen:mainmenu \t ",
+          std::nullopt,
+          pp::ui::ActiveLayoutDirective{" \t s \t ", "screen:mainmenu", " \t mainmenu.scr \t "}}},
+        " \t Custom Layout Diff \t ");
+    pp::require(layoutsDiffVm.title == "Custom Layout Diff" &&
+                    layoutsDiffVm.rows.size() == 1u &&
+                    layoutsDiffVm.rows[0].id == "screen:mainmenu" &&
+                    layoutsDiffVm.rows[0].value == "s mainmenu.scr",
+                "cfg-view-trim: buildLayoutsDiffView trims title, target, mode, and screenRef");
+
+    const auto summaryDiffVm = pp::ui::buildConfigDiffSummaryView({}, {}, {}, " \t Diff Summary \t ");
+    pp::require(summaryDiffVm.title == "Diff Summary",
+                "cfg-view-trim: buildConfigDiffSummaryView trims title");
+
+    const auto backupsVm = pp::ui::buildConfigBackupsView(
+        {{" \t good_bak \t ", 2u, 1u, 0u, 0u, true, ""},
+         {" \t bad_bak \t ", 0u, 0u, 0u, 0u, false, " \t bad syntax \t "},
+         {"   ", 0u, 0u, 0u, 0u, true, ""}},
+        " \t Saved Backups \t ");
+    pp::require(backupsVm.title == "Saved Backups" &&
+                    backupsVm.rows.size() == 2u &&
+                    backupsVm.rows[0].id == "good_bak" &&
+                    backupsVm.rows[0].value == "good_bak.cfg" &&
+                    backupsVm.rows[1].id == "bad_bak" &&
+                    backupsVm.rows[1].subtitle == "bad syntax",
+                "cfg-view-trim: buildConfigBackupsView trims title, name, and error");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15445,6 +15554,7 @@ int main(int argc, char** argv) {
         testScreenModelsAndControllerAsciiTrimming();
         testGameConfigAndDispatchActionAsciiTrimming();
         testProfileAdapterAndMainMenuDispatchAsciiTrimming();
+        testSettingsSnapshotAndConfigViewsAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
