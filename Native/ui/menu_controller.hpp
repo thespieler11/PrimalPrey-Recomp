@@ -797,7 +797,75 @@ public:
             "Sexes: ", TrophyGroupKind::Sex);
     }
 
-    // Builds a high-level Trophy Room overview view model (counts + heaviest /
+    // Returns aggregate Trophy Room weight stats for the active in-memory
+    // profile, or std::nullopt if no active profile is loaded.
+    std::optional<TrophyWeightStats> activeTrophyWeightStats() const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(flow_.activeProfile()->trophies).weightStats();
+    }
+
+    // Loads a persisted hunter profile without mutating active state and
+    // returns its aggregate Trophy Room weight stats.
+    std::optional<TrophyWeightStats> hunterTrophyWeightStats(std::string_view hunterName) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies).weightStats();
+    }
+
+    // Loads a persisted profile backup snapshot without mutating active state
+    // and returns its aggregate Trophy Room weight stats.
+    std::optional<TrophyWeightStats> profileBackupTrophyWeightStats(
+        std::string_view snapshotName) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies).weightStats();
+    }
+
+    // Builds a Trophy Room weight summary view model (overall + per-species
+    // total/avg/min/max weight) for the active in-memory profile.
+    std::optional<ScreenViewModel> buildActiveTrophyWeightSummaryViewModel(
+        std::string_view title = "Trophy Weight Summary") const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto& active = *flow_.activeProfile();
+        return buildTrophyWeightSummaryViewModelFor(
+            active, "active_trophy_weight_summary", title, "Hunter: ", active.name);
+    }
+
+    // Builds a Trophy Room weight summary view model for a persisted hunter
+    // profile without mutating active state.
+    std::optional<ScreenViewModel> buildHunterTrophyWeightSummaryViewModel(
+        std::string_view hunterName,
+        std::string_view title = "Trophy Weight Summary") const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyWeightSummaryViewModelFor(
+            *state, "profile_trophy_weight_summary", title, "Hunter: ", state->name);
+    }
+
+    // Builds a Trophy Room weight summary view model for a persisted profile
+    // backup snapshot without mutating active state.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyWeightSummaryViewModel(
+        std::string_view snapshotName,
+        std::string_view title = "Backup Trophy Weight Summary") const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyWeightSummaryViewModelFor(
+            *state, "profile_backup_trophy_weight_summary", title, "Snapshot: ", snapshotName);
+    }
+
+    // Builds a Trophy Room overview view model (counts + heaviest /
     // lightest trophy) for the active in-memory profile. Returns std::nullopt
     // if no active profile is loaded.
     std::optional<ScreenViewModel> buildActiveTrophyOverviewViewModel(
@@ -5854,6 +5922,87 @@ private:
             vm.summaryLines.push_back("No trophies recorded.");
         } else if (matched.empty()) {
             vm.summaryLines.push_back("No matching trophies.");
+        }
+        return vm;
+    }
+
+    ScreenViewModel buildTrophyWeightSummaryViewModelFor(const HunterProfileState& state,
+                                                         std::string_view screenKey,
+                                                         std::string_view title,
+                                                         std::string_view ownerLabel,
+                                                         std::string_view ownerName) const {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        const TrophyWeightStats overall = gallery.weightStats();
+
+        ScreenViewModel vm;
+        vm.screenId = ScreenId::TrophyRoom;
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.creditsBadge = formatCreditsBadge(state.credits);
+        vm.actions.push_back({"back", "Back", true, {}, {}});
+        vm.summaryLines.push_back(std::string(ownerLabel) + std::string(ownerName));
+        vm.summaryLines.push_back("Total trophies: " + std::to_string(overall.count));
+        if (overall.empty()) {
+            vm.summaryLines.push_back("No trophies recorded.");
+            return vm;
+        }
+
+        vm.summaryLines.push_back("Total weight: " + std::to_string(overall.totalWeight) + " lbs");
+        vm.summaryLines.push_back("Average weight: " +
+                                  formatAverageWeightLabel(overall.averageWeight));
+
+        auto pushStatRow = [&vm](std::string id, std::string label, std::string value,
+                                 std::string badge) {
+            ScreenRow row;
+            row.id = std::move(id);
+            row.title = std::move(label);
+            row.value = std::move(value);
+            row.badge = std::move(badge);
+            vm.rows.push_back(std::move(row));
+        };
+        pushStatRow("weight_total", "Total Weight",
+                    std::to_string(overall.totalWeight) + " lbs", "Sum");
+        pushStatRow("weight_average", "Average Weight",
+                    formatAverageWeightLabel(overall.averageWeight), "Avg");
+        pushStatRow("weight_range", "Weight Range",
+                    std::to_string(overall.minWeight) + " - " +
+                        std::to_string(overall.maxWeight) + " lbs",
+                    "Min/Max");
+
+        std::map<std::string, std::string> displayNames;
+        std::map<std::string, TrophyWeightStats> bySpecies;
+        for (const auto& sign : gallery.signs()) {
+            const std::string display =
+                hasNonWhitespace(sign.trophy.species) ? sign.trophy.species : "Unknown";
+            const std::string key = toLowerKey(display);
+            if (displayNames.find(key) == displayNames.end()) {
+                displayNames[key] = display;
+            }
+            auto& st = bySpecies[key];
+            if (st.count == 0u) {
+                st.minWeight = sign.trophy.weight;
+                st.maxWeight = sign.trophy.weight;
+            } else {
+                if (sign.trophy.weight < st.minWeight) st.minWeight = sign.trophy.weight;
+                if (sign.trophy.weight > st.maxWeight) st.maxWeight = sign.trophy.weight;
+            }
+            st.totalWeight += static_cast<std::int64_t>(sign.trophy.weight);
+            ++st.count;
+        }
+        for (auto& [key, st] : bySpecies) {
+            st.averageWeight =
+                static_cast<double>(st.totalWeight) / static_cast<double>(st.count);
+            ScreenRow row;
+            row.id = "species_weight_" + key;
+            row.title = displayNames[key];
+            row.subtitle = "Total: " + std::to_string(st.totalWeight) +
+                           " lbs | Avg: " + formatAverageWeightLabel(st.averageWeight) +
+                           " | Range: " + std::to_string(st.minWeight) + "-" +
+                           std::to_string(st.maxWeight) + " lbs";
+            row.value = std::to_string(st.count);
+            row.badge = st.count == 1u ? "1 trophy" : (std::to_string(st.count) + " trophies");
+            row.previewAssetKey = "ssm:trophy_sign_" + key;
+            vm.rows.push_back(std::move(row));
         }
         return vm;
     }

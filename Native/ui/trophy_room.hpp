@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -77,6 +78,27 @@ inline TrophySortOrder nextSortOrder(TrophySortOrder order) noexcept {
         case TrophySortOrder::SpeciesAscending: return TrophySortOrder::SlotIndex;
     }
     return TrophySortOrder::SlotIndex;
+}
+
+// Aggregate weight statistics for a Trophy Room gallery or filtered slice.
+struct TrophyWeightStats {
+    std::size_t count = 0;
+    std::int64_t totalWeight = 0;
+    double averageWeight = 0.0;
+    std::int32_t minWeight = 0;
+    std::int32_t maxWeight = 0;
+
+    bool empty() const noexcept { return count == 0u; }
+};
+
+inline std::string formatAverageWeightLabel(double averageWeight) {
+    if (averageWeight <= 0.0) {
+        return "0.0 lbs";
+    }
+    const auto tenths = static_cast<std::int64_t>(std::llround(averageWeight * 10.0));
+    const std::int64_t whole = tenths / 10;
+    const std::int64_t frac = std::abs(tenths % 10);
+    return std::to_string(whole) + "." + std::to_string(frac) + " lbs";
 }
 
 // Renderer-agnostic display card for "layout s gameinfo screens.scr:trophyroominfo" (VA 0x005FAFB4).
@@ -202,6 +224,63 @@ public:
     double averageWeight() const noexcept {
         if (signs_.empty()) return 0.0;
         return static_cast<double>(totalWeight()) / static_cast<double>(signs_.size());
+    }
+
+    TrophyWeightStats weightStats() const noexcept {
+        TrophyWeightStats stats;
+        for (const auto& s : signs_) {
+            accumulateWeightStats(stats, s.trophy.weight);
+        }
+        finalizeWeightStats(stats);
+        return stats;
+    }
+
+    TrophyWeightStats weightStatsForSpecies(std::string_view species) const noexcept {
+        TrophyWeightStats stats;
+        if (!hasNonWhitespace(species)) return stats;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
+                accumulateWeightStats(stats, s.trophy.weight);
+            }
+        }
+        finalizeWeightStats(stats);
+        return stats;
+    }
+
+    TrophyWeightStats weightStatsForZone(std::string_view zone) const noexcept {
+        TrophyWeightStats stats;
+        if (!hasNonWhitespace(zone)) return stats;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.trophy.mapName, zone)) {
+                accumulateWeightStats(stats, s.trophy.weight);
+            }
+        }
+        finalizeWeightStats(stats);
+        return stats;
+    }
+
+    TrophyWeightStats weightStatsForMission(std::string_view mission) const noexcept {
+        TrophyWeightStats stats;
+        if (!hasNonWhitespace(mission)) return stats;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.missionLabel, mission)) {
+                accumulateWeightStats(stats, s.trophy.weight);
+            }
+        }
+        finalizeWeightStats(stats);
+        return stats;
+    }
+
+    TrophyWeightStats weightStatsForSex(std::string_view sex) const noexcept {
+        TrophyWeightStats stats;
+        if (!hasNonWhitespace(sex)) return stats;
+        for (const auto& s : signs_) {
+            if (::pp::detail::hunt::iequalsAscii(s.sexLabel, sex)) {
+                accumulateWeightStats(stats, s.trophy.weight);
+            }
+        }
+        finalizeWeightStats(stats);
+        return stats;
     }
 
     std::vector<const TrophyRoomSign*> signsForZone(
@@ -337,6 +416,25 @@ public:
     }
 
 private:
+    static void accumulateWeightStats(TrophyWeightStats& stats, std::int32_t weight) noexcept {
+        if (stats.count == 0u) {
+            stats.minWeight = weight;
+            stats.maxWeight = weight;
+        } else {
+            if (weight < stats.minWeight) stats.minWeight = weight;
+            if (weight > stats.maxWeight) stats.maxWeight = weight;
+        }
+        stats.totalWeight += static_cast<std::int64_t>(weight);
+        ++stats.count;
+    }
+
+    static void finalizeWeightStats(TrophyWeightStats& stats) noexcept {
+        if (stats.count > 0u) {
+            stats.averageWeight =
+                static_cast<double>(stats.totalWeight) / static_cast<double>(stats.count);
+        }
+    }
+
     static void sortSignPointers(std::vector<const TrophyRoomSign*>& out, TrophySortOrder order) {
         if (order == TrophySortOrder::WeightDescending) {
             std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {

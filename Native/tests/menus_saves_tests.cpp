@@ -13224,6 +13224,163 @@ void testTrophyRoomWeightsLocationAndFilteredExport() {
                 "trwle: corrupt backup mission vm nullopt");
 }
 
+void testTrophyRoomWeightStatsAndSummary() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophyRoomGallery;
+    using pp::ui::formatAverageWeightLabel;
+
+    // Empty gallery stats return zeros.
+    const auto emptyGallery = TrophyRoomGallery::build({});
+    const auto emptyStats = emptyGallery.weightStats();
+    pp::require(emptyStats.empty() && emptyStats.count == 0u && emptyStats.totalWeight == 0 &&
+                    emptyStats.averageWeight == 0.0 && emptyStats.minWeight == 0 &&
+                    emptyStats.maxWeight == 0,
+                "trws: empty gallery weightStats zeroed");
+    pp::require(formatAverageWeightLabel(0.0) == "0.0 lbs",
+                "trws: formatAverageWeightLabel zero");
+    pp::require(emptyGallery.weightStatsForSpecies("Trex").empty() &&
+                    emptyGallery.weightStatsForZone("Map1").empty() &&
+                    emptyGallery.weightStatsForMission("M1").empty() &&
+                    emptyGallery.weightStatsForSex("female").empty(),
+                "trws: empty gallery sliced weightStats empty");
+
+    // 64-bit overflow safety for weightStats().
+    TrophyRecord hugeA{"Trex", "male", 2000000000, "Map1", "M1"};
+    TrophyRecord hugeB{"Trex", "female", 2000000000, "Map1", "M1"};
+    const auto hugeStats = TrophyRoomGallery::build({hugeA, hugeB}).weightStats();
+    pp::require(hugeStats.count == 2u &&
+                    hugeStats.totalWeight == 4000000000LL &&
+                    hugeStats.minWeight == 2000000000 &&
+                    hugeStats.maxWeight == 2000000000 &&
+                    hugeStats.averageWeight == 2000000000.0,
+                "trws: weightStats avoids int32 overflow");
+
+    // Sliced stats: species, zone, mission (with fallback to mapName), sex (unknown fallback).
+    const auto gallery = TrophyRoomGallery::build({
+        {"Trex", "female", 8000, "MapA", "Mission1"},
+        {"trex", "male", 6000, "MapB", ""},
+        {"Raptor", "   ", 400, "MapA", "Mission1"},
+    });
+    const auto allStats = gallery.weightStats();
+    pp::require(allStats.count == 3u && allStats.totalWeight == 14400 &&
+                    allStats.minWeight == 400 && allStats.maxWeight == 8000 &&
+                    formatAverageWeightLabel(allStats.averageWeight) == "4800.0 lbs",
+                "trws: overall weightStats exact");
+    const auto trexStats = gallery.weightStatsForSpecies("TREX");
+    pp::require(trexStats.count == 2u && trexStats.totalWeight == 14000 &&
+                    trexStats.minWeight == 6000 && trexStats.maxWeight == 8000 &&
+                    formatAverageWeightLabel(trexStats.averageWeight) == "7000.0 lbs",
+                "trws: species weightStats case-insensitive");
+    const auto zoneStats = gallery.weightStatsForZone("mapa");
+    pp::require(zoneStats.count == 2u && zoneStats.totalWeight == 8400 &&
+                    zoneStats.minWeight == 400 && zoneStats.maxWeight == 8000,
+                "trws: zone weightStats case-insensitive");
+    const auto missionFallbackStats = gallery.weightStatsForMission("mapb");
+    pp::require(missionFallbackStats.count == 1u && missionFallbackStats.totalWeight == 6000,
+                "trws: mission weightStats falls back to mapName");
+    const auto unknownSexStats = gallery.weightStatsForSex("UNKNOWN");
+    pp::require(unknownSexStats.count == 1u && unknownSexStats.totalWeight == 400,
+                "trws: sex weightStats groups blank sex as unknown");
+    pp::require(gallery.weightStatsForSpecies("   ").empty() &&
+                    gallery.weightStatsForZone("").empty() &&
+                    gallery.weightStatsForMission(" \t ").empty() &&
+                    gallery.weightStatsForSex("NoSuch").empty(),
+                "trws: blank and missing queries return empty stats");
+
+    // MenuController active / hunter / backup helpers.
+    ScopedTempDir tmp("trophy_weight_stats_summary");
+    SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    pp::ui::CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    pp::require(!ctrl.activeTrophyWeightStats().has_value(),
+                "trws: inactive activeTrophyWeightStats nullopt");
+    pp::require(!ctrl.buildActiveTrophyWeightSummaryViewModel().has_value(),
+                "trws: inactive active weight summary nullopt");
+    pp::require(!ctrl.hunterTrophyWeightStats("Missing").has_value(),
+                "trws: missing hunter weightStats nullopt");
+    pp::require(!ctrl.buildHunterTrophyWeightSummaryViewModel("   ").has_value(),
+                "trws: blank hunter weight summary nullopt");
+    pp::require(!ctrl.profileBackupTrophyWeightStats("MissingSnap").has_value(),
+                "trws: missing backup weightStats nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyWeightSummaryViewModel("   ").has_value(),
+                "trws: blank backup weight summary nullopt");
+
+    pp::require(ctrl.createHunter("WeightEmpty").ok, "trws: create WeightEmpty");
+    const auto emptyActStats = ctrl.activeTrophyWeightStats();
+    pp::require(emptyActStats.has_value() && emptyActStats->empty(),
+                "trws: active empty hunter stats empty");
+    const auto emptyActVm = ctrl.buildActiveTrophyWeightSummaryViewModel();
+    pp::require(emptyActVm.has_value() &&
+                    emptyActVm->screenKey == "active_trophy_weight_summary" &&
+                    emptyActVm->rows.empty() &&
+                    !emptyActVm->summaryLines.empty() &&
+                    emptyActVm->summaryLines.back() == "No trophies recorded.",
+                "trws: active empty weight summary view");
+
+    pp::require(ctrl.createHunter("WeightHunter").ok, "trws: create WeightHunter");
+    auto& active = *ctrl.flow().activeProfile();
+    active.trophies.push_back({"Trex", "female", 8200, "Map1", "M1"});
+    active.trophies.push_back({"trex", "male", 7800, "Map2", "M2"});
+    active.trophies.push_back({"Raptor", "male", 500, "Map1", "M1"});
+    pp::require(ctrl.saveActiveHunter().ok, "trws: save WeightHunter");
+    pp::require(ctrl.backupActiveHunter("snap_wt").ok,
+                "trws: backup WeightHunter");
+
+    const auto actStats = ctrl.activeTrophyWeightStats();
+    pp::require(actStats.has_value() && actStats->count == 3u &&
+                    actStats->totalWeight == 16500 &&
+                    actStats->minWeight == 500 && actStats->maxWeight == 8200,
+                "trws: active weight stats match");
+    const auto actVm = ctrl.buildActiveTrophyWeightSummaryViewModel("My Weights");
+    pp::require(actVm.has_value() && actVm->title == "My Weights" &&
+                    actVm->rows.size() == 5u &&
+                    actVm->rows[0].id == "weight_total" &&
+                    actVm->rows[0].value == "16500 lbs" &&
+                    actVm->rows[1].id == "weight_average" &&
+                    actVm->rows[1].value == "5500.0 lbs" &&
+                    actVm->rows[2].id == "weight_range" &&
+                    actVm->rows[2].value == "500 - 8200 lbs" &&
+                    actVm->rows[3].id == "species_weight_raptor" &&
+                    actVm->rows[3].value == "1" &&
+                    actVm->rows[4].id == "species_weight_trex" &&
+                    actVm->rows[4].value == "2",
+                "trws: active weight summary view rows exact");
+
+    // Hunter and backup queries work without mutating active profile.
+    pp::require(ctrl.selectHunter("WeightEmpty").ok, "trws: switch to WeightEmpty");
+    const auto hStats = ctrl.hunterTrophyWeightStats("WeightHunter");
+    pp::require(hStats.has_value() && hStats->totalWeight == 16500,
+                "trws: hunter weight stats match");
+    const auto hVm = ctrl.buildHunterTrophyWeightSummaryViewModel("WeightHunter");
+    pp::require(hVm.has_value() && hVm->screenKey == "profile_trophy_weight_summary" &&
+                    hVm->rows.size() == 5u,
+                "trws: hunter weight summary view");
+    const auto bStats = ctrl.profileBackupTrophyWeightStats("snap_wt");
+    pp::require(bStats.has_value() && bStats->totalWeight == 16500,
+                "trws: backup weight stats match");
+    const auto bVm = ctrl.buildProfileBackupTrophyWeightSummaryViewModel("snap_wt");
+    pp::require(bVm.has_value() && bVm->screenKey == "profile_backup_trophy_weight_summary" &&
+                    bVm->rows.size() == 5u,
+                "trws: backup weight summary view");
+    pp::require(ctrl.flow().activeProfile()->name == "WeightEmpty",
+                "trws: active profile untouched");
+
+    // Corrupt backup DinoPrefs.txt returns nullopt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_wt",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.profileBackupTrophyWeightStats("snap_wt").has_value(),
+                "trws: corrupt backup weight stats nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyWeightSummaryViewModel("snap_wt").has_value(),
+                "trws: corrupt backup weight summary nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -13339,6 +13496,7 @@ int main(int argc, char** argv) {
         testTrophyRoomLightestAndRecent();
         testTrophyRoomExtremesAndFilteredView();
         testTrophyRoomWeightsLocationAndFilteredExport();
+        testTrophyRoomWeightStatsAndSummary();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
