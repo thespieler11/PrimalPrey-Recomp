@@ -7014,11 +7014,90 @@ object WeatherElementRain:WeatherElement
     check(w0.lightningActive && sub0.weatherRender.has_value() &&
               sub0.weatherRender->lightningActive,
           "triggerSessionLightning activates weatherRender.lightningActive");
-
     WeatherRenderDesc w1{};
-    (void)stepZoneVisualFrame(session, 1.0f, calm, {}, {}, 1.0f, &w1);
-    check(!w1.lightningActive,
-          "triggerSessionLightning decays to inactive after 1.0s");
+    (void)stepZoneVisualFrame(session, 0.5f, calm, {}, {}, 1.0f, &w1);
+    check(!w1.lightningActive && session.rig.sky.weather.lightningFlash == 0.0f,
+          "lightning flash decays to zero after step");
+}
+
+static void testZoneSessionThunderAndReflectionSynthetic() {
+    using namespace pp::visuals;
+    VisualAssetPack pack{};
+    for (const char* stem : {"no_fog", "alpha", "bark", "branches", "todite"}) {
+        pack.materials.setFromTags(stem, VisualMaterialTags{});
+    }
+    const std::string weatherSss =
+        "object WeatherElement\n"
+        "{\n"
+        "  set HasThunder 0\n"
+        "  set MaxElements 100\n"
+        "}\n"
+        "object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "  set MapTagName \"MapAllowRain\"\n"
+        "  set HasThunder 1\n"
+        "  set MaxElements 200\n"
+        "}\n"
+        "object Weather\n"
+        "{\n"
+        "  set Thunder00 \"0.5:1.0:[thunder_heavy]\"\n"
+        "  set Thunder01 \"0.1:0.5:[thunder_light]\"\n"
+        "}\n";
+    pack.weatherProfile = parseWeatherSss(weatherSss);
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, flags, "storm_zone");
+    session.rig.water.elevationRaw = 10.0f;
+
+    // 1. Intensity clamping.
+    setSessionWeatherIntensity(session, -0.5f);
+    check(session.rig.sky.weather.precipitation == 0.0f,
+          "setSessionWeatherIntensity clamps negative to 0");
+    setSessionWeatherIntensity(session, 1.8f);
+    check(session.rig.sky.weather.precipitation == 1.0f,
+          "setSessionWeatherIntensity clamps >1 to 1");
+
+    // 2. Active particles == 0 before step suppresses thunder cue.
+    session.rig.sky.weather.activeParticles = 0;
+    check(pollSessionThunderCue(session) == nullptr,
+          "pollSessionThunderCue returns null when activeParticles == 0");
+
+    // 3. Step at heavy storm intensity activates rain particles and allows thunder cue.
+    const WindState wind{90.0f, 10.0f, 4.4704f};
+    setSessionWeatherIntensity(session, 0.8f);
+    const auto stormSub = stepZoneVisualFrame(session, 0.1f, wind);
+    check(session.rig.sky.weather.activeParticles > 0,
+          "storm step populates activeParticles");
+
+    const ThunderCue* cue = pollSessionThunderCue(session, 0u, true, 0.9f, 4.0f);
+    check(cue != nullptr && cue->soundKey == "thunder_heavy",
+          "pollSessionThunderCue selects heavy thunder cue at precip 0.8");
+    check(session.rig.sky.weather.lightningFlash == 0.9f &&
+              session.rig.sky.weather.thunderCooldownSec == 4.0f,
+          "pollSessionThunderCue triggers synchronized lightning flash and cooldown");
+
+    // 4. Cooldown blocks immediate re-trigger until expired.
+    check(pollSessionThunderCue(session) == nullptr,
+          "pollSessionThunderCue suppressed while cooldown active");
+    (void)stepZoneVisualFrame(session, 4.1f, wind);
+    setSessionWeatherIntensity(session, 0.3f);
+    (void)stepZoneVisualFrame(session, 0.1f, wind);
+    const ThunderCue* lightCue = pollSessionThunderCue(session, 0u, false);
+    check(lightCue != nullptr && lightCue->soundKey == "thunder_light" &&
+              session.rig.sky.weather.lightningFlash == 0.0f,
+          "pollSessionThunderCue selects light thunder after cooldown without flash when disabled");
+
+    // 5. Planar water reflection helper mirrors camera Y across water elevationRaw.
+    const WaterReflectionParams reflAbove = evaluateSessionWaterReflection(stormSub, 25.0f, 0.5f);
+    check(reflAbove.planeElevationRaw == 10.0f &&
+              reflAbove.mirroredCameraYRaw == -5.0f &&
+              !reflAbove.cameraUnderwater &&
+              reflAbove.fresnelFactor >= 0.0f && reflAbove.fresnelFactor <= 1.0f,
+          "evaluateSessionWaterReflection mirrors camera Y above water");
+    const WaterReflectionParams reflUnder = evaluateSessionWaterReflection(stormSub, 5.0f, 1.0f);
+    check(reflUnder.cameraUnderwater,
+          "evaluateSessionWaterReflection flags underwater when cameraY < elevationRaw");
 }
 
 int main(int argc, char** argv) {
@@ -7127,6 +7206,7 @@ int main(int argc, char** argv) {
         testEquipVisualRigSynthetic();
         testZoneSessionEquipPortalAndStepFxSynthetic();
         testZoneSessionWeaponImpactAndLightningSynthetic();
+        testZoneSessionThunderAndReflectionSynthetic();
     }
 
     if (g_failures != 0) {

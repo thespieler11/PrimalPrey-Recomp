@@ -433,6 +433,45 @@ inline void triggerSessionLightning(ZoneVisualSession& session,
     triggerLightningFlash(session.rig.sky.weather, intensity);
 }
 
+// Updates the session's precipitation intensity clamped to [0, 1].
+// Effective particle count and loop audio attenuation update on the next step.
+inline void setSessionWeatherIntensity(ZoneVisualSession& session,
+                                       float precipitation) noexcept {
+    session.rig.sky.weather.precipitation = std::clamp(precipitation, 0.0f, 1.0f);
+}
+
+// Polls for an eligible weather.sss thunder cue on the active weather element
+// (respecting HasThunder, activeParticles > 0, and thunderCooldownSec == 0).
+// When a cue fires and triggerFlash is true, synchronizes a lightning flash
+// and resets the cooldown timer.
+inline const ThunderCue* pollSessionThunderCue(
+    ZoneVisualSession& session,
+    std::size_t cueIndex = 0u,
+    bool triggerFlash = true,
+    float flashIntensity = 1.0f,
+    float cooldownSec = kPlaceholderThunderCooldownSec) noexcept {
+    if (!session.weatherProfile) {
+        return nullptr;
+    }
+    const ThunderCue* cue = selectEligibleThunderCue(
+        *session.weatherProfile,
+        session.rig.sky.weather,
+        session.rig.sky.activeWeatherSpec,
+        cueIndex);
+    if (cue && triggerFlash) {
+        triggerLightningFlash(session.rig.sky.weather, flashIntensity, cooldownSec);
+    }
+    return cue;
+}
+
+// Computes planar water reflection parameters for a finalized session submission.
+[[nodiscard]] inline WaterReflectionParams evaluateSessionWaterReflection(
+    const VisualDrawSubmission& submission,
+    float cameraYRaw,
+    float cameraCosViewAngle = 1.0f) noexcept {
+    return computeWaterReflectionForSubmission(submission, cameraYRaw, cameraCosViewAngle);
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {
