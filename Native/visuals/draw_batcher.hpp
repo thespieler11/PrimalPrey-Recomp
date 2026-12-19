@@ -1653,6 +1653,16 @@ struct SubmissionInvariantReport {
         const bool itemAlphaBlend =
             item.drawState.alpha == AlphaMode::AlphaBlend ||
             item.drawState.alpha == AlphaMode::AlphaTestAndBlend;
+        const bool alphaRefFinite =
+            std::isfinite(item.drawState.alphaReference) &&
+            item.drawState.alphaReference >= 0.0f &&
+            item.drawState.alphaReference <= 1.0f;
+        const std::uint8_t unpackedAlphaRef = alphaRefFinite
+            ? static_cast<std::uint8_t>(std::lround(item.drawState.alphaReference * 255.0f))
+            : 0u;
+        const bool itemClampAddress =
+            item.drawState.addressU == AddressMode::Clamp &&
+            item.drawState.addressV == AddressMode::Clamp;
         const std::uint64_t sk = item.sortKey.value;
         const bool sortKeyMismatch =
             static_cast<std::uint8_t>(item.sortKey.bucket) !=
@@ -1665,12 +1675,14 @@ struct SubmissionInvariantReport {
             ((sk >> 50) & 0x7ULL) != static_cast<std::uint64_t>(item.zFuncCode) ||
             (((sk >> 49) & 0x1ULL) != 0ULL) != item.fogEnabled ||
             (((sk >> 48) & 0x1ULL) != 0ULL) != item.lightEnabled ||
+            (((sk >> 47) & 0x1ULL) != 0ULL) != itemClampAddress ||
+            (alphaRefFinite &&
+             static_cast<std::uint8_t>((sk >> 39) & 0xFFULL) != unpackedAlphaRef) ||
             static_cast<std::uint16_t>(sk & 0xFFFFULL) != item.materialId;
         if (static_cast<std::size_t>(item.pass) >= kVisualDrawPassCount ||
             !std::isfinite(item.cameraDistance) ||
-            !std::isfinite(item.drawState.alphaReference) ||
-            item.drawState.alphaReference < 0.0f ||
-            item.drawState.alphaReference > 1.0f ||
+            !alphaRefFinite ||
+            item.drawState.addressU != item.drawState.addressV ||
             static_cast<std::uint8_t>(item.drawState.alpha) >
                 static_cast<std::uint8_t>(AlphaMode::AlphaTestAndBlend) ||
             static_cast<std::uint8_t>(item.drawState.depth) >

@@ -8503,6 +8503,24 @@ void testValidateVisualSubmissionSynthetic() {
             badSortKeyLightBit.sortedItems[0].sortKey.value ^= (1ULL << 48);
             check(validateVisualSubmission(badSortKeyLightBit).has(SubmissionInvariantIssue::NonFiniteDrawItem),
                   "detects draw item with sortKey lightEnabled bit mismatch");
+
+            VisualDrawSubmission badSortKeyClampBit = valid;
+            badSortKeyClampBit.sortedItems[0].sortKey.value ^= (1ULL << 47);
+            check(validateVisualSubmission(badSortKeyClampBit).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey usesClampAddress bit mismatch");
+
+            VisualDrawSubmission badSortKeyAlphaRef = valid;
+            badSortKeyAlphaRef.sortedItems[0].sortKey.value ^= (1ULL << 39);
+            check(validateVisualSubmission(badSortKeyAlphaRef).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with sortKey alphaRef byte mismatch");
+
+            VisualDrawSubmission badMixedAddress = valid;
+            badMixedAddress.sortedItems[0].drawState.addressU =
+                (badMixedAddress.sortedItems[0].drawState.addressV == pp::AddressMode::Clamp)
+                    ? pp::AddressMode::Wrap
+                    : pp::AddressMode::Clamp;
+            check(validateVisualSubmission(badMixedAddress).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects draw item with mismatched addressU/addressV");
         }
 
         // RenderDrawBatcher::submit sanitizes non-finite cameraDistance to 0.0f
