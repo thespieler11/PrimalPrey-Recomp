@@ -32668,7 +32668,10 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     hook.routeWindowMessage(win32_window_msg::kActivate, 1u, 0);
     CHECK(hook.windowPump().isFocused());
 
-    // Seed cursor anchor before Alt+Enter so we can verify no camera jump after mode toggle.
+    // Seed cursor anchor and re-clip before Alt+Enter so we can verify both
+    // stale clip release and no camera jump after mode toggle.
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.isCursorClipped());
     hook.routeWindowMessage(
         win32_msg::kMouseMove, 0u,
         static_cast<std::intptr_t>((std::uint32_t{200} << 16) | std::uint32_t{300}));
@@ -32684,6 +32687,7 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.consumeFullscreenToggle());
     CHECK(!hook.consumeFullscreenToggle());
     CHECK(!hook.hasCursorPos());
+    CHECK(!hook.isCursorClipped());
     hook.routeWindowMessage(
         win32_msg::kMouseMove, 0u,
         static_cast<std::intptr_t>((std::uint32_t{500} << 16) | std::uint32_t{700}));
