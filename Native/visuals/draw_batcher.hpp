@@ -1957,6 +1957,13 @@ struct SubmissionInvariantReport {
 
     if (submission.weatherRender.has_value()) {
         const WeatherRenderDesc& w = *submission.weatherRender;
+        const float slopeWindCross =
+            w.streakSlopeXZ[0] * w.windVelocityXZ[1] -
+            w.streakSlopeXZ[1] * w.windVelocityXZ[0];
+        const float slopeWindScale = std::max(
+            1.0f,
+            std::fabs(w.streakSlopeXZ[0] * w.windVelocityXZ[1]) +
+                std::fabs(w.streakSlopeXZ[1] * w.windVelocityXZ[0]));
         if (w.activeParticles < 0 ||
             (w.active && w.activeParticles <= 0) ||
             (!w.textureName.empty() && w.active != (w.activeParticles > 0)) ||
@@ -1978,6 +1985,7 @@ struct SubmissionInvariantReport {
             (w.windVelocityXZ[1] == 0.0f && w.streakSlopeXZ[1] != 0.0f) ||
             (w.windVelocityXZ[0] * w.streakSlopeXZ[0] < -1e-6f) ||
             (w.windVelocityXZ[1] * w.streakSlopeXZ[1] < -1e-6f) ||
+            std::fabs(slopeWindCross) > 1e-4f * slopeWindScale ||
             !std::isfinite(w.lightningFlash) || w.lightningFlash < 0.0f || w.lightningFlash > 1.0f ||
             w.lightningActive != (w.lightningFlash > 0.0f) ||
             w.activeParticles != u.weather.activeParticles ||
