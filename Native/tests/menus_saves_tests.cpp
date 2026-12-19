@@ -19484,6 +19484,26 @@ void testLiveMenuEndToEndPlayableLoop() {
                             h.rect.y + h.rect.h <= 423.0f,
                         "Settings hit regions must fit cleanly above tooltip/footer at 640x480");
         }
+        // Clicking the FOV slider must focus it so subsequent Left/Right steps adjust FOV.
+        if (const auto* fovHit = narrowSettings.findHitById("fov_slider")) {
+            pp::ui::LiveMenuInputEvent moveOther;
+            moveOther.moveDown = true;
+            reloaded.handleInput(moveOther, 640.0f, 480.0f);
+            pp::ui::LiveMenuInputEvent clickFov;
+            clickFov.hasMousePos = true;
+            clickFov.mouseClick = true;
+            clickFov.mouseX = fovHit->rect.x + fovHit->rect.w * 0.5f;
+            clickFov.mouseY = fovHit->rect.y + fovHit->rect.h * 0.5f;
+            reloaded.handleInput(clickFov, 640.0f, 480.0f);
+            pp::require(reloaded.focusedIndex() == fovHit->itemIndex,
+                        "Clicking fov_slider must move navigator focus to fov_slider");
+            const int fovBeforeRight = reloaded.workingSettings().fov;
+            pp::ui::LiveMenuInputEvent stepRight;
+            stepRight.moveRight = true;
+            reloaded.handleInput(stepRight, 640.0f, 480.0f);
+            pp::require(reloaded.workingSettings().fov == std::min(120, fovBeforeRight + 5),
+                        "moveRight after clicking fov_slider must increase FOV");
+        }
         pp::require(reloaded.closeSettings(false), "reloaded closeSettings failed");
         pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu failed");
 
@@ -19494,6 +19514,16 @@ void testLiveMenuEndToEndPlayableLoop() {
                             h.rect.y + h.rect.h <= 423.0f,
                         "MainMenu hit regions must fit cleanly above tooltip/footer at 640x480");
         }
+
+        pp::require(reloaded.openCredits(), "reloaded openCredits failed");
+        const UiDrawList narrowCredits = reloaded.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowCredits.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "Credits hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
+        pp::require(reloaded.returnToMainMenu(), "reloaded returnToMainMenu from Credits failed");
 
         // TrophyRoom & Dinopedia detail panels must not overlap grid cards at 640x480.
         pp::require(reloaded.selectProfile("RaptorHunter"), "reloaded reselect RaptorHunter failed");

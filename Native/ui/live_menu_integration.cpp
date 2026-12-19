@@ -1265,6 +1265,7 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
             hoveredIndex_ = hit->itemIndex;
             navIn.hoveredIndex = hit->itemIndex;
             if (ev.mouseClick && settingsOpen_ && hit->isSlider && hit->itemId == "fov_slider") {
+                nav_.selectIndex(hit->itemIndex);
                 const float t = clampFloat((ev.mouseX - hit->rect.x) /
                                                std::max(hit->rect.w, 1.0f),
                                            0.0f, 1.0f);
@@ -1397,7 +1398,7 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, idx);
-        pushText(dl, {r.x + 14.0f, r.y + 11.0f, r.w - 28.0f, 22.0f},
+        pushText(dl, {r.x + 14.0f, r.y + std::max(0.0f, (rowH - 22.0f) * 0.5f), r.w - 28.0f, std::min(22.0f, rowH)},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 16.0f, a.id, idx);
         pushHitRegion(dl, r, a.id, idx, a.enabled);
         if (focused && !a.tooltip.empty()) {
@@ -1744,7 +1745,7 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !items[i].enabled),
                  resolveItemBorder(focused, hovered, !items[i].enabled),
                  focused, hovered, false, !items[i].enabled, items[i].id, idx);
-        pushText(dl, {r.x + 14.0f, r.y + 10.0f, r.w - 28.0f, 20.0f},
+        pushText(dl, {r.x + 14.0f, r.y + std::max(0.0f, (rowH - 20.0f) * 0.5f), r.w - 28.0f, std::min(20.0f, rowH)},
                  items[i].label, kTextPrimary, 15.0f, items[i].id, idx);
         pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
         if (focused) {
@@ -2059,7 +2060,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
             pushRect(dl, r, resolveItemFill(focused, hovered, false, !items[i].enabled),
                      resolveItemBorder(focused, hovered, !items[i].enabled),
                      focused, hovered, false, !items[i].enabled, items[i].id, idx);
-            pushText(dl, {r.x + 12.0f, r.y + 8.0f, r.w - 24.0f, 20.0f},
+            pushText(dl, {r.x + 12.0f, r.y + std::max(0.0f, (rowH - 20.0f) * 0.5f), r.w - 24.0f, std::min(20.0f, rowH)},
                      buildSettingsRowText(items[i].id), kTextPrimary, 14.0f, items[i].id, idx);
             pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
         }
@@ -2076,8 +2077,9 @@ void LiveMenuIntegration::emitCreditsPrimitives(UiDrawList& dl) const {
     const float pw = std::min(680.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 100.0f;
-    const float by = py + 300.0f;
-    pushRect(dl, {px, py, pw, 360.0f}, kPanelBg, kPanelBorder);
+    const float ph = std::min(360.0f, std::max(180.0f, dl.viewportH - py - 68.0f));
+    const float by = py + ph - 58.0f;
+    pushRect(dl, {px, py, pw, ph}, kPanelBg, kPanelBorder);
     float ly = py + 24.0f;
     for (const auto& line : vm.summaryLines) {
         if (ly + 22.0f > by - 10.0f) break;
