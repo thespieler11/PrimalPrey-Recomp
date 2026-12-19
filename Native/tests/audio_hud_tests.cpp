@@ -1177,6 +1177,146 @@ void runCorpusTests(int argc, char** argv) {
                   << " residualCues=" << session.sound().boundResidualCues()
                   << " cov=" << cov.boundClips << "/" << cov.totalClips
                   << " missingCueStems=" << cov.missingCueStems.size() << "\n";
+
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        // End-to-end corpus integration: load real WAV/SSS/STX corpus into
+        // LiveAudioHudIntegration, upload all corpus STX textures into
+        // HudD3D11Overlay on a WARP device, run a live FieldTickResult frame,
+        // and verify textured HUD overlay draw + non-zero pixel readback.
+        {
+            pp::audio::LiveAudioHudConfig liveCfg{};
+            liveCfg.useWasapiIfAvailable = false;
+            liveCfg.viewportWidth = 256.0f;
+            liveCfg.viewportHeight = 256.0f;
+            pp::audio::LiveAudioHudIntegration live(liveCfg);
+            std::vector<std::string> liveErrors;
+            check(live.loadCorpus(waveRoot, sssRoot, texRoot, &liveErrors),
+                  "corpus LiveAudioHudIntegration::loadCorpus succeeded");
+
+            pp::d3d11::ComRef<ID3D11Device> device;
+            pp::d3d11::ComRef<ID3D11DeviceContext> context;
+            D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+            const HRESULT devHr = D3D11CreateDevice(
+                nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0u, nullptr, 0u,
+                D3D11_SDK_VERSION, device.put(), &featureLevel, context.put());
+            check(SUCCEEDED(devHr) && device && context,
+                  "corpus WARP D3D11 device created for STX upload");
+            if (SUCCEEDED(devHr) && device && context) {
+                pp::d3d11::D3D11Renderer renderer;
+                check(SUCCEEDED(renderer.initialize(device.get(), context.get())),
+                      "corpus D3D11Renderer initialized on WARP");
+
+                pp::hud::HudD3D11Overlay overlay;
+                check(SUCCEEDED(overlay.initialize(device.get())),
+                      "corpus HudD3D11Overlay initialized on WARP");
+
+                std::vector<std::string> stxErrors;
+                const std::size_t uploaded = overlay.loadStexDirectory(texRoot, &stxErrors);
+                check(uploaded >= 300u && stxErrors.empty(),
+                      "corpus HudD3D11Overlay::loadStexDirectory uploads STX textures cleanly");
+                check(overlay.hasTexture("tsu") &&
+                          overlay.hasTexture("hud_compass") &&
+                          overlay.hasTexture("hud_icon_0"),
+                      "corpus STX cache contains tsu, hud_compass, and hud_icon_0");
+
+                pp::FieldTickResult tick{};
+                tick.walk.cameraPose.eye = {5.0f, 1.8f, 10.0f};
+                tick.walk.footPosition = {5.0f, 0.0f, 10.0f};
+                tick.walk.flyPose.yaw = 0.785398f;
+                tick.ammoInMagazine = 4u;
+                tick.magazineCapacity = 6u;
+                tick.reserveAmmo = 18u;
+                tick.sim.aiming = true;
+                tick.sim.playerHealth = 1500.0f;
+                tick.sim.hurtFlash.active = true;
+                tick.sim.hurtFlash.alpha = 0.5f;
+                tick.sim.nightVisionActive = true;
+
+                pp::FieldActorSyncState actor{};
+                actor.actorId = 7u;
+                actor.actorName = "Raptor";
+                actor.position = {20.0f, 0.0f, 35.0f};
+
+                pp::audio::LiveAudioHudFrameInputs in{};
+                in.weaponName = "Shotgun";
+                in.callboxActive = true;
+                in.callboxText = "Raptor";
+                in.nightVisionActive = true;
+                in.extraTriggers.footstep = true;
+
+                const auto frame = live.updateFromFieldTick(tick, {actor}, in);
+                check(!frame.overlay.quads.empty(),
+                      "corpus LiveAudioHudIntegration emits non-empty HUD overlay");
+                check(live.stats().framesProcessed == 1u &&
+                          live.stats().listenerUpdates == 1u &&
+                          live.stats().overlayQuadsEmitted == frame.overlay.quads.size(),
+                      "corpus LiveAudioHudIntegration stats recorded");
+
+                D3D11_TEXTURE2D_DESC rtDesc{};
+                rtDesc.Width = 256u;
+                rtDesc.Height = 256u;
+                rtDesc.MipLevels = 1u;
+                rtDesc.ArraySize = 1u;
+                rtDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                rtDesc.SampleDesc.Count = 1u;
+                rtDesc.Usage = D3D11_USAGE_DEFAULT;
+                rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                pp::d3d11::ComRef<ID3D11Texture2D> rtTex;
+                pp::d3d11::ComRef<ID3D11RenderTargetView> rtv;
+                check(SUCCEEDED(device->CreateTexture2D(&rtDesc, nullptr, rtTex.put())) &&
+                          SUCCEEDED(device->CreateRenderTargetView(rtTex.get(), nullptr, rtv.put())),
+                      "corpus offscreen 256x256 RGBA8 RTV created");
+
+                const float clearColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                context->ClearRenderTargetView(rtv.get(), clearColor);
+
+                pp::d3d11::OffscreenPassTarget target{};
+                target.colorTarget = rtv.get();
+                target.viewport = {0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f};
+
+                const HRESULT drawHr = overlay.draw(renderer, target, frame.overlay);
+                check(SUCCEEDED(drawHr),
+                      "corpus HudD3D11Overlay::draw succeeded with real STX SRVs");
+                check(overlay.lastSubmittedQuadCount() == frame.overlay.quads.size() &&
+                          overlay.lastTexturedQuadCount() > 0u,
+                      "corpus HudD3D11Overlay rendered real textured STX HUD quads");
+
+                D3D11_TEXTURE2D_DESC stageDesc = rtDesc;
+                stageDesc.Usage = D3D11_USAGE_STAGING;
+                stageDesc.BindFlags = 0u;
+                stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                pp::d3d11::ComRef<ID3D11Texture2D> stageTex;
+                if (SUCCEEDED(device->CreateTexture2D(&stageDesc, nullptr, stageTex.put()))) {
+                    context->CopyResource(stageTex.get(), rtTex.get());
+                    D3D11_MAPPED_SUBRESOURCE mapped{};
+                    if (SUCCEEDED(context->Map(stageTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                        std::size_t litPixels = 0u;
+                        const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                        for (std::uint32_t y = 0; y < 256u; ++y) {
+                            const auto* row = base + y * mapped.RowPitch;
+                            for (std::uint32_t x = 0; x < 256u; ++x) {
+                                if (row[x * 4u + 0u] > 0u ||
+                                    row[x * 4u + 1u] > 0u ||
+                                    row[x * 4u + 2u] > 0u) {
+                                    ++litPixels;
+                                }
+                            }
+                        }
+                        context->Unmap(stageTex.get(), 0u);
+                        check(litPixels > 500u,
+                              "corpus WARP HUD overlay produced non-zero rendered pixels");
+                        std::cout << "HUD_D3D11_CORPUS uploaded=" << uploaded
+                                  << " stxErrors=" << stxErrors.size()
+                                  << " quads=" << overlay.lastSubmittedQuadCount()
+                                  << " texturedQuads=" << overlay.lastTexturedQuadCount()
+                                  << " drawCalls=" << overlay.lastDrawCallCount()
+                                  << " litPixels=" << litPixels << "\n";
+                    }
+                }
+            }
+        }
+#endif
     }
 }
 

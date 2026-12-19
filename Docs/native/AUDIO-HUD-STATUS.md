@@ -3339,3 +3339,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
   - Build `2833`: Release x64 succeeded cleanly (`Exit=0`, `12.59s`, including `PreyAudioHud.lib` with `PP_HUD_ENABLE_D3D11=1` and `PreyAudioHudTests.exe`).
     - Intermediate builds: `2831` (`StexTexture::loadFile` -> `Reader` + `StexTexture`), `2832` (`minwindef.h` `small` macro collision) — both resolved before `2833`.
   - Full CTest `2834` (no filter, 88 tests): `88/88` passed (`100%`, `24.16 sec`, `Exit=0`, including `audio_hud_synthetic` running the WARP D3D11 overlay test in `1.50 sec`).
+
+## Turn 202 — Corpus STX Upload + Live FieldTick WARP Render + WASAPI Endpoint Probe
+- **Changed**:
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Extended `runCorpusTests()` under `PP_HUD_ENABLE_D3D11` with an end-to-end corpus integration test that loads the real WAV/SSS/STX corpus into `LiveAudioHudIntegration`, uploads all corpus STX textures via `HudD3D11Overlay::loadStexDirectory()` on a WARP `ID3D11Device`, runs a live `FieldTickResult` frame (with actor blip, callbox, aiming, hurt flash, night vision, and footstep trigger), draws the resulting overlay to a 256x256 RGBA8 RTV, and verifies non-zero pixel readback and textured SRV routing.
+- **Verification**:
+  - Build `2850`: Release x64 succeeded cleanly (`Exit=0`, `10.48s`).
+  - Full CTest `2851` (no filter, 88 tests): `88/88` passed (`100%`, `23.00 sec`, `Exit=0`, `audio_hud_synthetic` 1.57s, `audio_hud_corpus` 2.01s, `audio_hud_wasapi_smoke` 0.03s).
+  - Verbose `audio_hud_corpus` output:
+    - `HUD_D3D11_CORPUS uploaded=307 stxErrors=0 quads=24 texturedQuads=18 drawCalls=19 litPixels=65536`
+  - Headless WASAPI render endpoint probe (`PreyAudioWasapiSmoke.exe --probe`):
+    - `WASAPI_PROBE initialized=1 status=WASAPI shared-mode event-driven render pump running`
+    - `AUDIO_HUD_WASAPI_SMOKE passed`
