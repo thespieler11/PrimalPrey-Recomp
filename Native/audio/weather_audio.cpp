@@ -287,11 +287,12 @@ std::int32_t computeWeatherLoopMillibels(const WeatherElementAudio& elem,
     if (elem.maxElements <= 0) {
         return kMinMillibels;
     }
+    const std::int32_t minMb = std::clamp(elem.loopMinVolumeMb, kMinMillibels, kMaxMillibels);
     if (!(elementCount > 0.0f)) {
-        return std::clamp(elem.loopMinVolumeMb, kMinMillibels, kMaxMillibels);
+        return minMb;
     }
     const float t = std::clamp(elementCount / static_cast<float>(elem.maxElements), 0.0f, 1.0f);
-    const float mb = static_cast<float>(elem.loopMinVolumeMb) * (1.0f - t);
+    const float mb = static_cast<float>(minMb) * (1.0f - t);
     return std::clamp(static_cast<std::int32_t>(std::lround(mb)), kMinMillibels, kMaxMillibels);
 }
 
@@ -349,7 +350,7 @@ bool WeatherAudioController::setActiveElement(IAudioBackend& backend,
 float WeatherAudioController::updateElementCount(float elementCount,
                                                  IAudioBackend* backend,
                                                  float gainScale) noexcept {
-    if (gainScale >= 0.0f) {
+    if (std::isfinite(gainScale) && gainScale >= 0.0f) {
         currentGainScale_ = std::clamp(gainScale, 0.0f, 1.0f);
     }
     if (activeElementName_.empty()) {

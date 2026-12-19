@@ -8296,6 +8296,52 @@ void testNonFiniteAndParseHardening() {
         check(badOptics.sprites.empty() && badOptics.texts.empty(),
               "OpticsState::buildOverlayLayout rejects non-finite viewport");
     }
+
+    // AudioBusController::updateDuck, applyAreaSoundLimitation, weather_audio
+    {
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float pinf = std::numeric_limits<float>::infinity();
+
+        AudioBusController bus;
+        bus.setDuckLevel(0.25f);
+        bus.setDuckRampTimes(0.05f, 0.05f);
+        bus.setDuckActive(true);
+        bus.updateDuck(1.0);
+        bus.setDuckLevel(1.0f);
+        bus.setDuckActive(false);
+        bus.updateDuck(1e300);
+        check(std::isfinite(bus.currentDuckGain()) &&
+                  std::fabs(bus.currentDuckGain() - 1.0f) < 1e-5f,
+              "AudioBusController::updateDuck guards 0*inf NaN on huge dtSec");
+
+        SpatialSoundParams sp{};
+        sp.baseGain = qnan;
+        sp = applyAreaSoundLimitation(sp, 50.0f);
+        check(sp.baseGain == 0.0f,
+              "applyAreaSoundLimitation sanitizes NaN baseGain");
+        sp.baseGain = pinf;
+        sp = applyAreaSoundLimitation(sp, 50.0f);
+        check(sp.baseGain == 0.0f,
+              "applyAreaSoundLimitation sanitizes +inf baseGain");
+
+        WeatherElementAudio elem{};
+        elem.maxElements = 10;
+        elem.loopMinVolumeMb = -50000;
+        const std::int32_t clampedMidMb = computeWeatherLoopMillibels(elem, 5.0f);
+        check(clampedMidMb >= kMinMillibels && clampedMidMb <= kMaxMillibels,
+              "computeWeatherLoopMillibels clamps extreme negative loopMinVolumeMb");
+        check(computeWeatherLoopMillibels(elem, 0.0f) == kMinMillibels,
+              "computeWeatherLoopMillibels clamps loopMinVolumeMb at zero count");
+        elem.loopMinVolumeMb = 50000;
+        check(computeWeatherLoopMillibels(elem, 0.0f) == kMaxMillibels,
+              "computeWeatherLoopMillibels clamps positive loopMinVolumeMb at zero count");
+
+        WeatherAudioController weather;
+        const float beforeScale = weather.currentGainScale();
+        weather.updateElementCount(1.0f, nullptr, pinf);
+        check(weather.currentGainScale() == beforeScale,
+              "WeatherAudioController::updateElementCount ignores +inf gainScale");
+    }
 }
 
 int main(int argc, char** argv) {

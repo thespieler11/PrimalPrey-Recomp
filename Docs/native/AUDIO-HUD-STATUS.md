@@ -2412,3 +2412,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 134)
 - Build `2612` (`Run-AudioHud.ps1 -Action build -Num 2612`): built Release x64 targets cleanly (`Exit=0`, `7.06s`).
 - Full CTest `2613` (no filter, 82 tests): `82/82` passed (`100%`, `20.69 sec`, `Exit=0`).
+
+## Implemented (Turn 135)
+- `Native/audio/audio_bus.cpp`:
+  - Guarded `AudioBusController::updateDuck()` against non-finite `delta` (e.g., `0.0f * +inf` when `duckLevel_ == 1.0f` and `dtSec` overflows `float` to `+inf`).
+- `Native/audio/sound_scene.cpp`:
+  - Hardened `applyAreaSoundLimitation()` to sanitize non-finite `params.baseGain` to `0.0f` and clamp negative gains to `0.0f` before applying the area sound scale.
+- `Native/audio/weather_audio.cpp`:
+  - Clamped `elem.loopMinVolumeMb` to `[kMinMillibels, kMaxMillibels]` before computing the interpolated weather loop millibels in `computeWeatherLoopMillibels()`.
+  - Guarded `WeatherAudioController::updateElementCount()` to ignore non-finite `gainScale` values (`+inf`) instead of overwriting `currentGainScale_`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `AudioBusController::updateDuck(1e300)`, `applyAreaSoundLimitation` with `NaN`/`+inf` `baseGain`, `computeWeatherLoopMillibels` with extreme `loopMinVolumeMb`, and `WeatherAudioController::updateElementCount` with `+inf` `gainScale`.
+
+## Verification (Turn 135)
+- Build `2615` (`Run-AudioHud.ps1 -Action build -Num 2615`): built Release x64 targets cleanly (`Exit=0`, `3.93s`). (Build `2614` failed to compile due to block-scoped test locals and getter name `currentGainScale()`; fixed in `2615`.)
+- Full CTest `2616` (no filter, 82 tests): `82/82` passed (`100%`, `21.46 sec`, `Exit=0`).

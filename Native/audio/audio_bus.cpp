@@ -138,7 +138,7 @@ void AudioBusController::updateDuck(double dtSec) noexcept {
         return;
     }
     const float delta = (1.0f - duckLevel_) * (stepSec / rampSec);
-    if (delta <= 0.0f) {
+    if (!std::isfinite(delta) || delta <= 0.0f) {
         currentDuckGain_ = target;
         return;
     }

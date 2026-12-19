@@ -52,7 +52,9 @@ SpatialSoundParams applyAreaSoundLimitation(SpatialSoundParams params,
                                             float soundPct) noexcept {
     const float scale = clamp01(soundPct * 0.01f);
     // PLACEHOLDER: pending PrimalPrey.exe parity (Area Limitations sound scaling).
-    params.baseGain *= scale;
+    params.baseGain = std::isfinite(params.baseGain)
+        ? std::max(0.0f, params.baseGain) * scale
+        : 0.0f;
     return params;
 }
 
