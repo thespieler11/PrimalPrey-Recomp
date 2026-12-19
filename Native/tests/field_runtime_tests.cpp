@@ -6050,6 +6050,82 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!pp::shouldActivateNightVisionMode(19.0f, true, pp::kPlayerOpticsModeNightVision));
     }
 
+    // 74. FieldSession, FieldRuntime & FieldBridge night-vision optics mode wiring.
+    {
+        pp::FieldSessionConfig sc{};
+        sc.timeOfDayHour = 20.0f;
+        sc.hasNightVisionBinocs = false;
+        pp::FieldSession session(sc);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!session.isNightVisionActive());
+
+        // Without NightVisionBinocs owned, activating binoculars keeps mode Off.
+        session.setCrosshairAttachments(true, false);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!session.isNightVisionActive());
+
+        // Owning NightVisionBinocs during night hour (20.0f > 18.0f) with binoculars active toggles mode 2.
+        session.setHasNightVisionBinocs(true);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeNightVision);
+        FR_REQUIRE(session.isNightVisionActive());
+
+        // Step propagates opticsVisionMode and nightVisionActive into FieldSessionStepResult.
+        auto flatGround = [](float, float) {
+            pp::GroundSample gs{};
+            gs.valid = true;
+            gs.groundY = 0.0f;
+            gs.hasWater = false;
+            return gs;
+        };
+        pp::FieldSessionInput in{};
+        in.player.present = true;
+        auto stepOut = session.step(in, 0.016f, flatGround);
+        FR_REQUIRE(stepOut.opticsVisionMode == pp::kPlayerOpticsModeNightVision);
+        FR_REQUIRE(stepOut.nightVisionActive);
+
+        // Switching to daytime hour (12.0f) turns night vision off.
+        session.setTimeOfDayHour(12.0f);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!session.isNightVisionActive());
+        stepOut = session.step(in, 0.016f, flatGround);
+        FR_REQUIRE(stepOut.opticsVisionMode == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!stepOut.nightVisionActive);
+
+        // Switching to early-morning night hour (4.0f < 5.0f) re-activates mode 2.
+        session.setTimeOfDayHour(4.0f);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeNightVision);
+        FR_REQUIRE(session.isNightVisionActive());
+
+        // Turning off binoculars disables night vision.
+        session.setCrosshairAttachments(false, false);
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!session.isNightVisionActive());
+
+        // Reset restores initial opticsVisionMode == Off.
+        session.setCrosshairAttachments(true, false);
+        FR_REQUIRE(session.isNightVisionActive());
+        session.reset();
+        FR_REQUIRE(session.opticsVisionMode() == pp::kPlayerOpticsModeOff);
+        FR_REQUIRE(!session.isNightVisionActive());
+
+        // FieldRuntime propagates todHour into session.timeOfDayHour(), and FieldBridge logs it.
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+        pp::FieldBridgeConfig bCfg{};
+        bCfg.enableReticle = false;
+        bCfg.runtime.timeOfDayHourOverride = 21;
+        pp::FieldBridge bridge = pp::FieldBridge::create(
+            walkRuntime, emptyPlayback, emptyHunt, nullptr, nullptr, bCfg);
+        FR_REQUIRE_NEAR(bridge.runtime().session().timeOfDayHour(), 21.0f, 1e-6f);
+        std::ostringstream oss;
+        bridge.logSummary(oss, "nv-test");
+        const std::string log = oss.str();
+        FR_REQUIRE(log.find("optics_vision_mode=0") != std::string::npos);
+        FR_REQUIRE(log.find("night_vision=0") != std::string::npos);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/camera.hpp"
+#include "core/equipment.hpp"
 #include "core/field_objectives.hpp"
 #include "core/field_weapon.hpp"
 #include "core/ground_walk.hpp"
@@ -391,6 +392,8 @@ struct FieldSessionConfig {
     WildlifeMissionTuning wildlife{};
     FieldPlayerConfig player{};
     float maxDtSeconds = 0.1f;               // Per-tick dt cap (0 = uncapped; synced with wildlife)
+    float timeOfDayHour = 12.0f;             // Exe SPlayer::vtable[22] night-vision hour window (<5 || >18)
+    bool hasNightVisionBinocs = false;       // Exe SPlayer::vtable[22] inventory "NightVisionBinocs" (0x005FB12C)
     bool emitWildlifeFootstepAudioCues = false; // Opt-in: emits DinoFootSounds/DinoSplashSounds cues for moving wildlife
     bool includeDefeatedInShotTrace = false; // Forwarded to makeWildlifeShotTarget
     bool freezeSimulationOnMissionEnd = true; // Stops simulation updates once Succeeded or Failed
@@ -451,6 +454,8 @@ struct FieldPlayerState {
     std::uint32_t hurtState = kPlayerStateUnhurt; // SPlayer::vtable[37]: 0 (unhurt), 4 (>50%), 5 (>25%), 6 (<=25%)
     bool useExternalHurtVoiceGate = false; // True when live audio backend/router supplies 0x518750 isPlaying()
     bool hurtVoicePlaying = false;         // Result of voice->isPlaying() (0x518750) for SPlayer::vtable[36] (0x004B68D0)
+    bool hasNightVisionBinocs = false;     // SPlayer::vtable[22] inventory check for "NightVisionBinocs" (0x005FB12C)
+    std::uint32_t opticsVisionMode = kPlayerOpticsModeOff; // [player+0x270]: 0 = off, 2 = night vision
     bool coverScentActive = false;
     float damageCooldownRemainingSeconds = 0.0f;
     float type3EffectTimerRemainingSeconds = 0.0f; // SPlayer::vtable[27] (0x004B6093): 30.0f on damageType == 3
@@ -525,6 +530,8 @@ struct FieldSessionStepResult {
     float playerHealth = 100.0f;
     bool playerDowned = false;
     std::uint32_t playerHurtState = kPlayerStateUnhurt;
+    std::uint32_t opticsVisionMode = kPlayerOpticsModeOff;
+    bool nightVisionActive = false;
     FieldPlayerHurtFlashEvent hurtFlash{};
     std::vector<FieldAnimalStepInfo> animalSteps;
     std::vector<FieldAudioCueEvent> audioCues;
@@ -691,6 +698,8 @@ public:
             detail::field_session::sanitizeNonNegativeD(config_.player.maxHealth));
         player_.health = player_.maxHealth;
         player_.hurtState = kPlayerStateUnhurt;
+        player_.hasNightVisionBinocs = config_.hasNightVisionBinocs;
+        player_.opticsVisionMode = kPlayerOpticsModeOff;
         player_.downed = false;
         player_.damageCooldownRemainingSeconds = 0.0f;
         player_.type3EffectTimerRemainingSeconds = 0.0f;
@@ -740,6 +749,28 @@ public:
     void setCrosshairAttachments(bool binocActive, bool scopeActive) noexcept {
         crosshairState_.binocActive = binocActive;
         crosshairState_.scopeActive = scopeActive;
+        updateNightVisionMode();
+    }
+
+    void setTimeOfDayHour(float hour) noexcept {
+        config_.timeOfDayHour = hour;
+        updateNightVisionMode();
+    }
+
+    float timeOfDayHour() const noexcept { return config_.timeOfDayHour; }
+
+    void setHasNightVisionBinocs(bool owned) noexcept {
+        config_.hasNightVisionBinocs = owned;
+        player_.hasNightVisionBinocs = owned;
+        updateNightVisionMode();
+    }
+
+    bool hasNightVisionBinocs() const noexcept { return player_.hasNightVisionBinocs; }
+
+    std::uint32_t opticsVisionMode() const noexcept { return player_.opticsVisionMode; }
+
+    bool isNightVisionActive() const noexcept {
+        return player_.opticsVisionMode == kPlayerOpticsModeNightVision;
     }
 
     void setCrosshairBarInputs(std::int32_t styleFlagB8,
@@ -990,6 +1021,8 @@ public:
             result.crosshairRangeMeters = crosshairState_.rangeMeters;
             result.playerHealth = player_.health;
             result.playerDowned = player_.downed;
+            result.opticsVisionMode = player_.opticsVisionMode;
+            result.nightVisionActive = isNightVisionActive();
             return result;
         }
 
@@ -1013,6 +1046,9 @@ public:
             }
             railTrails_.resize(writeIdx);
         }
+
+        // Update SPlayer::vtable[22] night-vision mode state for this tick.
+        updateNightVisionMode();
 
         // 1. Explicit mission abort short-circuits before modifying world state.
         if (input.requestAbort && tracker_.status() == MissionStatus::Active) {
@@ -1643,6 +1679,18 @@ private:
         return false;
     }
 
+    void updateNightVisionMode() noexcept {
+        if (shouldActivateNightVisionMode(config_.timeOfDayHour,
+                                          player_.hasNightVisionBinocs && crosshairState_.binocActive,
+                                          player_.opticsVisionMode)) {
+            player_.opticsVisionMode = kPlayerOpticsModeNightVision;
+        } else if (!crosshairState_.binocActive ||
+                   !player_.hasNightVisionBinocs ||
+                   !isNightVisionHour(config_.timeOfDayHour)) {
+            player_.opticsVisionMode = kPlayerOpticsModeOff;
+        }
+    }
+
     void populateStepSummary(FieldSessionStepResult& result,
                              MissionStatus prevMissionStatus) const noexcept {
         result.elapsedSeconds = tracker_.elapsedSeconds();
@@ -1663,6 +1711,8 @@ private:
         result.playerHealth = player_.health;
         result.playerDowned = player_.downed;
         result.playerHurtState = player_.hurtState;
+        result.opticsVisionMode = player_.opticsVisionMode;
+        result.nightVisionActive = isNightVisionActive();
     }
 
     FieldSessionConfig config_{};

@@ -1206,6 +1206,8 @@ public:
                                               ? missionSpec->timeOfDayHour
                                               : resolvedConfig.fallbackTimeOfDayHour));
 
+        resolvedConfig.session.timeOfDayHour = static_cast<float>(todHour);
+
         std::vector<FieldAnimalSpawn> spawns = convertLoadedActorsToFieldSpawns(
             loadedActors,
             dinosaurs,

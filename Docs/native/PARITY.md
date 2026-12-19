@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SPlayer::vtable[22]` night-vision optics mode into FieldSession, FieldRuntime & FieldBridge)
+- **Changed:**
+  - `Native/core/field_session.hpp`:
+    - Included `core/equipment.hpp`.
+    - Added `FieldSessionConfig::timeOfDayHour` (`12.0f`) and `hasNightVisionBinocs` (`false`), plus `FieldPlayerState::hasNightVisionBinocs` (`false`) and `opticsVisionMode` (`kPlayerOpticsModeOff`).
+    - Added `FieldSessionStepResult::opticsVisionMode` and `nightVisionActive` (populated in `step()` frozen path and `populateStepSummary()`).
+    - Added `setTimeOfDayHour`, `timeOfDayHour`, `setHasNightVisionBinocs`, `hasNightVisionBinocs`, `opticsVisionMode`, `isNightVisionActive`, and `updateNightVisionMode()` (using `shouldActivateNightVisionMode` and `isNightVisionHour` from `core/equipment.hpp`, called from mutators and `step()`).
+    - Synced `player_.hasNightVisionBinocs` and reset `player_.opticsVisionMode` to `kPlayerOpticsModeOff` in `reset()`.
+  - `Native/renderer/field_runtime.hpp`: propagated resolved `todHour` into `resolvedConfig.session.timeOfDayHour`.
+  - `Native/renderer/field_bridge.hpp`: logged `optics_vision_mode=` and `night_vision=` in `logSummary`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 74 covering `FieldSession` optics mode gating (missing binocs, night hour `20.0f` / `4.0f`, daytime `12.0f`, binocs off, `reset()`), `FieldRuntime` `timeOfDayHourOverride` propagation, and `FieldBridge::logSummary` output.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3005` (`x64 Release build`): first invocation stalled >120s with no `3005*` files (cancelled; `NOT_GAMING`); retry failed on undeclared `flatGround` in test block 74 (fixed).
+  - `3006` (`x64 Release build`): failed on `FieldBridge` constructor call in test block 74 (switched to `FieldBridge::create`).
+  - `3007` (`x64 Release build`): `Exit=0`, `9.55s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3008` (`x64 Release test`): `Exit=0`, `21.14s` (`21.07s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `3009` (`Win32 Release build`): `Exit=0`, `9.04s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3010` (`Win32 Release test`): `Exit=0`, `1.01s` (`0.94s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Hardware night-vision shader/post-process rendering, live CLI optics toggle input, and full `SPlayer::vtable[22]` inventory lookup (`[player+0x220]`).
+
 ## 2026-12-19 (Port `SPlayer::vtable[22]` night-vision hour window and mode-transition gate)
 - **Changed:**
   - `Native/core/equipment.hpp`:

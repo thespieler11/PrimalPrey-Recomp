@@ -1633,6 +1633,8 @@ public:
            << " reserve=" << ws.reserveAmmo
            << " player_hp=" << ps.health << "/" << ps.maxHealth
            << " player_downed=" << (ps.downed ? 1 : 0)
+           << " optics_vision_mode=" << ps.opticsVisionMode
+           << " night_vision=" << (runtime_.session().isNightVisionActive() ? 1 : 0)
            << " actors_moved=" << stats_.actorsMovedCount << "/" << visualActors_.size()
            << " max_actor_disp_xz=" << stats_.maxActorDisplacementXZ
            << " objectives_req=" << sum.completedRequiredObjectives << "/" << sum.requiredObjectives
