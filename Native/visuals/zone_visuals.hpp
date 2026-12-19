@@ -926,6 +926,59 @@ struct SessionDrawSummary {
     return s;
 }
 
+// Clears active transient FX without resetting equipment, claim portal, or TOD.
+inline void clearSessionTransientFx(ZoneVisualSession& session) noexcept {
+    session.transientFx.clear();
+}
+
+// Resets dino/weapon animation state machines and event queues while keeping
+// any attached Dinosaurs.sss profile and clip table intact.
+inline void resetSessionAnimations(ZoneVisualSession& session,
+                                   DinoAnimState dinoInit = DinoAnimState::Idle,
+                                   WeaponAnimState weaponInit = WeaponAnimState::Idle) {
+    session.rig.anim.reset(dinoInit, weaponInit);
+}
+
+// Read-only celestial arc evaluation at the session's current minute-of-day.
+[[nodiscard]] inline CelestialBodyState evaluateSessionCelestial(
+    const ZoneVisualSession& session) noexcept {
+    return evaluateCelestialArc(session.currentMinuteOfDay);
+}
+
+// Read-only time-of-day lighting evaluation incorporating the session's live
+// weather state (sun/ambient/clear colors remain PLACEHOLDER curves).
+[[nodiscard]] inline TimeOfDayLighting evaluateSessionLighting(
+    const ZoneVisualSession& session,
+    std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
+    return evaluateTimeOfDayLighting(
+        session.currentMinuteOfDay, &session.rig.sky.weather, todGate);
+}
+
+// Read-only renderer-ready weather descriptor built from the session's live
+// weather state, active element spec, and optional weatherProfile.
+[[nodiscard]] inline WeatherRenderDesc evaluateSessionWeatherRender(
+    const ZoneVisualSession& session) noexcept {
+    return buildWeatherRenderDesc(
+        session.rig.sky.weather, session.rig.sky.activeWeatherSpec, session.weatherProfile);
+}
+
+// Quick runtime state queries for HUD, audio, and input gating.
+[[nodiscard]] inline bool isSessionWeatherActive(
+    const ZoneVisualSession& session) noexcept {
+    return session.rig.sky.activeWeatherSpec != nullptr &&
+           session.rig.sky.weather.activeParticles > 0;
+}
+
+[[nodiscard]] inline bool isSessionWeaponBusy(
+    const ZoneVisualSession& session) noexcept {
+    return session.rig.anim.weapon.isBusy();
+}
+
+[[nodiscard]] inline bool hasSessionActiveOptic(
+    const ZoneVisualSession& session) noexcept {
+    return session.equip.activeOptic() != OpticsOverlayKind::None;
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {

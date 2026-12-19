@@ -7651,6 +7651,81 @@ object RifleProj:Projectile
           "summarizeSessionSubmission mirrors DrawBatchStats");
 }
 
+void testZoneSessionEnvAndQueryHelpersSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.weatherProfile.elements.push_back([&]() {
+        WeatherElementSpec el{};
+        el.name = "WeatherElementRain";
+        el.mapTagName = "MapAllowRain";
+        el.maxElements = 200;
+        el.isSprite = false;
+        return el;
+    }());
+    pack.weatherProfile.activeElements.push_back("WeatherElementRain");
+
+    pack.dinoProfiles.push_back([&]() {
+        DinoAnimProfile p{};
+        p.speciesName = "TRex";
+        return p;
+    }());
+
+    ZoneWeatherFlags flags{};
+    flags.allowRain = true;
+
+    ZoneVisualSession session = initializeZoneVisualSession(
+        pack, {}, flags, "env_test", {}, 720, false, 16u);
+
+    // 1. clearSessionTransientFx clears FX without touching equip/portal state.
+    emitSessionGroundShadow(session, {1.0f, 0.0f, 2.0f}, 1.0f, 1.0f);
+    activateSessionClaimPortal(session, "time portal");
+    handleSessionEquipCommand(session, "usebinoculars", "1");
+    check(session.transientFx.size() == 1u, "transient FX queued before clear");
+    check(hasSessionActiveOptic(session), "hasSessionActiveOptic true with binoculars");
+    clearSessionTransientFx(session);
+    check(session.transientFx.size() == 0u, "clearSessionTransientFx empties queue");
+    check(session.claimPortalPresent, "clearSessionTransientFx preserves claim portal");
+    check(hasSessionActiveOptic(session), "clearSessionTransientFx preserves active optic");
+
+    // 2. resetSessionAnimations resets states and events while keeping dinoProfile.
+    check(bindSessionDinoProfile(session, "TRex") != nullptr, "bind TRex profile");
+    check(transitionSessionDino(session, DinoAnimState::Walk), "transition dino to Walk");
+    check(fireSessionWeapon(session), "fire weapon starts one-shot");
+    check(isSessionWeaponBusy(session), "isSessionWeaponBusy true while firing");
+    check(!session.rig.anim.events.empty(), "anim events queued before reset");
+    resetSessionAnimations(session);
+    check(session.rig.anim.dino.current == DinoAnimState::Idle &&
+              session.rig.anim.weapon.current == WeaponAnimState::Idle,
+          "resetSessionAnimations returns dino & weapon to Idle");
+    check(!isSessionWeaponBusy(session), "isSessionWeaponBusy false after reset");
+    check(session.rig.anim.events.empty(), "resetSessionAnimations clears event log");
+    check(session.rig.anim.dinoProfile != nullptr &&
+              session.rig.anim.dinoProfile->speciesName == "TRex",
+          "resetSessionAnimations preserves attached dinoProfile");
+
+    // 3. Read-only celestial, lighting, and weather-render evaluators.
+    setSessionTimeOfDay(session, 720); // noon
+    const CelestialBodyState noonCel = evaluateSessionCelestial(session);
+    check(noonCel.sunVisible && noonCel.daylightFactor > 0.9f,
+          "evaluateSessionCelestial noon sun visible and bright");
+    const TimeOfDayLighting noonLight = evaluateSessionLighting(session);
+    check(noonLight.minuteOfDay == 720 && noonLight.sunElevationRad > 1.0f &&
+              noonLight.sunColor[0] > 0.5f,
+          "evaluateSessionLighting matches noon sun elevation and color");
+
+    setSessionWeatherIntensity(session, 0.0f);
+    (void)stepZoneVisualFrame(session, 0.0f, WindState{});
+    check(!isSessionWeatherActive(session), "isSessionWeatherActive false at 0 precip");
+
+    setSessionWeatherIntensity(session, 0.75f);
+    (void)stepZoneVisualFrame(session, 0.016f, WindState{});
+    check(isSessionWeatherActive(session), "isSessionWeatherActive true during rain");
+    const WeatherRenderDesc wr = evaluateSessionWeatherRender(session);
+    check(wr.activeParticles > 0 && !wr.isSprite,
+          "evaluateSessionWeatherRender mirrors active rain streaks");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7764,6 +7839,7 @@ int main(int argc, char** argv) {
         testZoneSessionAnimAndMaterialHelpersSynthetic();
         testZoneSessionRuntimeHelpersSynthetic();
         testZoneSessionEventAndSummaryHelpersSynthetic();
+        testZoneSessionEnvAndQueryHelpersSynthetic();
     }
 
     if (g_failures != 0) {
