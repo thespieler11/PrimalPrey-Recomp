@@ -25630,6 +25630,188 @@ void testTrophyFailureDetailsHostCliAuditAndManualLoadRestarts() {
     }
 }
 
+void testSettingsDisplayAuditMinimizeRestoreAcrossStatesAndRepeatedHostInit() {
+    using namespace pp::app;
+
+    // 1. app_settings.hpp empty-key, empty-path, and extra-comma rejection +
+    //    win32_display.hpp RectPx overflow-safe width/height and DPI rounding.
+    {
+        AppSettings parsed{};
+        const AppSettingsParseResult pr = parseAppSettings(
+            "[display]\n"
+            "=123\n"
+            "  =456\n"
+            "width=1920\n"
+            "height=99999999999999999999999\n"
+            "cl_fov=1e50\n"
+            "[bindings]\n"
+            "MoveForward=W,Up,None,None,ExtraToken\n",
+            parsed);
+        CHECK(pr.ok);
+        CHECK(pr.malformedLines == 2);
+        CHECK(pr.appliedKeys == 1);
+        CHECK(pr.ignoredKeys == 3);
+        CHECK(parsed.display.width == 1920);
+
+        CHECK(!saveAppSettingsFile(std::filesystem::path{}, parsed));
+        AppSettings emptyLoaded{};
+        const AppSettingsParseResult loadEmpty = loadAppSettingsFile(std::filesystem::path{}, emptyLoaded);
+        CHECK(!loadEmpty.ok);
+        CHECK(!loadEmpty.error.empty());
+
+        const RectPx extremePos{ -1000, -2000, std::numeric_limits<int>::max(), std::numeric_limits<int>::max() };
+        CHECK(extremePos.valid());
+        CHECK(extremePos.width() == std::numeric_limits<int>::max());
+        CHECK(extremePos.height() == std::numeric_limits<int>::max());
+
+        const RectPx extremeNeg{ std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), -1000, -2000 };
+        CHECK(!extremeNeg.valid());
+        CHECK(extremeNeg.width() == std::numeric_limits<int>::min());
+        CHECK(extremeNeg.height() == std::numeric_limits<int>::min());
+
+        CHECK(scalePxForDpi(100, 144) == 150);
+        CHECK(scalePxForDpi(100, 0) == 100);
+        CHECK(scalePxForDpi(std::numeric_limits<int>::max(), 384) == std::numeric_limits<int>::max());
+        CHECK(scalePxForDpi(std::numeric_limits<int>::min(), 384) == std::numeric_limits<int>::min());
+    }
+
+    // 2. AppShellWin32Host::dispatchWindowMessage repeated minimize/restore +
+    //    display-change/DPI transitions across MainMenu, Loading, and TrophySummary.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--width", "1280", "--height", "720", "--refresh", "144"};
+        const ShellHostStartupResult init = host.startup(7, argv);
+        CHECK(init.ok);
+        CHECK(!init.exitEarly);
+        CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+
+        auto packWordPair = [](int lo, int hi) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(hi) << 16) |
+                (static_cast<std::uint32_t>(lo) & 0xFFFFu));
+        };
+        auto packWParamDpi = [](int dx, int dy) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                (static_cast<std::uint32_t>(dy) << 16) |
+                (static_cast<std::uint32_t>(dx) & 0xFFFFu));
+        };
+        auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+        // MainMenu: initial size -> minimize -> display change + DPI -> restore.
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWordPair(1280, 720));
+        auto r0 = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(!host.isMinimized());
+        CHECK(r0.clientWidth == 1280 && r0.clientHeight == 720);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packWordPair(0, 0));
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packWordPair(1920, 1080));
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packWParamDpi(120, 120), 0);
+        auto rMin = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(host.isMinimized());
+        CHECK(rMin.clientWidth == 1280 && rMin.clientHeight == 720);
+        CHECK(rMin.displayChanged);
+        CHECK(rMin.dpiChanged);
+        CHECK(host.windowDpi() == 120);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWordPair(1600, 900));
+        auto rRest = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(!host.isMinimized());
+        CHECK(rRest.displayResized);
+        CHECK(rRest.prevClientWidth == 1280 && rRest.prevClientHeight == 720);
+        CHECK(rRest.clientWidth == 1600 && rRest.clientHeight == 900);
+
+        // Loading: repeated minimize/restore + DPI transition.
+        ContractCatalogEntry c{};
+        c.selection.contractId = "win32_state_transitions";
+        c.selection.title = "State Transitions";
+        c.selection.zoneFile = "flat.z";
+        host.driver().controller().setCatalog({c});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packWordPair(0, 0));
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packWParamDpi(144, 144), 0);
+        auto rLoadMin = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(host.isMinimized());
+        CHECK(rLoadMin.dpiChanged);
+        CHECK(rLoadMin.prevDpi == 120 && rLoadMin.dpiX == 144);
+        CHECK(rLoadMin.clientWidth == 1600 && rLoadMin.clientHeight == 900);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWordPair(1920, 1080));
+        auto rLoadRest = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(!host.isMinimized());
+        CHECK(rLoadRest.displayResized);
+        CHECK(rLoadRest.prevClientWidth == 1600 && rLoadRest.prevClientHeight == 900);
+        CHECK(rLoadRest.clientWidth == 1920 && rLoadRest.clientHeight == 1080);
+
+        // TrophySummary: minimize/restore + display change.
+        CHECK(host.driver().completeLoad());
+        pp::HuntSummary summary{};
+        summary.missionId = "win32_state_transitions";
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packWordPair(0, 0));
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, packWordPair(2560, 1440));
+        auto rTrophyMin = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(host.isMinimized());
+        CHECK(rTrophyMin.displayChanged);
+        CHECK(rTrophyMin.displayChangeWidth == 2560 && rTrophyMin.displayChangeHeight == 1440);
+        CHECK(rTrophyMin.clientWidth == 1920 && rTrophyMin.clientHeight == 1080);
+
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWordPair(2560, 1440));
+        auto rTrophyRest = host.stepFrame(1.0 / 60.0, 0.002, noopStep);
+        CHECK(!host.isMinimized());
+        CHECK(rTrophyRest.displayResized);
+        CHECK(rTrophyRest.clientWidth == 2560 && rTrophyRest.clientHeight == 1440);
+        const std::string diag = formatWin32HostFrameReport(rTrophyRest);
+        CHECK(diag.find("resized=2560x1440(from 1920x1080)") != std::string::npos);
+    }
+
+    // 3. ShellHostSession repeated initializeShellHost calls leave clean startup state.
+    {
+        ShellHostSession session;
+        const char* argvOk[] = {
+            "app_shell", "--preset", "high_refresh_competitive",
+            "--settings", "nonexistent_repeat_init.ini"
+        };
+        const ShellHostStartupResult rOk = initializeShellHost(session, 5, argvOk);
+        CHECK(rOk.ok);
+        CHECK(!rOk.exitEarly);
+        CHECK(!rOk.settingsWarning.empty());
+        CHECK(!rOk.startupSummary.empty());
+        CHECK(rOk.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+
+        // Second call with --help clears stale warning/summary/preset fields in session.startup.
+        const char* argvHelp[] = {"app_shell", "--help"};
+        const ShellHostStartupResult rHelp = initializeShellHost(session, 2, argvHelp);
+        CHECK(rHelp.ok);
+        CHECK(rHelp.exitEarly);
+        CHECK(session.startup.ok);
+        CHECK(session.startup.exitEarly);
+        CHECK(session.startup.settingsWarning.empty());
+        CHECK(session.startup.startupSummary.empty());
+        CHECK(!session.startup.loadedSettings);
+        CHECK(!session.startup.loadedCatalog);
+        CHECK(!session.startup.selectedInitialContract);
+        CHECK(session.startup.effectivePreset == ShellSettingsPreset::Default);
+
+        // Third call with invalid CLI args leaves clean failed startup state.
+        const char* argvBad[] = {"app_shell", "--fov", "not_a_number"};
+        const ShellHostStartupResult rBad = initializeShellHost(session, 3, argvBad);
+        CHECK(!rBad.ok);
+        CHECK(rBad.exitEarly);
+        CHECK(!session.startup.ok);
+        CHECK(session.startup.exitEarly);
+        CHECK(!session.startup.message.empty());
+        CHECK(session.startup.settingsWarning.empty());
+        CHECK(session.startup.startupSummary.empty());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -25924,6 +26106,7 @@ int main(int argc, char** argv) {
             testBridgeSettingsDisplayPromptsAndCardsAudit();
             testCatalogMenuPauseControllerDriverLoaderAudit();
             testTrophyFailureDetailsHostCliAuditAndManualLoadRestarts();
+            testSettingsDisplayAuditMinimizeRestoreAcrossStatesAndRepeatedHostInit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

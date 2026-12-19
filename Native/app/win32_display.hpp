@@ -43,8 +43,18 @@ struct RectPx {
     int right = 0;
     int bottom = 0;
 
-    int width() const noexcept { return right - left; }
-    int height() const noexcept { return bottom - top; }
+    int width() const noexcept {
+        const std::int64_t d = static_cast<std::int64_t>(right) - static_cast<std::int64_t>(left);
+        if (d <= std::numeric_limits<int>::min()) return std::numeric_limits<int>::min();
+        if (d >= std::numeric_limits<int>::max()) return std::numeric_limits<int>::max();
+        return static_cast<int>(d);
+    }
+    int height() const noexcept {
+        const std::int64_t d = static_cast<std::int64_t>(bottom) - static_cast<std::int64_t>(top);
+        if (d <= std::numeric_limits<int>::min()) return std::numeric_limits<int>::min();
+        if (d >= std::numeric_limits<int>::max()) return std::numeric_limits<int>::max();
+        return static_cast<int>(d);
+    }
     bool valid() const noexcept { return right > left && bottom > top; }
 };
 

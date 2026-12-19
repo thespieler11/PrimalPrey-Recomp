@@ -411,6 +411,10 @@ inline AppSettingsParseResult parseAppSettings(std::string_view text, AppSetting
             continue;
         }
         const std::string key = settings_detail::toLower(settings_detail::trim(line.substr(0, eq)));
+        if (key.empty()) {
+            ++res.malformedLines;
+            continue;
+        }
         const std::string val = settings_detail::trim(line.substr(eq + 1));
 
         bool applied = false;
