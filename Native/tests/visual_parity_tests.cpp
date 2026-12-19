@@ -833,6 +833,21 @@ object WeatherElementRain:WeatherElement
                       flashCloudBatch.vertices[0].color[2] > nightCloudBatch.vertices[0].color[2] &&
                       flashCloudBatch.vertices[0].color[2] > flashCloudBatch.vertices[0].color[0],
                   "buildCloudPlaneBatch boosts storm clouds cool blue-white on lightning flash");
+
+            // Weather particles darken softly to a 0.40 moonlight floor at night and preserve alpha.
+            pp::DrawBatch rainTodBatch{};
+            WeatherParticleInstance rainDrop{};
+            rainDrop.headPos = {0.0f, 1.0f, 2.0f};
+            rainDrop.tailPos = {0.0f, 0.2f, 2.0f};
+            rainDrop.headRgba = {255u, 255u, 255u, 200u};
+            rainDrop.tailRgba = {255u, 255u, 255u, 120u};
+            const bool rainTodOk = buildWeatherParticleBatch(
+                {rainDrop}, pp::identityMatrix(), pp::TextureRef{}, 0.02f, 8u, rainTodBatch);
+            applyTodLightingToBatch(rainTodBatch, 0.0f, 0.0f, 0.40f);
+            check(rainTodOk &&
+                      rainTodBatch.vertices[0].alpha == 120u &&
+                      rainTodBatch.vertices[0].color[0] == 102u,
+                  "weather particles darken to 0.40 moonlight floor at night preserving alpha");
         }
     }
     } catch (const std::exception& e) {

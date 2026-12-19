@@ -333,6 +333,7 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
             cameraRight, cameraUp)) {
         return S_OK;
     }
+    applyTodLightingToBatch(batch, binding.daylightFactor, binding.lightningFlash, 0.40f);
     binding.applyFogToBatch(batch, /*respectMaterialFog=*/false, /*materialFogEnabled=*/true);
     const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
     return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
