@@ -197,7 +197,8 @@ public:
 
             TrophyRoomSign sign;
             sign.slotIndex = i;
-            sign.signAssetKey = "ssm:trophy_sign_" + key;
+            const std::string signKey = hasNonWhitespace(t.species) ? key : std::string("unknown");
+            sign.signAssetKey = "ssm:trophy_sign_" + signKey;
             sign.actorName = "Trophy-" + t.species + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
@@ -523,6 +524,30 @@ public:
         std::vector<TrophyBucketSnapshot> ranked = snapshotBuckets(buckets);
         sortBucketSnapshots(ranked, order);
         return std::move(ranked.front());
+    }
+
+    static std::vector<TrophyBucketSnapshot> takeTopBucketSnapshots(
+        const std::vector<TrophyBucketSummary>& buckets,
+        std::size_t maxCount,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending) {
+        if (buckets.empty() || maxCount == 0u) {
+            return {};
+        }
+        std::vector<TrophyBucketSnapshot> ranked = snapshotBuckets(buckets);
+        sortBucketSnapshots(ranked, order);
+        if (maxCount < ranked.size()) {
+            ranked.resize(maxCount);
+        }
+        return ranked;
+    }
+
+    static std::string exportRankedBucketSummaryText(
+        const std::vector<TrophyBucketSummary>& buckets,
+        TrophyBucketSortOrder order = TrophyBucketSortOrder::CountDescending,
+        std::string_view heading = {}) {
+        std::vector<TrophyBucketSnapshot> ranked = snapshotBuckets(buckets);
+        sortBucketSnapshots(ranked, order);
+        return exportBucketSnapshotText(ranked, heading);
     }
 
     std::vector<const TrophyRoomSign*> signsForZone(

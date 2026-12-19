@@ -13987,6 +13987,180 @@ void testTrophyBucketRankingAndExport() {
                 "tbr: backup top species preserved after clearing live profile");
 }
 
+void testTrophyBucketTopNAndRankedExport() {
+    using namespace pp::ui;
+
+    // Empty and whitespace-only species normalize sign asset keys to "ssm:trophy_sign_unknown".
+    std::vector<TrophyRecord> blankSpecies;
+    {
+        TrophyRecord t;
+        t.species = "";
+        t.sex = "male";
+        t.weight = 100;
+        t.mapName = "ZoneA";
+        t.missionName = "M1";
+        blankSpecies.push_back(t);
+    }
+    {
+        TrophyRecord t;
+        t.species = "   ";
+        t.sex = "female";
+        t.weight = 150;
+        t.mapName = "ZoneA";
+        t.missionName = "M1";
+        blankSpecies.push_back(t);
+    }
+    const auto blankGallery = TrophyRoomGallery::build(blankSpecies);
+    pp::require(blankGallery.signs().size() == 2u, "tbtn: blankGallery size");
+    pp::require(blankGallery.signs()[0].signAssetKey == "ssm:trophy_sign_unknown",
+                "tbtn: empty species signAssetKey normalized");
+    pp::require(blankGallery.signs()[1].signAssetKey == "ssm:trophy_sign_unknown",
+                "tbtn: whitespace species signAssetKey normalized");
+
+    const auto emptyGallery = TrophyRoomGallery::build({});
+    pp::require(TrophyRoomGallery::takeTopBucketSnapshots(
+                    emptyGallery.speciesSummaries(), 3u,
+                    TrophyBucketSortOrder::CountDescending)
+                    .empty(),
+                "tbtn: empty gallery takeTopBucketSnapshots");
+    pp::require(TrophyRoomGallery::exportRankedBucketSummaryText(
+                    emptyGallery.speciesSummaries(),
+                    TrophyBucketSortOrder::CountDescending, "Ranked") == "Ranked\nNone\n",
+                "tbtn: empty gallery exportRankedBucketSummaryText");
+
+    std::vector<TrophyRecord> records;
+    auto add = [&](std::string sp, std::string sex, std::int32_t w,
+                   std::string zone, std::string mission) {
+        TrophyRecord t;
+        t.species = std::move(sp);
+        t.sex = std::move(sex);
+        t.weight = w;
+        t.mapName = std::move(zone);
+        t.missionName = std::move(mission);
+        records.push_back(std::move(t));
+    };
+    add("Raptor", "male", 400, "Jungle", "Hunt1");
+    add("Raptor", "male", 600, "Jungle", "Hunt2");
+    add("TRex", "female", 3000, "Swamp", "Hunt1");
+    add("Stego", "male", 1200, "Plains", "Hunt3");
+
+    const auto gallery = TrophyRoomGallery::build(records);
+    const auto spBuckets = gallery.speciesSummaries();
+    pp::require(TrophyRoomGallery::takeTopBucketSnapshots(
+                    spBuckets, 0u, TrophyBucketSortOrder::CountDescending)
+                    .empty(),
+                "tbtn: maxCount=0 returns empty");
+    const auto top2Count = TrophyRoomGallery::takeTopBucketSnapshots(
+        spBuckets, 2u, TrophyBucketSortOrder::CountDescending);
+    pp::require(top2Count.size() == 2u && top2Count[0].label == "Raptor" &&
+                    top2Count[1].label == "Stego",
+                "tbtn: top2 CountDescending with key tie-break");
+    const auto top10 = TrophyRoomGallery::takeTopBucketSnapshots(
+        spBuckets, 10u, TrophyBucketSortOrder::MaxWeightDescending);
+    pp::require(top10.size() == 3u && top10[0].label == "TRex" &&
+                    top10[1].label == "Stego" && top10[2].label == "Raptor",
+                "tbtn: oversized maxCount returns all sorted");
+
+    auto expectedSnaps = TrophyRoomGallery::snapshotBuckets(spBuckets);
+    TrophyRoomGallery::sortBucketSnapshots(
+        expectedSnaps, TrophyBucketSortOrder::TotalWeightDescending);
+    pp::require(TrophyRoomGallery::exportRankedBucketSummaryText(
+                    spBuckets, TrophyBucketSortOrder::TotalWeightDescending, "Top Species") ==
+                    TrophyRoomGallery::exportBucketSnapshotText(expectedSnaps, "Top Species"),
+                "tbtn: exportRankedBucketSummaryText matches sort+export");
+
+    // MenuController integration with active, hunter, and backup snapshot.
+    ScopedTempDir tmp("trophy_bucket_topn_ranked");
+    const pp::profile::SandboxRoot root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    pp::require(!ctrl.topActiveTrophySpeciesSummaries(2u).has_value(),
+                "tbtn: inactive topActiveTrophySpeciesSummaries nullopt");
+    pp::require(!ctrl.exportRankedActiveTrophySpeciesSummaryText().has_value(),
+                "tbtn: inactive exportRankedActiveTrophySpeciesSummaryText nullopt");
+    pp::require(!ctrl.topHunterTrophyZoneSummaries("   ", 2u).has_value(),
+                "tbtn: blank hunter topHunterTrophyZoneSummaries nullopt");
+    pp::require(!ctrl.exportRankedHunterTrophyMissionSummaryText("NoSuch").has_value(),
+                "tbtn: missing hunter exportRankedHunterTrophyMissionSummaryText nullopt");
+    pp::require(!ctrl.topProfileBackupTrophySexSummaries("   ", 1u).has_value(),
+                "tbtn: blank backup topProfileBackupTrophySexSummaries nullopt");
+    pp::require(!ctrl.exportRankedProfileBackupTrophySexSummaryText("missing").has_value(),
+                "tbtn: missing backup exportRankedProfileBackupTrophySexSummaryText nullopt");
+
+    pp::require(ctrl.createHunter("TopN").ok, "tbtn: create TopN");
+    HunterProfileState st = *ctrl.flow().activeProfile();
+    st.trophies = records;
+    pp::profile::saveProfileState(store, st);
+    pp::require(ctrl.selectHunter("TopN").ok, "tbtn: select TopN");
+    pp::require(store.backupProfile("TopN", "snap_topn"), "tbtn: backup snap_topn");
+
+    const auto actTopSp = ctrl.topActiveTrophySpeciesSummaries(
+        2u, TrophyBucketSortOrder::TotalWeightDescending);
+    pp::require(actTopSp.has_value() && actTopSp->size() == 2u &&
+                    (*actTopSp)[0].label == "TRex" && (*actTopSp)[1].label == "Stego",
+                "tbtn: topActiveTrophySpeciesSummaries");
+    const auto huntTopZn = ctrl.topHunterTrophyZoneSummaries(
+        "TopN", 2u, TrophyBucketSortOrder::CountDescending);
+    pp::require(huntTopZn.has_value() && huntTopZn->size() == 2u &&
+                    (*huntTopZn)[0].label == "Jungle" && (*huntTopZn)[1].label == "Plains",
+                "tbtn: topHunterTrophyZoneSummaries");
+    const auto actTopMis = ctrl.topActiveTrophyMissionSummaries(
+        1u, TrophyBucketSortOrder::CountDescending);
+    pp::require(actTopMis.has_value() && actTopMis->size() == 1u &&
+                    (*actTopMis)[0].label == "Hunt1",
+                "tbtn: topActiveTrophyMissionSummaries");
+    const auto huntTopSex = ctrl.topHunterTrophySexSummaries(
+        "TopN", 1u, TrophyBucketSortOrder::TotalWeightDescending);
+    pp::require(huntTopSex.has_value() && huntTopSex->size() == 1u &&
+                    (*huntTopSex)[0].key == "female",
+                "tbtn: topHunterTrophySexSummaries");
+
+    const auto actExpSp = ctrl.exportRankedActiveTrophySpeciesSummaryText(
+        TrophyBucketSortOrder::TotalWeightDescending, "Species");
+    pp::require(actExpSp.has_value() &&
+                    *actExpSp == TrophyRoomGallery::exportRankedBucketSummaryText(
+                                     spBuckets, TrophyBucketSortOrder::TotalWeightDescending,
+                                     "Species"),
+                "tbtn: exportRankedActiveTrophySpeciesSummaryText");
+    const auto huntExpZn = ctrl.exportRankedHunterTrophyZoneSummaryText(
+        "TopN", TrophyBucketSortOrder::CountDescending, "Zones");
+    pp::require(huntExpZn.has_value() &&
+                    huntExpZn->find("Zones\nJungle |") == 0u,
+                "tbtn: exportRankedHunterTrophyZoneSummaryText");
+    const auto actExpMis = ctrl.exportRankedActiveTrophyMissionSummaryText(
+        TrophyBucketSortOrder::LabelAscending, "Missions");
+    pp::require(actExpMis.has_value() &&
+                    actExpMis->find("Missions\nHunt1 |") == 0u,
+                "tbtn: exportRankedActiveTrophyMissionSummaryText");
+    const auto huntExpSex = ctrl.exportRankedHunterTrophySexSummaryText(
+        "TopN", TrophyBucketSortOrder::TotalWeightDescending, "Sex");
+    pp::require(huntExpSex.has_value() &&
+                    huntExpSex->find("Sex\nfemale |") == 0u,
+                "tbtn: exportRankedHunterTrophySexSummaryText");
+
+    // Clear live profile trophies and verify backup helpers remain isolated.
+    HunterProfileState cleared = *ctrl.flow().activeProfile();
+    cleared.trophies.clear();
+    pp::profile::saveProfileState(store, cleared);
+    pp::require(ctrl.selectHunter("TopN").ok, "tbtn: reselect cleared TopN");
+    pp::require(ctrl.exportRankedActiveTrophySpeciesSummaryText(
+                    TrophyBucketSortOrder::CountDescending, "Species") ==
+                    std::optional<std::string>("Species\nNone\n"),
+                "tbtn: cleared active export is None");
+    const auto backupTopSp = ctrl.topProfileBackupTrophySpeciesSummaries(
+        "snap_topn", 2u, TrophyBucketSortOrder::MaxWeightDescending);
+    pp::require(backupTopSp.has_value() && backupTopSp->size() == 2u &&
+                    (*backupTopSp)[0].label == "TRex",
+                "tbtn: backup top species isolated");
+    const auto backupExpMis = ctrl.exportRankedProfileBackupTrophyMissionSummaryText(
+        "snap_topn", TrophyBucketSortOrder::CountDescending, "Backup Missions");
+    pp::require(backupExpMis.has_value() &&
+                    backupExpMis->find("Backup Missions\nHunt1 |") == 0u,
+                "tbtn: backup ranked mission export isolated");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -14107,6 +14281,7 @@ int main(int argc, char** argv) {
         testMenuControllerTrophyBucketSummaryExports();
         testMenuControllerTrophyBucketSnapshots();
         testTrophyBucketRankingAndExport();
+        testTrophyBucketTopNAndRankedExport();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
