@@ -20976,6 +20976,273 @@ void testWin32DisplayTieBreaksNegativeMonitorFallbackAndShutdownStates() {
     }
 }
 
+void testHudStatusPauseFooterAndWeaponBarReboundAspectClipAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_rebound_01";
+    entry.selection.title = "Rebound Aspect Hunt";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    driver.controller().setCatalog({entry});
+
+    // Rebind Pause/Cancel to distinct keyboard & gamepad bindings and customize weapon slots.
+    auto bindings = driver.controller().shell().controls().bindings().all();
+    bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey = AppKey::M;
+    bindings[static_cast<std::size_t>(AppAction::Pause)].secondaryKey = AppKey::None;
+    bindings[static_cast<std::size_t>(AppAction::Pause)].pad = AppPadBtn::Back;
+    bindings[static_cast<std::size_t>(AppAction::Cancel)].primaryKey = AppKey::Q;
+    bindings[static_cast<std::size_t>(AppAction::Cancel)].secondaryKey = AppKey::None;
+    bindings[static_cast<std::size_t>(AppAction::Cancel)].pad = AppPadBtn::East;
+    bindings[static_cast<std::size_t>(AppAction::Slot1)].primaryKey = AppKey::Digit2;
+    bindings[static_cast<std::size_t>(AppAction::Slot1)].pad = AppPadBtn::DPadLeft;
+    bindings[static_cast<std::size_t>(AppAction::Slot2)].primaryKey = AppKey::Digit1;
+    bindings[static_cast<std::size_t>(AppAction::Slot2)].pad = AppPadBtn::DPadRight;
+    bindings[static_cast<std::size_t>(AppAction::Slot5)].primaryKey = AppKey::None;
+    bindings[static_cast<std::size_t>(AppAction::Slot5)].secondaryKey = AppKey::None;
+    bindings[static_cast<std::size_t>(AppAction::Slot5)].mouse = AppMouseBtn::None;
+    bindings[static_cast<std::size_t>(AppAction::Slot5)].pad = AppPadBtn::None;
+    driver.controller().shell().controls().bindings().setAll(bindings);
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    // LiveHunt weapon bar reflects rebound keys/pad buttons and Unbound slot 5.
+    const auto liveKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveKb.weaponSlotHints.size() == 6);
+    CHECK(liveKb.weaponSlotBarText.find("[2] 1") != std::string::npos);
+    CHECK(liveKb.weaponSlotBarText.find("[1] 2") != std::string::npos);
+    CHECK(liveKb.weaponSlotBarText.find("[Unbound] 5") != std::string::npos);
+    CHECK(formatShellHudStatusLine(liveKb).find("state=LiveHunt") != std::string::npos);
+
+    const auto livePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(livePad.weaponSlotBarText.find("[DPadLeft] 1") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[DPadRight] 2") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[Unbound] 5") != std::string::npos);
+
+    // Enter PauseMenu, open settings, and edit aspect override + clip planes.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setAspectOverride(2.39f);
+    driver.settingsModel().setClipPlanes(0.5f, 4500.0f);
+
+    const auto pauseKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(pauseKb.hasActivePause && pauseKb.settingsOpen && pauseKb.settingsDirty);
+    CHECK(pauseKb.pauseToggleSuppressed);
+    CHECK(!pauseKb.pauseAndCancelShareBinding);
+    CHECK(pauseKb.settingsDiffSummary.find("display.aspect_override:") != std::string::npos);
+    CHECK(pauseKb.settingsDiffSummary.find("display.near_clip:") != std::string::npos);
+    CHECK(pauseKb.settingsDiffSummary.find("display.far_clip:") != std::string::npos);
+
+    const std::string footerKb = formatPauseSettingsFooter(pauseKb);
+    CHECK(footerKb.find("[Q] Close") != std::string::npos);
+    CHECK(footerKb.find("[M] Pause (Suppressed)") != std::string::npos);
+    CHECK(footerKb.find("Apply / Revert") != std::string::npos);
+    CHECK(footerKb.find("display.aspect_override:") != std::string::npos);
+    CHECK(footerKb.find("display.near_clip:") != std::string::npos);
+    CHECK(footerKb.find("display.far_clip:") != std::string::npos);
+
+    const std::string statusKb = formatShellHudStatusLine(pauseKb);
+    CHECK(statusKb.find("settings=open/dirty") != std::string::npos);
+    CHECK(statusKb.find("pending=[") != std::string::npos);
+    CHECK(statusKb.find("display.aspect_override:") != std::string::npos);
+    CHECK(statusKb.find("display.near_clip:") != std::string::npos);
+    CHECK(statusKb.find("display.far_clip:") != std::string::npos);
+
+    const auto pausePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    const std::string footerPad = formatPauseSettingsFooter(pausePad);
+    CHECK(footerPad.find("[B] Close") != std::string::npos);
+    CHECK(footerPad.find("[Back] Pause (Suppressed)") != std::string::npos);
+    CHECK(footerPad.find("Apply / Revert") != std::string::npos);
+}
+
+void testWin32WheelFlipCaptureChangedSysKeyKillFocusAndRawScaleClamp() {
+    using namespace pp::app;
+
+    Win32WindowPump pump;
+    auto& acc = pump.accumulator();
+
+    // Focus window.
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+    CHECK(pump.isFocused());
+
+    // Raw mouse scale clamping & non-finite rejection.
+    acc.setRawMouseScale(0.01f);
+    CHECK(approxEq(acc.rawMouseScale(), 0.05f, 1e-5f));
+    acc.setRawMouseScale(25.0f);
+    CHECK(approxEq(acc.rawMouseScale(), 10.0f, 1e-5f));
+    acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f, 1e-5f));
+    acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0f, 1e-5f));
+    acc.setRawMouseScale(2.0f);
+    acc.addWin32RawMouseCounts(5, -4); // +5 right, +4 up -> scaled by 2.0
+    const RawFrameInput rawSnap = pump.consumeFrameInput();
+    CHECK(approxEq(rawSnap.mouseDeltaX, 10.0f, 1e-4f));
+    CHECK(approxEq(rawSnap.mouseDeltaY, 8.0f, 1e-4f));
+
+    // Wheel remainder accumulates on same direction and resets on direction flip.
+    auto wheelWParam = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16;
+    };
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, wheelWParam(60), 0).handled);
+    CHECK(acc.wheelDeltaRemainder() == 60);
+    // Reversing direction clears +60 before accumulating -60.
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, wheelWParam(-60), 0).handled);
+    CHECK(acc.wheelDeltaRemainder() == -60);
+    // Another -60 crosses -WHEEL_DELTA (-120) and pulses WheelDown with 0 remainder.
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, wheelWParam(-60), 0).handled);
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput wheelSnap = pump.consumeFrameInput();
+    CHECK(wheelSnap.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(!wheelSnap.hasMouse(AppMouseBtn::WheelUp));
+
+    // WM_CAPTURECHANGED clears mouse buttons, deltas, and wheel remainder without dropping focus/keys.
+    CHECK(pump.dispatchMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, wheelWParam(45), 0).handled);
+    acc.addWin32RawMouseCounts(3, 3);
+    CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0).handled);
+    CHECK(pump.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput afterCap = pump.consumeFrameInput();
+    CHECK(afterCap.hasKey(AppKey::W));
+    CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(afterCap.mouseDeltaX, 0.0f, 1e-5f));
+    CHECK(approxEq(afterCap.mouseDeltaY, 0.0f, 1e-5f));
+
+    // WM_SYSKEYDOWN (e.g. Shift / Ctrl / W) sets key state, and WM_KILLFOCUS clears everything.
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 0x10u, 0).handled); // VK_SHIFT
+    CHECK(pump.dispatchMessage(win32_msg::kSysKeyDown, 0x11u, 0).handled); // VK_CONTROL
+    CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0, 0).handled);
+    CHECK(!pump.isFocused());
+    const RawFrameInput afterKill = pump.consumeFrameInput();
+    CHECK(!afterKill.hasKey(AppKey::W));
+    CHECK(!afterKill.hasKey(AppKey::LeftShift));
+    CHECK(!afterKill.hasKey(AppKey::LeftCtrl));
+}
+
+void testCatalogMultiBitMaskFiltersBriefingLimitAndTrophyCardFormatting() {
+    using namespace pp::app;
+
+    // 1. Multi-bit dino_species_mask decoding and unknown bit handling.
+    const std::int32_t mask =
+        dino_species_mask::kUtahraptor |
+        dino_species_mask::kTriceratops |
+        dino_species_mask::kTRex;
+    const auto decoded = decodeOtherDinosMask(mask);
+    CHECK(decoded.size() == 3);
+    CHECK(decoded[0] == "Utahraptor");
+    CHECK(decoded[1] == "Triceratops");
+    CHECK(decoded[2] == "TRex");
+    CHECK(joinSpeciesList(decoded) == "Utahraptor, Triceratops, TRex");
+    CHECK(joinSpeciesList({}) == "None");
+    CHECK(std::strcmp(speciesNameFromMask(0), "") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kLambeosaurus), "Lambeosaurus") == 0);
+
+    // 2. Contract filtering by species and trophy hunt flag.
+    const std::string sss =
+        "object Mission1:Mission\n"
+        "{\n"
+        "    set name \"Rex Trophy\"\n"
+        "    set mapname \"cretaceous13.zon\"\n"
+        "    set trophyhunt \"yes\"\n"
+        "    set trigger1 \"TRex 5000 Male 0 1 34 300 0 0 0 101 12000\"\n"
+        "}\n"
+        "object Mission2:Mission\n"
+        "{\n"
+        "    set name \"Raptor Capture\"\n"
+        "    set mapname \"cretaceous04.zon\"\n"
+        "    set trophyhunt \"no\"\n"
+        "    set trigger1 \"Utahraptor 1200 Any 1 2 256 0 0 0 1 102 0\"\n"
+        "}\n";
+    const auto doc = pp::sss::parse(sss);
+    const auto catalog = buildContractCatalog(doc);
+    CHECK(catalog.size() == 2);
+
+    const auto rexOnly = filterContractsBySpecies(catalog, "trex"); // case-insensitive
+    CHECK(rexOnly.size() == 1 && rexOnly[0]->selection.contractId == "Mission1");
+    CHECK(filterContractsBySpecies(catalog, "").empty());
+
+    const auto trophies = filterTrophyHunts(catalog);
+    CHECK(trophies.size() == 1 && trophies[0]->selection.contractId == "Mission1");
+
+    // 3. Briefing card time limit formatting & multi-species summary lines.
+    CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(-15) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(305) == "5:05");
+
+    const BriefingCard card1 = buildBriefingCard(catalog[0]);
+    CHECK(card1.valid() && card1.isTrophyHunt);
+    CHECK(card1.timeLimitSeconds == 300);
+    CHECK(card1.otherSpecies.size() == 2);
+    CHECK(card1.otherSpecies[0] == "Utahraptor");
+    CHECK(card1.otherSpecies[1] == "Triceratops");
+    const std::string card1Text = formatBriefingCardText(card1);
+    CHECK(card1Text.find("Limit: 5:00") != std::string::npos);
+    CHECK(card1Text.find("Other Wildlife: Utahraptor, Triceratops") != std::string::npos);
+    CHECK(card1Text.find("Type: Trophy Hunt") != std::string::npos);
+
+    const BriefingCard card2 = buildBriefingCard(catalog[1]);
+    CHECK(card2.isEggMission && card2.aliveRequired);
+    CHECK(formatBriefingCardText(card2).find("Limit: Unlimited") != std::string::npos);
+
+    // 4. TrophyCard outcome, failure reason, objective, and species line formatting.
+    pp::HuntSummary summary{};
+    summary.missionId = "Mission1";
+    summary.missionName = "Rex Trophy";
+    summary.mapName = "cretaceous13.zon";
+    summary.status = pp::MissionStatus::Failed;
+    summary.failureReason = pp::MissionFailureReason::TimeExpired;
+    summary.earnedReward = 1500;
+    summary.maxPossibleReward = 5000;
+    summary.elapsedSeconds = 305.0;
+    summary.timeLimitSeconds = 300.0;
+    summary.hasTimeLimit = true;
+    summary.requiredObjectives = 2;
+    summary.completedRequiredObjectives = 1;
+    summary.optionalObjectives = 1;
+    summary.completedOptionalObjectives = 1;
+    summary.heaviestTargetWeight = 13450.5f;
+
+    pp::ObjectiveProgressSnapshot obj{};
+    obj.id = "obj_rex";
+    obj.label = "Harvest TRex";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.status = pp::ObjectiveStatus::Failed;
+    obj.currentCount = 0;
+    obj.targetCount = 1;
+    summary.objectives.push_back(obj);
+
+    pp::SpeciesTally tally{};
+    tally.speciesTag = "TRex";
+    tally.totalTaken = 1;
+    tally.defeatedCount = 1;
+    tally.sedatedCount = 0;
+    tally.heaviestWeight = 13450.5f;
+    summary.speciesTallies.push_back(tally);
+
+    const TrophyCard trophy = buildTrophyCard(summary);
+    CHECK(!trophy.succeeded());
+    CHECK(trophy.statusText == "Failed");
+    CHECK(trophy.failureReasonText == "Time Expired");
+    CHECK(trophy.objectives.size() == 1);
+    CHECK(trophy.objectives[0].roleText == "Required");
+    CHECK(trophy.objectives[0].statusText == "Failed");
+    CHECK(trophy.speciesLines.size() == 1);
+    CHECK(trophy.speciesLines[0].speciesTag == "TRex");
+
+    const std::string trophyText = formatTrophyCardText(trophy);
+    CHECK(trophyText.find("Status: Failed (Time Expired)") != std::string::npos);
+    CHECK(trophyText.find("Payout: $1500 / $5000") != std::string::npos);
+    CHECK(trophyText.find("Time: 5:05 / 5:00") != std::string::npos);
+    CHECK(trophyText.find("Objectives: 1/2 required, 1/1 optional") != std::string::npos);
+    CHECK(trophyText.find("Heaviest Target: 13450.5 lb") != std::string::npos);
+    CHECK(trophyText.find("Species: TRex (total=1, defeated=1, sedated=0, max=13450.5 lb)") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -21193,6 +21460,9 @@ int main(int argc, char** argv) {
             testAudioCueBoundedRingLoadFailureRetryAndDirtyPauseRestart();
             testSettingsRebindConflictClearingAcrossWeaponSlotsAndSharedBindingsIniRoundTrip();
             testWin32DisplayTieBreaksNegativeMonitorFallbackAndShutdownStates();
+            testHudStatusPauseFooterAndWeaponBarReboundAspectClipAcrossDevices();
+            testWin32WheelFlipCaptureChangedSysKeyKillFocusAndRawScaleClamp();
+            testCatalogMultiBitMaskFiltersBriefingLimitAndTrophyCardFormatting();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

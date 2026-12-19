@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5597` (`Run-AppShell.ps1 -Action build -Num 5597`): `Exit=0`, `11.53s`.
-- Full CTest `5598` (`Run-AppShell.ps1 -Action test -Num 5598`): `Exit=0`, `81/81` tests passed (`100%`, `21.16s` elapsed / `21.09s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5603` (`Run-AppShell.ps1 -Action build -Num 5603`): `Exit=0`, `11.47s`.
+- Full CTest `5604` (`Run-AppShell.ps1 -Action test -Num 5604`): `Exit=0`, `81/81` tests passed (`100%`, `20.88s` elapsed / `20.81s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatShellHudStatusLine`, `formatPauseSettingsFooter`, and `weaponSlotBarText` across `KeyboardMouse` / `Gamepad` when `Pause`/`Cancel` are rebound and `settingsDiffSummary` includes `aspect_override` + clip planes.
-2. Add a `win32_input.hpp` + `win32_window_pump.hpp` test verifying `WM_MOUSEWHEEL` remainder reset on direction flip, `WM_CAPTURECHANGED` clearing pointer state without dropping focus/keys, and `WM_KILLFOCUS` clearing `WM_SYSKEY*` modifier state and raw mouse scale clamping.
-3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-bit `dino_species_mask` decoding, `filterContractsBySpecies` / `filterTrophyHunts`, `formatBriefingTimeLimit`, and `buildTrophyCard` outcome/objective/species formatting.
+1. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset`, `--fps-cap`, `--fov`, and `--contract` precedence over partial INI files, plus failed CLI parse non-mutation of INI display/`fpsCap` state.
+2. Add a `field_session_bridge.hpp` test verifying single-consumption look/reload/`zoomDelta` edge deltas across multi-step frames, `released`-gated weapon forwarding, and interpolation alpha monotonicity across dynamic 60/144/240 Hz refresh switches with focus loss.
+3. Add a `frame_limiter.hpp` + `app_shell_win32_host.hpp` test verifying hybrid sleep/spin boundaries, rolling 64-frame window wrap-around percentiles, and `formatWin32StateBudgetBreakdown` across `Loading` / `LiveHunt` / `PauseMenu`.
