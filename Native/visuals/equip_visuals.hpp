@@ -199,14 +199,15 @@ inline constexpr std::array<EquipAssetBinding, 9> kStockEquipAssetBindings{{
     // StasisMine: world/viewmodel
     {"StasisMine", "StasisMine", "stasis_mine", "v_stasis_mine", "", "", "stasis_mine", "", "",
      OpticsOverlayKind::None, 1.65f},
-    // ThermalOptics: 0183-thermal_optics.stx + 0140-thermal.stx overlay LUT/ramp
-    {"ThermalOptics", "ThermalOptics", "", "", "", "", "thermal_optics", "thermal",
+    // ThermalOptics: themal_optics.ssm (stock typo) + 0183-thermal_optics.stx + 0140-thermal.stx overlay LUT/ramp
+    {"ThermalOptics", "ThermalOptics", "themal_optics", "", "", "", "thermal_optics", "thermal",
      "crosshair_multiply", OpticsOverlayKind::ThermalOptics, 3.0f},
     // MappingDevice (TSU): world/viewmodel + tsu_hologram / tsu_map / tsu_blip + tsu.sss
     {"MappingDevice", "TSU", "tsu", "v_tsu", "tsu_map", "tsu_hologram", "tsu", "tsu_map", "tsu",
      OpticsOverlayKind::None, 1.0f},
-    // CoverScent: no dedicated corpus STX/SSM extracted in stock verify set
-    {"CoverScent", "CoverScent", "", "", "", "", "", "", "", OpticsOverlayKind::None, 1.8f},
+    // CoverScent: cover_scent.SSM + 0176-cover_scent.stx
+    {"CoverScent", "CoverScent", "cover_scent", "", "", "", "cover_scent", "", "",
+     OpticsOverlayKind::None, 1.8f},
 }};
 
 inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOrSsmName) noexcept {
@@ -230,11 +231,15 @@ inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOr
         return &kStockEquipAssetBindings[4];
     }
     if (low == "stasis_mine" || low == "v_stasis_mine") return &kStockEquipAssetBindings[5];
-    if (low == "thermal_optics" || low == "usethermal" || low == "thermal") {
+    if (low == "thermal_optics" || low == "themal_optics" || low == "usethermal" ||
+        low == "thermal") {
         return &kStockEquipAssetBindings[6];
     }
     if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram") {
         return &kStockEquipAssetBindings[7];
+    }
+    if (low == "cover_scent" || low == "coverscent") {
+        return &kStockEquipAssetBindings[8];
     }
     return nullptr;
 }

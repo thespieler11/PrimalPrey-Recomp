@@ -4,6 +4,7 @@
 #include "visuals/draw_batcher.hpp"
 #include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
+#include "visuals/model_routing.hpp"
 #include "visuals/surface_flora.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
@@ -5291,6 +5292,110 @@ void testCorpusWeaponCrosshairAndTrophyRegistries(const std::filesystem::path& t
     check(trophyMountCount == 18u, "corpus contains all 18 male/female trophy mount SSM models");
 }
 
+void testModelRoutingSynthetic() {
+    using namespace pp::visuals;
+
+    // Equip bindings updated for stock assets (including stock typo themal_optics.ssm).
+    const EquipAssetBinding* thermal = resolveEquipAssetBinding("ThermalOptics");
+    check(thermal && thermal->worldModelStem == "themal_optics",
+          "ThermalOptics resolves stock world model themal_optics");
+    check(resolveEquipAssetBinding("themal_optics") == thermal,
+          "themal_optics alias resolves to ThermalOptics");
+    const EquipAssetBinding* cover = resolveEquipAssetBinding("CoverScent");
+    check(cover && cover->worldModelStem == "cover_scent" && cover->iconTextureStem == "cover_scent",
+          "CoverScent resolves stock world model and icon cover_scent");
+
+    // Key route categories, passes, and material tags.
+    const ModelVisualRoute cel = resolveModelVisualRoute("Celestial Body.SSM");
+    check(cel.category == ModelVisualCategory::CelestialBody &&
+              cel.pass == VisualDrawPass::Sky && cel.materialStem == "no_fog" && cel.noFog,
+          "Celestial Body routes to Sky/no_fog");
+
+    const ModelVisualRoute portal = resolveModelVisualRoute("time portal.SSM");
+    check(portal.category == ModelVisualCategory::Portal &&
+              portal.pass == VisualDrawPass::WorldAlphaBlend && portal.materialStem == "no_fog",
+          "time portal routes to WorldAlphaBlend/no_fog");
+
+    const ModelVisualRoute portalBak = resolveModelVisualRoute("time portal_bak.SSM");
+    check(portalBak.category == ModelVisualCategory::Portal && portalBak.isLegacyBackup,
+          "time portal_bak flagged as legacy backup");
+
+    const ModelVisualRoute lily = resolveModelVisualRoute("models/Lilly_pad.SSM");
+    check(lily.category == ModelVisualCategory::AquaticFlora &&
+              lily.pass == VisualDrawPass::Water && lily.floatingOnWater,
+          "Lilly_pad routes to Water floating flora");
+
+    const ModelVisualRoute vTsu = resolveModelVisualRoute("v_tsu.SSM");
+    check(vTsu.category == ModelVisualCategory::WeaponViewmodel &&
+              vTsu.materialStem == "tsu" && vTsu.isViewmodel,
+          "v_tsu routes as viewmodel with tsu material");
+
+    const ModelVisualRoute rail = resolveModelVisualRoute("rail_trail.SSM");
+    check(rail.category == ModelVisualCategory::ProjectileFx &&
+              rail.pass == VisualDrawPass::WorldAlphaBlend && rail.noFog,
+          "rail_trail routes to WorldAlphaBlend/no_fog");
+
+    const ModelVisualRoute xhair = resolveModelVisualRoute("crosshair_scope.SSM");
+    check(xhair.category == ModelVisualCategory::CrosshairModel &&
+              xhair.pass == VisualDrawPass::Overlay && xhair.materialStem == "crosshair",
+          "crosshair_scope routes to Overlay/crosshair");
+
+    const ModelVisualRoute unknown = resolveModelVisualRoute("nonexistent_prop.SSM");
+    check(unknown.category == ModelVisualCategory::Unknown, "unknown SSM returns Unknown");
+
+    // Batcher submission helper.
+    VisualMaterialCache cache{};
+    RenderDrawBatcher batcher{};
+    check(submitModelByStem(batcher, cache, "t_rex.SSM", 1u, 15.0f),
+          "submitModelByStem accepts t_rex.SSM");
+    check(submitModelByStem(batcher, cache, "call_box_beam.SSM", 2u, 10.0f),
+          "submitModelByStem accepts call_box_beam.SSM");
+    check(!submitModelByStem(batcher, cache, "nonexistent_prop.SSM", 3u, 5.0f),
+          "submitModelByStem rejects unknown SSM");
+    check(batcher.size() == 2u, "submitModelByStem enqueued 2 items");
+}
+
+void testCorpusModelRouting(const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+
+    std::size_t total = 0u;
+    std::size_t unmapped = 0u;
+    std::size_t dinos = 0u;
+    std::size_t mounts = 0u;
+    std::size_t signs = 0u;
+    std::size_t viewmodels = 0u;
+    VisualMaterialCache cache{};
+    RenderDrawBatcher batcher{};
+
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        std::string ext = detail::toLowerAscii(entry.path().extension().string());
+        if (ext != ".ssm") continue;
+        const std::string name = entry.path().filename().string();
+        ++total;
+        const ModelVisualRoute route = resolveModelVisualRoute(name);
+        if (route.category == ModelVisualCategory::Unknown) {
+            std::cerr << "UNMAPPED SSM: " << name << "\n";
+            ++unmapped;
+            continue;
+        }
+        if (route.category == ModelVisualCategory::Dinosaur) ++dinos;
+        if (route.category == ModelVisualCategory::TrophyMount) ++mounts;
+        if (route.category == ModelVisualCategory::TrophySign) ++signs;
+        if (route.category == ModelVisualCategory::WeaponViewmodel) ++viewmodels;
+        check(submitModelByStem(batcher, cache, name, static_cast<std::uint32_t>(total), 25.0f),
+              "corpus SSM submits via submitModelByStem");
+    }
+
+    check(total == 113u, "corpus model routing scanned all 113 SSM files");
+    check(unmapped == 0u, "corpus model routing maps 100% of SSM files with zero Unknown");
+    check(dinos == 9u, "corpus model routing classifies all 9 dinosaur species SSMs");
+    check(mounts == 18u, "corpus model routing classifies all 18 trophy mount SSMs");
+    check(signs == 9u, "corpus model routing classifies all 9 trophy sign SSMs");
+    check(viewmodels >= 14u, "corpus model routing classifies all >=14 viewmodel SSMs");
+    check(batcher.size() == total, "corpus model routing submitted every SSM to batcher");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5327,6 +5432,7 @@ int main(int argc, char** argv) {
         }
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
+            testCorpusModelRouting(modelRoot);
         }
         if (!sssRoot.empty() && !modelRoot.empty()) {
             testCorpusDinosaursProfilesAndModels(sssRoot, modelRoot);
@@ -5372,6 +5478,7 @@ int main(int argc, char** argv) {
         testDrawBatcherSurfaceFloraHooksSynthetic();
         testSurfaceFloraEndToEndPipelineSynthetic();
         testWeaponCrosshairAndTrophyRegistriesSynthetic();
+        testModelRoutingSynthetic();
     }
 
     if (g_failures != 0) {
