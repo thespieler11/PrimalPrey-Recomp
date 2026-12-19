@@ -9730,6 +9730,119 @@ void testFxEquipZoneSanitizationSynthetic() {
     check(std::isfinite(sessionTimeOfDayExact(session)) &&
               approx(static_cast<float>(sessionTimeOfDayExact(session)), 300.0f),
           "sessionTimeOfDayExact sanitizes non-finite remainder");
+
+    // Zone water elevation and underwater query guards.
+    session.rig.water.elevationRaw = 5.0f;
+    setSessionWaterElevation(session, kNan);
+    setSessionWaterElevation(session, kInf);
+    check(approx(session.rig.water.elevationRaw, 5.0f),
+          "setSessionWaterElevation ignores non-finite elevation");
+    check(!isSessionUnderwater(session, kNan) &&
+              !isSessionUnderwater(session, kInf) &&
+              isSessionUnderwater(session, 4.0f),
+          "isSessionUnderwater returns false on non-finite cameraY");
+    session.rig.water.elevationRaw = kNan;
+    check(!isSessionUnderwater(session, 0.0f),
+          "isSessionUnderwater returns false on non-finite water elevation");
+
+    // Dino animation event/timer/look/tick/damage/speed sanitization.
+    DinoAnimProfile prof{};
+    prof.deathDropSoundDelaySec = 0.5f;
+    DinoAnimClipSpec badSpec{};
+    badSpec.durationSec = kNan;
+    check(evaluateDinoAnimEvents(prof, DinoAnimState::Death, badSpec, 0.0f, 1.0f).empty(),
+          "evaluateDinoAnimEvents returns empty on non-finite duration");
+    badSpec.durationSec = 2.0f;
+    check(evaluateDinoAnimEvents(prof, DinoAnimState::Death, badSpec, kNan, 1.0f).empty() &&
+              evaluateDinoAnimEvents(prof, DinoAnimState::Death, badSpec, 0.0f, kInf).empty(),
+          "evaluateDinoAnimEvents returns empty on non-finite interval bounds");
+
+    DinoVocalTimerState vocal{};
+    vocal.active = true;
+    vocal.minIntervalMs = 1000;
+    vocal.maxIntervalMs = 2000;
+    vocal.nextIntervalMs = 100;
+    vocal.remainingDurationMs = 5000;
+    vocal.volumeScale = kNan;
+    const auto nanVocal = stepDinoVocalTimer(vocal, kNan, 1.0f, kNan, kNan);
+    check(!nanVocal.triggeredSound && vocal.nextIntervalMs == 100 &&
+              vocal.remainingDurationMs == 5000,
+          "stepDinoVocalTimer ignores non-finite dt");
+    const auto trigVocal = stepDinoVocalTimer(vocal, 0.2f, kInf, kNan, kNan);
+    check(trigVocal.triggeredSound && std::isfinite(trigVocal.resolvedVolume) &&
+              trigVocal.resolvedVolume == 0.0f && vocal.nextIntervalMs == 1000,
+          "stepDinoVocalTimer sanitizes non-finite volume/random inputs");
+
+    DinoLookTrackInput look{};
+    look.trackPrimary = true;
+    look.currentAngleDeg = 0.0f;
+    look.targetAngleDeg = kNan;
+    look.currentTrackDeg = 12.0f;
+    check(approx(stepDinoLookTrackAngle(look), 12.0f),
+          "stepDinoLookTrackAngle preserves safe track angle on non-finite target");
+    look.currentTrackDeg = kInf;
+    check(stepDinoLookTrackAngle(look) == 0.0f,
+          "stepDinoLookTrackAngle sanitizes non-finite currentTrackDeg");
+
+    DinoTickGateInput gate{};
+    gate.isActive = true;
+    gate.hasBrain = true;
+    gate.tickTimerSec = 0.05f;
+    gate.dtSec = kNan;
+    const auto gateRes = stepDinoTickGate(gate);
+    check(!gateRes.shouldUpdate && approx(gateRes.nextTickTimerSec, 0.05f),
+          "stepDinoTickGate treats non-finite dt as 0");
+    gate.tickTimerSec = kNan;
+    gate.dtSec = 0.0f;
+    check(stepDinoTickGate(gate).shouldUpdate,
+          "stepDinoTickGate treats non-finite tickTimerSec as 0");
+
+    DinoHitDamageInput dmg{};
+    dmg.hasHitInfo = true;
+    dmg.hasDamageScaleOverride = true;
+    dmg.damageScaleOverride = kNan;
+    dmg.baseDamage = 100.0f;
+    dmg.hasBrain = true;
+    const auto dmgRes = computeDinoHitDamage(dmg);
+    check(approx(dmgRes.damageScale, kStockDinoDefaultDamageScale) &&
+              approx(dmgRes.finalDamage, 100.0f) && dmgRes.triggersBrainReact,
+          "computeDinoHitDamage falls back on non-finite damageScale");
+    dmg.baseDamage = kInf;
+    const auto infDmgRes = computeDinoHitDamage(dmg);
+    check(infDmgRes.finalDamage == 0.0f && !infDmgRes.triggersBrainReact,
+          "computeDinoHitDamage sanitizes non-finite baseDamage");
+
+    DinoLocomotionSpeedInput spd{};
+    spd.hasAnimData = true;
+    spd.rawState = 4;
+    spd.walkSpeed = kNan;
+    spd.runSpeed = kInf;
+    spd.baseSpeedFactor = kNan;
+    spd.instanceScale = kInf;
+    spd.moveInputMag = kNan;
+    const auto spdRes = computeDinoLocomotionSpeed(spd);
+    check(spdRes.effectiveScale == 0.0f && spdRes.targetSpeed == 0.0f &&
+              computeDinoMaxRunSpeed(spd) == 0.0f,
+          "computeDinoLocomotionSpeed/MaxRunSpeed sanitize non-finite inputs");
+
+    // DinoAnimMachine and WeaponAnimMachine non-finite state guards.
+    DinoAnimMachine dinoAnim{};
+    dinoAnim.blendDurationSec = 1.0f;
+    dinoAnim.blendElapsedSec = kNan;
+    dinoAnim.clipTimeSec = kInf;
+    check(dinoAnim.blendWeight() == 0.0f && dinoAnim.normalizedTime() == 0.0f,
+          "DinoAnimMachine sanitizes non-finite blendElapsedSec/clipTimeSec");
+    dinoAnim.step(0.1f);
+    check(std::isfinite(dinoAnim.clipTimeSec) && approx(dinoAnim.clipTimeSec, 0.1f),
+          "DinoAnimMachine::step resets non-finite clipTimeSec before advancing");
+
+    WeaponAnimMachine weapAnim{};
+    weapAnim.clipTimeSec = kNan;
+    check(weapAnim.normalizedTime() == 0.0f,
+          "WeaponAnimMachine::normalizedTime sanitizes non-finite clipTimeSec");
+    weapAnim.step(0.1f);
+    check(std::isfinite(weapAnim.clipTimeSec) && approx(weapAnim.clipTimeSec, 0.1f),
+          "WeaponAnimMachine::step resets non-finite clipTimeSec before advancing");
 }
 
 void testFloraRoutingParitySynthetic() {

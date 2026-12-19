@@ -758,11 +758,17 @@ inline void clearSessionAnimEvents(ZoneVisualSession& session) noexcept {
 // Water plane state helpers forwarding through session.rig.water.
 inline void setSessionWaterElevation(ZoneVisualSession& session,
                                      float elevationRaw) noexcept {
+    if (!std::isfinite(elevationRaw)) {
+        return;
+    }
     session.rig.water.elevationRaw = elevationRaw;
 }
 
 [[nodiscard]] inline bool isSessionUnderwater(const ZoneVisualSession& session,
                                               float cameraYRaw) noexcept {
+    if (!std::isfinite(cameraYRaw) || !std::isfinite(session.rig.water.elevationRaw)) {
+        return false;
+    }
     return cameraYRaw < session.rig.water.elevationRaw;
 }
 

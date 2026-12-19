@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -806,10 +807,14 @@ inline std::vector<DinoTriggeredEvent> evaluateDinoAnimEvents(
     float currTimeSec,
     bool wrappedLoop = false) {
     std::vector<DinoTriggeredEvent> out;
-    if (spec.durationSec <= 0.0f) {
+    if (!std::isfinite(spec.durationSec) || spec.durationSec <= 0.0f ||
+        !std::isfinite(prevTimeSec) || !std::isfinite(currTimeSec)) {
         return out;
     }
     auto crossed = [&](float t) noexcept -> bool {
+        if (!std::isfinite(t)) {
+            return false;
+        }
         if (!wrappedLoop) {
             return (t > prevTimeSec && t <= currTimeSec);
         }
@@ -1026,22 +1031,34 @@ inline DinoVocalTimerStepResult stepDinoVocalTimer(
     float volumeRand01,
     float intervalRand01) noexcept {
     DinoVocalTimerStepResult out{};
-    const std::int32_t dtMs = static_cast<std::int32_t>(dtSec * kStockDinoMsScale);
-    if (!state.active) {
+    if (!state.active || !std::isfinite(dtSec)) {
         return out;
     }
+    const double scaledDtMs = static_cast<double>(dtSec) * static_cast<double>(kStockDinoMsScale);
+    const std::int32_t dtMs = static_cast<std::int32_t>(std::clamp(
+        scaledDtMs,
+        static_cast<double>(std::numeric_limits<std::int32_t>::min() / 2),
+        static_cast<double>(std::numeric_limits<std::int32_t>::max() / 2)));
     state.nextIntervalMs -= dtMs;
     state.remainingDurationMs -= dtMs;
     if (state.nextIntervalMs <= 0) {
+        const float safeVolRand = std::isfinite(volumeRand01)
+            ? std::clamp(volumeRand01, 0.0f, 1.0f)
+            : 0.0f;
+        const float safeIntRand = std::isfinite(intervalRand01)
+            ? std::clamp(intervalRand01, 0.0f, 1.0f)
+            : 0.0f;
+        const float safeBaseVol = std::isfinite(baseVolume) ? baseVolume : 0.0f;
+        const float safeVolScale = std::isfinite(state.volumeScale) ? state.volumeScale : 0.0f;
         const double volFactor = kStockDinoVocalVolumeMin +
             (kStockDinoVocalVolumeMax - kStockDinoVocalVolumeMin) *
-            static_cast<double>(std::clamp(volumeRand01, 0.0f, 1.0f));
+            static_cast<double>(safeVolRand);
         out.triggeredSound = true;
         out.resolvedVolume = static_cast<float>(
-            static_cast<double>(baseVolume) * static_cast<double>(state.volumeScale) * volFactor);
+            static_cast<double>(safeBaseVol) * static_cast<double>(safeVolScale) * volFactor);
         const std::int32_t spanMs = state.maxIntervalMs - state.minIntervalMs;
         const std::int32_t offsetMs = static_cast<std::int32_t>(
-            std::clamp(intervalRand01, 0.0f, 1.0f) * static_cast<float>(spanMs));
+            safeIntRand * static_cast<float>(spanMs));
         state.nextIntervalMs = state.minIntervalMs + offsetMs;
     }
     if (state.remainingDurationMs <= 0) {
@@ -1066,20 +1083,27 @@ struct DinoLookTrackInput {
 
 // Mirrors SDinosaur::vtable[45] (0x0044F779..0x0044F876).
 inline float stepDinoLookTrackAngle(const DinoLookTrackInput& in) noexcept {
+    const float safeCurrentTrack = std::isfinite(in.currentTrackDeg) ? in.currentTrackDeg : 0.0f;
     if (in.suppressed) {
-        return in.currentTrackDeg;
+        return safeCurrentTrack;
     }
     if (!in.trackPrimary && !in.trackSecondary) {
         return 0.0f;
     }
+    if (!std::isfinite(in.targetAngleDeg) || !std::isfinite(in.currentAngleDeg)) {
+        return safeCurrentTrack;
+    }
     const float desiredDeg = (in.targetAngleDeg - in.currentAngleDeg) * kStockDinoLookErrorScale;
-    if (in.currentTrackDeg + kStockDinoLookStepMaxDeg < desiredDeg) {
-        return in.currentTrackDeg + kStockDinoLookStepMaxDeg;
+    if (!std::isfinite(desiredDeg)) {
+        return safeCurrentTrack;
     }
-    if (in.currentTrackDeg - kStockDinoLookStepMaxDeg > desiredDeg) {
-        return in.currentTrackDeg - kStockDinoLookStepMaxDeg;
+    if (safeCurrentTrack + kStockDinoLookStepMaxDeg < desiredDeg) {
+        return safeCurrentTrack + kStockDinoLookStepMaxDeg;
     }
-    return in.currentTrackDeg;
+    if (safeCurrentTrack - kStockDinoLookStepMaxDeg > desiredDeg) {
+        return safeCurrentTrack - kStockDinoLookStepMaxDeg;
+    }
+    return safeCurrentTrack;
 }
 
 // Verified SDinosaur::vtable[34] (0x0044927A, vt=0x005C1EA4) numeric species IDs
@@ -1178,7 +1202,9 @@ struct DinoTickGateResult {
 
 inline DinoTickGateResult stepDinoTickGate(const DinoTickGateInput& in) noexcept {
     DinoTickGateResult out{};
-    const float remaining = in.tickTimerSec - in.dtSec;
+    const float safeTimer = std::isfinite(in.tickTimerSec) ? in.tickTimerSec : 0.0f;
+    const float safeDt = (std::isfinite(in.dtSec) && in.dtSec > 0.0f) ? in.dtSec : 0.0f;
+    const float remaining = safeTimer - safeDt;
     if (remaining > 0.0f) {
         out.nextTickTimerSec = remaining;
         return out;
@@ -1223,10 +1249,13 @@ inline DinoHitDamageResult computeDinoHitDamage(const DinoHitDamageInput& in) no
     if (!in.hasHitInfo) {
         return out;
     }
-    out.damageScale = in.hasDamageScaleOverride
+    const float rawScale = in.hasDamageScaleOverride
         ? in.damageScaleOverride
         : kStockDinoDefaultDamageScale;
-    out.finalDamage = out.damageScale * in.baseDamage;
+    out.damageScale = std::isfinite(rawScale) ? rawScale : kStockDinoDefaultDamageScale;
+    const float safeBase = std::isfinite(in.baseDamage) ? in.baseDamage : 0.0f;
+    const float scaled = out.damageScale * safeBase;
+    out.finalDamage = std::isfinite(scaled) ? scaled : 0.0f;
     out.triggersBrainReact = in.hasBrain && (out.finalDamage > kStockDinoHitReactDamageThreshold);
     return out;
 }
@@ -1369,25 +1398,31 @@ inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
     if (!in.hasAnimData) {
         return out;
     }
-    out.effectiveScale = in.baseSpeedFactor * in.instanceScale;
+    const float safeBase = std::isfinite(in.baseSpeedFactor) ? in.baseSpeedFactor : 0.0f;
+    const float safeScale = std::isfinite(in.instanceScale) ? in.instanceScale : 0.0f;
+    const float effScale = safeBase * safeScale;
+    out.effectiveScale = std::isfinite(effScale) ? effScale : 0.0f;
+    const float safeWalk = std::isfinite(in.walkSpeed) ? in.walkSpeed : 0.0f;
+    const float safeRun = std::isfinite(in.runSpeed) ? in.runSpeed : 0.0f;
+    const float safeMoveMag = std::isfinite(in.moveInputMag) ? in.moveInputMag : 0.0f;
     switch (in.rawState) {
     case 2:
-        out.targetSpeed = in.walkSpeed;
+        out.targetSpeed = safeWalk;
         break;
     case 4:
     case 6:
-        out.targetSpeed = in.runSpeed;
+        out.targetSpeed = safeRun;
         break;
     default:
         out.targetSpeed = 0.0f;
         break;
     }
-    if (in.moveInputMag > kStockDinoWalkFallbackSpeedThreshold &&
+    if (safeMoveMag > kStockDinoWalkFallbackSpeedThreshold &&
         !in.exemptFromWalkFallback &&
         in.rawState != 0xb &&
         in.rawState != 0xc &&
         out.targetSpeed == 0.0f) {
-        out.targetSpeed = in.walkSpeed;
+        out.targetSpeed = safeWalk;
     }
     return out;
 }
@@ -1411,8 +1446,11 @@ inline float computeDinoMaxRunSpeed(const DinoLocomotionSpeedInput& in) noexcept
     if (!in.hasAnimData) {
         return 0.0f;
     }
-    const float effectiveScale = in.baseSpeedFactor * computeDinoInstanceScale(in);
-    return in.runSpeed * effectiveScale;
+    const float safeBase = std::isfinite(in.baseSpeedFactor) ? in.baseSpeedFactor : 0.0f;
+    const float safeScale = std::isfinite(in.instanceScale) ? in.instanceScale : 0.0f;
+    const float safeRun = std::isfinite(in.runSpeed) ? in.runSpeed : 0.0f;
+    const float maxRun = safeRun * (safeBase * safeScale);
+    return std::isfinite(maxRun) ? maxRun : 0.0f;
 }
 
 // Mirrors SDinosaur::vtable[37] (0x0044D838) target speed scaled by effectiveScale.
@@ -1456,15 +1494,19 @@ struct DinoAnimMachine {
     }
 
     float blendWeight() const noexcept {
-        if (blendDurationSec <= 0.0f) {
+        if (!std::isfinite(blendDurationSec) || blendDurationSec <= 0.0f) {
             return 1.0f;
+        }
+        if (!std::isfinite(blendElapsedSec)) {
+            return 0.0f;
         }
         return std::clamp(blendElapsedSec / blendDurationSec, 0.0f, 1.0f);
     }
 
     float normalizedTime() const noexcept {
         const auto& spec = currentSpec(current);
-        if (spec.durationSec <= 0.0f) {
+        if (!std::isfinite(spec.durationSec) || spec.durationSec <= 0.0f ||
+            !std::isfinite(clipTimeSec)) {
             return 0.0f;
         }
         return std::clamp(clipTimeSec / spec.durationSec, 0.0f, 1.0f);
@@ -1517,12 +1559,19 @@ struct DinoAnimMachine {
             blendElapsedSec = std::min(blendDurationSec, blendElapsedSec + dt);
         }
 
+        if (!std::isfinite(clipTimeSec) || clipTimeSec < 0.0f) {
+            clipTimeSec = 0.0f;
+        }
         const auto& spec = currentSpec(current);
         if (spec.looping) {
-            if (spec.durationSec > 0.0f) {
+            if (std::isfinite(spec.durationSec) && spec.durationSec > 0.0f) {
                 const float nextTime = clipTimeSec + dt;
-                wrappedLoopThisStep = (nextTime >= spec.durationSec);
-                clipTimeSec = std::fmod(nextTime, spec.durationSec);
+                if (std::isfinite(nextTime)) {
+                    wrappedLoopThisStep = (nextTime >= spec.durationSec);
+                    clipTimeSec = std::fmod(nextTime, spec.durationSec);
+                } else {
+                    clipTimeSec = 0.0f;
+                }
             } else {
                 clipTimeSec = 0.0f;
             }
@@ -1530,9 +1579,13 @@ struct DinoAnimMachine {
         }
 
         if (!finishedOneShot) {
-            clipTimeSec += dt;
-            if (clipTimeSec >= spec.durationSec) {
-                clipTimeSec = spec.durationSec;
+            const float safeDur = (std::isfinite(spec.durationSec) && spec.durationSec > 0.0f)
+                ? spec.durationSec
+                : 0.0f;
+            const float nextTime = clipTimeSec + dt;
+            clipTimeSec = std::isfinite(nextTime) ? nextTime : safeDur;
+            if (clipTimeSec >= safeDur) {
+                clipTimeSec = safeDur;
                 finishedOneShot = true;
                 completedEventThisStep = true;
                 // Non-terminal one-shots automatically return to Idle on completion.
@@ -1728,7 +1781,7 @@ struct WeaponAnimMachine {
 
     float normalizedTime() const noexcept {
         const float dur = currentDurationSec(current);
-        if (dur <= 0.0f) {
+        if (!std::isfinite(dur) || dur <= 0.0f || !std::isfinite(clipTimeSec)) {
             return 0.0f;
         }
         return std::clamp(clipTimeSec / dur, 0.0f, 1.0f);
@@ -1797,9 +1850,18 @@ struct WeaponAnimMachine {
     void step(float dtSec) noexcept {
         completedEventThisStep = false;
         const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
-        const float dur = currentDurationSec(current);
+        if (!std::isfinite(clipTimeSec) || clipTimeSec < 0.0f) {
+            clipTimeSec = 0.0f;
+        }
+        const float rawDur = currentDurationSec(current);
+        const float dur = (std::isfinite(rawDur) && rawDur > 0.0f) ? rawDur : 0.0f;
         if (current == WeaponAnimState::Idle) {
-            clipTimeSec = (dur > 0.0f) ? std::fmod(clipTimeSec + dt, dur) : 0.0f;
+            if (dur > 0.0f) {
+                const float nextTime = clipTimeSec + dt;
+                clipTimeSec = std::isfinite(nextTime) ? std::fmod(nextTime, dur) : 0.0f;
+            } else {
+                clipTimeSec = 0.0f;
+            }
             return;
         }
 
@@ -1807,7 +1869,8 @@ struct WeaponAnimMachine {
             return;
         }
 
-        clipTimeSec += dt;
+        const float nextTime = clipTimeSec + dt;
+        clipTimeSec = std::isfinite(nextTime) ? nextTime : dur;
         if (clipTimeSec < dur) {
             return;
         }
