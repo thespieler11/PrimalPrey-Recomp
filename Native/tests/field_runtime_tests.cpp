@@ -4460,6 +4460,58 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!tinyImpact.triggersKnockback);
     }
 
+    // 46. SDinosaur::vtable[27] discrete foam hit counter & Stasis/Foam -> Lethal fallback in applyShotPayload
+    {
+        // Discrete foam hit counting ([+0x390], 0x0044BDF6..0x0044BE76).
+        pp::ActorVitalState foamActor{};
+        foamActor.useDiscreteFoamHits = true;
+        foamActor.foamHitsRemaining = 3;
+        pp::ShotPayload foamShot{};
+        foamShot.mode = pp::ShotEffectMode::Foam;
+        foamShot.foamDose = 1.0f;
+
+        const auto h1 = pp::applyShotPayload(foamActor, foamShot);
+        FR_REQUIRE(h1.affected && !h1.convertedToLethalFallback);
+        FR_REQUIRE(h1.effectiveDamageType == pp::kDinosaurDamageTypeFoam);
+        FR_REQUIRE(h1.foamHitsRemaining == 2 && foamActor.foamHitsRemaining == 2);
+        FR_REQUIRE(!foamActor.foamed && !h1.transitionedToFoamed);
+
+        const auto h2 = pp::applyShotPayload(foamActor, foamShot);
+        FR_REQUIRE(h2.foamHitsRemaining == 1 && !foamActor.foamed);
+
+        const auto h3 = pp::applyShotPayload(foamActor, foamShot);
+        FR_REQUIRE(h3.foamHitsRemaining == 0 && foamActor.foamed && h3.transitionedToFoamed);
+
+        // [+0x1dc] <= 0.0f fallback: Stasis(3) & Foam(4) convert to Lethal(1) (0x0044BBA2..0x0044BBD0).
+        pp::ActorVitalState fallbackActor{};
+        fallbackActor.allowStasisAndFoam = false;
+        fallbackActor.maxHealth = 100.0f;
+        fallbackActor.health = 100.0f;
+        fallbackActor.shrinkScale = 0.5f; // divides lethal damage by 0.5 -> x2
+
+        pp::ShotPayload stasisFallback{};
+        stasisFallback.mode = pp::ShotEffectMode::Stun;
+        stasisFallback.healthDamage = 20.0f;
+        stasisFallback.stunDose = 10.0f;
+        const auto sRes = pp::applyShotPayload(fallbackActor, stasisFallback);
+        FR_REQUIRE(sRes.convertedToLethalFallback);
+        FR_REQUIRE(sRes.effectiveDamageType == pp::kDinosaurDamageTypeLethal);
+        FR_REQUIRE_NEAR(sRes.damageApplied, 40.0, 1e-5);
+        FR_REQUIRE_NEAR(fallbackActor.health, 60.0, 1e-5);
+        FR_REQUIRE_NEAR(fallbackActor.stunMeter, 0.0, 1e-6);
+
+        pp::ShotPayload foamFallback{};
+        foamFallback.mode = pp::ShotEffectMode::Foam;
+        foamFallback.healthDamage = 15.0f;
+        foamFallback.foamDose = 1.0f;
+        const auto fRes = pp::applyShotPayload(fallbackActor, foamFallback);
+        FR_REQUIRE(fRes.convertedToLethalFallback);
+        FR_REQUIRE(fRes.effectiveDamageType == pp::kDinosaurDamageTypeLethal);
+        FR_REQUIRE_NEAR(fRes.damageApplied, 30.0, 1e-5);
+        FR_REQUIRE_NEAR(fallbackActor.health, 30.0, 1e-5);
+        FR_REQUIRE(!fallbackActor.foamed);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

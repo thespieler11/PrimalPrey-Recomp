@@ -1143,8 +1143,10 @@ inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
 }
 
 // World-space railgun beam segment matching SRailTrail::vtable[24] (0x00464520) 11-frame fade.
-// Uses fallback untextured billboard ribbons with whiteSrv_ until RailTrail-rail_trail0000..0010
-// textures are bound in the GPU cache.
+// Binds optional per-frame RailTrail-rail_trail0000..0010 SRVs from frameSrvs when provided,
+// falling back to whiteSrv_ for null slots or when frameSrvs is null.
+inline constexpr std::size_t kRailTrailSrvFrameCount = 11u;
+
 struct FieldRailTrailSegment {
     pp::Point origin{};
     pp::Point endPoint{};
@@ -1159,7 +1161,22 @@ struct FieldRailTrailRenderParams {
     FieldReticleColor outerColor{90u, 200u, 255u, 180u};
     FieldReticleColor coreColor{240u, 252u, 255u, 255u};
     bool useDepthReadOnly = true;
+    const std::array<ID3D11ShaderResourceView*, kRailTrailSrvFrameCount>* frameSrvs = nullptr;
 };
+
+// Pure helper selecting the SRV for a given SRailTrail frame index [0..10].
+inline ID3D11ShaderResourceView* selectRailTrailFrameSrv(
+    int frameIndex,
+    const std::array<ID3D11ShaderResourceView*, kRailTrailSrvFrameCount>* frameSrvs,
+    ID3D11ShaderResourceView* fallbackSrv) noexcept {
+    if (frameSrvs != nullptr && frameIndex >= 0 &&
+        static_cast<std::size_t>(frameIndex) < kRailTrailSrvFrameCount) {
+        if (ID3D11ShaderResourceView* srv = (*frameSrvs)[static_cast<std::size_t>(frameIndex)]) {
+            return srv;
+        }
+    }
+    return fallbackSrv;
+}
 
 namespace field_rail_detail {
 
@@ -1717,14 +1734,36 @@ private:
         if (!target.depthTarget) {
             effectiveParams.useDepthReadOnly = false;
         }
-        if (!buildFieldRailTrailBatch(segments, segmentCount, effectiveParams, batchScratch_)) {
-            return E_OUTOFMEMORY;
+        if (!effectiveParams.frameSrvs) {
+            if (!buildFieldRailTrailBatch(segments, segmentCount, effectiveParams, batchScratch_)) {
+                return E_OUTOFMEMORY;
+            }
+            if (batchScratch_.indices.empty()) {
+                return S_OK;
+            }
+            return renderer.submitBatch(
+                target, batchScratch_, whiteSrv_.get(), BlendMode::Additive);
         }
-        if (batchScratch_.indices.empty()) {
-            return S_OK;
+        // Per-segment submission when custom SRailTrail frame SRVs (0..10) are supplied.
+        HRESULT lastHr = S_OK;
+        for (std::size_t i = 0u; i < segmentCount; ++i) {
+            const FieldRailTrailSegment& seg = segments[i];
+            if (!buildFieldRailTrailBatch(&seg, 1u, effectiveParams, batchScratch_)) {
+                return E_OUTOFMEMORY;
+            }
+            if (batchScratch_.indices.empty()) {
+                continue;
+            }
+            ID3D11ShaderResourceView* srv =
+                selectRailTrailFrameSrv(seg.frameIndex, effectiveParams.frameSrvs, whiteSrv_.get());
+            const HRESULT hr =
+                renderer.submitBatch(target, batchScratch_, srv, BlendMode::Additive);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            lastHr = hr;
         }
-        return renderer.submitBatch(
-            target, batchScratch_, whiteSrv_.get(), BlendMode::Additive);
+        return lastHr;
     }
 
     template <class RendererT>

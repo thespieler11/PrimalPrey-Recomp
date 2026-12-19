@@ -241,7 +241,10 @@ struct ActorVitalState {
     float stunRemainingSeconds = 0.0f;     // Remaining temporary stun duration (> 0 = immobilized)
     float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
     float foamMeter = 0.0f;                // Accumulated foam buildup
-    bool foamed = false;                   // True once foamMeter >= foamThreshold (with foamThreshold > 0)
+    std::int32_t foamHitsRemaining = 0;    // SDinosaur::vtable[27] [+0x390]: discrete foam hits remaining
+    bool useDiscreteFoamHits = false;      // True to decrement foamHitsRemaining via stepDinosaurFoamHitCount
+    bool foamed = false;                   // True once foamMeter >= foamThreshold or foamHitsRemaining reaches 0
+    bool allowStasisAndFoam = true;        // False mirrors actor [+0x1dc] <= 0.0f (Stasis/Foam -> Lethal fallback)
     float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float shrinkAmount = 0.0f;             // Accumulated shrink progress in [0, 100]
     float shrinkScale = 1.0f;              // Effective runtime scale factor in [0.25, 1.0] (PLACEHOLDER floor pending exe)
@@ -271,6 +274,9 @@ struct ShotApplyResult {
     bool transitionedToStunned = false;
     bool transitionedToFoamed = false;
     bool wokeFromDamage = false;
+    bool convertedToLethalFallback = false; // True when Stasis(3)/Foam(4) fell back to Lethal(1) (0x0044BBA2..0x0044BBD0)
+    std::uint32_t effectiveDamageType = 0u; // SDinosaur::vtable[27] damage type after [+0x1dc] fallback
+    std::int32_t foamHitsRemaining = 0;     // Updated discrete [+0x390] count when useDiscreteFoamHits is true
 };
 
 struct ShotResolution {
@@ -1093,6 +1099,41 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
     }
 
     if (payload.mode == ShotEffectMode::Stun) {
+        const std::uint32_t effType = resolveDinosaurEffectiveDamageType(
+            state.allowStasisAndFoam ? 1.0f : 0.0f, kDinosaurDamageTypeStasis);
+        out.effectiveDamageType = effType;
+        if (effType == kDinosaurDamageTypeLethal) {
+            out.convertedToLethalFallback = true;
+            if (!state.immuneToDamage) {
+                const float rawScaled = scaleShotDamageByZone(payload.healthDamage, payload.damageScale);
+                const float dmg = scaleDinosaurDamageByActorScale(rawScaled, state.shrinkScale);
+                const double damageIn = detail::shot_trace::sanitizeNonNegativeD(dmg);
+                if (damageIn > 0.0) {
+                    const double prevHp = static_cast<double>(state.health);
+                    const double clampedHp = (prevHp - damageIn) > 0.0 ? (prevHp - damageIn) : 0.0;
+                    state.health = detail::shot_trace::safeNarrowF(clampedHp);
+                    out.damageApplied = detail::shot_trace::safeNarrowF(prevHp - clampedHp);
+                    out.affected = (prevHp - clampedHp) > 0.0;
+                    if (clampedHp <= 0.0) {
+                        state.status = ActorVitalStatus::Defeated;
+                        state.health = 0.0f;
+                        state.sleepMeter = 0.0f;
+                        state.sleepRemainingSeconds = 0.0f;
+                        out.newStatus = ActorVitalStatus::Defeated;
+                        out.transitionedToDefeated = true;
+                        return out;
+                    }
+                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+                        state.status = ActorVitalStatus::Awake;
+                        state.sleepMeter = 0.0f;
+                        state.sleepRemainingSeconds = 0.0f;
+                        out.wokeFromDamage = true;
+                    }
+                }
+            }
+            out.newStatus = state.status;
+            return out;
+        }
         const double stunIn = detail::shot_trace::sanitizeNonNegativeD(payload.stunDose);
         if (stunIn > 0.0) {
             const bool wasStunned = state.stunRemainingSeconds > 0.0f;
@@ -1115,6 +1156,55 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
     }
 
     if (payload.mode == ShotEffectMode::Foam) {
+        const std::uint32_t effType = resolveDinosaurEffectiveDamageType(
+            state.allowStasisAndFoam ? 1.0f : 0.0f, kDinosaurDamageTypeFoam);
+        out.effectiveDamageType = effType;
+        if (effType == kDinosaurDamageTypeLethal) {
+            out.convertedToLethalFallback = true;
+            if (!state.immuneToDamage) {
+                const float rawScaled = scaleShotDamageByZone(payload.healthDamage, payload.damageScale);
+                const float dmg = scaleDinosaurDamageByActorScale(rawScaled, state.shrinkScale);
+                const double damageIn = detail::shot_trace::sanitizeNonNegativeD(dmg);
+                if (damageIn > 0.0) {
+                    const double prevHp = static_cast<double>(state.health);
+                    const double clampedHp = (prevHp - damageIn) > 0.0 ? (prevHp - damageIn) : 0.0;
+                    state.health = detail::shot_trace::safeNarrowF(clampedHp);
+                    out.damageApplied = detail::shot_trace::safeNarrowF(prevHp - clampedHp);
+                    out.affected = (prevHp - clampedHp) > 0.0;
+                    if (clampedHp <= 0.0) {
+                        state.status = ActorVitalStatus::Defeated;
+                        state.health = 0.0f;
+                        state.sleepMeter = 0.0f;
+                        state.sleepRemainingSeconds = 0.0f;
+                        out.newStatus = ActorVitalStatus::Defeated;
+                        out.transitionedToDefeated = true;
+                        return out;
+                    }
+                    if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+                        state.status = ActorVitalStatus::Awake;
+                        state.sleepMeter = 0.0f;
+                        state.sleepRemainingSeconds = 0.0f;
+                        out.wokeFromDamage = true;
+                    }
+                }
+            }
+            out.newStatus = state.status;
+            return out;
+        }
+        if (state.useDiscreteFoamHits) {
+            const bool wasFoamed = state.foamed;
+            const DinosaurFoamHitResult foamRes = stepDinosaurFoamHitCount(state.foamHitsRemaining);
+            state.foamHitsRemaining = foamRes.remainingHits;
+            out.foamHitsRemaining = foamRes.remainingHits;
+            out.foamApplied = 1.0f;
+            out.affected = true;
+            if (foamRes.completed) {
+                state.foamed = true;
+                out.transitionedToFoamed = !wasFoamed;
+            }
+            out.newStatus = state.status;
+            return out;
+        }
         const double foamIn = detail::shot_trace::sanitizeNonNegativeD(payload.foamDose);
         if (foamIn > 0.0 && state.foamThreshold > 0.0f) {
             const bool wasFoamed = state.foamed;

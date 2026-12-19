@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SDinosaur::vtable[27]` discrete foam/fallback rules & per-frame `SRailTrail` SRV binding)
+- **Added / wired:**
+  - `Native/core/shot_trace.hpp`: wired verified `SDinosaur::vtable[27]` (`0x0044BA54..0x0044BF50`) rules into `applyShotPayload` (backward-compatible defaults so existing shell tests remain unchanged):
+    - `ActorVitalState::foamHitsRemaining`, `useDiscreteFoamHits` (`[+0x390]` discrete hit counter via `stepDinosaurFoamHitCount` at `0x0044BDF6..0x0044BE76`), and `allowStasisAndFoam` (`[+0x1dc] <= 0.0f` fallback converting Stasis(3)/Foam(4) to Lethal(1) via `resolveDinosaurEffectiveDamageType` at `0x0044BBA2..0x0044BBD0` with `scaleDinosaurDamageByActorScale`).
+    - `ShotApplyResult::convertedToLethalFallback`, `effectiveDamageType`, and `foamHitsRemaining`.
+  - `Native/renderer/field_reticle.hpp`: added `kRailTrailSrvFrameCount = 11u`, `FieldRailTrailRenderParams::frameSrvs` (`const std::array<ID3D11ShaderResourceView*, 11>*`), pure helper `selectRailTrailFrameSrv`, and per-segment SRV submission in `FieldReticleOverlay::drawRailTrailsImpl` (retaining single-batch `whiteSrv_` fast-path when `frameSrvs` is null and per-slot `whiteSrv_` fallback when a slot is null).
+  - `Native/tests/field_runtime_tests.cpp`: added block 46 verifying discrete foam hit countdown (`3 -> 2 -> 1 -> 0` + `transitionedToFoamed`) and `[+0x1dc] <= 0.0f` Stasis/Foam -> Lethal fallback with actor-scale division.
+  - `Native/tests/boundary_render_tests.cpp`: extended `testFieldRailTrailBatch` to verify `selectRailTrailFrameSrv` exact-slot binding, null fallback, and out-of-range fallback.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2870` (`x64 Release build`, `Exit=0`, `24.54s`, `NOT_GAMING`, `idle=1257.09`, `ACQUIRED` -> `RELEASED`).
+  - `2871` (`x64 Release test`, `Exit=0`, `20.66s`, archive manifest verified, `NOT_GAMING`, `idle=1257.57`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2872` (`Win32 Release build`, `Exit=0`, `9.05s`, `NOT_GAMING`, `idle=1258.04`, `ACQUIRED` -> `RELEASED`).
+  - `Win32 Release test` (`2873`/`2874`): **Not verified** — `Run.ps1` blocked in `LOCKED_BY` retry loop (no `.run` created; guard reported `NOT_GAMING`).
+- **Still pending (placeholders):** confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), loading and populating `RailTrail-rail_trail0000..0010` STX SRVs into `FieldBridge::drawRailTrails` and recovering original `SRailTrail` beam width, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants, `SPlayer` movement speeds/eye heights, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port `SClientPhysics` steering/tilt/arc rules & wire `SDinosaur::vtable[27]` into `applyWildlifeShot`)
 - **Added / wired:**
   - `Native/core/ground_walk.hpp`: ported verified `SClientPhysics` (`vt=0x005C1694`, `0x0042AF90..0x0042B441`) constants and pure helpers:

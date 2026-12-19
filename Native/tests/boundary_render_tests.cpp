@@ -11725,6 +11725,20 @@ void testFieldRailTrailBatch() {
     BR_REQUIRE(a0Outer > a9Outer);
     BR_REQUIRE(a0Core > a9Core);
     BR_REQUIRE(a9Core > 0u);
+
+    // selectRailTrailFrameSrv picks exact slot SRV or falls back for null / out-of-range.
+    auto* dummyFallback = reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<std::uintptr_t>(0x100u));
+    auto* dummyFrame0 = reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<std::uintptr_t>(0x200u));
+    auto* dummyFrame10 = reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<std::uintptr_t>(0x300u));
+    std::array<ID3D11ShaderResourceView*, pp::d3d11::kRailTrailSrvFrameCount> srvs{};
+    srvs[0] = dummyFrame0;
+    srvs[10] = dummyFrame10;
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(0, nullptr, dummyFallback) == dummyFallback);
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(0, &srvs, dummyFallback) == dummyFrame0);
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(1, &srvs, dummyFallback) == dummyFallback);
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(10, &srvs, dummyFallback) == dummyFrame10);
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(-1, &srvs, dummyFallback) == dummyFallback);
+    BR_REQUIRE(pp::d3d11::selectRailTrailFrameSrv(11, &srvs, dummyFallback) == dummyFallback);
 }
 
 void testFieldRailTrailWarp(WarpHarness& harness) {
