@@ -1,5 +1,27 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Support stock `Missions.sss` `quantity == 0` open-ended/multikill/egg missions)
+- **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
+  - Stock `quantity == 0` missions represent open-ended pay-per-take contracts with no fixed kill/egg completion cap:
+    - `Mission15` ("Styracosaurus Eggs"): `Styracosaurus 75 dontCare 2 0 23 0 0 0 1 2 0` (`special=1`, no timer).
+    - `Mission33` ("Wing Lizard"): `Quetzalcoatlus 1200 dontCare 2 0 352 600 0 0 0 3 0` (`time=600`).
+    - `Mission36` ("Triceratops Multikill"): `Triceratops 2000 dontCare 2 0 276 600 0 0 0 1 0` (`time=600`).
+    - `Mission43` ("Lambeosaurus Multikill"): `Lambeosaurus 1200 dontCare 0 0 37 600 0 0 0 2 0` (`alive=0`, `time=600`).
+    - `Mission46` ("T-Rex Theory"): `TRex 3000 dontCare 2 0 290 0 0 0 0 3 0` (no timer).
+- **Changed:**
+  - `Native/core/field_objectives.hpp`:
+    - Added `bool openEnded = false;` to `FieldObjectiveSpec` and `ObjectiveProgressSnapshot`.
+    - Added `bool allowOpenEndedTriggers = true;` to `HuntMissionAdapterOptions`.
+    - `validateMissionConfig` rejects `openEnded && role == Prohibited` and still rejects `!openEnded && targetCount == 0u`.
+    - `adaptHuntMissionSpec` maps `trig.quantity == 0` (when `allowOpenEndedTriggers`) to `openEnded = true`, `targetCount = 0u`, label `<species> (open-ended)`, and disables `autoCompleteOnRequiredMet` when all triggers are open-ended.
+    - `FieldMissionTracker` keeps open-ended objectives `InProgress` across takes, treats `allRequiredCompleted()` as met once `currentCount >= 1u`, and computes `earnedReward = currentCount * reward` (excluding open-ended rewards from `maxPossibleReward`).
+  - `Native/core/field_session.hpp`: skipped `openEnded` objectives in the `TargetsExhausted` check so `needed = targetCount - currentCount` cannot underflow.
+  - `Native/tests/field_objectives_tests.cpp`: added assertions for `Mission15`, `Mission36` (multiple takes, `earnedReward == 6000`, `maxPossibleReward == 0`, extraction), `Mission46`, `allowOpenEndedTriggers = false` rejection, and `Prohibited + openEnded` rejection.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3107` (`x64 Release build`): `Exit=0`, `19.37s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3108` (`x64 Release test`): `Exit=0`, `21.16s` (`21.08s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Win32 build/test not run this turn (unity-lock contended by another lane, each Run.ps1 waited ~6m); `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics pending original binary verification; `SDW*` weapon constructors not yet dumped into `_local_disasm/`.
+
 ## 2026-12-19 (Fix `Missions.sss` `aliveFlag == 2` bug, map `special` flags `1`/`4`, and bind species weight/bitmask table)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
   - Lines 8-9: `special == 1` is an egg mission (used in `Mission15`: `Styracosaurus 75 dontCare 2 0 23 0 0 0 1 2 0`), and `special == 4` is a pay-by-the-pound special.

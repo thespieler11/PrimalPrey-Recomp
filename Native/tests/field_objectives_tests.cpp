@@ -818,6 +818,92 @@ void testHuntAdapterAndShotTraceBridge() {
                rexW->femaleMinLbs == 9000 && rexW->femaleMaxLbs == 11000 &&
                rexW->maleMinLbs == 13000 && rexW->maleMaxLbs == 15000);
     FO_REQUIRE(pp::findMissionSpeciesWeightRange(pp::DinosaurSpecies::Unknown) == nullptr);
+
+    // 7. Stock Missions.sss open-ended (quantity == 0) missions (Mission15, Mission33, Mission36,
+    //    Mission43, Mission46): stay Active across multiple takes, pay count * reward on extraction,
+    //    respect timer expiry, and can be rejected with allowOpenEndedTriggers == false.
+    const std::string openEndedSss =
+        "object MissionBase\n"
+        "{\n"
+        "    set mapname \"cretaceous13.zon\"\n"
+        "}\n"
+        "object Mission15:MissionBase\n"
+        "{\n"
+        "    set name \"Styracosaurus Eggs\"\n"
+        "    set trigger1 \"Styracosaurus 75 dontCare 2 0 23 0 0 0 1 2 0\"\n"
+        "}\n"
+        "object Mission36:MissionBase\n"
+        "{\n"
+        "    set name \"Triceratops Multikill\"\n"
+        "    set trigger1 \"Triceratops 2000 dontCare 2 0 276 600 0 0 0 1 0\"\n"
+        "}\n"
+        "object Mission46:MissionBase\n"
+        "{\n"
+        "    set name \"T-Rex Theory\"\n"
+        "    set trigger1 \"TRex 3000 dontCare 2 0 290 0 0 0 0 3 0\"\n"
+        "}\n";
+    const pp::MissionScript openScript = pp::parseMissionScript(openEndedSss);
+
+    pp::HuntMissionAdapterOptions forbidOpenOpts{};
+    forbidOpenOpts.allowOpenEndedTriggers = false;
+    FO_REQUIRE(!pp::adaptHuntMissionByName(openScript, "Mission36", forbidOpenOpts).ok);
+
+    const auto m15Res = pp::adaptHuntMissionByName(openScript, "Mission15");
+    FO_REQUIRE(m15Res.ok);
+    FO_REQUIRE(!m15Res.config.autoCompleteOnRequiredMet);
+    FO_REQUIRE(m15Res.config.objectives.size() == 1u);
+    FO_REQUIRE(m15Res.config.objectives[0].openEnded);
+    FO_REQUIRE(m15Res.config.objectives[0].targetCount == 0u);
+    FO_REQUIRE(m15Res.config.objectives[0].filter.groupTag == "egg");
+    FO_REQUIRE(m15Res.warnings.empty());
+
+    const auto m36Res = pp::adaptHuntMissionByName(openScript, "Mission36");
+    FO_REQUIRE(m36Res.ok);
+    FO_REQUIRE(!m36Res.config.autoCompleteOnRequiredMet);
+    FO_REQUIRE(m36Res.config.objectives[0].openEnded);
+    FO_REQUIRE_NEAR(m36Res.config.objectives[0].timeLimitSeconds, 600.0, 1e-6);
+
+    pp::FieldMissionTracker m36Tracker(m36Res.config);
+    FO_REQUIRE(m36Tracker.isValid());
+    FO_REQUIRE(!m36Tracker.allRequiredCompleted());
+    FO_REQUIRE(!m36Tracker.completeExtraction(false));
+    FO_REQUIRE(m36Tracker.recordTargetEvent(
+                   makeEvent(101u, "Triceratops", pp::TargetSex::Male, 10000.0f, pp::TargetOutcome::Defeated))
+                   .creditedObjectiveIndices.size() == 1u);
+    FO_REQUIRE(m36Tracker.status() == pp::MissionStatus::Active);
+    FO_REQUIRE(m36Tracker.allRequiredCompleted());
+    FO_REQUIRE(m36Tracker.recordTargetEvent(
+                   makeEvent(102u, "Triceratops", pp::TargetSex::Female, 12000.0f, pp::TargetOutcome::Defeated))
+                   .creditedObjectiveIndices.size() == 1u);
+    FO_REQUIRE(m36Tracker.recordTargetEvent(
+                   makeEvent(103u, "Triceratops", pp::TargetSex::Male, 9800.0f, pp::TargetOutcome::Defeated))
+                   .creditedObjectiveIndices.size() == 1u);
+    FO_REQUIRE(m36Tracker.status() == pp::MissionStatus::Active);
+    FO_REQUIRE(m36Tracker.completeExtraction());
+    FO_REQUIRE(m36Tracker.status() == pp::MissionStatus::Succeeded);
+    const pp::HuntSummary m36Sum = m36Tracker.summary();
+    verifySummaryInvariants(m36Sum);
+    FO_REQUIRE(m36Sum.objectives[0].openEnded);
+    FO_REQUIRE(m36Sum.objectives[0].currentCount == 3u);
+    FO_REQUIRE(m36Sum.earnedReward == 6000);
+    FO_REQUIRE(m36Sum.maxPossibleReward == 0);
+
+    // Prohibited + openEnded must be rejected.
+    pp::FieldMissionConfig badOpenCfg{};
+    badOpenCfg.autoCompleteOnRequiredMet = false;
+    pp::FieldObjectiveSpec badOpenObj{};
+    badOpenObj.id = "bad_open";
+    badOpenObj.role = pp::ObjectiveRole::Prohibited;
+    badOpenObj.openEnded = true;
+    badOpenObj.targetCount = 0u;
+    badOpenCfg.objectives.push_back(badOpenObj);
+    FO_REQUIRE(!pp::validateMissionConfig(badOpenCfg).valid);
+
+    // Open-ended Mission46 adapts cleanly without timer.
+    const auto m46Res = pp::adaptHuntMissionByName(openScript, "Mission46");
+    FO_REQUIRE(m46Res.ok);
+    FO_REQUIRE(m46Res.config.objectives[0].openEnded);
+    FO_REQUIRE_NEAR(m46Res.config.objectives[0].timeLimitSeconds, 0.0, 1e-6);
 }
 
 void testValidationAndFailClosed() {

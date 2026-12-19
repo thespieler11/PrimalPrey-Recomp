@@ -137,7 +137,8 @@ struct FieldObjectiveSpec {
     ObjectiveRole role = ObjectiveRole::Required;
     TargetFilter filter{};
     ObjectiveOutcomeReq outcomeReq = ObjectiveOutcomeReq::Any;
-    std::uint32_t targetCount = 1u;       // Required count (>= 1); for Prohibited, failure threshold
+    std::uint32_t targetCount = 1u;       // Required count (>= 1 when !openEnded); for Prohibited, failure threshold
+    bool openEnded = false;               // Stock Missions.sss quantity == 0 (pay per take, no fixed completion cap)
     bool failOnWrongOutcome = false;      // Fails objective if matching target gets wrong outcome
     double timeLimitSeconds = 0.0;        // 0 = no per-objective timer
     std::int64_t reward = 0;
@@ -180,6 +181,7 @@ struct ObjectiveProgressSnapshot {
     ObjectiveFailureReason failureReason = ObjectiveFailureReason::None;
     std::uint32_t currentCount = 0u;
     std::uint32_t targetCount = 0u;
+    bool openEnded = false;
     double timeLimitSeconds = 0.0;
     std::int64_t reward = 0;
     std::int64_t earnedReward = 0;
@@ -255,6 +257,7 @@ struct HuntMissionAdapterOptions {
     double timeLimitUnitSeconds = 1.0;    // Multiplier for positive MissionTrigger::timeLimit (0 disables)
     double missionTimeLimitOverrideSeconds = 0.0;
     bool applyWeightReqAsMinimum = true;
+    bool allowOpenEndedTriggers = true;   // Stock Missions.sss quantity == 0 (Mission15/33/36/43/46)
     std::uint32_t maxUnauthorizedTakes = 0u;
     bool autoCompleteOnRequiredMet = true;
     DeduplicationMode deduplicationMode = DeduplicationMode::AllowSedatedToDefeatedTransition;
@@ -521,7 +524,10 @@ inline MissionConfigValidation validateMissionConfig(const FieldMissionConfig& c
         if (!detail::field_objectives::isValidTargetSexReq(obj.filter.sex)) {
             return fail("invalid objective target sex requirement");
         }
-        if (obj.targetCount == 0u) {
+        if (obj.openEnded && obj.role == ObjectiveRole::Prohibited) {
+            return fail("prohibited objective cannot be openEnded");
+        }
+        if (!obj.openEnded && obj.targetCount == 0u) {
             return fail("objective targetCount must be at least 1");
         }
         if (!std::isfinite(obj.timeLimitSeconds) || obj.timeLimitSeconds < 0.0) {
@@ -614,10 +620,18 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
     cfg.objectives.reserve(activeTriggers->size());
 
     std::set<std::string> usedIds;
+    bool allOpenEnded = true;
     for (std::size_t i = 0u; i < activeTriggers->size(); ++i) {
         const MissionTrigger& trig = (*activeTriggers)[i];
-        if (trig.quantity <= 0) {
+        if (trig.quantity < 0) {
+            return fail("mission trigger quantity cannot be negative");
+        }
+        if (trig.quantity == 0 && !options.allowOpenEndedTriggers) {
             return fail("mission trigger quantity must be positive");
+        }
+        const bool isOpenEnded = (trig.quantity == 0);
+        if (!isOpenEnded) {
+            allOpenEnded = false;
         }
         if (trig.timeLimit < 0) {
             return fail("mission trigger timeLimit cannot be negative");
@@ -662,7 +676,8 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         obj.id = std::move(objId);
         obj.label = (!groupNeedText.empty() && activeTriggers->size() == 1u)
                         ? groupNeedText
-                        : (speciesTag + " x" + std::to_string(trig.quantity));
+                        : (isOpenEnded ? (speciesTag + " (open-ended)")
+                                       : (speciesTag + " x" + std::to_string(trig.quantity)));
         obj.role = ObjectiveRole::Required;
         obj.filter.speciesTag = speciesTag;
         obj.filter.sex = targetSexReqFromMissionGender(trig.gender);
@@ -677,7 +692,8 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
         obj.outcomeReq = aliveRequired ? options.aliveTriggerOutcome : options.lethalTriggerOutcome;
         obj.failOnWrongOutcome = aliveRequired ? options.failOnWrongOutcomeForAliveTriggers
                                                : options.failOnWrongOutcomeForLethalTriggers;
-        obj.targetCount = static_cast<std::uint32_t>(trig.quantity);
+        obj.openEnded = isOpenEnded;
+        obj.targetCount = isOpenEnded ? 0u : static_cast<std::uint32_t>(trig.quantity);
         if (trig.timeLimit > 0 && options.timeLimitUnitSeconds > 0.0) {
             obj.timeLimitSeconds = static_cast<double>(trig.timeLimit) * options.timeLimitUnitSeconds;
         }
@@ -695,6 +711,10 @@ inline HuntMissionAdaptResult adaptHuntMissionSpec(
                                    std::to_string(trig.special));
         }
         cfg.objectives.push_back(std::move(obj));
+    }
+
+    if (allOpenEnded) {
+        cfg.autoCompleteOnRequiredMet = false;
     }
 
     const MissionConfigValidation validation = validateMissionConfig(cfg);
@@ -743,8 +763,15 @@ public:
             return false;
         }
         for (std::size_t i = 0u; i < config_.objectives.size(); ++i) {
-            if (config_.objectives[i].role == ObjectiveRole::Required &&
-                objectiveStates_[i].status != ObjectiveStatus::Completed) {
+            const FieldObjectiveSpec& spec = config_.objectives[i];
+            if (spec.role != ObjectiveRole::Required) {
+                continue;
+            }
+            if (spec.openEnded) {
+                if (objectiveStates_[i].currentCount == 0u) {
+                    return false;
+                }
+            } else if (objectiveStates_[i].status != ObjectiveStatus::Completed) {
                 return false;
             }
         }
@@ -1025,11 +1052,14 @@ public:
                 snap.failureReason = st.failureReason;
                 snap.currentCount = st.currentCount;
                 snap.targetCount = spec.targetCount;
+                snap.openEnded = spec.openEnded;
                 snap.timeLimitSeconds = spec.timeLimitSeconds;
                 snap.reward = spec.reward;
-                snap.earnedReward = (st.status == ObjectiveStatus::Completed) ? spec.reward : 0;
+                snap.earnedReward = spec.openEnded
+                                        ? (static_cast<std::int64_t>(st.currentCount) * spec.reward)
+                                        : ((st.status == ObjectiveStatus::Completed) ? spec.reward : 0);
 
-                if (spec.reward > 0) {
+                if (spec.reward > 0 && !spec.openEnded) {
                     s.maxPossibleReward += spec.reward;
                 }
                 s.earnedReward += snap.earnedReward;
@@ -1210,7 +1240,7 @@ private:
                 ++st.currentCount;
                 take.creditedObjectiveIndices.push_back(i);
                 out.creditedObjectiveIndices.push_back(i);
-                if (st.currentCount >= spec.targetCount) {
+                if (!spec.openEnded && st.currentCount >= spec.targetCount) {
                     st.status = ObjectiveStatus::Completed;
                 }
                 if (config_.allocationPolicy == ObjectiveAllocationPolicy::FirstMatching) {

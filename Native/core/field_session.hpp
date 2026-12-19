@@ -1622,6 +1622,9 @@ private:
             if (spec.role != ObjectiveRole::Required || prog.status != ObjectiveStatus::InProgress) {
                 continue;
             }
+            if (spec.openEnded) {
+                continue;
+            }
             if (prog.currentCount >= prog.targetCount) {
                 continue;
             }
