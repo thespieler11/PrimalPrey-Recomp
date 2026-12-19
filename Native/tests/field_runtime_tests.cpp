@@ -5691,6 +5691,8 @@ OBJECT TestDino:Dinosaur
         const pp::AudioSpatialParams defParams{};
         FR_REQUIRE(defParams.minDistance == pp::kOriginalSound3DMinDistance);
         FR_REQUIRE(defParams.minDistance == 1.0f);
+        FR_REQUIRE(defParams.rolloffFactor == pp::kOriginalSound3DRolloffFactor);
+        FR_REQUIRE(defParams.rolloffFactor == 1.0f);
         FR_REQUIRE(pp::kOriginalSound3DMaxDistance == 1.0e9f);
         FR_REQUIRE(pp::kOriginalSound3DConeAngleDeg == 360);
         FR_REQUIRE(defParams.maxDistance == pp::kSoundCullDistance);

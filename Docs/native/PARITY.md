@@ -1,5 +1,26 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Verify `SDXSound3DListener` rolloff factor default & real-map `--night-vision` shader tint capture)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDXSound3DListener` DirectSound3D listener COM wrappers identified in `0x00592EE0..0x00593081`:
+    - `SetAllParameters` (`0x00592EE0`, `[lpVtbl+0x28]`): 0 direct callers, 0 data/vtable refs.
+    - `SetDistanceFactor` (`0x00592F20`, `[lpVtbl+0x2c]`): 0 direct callers, 0 data/vtable refs.
+    - `SetDopplerFactor` (`0x00592F60`, `[lpVtbl+0x30]`): 0 direct callers, 0 data/vtable refs.
+    - `SetOrientation` (`0x00592FA0`, `[lpVtbl+0x34]`): 2 direct callers (`0x004C1064`, `0x004C4888`).
+    - `SetPosition` (`0x00592FF0`, `[lpVtbl+0x38]`): 2 direct callers (`0x004C107A`, `0x004C4811`).
+    - `SetRolloffFactor` (`0x00593050`, `[lpVtbl+0x3c]`): 0 direct callers, 0 data/vtable refs.
+  - Because `SetRolloffFactor` is never invoked in the original binary, DirectSound3D retains `DS3D_DEFAULTROLLOFFFACTOR = 1.0f`.
+- **Changed:**
+  - `Native/core/audio_router.hpp`: added `kOriginalSound3DRolloffFactor = 1.0f` and replaced the `PLACEHOLDER` on `AudioSpatialParams::rolloffFactor` with the verified constant and call-site evidence.
+  - `Native/tests/field_runtime_tests.cpp`: added regression assertions checking `defParams.rolloffFactor == pp::kOriginalSound3DRolloffFactor` and `1.0f`.
+- **Verified (`H:\PP-scratch\native\verify-1215\`):**
+  - `3067` (`x64 Release build`): `Exit=0`, `19.89s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3068` (`x64 Release test`): `Exit=0`, `21.99s` (`21.51s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `30691` (`NightVision3069.ps1`, real-map `cretaceous13.zon` `--night-vision --fog-seconds 72000`): `Exit=0`, `2.13s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`; output `H:\PP-scratch\native\captures\nv3069-terrain13-start.png` (`201781` bytes, SHA-256 `85346668C8476F63F1A83C2BE33575F0F88B53C63B3287411FA9CECC234104CC`), `optics_vision_mode=2 night_vision=1 night_vision_draws=0 reticle_draws=1 reticle_offscreen_changed_px=192`. Visually verified: terrain, trees, and ferns cleanly tinted pure green `(0, 1, 0)` with dark night sky and full-color white/black reticle.
+  - `3070` (`Win32 Release build`): `Exit=0`, `9.19s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3071` (`Win32 Release test`): `Exit=0`, `1.13s` (`1.05s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Directional night-vision light `(0.5f, 1.0f, 0.5f)` (requires per-vertex normals in `VSInput`), open-sky/dinosaur-in-frame night-vision capture, and remaining `SPlayer` / `ground_walk.hpp` placeholders.
+
 ## 2026-12-19 (Switch `FieldBridge` & `zone_capture` night vision to `SD3D6Parser` shader tint path)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SD3D6Parser::vtable[135]` (`0x005131F0..0x0051329C`, vt `0x005C4AE4`) sets `[this+0x472f9] = 1` and forces scene tint RGB `(0.0f, 1.0f, 0.0f)` (`0x00513281..0x00513291`); `vtable[136]` (`0x005132A0`) clears `[this+0x472f9] = 0` and restores saved tint.

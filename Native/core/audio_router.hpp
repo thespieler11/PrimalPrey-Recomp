@@ -124,6 +124,7 @@ struct AudioListenerState {
 //   [this+0xac] = 1.0f   (0x3f800000, DS3D_DEFAULTMINDISTANCE) (0x00592325)
 inline constexpr float kOriginalSound3DMinDistance = 1.0f;
 inline constexpr float kOriginalSound3DMaxDistance = 1.0e9f;
+inline constexpr float kOriginalSound3DRolloffFactor = 1.0f; // DS3D_DEFAULTROLLOFFFACTOR
 inline constexpr int kOriginalSound3DConeAngleDeg = 360;
 
 struct AudioSpatialParams {
@@ -133,9 +134,13 @@ struct AudioSpatialParams {
     // and SSound::Create3DBuffer DSBCAPS_MUTE3DATMAXDISTANCE (0x004C48DB) so default spatial
     // attenuation does not hard-mute voices inside (240, 400] before dispatch culling.
     float maxDistance = kSoundCullDistance;
-    // PLACEHOLDER: pending PrimalPrey.exe parity — SetRolloffFactor call site not yet isolated;
-    // 1.0f matches DirectSound3D default DS3D_DEFAULTROLLOFFFACTOR.
-    float rolloffFactor = 1.0f;
+    // Verified: SDXSound3DListener::SetRolloffFactor (0x00593050, COM [lpVtbl+0x3c]),
+    // SetAllParameters (0x00592EE0), SetDistanceFactor (0x00592F20), and
+    // SetDopplerFactor (0x00592F60) have 0 direct callers and 0 data/vtable refs in
+    // original-1.0.0.1.bin (only SetOrientation 0x00592FA0 and SetPosition 0x00592FF0
+    // are called, at 0x004C1064/0x004C4888 and 0x004C107A/0x004C4811), so the exe
+    // retains DS3D_DEFAULTROLLOFFFACTOR = 1.0f.
+    float rolloffFactor = kOriginalSound3DRolloffFactor;
 };
 
 struct AudioSpatialGain {
