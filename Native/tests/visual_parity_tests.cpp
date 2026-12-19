@@ -615,8 +615,13 @@ object WeatherElementRain:WeatherElement
             std::vector<TransientVisualFx> fxList{muzzle, footprint, expired};
 
             const D3D11VisualFrameBinding fullBind = buildD3D11VisualFrameBinding(fullOut);
-            viewCfg.original = BoundaryFogRange{fullBind.fog.start, fullBind.fog.end, fullBind.farClip};
-            viewCfg.custom = BoundaryFogRange{fullBind.fog.start, fullBind.fog.end, fullBind.farClip};
+            const BoundaryFogRange fogRange = makeFrameBoundaryFogRange(fullBind);
+            check(fogRange.fogStart == fullBind.fog.start &&
+                      fogRange.fogEnd == fullBind.fog.end &&
+                      fogRange.farClip == fullBind.farClip,
+                  "makeFrameBoundaryFogRange matches binding fogStart/fogEnd/farClip");
+            viewCfg.original = fogRange;
+            viewCfg.custom = fogRange;
             viewCfg.color = fullBind.fog.color;
             BoundaryFogPolicy fullPolicy(poly, viewCfg, 5.f);
             target.boundaryFog = &fullPolicy;
@@ -649,12 +654,16 @@ object WeatherElementRain:WeatherElement
             passIn.fxSrv = whiteSrv.get();
             passIn.viewmodelBatch = &vmBatch;
             passIn.viewmodelSrv = whiteSrv.get();
+            passIn.opticsOverlayTexture = fxTex;
+            passIn.opticsOverlaySrv = whiteSrv.get();
 
             const LiveVisualsFramePassResult fullRes =
                 submitLiveVisualsFrame(submitter, target, passIn);
             check(fullRes.succeeded(), "submitLiveVisualsFrame succeeded across all passes");
             check(fullRes.skySubmitted && fullRes.waterSubmitted && fullRes.viewmodelSubmitted,
                   "submitLiveVisualsFrame submitted sky, water, and viewmodel passes");
+            check(!fullRes.opticsOverlaySubmitted,
+                  "submitLiveVisualsFrame skips optics overlay when inactive");
             check(fullRes.sceneSubmitted == 1u && fullRes.floraSubmitted == 1u,
                   "submitLiveVisualsFrame submitted 1 world and 1 flora batch");
             check(fullRes.fxSubmitted == 2u,
@@ -663,6 +672,35 @@ object WeatherElementRain:WeatherElement
                   "submitLiveVisualsFrame reported mandatory fog wall clamp");
             check(measureAverageLuma() > 10.0,
                   "submitLiveVisualsFrame WARP render produced non-zero pixels");
+
+            // Optics overlay pass check (inactive vs active Binoculars/Thermal).
+            DrawBatch opticBatch{};
+            const OpticsOverlayDrawDesc inactiveOptic =
+                buildOpticsOverlayDraw(OpticsOverlayKind::None, 1.0f);
+            check(!buildOpticsOverlayBatch(inactiveOptic, fxTex, opticBatch),
+                  "buildOpticsOverlayBatch rejects inactive optic");
+
+            const OpticsOverlayDrawDesc activeOptic =
+                buildOpticsOverlayDraw(OpticsOverlayKind::Binoculars, 0.75f);
+            check(buildOpticsOverlayBatch(activeOptic, fxTex, opticBatch) &&
+                      opticBatch.state.depth == DepthMode::Disabled &&
+                      opticBatch.indices.size() == 6u,
+                  "buildOpticsOverlayBatch emits full-screen NDC quad with disabled depth");
+
+            LiveVisualsFrameInput opticIn = fullIn;
+            opticIn.activeOptic = OpticsOverlayKind::ThermalOptics;
+            opticIn.opticsIntensity01 = 0.6f;
+            const LiveVisualsFrameOutput opticOut = pipeline.stepFrame(opticIn, nullptr, nullptr);
+            LiveVisualsFramePassInput opticPassIn = passIn;
+            opticPassIn.frame = &opticOut;
+            context->ClearRenderTargetView(rtv.get(), clearColor);
+            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+            const LiveVisualsFramePassResult opticRes =
+                submitLiveVisualsFrame(submitter, target, opticPassIn);
+            check(opticRes.succeeded() && opticRes.opticsOverlaySubmitted,
+                  "submitLiveVisualsFrame submits active optics overlay pass");
+            check(measureAverageLuma() > 10.0,
+                  "submitLiveVisualsFrame optics overlay WARP render produced non-zero pixels");
         }
     }
     } catch (const std::exception& e) {

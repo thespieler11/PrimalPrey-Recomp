@@ -32,6 +32,13 @@ namespace pp::visuals::d3d11_adapter {
     return out;
 }
 
+// Extracts the resolved BoundaryFogRange (fog start, fog end, far clip) from a frame binding
+// so host loops can construct or refresh a BoundaryFogPolicy without duplicating fields.
+[[nodiscard]] inline pp::BoundaryFogRange makeFrameBoundaryFogRange(
+    const D3D11VisualFrameBinding& binding) noexcept {
+    return pp::BoundaryFogRange{binding.fog.start, binding.fog.end, binding.farClip};
+}
+
 // Synchronizes per-frame renderer toggle state (e.g., NightVision tint) from the
 // resolved D3D11VisualFrameBinding onto ProductionD3D11Submitter.
 inline void applyVisualFrameToSubmitter(
@@ -510,6 +517,61 @@ inline HRESULT submitCelestialWithVisualFrame(
     return submitter.submitBatch(clampedTarget, batch, textureSrv, pp::d3d11::BlendMode::Additive);
 }
 
+// Builds a full-screen NDC overlay DrawBatch for an active OpticsOverlayDrawDesc
+// (binoculars, weapon scope, night vision, or thermal optics).
+// Returns false if the overlay is inactive or has zero opacity.
+[[nodiscard]] inline bool buildOpticsOverlayBatch(
+    const OpticsOverlayDrawDesc& desc,
+    const pp::TextureRef& texture,
+    pp::DrawBatch& outBatch) {
+    outBatch = pp::DrawBatch{};
+    if (!desc.active || desc.kind == OpticsOverlayKind::None) {
+        return false;
+    }
+    const float opacity = std::clamp(std::isfinite(desc.opacity01) ? desc.opacity01 : 0.0f, 0.0f, 1.0f);
+    const auto alphaByte = static_cast<std::uint8_t>(std::lround(opacity * 255.0f));
+    if (alphaByte == 0u) {
+        return false;
+    }
+
+    outBatch.source = pp::BatchSourceKind::Custom;
+    outBatch.texture = texture;
+    outBatch.world = pp::identityMatrix();
+    outBatch.viewProjection = pp::identityMatrix();
+    outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+    outBatch.state.depth = pp::DepthMode::Disabled;
+    outBatch.state.cull = pp::CullMode::None;
+    outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+    outBatch.vertices = {
+        pp::SceneVertex{{-1.0f, -1.0f, 0.0f}, 0.0f, 1.0f, desc.tintRgb, alphaByte},
+        pp::SceneVertex{{ 1.0f, -1.0f, 0.0f}, 1.0f, 1.0f, desc.tintRgb, alphaByte},
+        pp::SceneVertex{{ 1.0f,  1.0f, 0.0f}, 1.0f, 0.0f, desc.tintRgb, alphaByte},
+        pp::SceneVertex{{-1.0f,  1.0f, 0.0f}, 0.0f, 0.0f, desc.tintRgb, alphaByte},
+    };
+    outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return true;
+}
+
+// Submits an active full-screen optics overlay (binoculars/scope/night vision/thermal)
+// through ProductionD3D11Submitter with fog bypassed when desc.disablesFog is set.
+inline HRESULT submitOpticsOverlayWithVisualFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const D3D11VisualFrameBinding& binding,
+    const OpticsOverlayDrawDesc& desc,
+    const pp::TextureRef& texture,
+    ID3D11ShaderResourceView* textureSrv,
+    pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+    pp::DrawBatch batch{};
+    if (!buildOpticsOverlayBatch(desc, texture, batch)) {
+        return S_OK;
+    }
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, !desc.disablesFog);
+    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
+}
+
 // Per-item batch entry for caller-supplied world or flora geometry submitted through
 // submitLiveVisualsFrame in deterministic pass order.
 struct LiveSceneBatchEntry {
@@ -560,6 +622,11 @@ struct LiveVisualsFramePassInput {
     ID3D11ShaderResourceView* viewmodelSrv = nullptr;
     bool viewmodelApplyFog = true;
     pp::d3d11::BlendMode viewmodelBlendMode = pp::d3d11::BlendMode::Standard;
+
+    pp::TextureRef opticsOverlayTexture{};
+    ID3D11ShaderResourceView* opticsOverlaySrv = nullptr;
+    bool submitOpticsOverlay = true;
+    pp::d3d11::BlendMode opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
 };
 
 // Diagnostic summary returned by submitLiveVisualsFrame.
@@ -573,6 +640,7 @@ struct LiveVisualsFramePassResult {
     bool weatherSubmitted = false;
     std::size_t fxSubmitted = 0u;
     bool viewmodelSubmitted = false;
+    bool opticsOverlaySubmitted = false;
     bool nightVisionActive = false;
     bool fogClampedToWall = false;
 
@@ -581,8 +649,8 @@ struct LiveVisualsFramePassResult {
 
 // Executes the complete ordered D3D11 visuals pass sequence for one LiveVisualsPipeline
 // frame: NightVision sync -> Sky -> Celestial -> World/Flora -> Water -> Weather particles
-// -> Transient FX -> Viewmodel. Stops recording new errors after firstError fails while
-// continuing no further GPU draws.
+// -> Transient FX -> Viewmodel -> Active Optics Overlay. Stops recording new errors after
+// firstError fails while issuing no further GPU draws.
 inline LiveVisualsFramePassResult submitLiveVisualsFrame(
     pp::d3d11::ProductionD3D11Submitter& submitter,
     const pp::d3d11::OffscreenPassTarget& target,
@@ -707,6 +775,24 @@ inline LiveVisualsFramePassResult submitLiveVisualsFrame(
             return result;
         }
         result.viewmodelSubmitted = true;
+    }
+
+    // 8. Active full-screen optics overlay (binoculars, scope, night vision, thermal).
+    if (input.submitOpticsOverlay &&
+        input.opticsOverlaySrv != nullptr &&
+        frame.viewmodel.opticsOverlay.has_value() &&
+        frame.viewmodel.opticsOverlay->active &&
+        frame.viewmodel.opticsOverlay->kind != OpticsOverlayKind::None &&
+        frame.viewmodel.opticsOverlay->opacity01 > 0.0f) {
+        hr = submitOpticsOverlayWithVisualFrame(
+            submitter, target, binding, *frame.viewmodel.opticsOverlay,
+            input.opticsOverlayTexture, input.opticsOverlaySrv,
+            input.opticsOverlayBlendMode);
+        if (FAILED(hr)) {
+            result.firstError = hr;
+            return result;
+        }
+        result.opticsOverlaySubmitted = true;
     }
 
     return result;
