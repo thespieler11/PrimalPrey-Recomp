@@ -7457,6 +7457,71 @@ void testPlayerPostureAndSessionReactions() {
           "session reset clears player state, timers, toast, and counters");
 }
 
+void testPlayerMessageAttachmentAndEquipFrame() {
+    using namespace pp::audio;
+    // SPlayer::vtable[8] (0x004B0A8F): dead guard + msgKind 1/3 routing + base fallback.
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::DieDefault), 1, true) ==
+              PlayerMessageRoute::IgnoredDead,
+          "dead player ignores msgKind 1");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::DieMaul), 3, true) ==
+              PlayerMessageRoute::IgnoredDead,
+          "dead player ignores msgKind 3");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::DieOther), 99, false) ==
+              PlayerMessageRoute::IgnoredDead,
+          "dead player ignores other messages");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::Stand), 1, true) ==
+              PlayerMessageRoute::HandledPrimary,
+          "alive player routes handled msgKind 1 to primary");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::Stand), 1, false) ==
+              PlayerMessageRoute::FallbackBase,
+          "alive player falls back to base when msgKind 1 unhandled");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::Crouch), 3, true) ==
+              PlayerMessageRoute::HandledTertiary,
+          "alive player routes handled msgKind 3 to tertiary");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::Crouch), 3, false) ==
+              PlayerMessageRoute::FallbackBase,
+          "alive player falls back to base when msgKind 3 unhandled");
+    check(routePlayerMessage(static_cast<int>(PlayerAnimState::Stand), 2, true) ==
+              PlayerMessageRoute::FallbackBase,
+          "alive player routes other msgKind to base");
+
+    // SPlayer::vtable[11] (0x004B5223) + vtable[12] (0x004B5345):
+    // position adds offset with y += height * scale; rotation converts radians via 57.2958.
+    constexpr float kHalfPi = 1.57079632679f;
+    const PlayerAttachmentPose pose = computePlayerAttachmentPose(
+        Vec3{10.0f, 20.0f, 30.0f},
+        Vec3{5.0f, 15.0f, -10.0f},
+        Vec3{1.5f, -0.5f, 2.25f},
+        Vec3{0.0f, kHalfPi, -kHalfPi},
+        2.0f,
+        1.5f);
+    check(std::fabs(pose.worldPosition.x - 11.5f) < 1e-4f &&
+              std::fabs(pose.worldPosition.y - 22.5f) < 1e-4f &&
+              std::fabs(pose.worldPosition.z - 32.25f) < 1e-4f,
+          "player attachment pose adds offset and height*scale on y");
+    check(std::fabs(pose.rotationDeg.x - 5.0f) < 1e-3f &&
+              std::fabs(pose.rotationDeg.y - 105.0f) < 1e-3f &&
+              std::fabs(pose.rotationDeg.z - (-100.0f)) < 1e-3f,
+          "player attachment pose converts attach radians via 57.2958");
+
+    // SPlayer::vtable[34] (0x004B546C): active equip check, loop bit, and frame wrap.
+    const auto inactive = stepPlayerEquipAnimationFrame(-1, true, 1, 4);
+    check(!inactive.valid && inactive.nextFrame == 0 && !inactive.wrapped,
+          "negative activeEquipIndex invalidates equip frame step");
+    const auto nonLoop = stepPlayerEquipAnimationFrame(0, false, 2, 4);
+    check(!nonLoop.valid && nonLoop.nextFrame == 2 && !nonLoop.wrapped,
+          "disabled loop bit holds current equip frame");
+    const auto advance = stepPlayerEquipAnimationFrame(0, true, 1, 4);
+    check(advance.valid && advance.nextFrame == 2 && !advance.wrapped,
+          "looping equip advances frame before count");
+    const auto wrap = stepPlayerEquipAnimationFrame(0, true, 3, 4);
+    check(wrap.valid && wrap.nextFrame == 0 && wrap.wrapped,
+          "looping equip wraps frame back to 0 at count");
+    const auto oob = stepPlayerEquipAnimationFrame(0, true, 4, 4);
+    check(!oob.valid && oob.nextFrame == 4 && !oob.wrapped,
+          "out-of-range equip frame does not advance");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -7505,6 +7570,7 @@ int main(int argc, char** argv) {
         testDinoSoundAttenuationAndCullParity();
         testPlayerDamageHurtDeathParity();
         testPlayerPostureAndSessionReactions();
+        testPlayerMessageAttachmentAndEquipFrame();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

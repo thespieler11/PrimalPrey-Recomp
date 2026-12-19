@@ -362,4 +362,55 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
     const ListenerState& listener,
     float gain = 1.0f);
 
+// ---------------------------------------------------------------------------
+// Disassembly-grounded SPlayer message dispatch & camera/attachment transforms
+// Source: _local_disasm/disasm_gameplay.txt (original 1.0.0.1 binary,
+// SHA-256 4FE6AEB8...B6278, vt=0x005C43A0):
+// - SPlayer::vtable[8]  (0x004B0A8F..0x004B0B2A): dead guard via vtable[35],
+//                       msgKind==1 -> primary (0x4b3d51),
+//                       msgKind==3 -> tertiary (0x4b5123),
+//                       else / unhandled -> base (0x40ebd0).
+// - SPlayer::vtable[11] (0x004B5223..0x004B5342): basePos + attachOffset with
+//                       y += height * scale (0x004B52CB..0x004B5324).
+// - SPlayer::vtable[12] (0x004B5345..0x004B5469): baseDeg + attachRad * 57.2958
+//                       (qword ptr [0x5c4458] = 180 / pi).
+// - SPlayer::vtable[34] (0x004B546C..0x004B556F): active equip index >= 0 check,
+//                       flags & 1 loop bit, frame wrap (next == count ? 0 : next).
+// ---------------------------------------------------------------------------
+inline constexpr double kPlayerRadToDeg = 57.29577951308232; // qword ptr [0x5c4458]
+
+enum class PlayerMessageRoute {
+    IgnoredDead = 0,
+    HandledPrimary = 1,
+    HandledTertiary = 2,
+    FallbackBase = 3,
+};
+
+PlayerMessageRoute routePlayerMessage(int currentState,
+                                      int msgKind,
+                                      bool handlerHandled) noexcept;
+
+struct PlayerAttachmentPose {
+    Vec3 worldPosition{};
+    Vec3 rotationDeg{};
+};
+
+PlayerAttachmentPose computePlayerAttachmentPose(const Vec3& basePosition,
+                                                 const Vec3& baseRotationDeg,
+                                                 const Vec3& attachOffset,
+                                                 const Vec3& attachRotationRad,
+                                                 float height,
+                                                 float scale) noexcept;
+
+struct PlayerEquipFrameStep {
+    bool valid = false;
+    int nextFrame = 0;
+    bool wrapped = false;
+};
+
+PlayerEquipFrameStep stepPlayerEquipAnimationFrame(int activeEquipIndex,
+                                                   bool loopEnabled,
+                                                   int currentFrame,
+                                                   int frameCount) noexcept;
+
 } // namespace pp::audio

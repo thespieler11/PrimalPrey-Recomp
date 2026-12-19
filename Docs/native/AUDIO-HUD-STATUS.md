@@ -2019,3 +2019,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 108)
 - Build `2514` (`Run-AudioHud.ps1 -Action build -Num 2514`): built Release x64 targets cleanly (`Exit=0`, `7.34s`).
 - Full CTest `2515` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).
+
+## Implemented (Turn 109)
+
+### 1. `SPlayer` Message Dispatch, Attachment Pose & Equip Frame Parity (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Grounded additional `SPlayer` (`vt=0x005C43A0`) helpers directly in `_local_disasm/disasm_gameplay.txt`:
+  - `SPlayer::vtable[8]` (`0x004B0A8F..0x004B0B2A`): `PlayerMessageRoute` and `routePlayerMessage(currentState, msgKind, handlerHandled)` — dead guard via `vtable[35]`, `msgKind == 1` -> primary (`0x004B3D51`), `msgKind == 3` -> tertiary (`0x004B5123`), else/unhandled -> base (`0x0040EBD0`).
+  - `SPlayer::vtable[11]` (`0x004B5223..0x004B5342`) & `vtable[12]` (`0x004B5345..0x004B5469`): `kPlayerRadToDeg = 57.29577951308232` (`qword ptr [0x5c4458]`), `PlayerAttachmentPose`, and `computePlayerAttachmentPose(...)` adding offset with `y += height * scale` and converting radians to degrees.
+  - `SPlayer::vtable[34]` (`0x004B546C..0x004B556F`): `PlayerEquipFrameStep` and `stepPlayerEquipAnimationFrame(activeEquipIndex, loopEnabled, currentFrame, frameCount)` — active equipment index `< 0` guard, `[equip+8]` bit 0 loop gate, and frame wrap at `frameCount`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testPlayerMessageAttachmentAndEquipFrame()` covering dead/alive message routing, attachment position & radian-to-degree rotation math, and equipment frame stepping/wrapping/bounds guards.
+
+## Verification (Turn 109)
+- Build `2516` failed to compile `audio_hud_tests.cpp` (missing `using namespace pp::audio;` in the new test function); fixed and rebuilt.
+- Build `2518` (`Run-AudioHud.ps1 -Action build -Num 2518`): built Release x64 targets cleanly (`Exit=0`, `4s`).
+- Full CTest `2519` (no filter, 82 tests): `82/82` passed (`100%`, `21.57 sec`, `Exit=0`).

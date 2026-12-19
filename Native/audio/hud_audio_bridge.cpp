@@ -818,4 +818,75 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
     return results;
 }
 
+PlayerMessageRoute routePlayerMessage(int currentState,
+                                      int msgKind,
+                                      bool handlerHandled) noexcept {
+    // SPlayer::vtable[8] (0x004B0A8F): dead check via vtable[35] (0x004B0AA8)
+    if (isPlayerDeadState(currentState)) {
+        return PlayerMessageRoute::IgnoredDead;
+    }
+    // 0x004B0AC2: msgKind == 1 -> primary handler 0x004B3D51
+    if (msgKind == 1 && handlerHandled) {
+        return PlayerMessageRoute::HandledPrimary;
+    }
+    // 0x004B0AE5: msgKind == 3 -> tertiary handler 0x004B5123
+    if (msgKind == 3 && handlerHandled) {
+        return PlayerMessageRoute::HandledTertiary;
+    }
+    // 0x004B0B08: fallback to base handler 0x0040EBD0
+    return PlayerMessageRoute::FallbackBase;
+}
+
+PlayerAttachmentPose computePlayerAttachmentPose(const Vec3& basePosition,
+                                                 const Vec3& baseRotationDeg,
+                                                 const Vec3& attachOffset,
+                                                 const Vec3& attachRotationRad,
+                                                 float height,
+                                                 float scale) noexcept {
+    PlayerAttachmentPose pose;
+    // SPlayer::vtable[11] (0x004B52CB..0x004B5324)
+    pose.worldPosition.x = basePosition.x + attachOffset.x;
+    pose.worldPosition.y = basePosition.y + attachOffset.y + (height * scale);
+    pose.worldPosition.z = basePosition.z + attachOffset.z;
+    // SPlayer::vtable[12] (0x004B53F2..0x004B5448), qword ptr [0x5c4458]
+    pose.rotationDeg.x =
+        baseRotationDeg.x + static_cast<float>(static_cast<double>(attachRotationRad.x) * kPlayerRadToDeg);
+    pose.rotationDeg.y =
+        baseRotationDeg.y + static_cast<float>(static_cast<double>(attachRotationRad.y) * kPlayerRadToDeg);
+    pose.rotationDeg.z =
+        baseRotationDeg.z + static_cast<float>(static_cast<double>(attachRotationRad.z) * kPlayerRadToDeg);
+    return pose;
+}
+
+PlayerEquipFrameStep stepPlayerEquipAnimationFrame(int activeEquipIndex,
+                                                   bool loopEnabled,
+                                                   int currentFrame,
+                                                   int frameCount) noexcept {
+    PlayerEquipFrameStep step;
+    // SPlayer::vtable[34] (0x004B54DE): cmp [ebp-0x14], 0; jl 0x4b5bcf
+    if (activeEquipIndex < 0) {
+        return step;
+    }
+    // 0x004B5540..0x004B5548: bit 0 of [equip+8] enables frame advancement
+    if (!loopEnabled) {
+        step.nextFrame = currentFrame;
+        return step;
+    }
+    const int candidate = currentFrame + 1;
+    // 0x004B554A..0x004B556F: requires 0 < candidate <= frameCount; wraps at == frameCount
+    if (candidate > 0 && candidate <= frameCount) {
+        step.valid = true;
+        if (candidate == frameCount) {
+            step.nextFrame = 0;
+            step.wrapped = true;
+        } else {
+            step.nextFrame = candidate;
+            step.wrapped = false;
+        }
+    } else {
+        step.nextFrame = currentFrame;
+    }
+    return step;
+}
+
 } // namespace pp::audio
