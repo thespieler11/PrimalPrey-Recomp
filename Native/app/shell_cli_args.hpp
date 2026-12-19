@@ -59,6 +59,7 @@ inline std::string_view trimAscii(std::string_view sv) noexcept {
 }
 
 inline bool parseIntStrict(std::string_view sv, int& out) noexcept {
+    sv = trimAscii(sv);
     if (sv.empty()) {
         return false;
     }
@@ -77,6 +78,7 @@ inline bool parseIntStrict(std::string_view sv, int& out) noexcept {
 }
 
 inline bool parseFloatStrict(std::string_view sv, float& out) noexcept {
+    sv = trimAscii(sv);
     if (sv.empty()) {
         return false;
     }

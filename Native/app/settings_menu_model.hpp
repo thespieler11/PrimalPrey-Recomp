@@ -404,6 +404,15 @@ inline std::string fmtBool(bool v) {
 }
 
 inline std::string fmtFloat(float v) {
+    if (!std::isfinite(v)) {
+        if (std::isnan(v)) {
+            return "nan";
+        }
+        return v < 0.0f ? "-inf" : "inf";
+    }
+    if (v == 0.0f) {
+        v = 0.0f;
+    }
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(4) << v;
     std::string s = oss.str();

@@ -3033,6 +3033,88 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(sawTrophyCue);
         host.shutdown(false);
     }
+
+    // Corpus: AppShellWin32Host + SettingsMenuModel preset switching
+    // (Default -> HighRefreshCompetitive -> ControllerCouch -> revert)
+    // across MainMenu and PauseMenu overlays with INI reload parity.
+    {
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path() / "pp_corpus_preset_switch_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+        const std::filesystem::path iniPath = tmpDir / "settings.ini";
+
+        const std::string sssFile = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const std::string sssArg = "--sss=" + sssFile;
+        const std::string iniArg = "--settings=" + iniPath.string();
+        const char* argv[] = {
+            "app",
+            sssArg.c_str(),
+            iniArg.c_str(),
+            "--headless",
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+
+        AppShellWin32Host host;
+        CHECK(host.startup(argc, const_cast<char**>(argv)).ok);
+        CHECK(!host.driver().controller().catalog().empty());
+        CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+
+        // MainMenu overlay: Default -> HighRefreshCompetitive -> apply.
+        CHECK(host.driver().openSettings());
+        SettingsMenuModel& model = host.driver().settingsModel();
+        applySettingsPreset(model, ShellSettingsPreset::Default);
+        applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(model.isDirty());
+        CHECK(model.working().display.refreshHz == 240);
+        CHECK(!model.working().display.vsync);
+        CHECK(model.working().sensitivity.autoReload == false);
+        CHECK(host.applyWorkingSettings());
+        CHECK(!model.isDirty());
+        CHECK(host.driver().controller().shell().display().refreshHz == 240);
+        host.driver().controller().closeSettings();
+        CHECK(!host.driver().controller().isSettingsOpen());
+
+        // Transition MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu.
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+
+        // PauseMenu overlay: switch to ControllerCouch, verify dirty diff, then revert.
+        CHECK(host.driver().openSettings());
+        applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+        CHECK(model.isDirty());
+        CHECK(model.working().display.refreshHz == 60);
+        CHECK(model.working().display.vsync);
+        CHECK(model.working().sensitivity.autoReload);
+        CHECK(!collectSettingsDiff(model).empty());
+        const ShellHudViewState dirtyHud = buildShellHudViewState(host.driver());
+        CHECK(dirtyHud.settingsOpen && dirtyHud.settingsDirty);
+        CHECK(dirtyHud.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+        model.revert();
+        CHECK(!model.isDirty());
+        CHECK(model.working().display.refreshHz == 240);
+        CHECK(!model.working().display.vsync);
+        CHECK(!model.working().sensitivity.autoReload);
+
+        // Shutdown with save and reload in a fresh host to verify INI parity.
+        CHECK(host.shutdown(true));
+        AppShellWin32Host reloadedHost;
+        const auto reloadRes = reloadedHost.startup(argc, const_cast<char**>(argv));
+        CHECK(reloadRes.ok && reloadRes.loadedSettings);
+        CHECK(reloadedHost.driver().controller().shell().display().refreshHz == 240);
+        CHECK(!reloadedHost.driver().controller().shell().display().vsync);
+        CHECK(approxEq(reloadedHost.driver().controller().shell().display().verticalFovDegrees, 90.0f, 1e-3));
+        CHECK(!reloadedHost.driver().controller().shell().controls().settings().autoReload);
+        reloadedHost.shutdown(false);
+
+        std::filesystem::remove_all(tmpDir, ec);
+    }
 }
 
 } // namespace
@@ -30311,6 +30393,95 @@ void testPromptHudWhitespaceAudioRetryAndRing() {
     }
 }
 
+void testPresetSwitchCliTrimAndSettingsDiffFmt() {
+    using namespace pp::app;
+
+    // 1. shell_cli_args: symmetric ASCII whitespace trimming on numeric flags,
+    //    and rejection of whitespace-only numeric values.
+    {
+        const char* argvTrimmed[] = {
+            "app", "--width", " 1920 ", "--height= 1080\t",
+            "--refresh", " 144 ", "--fov= 75.5 ", "--fps-cap", " 120 "
+        };
+        const ShellCliArgs okArgs = parseShellCliArgs(
+            static_cast<int>(sizeof(argvTrimmed) / sizeof(argvTrimmed[0])), argvTrimmed);
+        CHECK(okArgs.ok);
+        CHECK(okArgs.width && *okArgs.width == 1920);
+        CHECK(okArgs.height && *okArgs.height == 1080);
+        CHECK(okArgs.refreshHz && *okArgs.refreshHz == 144);
+        CHECK(okArgs.fovDegrees && approxEq(*okArgs.fovDegrees, 75.5f, 1e-4));
+        CHECK(okArgs.fpsCap && *okArgs.fpsCap == 120);
+
+        const char* argvBlankWidth[] = {"app", "--width", "   \t "};
+        CHECK(!parseShellCliArgs(3, argvBlankWidth).ok);
+        const char* argvBlankFov[] = {"app", "--fov=   "};
+        CHECK(!parseShellCliArgs(2, argvBlankFov).ok);
+    }
+
+    // 2. settings_menu_model: fmtFloat normalizes -0.0f and non-finite values cleanly.
+    {
+        CHECK(settings_diff_detail::fmtFloat(-0.0f) == "0.0");
+        CHECK(settings_diff_detail::fmtFloat(std::numeric_limits<float>::quiet_NaN()) == "nan");
+        CHECK(settings_diff_detail::fmtFloat(std::numeric_limits<float>::infinity()) == "inf");
+        CHECK(settings_diff_detail::fmtFloat(-std::numeric_limits<float>::infinity()) == "-inf");
+    }
+
+    // 3. Preset switch on a dirty model preserves custom bindings/aspect and reverts cleanly.
+    {
+        SettingsMenuModel model;
+        model.setAspectOverride(2.388f);
+        const RebindResult rebindRes = model.rebindKeyWithReport(AppAction::Reload, AppKey::W, false);
+        CHECK(rebindRes.ok && rebindRes.hadConflict());
+        CHECK(model.isDirty());
+
+        applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(model.working().display.refreshHz == 240);
+        CHECK(approxEq(model.working().display.aspectOverride, 2.388f, 1e-3));
+        CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::W);
+
+        applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+        CHECK(model.working().display.refreshHz == 60);
+        CHECK(model.working().display.vsync);
+        CHECK(approxEq(model.working().display.aspectOverride, 2.388f, 1e-3));
+
+        applySettingsPreset(model, ShellSettingsPreset::Default);
+        CHECK(approxEq(model.working().display.aspectOverride, 0.0f, 1e-4));
+        CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::MoveForward)].primaryKey == AppKey::W);
+
+        model.revert();
+        CHECK(!model.isDirty());
+    }
+
+    // 4. shell_host_entry: malformed + ignored-key INI warning formatting.
+    {
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path() / "pp_host_warn_audit_test";
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+        std::filesystem::create_directories(tmpDir, ec);
+        const std::filesystem::path iniPath = tmpDir / "bad.ini";
+        {
+            std::ofstream out(iniPath);
+            out << "[]\n"
+                << "[display]\n"
+                << "width=1280\n"
+                << "unknown_key=123\n";
+        }
+        const std::string iniArg = "--settings=" + iniPath.string();
+        const char* argv[] = {"app", iniArg.c_str(), "--headless"};
+        ShellHostSession session{};
+        const auto res = initializeShellHost(session, 3, argv);
+        CHECK(res.ok && res.loadedSettings);
+        CHECK(res.settingsMalformedLines == 1u);
+        CHECK(res.settingsIgnoredKeys == 1u);
+        CHECK(res.settingsWarning.find("malformed") != std::string::npos);
+        CHECK(res.settingsWarning.find("ignored") != std::string::npos);
+        CHECK(res.startupSummary.find("preset=default") != std::string::npos);
+        shutdownShellHost(session, false);
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -30627,6 +30798,7 @@ int main(int argc, char** argv) {
             testCliPresetAliasesEmptySettingsAndMinimizePointerClear();
             testCatalogTrophyWhitespaceFovAndRefreshToggle();
             testPromptHudWhitespaceAudioRetryAndRing();
+            testPresetSwitchCliTrimAndSettingsDiffFmt();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
