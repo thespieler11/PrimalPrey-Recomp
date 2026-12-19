@@ -19318,6 +19318,53 @@ void testLiveMenuEndToEndPlayableLoop() {
                 "reloaded equipped weapon mismatch");
     pp::require(reloaded.workingSettings().fov >= 100 && reloaded.workingSettings().fov <= 110,
                 "reloaded FOV setting must persist in sandbox config.cfg");
+
+    // 9. Left/Right navigation, scroll_indicator badge, and empty-catalog hints
+    {
+        pp::ui::LiveMenuInputEvent rightEv;
+        rightEv.moveRight = true;
+        const int beforeIdx = reloaded.focusedIndex();
+        reloaded.handleInput(rightEv);
+        pp::require(reloaded.focusedIndex() != beforeIdx,
+                    "moveRight must advance focused index outside Settings slider");
+        pp::ui::LiveMenuInputEvent leftEv;
+        leftEv.moveLeft = true;
+        reloaded.handleInput(leftEv);
+        pp::require(reloaded.focusedIndex() == beforeIdx,
+                    "moveLeft must return focused index");
+
+        // Second profile triggers scroll_indicator on a short viewport height
+        pp::require(reloaded.createAndSelectProfile("SecondHunter"), "create SecondHunter failed");
+        pp::require(reloaded.openProfileSelect(), "openProfileSelect failed");
+        const UiDrawList shortDl = reloaded.buildDrawList(1280.0f, 220.0f);
+        bool sawScrollIndicator = false;
+        for (const auto& p : shortDl.primitives) {
+            if (p.itemId == "scroll_indicator" && p.text.find(" of 2") != std::string::npos) {
+                sawScrollIndicator = true;
+            }
+        }
+        pp::require(sawScrollIndicator,
+                    "ProfileSelect must emit scroll_indicator badge when rows overflow viewport");
+
+        pp::ui::CareerCatalog emptyCatalog;
+        pp::ui::LiveMenuIntegration emptyLive(store, emptyCatalog);
+        pp::require(emptyLive.selectProfile("RaptorHunter"), "emptyLive selectProfile failed");
+        pp::require(emptyLive.openContractSelect(), "emptyLive openContractSelect failed");
+        const UiDrawList cDl = emptyLive.buildDrawList(1280.0f, 720.0f);
+        bool sawContractsEmpty = false;
+        for (const auto& p : cDl.primitives) {
+            if (p.itemId == "contracts_empty_hint") sawContractsEmpty = true;
+        }
+        pp::require(sawContractsEmpty, "ContractSelect must emit contracts_empty_hint when empty");
+
+        pp::require(emptyLive.openLoadoutStore(), "emptyLive openLoadoutStore failed");
+        const UiDrawList sDl = emptyLive.buildDrawList(1280.0f, 720.0f);
+        bool sawStoreEmpty = false;
+        for (const auto& p : sDl.primitives) {
+            if (p.itemId == "store_empty_hint") sawStoreEmpty = true;
+        }
+        pp::require(sawStoreEmpty, "LoadoutStore must emit store_empty_hint when empty");
+    }
 }
 
 void testLiveMenuReadOnlyProfileImport() {

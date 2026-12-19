@@ -174,6 +174,18 @@ RowWindow computeRowWindow(std::size_t total,
     return {first, std::min(maxVisible, total - first)};
 }
 
+void emitScrollIndicatorBadge(UiDrawList& dl, const RowWindow& win, std::size_t total) {
+    if (total <= win.count || win.count == 0) {
+        return;
+    }
+    const std::size_t firstHuman = win.first + 1;
+    const std::size_t lastHuman = win.first + win.count;
+    const std::string label =
+        std::to_string(firstHuman) + "-" + std::to_string(lastHuman) + " of " + std::to_string(total);
+    pushBadge(dl, {dl.viewportW - 156.0f, 62.0f, 116.0f, 20.0f},
+              label, UiColor{28, 36, 40, 235}, kTextSecondary, "scroll_indicator");
+}
+
 void pushImage(UiDrawList& dl,
                UiRect r,
                std::string_view assetKey,
@@ -1173,8 +1185,8 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
     }
 
     pp::app::MenuNavInput navIn;
-    navIn.movePrevPressed = ev.moveUp;
-    navIn.moveNextPressed = ev.moveDown;
+    navIn.movePrevPressed = ev.moveUp || ev.moveLeft;
+    navIn.moveNextPressed = ev.moveDown || ev.moveRight;
     navIn.confirmPressed = ev.confirm;
     navIn.confirmClick = ev.mouseClick;
 
@@ -1329,7 +1341,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
     const float x = 48.0f;
     float y = 88.0f;
     const float w = dl.viewportW - 96.0f;
-    pushRect(dl, {x, y - 12.0f, w, dl.viewportH - 150.0f}, kPanelBg, kPanelBorder);
+    pushRect(dl, {x, y - 12.0f, w, dl.viewportH - 134.0f}, kPanelBg, kPanelBorder);
 
     const float rowH = 52.0f;
     const float rowGap = 8.0f;
@@ -1337,6 +1349,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
     const std::size_t maxRows =
         static_cast<std::size_t>(std::max(1, static_cast<int>((availH + rowGap) / (rowH + rowGap))));
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
+    emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
@@ -1400,6 +1413,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxCards,
                                            static_cast<std::size_t>(cols));
+    emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
@@ -1432,6 +1446,12 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
+    }
+
+    if (vm.rows.empty()) {
+        pushText(dl, {startX, startY + 24.0f, dl.viewportW - 80.0f, 24.0f},
+                 "No contracts available for this profile.",
+                 kTextSecondary, 15.0f, "contracts_empty_hint");
     }
 
     int navIdx = static_cast<int>(vm.rows.size());
@@ -1470,6 +1490,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     const std::size_t maxRows =
         static_cast<std::size_t>(std::max(1, static_cast<int>((availH + rowGap) / (rowH + rowGap))));
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
+    emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
     const float rowW = dl.viewportW - 80.0f;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
@@ -1493,6 +1514,11 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
         y += rowH + rowGap;
+    }
+
+    if (vm.rows.empty()) {
+        pushText(dl, {40.0f, y + 16.0f, rowW, 24.0f},
+                 "No store items available.", kTextSecondary, 15.0f, "store_empty_hint");
     }
 
     int navIdx = static_cast<int>(vm.rows.size());
@@ -1626,7 +1652,10 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     const float pw = std::min(720.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 96.0f;
-    pushRect(dl, {px, py, pw, 400.0f}, kPanelBg, kAccentGold);
+    const float estContentH = 24.0f + static_cast<float>(vm.summaryLines.size()) * 26.0f +
+                              static_cast<float>(vm.rows.size()) * 46.0f + 78.0f;
+    const float ph = std::max(400.0f, std::min(estContentH, dl.viewportH - py - 68.0f));
+    pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
 
     float ly = py + 24.0f;
     for (const auto& line : vm.summaryLines) {
@@ -1651,7 +1680,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     }
 
     float bx = px + 24.0f;
-    const float by = py + 334.0f;
+    const float by = std::max(py + ph - 66.0f, ly + 12.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
@@ -1684,6 +1713,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     const std::size_t maxPlaques = static_cast<std::size_t>(cols * maxRows);
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxPlaques,
                                            static_cast<std::size_t>(cols));
+    emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
@@ -1768,6 +1798,7 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     const std::size_t maxCards = static_cast<std::size_t>(cols * maxRows);
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxCards,
                                            static_cast<std::size_t>(cols));
+    emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
