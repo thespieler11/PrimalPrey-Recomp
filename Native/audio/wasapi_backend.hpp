@@ -57,6 +57,8 @@ public:
     float masterGain() const noexcept override;
     void setMuted(bool muted) noexcept override;
     bool isMuted() const noexcept override;
+    OutputMeterSnapshot outputMeter() const noexcept override;
+    void resetOutputMeter() noexcept override;
     bool updateVoiceParams(VoiceHandle handle,
                            const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;

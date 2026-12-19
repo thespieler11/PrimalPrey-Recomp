@@ -1533,3 +1533,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 81)
 - Build `2448` (`Run-AudioHud.ps1 -Action build -Num 2448`): built Release x64 targets cleanly (`Exit=0`, `12.02s`).
 - Full CTest `2449` (no filter, 82 tests): `82/82` passed (`100%`, `21.86 sec`, `Exit=0`).
+
+
+## Implemented (Turn 82)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added `OutputMeterSnapshot` (`peakLeft`, `peakRight`, `rmsLeft`, `rmsRight`, `mixedFrames`, `clippedSamples`) and virtual `IAudioBackend::outputMeter() const` / `resetOutputMeter()` with default no-op / zero implementations.
+- Implemented telemetry tracking inside `SoftwareAudioMixer::mixFloat()` (pre-clamp clip counting, held L/R peaks, per-block L/R RMS, and `mixedFrames` advancing even while muted with zero block RMS).
+- Forwarded `outputMeter()` and `resetOutputMeter()` on `WasapiAudioBackend` under `mixerMutex_`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND METER [reset]` console command (no-arg reports peak/RMS/frames/clipped; `reset` clears telemetry; invalid tokens return usage error).
+- Updated `formatSoundHelp()` to document `METER [reset]`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testOutputMetering()` covering `NullAudioBackend`, `WasapiAudioBackend`, `SoftwareAudioMixer` normal/muted/clipped blocks and reset behavior, `SoundRuntime` `sound meter` / `sound meter reset` handling and validation, and `sound help` documentation.
+
+## Verification (Turn 82)
+- Build `2451` (`Run-AudioHud.ps1 -Action build -Num 2451`): built Release x64 targets cleanly (`Exit=0`, `3.64s`).
+- Full CTest `2452` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).

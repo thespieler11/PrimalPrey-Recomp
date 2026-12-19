@@ -1034,7 +1034,14 @@ void SoftwareAudioMixer::refreshAllGains() noexcept {
 void SoftwareAudioMixer::mixFloat(std::size_t frames,
                                   std::vector<float>& outInterleaved) {
     outInterleaved.assign(frames * 2, 0.0f);
-    if (frames == 0 || (masterGain_ <= 0.0f && !muted_)) return;
+    if (frames == 0) return;
+
+    meter_.mixedFrames += frames;
+    if (masterGain_ <= 0.0f && !muted_) {
+        meter_.rmsLeft = 0.0f;
+        meter_.rmsRight = 0.0f;
+        return;
+    }
 
     const float effectiveMaster = muted_ ? 0.0f : masterGain_;
     constexpr float kInvInt16 = 1.0f / 32768.0f;
@@ -1121,9 +1128,25 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
         }
     }
 
-    for (float& s : outInterleaved) {
-        s = clampf(s, -1.0f, 1.0f);
+    double sumSqL = 0.0;
+    double sumSqR = 0.0;
+    for (std::size_t i = 0; i < frames; ++i) {
+        float& l = outInterleaved[i * 2 + 0];
+        float& r = outInterleaved[i * 2 + 1];
+        if (std::fabs(l) > 1.0f) ++meter_.clippedSamples;
+        if (std::fabs(r) > 1.0f) ++meter_.clippedSamples;
+        l = clampf(l, -1.0f, 1.0f);
+        r = clampf(r, -1.0f, 1.0f);
+        const float absL = std::fabs(l);
+        const float absR = std::fabs(r);
+        if (absL > meter_.peakLeft) meter_.peakLeft = absL;
+        if (absR > meter_.peakRight) meter_.peakRight = absR;
+        sumSqL += static_cast<double>(l) * static_cast<double>(l);
+        sumSqR += static_cast<double>(r) * static_cast<double>(r);
     }
+    const double invFrames = 1.0 / static_cast<double>(frames);
+    meter_.rmsLeft = static_cast<float>(std::sqrt(sumSqL * invFrames));
+    meter_.rmsRight = static_cast<float>(std::sqrt(sumSqR * invFrames));
 }
 
 void SoftwareAudioMixer::mixInt16(std::size_t frames,

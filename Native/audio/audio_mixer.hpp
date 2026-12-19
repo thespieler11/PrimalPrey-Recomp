@@ -188,6 +188,15 @@ CueCoverageReport auditBankCueCoverage(const AudioBank& bank,
 using VoiceHandle = std::uint32_t;
 inline constexpr VoiceHandle kInvalidVoice = 0;
 
+struct OutputMeterSnapshot {
+    float peakLeft = 0.0f;
+    float peakRight = 0.0f;
+    float rmsLeft = 0.0f;
+    float rmsRight = 0.0f;
+    std::uint64_t mixedFrames = 0;
+    std::uint64_t clippedSamples = 0;
+};
+
 struct VoiceSnapshot {
     VoiceHandle handle = kInvalidVoice;
     std::string stem;
@@ -226,6 +235,9 @@ public:
     // voices advancing in sync and preserving masterGain().
     virtual void setMuted(bool /*muted*/) noexcept {}
     virtual bool isMuted() const noexcept { return false; }
+    // Peak/RMS/clipping telemetry accumulated over mixed output blocks.
+    virtual OutputMeterSnapshot outputMeter() const noexcept { return {}; }
+    virtual void resetOutputMeter() noexcept {}
     // Update spatial/gain parameters on a live voice. Returns true if the
     // backend supports live updates and the handle is currently active.
     virtual bool updateVoiceParams(VoiceHandle /*handle*/,
@@ -444,6 +456,8 @@ public:
     float masterGain() const noexcept override { return masterGain_; }
     void setMuted(bool muted) noexcept override { muted_ = muted; }
     bool isMuted() const noexcept override { return muted_; }
+    OutputMeterSnapshot outputMeter() const noexcept override { return meter_; }
+    void resetOutputMeter() noexcept override { meter_ = {}; }
 
     bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept override;
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
@@ -525,6 +539,7 @@ private:
     ListenerState listener_{};
     float masterGain_ = 1.0f;
     bool muted_ = false;
+    OutputMeterSnapshot meter_{};
     VoiceHandle nextHandle_ = 1;
     std::array<Voice, kMaxVoices> voices_{};
 };

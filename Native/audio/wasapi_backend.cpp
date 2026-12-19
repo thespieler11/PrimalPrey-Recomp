@@ -351,6 +351,16 @@ bool WasapiAudioBackend::isMuted() const noexcept {
     return mixer_.isMuted();
 }
 
+OutputMeterSnapshot WasapiAudioBackend::outputMeter() const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.outputMeter();
+}
+
+void WasapiAudioBackend::resetOutputMeter() noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    mixer_.resetOutputMeter();
+}
+
 bool WasapiAudioBackend::updateVoiceParams(VoiceHandle handle,
                                            const SpatialSoundParams& params) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);

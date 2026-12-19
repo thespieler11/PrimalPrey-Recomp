@@ -6173,6 +6173,88 @@ static void testOutputMuteAndMasterGain() {
           "sound help documents MUTE and MASTER");
 }
 
+static void testOutputMetering() {
+    pp::audio::NullAudioBackend nullBackend;
+    const pp::audio::OutputMeterSnapshot nullMeter = nullBackend.outputMeter();
+    check(nullMeter.mixedFrames == 0 && nullMeter.clippedSamples == 0 &&
+              nullMeter.peakLeft == 0.0f && nullMeter.peakRight == 0.0f,
+          "NullAudioBackend meter defaults to zero");
+    nullBackend.resetOutputMeter();
+
+    pp::audio::WasapiAudioBackend wasapi;
+    const pp::audio::OutputMeterSnapshot wasapiMeter = wasapi.outputMeter();
+    check(wasapiMeter.mixedFrames == 0 && wasapiMeter.clippedSamples == 0,
+          "WasapiAudioBackend meter defaults to zero");
+    wasapi.resetOutputMeter();
+
+    pp::audio::SoftwareAudioMixer mixer(44100);
+    pp::audio::AudioClip tone{};
+    tone.stem = "meter_tone";
+    tone.sampleRate = 44100;
+    tone.pcm.assign(1024, 16384); // ~0.5 full scale
+
+    pp::audio::SpatialSoundParams params{};
+    params.positional = false;
+    params.loop = true;
+    params.baseGain = 1.0f;
+
+    const pp::audio::VoiceHandle v = mixer.play(tone, params);
+    check(v != pp::audio::kInvalidVoice, "meter voice starts");
+
+    std::vector<float> buf;
+    mixer.mixFloat(128, buf);
+    const pp::audio::OutputMeterSnapshot m1 = mixer.outputMeter();
+    check(m1.mixedFrames == 128, "meter counts mixed frames");
+    check(m1.clippedSamples == 0, "meter reports zero clips for normal signal");
+    check(m1.peakLeft > 0.3f && m1.peakRight > 0.3f, "meter tracks L/R peaks");
+    check(m1.rmsLeft > 0.3f && m1.rmsRight > 0.3f, "meter tracks block L/R RMS");
+
+    // Muted block advances frame count and reports zero block RMS while holding peak.
+    mixer.setMuted(true);
+    mixer.mixFloat(64, buf);
+    const pp::audio::OutputMeterSnapshot mMuted = mixer.outputMeter();
+    check(mMuted.mixedFrames == 192, "muted block still advances mixedFrames");
+    check(mMuted.rmsLeft == 0.0f && mMuted.rmsRight == 0.0f,
+          "muted block reports zero block RMS");
+    check(mMuted.peakLeft == m1.peakLeft && mMuted.peakRight == m1.peakRight,
+          "muted block preserves held peaks");
+    mixer.setMuted(false);
+
+    // Overdrive master gain to verify clip counting and output clamping.
+    mixer.setMasterGain(4.0f);
+    mixer.mixFloat(32, buf);
+    const pp::audio::OutputMeterSnapshot mClip = mixer.outputMeter();
+    check(mClip.mixedFrames == 224, "clipped block advances mixedFrames");
+    check(mClip.clippedSamples > 0, "meter counts clipped samples when |s|>1");
+    check(mClip.peakLeft <= 1.0f && mClip.peakRight <= 1.0f,
+          "meter peak reflects clamped output");
+
+    pp::audio::SoundRuntime runtime(mixer);
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound meter", &msg),
+          "sound meter command succeeds");
+    check(msg.find("Output meter peak=") != std::string::npos &&
+              msg.find("frames=224") != std::string::npos &&
+              msg.find("clipped=") != std::string::npos,
+          "sound meter reports peak/rms/frames/clipped");
+    check(!runtime.executeConsoleCommand("sound meter bogus", &msg),
+          "sound meter rejects invalid argument");
+    check(runtime.executeConsoleCommand("sound meter reset", &msg) &&
+              msg.find("reset") != std::string::npos,
+          "sound meter reset succeeds");
+
+    const pp::audio::OutputMeterSnapshot mReset = mixer.outputMeter();
+    check(mReset.mixedFrames == 0 && mReset.clippedSamples == 0 &&
+              mReset.peakLeft == 0.0f && mReset.peakRight == 0.0f &&
+              mReset.rmsLeft == 0.0f && mReset.rmsRight == 0.0f,
+          "sound meter reset clears all telemetry");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds for meter");
+    check(msg.find("METER [reset]") != std::string::npos,
+          "sound help documents METER");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6215,6 +6297,7 @@ int main(int argc, char** argv) {
         testSoundInfoStemAndAll();
         testSoundAllTargetSymmetry();
         testOutputMuteAndMasterGain();
+        testOutputMetering();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
