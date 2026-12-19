@@ -70,15 +70,19 @@ struct ScreenViewModel {
     std::vector<ScreenAction> actions;
 
     const ScreenAction* findAction(std::string_view id) const noexcept {
+        const std::string_view trimmed = trimAscii(id);
+        if (trimmed.empty()) return nullptr;
         for (const auto& a : actions) {
-            if (a.id == id) return &a;
+            if (a.id == trimmed) return &a;
         }
         return nullptr;
     }
 
     const ScreenRow* findRow(std::string_view id) const noexcept {
+        const std::string_view trimmed = trimAscii(id);
+        if (trimmed.empty()) return nullptr;
         for (const auto& r : rows) {
-            if (r.id == id) return &r;
+            if (r.id == trimmed) return &r;
         }
         return nullptr;
     }
@@ -1237,8 +1241,14 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
     vm.screenKey = "controls";
     vm.title = "Controls";
     vm.summaryLines.push_back("Bindings: " + std::to_string(kDefaultControlBindings.size()));
-    if (!activeBinds.empty()) {
-        vm.summaryLines.push_back("Active key binds: " + std::to_string(activeBinds.size()));
+    std::size_t activeBindCount = 0u;
+    for (const auto& b : activeBinds) {
+        if (!trimAscii(b.key).empty()) {
+            ++activeBindCount;
+        }
+    }
+    if (activeBindCount > 0u) {
+        vm.summaryLines.push_back("Active key binds: " + std::to_string(activeBindCount));
     }
 
     for (const auto& binding : kDefaultControlBindings) {
@@ -1313,7 +1323,7 @@ inline ScreenViewModel buildControlsView(const std::vector<ActiveControlBind>& a
         vm.rows.push_back(std::move(row));
     }
 
-    if (!activeBinds.empty()) {
+    if (activeBindCount > 0u) {
         vm.actions.push_back({"clear_binds", "Clear All Binds", true, ScreenId::MainMenu, {},
                               "Remove all active key binds from config.cfg"});
     }
@@ -1466,7 +1476,7 @@ inline ScreenViewModel buildLayoutsView(
 
     vm.actions.push_back({"seed_layouts", "Seed Authentic Layouts", true, ScreenId::MainMenu, {},
                           "Populate config.cfg with authentic default layout directives"});
-    if (!activeLayouts.empty()) {
+    if (!vm.rows.empty()) {
         vm.actions.push_back({"clear_layouts", "Clear All Layouts", true, ScreenId::MainMenu, {},
                               "Remove all active layout directives from config.cfg"});
     }

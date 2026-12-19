@@ -15990,6 +15990,59 @@ void testCareerFlowAsciiTrimming() {
                 "career-trim: CareerCatalog::build trims equipment StoreItem fields and falls back blank displayName");
 }
 
+void testScreenViewModelLookupsAndBlankEntryGating() {
+    using namespace pp::ui;
+
+    // 1) ScreenViewModel::findAction / findRow trim ASCII whitespace and reject blank queries.
+    const ScreenViewModel baseVm = buildControlsView();
+    pp::require(baseVm.findAction("  back  ") != nullptr &&
+                    baseVm.findAction("  back  ")->id == "back",
+                "vm-lookup: findAction trims ASCII whitespace");
+    pp::require(baseVm.findAction("") == nullptr && baseVm.findAction("   \t\r\n") == nullptr,
+                "vm-lookup: findAction rejects empty and whitespace-only ids");
+    pp::require(baseVm.findRow("\t reload \r\n") != nullptr &&
+                    baseVm.findRow("\t reload \r\n")->id == "reload",
+                "vm-lookup: findRow trims ASCII whitespace");
+    pp::require(baseVm.findRow("") == nullptr && baseVm.findRow("   \t  ") == nullptr,
+                "vm-lookup: findRow rejects empty and whitespace-only ids");
+
+    // 2) buildControlsView excludes blank-key entries from active bind count and clear_binds.
+    const std::vector<ActiveControlBind> blankOnlyBinds{
+        {"", "reload", ""},
+        {"   \t ", "crouch", ""},
+    };
+    const ScreenViewModel blankControlsVm = buildControlsView(blankOnlyBinds);
+    pp::require(blankControlsVm.summaryLines.size() == 1u &&
+                    blankControlsVm.summaryLines[0] == "Bindings: 10",
+                "controls-blank: blank-only binds omit Active key binds summary line");
+    pp::require(blankControlsVm.findAction("clear_binds") == nullptr,
+                "controls-blank: blank-only binds omit clear_binds action");
+
+    const std::vector<ActiveControlBind> mixedBinds{
+        {"   ", "crouch", ""},
+        {" r ", "reload", ""},
+    };
+    const ScreenViewModel mixedControlsVm = buildControlsView(mixedBinds);
+    pp::require(mixedControlsVm.summaryLines.size() == 2u &&
+                    mixedControlsVm.summaryLines[1] == "Active key binds: 1",
+                "controls-blank: mixed binds count only non-blank keys");
+    pp::require(mixedControlsVm.findAction("clear_binds") != nullptr,
+                "controls-blank: mixed binds expose clear_binds action");
+
+    // 3) buildLayoutsView omits clear_layouts when all entries have blank targets.
+    const std::vector<ActiveLayoutDirective> blankOnlyLayouts{
+        {"s", "", "mainmenu.scr"},
+        {"h", "   \t ", "screens.scr:credits"},
+    };
+    const ScreenViewModel blankLayoutsVm = buildLayoutsView(blankOnlyLayouts);
+    pp::require(blankLayoutsVm.rows.empty() &&
+                    !blankLayoutsVm.summaryLines.empty() &&
+                    blankLayoutsVm.summaryLines[0] == "Active layout directives: 0",
+                "layouts-blank: blank-only directives produce 0 rows and count 0");
+    pp::require(blankLayoutsVm.findAction("clear_layouts") == nullptr,
+                "layouts-blank: blank-only directives omit clear_layouts action");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16133,6 +16186,7 @@ int main(int argc, char** argv) {
         testTrophyRoomExportAndInfoCardAsciiTrimming();
         testDiffProfileStatesAsciiTrimming();
         testCareerFlowAsciiTrimming();
+        testScreenViewModelLookupsAndBlankEntryGating();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
