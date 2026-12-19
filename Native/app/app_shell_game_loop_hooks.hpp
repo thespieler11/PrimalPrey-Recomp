@@ -1,0 +1,407 @@
+#pragma once
+
+// Single header-only IGameLoopHooks adapter inside Native/app/ for W1 to register
+// as GameLoopHookRegistry::appShell in Native/main.cpp.
+//
+// Responsibilities:
+//   - Raw mouse look (WM_INPUT with duplicate WM_MOUSEMOVE suppression), WASD/stick
+//     movement, fire/reload/scope/crouch/sprint/pause bindings via ControlsState.
+//   - Escape (or gamepad Start) toggles pause cleanly with rising-edge gating and
+//     zeroed/released input on pause, non-Playing phase, minimize, or Alt-Tab focus loss.
+//   - Window resize, DPI change tracking, borderless/fullscreen display state,
+//     cursor-clip release, and FrameLimiter pacing in onPresent().
+//
+// Free of mandatory Win32 window creation so tests and headless runs execute
+// identically without launching any visible window or executable.
+
+#include "app/app_shell_win32_host.hpp"
+#include "app/display_timing.hpp"
+#include "app/field_session_bridge.hpp"
+#include "app/frame_limiter.hpp"
+#include "app/input_controls.hpp"
+#include "app/win32_display.hpp"
+#include "app/win32_window_pump.hpp"
+#include "input/xinput_pad.hpp"
+#include "renderer/game_loop.hpp"
+
+#include <cmath>
+#include <cstdint>
+
+namespace pp::app {
+
+struct AppShellGameLoopHooksConfig {
+    SensitivitySettings sensitivity{};
+    DisplayConfig display{};
+    int fpsCapOverride = 0;
+    bool enableRawMouse = true;
+    bool enableXInput = true;
+    bool enableCursorClip = true;
+    bool applyFramePacing = true; // Set false in headless tests to avoid Sleep/spin.
+};
+
+class AppShellGameLoopHooks final : public IGameLoopHooks {
+public:
+    explicit AppShellGameLoopHooks(const AppShellGameLoopHooksConfig& config = {}) noexcept
+        : config_(config),
+          controls_(config.sensitivity),
+          display_(sanitizeDisplayConfig(config.display)) {
+        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+    }
+
+    ~AppShellGameLoopHooks() override {
+        onShutdown();
+    }
+
+    AppShellGameLoopHooks(const AppShellGameLoopHooks&) = delete;
+    AppShellGameLoopHooks& operator=(const AppShellGameLoopHooks&) = delete;
+
+    // Routes a Win32 (or portable synthetic) window message into input & lifecycle state.
+    WindowPumpResult routeWindowMessage(std::uint32_t msg,
+                                        std::uintptr_t wParam,
+                                        std::intptr_t lParam) noexcept {
+        const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
+        if (res.closeRequested || res.destroyReceived) {
+            quitRequested_ = true;
+            windowPump_.clearTransientState();
+            controls_.releaseAll();
+            updateCursorClip(false, false);
+        }
+        if (msg == win32_msg::kKillFocus || !windowPump_.accumulator().isFocused()) {
+            controls_.releaseAll();
+            updateCursorClip(false, false);
+        }
+        if (res.sizeChanged) {
+            if (res.minimized || res.width <= 0 || res.height <= 0) {
+                minimized_ = true;
+                controls_.releaseAll();
+                updateCursorClip(false, false);
+            } else {
+                minimized_ = false;
+                onResize(static_cast<std::uint32_t>(res.width),
+                         static_cast<std::uint32_t>(res.height));
+            }
+        }
+        if (res.dpiChanged && (res.dpiX > 0 || res.dpiY > 0)) {
+            dpi_ = (res.dpiX > 0) ? res.dpiX : res.dpiY;
+        }
+        return res;
+    }
+
+    // Injects raw frame input for headless tests or external input sources.
+    void setRawInputOverride(const RawFrameInput& input) noexcept {
+        rawInputOverride_ = input;
+        hasRawInputOverride_ = true;
+    }
+    void clearRawInputOverride() noexcept {
+        rawInputOverride_ = RawFrameInput{};
+        hasRawInputOverride_ = false;
+    }
+
+    // Optional per-frame zoom wheel delta forwarded into FieldWeaponInput::zoomDelta.
+    void setPendingZoomDelta(float delta) noexcept {
+        pendingZoomDelta_ = std::isfinite(delta) ? delta : 0.0f;
+    }
+
+    // Optional pause state sync if the host toggles GameLoopStepper::setPaused externally.
+    void setPaused(bool paused) noexcept {
+        if (paused != paused_) {
+            paused_ = paused;
+            controls_.releaseAll();
+            if (paused_) {
+                updateCursorClip(false, false);
+            }
+        }
+    }
+
+    bool paused() const noexcept { return paused_; }
+    bool consumePauseToggle() noexcept {
+        const bool toggled = pauseTogglePending_;
+        pauseTogglePending_ = false;
+        return toggled;
+    }
+    bool quitRequested() const noexcept { return quitRequested_; }
+    bool isMinimized() const noexcept { return minimized_; }
+    bool isCursorClipped() const noexcept { return cursorClipped_; }
+    std::int32_t dpi() const noexcept { return dpi_; }
+    float dpiScale() const noexcept { return dpiScaleFactor(dpi_); }
+    const DisplayConfig& display() const noexcept { return display_; }
+    const FrameLimiter& frameLimiter() const noexcept { return frameLimiter_; }
+    const FramePaceDecision& lastPaceDecision() const noexcept { return lastPaceDecision_; }
+    const FrameInputSnapshot& lastSnapshot() const noexcept { return lastSnapshot_; }
+    ControlsState& controls() noexcept { return controls_; }
+    const ControlsState& controls() const noexcept { return controls_; }
+    Win32WindowPump& windowPump() noexcept { return windowPump_; }
+    const Win32WindowPump& windowPump() const noexcept { return windowPump_; }
+
+    void setDisplay(const DisplayConfig& display) noexcept {
+        display_ = sanitizeDisplayConfig(display);
+        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+    }
+
+#ifdef _WIN32
+    bool attachWindow(HWND hwnd) noexcept {
+        hwnd_ = hwnd;
+        if (hwnd_ == nullptr) {
+            return false;
+        }
+        const int queriedDpi = queryWindowDpi(hwnd_);
+        if (queriedDpi > 0) {
+            dpi_ = queriedDpi;
+        }
+        if (config_.enableRawMouse) {
+            RawMouseRegistrationOptions opts{};
+            opts.captureMouse = false;
+            opts.inputSink = false;
+            return windowPump_.attachRawMouse(hwnd_, opts);
+        }
+        return true;
+    }
+
+    void detachWindow() noexcept {
+        updateCursorClip(false, false);
+        if (hwnd_ != nullptr) {
+            windowPump_.detachRawMouse();
+            hwnd_ = nullptr;
+        }
+    }
+#endif
+
+    // --- IGameLoopHooks ---
+
+    bool onInit(const GameLoopFrameContext& ctx) override {
+        if (ctx.viewportWidth > 0u && ctx.viewportHeight > 0u) {
+            DisplayConfig next = display_;
+            next.width = static_cast<std::int32_t>(ctx.viewportWidth);
+            next.height = static_cast<std::int32_t>(ctx.viewportHeight);
+            display_ = sanitizeDisplayConfig(next);
+        }
+        frameLimiter_.configureFromDisplay(display_, config_.fpsCapOverride);
+        paused_ = (ctx.phase == GameLoopPhase::Paused) || ctx.paused;
+        pauseTogglePending_ = false;
+        quitRequested_ = false;
+        controls_.releaseAll();
+        return true;
+    }
+
+    void onResize(std::uint32_t width, std::uint32_t height) override {
+        if (width == 0u || height == 0u) {
+            return;
+        }
+        minimized_ = false;
+        DisplayConfig next = display_;
+        next.width = static_cast<std::int32_t>(width);
+        next.height = static_cast<std::int32_t>(height);
+        display_ = sanitizeDisplayConfig(next);
+        windowPump_.resetCursorAnchor();
+    }
+
+    void onBeforeStep(GameLoopFrameContext& ctx, FieldTickInput& input) override {
+        RawFrameInput raw = hasRawInputOverride_
+            ? rawInputOverride_
+            : windowPump_.consumeFrameInput();
+
+#ifdef _WIN32
+        if (!hasRawInputOverride_ && config_.enableXInput && !raw.padConnected) {
+            mergePadInput(raw, pollXInputSlotRaw(0));
+        }
+#endif
+
+        const bool effectiveFocused = ctx.focused && raw.focused && !minimized_;
+        raw.focused = effectiveFocused;
+
+        // If external caller changed phase directly, keep paused_ in sync.
+        if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+            paused_ = true;
+            controls_.releaseAll();
+        } else if (ctx.phase == GameLoopPhase::Playing && paused_ && !pauseTogglePending_) {
+            paused_ = false;
+            controls_.syncHeldFromRaw(raw);
+        }
+
+        const bool allowGameplay =
+            (ctx.phase == GameLoopPhase::Playing) && !paused_ && !ctx.paused && effectiveFocused;
+
+        float externalZoomScale = 1.0f;
+        if (ctx.field != nullptr && ctx.field->hasSession()) {
+            const float s = ctx.field->session().lookSensitivityScale();
+            if (std::isfinite(s) && s > 0.0f) {
+                externalZoomScale = s;
+            }
+        }
+
+        const FrameInputSnapshot snap = controls_.update(
+            raw, ctx.rawDtSeconds, allowGameplay, externalZoomScale);
+        lastSnapshot_ = snap;
+
+        const float zoomDelta = pendingZoomDelta_;
+        pendingZoomDelta_ = 0.0f;
+
+        // Escape / Start toggles pause on rising edge while focused.
+        if (effectiveFocused && snap.pausePressed &&
+            (ctx.phase == GameLoopPhase::Playing || ctx.phase == GameLoopPhase::Paused)) {
+            paused_ = !paused_;
+            pauseTogglePending_ = true;
+            ctx.paused = paused_;
+            if (paused_) {
+                ctx.phase = GameLoopPhase::Paused;
+            } else {
+                ctx.phase = GameLoopPhase::Playing;
+            }
+            controls_.releaseAll();
+            controls_.syncHeldFromRaw(raw);
+            input = FieldTickInput{};
+            input.focused = effectiveFocused;
+            updateCursorClip(false, false);
+            return;
+        }
+
+        if (!allowGameplay || snap.released || paused_ || ctx.paused) {
+            input = FieldTickInput{};
+            input.focused = effectiveFocused;
+            updateCursorClip(false, false);
+            return;
+        }
+
+        // Populate FieldTickInput::walk from normalized ControlsState snapshot.
+        input.walk.forward = std::isfinite(snap.moveForward) ? snap.moveForward : 0.0f;
+        input.walk.right = std::isfinite(snap.moveRight) ? snap.moveRight : 0.0f;
+        input.walk.lookYawDeltaRad = std::isfinite(snap.lookYawDeltaRad) ? snap.lookYawDeltaRad : 0.0f;
+        input.walk.lookPitchDeltaRad = std::isfinite(snap.lookPitchDeltaRad) ? snap.lookPitchDeltaRad : 0.0f;
+        input.walk.crouch = snap.crouch;
+        input.walk.sprint = snap.sprint && !snap.crouch;
+        if (input.walk.crouch) {
+            input.walk.stance = pp::input::WalkStance::Crouch;
+        } else if (input.walk.sprint) {
+            input.walk.stance = pp::input::WalkStance::Sprint;
+        } else {
+            input.walk.stance = pp::input::WalkStance::Normal;
+        }
+
+        input.weapon = toFieldWeaponInput(snap, true, zoomDelta);
+        input.focused = true;
+        updateCursorClip(true, true);
+    }
+
+    void onAfterStep(const GameLoopFrameContext& ctx) override {
+        if (ctx.phase != GameLoopPhase::Playing || ctx.paused || paused_ || !ctx.focused || minimized_) {
+            updateCursorClip(false, false);
+        }
+    }
+
+    void onPresent(const GameLoopFrameContext& ctx) override {
+        lastPaceDecision_ = frameLimiter_.evaluate(ctx.rawDtSeconds);
+#ifdef _WIN32
+        if (config_.applyFramePacing) {
+            AppShellWin32Host::paceFrame(lastPaceDecision_);
+        }
+#endif
+    }
+
+    void onShutdown() override {
+        controls_.releaseAll();
+        windowPump_.clearTransientState();
+        updateCursorClip(false, false);
+#ifdef _WIN32
+        detachWindow();
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    static RawFrameInput pollXInputSlotRaw(std::uint32_t slot) noexcept {
+        RawFrameInput out{};
+        const auto maybePad = pp::input::readXInputSlot(static_cast<DWORD>(slot));
+        if (!maybePad.has_value() || !maybePad->connected) {
+            out.padConnected = false;
+            return out;
+        }
+        const pp::input::Pad& pad = *maybePad;
+        out.padConnected = true;
+        out.moveStickX = pad.left.x;
+        out.moveStickY = pad.left.y;
+        out.lookStickX = pad.right.x;
+        out.lookStickY = pad.right.y;
+
+        using C = pp::input::Control;
+        auto mapBtn = [&](AppPadBtn dst, bool pressed) noexcept {
+            if (pressed) {
+                out.setPad(dst, true);
+            }
+        };
+        mapBtn(AppPadBtn::South, pad.buttons.test(pp::input::index(C::South)));
+        mapBtn(AppPadBtn::East, pad.buttons.test(pp::input::index(C::East)));
+        mapBtn(AppPadBtn::West, pad.buttons.test(pp::input::index(C::West)));
+        mapBtn(AppPadBtn::North, pad.buttons.test(pp::input::index(C::North)));
+        mapBtn(AppPadBtn::LB, pad.buttons.test(pp::input::index(C::LB)));
+        mapBtn(AppPadBtn::RB, pad.buttons.test(pp::input::index(C::RB)));
+        mapBtn(AppPadBtn::L3, pad.buttons.test(pp::input::index(C::L3)));
+        mapBtn(AppPadBtn::R3, pad.buttons.test(pp::input::index(C::R3)));
+        mapBtn(AppPadBtn::Start, pad.buttons.test(pp::input::index(C::Start)));
+        mapBtn(AppPadBtn::Back, pad.buttons.test(pp::input::index(C::Back)));
+        mapBtn(AppPadBtn::DPadUp, pad.buttons.test(pp::input::index(C::Up)));
+        mapBtn(AppPadBtn::DPadDown, pad.buttons.test(pp::input::index(C::Down)));
+        mapBtn(AppPadBtn::DPadLeft, pad.buttons.test(pp::input::index(C::Left)));
+        mapBtn(AppPadBtn::DPadRight, pad.buttons.test(pp::input::index(C::Right)));
+        mapBtn(AppPadBtn::LT, pad.lt > 0.5f);
+        mapBtn(AppPadBtn::RT, pad.rt > 0.5f);
+        return out;
+    }
+
+    static void mergePadInput(RawFrameInput& dst, const RawFrameInput& pad) noexcept {
+        dst.padConnected = pad.padConnected;
+        if (!pad.padConnected) {
+            return;
+        }
+        dst.moveStickX = pad.moveStickX;
+        dst.moveStickY = pad.moveStickY;
+        dst.lookStickX = pad.lookStickX;
+        dst.lookStickY = pad.lookStickY;
+        dst.padMask |= pad.padMask;
+    }
+#endif
+
+    void updateCursorClip(bool activeGameplay, bool focused) noexcept {
+        const bool wantClip = config_.enableCursorClip && activeGameplay && focused && !minimized_;
+        cursorClipped_ = wantClip;
+#ifdef _WIN32
+        if (hwnd_ == nullptr) {
+            return;
+        }
+        if (wantClip) {
+            RECT client{};
+            if (GetClientRect(hwnd_, &client) != FALSE) {
+                POINT tl{client.left, client.top};
+                POINT br{client.right, client.bottom};
+                ClientToScreen(hwnd_, &tl);
+                ClientToScreen(hwnd_, &br);
+                RECT clip{tl.x, tl.y, br.x, br.y};
+                ClipCursor(&clip);
+            }
+        } else {
+            ClipCursor(nullptr);
+        }
+#endif
+    }
+
+    AppShellGameLoopHooksConfig config_{};
+    ControlsState controls_{};
+    Win32WindowPump windowPump_{};
+    DisplayConfig display_{};
+    FrameLimiter frameLimiter_{};
+    FramePaceDecision lastPaceDecision_{};
+    FrameInputSnapshot lastSnapshot_{};
+    RawFrameInput rawInputOverride_{};
+    bool hasRawInputOverride_ = false;
+    float pendingZoomDelta_ = 0.0f;
+    std::int32_t dpi_ = kWin32DefaultDpi;
+    bool minimized_ = false;
+    bool paused_ = false;
+    bool pauseTogglePending_ = false;
+    bool quitRequested_ = false;
+    bool cursorClipped_ = false;
+#ifdef _WIN32
+    HWND hwnd_ = nullptr;
+#endif
+};
+
+} // namespace pp::app

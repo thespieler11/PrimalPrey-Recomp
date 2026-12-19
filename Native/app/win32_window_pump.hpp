@@ -76,6 +76,7 @@ public:
         const RawMouseRegistrationOptions& options = RawMouseRegistrationOptions{}) noexcept {
         if (registerRawMouseDevice(hwnd, true, options)) {
             rawMouseAttached_ = true;
+            accumulator_.setRawMousePreferred(true);
             return true;
         }
         return false;
@@ -84,11 +85,13 @@ public:
     // Unregisters raw mouse WM_INPUT delivery and clears attached state.
     bool detachRawMouse() noexcept {
         if (!rawMouseAttached_) {
+            accumulator_.setRawMousePreferred(false);
             return true;
         }
         const bool ok = unregisterRawMouseDevice();
         if (ok) {
             rawMouseAttached_ = false;
+            accumulator_.setRawMousePreferred(false);
         }
         return ok;
     }
