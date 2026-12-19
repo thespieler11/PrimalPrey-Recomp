@@ -1230,6 +1230,13 @@ inline void fnv1aMixU8(std::uint64_t& hash, std::uint8_t v) noexcept {
     fnv1aMixBytes(hash, &v, sizeof(v));
 }
 
+inline void fnv1aMixString(std::uint64_t& hash, std::string_view s) noexcept {
+    fnv1aMixU64(hash, static_cast<std::uint64_t>(s.size()));
+    if (!s.empty()) {
+        fnv1aMixBytes(hash, s.data(), s.size());
+    }
+}
+
 // Quantize floats to 1e-4 so minor FP formatting/rounding noise doesn't mask real drift,
 // while preserving strict sensitivity to visual state changes.
 inline void fnv1aMixFloatQ(std::uint64_t& hash, float v) noexcept {
@@ -1331,6 +1338,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixU64(qh, item.sortKey.value);
         detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(item.meshId));
         detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(item.materialId));
+        detail::fnv1aMixString(qh, item.materialStem);
         detail::fnv1aMixFloatQ(qh, item.cameraDistance);
         detail::fnv1aMixU8(qh, item.fogEnabled ? 1u : 0u);
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.alpha));
@@ -1358,6 +1366,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.celestialDraws.size()));
         for (const auto& c : submission.celestialDraws) {
             detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(c.type));
+            detail::fnv1aMixString(qh, c.textureStem);
             detail::fnv1aMixFloatQ(qh, c.elevationRad);
             detail::fnv1aMixFloatQ(qh, c.opacity);
             for (float d : c.direction) {
@@ -1369,6 +1378,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         const auto& w = *submission.weatherRender;
         detail::fnv1aMixU8(qh, 1u);
         detail::fnv1aMixU8(qh, w.active ? 1u : 0u);
+        detail::fnv1aMixString(qh, w.textureName);
         detail::fnv1aMixI32(qh, w.activeParticles);
         detail::fnv1aMixU8(qh, w.isSprite ? 1u : 0u);
         detail::fnv1aMixFloatQ(qh, w.boxSizeMeters);
@@ -1377,13 +1387,25 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixFloatQ(qh, w.textureScale);
         detail::fnv1aMixFloatQ(qh, w.minLengthMeters);
         detail::fnv1aMixFloatQ(qh, w.maxLengthMeters);
+        for (std::uint8_t ch : w.lineHeadRgb) {
+            detail::fnv1aMixU8(qh, ch);
+        }
+        detail::fnv1aMixU8(qh, w.lineHeadTint);
+        for (std::uint8_t ch : w.lineTailRgb) {
+            detail::fnv1aMixU8(qh, ch);
+        }
+        detail::fnv1aMixU8(qh, w.lineTailTint);
+        detail::fnv1aMixI32(qh, w.intensityRange);
         detail::fnv1aMixFloatQ(qh, w.driftXZ[0]);
         detail::fnv1aMixFloatQ(qh, w.driftXZ[1]);
+        detail::fnv1aMixFloatQ(qh, w.windVelocityXZ[0]);
+        detail::fnv1aMixFloatQ(qh, w.windVelocityXZ[1]);
         detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[0]);
         detail::fnv1aMixFloatQ(qh, w.streakSlopeXZ[1]);
         detail::fnv1aMixU8(qh, w.wetSurface ? 1u : 0u);
         detail::fnv1aMixFloatQ(qh, w.lightningFlash);
         detail::fnv1aMixU8(qh, w.lightningActive ? 1u : 0u);
+        detail::fnv1aMixString(qh, w.lightningModelName);
     }
 
     std::uint64_t ch = kFnvOffset;
@@ -1616,6 +1638,7 @@ struct SubmissionInvariantReport {
             !std::isfinite(w.textureScale) || w.textureScale < 0.0f ||
             !std::isfinite(w.minLengthMeters) || w.minLengthMeters < 0.0f ||
             !std::isfinite(w.maxLengthMeters) || w.maxLengthMeters < w.minLengthMeters ||
+            w.intensityRange < 0 ||
             !std::isfinite(w.driftXZ[0]) || !std::isfinite(w.driftXZ[1]) ||
             !std::isfinite(w.windVelocityXZ[0]) || !std::isfinite(w.windVelocityXZ[1]) ||
             !std::isfinite(w.streakSlopeXZ[0]) || !std::isfinite(w.streakSlopeXZ[1]) ||

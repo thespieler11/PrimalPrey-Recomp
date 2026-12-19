@@ -8212,6 +8212,11 @@ void testValidateVisualSubmissionSynthetic() {
         check(validateVisualSubmission(badFlashRange).has(SubmissionInvariantIssue::InvalidWeatherRender),
               "detects out-of-range weatherRender.lightningFlash");
 
+        VisualDrawSubmission badIntensityRange = valid;
+        badIntensityRange.weatherRender->intensityRange = -1;
+        check(validateVisualSubmission(badIntensityRange).has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects negative weatherRender.intensityRange");
+
         const VisualSubmissionDigest baseDigest = computeSubmissionDigest(valid);
         VisualDrawSubmission weatherDrift = valid;
         weatherDrift.weatherRender->driftXZ[0] += 0.5f;
@@ -8227,6 +8232,44 @@ void testValidateVisualSubmissionSynthetic() {
         weatherFlash.weatherRender->lightningFlash = 0.5f;
         check(!(computeSubmissionDigest(weatherFlash) == baseDigest),
               "computeSubmissionDigest detects weatherRender.lightningFlash drift");
+
+        VisualDrawSubmission weatherTex = valid;
+        weatherTex.weatherRender->textureName = "snow_flake";
+        check(!(computeSubmissionDigest(weatherTex) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.textureName drift");
+
+        VisualDrawSubmission weatherLineRgb = valid;
+        weatherLineRgb.weatherRender->lineHeadRgb[0] = 200u;
+        check(!(computeSubmissionDigest(weatherLineRgb) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.lineHeadRgb drift");
+
+        VisualDrawSubmission weatherWind = valid;
+        weatherWind.weatherRender->windVelocityXZ[1] += 1.25f;
+        check(!(computeSubmissionDigest(weatherWind) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.windVelocityXZ drift");
+
+        VisualDrawSubmission weatherIntensity = valid;
+        weatherIntensity.weatherRender->intensityRange = 16;
+        check(!(computeSubmissionDigest(weatherIntensity) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.intensityRange drift");
+
+        VisualDrawSubmission weatherBoltModel = valid;
+        weatherBoltModel.weatherRender->lightningModelName = "bolt_variant";
+        check(!(computeSubmissionDigest(weatherBoltModel) == baseDigest),
+              "computeSubmissionDigest detects weatherRender.lightningModelName drift");
+
+        if (!valid.sortedItems.empty()) {
+            VisualDrawSubmission itemMat = valid;
+            itemMat.sortedItems[0].materialStem = "no_fog_alt";
+            check(!(computeSubmissionDigest(itemMat) == baseDigest),
+                  "computeSubmissionDigest detects item.materialStem drift");
+        }
+        if (!valid.celestialDraws.empty()) {
+            VisualDrawSubmission celTex = valid;
+            celTex.celestialDraws[0].textureStem = "Sun2";
+            check(!(computeSubmissionDigest(celTex) == baseDigest),
+                  "computeSubmissionDigest detects celestialDraws.textureStem drift");
+        }
     }
     // 10. StateDiffStatsMismatch (global and per-pass)
     {

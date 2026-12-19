@@ -1115,7 +1115,10 @@ inline VisualDrawSubmission buildZoneSubmission(
     float claimPortalDistance = 15.0f) {
     const VisualFrameState frame =
         buildVisualFrameState(session.rig.lastFrame.sky, session.rig.water, session.rig.anim);
-    const WeatherRenderDesc weatherRender = evaluateSessionWeatherRender(session);
+    WeatherSimulationState weatherState = session.rig.sky.weather;
+    weatherState.wind = wind;
+    const WeatherRenderDesc weatherRender = buildWeatherRenderDesc(
+        weatherState, session.rig.sky.activeWeatherSpec, session.weatherProfile);
     return detail::buildZoneSubmission(
         session, frame, weatherRender, wind.speedMps,
         extraMaterialStems, floraInstances, cameraPos,
