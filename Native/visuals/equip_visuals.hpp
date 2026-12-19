@@ -313,15 +313,17 @@ inline std::size_t submitEquipVisual(RenderDrawBatcher& batcher,
                                      float cameraDistance,
                                      std::uint32_t& nextMeshId) {
     std::size_t submitted = 0u;
+    const float safeCameraDistance =
+        (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 1.0f;
     if (!binding.worldModelStem.empty()) {
         const std::string_view worldMat =
             (binding.objectName == "MappingDevice") ? "tsu" : "bark";
-        batcher.submitAuto(cache, worldMat, nextMeshId++, 500u, cameraDistance);
+        batcher.submitAuto(cache, worldMat, nextMeshId++, 500u, safeCameraDistance);
         ++submitted;
     }
     if (includeBeam && !binding.beamModelStem.empty()) {
         batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog", nextMeshId++, 501u,
-                       cameraDistance);
+                       safeCameraDistance);
         ++submitted;
     }
     return submitted;
@@ -1513,13 +1515,15 @@ struct TsuVisualState {
         if (!active) {
             return;
         }
+        const float safeCameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 1.0f;
         if (hologramVisible) {
             batcher.submit(VisualDrawPass::WorldAlphaBlend,
                            cache,
                            "no_fog",
                            meshIdBase,
                            0u,
-                           cameraDistance);
+                           safeCameraDistance);
         }
         batcher.submit(VisualDrawPass::Overlay,
                        cache,
@@ -1713,21 +1717,23 @@ struct EquipVisualRig {
                                float cameraDistance = 1.0f,
                                float opticsIntensity01 = 1.0f) const {
         std::size_t submitted = 0u;
+        const float safeCameraDistance =
+            (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 1.0f;
         if (callBox.beamVisible) {
             batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
-                           nextMeshId++, 501u, cameraDistance);
+                           nextMeshId++, 501u, safeCameraDistance);
             ++submitted;
         }
         if (tsu.active) {
             const std::uint32_t base = nextMeshId;
-            tsu.submitTo(batcher, cache, base, cameraDistance);
+            tsu.submitTo(batcher, cache, base, safeCameraDistance);
             const std::uint32_t tsuCount = tsu.hologramVisible ? 2u : 1u;
             nextMeshId += tsuCount;
             submitted += tsuCount;
         }
         if (shrinkArc.arcActive) {
             batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
-                           nextMeshId++, 502u, cameraDistance);
+                           nextMeshId++, 502u, safeCameraDistance);
             ++submitted;
         }
         const OpticsOverlayKind optic = activeOptic();

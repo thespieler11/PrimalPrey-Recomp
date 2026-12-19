@@ -260,12 +260,14 @@ inline bool submitModelByStem(RenderDrawBatcher& batcher,
     if (route.category == ModelVisualCategory::Unknown) {
         return false;
     }
+    const float safeCameraDistance =
+        (std::isfinite(cameraDistance) && cameraDistance >= 0.0f) ? cameraDistance : 0.0f;
     batcher.submit(route.pass,
                    cache,
                    route.materialStem,
                    meshId,
                    materialId,
-                   cameraDistance);
+                   safeCameraDistance);
     return true;
 }
 

@@ -10933,6 +10933,77 @@ void testWeatherBatchDistAndRigWindSanitizationSynthetic() {
           "stepAndSubmitFullScene with sanitized bad wind passes invariants");
 }
 
+void testEquipAndModelCameraDistanceSanitizationSynthetic() {
+    using namespace pp::visuals;
+
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+
+    VisualMaterialCache cache{};
+    cache.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("tsu", "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    cache.loadFromSss("crosshair",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+
+    // 1. submitEquipVisual falls back non-finite / negative cameraDistance to 1.0f.
+    const EquipAssetBinding* callBoxBinding = resolveEquipAssetBinding("CallBox");
+    check(callBoxBinding != nullptr, "resolveEquipAssetBinding finds CallBox");
+    if (callBoxBinding) {
+        RenderDrawBatcher bNeg{};
+        std::uint32_t nextId = 1u;
+        const std::size_t count = submitEquipVisual(bNeg, cache, *callBoxBinding, true, -5.0f, nextId);
+        check(count == 2u && bNeg.items.size() == 2u, "submitEquipVisual emits world and beam");
+        for (const auto& item : bNeg.items) {
+            check(approx(item.cameraDistance, 1.0f),
+                  "submitEquipVisual falls back negative cameraDistance to 1.0f");
+        }
+
+        RenderDrawBatcher bNan{};
+        nextId = 10u;
+        submitEquipVisual(bNan, cache, *callBoxBinding, true, qnan, nextId);
+        for (const auto& item : bNan.items) {
+            check(approx(item.cameraDistance, 1.0f),
+                  "submitEquipVisual falls back NaN cameraDistance to 1.0f");
+        }
+    }
+
+    // 2. TsuVisualState::submitTo falls back non-finite / negative cameraDistance to 1.0f.
+    TsuVisualState tsu{};
+    tsu.setActive(true);
+    RenderDrawBatcher tsuBatch{};
+    tsu.submitTo(tsuBatch, cache, 20u, pinf);
+    check(tsuBatch.items.size() == 2u &&
+              approx(tsuBatch.items[0].cameraDistance, 1.0f),
+          "TsuVisualState::submitTo falls back Inf cameraDistance to 1.0f");
+
+    // 3. EquipVisualRig::submitActiveTo falls back non-finite / negative cameraDistance to 1.0f.
+    EquipVisualRig rig{};
+    rig.callBox.beginCall("TRex");
+    rig.shrinkArc.arcActive = true;
+    RenderDrawBatcher rigBatch{};
+    std::uint32_t rigNextId = 30u;
+    const std::size_t rigCount = rig.submitActiveTo(rigBatch, cache, rigNextId, -12.0f, 1.0f);
+    check(rigCount == 2u && rigBatch.items.size() == 2u,
+          "EquipVisualRig::submitActiveTo emits CallBox beam and shrink arc");
+    for (const auto& item : rigBatch.items) {
+        check(approx(item.cameraDistance, 1.0f),
+              "EquipVisualRig::submitActiveTo falls back negative cameraDistance to 1.0f");
+    }
+
+    // 4. submitModelByStem falls back non-finite / negative cameraDistance to 0.0f.
+    RenderDrawBatcher modelBatch{};
+    check(submitModelByStem(modelBatch, cache, "t_rex.SSM", 40u, -3.5f),
+          "submitModelByStem routes t_rex.SSM");
+    check(submitModelByStem(modelBatch, cache, "t_rex.SSM", 41u, qnan),
+          "submitModelByStem routes t_rex.SSM with NaN distance");
+    check(modelBatch.items.size() == 2u &&
+              approx(modelBatch.items[0].cameraDistance, 0.0f) &&
+              approx(modelBatch.items[1].cameraDistance, 0.0f),
+          "submitModelByStem falls back negative/NaN cameraDistance to 0.0f");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11064,6 +11135,7 @@ int main(int argc, char** argv) {
         testWindCloudWaterAndAnimSanitizationSynthetic();
         testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic();
         testWeatherBatchDistAndRigWindSanitizationSynthetic();
+        testEquipAndModelCameraDistanceSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
