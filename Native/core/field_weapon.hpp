@@ -398,14 +398,37 @@ inline constexpr float kTranqRifleInitOffset3C = -4.0f;
 // Query order matches the original binary:
 //   1. "zoomfov" -> returns [this+0x19c] (before auto-unzoom)
 //   2. "zoomed"  -> returns [this+0x1a0] (before auto-unzoom)
-//   3. (SDWRail only, 0x00463EEE..0x00463F1B) "use" -> flags rail use check
-//      (0x0046410B -> 0x00463950) and falls through to auto-unzoom
+//   3. (SDWRail only, 0x00463EEE..0x00463F1B) "use" -> invokes SDWRail::canFire()
+//      (0x0046410B) and if true invokes SDWRail::fire() (0x00463950, allocates
+//      0x1c4-byte projectile via 0x464190 at player pos + eyeHeight(0), registers
+//      via 0x413875(proj, 1, -1)), then falls through to auto-unzoom
 //   4. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
 //   5. "loadscope" -> sets [this+0x198] = 1, returns 1
 //   6. "usescope"  -> returns 0 immediately if [this+0x198] == 0; else toggles
 //                     [this+0x1a0] (1 -> 0, otherwise -> 1) and falls through to
 //                     base equipment vtable[2] (0x461156)
 //                     (0x00463F9B..0x0046403F, 0x00465168..0x0046520C, 0x00466DAB..0x00466E4F)
+struct RailFireGateState {
+    std::int32_t fireMode = 0;       // [this+0x174] (== 1 bypasses [0x138]/[0x12c] check)
+    float cooldownElapsed = 0.0f;    // [this+0x144]
+    float fireInterval = 0.0f;       // [this+0x13c]
+    float secondaryValue = 0.0f;     // [this+0x138]
+    float secondaryThreshold = 0.0f; // [this+0x12c]
+};
+
+// PrimalPrey.exe SDWRail::canFire() (0x0046410B..0x00464183):
+//   if [this+0x174] == 1: return !([this+0x144] < [this+0x13c])
+//   else:                 return !([this+0x144] < [this+0x13c]) && !([this+0x138] < [this+0x12c])
+inline bool canFireRailgun(const RailFireGateState& gate) noexcept {
+    if (gate.cooldownElapsed < gate.fireInterval) {
+        return false;
+    }
+    if (gate.fireMode != 1 && gate.secondaryValue < gate.secondaryThreshold) {
+        return false;
+    }
+    return true;
+}
+
 struct ScopedWeaponState {
     std::int16_t actorState = 0;   // [this+0x80]
     std::int32_t scopeLoaded = 0;  // [this+0x198]

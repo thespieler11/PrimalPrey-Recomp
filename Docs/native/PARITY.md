@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Port `SDWRail::canFire` `0x0046410B`, document `SDWRail::fire` `0x00463950`, and resolve `0030-Blood.stx` vs `0047-Blood.stx`)
+- **Original binary evidence (`_local_disasm/helium_extra16.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDWRail::canFire()` (`0x0046410B..0x00464183`): when `[this+0x174] == 1`, returns `!([this+0x144] < [this+0x13c])`; otherwise also requires `!([this+0x138] < [this+0x12c])`.
+  - `SDWRail::fire()` (`0x00463950..0x00463A90`): allocates a `0x1c4`-byte rail projectile via `operator new(0x1c4)` + `0x464190` ctor, places it at `player->pos + vec3(0, player->eyeHeight(0), 0)` with the player's aim orientation, and registers it via `0x413875(proj, 1, -1)`.
+- **Data evidence (`Dino.cat` + STX corpus order in `H:\PP-scratch\native\verify-1215\stx\`):**
+  - `Dino.cat` `0x6F65`: `Markings\Blood` (`Markings-Blood--24-0`) -> `2d art\Overlays\Blood.stx`.
+  - `Dino.cat` `0x1196E`: `MiscTextures\Blood` -> `2d art\Particles\Blood.stx`.
+  - STX corpus order matches directory order: `0030-Blood.stx`..`0046-ripple.stx` = `2d art\Overlays\` (so `0030-Blood.stx`, 4x4, 1 mip, is `Markings\Blood`); `0047-Blood.stx`..`0054-Water.stx` = `2d art\Particles\` (so `0047-Blood.stx`, 64x64, 5 mips, is `MiscTextures\Blood`).
+- **Changed:**
+  - `Native/core/field_weapon.hpp`: added `RailFireGateState` and `canFireRailgun()`, and documented `SDWRail::canFire()` (`0x0046410B`) and `SDWRail::fire()` (`0x00463950`) on `queryScopedWeaponCommand`.
+  - `Native/renderer/zone_capture.cpp`: updated the `blood.stx` binding comment with the verified `Dino.cat` (`0x6F65` / `0x1196E`) and STX corpus ordering proof (`0030-Blood.stx`).
+  - `Native/tests/field_runtime_tests.cpp`: added assertions verifying `pp::canFireRailgun()` for both `fireMode == 1` and `fireMode != 1`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3232` (`x64 Release build`): `Exit=0`, `25.72s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3233` (`x64 Release test`): `Exit=0`, `21.88s` (`21.40s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3234` (`Win32 Release build`): `Exit=0`, `9.72s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3235` (`Win32 Release test`): `Exit=0`, `1.15s` (`1.07s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** `SDWRail` projectile ctor `0x464190` and registration `0x413875`; semantic names of `SDWRail` fields `[0x12c]`, `[0x138]`, `[0x13c]`, `[0x144]`, `[0x174]`; real-map offscreen capture for decal SRVs (`blood_drop_srv_loaded=1`, `footprint_srv_loaded=1`, `footprint_species_srvs=8`, `hunter_footprint_srv_loaded=1`); `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Wire `SDENightVision` per-frame `vtable[135]/[136]` handle reconciliation into `FieldBridge` and `zone_capture`)
 - **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision::vtable[13]` (`0x0044291D..0x004429DD`, `vt=0x005C1C24`): allocates handle via `SD3D6Parser::vtable[135]` (`+0x21c`, `0x005131F0`) into `[this+0x198]` when inactive, and releases `[this+0x198]` via `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) when active.

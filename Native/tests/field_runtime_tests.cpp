@@ -4985,6 +4985,24 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!qRifleUse.handled && !qRifleUse.invokeRailUse && !qRifleUse.autoUnzoomed);
         FR_REQUIRE(sw.zoomed == 1);
 
+        // SDWRail::canFire() (0x0046410B): mode==1 checks [0x144]>=[0x13c] only;
+        // mode!=1 also checks [0x138]>=[0x12c].
+        pp::RailFireGateState railGate{};
+        railGate.fireMode = 1;
+        railGate.cooldownElapsed = 0.49f;
+        railGate.fireInterval = 0.50f;
+        railGate.secondaryValue = 0.0f;
+        railGate.secondaryThreshold = 10.0f;
+        FR_REQUIRE(!pp::canFireRailgun(railGate));
+        railGate.cooldownElapsed = 0.50f;
+        FR_REQUIRE(pp::canFireRailgun(railGate));
+        railGate.fireMode = 0;
+        FR_REQUIRE(!pp::canFireRailgun(railGate));
+        railGate.secondaryValue = 9.9f;
+        FR_REQUIRE(!pp::canFireRailgun(railGate));
+        railGate.secondaryValue = 10.0f;
+        FR_REQUIRE(pp::canFireRailgun(railGate));
+
         // Reclaimer::vtable[2]: increments count, clears first matching slot, returns true.
         std::int32_t multiCount = 2;
         std::array<std::uintptr_t, pp::kReclaimerMultiSlotCount> slots = {0x100u, 0x200u, 0x200u};

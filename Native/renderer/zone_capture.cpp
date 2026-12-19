@@ -12693,9 +12693,12 @@ int main(int argc, char** argv) {
                               << "/" << pp::kRailTrailFrameCount << "\n";
 
                     // Bind blood-drop decal STX SRV (exe 0x004500F7..0x00450254 references
-                    // "Markings-Blood--24-0" via decal spawner 0x0046DF34; corpus selection
-                    // picks the first valid "blood.stx" until Dino.cat disambiguates
-                    // 0030-Blood.stx vs 0047-Blood.stx).
+                    // "Markings-Blood--24-0" via decal spawner 0x0046DF34).
+                    // Verified against Dino.cat:
+                    //   - 0x6F65  Markings\Blood     -> 2d art\Overlays\Blood.stx (0030-Blood.stx, 4x4, 1 mip)
+                    //   - 0x1196E MiscTextures\Blood -> 2d art\Particles\Blood.stx (0047-Blood.stx, 64x64, 5 mips)
+                    // STX corpus ordering matches directory order (0030..0046 = Overlays, 0047..0054 = Particles),
+                    // so prefer 0030-Blood.stx / first valid "blood.stx" (4x4 overlay).
                     bool bloodDropSrvLoaded = false;
                     for (const StxCorpusEntry& stxEntry : corpus.entries) {
                         if (toLowerAscii(stxEntry.indexLabel) != "blood.stx") {
