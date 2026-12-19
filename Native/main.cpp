@@ -1111,6 +1111,12 @@ struct LiveGameApp {
             tickInput.weapon.focused = focused;
         }
 
+        if (visualsHook.hasBinding()) {
+            audioHudHook.setViewmodelState(
+                visualsHook.lastBinding().viewmodelTransform,
+                visualsHook.lastOutput().viewmodel.aiming);
+        }
+
         stepper.runFrame(
             rawDtSeconds,
             tickInput,
@@ -1280,14 +1286,15 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (app) {
                 app->focused = (LOWORD(wParam) != WA_INACTIVE);
                 app->walkDevice.setFocus(app->focused);
-                if (app->focused) {
-                    app->walkDevice.setCursorEngaged(true);
-                }
+                const bool engage = app->focused &&
+                                    app->stepper.phase() == GameLoopPhase::Playing &&
+                                    !app->stepper.isPaused();
+                app->walkDevice.setCursorEngaged(engage);
             }
             return 0;
         }
         case WM_MOUSEMOVE: {
-            if (app && app->stepper.phase() != GameLoopPhase::Playing) {
+            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                 if (auto* menu = app->menusSavesHook.menu()) {
                     pp::ui::LiveMenuInputEvent mev{};
                     mev.hasMousePos = true;
@@ -1303,7 +1310,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return DefWindowProcW(hwnd, msg, wParam, lParam);
         }
         case WM_LBUTTONDOWN: {
-            if (app && app->stepper.phase() != GameLoopPhase::Playing) {
+            if (app && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                 if (auto* menu = app->menusSavesHook.menu()) {
                     pp::ui::LiveMenuInputEvent mev{};
                     mev.hasMousePos = true;
@@ -1318,8 +1325,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         (void)menu->finishHuntLoad();
                     }
                     if (res.launchedHunt || menu->isInLiveHunt()) {
+                        app->stepper.setPaused(false);
                         app->stepper.setPhase(GameLoopPhase::Playing);
                         app->walkDevice.setCursorEngaged(true);
+                    } else if (res.returnedToMenu) {
+                        app->stepper.setPaused(false);
+                        app->stepper.setPhase(GameLoopPhase::Menu);
+                        app->walkDevice.setCursorEngaged(false);
                     } else if (res.exitedApp) {
                         app->running = false;
                         PostQuitMessage(0);
@@ -1333,15 +1345,24 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_KEYUP: {
             if (app) {
                 const bool isDown = (msg == WM_KEYDOWN);
-                if (isDown && wParam == 'P') {
-                    app->stepper.setPaused(!app->stepper.isPaused());
+                if (isDown && wParam == 'P' &&
+                    (app->stepper.phase() == GameLoopPhase::Playing || app->stepper.isPaused())) {
+                    const bool nextPaused = !app->stepper.isPaused();
+                    app->stepper.setPaused(nextPaused);
+                    app->walkDevice.setCursorEngaged(!nextPaused);
                     return 0;
                 }
-                if (isDown && app->stepper.phase() != GameLoopPhase::Playing) {
+                if (isDown && wParam == VK_ESCAPE &&
+                    app->stepper.phase() == GameLoopPhase::Playing && !app->stepper.isPaused()) {
+                    app->stepper.setPaused(true);
+                    app->walkDevice.setCursorEngaged(false);
+                    return 0;
+                }
+                if (isDown && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
                     if (auto* menu = app->menusSavesHook.menu()) {
                         pp::ui::LiveMenuInputEvent mev{};
                         if (wParam == VK_UP || wParam == 'W') mev.moveUp = true;
-                        else if (wParam == VK_DOWN || wParam == 'S') mev.moveDown = true;
+                        else if (wParam == VK_DOWN || wParam == 'S' || wParam == VK_TAB) mev.moveDown = true;
                         else if (wParam == VK_LEFT || wParam == 'A') mev.moveLeft = true;
                         else if (wParam == VK_RIGHT || wParam == 'D') mev.moveRight = true;
                         else if (wParam == VK_RETURN || wParam == VK_SPACE) mev.confirm = true;
@@ -1356,8 +1377,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 (void)menu->finishHuntLoad();
                             }
                             if (res.launchedHunt || menu->isInLiveHunt()) {
+                                app->stepper.setPaused(false);
                                 app->stepper.setPhase(GameLoopPhase::Playing);
                                 app->walkDevice.setCursorEngaged(true);
+                            } else if (res.returnedToMenu) {
+                                app->stepper.setPaused(false);
+                                app->stepper.setPhase(GameLoopPhase::Menu);
+                                app->walkDevice.setCursorEngaged(false);
                             } else if (res.exitedApp) {
                                 app->running = false;
                                 PostQuitMessage(0);
@@ -1523,6 +1549,15 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
         return 1;
     }
 
+    // Seed a default hunter profile in the sandbox so interactive players can click
+    // straight through Main Menu -> Hunter -> Mission -> Live Hunt without typing a name.
+    if (auto* menu = app.menusSavesHook.menu()) {
+        if (menu->openProfileSelect()) {
+            (void)menu->createAndSelectProfile("Hunter");
+            (void)menu->returnToMainMenu();
+        }
+    }
+
     RAWINPUTDEVICE rid[1]{};
     rid[0].usUsagePage = 0x01;
     rid[0].usUsage = 0x02;
@@ -1530,7 +1565,7 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     rid[0].hwndTarget = hwnd;
     RegisterRawInputDevices(rid, 1u, sizeof(rid[0]));
     app.walkDevice.setFocus(true);
-    app.walkDevice.setCursorEngaged(true);
+    app.walkDevice.setCursorEngaged(app.stepper.phase() == GameLoopPhase::Playing);
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
 

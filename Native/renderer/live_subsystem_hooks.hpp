@@ -284,13 +284,21 @@ inline pp::hud::HudOverlayDrawList buildHudDrawListFromUi(const pp::ui::UiDrawLi
 
     std::int32_t layer = 100;
     for (const pp::ui::UiDrawPrimitive& p : ui.primitives) {
-        const auto fill = uiColorToHud(p.color);
+        auto fill = uiColorToHud(p.color);
         const auto border = uiColorToHud(p.borderColor);
+        const bool isFullScreenBackdrop =
+            p.rect.w >= out.viewportWidth * 0.98f &&
+            p.rect.h >= out.viewportHeight * 0.98f;
         const float borderThickness = (p.focused || p.hovered) ? 2.0f : 1.0f;
         switch (p.kind) {
             case pp::ui::UiPrimitiveKind::FilledRect:
+                if (isFullScreenBackdrop) {
+                    // Keep full-screen menu backdrop translucent so the live 3D world
+                    // stays visible behind the menu chrome.
+                    fill.a = std::min(fill.a, 0.58f);
+                }
                 pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, fill, layer);
-                if (border.a > 0.0f) {
+                if (!isFullScreenBackdrop && border.a > 0.0f) {
                     pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, borderThickness, border, layer + 1);
                 }
                 break;
@@ -320,12 +328,15 @@ inline pp::hud::HudOverlayDrawList buildHudDrawListFromUi(const pp::ui::UiDrawLi
                 break;
             }
             case pp::ui::UiPrimitiveKind::ImageQuad: {
+                const float imgAlpha = isFullScreenBackdrop
+                    ? std::min(0.28f, fill.a)
+                    : std::min(0.65f, fill.a);
                 const pp::hud::HudOverlayColor imgCol{
                     fill.r * 0.55f, fill.g * 0.60f, fill.b * 0.55f,
-                    std::min(0.65f, fill.a),
+                    imgAlpha,
                 };
                 pushUiQuad(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, imgCol, layer);
-                if (border.a > 0.0f) {
+                if (!isFullScreenBackdrop && border.a > 0.0f) {
                     pushUiBorder(out, p.rect.x, p.rect.y, p.rect.w, p.rect.h, 1.0f, border, layer + 1);
                 }
                 break;
@@ -337,6 +348,55 @@ inline pp::hud::HudOverlayDrawList buildHudDrawListFromUi(const pp::ui::UiDrawLi
         layer += 4;
     }
     return out;
+}
+
+inline void appendFirstPersonViewmodelQuads(
+    pp::hud::HudOverlayDrawList& out,
+    const pp::visuals::LiveViewmodelTransform& vm,
+    bool aiming) {
+    const float vw = (out.viewportWidth > 0.0f) ? out.viewportWidth : 1280.0f;
+    const float vh = (out.viewportHeight > 0.0f) ? out.viewportHeight : 720.0f;
+    const float scale = std::min(vw / 1280.0f, vh / 720.0f);
+    if (scale <= 0.0f) {
+        return;
+    }
+
+    // Sway, recoil, reload dip, and ADS shift mapped into screen space.
+    const float swayX = std::clamp(vm.offsetLocal[0], -0.25f, 0.25f) * 320.0f * scale;
+    const float bobY = std::clamp(-vm.offsetLocal[1], -0.25f, 0.25f) * 320.0f * scale;
+    const float recoilKickY = std::clamp(-vm.pitchRad, -0.30f, 0.30f) * 180.0f * scale;
+    const float recoilKickX = std::clamp(vm.offsetLocal[2], -0.25f, 0.25f) * 120.0f * scale;
+
+    const float baseX = (aiming ? (vw * 0.50f) : (vw * 0.71f)) + swayX + recoilKickX;
+    const float baseY = (aiming ? (vh * 0.69f) : (vh * 0.74f)) + bobY + recoilKickY;
+
+    const pp::hud::HudOverlayColor stockDark{0.26f, 0.16f, 0.09f, 0.98f};
+    const pp::hud::HudOverlayColor stockHi{0.39f, 0.24f, 0.13f, 0.98f};
+    const pp::hud::HudOverlayColor steelDark{0.14f, 0.16f, 0.18f, 0.98f};
+    const pp::hud::HudOverlayColor steelMid{0.24f, 0.27f, 0.30f, 0.98f};
+    const pp::hud::HudOverlayColor steelHi{0.42f, 0.46f, 0.50f, 0.96f};
+    const pp::hud::HudOverlayColor brassAccent{0.72f, 0.58f, 0.24f, 0.96f};
+
+    constexpr std::int32_t kBaseLayer = 10;
+    // Buttstock sloping down-right
+    pushUiQuad(out, baseX + 58.0f * scale, baseY + 56.0f * scale, 180.0f * scale, 96.0f * scale, stockDark, kBaseLayer);
+    pushUiQuad(out, baseX + 64.0f * scale, baseY + 58.0f * scale, 168.0f * scale, 22.0f * scale, stockHi, kBaseLayer + 1);
+    // Forend / handguard
+    pushUiQuad(out, baseX - 96.0f * scale, baseY + 26.0f * scale, 128.0f * scale, 34.0f * scale, stockDark, kBaseLayer + 2);
+    pushUiQuad(out, baseX - 92.0f * scale, baseY + 28.0f * scale, 120.0f * scale, 10.0f * scale, stockHi, kBaseLayer + 3);
+    // Receiver body
+    pushUiQuad(out, baseX - 24.0f * scale, baseY + 12.0f * scale, 118.0f * scale, 48.0f * scale, steelDark, kBaseLayer + 4);
+    pushUiQuad(out, baseX - 18.0f * scale, baseY + 16.0f * scale, 106.0f * scale, 12.0f * scale, steelMid, kBaseLayer + 5);
+    pushUiQuad(out, baseX + 22.0f * scale, baseY + 20.0f * scale, 24.0f * scale, 8.0f * scale, brassAccent, kBaseLayer + 6);
+    // Scope rail & optic tube
+    pushUiQuad(out, baseX - 12.0f * scale, baseY - 4.0f * scale, 82.0f * scale, 16.0f * scale, steelDark, kBaseLayer + 7);
+    pushUiQuad(out, baseX - 28.0f * scale, baseY - 22.0f * scale, 116.0f * scale, 22.0f * scale, steelMid, kBaseLayer + 8);
+    pushUiQuad(out, baseX - 24.0f * scale, baseY - 19.0f * scale, 108.0f * scale, 5.0f * scale, steelHi, kBaseLayer + 9);
+    // Barrel extending toward screen center
+    pushUiQuad(out, baseX - 168.0f * scale, baseY + 16.0f * scale, 148.0f * scale, 14.0f * scale, steelDark, kBaseLayer + 10);
+    pushUiQuad(out, baseX - 166.0f * scale, baseY + 18.0f * scale, 144.0f * scale, 4.0f * scale, steelHi, kBaseLayer + 11);
+    // Front sight post
+    pushUiQuad(out, baseX - 164.0f * scale, baseY + 6.0f * scale, 8.0f * scale, 12.0f * scale, steelMid, kBaseLayer + 12);
 }
 
 } // namespace detail
@@ -624,6 +684,11 @@ public:
     void setUseWasapiIfAvailable(bool enable) noexcept { useWasapi_ = enable; }
     void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
     void setRenderTextGlyphs(bool enable) noexcept { renderTextGlyphs_ = enable; }
+    void setViewmodelState(const pp::visuals::LiveViewmodelTransform& vm, bool aiming) noexcept {
+        viewmodelTransform_ = vm;
+        viewmodelAiming_ = aiming;
+        hasViewmodel_ = true;
+    }
 
     bool onInit(const GameLoopFrameContext& ctx) override {
         pp::audio::LiveAudioHudConfig cfg{};
@@ -650,6 +715,7 @@ public:
         overlayQuadsEmitted_ = 0u;
         audioCuesDispatched_ = 0u;
         overlayDrawsSubmitted_ = 0u;
+        viewmodelDrawsSubmitted_ = 0u;
         return true;
     }
 
@@ -690,16 +756,22 @@ public:
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
             ctx.viewportWidth > 0u &&
-            ctx.viewportHeight > 0u &&
-            !lastResult_.overlay.quads.empty()) {
+            ctx.viewportHeight > 0u) {
             auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
             auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
-            if (SUCCEEDED(hudOverlay_.draw(
-                    *submitter,
-                    rtv,
-                    static_cast<float>(ctx.viewportWidth),
-                    static_cast<float>(ctx.viewportHeight),
-                    lastResult_.overlay))) {
+            const float vw = static_cast<float>(ctx.viewportWidth);
+            const float vh = static_cast<float>(ctx.viewportHeight);
+            if (hasViewmodel_) {
+                pp::hud::HudOverlayDrawList vmDl{};
+                vmDl.viewportWidth = vw;
+                vmDl.viewportHeight = vh;
+                detail::appendFirstPersonViewmodelQuads(vmDl, viewmodelTransform_, viewmodelAiming_);
+                if (!vmDl.quads.empty() && SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, vmDl))) {
+                    ++viewmodelDrawsSubmitted_;
+                }
+            }
+            if (!lastResult_.overlay.quads.empty() &&
+                SUCCEEDED(hudOverlay_.draw(*submitter, rtv, vw, vh, lastResult_.overlay))) {
                 ++overlayDrawsSubmitted_;
             }
         }
@@ -738,6 +810,7 @@ public:
     std::uint64_t overlayQuadsEmitted() const noexcept { return overlayQuadsEmitted_; }
     std::uint64_t audioCuesDispatched() const noexcept { return audioCuesDispatched_; }
     std::uint64_t overlayDrawsSubmitted() const noexcept { return overlayDrawsSubmitted_; }
+    std::uint64_t viewmodelDrawsSubmitted() const noexcept { return viewmodelDrawsSubmitted_; }
 
 private:
     std::unique_ptr<pp::audio::LiveAudioHudIntegration> audioHud_;
@@ -749,12 +822,16 @@ private:
     bool useWasapi_ = false;
     bool skipUntexturedTextQuads_ = true;
     bool renderTextGlyphs_ = true;
+    pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
+    bool viewmodelAiming_ = false;
+    bool hasViewmodel_ = false;
     bool initialized_ = false;
     bool hasResult_ = false;
     std::uint64_t framesStepped_ = 0u;
     std::uint64_t overlayQuadsEmitted_ = 0u;
     std::uint64_t audioCuesDispatched_ = 0u;
     std::uint64_t overlayDrawsSubmitted_ = 0u;
+    std::uint64_t viewmodelDrawsSubmitted_ = 0u;
 };
 
 } // namespace pp

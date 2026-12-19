@@ -697,6 +697,20 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(menusSavesHook.isMenuOverlayInitialized());
     GL_REQUIRE(menusSavesHook.lastMenuQuadCount() > 0u);
     GL_REQUIRE(menusSavesHook.menuDrawsSubmitted() >= 1u);
+    {
+        const pp::hud::HudOverlayDrawList menuHudDl =
+            pp::detail::buildHudDrawListFromUi(menusSavesHook.lastDrawList());
+        bool foundTranslucentBackdrop = false;
+        for (const auto& q : menuHudDl.quads) {
+            if (q.width >= menuHudDl.viewportWidth * 0.98f &&
+                q.height >= menuHudDl.viewportHeight * 0.98f &&
+                q.color.a < 0.95f) {
+                foundTranslucentBackdrop = true;
+                break;
+            }
+        }
+        GL_REQUIRE(foundTranslucentBackdrop);
+    }
     const std::uint64_t drawsAfterMainMenu = menusSavesHook.menuDrawsSubmitted();
 #endif
 
@@ -725,6 +739,11 @@ void testLiveSubsystemHooksFullRoute() {
     huntIn.focused = true;
     huntIn.weapon.fireHeld = true;
     for (int i = 0; i < 6; ++i) {
+        if (visualsHook.hasBinding()) {
+            audioHudHook.setViewmodelState(
+                visualsHook.lastBinding().viewmodelTransform,
+                visualsHook.lastOutput().viewmodel.aiming);
+        }
         (void)runOne(1.0 / 60.0, huntIn);
         huntIn.weapon.fireHeld = false;
     }
@@ -741,6 +760,7 @@ void testLiveSubsystemHooksFullRoute() {
     GL_REQUIRE(audioHudHook.overlayQuadsEmitted() > 0u);
 #if defined(_WIN32) && defined(_WIN64)
     GL_REQUIRE(audioHudHook.overlayDrawsSubmitted() >= 1u);
+    GL_REQUIRE(audioHudHook.viewmodelDrawsSubmitted() >= 1u);
 #endif
 
     // 4. Pause -> Resume
