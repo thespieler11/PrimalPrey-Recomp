@@ -165,6 +165,7 @@ public:
         integration_.syncNavigation();
         lastObservedScreen_ = integration_.currentScreen();
         desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
         hasDrawList_ = false;
         lastDrawList_ = UiDrawList{};
         rasterizerInitAttempted_ = false;
@@ -205,6 +206,8 @@ public:
         }
 
         const ScreenId prevScreen = lastObservedScreen_;
+        const pp::GameLoopPhase incomingPhase = ctx.phase;
+        bool inputChangedScreenOrOverlay = false;
         const float vw = static_cast<float>(viewportWidth_);
         const float vh = static_cast<float>(viewportHeight_);
 
@@ -214,8 +217,15 @@ public:
             ++inputEventsProcessed_;
 
             const ScreenId beforeScreen = integration_.currentScreen();
+            const bool beforePause = integration_.isPauseMenuOpen();
+            const bool beforeSettings = integration_.isSettingsOpen();
             const LiveMenuStepResult res = integration_.handleInput(ev, vw, vh);
             const ScreenId afterScreen = integration_.currentScreen();
+            if (afterScreen != beforeScreen ||
+                integration_.isPauseMenuOpen() != beforePause ||
+                integration_.isSettingsOpen() != beforeSettings) {
+                inputChangedScreenOrOverlay = true;
+            }
 
             if (res.launchedHunt ||
                 (afterScreen == ScreenId::Loading && beforeScreen != ScreenId::Loading)) {
@@ -246,8 +256,23 @@ public:
             clearPendingLaunchRequest();
         }
 
+        // Honor host-driven pause/resume transitions (e.g. stepper.setPaused(true/false))
+        // when no queued input event already changed screen/overlay state this frame.
+        if (!inputChangedScreenOrOverlay && incomingPhase != lastEmittedPhase_) {
+            if (incomingPhase == pp::GameLoopPhase::Paused &&
+                integration_.isInLiveHunt()) {
+                (void)integration_.openPauseMenu();
+            } else if (incomingPhase == pp::GameLoopPhase::Playing &&
+                       lastEmittedPhase_ == pp::GameLoopPhase::Paused &&
+                       integration_.isPauseMenuOpen() &&
+                       !integration_.isSettingsOpen()) {
+                (void)integration_.resumeHunt();
+            }
+        }
+
         desiredPhase_ = computeDesiredPhase();
         ctx.phase = desiredPhase_;
+        lastEmittedPhase_ = desiredPhase_;
 
         if (!integration_.isInLiveHunt()) {
             ctx.paused = true;
@@ -412,6 +437,7 @@ private:
     UiDrawList lastDrawList_{};
     bool hasDrawList_ = false;
     pp::GameLoopPhase desiredPhase_ = pp::GameLoopPhase::Menu;
+    pp::GameLoopPhase lastEmittedPhase_ = pp::GameLoopPhase::Menu;
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
     bool autoRenderD3D11_ = true;

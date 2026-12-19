@@ -19840,6 +19840,25 @@ void testMenusSavesGameLoopHook() {
     stepper.setPhase(hook.desiredPhase());
     pp::require(stepper.phase() == pp::GameLoopPhase::Playing, "confirm on PauseMenu must resume");
 
+    // Host-driven pause/resume (e.g. stepper.setPaused(true/false) from WM_KEYDOWN 'P' or smoke test).
+    stepper.setPaused(true);
+    const auto fHostPause = stepper.runFrame(1.0 / 60.0, activeInput, true, noopRender, noopPresent);
+    pp::require(fHostPause.phase == pp::GameLoopPhase::Paused && fHostPause.paused,
+                "host stepper.setPaused(true) must pause through hook");
+    pp::require(fHostPause.simStepsThisFrame == 0u,
+                "FieldRuntime must not step during host-driven pause");
+    pp::require(live.isPauseMenuOpen() && hook.hasDrawList() && hook.lastDrawList().pauseMenuOpen,
+                "host stepper.setPaused(true) must open and render PauseMenu");
+
+    stepper.setPaused(false);
+    const auto fHostResume = stepper.runFrame(1.0 / 60.0, pp::FieldTickInput{}, true, noopRender, noopPresent);
+    pp::require(fHostResume.phase == pp::GameLoopPhase::Playing && !fHostResume.paused,
+                "host stepper.setPaused(false) must resume through hook");
+    pp::require(!live.isPauseMenuOpen() && !hook.hasDrawList(),
+                "host stepper.setPaused(false) must close PauseMenu and clear overlay");
+    pp::require(fHostResume.simStepsThisFrame == 1u,
+                "FieldRuntime must resume stepping after host-driven unpause");
+
     pp::FieldTickInput extractInput{};
     extractInput.focused = true;
     extractInput.requestExtract = true;
