@@ -134,11 +134,23 @@ struct AudioSpatialGain {
 // (DSBCAPS_STATIC | DSBCAPS_CTRL3D | DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLVOLUME |
 // DSBCAPS_MUTE3DATMAXDISTANCE), so voices are hard-muted once dist >= maxDistance.
 inline constexpr std::uint32_t kOriginalSound3DBufferCaps = 0x000200b2u;
-inline constexpr std::uint32_t kOriginalSoundMaxDinoFootSounds = 4u; // 0x0044A4B6: cmp [ebp-0x18], 4
 
-// Caps dinosaur FootSound00..FootSound03 slot count per exe 0x0044A430..0x0044A5F7.
-inline constexpr std::size_t clampDinoFootSoundCount(std::size_t count) noexcept {
-    return count > kOriginalSoundMaxDinoFootSounds ? kOriginalSoundMaxDinoFootSounds : count;
+// Matches SSound 3D distance helper (exe 0x004C4AA9, called by 0x004C5A07):
+// returns kSoundDistanceFallback (10000.0f, 0x005C1F78) for invalid/non-finite deltas,
+// otherwise Euclidean 3D sqrt(dx^2 + dy^2 + dz^2) (0x004C4BAC..0x004C4BE8).
+inline float computeAudioDistance(const Point& sourcePosition,
+                                  const Point& listenerPosition) noexcept {
+    const float dx = sourcePosition.x - listenerPosition.x;
+    const float dy = sourcePosition.y - listenerPosition.y;
+    const float dz = sourcePosition.z - listenerPosition.z;
+    if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+        return kSoundDistanceFallback;
+    }
+    const float distSq = dx * dx + dy * dy + dz * dz;
+    if (!std::isfinite(distSq) || distSq < 0.0f) {
+        return kSoundDistanceFallback;
+    }
+    return (distSq > 0.0f) ? std::sqrt(distSq) : 0.0f;
 }
 
 inline AudioSpatialGain computeAudioSpatialGain(
@@ -153,12 +165,12 @@ inline AudioSpatialGain computeAudioSpatialGain(
     const float dx = sourcePosition.x - listener.position.x;
     const float dy = sourcePosition.y - listener.position.y;
     const float dz = sourcePosition.z - listener.position.z;
+    const float dist = computeAudioDistance(sourcePosition, listener.position);
     if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
         out.gain = 0.0f;
+        out.distance = dist;
         return out;
     }
-    const float distSq = dx * dx + dy * dy + dz * dz;
-    const float dist = (distSq > 0.0f) ? std::sqrt(distSq) : 0.0f;
     out.distance = dist;
 
     const float minD = (std::isfinite(params.minDistance) && params.minDistance > 0.0f)
@@ -382,13 +394,7 @@ public:
         }
 
         if (distanceCullEnabled_ && isVoiceSpatialized(cue.soundGroup)) {
-            const float dx = cue.position.x - listener_.position.x;
-            const float dy = cue.position.y - listener_.position.y;
-            const float dz = cue.position.z - listener_.position.z;
-            const float distSq = dx * dx + dy * dy + dz * dz;
-            const float dist = (std::isfinite(distSq) && distSq >= 0.0f)
-                                   ? std::sqrt(distSq)
-                                   : kSoundDistanceFallback;
+            const float dist = computeAudioDistance(cue.position, listener_.position);
             if (shouldCullSoundByDistance(dist)) {
                 record.culledByDistance = true;
                 ++stats_.cuesCulledByDistance;

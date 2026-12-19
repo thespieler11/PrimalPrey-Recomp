@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Centralize `kOriginalSoundMaxDinoFootSounds` / `computeAudioDistance`; add `collectDinoFootSoundReferences`)
+- **Changed:**
+  - `Native/core/sound_refs.hpp` & `Native/core/sound_refs.cpp`:
+    - Promoted `kOriginalSoundMaxDinoFootSounds = 4u` (exe `0x0044A430..0x0044A5F7`, `0x0044A4B6: cmp [ebp-0x18], 4`) and `clampDinoFootSoundCount(std::size_t)` into `sound_refs.hpp` as the single source of truth.
+    - Added `collectDinoFootSoundReferences(const std::vector<SoundReference>& refs, std::string_view objectName)` filtering `SoundKeyFamily::FootSound` for `objectName` (ASCII case-insensitive), sorting stably by normalized key, and truncating to `clampDinoFootSoundCount` (`4u`).
+  - `Native/core/audio_router.hpp`:
+    - Reused `kOriginalSoundMaxDinoFootSounds` / `clampDinoFootSoundCount` from `sound_refs.hpp` (removed duplicate definition).
+    - Added `computeAudioDistance(const Point&, const Point&)` matching `SSound` 3D distance helper (`0x004C4AA9`, returning `kSoundDistanceFallback = 10000.0f` at `0x005C1F78` on invalid/non-finite deltas, else Euclidean `sqrt(dx^2 + dy^2 + dz^2)` at `0x004C4BAC..0x004C4BE8`).
+    - Replaced inline distance math in both `computeAudioSpatialGain` and `AudioCueRouter::submitCue` with `computeAudioDistance`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 68 verifying `computeAudioDistance` (`0`, 3-4-5=`5`, NaN fallback=`10000.0f`), `computeAudioSpatialGain` NaN handling, and `collectDinoFootSoundReferences` (object/family filtering, sort order, 6-to-4 cap).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2977` (`x64 Release build`): `Exit=0`, `22.46s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2978` (`x64 Release test`): `Exit=0`, `22.31s` (`22.25s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+
 ## 2026-12-19 (Align default `AudioSpatialParams::maxDistance` with `kSoundCullDistance` `400.0f`; add `computeVoiceSpatialGain` and `clampDinoFootSoundCount`)
 - **Changed:**
   - `Native/core/audio_router.hpp`:

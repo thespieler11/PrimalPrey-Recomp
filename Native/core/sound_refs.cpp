@@ -1,6 +1,7 @@
 #include "core/sound_refs.hpp"
 #include <algorithm>
 #include <locale>
+#include <algorithm>
 #include <set>
 #include <sstream>
 
@@ -333,6 +334,27 @@ std::vector<SoundReference> SoundIndex::resolveDocument(const sss::Document& doc
         }
     }
     return refs;
+}
+
+std::vector<SoundReference> collectDinoFootSoundReferences(
+    const std::vector<SoundReference>& refs,
+    std::string_view objectName) {
+    const std::string targetLower = normalizeAsciiLower(objectName);
+    std::vector<SoundReference> out;
+    for (const auto& ref : refs) {
+        if (ref.family != SoundKeyFamily::FootSound) continue;
+        if (normalizeAsciiLower(ref.object) != targetLower) continue;
+        out.push_back(ref);
+    }
+    std::stable_sort(out.begin(), out.end(),
+                     [](const SoundReference& a, const SoundReference& b) {
+                         return normalizeAsciiLower(a.key) < normalizeAsciiLower(b.key);
+                     });
+    const std::size_t limit = clampDinoFootSoundCount(out.size());
+    if (out.size() > limit) {
+        out.resize(limit);
+    }
+    return out;
 }
 
 SoundSummary summarizeSoundReferences(const std::vector<SoundReference>& refs) {

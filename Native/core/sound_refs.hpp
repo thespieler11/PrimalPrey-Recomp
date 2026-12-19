@@ -172,6 +172,20 @@ inline constexpr bool shouldCullSoundByDistance(float distance) noexcept {
     return distance > kSoundCullDistance;
 }
 
+// PrimalPrey.exe SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6: cmp [ebp-0x18], 4):
+// caps dinosaur FootSound00..FootSound03 slot count at 4 entries.
+inline constexpr std::uint32_t kOriginalSoundMaxDinoFootSounds = 4u;
+
+inline constexpr std::size_t clampDinoFootSoundCount(std::size_t count) noexcept {
+    return count > kOriginalSoundMaxDinoFootSounds ? kOriginalSoundMaxDinoFootSounds : count;
+}
+
+// Collects FootSound references for a given SSS object name (ASCII case-insensitive),
+// sorted by normalized key and capped at kOriginalSoundMaxDinoFootSounds (4).
+std::vector<SoundReference> collectDinoFootSoundReferences(
+    const std::vector<SoundReference>& refs,
+    std::string_view objectName);
+
 // PrimalPrey.exe "PlayerSounds" slot-to-name table ([SPlayer+0x1ac], 0x004B0B75..0x004B153C,
 // .data 0x005FAC64..0x005FAE1C). Exact slot indices verified from code xrefs:
 //   0..7 footsteps, 8 quicksand, 9 death, 10 bone crunch, 11..13 pain (matches vtable[37]).

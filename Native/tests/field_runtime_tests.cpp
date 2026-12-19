@@ -5725,6 +5725,46 @@ OBJECT TestDino:Dinosaur
         static_assert(pp::clampDinoFootSoundCount(9u) == 4u);
     }
 
+    // 68. SSound 3D distance helper (0x004C4AA9) & dinosaur FootSound collector cap (0x0044A4B6).
+    {
+        const pp::Point origin{0.0f, 0.0f, 0.0f};
+        FR_REQUIRE(pp::computeAudioDistance(origin, origin) == 0.0f);
+        FR_REQUIRE(std::fabs(pp::computeAudioDistance(pp::Point{3.0f, 4.0f, 0.0f}, origin) - 5.0f) < 1e-5f);
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        FR_REQUIRE(pp::computeAudioDistance(pp::Point{nan, 0.0f, 0.0f}, origin) == pp::kSoundDistanceFallback);
+
+        const pp::AudioListenerState listener = pp::AudioListenerState::fromYaw(origin, 0.0f);
+        const pp::AudioSpatialGain nanGain =
+            pp::computeAudioSpatialGain(pp::Point{nan, 0.0f, 0.0f}, listener, pp::AudioSpatialParams{}, true);
+        FR_REQUIRE(nanGain.gain == 0.0f);
+        FR_REQUIRE(nanGain.distance == pp::kSoundDistanceFallback);
+
+        std::vector<pp::SoundReference> refs;
+        auto addRef = [&](const char* obj, const char* key, pp::SoundKeyFamily fam) {
+            pp::SoundReference r{};
+            r.object = obj;
+            r.key = key;
+            r.family = fam;
+            refs.push_back(std::move(r));
+        };
+        addRef("Raptor", "FootSound04", pp::SoundKeyFamily::FootSound);
+        addRef("Raptor", "FootSound02", pp::SoundKeyFamily::FootSound);
+        addRef("raptor", "FootSound00", pp::SoundKeyFamily::FootSound);
+        addRef("Raptor", "FootSound05", pp::SoundKeyFamily::FootSound);
+        addRef("Raptor", "FootSound01", pp::SoundKeyFamily::FootSound);
+        addRef("Raptor", "FootSound03", pp::SoundKeyFamily::FootSound);
+        addRef("Raptor", "Sound00", pp::SoundKeyFamily::Sound);
+        addRef("TRex", "FootSound00", pp::SoundKeyFamily::FootSound);
+
+        const std::vector<pp::SoundReference> capped =
+            pp::collectDinoFootSoundReferences(refs, "RAPTOR");
+        FR_REQUIRE(capped.size() == pp::kOriginalSoundMaxDinoFootSounds);
+        FR_REQUIRE(capped[0].key == "FootSound00");
+        FR_REQUIRE(capped[1].key == "FootSound01");
+        FR_REQUIRE(capped[2].key == "FootSound02");
+        FR_REQUIRE(capped[3].key == "FootSound03");
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
