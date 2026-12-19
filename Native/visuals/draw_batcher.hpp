@@ -1795,6 +1795,15 @@ struct SubmissionInvariantReport {
                std::fabs(a[2] + b[2]) <= 1e-4f;
     };
     constexpr float kMaxElevationRad = kPiF * 0.5f + 1e-4f;
+    const float expectedCosEl = std::cos(u.lighting.sunElevationRad);
+    const float expectedDaylight =
+        std::clamp((u.lighting.sunDirection[1] + 0.12f) / 0.62f, 0.0f, 1.0f);
+    const bool sunVisibilityMismatch =
+        (u.lighting.sunVisible && u.lighting.sunDirection[1] < -0.05f - 1e-4f) ||
+        (!u.lighting.sunVisible && u.lighting.sunDirection[1] > -0.05f + 1e-4f);
+    const bool moonVisibilityMismatch =
+        (u.lighting.moonVisible && u.lighting.moonDirection[1] < -0.05f - 1e-4f) ||
+        (!u.lighting.moonVisible && u.lighting.moonDirection[1] > -0.05f + 1e-4f);
     if (u.fog.packedRgb > 0x00FFFFFFu ||
         (u.fog.enabled && !u.fog.hasStockFog) ||
         !std::isfinite(u.fog.start) ||
@@ -1817,6 +1826,12 @@ struct SubmissionInvariantReport {
         std::fabs(u.lighting.sunElevationRad) > kMaxElevationRad ||
         std::fabs(std::sin(u.lighting.sunElevationRad) - u.lighting.sunDirection[1]) > 1e-3f ||
         !std::isfinite(u.lighting.sunAzimuthRad) ||
+        u.lighting.sunAzimuthRad < -1e-4f ||
+        u.lighting.sunAzimuthRad > kTwoPiF + 1e-4f ||
+        std::fabs(u.lighting.sunDirection[0] * std::cos(u.lighting.sunAzimuthRad) -
+                  u.lighting.sunDirection[2] * std::sin(u.lighting.sunAzimuthRad)) > 1e-3f ||
+        std::fabs(std::hypot(u.lighting.sunDirection[0], u.lighting.sunDirection[2]) -
+                  std::fabs(expectedCosEl)) > 1e-3f ||
         !allFinite3(u.lighting.moonDirection) ||
         isZeroDir3(u.lighting.moonDirection) ||
         !isUnitDir3(u.lighting.moonDirection) ||
@@ -1825,10 +1840,13 @@ struct SubmissionInvariantReport {
         std::fabs(u.lighting.moonElevationRad) > kMaxElevationRad ||
         std::fabs(u.lighting.moonElevationRad + u.lighting.sunElevationRad) > 1e-4f ||
         std::fabs(std::sin(u.lighting.moonElevationRad) - u.lighting.moonDirection[1]) > 1e-3f ||
+        sunVisibilityMismatch ||
+        moonVisibilityMismatch ||
         u.lighting.minuteOfDay < 0 ||
         u.lighting.minuteOfDay >= pp::kStockMinutesPerDay ||
         !std::isfinite(u.lighting.daylightFactor) ||
         u.lighting.daylightFactor < 0.0f || u.lighting.daylightFactor > 1.0f ||
+        std::fabs(u.lighting.daylightFactor - expectedDaylight) > 1e-3f ||
         !allUnitColor3(u.lighting.sunColor) ||
         !allUnitColor3(u.lighting.ambientColor) ||
         !allUnitColor3(u.lighting.clearColor) ||
@@ -1943,6 +1961,8 @@ struct SubmissionInvariantReport {
             (w.active && w.activeParticles <= 0) ||
             (!w.textureName.empty() && w.active != (w.activeParticles > 0)) ||
             (w.active && w.isSprite && (w.textureName.empty() || w.textureScale <= 0.0f)) ||
+            (w.active && !w.isSprite && w.maxLengthMeters <= 0.0f) ||
+            (w.active && w.boxSizeMeters <= 0.0f) ||
             !std::isfinite(w.boxSizeMeters) || w.boxSizeMeters < 0.0f ||
             !std::isfinite(w.fallRateMps) || w.fallRateMps < 0.0f ||
             !std::isfinite(w.dropRange) || w.dropRange < 0.0f ||

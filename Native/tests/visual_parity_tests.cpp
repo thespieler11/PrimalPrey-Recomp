@@ -8979,6 +8979,68 @@ void testValidateVisualSubmissionSynthetic() {
             check(validateVisualSubmission(badCelStem)
                       .has(SubmissionInvariantIssue::InvalidCelestialDraw),
                   "validator rejects Sun celestial draw with Moon textureStem");
+
+            VisualDrawSubmission badAzRange = valid;
+            badAzRange.uniforms.lighting.sunAzimuthRad = kTwoPiF + 0.5f;
+            check(validateVisualSubmission(badAzRange)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects out-of-range lighting.sunAzimuthRad");
+
+            VisualDrawSubmission badAzDir = valid;
+            const CelestialBodyState dawnArc = evaluateCelestialArc(360);
+            badAzDir.uniforms.lighting.minuteOfDay = dawnArc.minuteOfDay;
+            badAzDir.uniforms.lighting.sunDirection = dawnArc.sunDirection;
+            badAzDir.uniforms.lighting.moonDirection = dawnArc.moonDirection;
+            badAzDir.uniforms.lighting.sunElevationRad = dawnArc.sunElevationRad;
+            badAzDir.uniforms.lighting.moonElevationRad = dawnArc.moonElevationRad;
+            badAzDir.uniforms.lighting.sunAzimuthRad =
+                std::fmod(dawnArc.sunAzimuthRad + 0.5f, kTwoPiF);
+            badAzDir.uniforms.lighting.sunVisible = dawnArc.sunVisible;
+            badAzDir.uniforms.lighting.moonVisible = dawnArc.moonVisible;
+            badAzDir.uniforms.lighting.daylightFactor = dawnArc.daylightFactor;
+            check(validateVisualSubmission(badAzDir)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects lighting.sunAzimuthRad inconsistent with sunDirection.xz");
+
+            VisualDrawSubmission badSunVis = valid;
+            badSunVis.uniforms.lighting.sunDirection = {0.0f, -0.5f, std::sqrt(0.75f)};
+            badSunVis.uniforms.lighting.moonDirection = {0.0f, 0.5f, -std::sqrt(0.75f)};
+            badSunVis.uniforms.lighting.sunElevationRad = std::asin(-0.5f);
+            badSunVis.uniforms.lighting.moonElevationRad = -badSunVis.uniforms.lighting.sunElevationRad;
+            badSunVis.uniforms.lighting.sunAzimuthRad = 0.0f;
+            badSunVis.uniforms.lighting.sunVisible = true;
+            badSunVis.uniforms.lighting.moonVisible = true;
+            badSunVis.uniforms.lighting.daylightFactor = 0.0f;
+            check(validateVisualSubmission(badSunVis)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects sunVisible=true well below horizon threshold");
+
+            VisualDrawSubmission badDaylight = valid;
+            badDaylight.uniforms.lighting.daylightFactor = 0.25f;
+            check(validateVisualSubmission(badDaylight)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects lighting.daylightFactor inconsistent with sunDirection.y");
+
+            VisualDrawSubmission badLineWeather = valid;
+            WeatherRenderDesc badLine{};
+            badLine.active = true;
+            badLine.isSprite = false;
+            badLine.textureName = "Rain01";
+            badLine.activeParticles = 10;
+            badLine.boxSizeMeters = 32.0f;
+            badLine.maxLengthMeters = 0.0f;
+            badLineWeather.weatherRender = badLine;
+            badLineWeather.uniforms.weather.activeParticles = 10;
+            check(validateVisualSubmission(badLineWeather)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects active line-mode weatherRender with maxLengthMeters == 0");
+
+            VisualDrawSubmission badBoxWeather = badLineWeather;
+            badBoxWeather.weatherRender->maxLengthMeters = 1.0f;
+            badBoxWeather.weatherRender->boxSizeMeters = 0.0f;
+            check(validateVisualSubmission(badBoxWeather)
+                      .has(SubmissionInvariantIssue::InvalidWeatherRender),
+                  "validator rejects active weatherRender with boxSizeMeters == 0");
         }
 
         {
