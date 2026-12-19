@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5436` (`Run-AppShell.ps1 -Action build -Num 5436`): `Exit=0`, `10.15s`.
-- Full CTest `5437` (`Run-AppShell.ps1 -Action test -Num 5437`): `Exit=0`, `81/81` tests passed (`100%`, `20.81s` elapsed / `20.75s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5442` (`Run-AppShell.ps1 -Action build -Num 5442`): `Exit=0`, `9.64s` (after fixing `resume()`, `win32_window_msg::kDestroy`, and inline SSS `set key "value"` syntax; prior runs: build `5438` failed compile, build `5439` `Exit=0`, CTest `5440` `80/81`, CTest `5441` `1/2`).
+- Full CTest `5443` (`Run-AppShell.ps1 -Action test -Num 5443`): `Exit=0`, `81/81` tests passed (`100%`, `20.54s` elapsed / `20.48s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_raw_input_reg.hpp` + `win32_window_pump.hpp` test verifying raw-mouse attachment state and `WM_INPUT` / `WM_CAPTURECHANGED` / `WM_KILLFOCUS` handling across a `PauseMenu` -> `LiveHunt` resume transition.
-2. Add a `headless_shell_runner.hpp` + `app_settings.hpp` test verifying `runHeadlessShellScenario` with a `HighRefreshCompetitive` preset (`240 Hz`, ultrawide `aspectOverride`) preserves settings round-trip and clean `TrophySummary` exit.
-3. Add a `contract_catalog.hpp` + `briefing_card.hpp` + `trophy_card.hpp` test verifying multi-species `MissionTrigger1` contracts render consistent briefing and trophy objective/species summaries without truncation.
+1. Add a `shell_hud_bridge.hpp` + `pause_snapshot.hpp` test verifying `buildShellHudViewState` keeps `pauseSettingsFooterText`, `settingsDiffSummary`, and `PauseSnapshot::pendingSettingsDiff` synchronized across `ControllerCouch` preset edits and `revert()`.
+2. Add a `win32_display.hpp` + `app_shell_win32_host.hpp` test verifying `displayModeName` / `formatDisplaySummaryLine` / `formatShutdownSummary` consistency after `ExclusiveFullscreen` <-> `BorderlessFullscreen` <-> `Windowed` transitions with `persistRequested=false`.
+3. Add a `menu_nav.hpp` + `shell_controller.hpp` test verifying keyboard wrap-around and mouse-hover focus override on `TrophySummary` and `ContractBriefing` when `settings` overlay toggles open and closes with focus loss.

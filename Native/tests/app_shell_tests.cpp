@@ -12950,6 +12950,341 @@ void testLoadingCoordinatorFinalizeFailureRollbackAndRetryAudioCues() {
     CHECK(tracker.collectAndRecord(driver, liveIdle).empty());
 }
 
+void testWin32RawInputAttachPauseResumeFlow() {
+    using namespace pp::app;
+
+    // 1. Portable RAWINPUTDEVICE flag computation and HID usage constants.
+    CHECK(win32_raw_input::kUsagePageGeneric == 0x01u);
+    CHECK(win32_raw_input::kUsageGenericMouse == 0x02u);
+
+    RawMouseRegistrationOptions opts{};
+    CHECK(computeRawMouseFlags(true, opts) == 0u);
+    opts.disableLegacyMouseMessages = true;
+    CHECK(computeRawMouseFlags(true, opts) == win32_raw_input::kFlagNoLegacy);
+    opts.captureMouse = true;
+    CHECK(computeRawMouseFlags(true, opts) ==
+          (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse));
+    opts.inputSink = true;
+    CHECK(computeRawMouseFlags(true, opts) ==
+          (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse |
+           win32_raw_input::kFlagInputSink));
+    // Unregister always maps strictly to RIDEV_REMOVE regardless of options.
+    CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+
+    // 2. Win32WindowPump raw-mouse attachment defaults & safe WM_INPUT handling across
+    //    LiveHunt -> PauseMenu -> WM_CAPTURECHANGED / WM_KILLFOCUS -> LiveHunt resume.
+    AppShellWin32Host host;
+    CHECK(!host.windowPump().isRawMouseAttached());
+#ifdef _WIN32
+    // Null HWND must fail cleanly without marking raw mouse attached.
+    CHECK(!host.windowPump().attachRawMouse(nullptr, opts));
+    CHECK(!host.windowPump().isRawMouseAttached());
+    // Detach when not attached is a safe no-op returning true.
+    CHECK(host.windowPump().detachRawMouse());
+    CHECK(!host.windowPump().isRawMouseAttached());
+#endif
+
+    // Null/zero HRAWINPUT WM_INPUT packet must return handled=false without crashing.
+    const WindowPumpResult nullRaw = host.dispatchWindowMessage(win32_msg::kInput, 0, 0);
+    CHECK(!nullRaw.handled);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "raw_input_resume";
+    entry.selection.title = "Raw Input Resume";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    host.driver().controller().setCatalog({entry});
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    const double dt = 1.0 / 120.0;
+
+    // Active LiveHunt frame with held movement, primary fire, and raw mouse delta.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    host.dispatchWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    host.windowPump().accumulator().addWin32RawMouseCounts(18, -12);
+    const auto liveRep = host.stepFrame(dt, 0.002, noop);
+    CHECK(liveRep.session.controller.frame.state == AppState::LiveHunt);
+    CHECK(host.windowPump().isFocused());
+
+    // Enter PauseMenu via router and simulate WM_CAPTURECHANGED while holding W + LButton + raw delta.
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    host.dispatchWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    host.windowPump().accumulator().addWin32RawMouseCounts(40, 20);
+    const auto capRes = host.dispatchWindowMessage(win32_msg::kCaptureChanged, 0, 0);
+    CHECK(capRes.handled);
+    CHECK(host.windowPump().isFocused());
+    const RawFrameInput afterCap = host.windowPump().consumeFrameInput();
+    CHECK(afterCap.hasKey(AppKey::W));
+    CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+    CHECK(approxEq(afterCap.mouseDeltaX, 0.0, 1e-5));
+    CHECK(approxEq(afterCap.mouseDeltaY, 0.0, 1e-5));
+
+    // Simulate WM_KILLFOCUS while still in PauseMenu: drops W, mouse, raw delta, and focus.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    host.dispatchWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    host.windowPump().accumulator().addWin32RawMouseCounts(-35, 15);
+    const auto blurRes = host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(blurRes.handled);
+    CHECK(!host.windowPump().isFocused());
+    const auto pausedBlurRep = host.stepFrame(dt, 0.002, noop);
+    CHECK(pausedBlurRep.session.controller.frame.state == AppState::PauseMenu);
+    CHECK(pausedBlurRep.session.controller.frame.stepsExecuted == 0);
+    CHECK(pausedBlurRep.session.controller.frame.inputReleased);
+
+    // Regain focus and resume into LiveHunt: no stale key, button, or raw-mouse delta leaks.
+    host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+    CHECK(host.windowPump().isFocused());
+    CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+    const RawFrameInput onResume = host.windowPump().consumeFrameInput();
+    CHECK(onResume.focused);
+    CHECK(!onResume.hasKey(AppKey::W));
+    CHECK(!onResume.hasMouse(AppMouseBtn::Left));
+    CHECK(!onResume.hasMouse(AppMouseBtn::Right));
+    CHECK(approxEq(onResume.mouseDeltaX, 0.0, 1e-5));
+    CHECK(approxEq(onResume.mouseDeltaY, 0.0, 1e-5));
+    CHECK(!host.windowPump().isRawMouseAttached());
+
+    // WM_DESTROY clears transient input cleanly without crashing when raw mouse is detached.
+    host.dispatchWindowMessage(win32_msg::kKeyDown, 'D', 0);
+    const WindowPumpResult destroyRes = host.dispatchWindowMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.handled && destroyRes.destroyReceived);
+    CHECK(!host.windowPump().isRawMouseAttached());
+    const RawFrameInput afterDestroy = host.windowPump().consumeFrameInput();
+    CHECK(!afterDestroy.hasKey(AppKey::D));
+}
+
+void testHeadlessScenarioHighRefreshCompetitiveUltrawide() {
+    using namespace pp::app;
+
+    AppShell seedShell;
+    SettingsMenuModel model;
+    model.syncFromShell(seedShell);
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    model.setResolution(3440, 1440);
+    model.setRefreshHz(240);
+    model.setAspectOverride(21.0f / 9.0f);
+    model.apply(seedShell);
+
+    const AppSettings initial = captureSettings(seedShell);
+    CHECK(initial.display.width == 3440);
+    CHECK(initial.display.height == 1440);
+    CHECK(initial.display.refreshHz == 240);
+    CHECK(!initial.display.vsync);
+    CHECK(!initial.sensitivity.autoReload);
+    CHECK(!initial.sensitivity.toggleCrouch);
+    CHECK(approxEq(initial.display.aspectOverride, 21.0f / 9.0f, 1e-4));
+
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "hr_comp_uw";
+    contract.selection.title = "Ultrawide 240Hz Trial";
+    contract.selection.zoneFile = "cretaceous13.zon";
+    contract.selection.missionKey = "hr_comp_uw:Mission";
+    contract.timeOfDay = "08:00";
+
+    pp::HuntSummary summary{};
+    summary.missionId = "hr_comp_uw";
+    summary.missionName = "Ultrawide 240Hz Trial";
+    summary.mapName = "cretaceous13.zon";
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.earnedReward = 1500;
+    summary.maxPossibleReward = 1500;
+    summary.elapsedSeconds = 62.5;
+
+    HeadlessScenarioConfig cfg{};
+    cfg.frameDtSeconds = 1.0 / 240.0;
+    cfg.loadingFrames = 4;
+    cfg.prePauseHuntFrames = 24;
+    cfg.pauseFrames = 8;
+    cfg.postPauseHuntFrames = 24;
+    cfg.fpsCapOverride = 240;
+
+    const HeadlessScenarioResult res = runHeadlessShellScenario(contract, initial, summary, cfg);
+    CHECK(res.ok);
+    CHECK(res.settingsRoundTripOk);
+    CHECK(res.error.empty());
+    CHECK(res.sawPauseInputRelease);
+    CHECK(res.fixedStepsPrePause > 0);
+    CHECK(res.fixedStepsWhilePaused == 0);
+    CHECK(res.fixedStepsPostPause > 0);
+    CHECK(res.totalFixedSteps == static_cast<std::uint64_t>(res.fixedStepsPrePause + res.fixedStepsPostPause));
+    CHECK(res.finalState == AppState::TrophySummary);
+    CHECK(res.samplePaceDecision.active);
+    CHECK(approxEq(res.samplePaceDecision.targetFrameSeconds, 1.0 / 240.0, 1e-8));
+    CHECK(!res.samplePaceDecision.overBudget);
+    CHECK(res.briefing.valid());
+    CHECK(res.briefing.title == "Ultrawide 240Hz Trial");
+
+    const std::vector<AppState> expectedStates = {
+        AppState::MainMenu,
+        AppState::ContractBriefing,
+        AppState::Loading,
+        AppState::LiveHunt,
+        AppState::PauseMenu,
+        AppState::LiveHunt,
+        AppState::TrophySummary,
+    };
+    CHECK(res.visitedStates == expectedStates);
+
+    // Confirm serialized settings round-trip retains ultrawide aspectOverride, 240 Hz, and preset toggles.
+    AppSettings parsed{};
+    const AppSettingsParseResult parseRes = parseAppSettings(res.serializedSettings, parsed);
+    CHECK(parseRes.ok && parseRes.malformedLines == 0);
+    CHECK(parsed.display.width == 3440);
+    CHECK(parsed.display.height == 1440);
+    CHECK(parsed.display.refreshHz == 240);
+    CHECK(!parsed.display.vsync);
+    CHECK(!parsed.sensitivity.autoReload);
+    CHECK(!parsed.sensitivity.toggleCrouch);
+    CHECK(approxEq(parsed.display.aspectOverride, 21.0f / 9.0f, 1e-4));
+}
+
+void testMultiSpeciesMissionTriggerBriefingAndTrophyConsistency() {
+    using namespace pp::app;
+
+    const int allBits = dino_species_mask::kAllKnownBits;
+    std::ostringstream sss;
+    sss << "object M_AllSpecies:Mission\n"
+        << "{\n"
+        << "  set name \"Apex All-Species Contract\"\n"
+        << "  set mapname \"cretaceous13.zon\"\n"
+        << "  set timeofday \"06:30\"\n"
+        << "  set desc \"Track target across dense multi-species basin.\"\n"
+        << "  set trigger1 \"TRex 2500 Male 0 2 " << allBits << " 900 0 0 4 42 12000\"\n"
+        << "  set trophyhunt \"yes\"\n"
+        << "}\n"
+        << "object M_EggRun:Mission\n"
+        << "{\n"
+        << "  set name \"Quetzal Egg Recovery\"\n"
+        << "  set mapname \"cretaceous07.zon\"\n"
+        << "  set trigger1 \"Quetzalcoatlus 900 Any 1 3 "
+        << (dino_species_mask::kUtahraptor | dino_species_mask::kTroodon)
+        << " 480 0 0 1 43 0\"\n"
+        << "}\n";
+
+    const auto doc = pp::sss::parse(sss.str());
+    const auto catalog = buildContractCatalog(doc);
+    CHECK(catalog.size() == 2u);
+    CHECK(filterTrophyHunts(catalog).size() == 1u);
+    CHECK(filterContractsBySpecies(catalog, "trex").size() == 1u);
+    CHECK(filterContractsBySpecies(catalog, "quetzalcoatlus").size() == 1u);
+
+    const ContractCatalogEntry* allEntry = findContractById(catalog, "M_AllSpecies");
+    CHECK(allEntry != nullptr);
+    CHECK(allEntry->hasParsedTrigger1);
+    CHECK(allEntry->parsedTrigger1.isPayByPound());
+    CHECK(allEntry->isTrophyHunt);
+
+    const BriefingCard brief = buildBriefingCard(*allEntry);
+    CHECK(brief.valid());
+    CHECK(brief.targetSpecies == "TRex");
+    CHECK(brief.quantity == 2);
+    CHECK(brief.payDollars == 2500);
+    CHECK(brief.isPayByPound);
+    CHECK(brief.isTrophyHunt);
+    CHECK(brief.weightReqPounds == 12000);
+    CHECK(brief.otherSpecies.size() == 9u);
+
+    const std::string briefText = formatBriefingCardText(brief);
+    CHECK(briefText.find("Apex All-Species Contract (M_AllSpecies)") != std::string::npos);
+    CHECK(briefText.find("TRex x2 [Male] (Any)") != std::string::npos);
+    CHECK(briefText.find("$2500 (by weight)") != std::string::npos);
+    CHECK(briefText.find("Limit: 15:00") != std::string::npos);
+    CHECK(briefText.find("Min Weight: 12000 lb") != std::string::npos);
+    CHECK(briefText.find("Type: Trophy Hunt") != std::string::npos);
+    for (const std::string& sp : decodeOtherDinosMask(allBits)) {
+        CHECK(briefText.find(sp) != std::string::npos);
+    }
+
+    const ContractCatalogEntry* eggEntry = findContractById(catalog, "M_EggRun");
+    CHECK(eggEntry != nullptr);
+    const BriefingCard eggBrief = buildBriefingCard(*eggEntry);
+    CHECK(eggBrief.isEggMission);
+    CHECK(eggBrief.aliveRequired);
+    CHECK(eggBrief.otherSpecies.size() == 2u);
+    const std::string eggBriefText = formatBriefingCardText(eggBrief);
+    CHECK(eggBriefText.find("Type: Egg Retrieval") != std::string::npos);
+    CHECK(eggBriefText.find("Utahraptor, Troodon") != std::string::npos);
+
+    // Build a matching multi-objective, multi-species HuntSummary and verify TrophyCard renders all lines.
+    pp::HuntSummary summary{};
+    summary.missionId = allEntry->selection.contractId;
+    summary.missionName = allEntry->selection.title;
+    summary.mapName = allEntry->selection.zoneFile;
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.earnedReward = 3250;
+    summary.maxPossibleReward = 3500;
+    summary.elapsedSeconds = 542.0;
+    summary.timeLimitSeconds = 900.0;
+    summary.hasTimeLimit = true;
+    summary.completedRequiredObjectives = 2u;
+    summary.requiredObjectives = 2u;
+    summary.completedOptionalObjectives = 1u;
+    summary.optionalObjectives = 1u;
+    summary.heaviestTargetWeight = 13450.5f;
+
+    pp::ObjectiveProgressSnapshot o1{};
+    o1.id = "obj_trex";
+    o1.label = "Harvest TRex Pair";
+    o1.role = pp::ObjectiveRole::Required;
+    o1.status = pp::ObjectiveStatus::Completed;
+    o1.currentCount = 2u;
+    o1.targetCount = 2u;
+    o1.earnedReward = 2500;
+    pp::ObjectiveProgressSnapshot o2{};
+    o2.id = "obj_bonus";
+    o2.label = "Sedate Troodon Scout";
+    o2.role = pp::ObjectiveRole::Optional;
+    o2.status = pp::ObjectiveStatus::Completed;
+    o2.currentCount = 1u;
+    o2.targetCount = 1u;
+    o2.earnedReward = 750;
+    summary.objectives = {o1, o2};
+
+    pp::SpeciesTally s1{};
+    s1.speciesTag = "TRex";
+    s1.totalTaken = 2u;
+    s1.defeatedCount = 2u;
+    s1.sedatedCount = 0u;
+    s1.heaviestWeight = 13450.5f;
+    pp::SpeciesTally s2{};
+    s2.speciesTag = "Utahraptor";
+    s2.totalTaken = 1u;
+    s2.defeatedCount = 0u;
+    s2.sedatedCount = 1u;
+    s2.heaviestWeight = 620.0f;
+    pp::SpeciesTally s3{};
+    s3.speciesTag = "Quetzalcoatlus";
+    s3.totalTaken = 1u;
+    s3.defeatedCount = 1u;
+    s3.sedatedCount = 0u;
+    s3.heaviestWeight = 480.2f;
+    summary.speciesTallies = {s1, s2, s3};
+
+    const TrophyCard trophy = buildTrophyCard(summary);
+    CHECK(trophy.succeeded());
+    CHECK(trophy.objectives.size() == 2u);
+    CHECK(trophy.speciesLines.size() == 3u);
+    CHECK(trophy.objectives[0].roleText == "Required");
+    CHECK(trophy.objectives[1].roleText == "Optional");
+
+    const std::string trophyText = formatTrophyCardText(trophy);
+    CHECK(trophyText.find("Mission: Apex All-Species Contract  Map: cretaceous13.zon") != std::string::npos);
+    CHECK(trophyText.find("Status: Succeeded") != std::string::npos);
+    CHECK(trophyText.find("Payout: $3250 / $3500") != std::string::npos);
+    CHECK(trophyText.find("Time: 9:02 / 15:00") != std::string::npos);
+    CHECK(trophyText.find("Objectives: 2/2 required, 1/1 optional") != std::string::npos);
+    CHECK(trophyText.find("Heaviest Target: 13450.5 lb") != std::string::npos);
+    CHECK(trophyText.find("Species: TRex (total=2, defeated=2, sedated=0, max=13450.5 lb)") != std::string::npos);
+    CHECK(trophyText.find("Species: Utahraptor (total=1, defeated=0, sedated=1, max=620.0 lb)") != std::string::npos);
+    CHECK(trophyText.find("Species: Quetzalcoatlus (total=1, defeated=1, sedated=0, max=480.2 lb)") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -13080,6 +13415,9 @@ int main(int argc, char** argv) {
             testWin32DisplayChangeDpiMaximizedNegativeOriginMonitor();
             testPauseSettingsFooterUpdatesOnCancelConfirmPauseRebind();
             testLoadingCoordinatorFinalizeFailureRollbackAndRetryAudioCues();
+            testWin32RawInputAttachPauseResumeFlow();
+            testHeadlessScenarioHighRefreshCompetitiveUltrawide();
+            testMultiSpeciesMissionTriggerBriefingAndTrophyConsistency();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
