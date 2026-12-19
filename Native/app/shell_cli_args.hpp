@@ -102,7 +102,9 @@ inline bool parseDisplayModeName(std::string_view sv, DisplayMode& out) {
         out = DisplayMode::BorderlessFullscreen;
         return true;
     }
-    if (lower == "fullscreen" || lower == "exclusive" || lower == "exclusive_fullscreen") {
+    if (lower == "fullscreen" || lower == "exclusive" ||
+        lower == "exclusivefullscreen" || lower == "exclusive_fullscreen" ||
+        lower == "exclusive-fullscreen") {
         out = DisplayMode::ExclusiveFullscreen;
         return true;
     }

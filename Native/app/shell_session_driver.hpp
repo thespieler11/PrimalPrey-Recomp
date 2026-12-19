@@ -221,6 +221,7 @@ public:
         const AppState stateAfter = controller_.shell().router().state();
         if (isSettingsOpen && stateAfter != AppState::MainMenu && stateAfter != AppState::PauseMenu) {
             controller_.closeSettings();
+            out.controller.settingsOpen = false;
             if (settingsModel_.isDirty()) {
                 settingsModel_.revert();
             } else {

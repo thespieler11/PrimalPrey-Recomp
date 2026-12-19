@@ -110,6 +110,7 @@ public:
             browsedContractIndex_ = index;
             briefingCard_ = buildBriefingCard(entry);
             settingsOpen_ = false;
+            edgeTracker_.reset();
             const AppState st = shell_.router().state();
             syncMenuForState(st);
             syncCardsForState(st);
@@ -387,6 +388,7 @@ public:
         const AppState st = shell_.router().state();
         if (st != lastSyncedState_) {
             settingsOpen_ = false;
+            edgeTracker_.reset();
         }
         syncMenuForState(st);
         syncCardsForState(st);

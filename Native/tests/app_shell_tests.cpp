@@ -2540,6 +2540,123 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(hostReload.shutdown(false));
         std::filesystem::remove(iniPath, ec);
     }
+
+    // Corpus AppShellWin32Host + ShellAudioCueTracker:
+    // MainMenu -> ContractBriefing -> Loading (minimize/DPI/focus-loss) -> LiveHunt (144/240 Hz budget breakdown) -> TrophySummary exit.
+    {
+        auto makeSizeLParam = [](int w, int h) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                (static_cast<std::uint32_t>(h) << 16) | (static_cast<std::uint32_t>(w) & 0xFFFFu));
+        };
+        auto makeDpiWParam = [](int dpiX, int dpiY) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                (static_cast<std::uint32_t>(dpiY) << 16) | (static_cast<std::uint32_t>(dpiX) & 0xFFFFu));
+        };
+        auto hasCue = [](const std::vector<ShellAudioCueEvent>& evs, ShellAudioCueId id) {
+            for (const auto& e : evs) {
+                if (e.id == id) return true;
+            }
+            return false;
+        };
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssArg.c_str(),
+            "--width", "1280",
+            "--height", "720",
+            "--refresh", "144",
+            "--no-vsync",
+        };
+        const auto start = host.startup(static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(host.driver().controller().catalog().size() >= 1);
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(32);
+        tracker.reset(host.driver());
+
+        // MainMenu -> ContractBriefing.
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        ShellSessionStepReport step{};
+        step.loadStatus = host.driver().loader().status();
+        auto cues = tracker.collectAndRecord(host.driver(), step);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterBriefing));
+
+        // ContractBriefing -> Loading with minimize, DPI change, and focus loss.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        step = ShellSessionStepReport{};
+        step.loadStatus = host.driver().loader().status();
+        cues = tracker.collectAndRecord(host.driver(), step);
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, makeSizeLParam(0, 0));
+        host.dispatchWindowMessage(win32_window_msg::kDpiChanged, makeDpiWParam(144, 144), 0);
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(host.isMinimized());
+        CHECK(!host.windowPump().isFocused());
+        const auto loadFrame = host.stepFrame(1.0 / 144.0, 0.005, noop);
+        CHECK(loadFrame.dpiChanged && loadFrame.dpiX == 144 && host.windowDpi() == 144);
+        CHECK(host.driver().controller().shell().display().width == 1280);
+        CHECK(host.driver().controller().shell().display().height == 720);
+
+        // Restore and complete load -> LiveHunt at 144 Hz, then switch to 240 Hz and record budget breakdown.
+        host.dispatchWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, makeSizeLParam(1920, 1080));
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(host.driver().completeLoad());
+        step = ShellSessionStepReport{};
+        step.loadStatus = host.driver().loader().status();
+        cues = tracker.collectAndRecord(host.driver(), step);
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+        CHECK(hasCue(cues, ShellAudioCueId::LoadCompleted));
+
+        host.stepFrame(1.0 / 144.0, 0.004, noop);
+        host.stepFrame(1.0 / 144.0, 0.008, noop); // over 144 Hz target (6.94 ms)
+
+        DisplayConfig disp240 = host.driver().controller().shell().display();
+        disp240.refreshHz = 240;
+        disp240.vsync = false;
+        host.driver().controller().shell().setDisplay(disp240);
+        host.syncFrameLimiterFromDisplay();
+        CHECK(approxEq(host.frameLimiter().targetFrameSeconds(), 1.0 / 240.0, 1e-9));
+        host.stepFrame(1.0 / 240.0, 0.003, noop);
+        host.stepFrame(1.0 / 240.0, 0.006, noop); // over 240 Hz target (4.17 ms)
+
+        const std::string breakdown = formatWin32StateBudgetBreakdown(host.budgetStats());
+        CHECK(breakdown.find("Loading=") != std::string::npos);
+        CHECK(breakdown.find("LiveHunt=") != std::string::npos);
+        CHECK(host.budgetStats().overBudgetFrames >= 2);
+        CHECK(host.formatBudgetSummary().find("budget=") != std::string::npos);
+
+        // LiveHunt -> TrophySummary -> Exiting via WM_CLOSE + shutdown.
+        pp::HuntSummary summary{};
+        summary.status = pp::MissionStatus::Succeeded;
+        summary.missionId = host.driver().controller().catalog()[0].selection.contractId;
+        summary.elapsedSeconds = 18.25f;
+        CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = host.driver().loader().status();
+        cues = tracker.collectAndRecord(host.driver(), step);
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterTrophySummary));
+
+        host.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+        CHECK(host.shouldQuit());
+        CHECK(host.driver().controller().shell().router().state() == AppState::Exiting);
+        step = ShellSessionStepReport{};
+        step.loadStatus = host.driver().loader().status();
+        cues = tracker.collectAndRecord(host.driver(), step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterExiting));
+        CHECK(host.shutdown(false));
+        CHECK(tracker.history().size() >= 5);
+    }
 }
 
 } // namespace
@@ -29255,6 +29372,136 @@ void testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays() {
     }
 }
 
+void testAppSettingsCliModeAliasesAndFocusEdgeAudit() {
+    using namespace pp::app;
+
+    // 1. Symmetric DisplayMode aliases across INI parseDisplayMode and CLI parseShellCliArgs.
+    struct ModeAliasCase {
+        const char* alias;
+        DisplayMode expected;
+    };
+    const ModeAliasCase aliases[] = {
+        {"windowed", DisplayMode::Windowed},
+        {"win", DisplayMode::Windowed},
+        {"borderless", DisplayMode::BorderlessFullscreen},
+        {"borderlessfullscreen", DisplayMode::BorderlessFullscreen},
+        {"borderless_fullscreen", DisplayMode::BorderlessFullscreen},
+        {"borderless-fullscreen", DisplayMode::BorderlessFullscreen},
+        {"fullscreen", DisplayMode::ExclusiveFullscreen},
+        {"exclusive", DisplayMode::ExclusiveFullscreen},
+        {"exclusivefullscreen", DisplayMode::ExclusiveFullscreen},
+        {"exclusive_fullscreen", DisplayMode::ExclusiveFullscreen},
+        {"exclusive-fullscreen", DisplayMode::ExclusiveFullscreen},
+    };
+    for (const auto& c : aliases) {
+        DisplayMode iniMode = DisplayMode::Windowed;
+        CHECK(parseDisplayMode(c.alias, iniMode));
+        CHECK(iniMode == c.expected);
+
+        const char* argv[] = {"app_shell", "--mode", c.alias};
+        const ShellCliArgs cli = parseShellCliArgs(3, argv);
+        CHECK(cli.ok);
+        CHECK(cli.displayMode.has_value() && *cli.displayMode == c.expected);
+    }
+
+    // 2. Round-trip stability of stick_yaw/stick_pitch, aspect_override, near_clip/far_clip
+    // under UTF-8 BOM + partial/malformed INI files.
+    {
+        const std::string iniText =
+            "\xEF\xBB\xBF"
+            "[]\n"
+            "=orphan_value\n"
+            "[display\n"
+            "[display]\n"
+            "mode = exclusive-fullscreen\n"
+            "aspectOverride = 2.388889\n"
+            "nearClip = 0.35\n"
+            "farClip = 2500.0\n"
+            "bogusDisplayKey = 42\n"
+            "[sensitivity]\n"
+            "stickYawDegPerSec = 275.5\n"
+            "stickPitchDegPerSec = 165.25\n"
+            "[bindings]\n"
+            "Reload = F , None , None , West\n";
+        AppSettings parsed{};
+        const AppSettingsParseResult res = parseAppSettings(iniText, parsed);
+        CHECK(res.ok);
+        CHECK(res.malformedLines == 3); // [], =orphan_value, [display
+        CHECK(res.ignoredKeys == 1);    // bogusDisplayKey
+        CHECK(parsed.display.mode == DisplayMode::ExclusiveFullscreen);
+        CHECK(approxEq(parsed.display.aspectOverride, 2.388889f, 1e-4));
+        CHECK(approxEq(parsed.display.nearClip, 0.35f, 1e-4));
+        CHECK(approxEq(parsed.display.farClip, 2500.0f, 1e-3));
+        CHECK(approxEq(parsed.sensitivity.stickYawDegPerSec, 275.5f, 1e-3));
+        CHECK(approxEq(parsed.sensitivity.stickPitchDegPerSec, 165.25f, 1e-3));
+        CHECK(parsed.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::F);
+
+        // Re-serialize and re-parse cleanly with zero malformed/ignored lines.
+        const std::string roundTrip = serializeAppSettings(parsed);
+        AppSettings reloaded{};
+        const AppSettingsParseResult res2 = parseAppSettings(roundTrip, reloaded);
+        CHECK(res2.ok && res2.malformedLines == 0 && res2.ignoredKeys == 0);
+        CHECK(reloaded.display.mode == DisplayMode::ExclusiveFullscreen);
+        CHECK(approxEq(reloaded.display.aspectOverride, 2.388889f, 1e-4));
+        CHECK(approxEq(reloaded.display.nearClip, 0.35f, 1e-4));
+        CHECK(approxEq(reloaded.display.farClip, 2500.0f, 1e-3));
+        CHECK(approxEq(reloaded.sensitivity.stickYawDegPerSec, 275.5f, 1e-3));
+        CHECK(approxEq(reloaded.sensitivity.stickPitchDegPerSec, 165.25f, 1e-3));
+    }
+
+    // 3. Focus-loss and hover/confirm edge cases during MainMenu <-> ContractBriefing
+    // and PauseMenu settings transitions (including edgeTracker_ reset on external transitions).
+    {
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "edge_audit";
+        entry.selection.title = "Edge Audit";
+        entry.selection.zoneFile = "flat.zon";
+        driver.controller().setCatalog({entry});
+
+        // Unfocused hover + click must not move selection or activate Contracts.
+        RawFrameInput unfocused{};
+        unfocused.focused = false;
+        const auto rBlur = driver.advanceFrame(1.0 / 60.0, unfocused, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rBlur.controller.stateAfter == AppState::MainMenu);
+        CHECK(rBlur.controller.activatedItemId.empty());
+
+        // Focused hover + click enters ContractBriefing.
+        RawFrameInput focused{};
+        focused.focused = true;
+        const auto rEnter = driver.advanceFrame(1.0 / 60.0, focused, noop, 1.0f, 1.0f, 0, true);
+        CHECK(rEnter.controller.stateAfter == AppState::ContractBriefing);
+        CHECK(rEnter.controller.activatedItemId == "select_contract");
+
+        // Hold Enter during ContractBriefing -> external transition back to MainMenu ->
+        // syncAfterExternalTransition resets edgeTracker_ so held Enter fires cleanly when desired.
+        RawFrameInput holdEnter{};
+        holdEnter.focused = true;
+        holdEnter.setKey(AppKey::Enter, true);
+        CHECK(driver.controller().shell().router().backToMenu() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+        const auto rAfterSync = driver.advanceFrame(1.0 / 60.0, holdEnter, noop);
+        CHECK(rAfterSync.controller.stateAfter == AppState::ContractBriefing);
+        CHECK(rAfterSync.controller.activatedItemId == "select_contract");
+
+        // Enter LiveHunt -> PauseMenu -> open dirty settings -> external resume closes & reverts.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(84.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+        const auto rExtResume = driver.advanceFrame(1.0 / 60.0, focused, noop);
+        CHECK(rExtResume.controller.stateAfter == AppState::LiveHunt);
+        CHECK(!rExtResume.controller.settingsOpen);
+        CHECK(!rExtResume.settingsDirty);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -29566,6 +29813,7 @@ int main(int argc, char** argv) {
             testExternalTransitionsCloseSettingsAndCardWhitespace();
             testStickSensitivityPresetRoundTripAndPauseOverlayUnboundKeys();
             testDynamicRefreshNonFiniteZoomAndMinimizeDpiInOverlays();
+            testAppSettingsCliModeAliasesAndFocusEdgeAudit();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

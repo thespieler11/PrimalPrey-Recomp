@@ -136,7 +136,7 @@ inline bool parseDisplayMode(std::string_view name, DisplayMode& out) noexcept {
         return true;
     }
     if (low == "exclusivefullscreen" || low == "exclusive_fullscreen" ||
-        low == "fullscreen" || low == "exclusive" || low == "2") {
+        low == "exclusive-fullscreen" || low == "fullscreen" || low == "exclusive" || low == "2") {
         out = DisplayMode::ExclusiveFullscreen;
         return true;
     }
