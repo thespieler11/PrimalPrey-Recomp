@@ -139,6 +139,32 @@ struct DrawBatchStats {
     std::array<PassStateStats, kVisualDrawPassCount> perPass{};
 };
 
+namespace detail {
+
+inline bool drawItemPrecedes(const DrawQueueItem& a, const DrawQueueItem& b) noexcept {
+    if (a.pass != b.pass) {
+        return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
+    }
+    if (isBackToFrontPass(a.pass)) {
+        if (a.cameraDistance != b.cameraDistance) {
+            return a.cameraDistance > b.cameraDistance;
+        }
+        if (a.sortKey.value != b.sortKey.value) {
+            return a.sortKey.value < b.sortKey.value;
+        }
+        return a.meshId < b.meshId;
+    }
+    if (a.sortKey.value != b.sortKey.value) {
+        return a.sortKey.value < b.sortKey.value;
+    }
+    if (a.cameraDistance != b.cameraDistance) {
+        return a.cameraDistance < b.cameraDistance;
+    }
+    return a.meshId < b.meshId;
+}
+
+} // namespace detail
+
 // Lightweight draw queue batcher that resolves material stems against
 // VisualMaterialCache and sorts items deterministically into verified
 // sky -> opaque -> alpha-test -> water -> alpha-blend -> overlay pass order.
@@ -189,27 +215,7 @@ struct RenderDrawBatcher {
     }
 
     void sort() {
-        std::sort(items.begin(), items.end(), [](const DrawQueueItem& a, const DrawQueueItem& b) {
-            if (a.pass != b.pass) {
-                return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
-            }
-            if (isBackToFrontPass(a.pass)) {
-                if (a.cameraDistance != b.cameraDistance) {
-                    return a.cameraDistance > b.cameraDistance;
-                }
-                if (a.sortKey.value != b.sortKey.value) {
-                    return a.sortKey.value < b.sortKey.value;
-                }
-                return a.meshId < b.meshId;
-            }
-            if (a.sortKey.value != b.sortKey.value) {
-                return a.sortKey.value < b.sortKey.value;
-            }
-            if (a.cameraDistance != b.cameraDistance) {
-                return a.cameraDistance < b.cameraDistance;
-            }
-            return a.meshId < b.meshId;
-        });
+        std::sort(items.begin(), items.end(), detail::drawItemPrecedes);
     }
 
     std::array<DrawQueueRange, kVisualDrawPassCount> passRanges() const noexcept {
@@ -1368,5 +1374,155 @@ struct VisualSequenceDigest {
                totalItems == other.totalItems;
     }
 };
+
+// ---------------------------------------------------------------------------
+// Visual Submission Invariant Validator
+// ---------------------------------------------------------------------------
+
+enum class SubmissionInvariantIssue : std::uint32_t {
+    None                 = 0u,
+    StatsTotalMismatch   = 1u << 0,
+    PassRangeMismatch    = 1u << 1,
+    PassCountMismatch    = 1u << 2,
+    ItemOrderViolation   = 1u << 3,
+    NonFiniteUniform     = 1u << 4,
+    NonFiniteDrawItem    = 1u << 5,
+    InvalidFloraInstance = 1u << 6,
+    InvalidCelestialDraw = 1u << 7,
+    InvalidWeatherRender = 1u << 8,
+};
+
+struct SubmissionInvariantReport {
+    std::uint32_t issueMask = 0u;
+    std::size_t violationCount = 0u;
+    std::size_t firstBadIndex = 0u;
+
+    [[nodiscard]] bool ok() const noexcept {
+        return issueMask == 0u && violationCount == 0u;
+    }
+
+    [[nodiscard]] bool has(SubmissionInvariantIssue issue) const noexcept {
+        return (issueMask & static_cast<std::uint32_t>(issue)) != 0u;
+    }
+
+    void record(SubmissionInvariantIssue issue, std::size_t index = 0u) noexcept {
+        if (violationCount == 0u) {
+            firstBadIndex = index;
+        }
+        issueMask |= static_cast<std::uint32_t>(issue);
+        ++violationCount;
+    }
+};
+
+[[nodiscard]] inline SubmissionInvariantReport validateVisualSubmission(
+    const VisualDrawSubmission& submission) noexcept {
+    SubmissionInvariantReport report{};
+
+    const std::size_t n = submission.sortedItems.size();
+    if (submission.stats.totalItems != n) {
+        report.record(SubmissionInvariantIssue::StatsTotalMismatch, n);
+    }
+
+    std::size_t cursor = 0u;
+    for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
+        const DrawQueueRange& r = submission.passRanges[p];
+        if (visualDrawPassIndex(r.pass) != p) {
+            report.record(SubmissionInvariantIssue::PassRangeMismatch, p);
+            continue;
+        }
+        if (r.count != submission.stats.passCounts[p]) {
+            report.record(SubmissionInvariantIssue::PassCountMismatch, p);
+        }
+        if (r.count > 0u) {
+            if (r.offset != cursor || r.offset + r.count > n) {
+                report.record(SubmissionInvariantIssue::PassRangeMismatch, r.offset);
+                break;
+            }
+            for (std::size_t i = r.offset; i < r.offset + r.count; ++i) {
+                if (visualDrawPassIndex(submission.sortedItems[i].pass) != p) {
+                    report.record(SubmissionInvariantIssue::PassRangeMismatch, i);
+                    break;
+                }
+            }
+            cursor += r.count;
+        }
+    }
+    if (cursor != n) {
+        report.record(SubmissionInvariantIssue::PassRangeMismatch, cursor);
+    }
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const DrawQueueItem& item = submission.sortedItems[i];
+        if (visualDrawPassIndex(item.pass) >= kVisualDrawPassCount ||
+            !std::isfinite(item.cameraDistance) ||
+            !std::isfinite(item.drawState.alphaReference)) {
+            report.record(SubmissionInvariantIssue::NonFiniteDrawItem, i);
+        }
+        if (i > 0u) {
+            const DrawQueueItem& prev = submission.sortedItems[i - 1u];
+            if (static_cast<std::uint8_t>(prev.pass) > static_cast<std::uint8_t>(item.pass) ||
+                detail::drawItemPrecedes(item, prev)) {
+                report.record(SubmissionInvariantIssue::ItemOrderViolation, i);
+            }
+        }
+    }
+
+    const VisualFrameUniforms& u = submission.uniforms;
+    const auto allFinite3 = [](const std::array<float, 3>& v) noexcept {
+        return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+    };
+    if (!std::isfinite(u.fog.start) ||
+        !std::isfinite(u.fog.end) ||
+        !allFinite3(u.lighting.sunDirection) ||
+        !allFinite3(u.lighting.moonDirection) ||
+        !std::isfinite(u.lighting.daylightFactor) ||
+        !allFinite3(u.lighting.sunColor) ||
+        !allFinite3(u.lighting.ambientColor) ||
+        !allFinite3(u.lighting.clearColor) ||
+        !std::isfinite(u.clouds.altitude) ||
+        !std::isfinite(u.clouds.uvOffsetU) ||
+        !std::isfinite(u.clouds.uvOffsetV) ||
+        !std::isfinite(u.water.elevationRaw) ||
+        !std::isfinite(u.water.uvOffsetU) ||
+        !std::isfinite(u.water.uvOffsetV) ||
+        !std::isfinite(u.water.ripplePhaseRad) ||
+        !std::isfinite(u.water.rippleAmplitude) ||
+        !std::isfinite(u.water.shorelineFoamWidthRaw) ||
+        !std::isfinite(u.water.reflectivity) ||
+        !std::isfinite(u.weather.lightningFlash)) {
+        report.record(SubmissionInvariantIssue::NonFiniteUniform, 0u);
+    }
+
+    for (std::size_t i = 0; i < submission.floraInstances.size(); ++i) {
+        const EvaluatedFloraInstance& f = submission.floraInstances[i];
+        if (!std::isfinite(f.renderYRaw) ||
+            !std::isfinite(f.waveBobOffsetRaw) ||
+            !std::isfinite(f.windSwayOffset) ||
+            !std::isfinite(f.billboardAlpha) || f.billboardAlpha < 0.0f || f.billboardAlpha > 1.0f ||
+            !std::isfinite(f.shorelineFoam) || f.shorelineFoam < 0.0f || f.shorelineFoam > 1.0f) {
+            report.record(SubmissionInvariantIssue::InvalidFloraInstance, i);
+        }
+    }
+
+    for (std::size_t i = 0; i < submission.celestialDraws.size(); ++i) {
+        const CelestialObjectDrawDesc& c = submission.celestialDraws[i];
+        if (!allFinite3(c.direction) ||
+            !std::isfinite(c.elevationRad) ||
+            !std::isfinite(c.opacity) || c.opacity < 0.0f || c.opacity > 1.0f) {
+            report.record(SubmissionInvariantIssue::InvalidCelestialDraw, i);
+        }
+    }
+
+    if (submission.weatherRender.has_value()) {
+        const WeatherRenderDesc& w = *submission.weatherRender;
+        if (w.activeParticles < 0 ||
+            !std::isfinite(w.streakSlopeXZ[0]) ||
+            !std::isfinite(w.streakSlopeXZ[1])) {
+            report.record(SubmissionInvariantIssue::InvalidWeatherRender, 0u);
+        }
+    }
+
+    return report;
+}
 
 } // namespace pp::visuals

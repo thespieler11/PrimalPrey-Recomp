@@ -8059,6 +8059,138 @@ void testZoneSessionTodWrapAndRefreshSynthetic() {
           "applySessionMissionTod matches initializeZoneVisualSession state and skybox");
 }
 
+void testValidateVisualSubmissionSynthetic() {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+    cache.loadFromSss("bark",
+                      "Object Tags\n{\n    set TXT-RSAlphaBlend \"No\"\n    set TXT-RSAlphaTest \"No\"\n}\n");
+
+    VisualRig rig{};
+    rig.materials = cache;
+    WindState wind{};
+    wind.setFromMph(90.0f, 12.0f);
+    const VisualFrameState& frame = rig.step(720, 0.25f, wind, 1.0f);
+
+    std::vector<FloraInstanceDesc> flora{};
+    FloraInstanceDesc lily{};
+    lily.modelStem = "Lilly_pad.SSM";
+    lily.materialStem = "alpha";
+    lily.meshId = 500u;
+    lily.cameraDistanceRaw = 15.0f;
+    lily.groundYRaw = -1.0f;
+    lily.candidateWaterRaw = 0.0f;
+    lily.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    flora.push_back(lily);
+
+    WeatherRenderDesc weather{};
+    weather.active = true;
+    weather.activeParticles = 120;
+    weather.lightningActive = true;
+    weather.streakSlopeXZ = {0.1f, -0.05f};
+
+    TransientFxQueue fx(8u);
+    fx.spawnMuzzleFlash("Railgun", {1.0f, 2.0f, 3.0f}, 0.5f, 1.0f);
+
+    const VisualDrawSubmission valid = buildFullSceneBatch(
+        frame, cache, "day", {"bark", "alpha"}, flora, &weather, wind.speedMps, &fx, {0.0f, 0.0f, 0.0f});
+    const SubmissionInvariantReport okReport = validateVisualSubmission(valid);
+    check(okReport.ok() && okReport.violationCount == 0u,
+          "valid full scene batch passes validateVisualSubmission");
+
+    // 1. StatsTotalMismatch
+    {
+        VisualDrawSubmission bad = valid;
+        bad.stats.totalItems += 1u;
+        const auto r = validateVisualSubmission(bad);
+        check(!r.ok() && r.has(SubmissionInvariantIssue::StatsTotalMismatch),
+              "detects StatsTotalMismatch");
+    }
+    // 2. PassRangeMismatch (offset shifted)
+    {
+        VisualDrawSubmission bad = valid;
+        for (auto& rng : bad.passRanges) {
+            if (rng.count > 0u) {
+                rng.offset += 1u;
+                break;
+            }
+        }
+        const auto r = validateVisualSubmission(bad);
+        check(!r.ok() && r.has(SubmissionInvariantIssue::PassRangeMismatch),
+              "detects PassRangeMismatch");
+    }
+    // 3. PassCountMismatch
+    {
+        VisualDrawSubmission bad = valid;
+        bad.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Sky)] += 1u;
+        const auto r = validateVisualSubmission(bad);
+        check(!r.ok() && r.has(SubmissionInvariantIssue::PassCountMismatch),
+              "detects PassCountMismatch");
+    }
+    // 4. ItemOrderViolation (swap two adjacent Water or Sky items)
+    {
+        VisualDrawSubmission bad = valid;
+        const auto& skyRange = bad.passRanges[visualDrawPassIndex(VisualDrawPass::Sky)];
+        check(skyRange.count >= 2u, "sky range has >= 2 items for order test");
+        if (skyRange.count >= 2u) {
+            std::swap(bad.sortedItems[skyRange.offset], bad.sortedItems[skyRange.offset + 1u]);
+            const auto r = validateVisualSubmission(bad);
+            check(!r.ok() && r.has(SubmissionInvariantIssue::ItemOrderViolation),
+                  "detects ItemOrderViolation");
+        }
+    }
+    // 5. NonFiniteUniform
+    {
+        VisualDrawSubmission bad = valid;
+        bad.uniforms.fog.end = std::numeric_limits<float>::quiet_NaN();
+        const auto r = validateVisualSubmission(bad);
+        check(!r.ok() && r.has(SubmissionInvariantIssue::NonFiniteUniform),
+              "detects NonFiniteUniform");
+    }
+    // 6. NonFiniteDrawItem
+    {
+        VisualDrawSubmission bad = valid;
+        if (!bad.sortedItems.empty()) {
+            bad.sortedItems[0].cameraDistance = std::numeric_limits<float>::infinity();
+            const auto r = validateVisualSubmission(bad);
+            check(!r.ok() && r.has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "detects NonFiniteDrawItem");
+        }
+    }
+    // 7. InvalidFloraInstance
+    {
+        VisualDrawSubmission bad = valid;
+        if (!bad.floraInstances.empty()) {
+            bad.floraInstances[0].billboardAlpha = 1.5f;
+            const auto r = validateVisualSubmission(bad);
+            check(!r.ok() && r.has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "detects InvalidFloraInstance");
+        }
+    }
+    // 8. InvalidCelestialDraw
+    {
+        VisualDrawSubmission bad = valid;
+        if (!bad.celestialDraws.empty()) {
+            bad.celestialDraws[0].opacity = 1.5f;
+            const auto r = validateVisualSubmission(bad);
+            check(!r.ok() && r.has(SubmissionInvariantIssue::InvalidCelestialDraw),
+                  "detects InvalidCelestialDraw");
+        }
+    }
+    // 9. InvalidWeatherRender
+    {
+        VisualDrawSubmission bad = valid;
+        bad.weatherRender->activeParticles = -1;
+        const auto r = validateVisualSubmission(bad);
+        check(!r.ok() && r.has(SubmissionInvariantIssue::InvalidWeatherRender),
+              "detects InvalidWeatherRender");
+    }
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -8177,6 +8309,7 @@ int main(int argc, char** argv) {
         testZoneSessionFractionalTodSynthetic();
         testPopulateFullSceneBatchParitySynthetic();
         testZoneSessionTodWrapAndRefreshSynthetic();
+        testValidateVisualSubmissionSynthetic();
     }
 
     if (g_failures != 0) {
