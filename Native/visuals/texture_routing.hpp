@@ -274,21 +274,22 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
 
     // 3. Particle sprites (0047..0054, incl. 0047-Blood, 0048-Dirt, 0054-Water)
     // Checked before water-surface / terrain / decal rules to disambiguate duplicate archive stems.
+    // alpha.sss explicitly sets TXT-RSFog="No".
     if (archiveIndex == 47 || archiveIndex == 48 || archiveIndex == 54 ||
         (archiveIndex < 0 && (low == "electron" || low == "rail" || low == "rain01" ||
                               low == "shrink" || low == "sonic"))) {
-        return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+        return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
     if (detail::isStockParticleStem(low) && low != "blood" && low != "dirt" && low != "water") {
-        return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+        return {TextureVisualCategory::Particle, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
 
     // 4. Water surfaces (0095..0096) & water ripple (0046)
     if (classifyWaterSurfaceStem(low) != WaterSurfaceKind::None) {
-        return {TextureVisualCategory::WaterSurface, VisualDrawPass::Water, "alpha", true, false, false};
+        return {TextureVisualCategory::WaterSurface, VisualDrawPass::Water, "alpha", true, true, false};
     }
     if (low == kStockWaterRippleTextureStem) {
-        return {TextureVisualCategory::WaterRipple, VisualDrawPass::Water, "alpha", true, false, false};
+        return {TextureVisualCategory::WaterRipple, VisualDrawPass::Water, "alpha", true, true, false};
     }
 
     // 5. Generic flare / shadow (0044..0045)
@@ -296,15 +297,15 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         return {TextureVisualCategory::GenericOverlay, VisualDrawPass::Overlay, "no_fog", true, true, true};
     }
     if (detail::eqLowerAscii(low, kStockGenericShadowTextureStem)) {
-        return {TextureVisualCategory::GenericOverlay, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+        return {TextureVisualCategory::GenericOverlay, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
 
     // 6. Footprint decals (0034..0043) & impact decals (0030..0033)
     if (detail::isStockFootprintStem(low)) {
-        return {TextureVisualCategory::FootprintDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+        return {TextureVisualCategory::FootprintDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
     if (detail::isStockImpactDecalStem(low) && archiveIndex != 47) {
-        return {TextureVisualCategory::ImpactDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+        return {TextureVisualCategory::ImpactDecal, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
     }
 
     // 7. Crosshair overlays (0214..0227)
@@ -379,7 +380,7 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
             alphaMask = true;
         }
         return {isAquatic ? TextureVisualCategory::AquaticFlora : TextureVisualCategory::Flora,
-                pass, mat, alphaMask, false, false};
+                pass, mat, alphaMask, (mat == "alpha"), false};
     }
 
     // 15. Trophy signs (0299..0307)
@@ -414,7 +415,7 @@ inline TextureVisualRoute resolveTextureVisualRoute(std::string_view textureName
         const bool isGlassOrClear = (low == "glass_fence" || low == "transparent");
         const bool isLava = (low == "lava");
         if (isGlassOrClear) {
-            return {TextureVisualCategory::Terrain, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false};
+            return {TextureVisualCategory::Terrain, VisualDrawPass::WorldAlphaBlend, "alpha", true, true, false};
         }
         if (isLava) {
             return {TextureVisualCategory::Terrain, VisualDrawPass::WorldOpaque, "no_fog", false, true, false};

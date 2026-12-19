@@ -9075,6 +9075,8 @@ void testFloraRoutingParitySynthetic() {
               "model/texture routing materialStem matches surface_flora rule");
         check(modelRoute.pass == texRoute.pass,
               "model/texture routing VisualDrawPass agrees across every FloraAssetRule");
+        check(modelRoute.noFog == (expectedMat == "alpha") && texRoute.noFog == (expectedMat == "alpha"),
+              "model/texture routing noFog matches alpha.sss TXT-RSFog=No across FloraAssetRule");
 
         RenderDrawBatcher batcher{};
         const FloraAssetRule* matched = submitFloraByAssetRule(
@@ -9109,8 +9111,67 @@ void testFloraRoutingParitySynthetic() {
     const ModelVisualRoute cone = resolveModelVisualRoute("conifer_cone.SSM");
     check(cone.category == ModelVisualCategory::Flora &&
               cone.pass == VisualDrawPass::WorldOpaque &&
-              cone.materialStem == "bark",
-          "conifer_cone model routes to Flora/WorldOpaque/bark");
+              cone.materialStem == "bark" &&
+              !cone.noFog,
+          "conifer_cone model routes to Flora/WorldOpaque/bark with fog enabled");
+
+    const ModelVisualRoute dragonflyModel = resolveModelVisualRoute("dragonfly.SSM");
+    const TextureVisualRoute dragonflyWings = resolveTextureVisualRoute("0098-dragonfly_wings.stx");
+    check(dragonflyModel.category == ModelVisualCategory::AmbientFauna &&
+              dragonflyModel.pass == dragonflyWings.pass &&
+              dragonflyModel.pass == VisualDrawPass::WorldAlphaTest &&
+              dragonflyModel.materialStem == dragonflyWings.materialStem &&
+              dragonflyModel.materialStem == "branches" &&
+              !dragonflyModel.noFog && !dragonflyWings.noFog,
+          "dragonfly model aligns with dragonfly_wings texture on WorldAlphaTest/branches/fog");
+}
+
+void testCorpusRoutingNoFogParity(const std::filesystem::path& sssRoot,
+                                  const std::filesystem::path& modelRoot,
+                                  const std::filesystem::path& textureRoot) {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    const std::size_t loaded = loadStockMaterialCacheFromDirectory(sssRoot, cache, true);
+    check(loaded == kStockAllMaterialTagStems.size(),
+          "routing noFog parity loaded all 9 stock material tag scripts");
+    check(!cache.isFogEnabled("alpha"),
+          "corpus alpha.sss has fogEnabled == false");
+    check(!cache.isFogEnabled("no_fog"),
+          "corpus no_fog.sss has fogEnabled == false");
+    check(cache.isFogEnabled("bark") &&
+              cache.isFogEnabled("branches") &&
+              cache.isFogEnabled("todite"),
+          "corpus bark/branches/todite default to fogEnabled == true");
+
+    std::size_t checkedModels = 0u;
+    std::size_t checkedTextures = 0u;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) continue;
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".ssm") continue;
+        const ModelVisualRoute route = resolveModelVisualRoute(entry.path().filename().string());
+        if (route.category == ModelVisualCategory::Unknown) continue;
+        ++checkedModels;
+        if (route.pass != VisualDrawPass::Overlay) {
+            const bool matNoFog = !cache.isFogEnabled(route.materialStem);
+            check(route.noFog == matNoFog,
+                  "corpus SSM route.noFog matches loaded .sss TXT-RSFog");
+        }
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) continue;
+        if (detail::toLowerAscii(entry.path().extension().string()) != ".stx") continue;
+        const TextureVisualRoute route = resolveTextureVisualRoute(entry.path().filename().string());
+        if (route.category == TextureVisualCategory::Unknown) continue;
+        ++checkedTextures;
+        if (route.pass != VisualDrawPass::Overlay) {
+            const bool matNoFog = !cache.isFogEnabled(route.materialStem);
+            check(route.noFog == matNoFog,
+                  "corpus STX route.noFog matches loaded .sss TXT-RSFog");
+        }
+    }
+    check(checkedModels == 113u, "corpus routing noFog parity verified all 113 SSMs");
+    check(checkedTextures == 307u, "corpus routing noFog parity verified all 307 STXs");
 }
 
 int main(int argc, char** argv) {
@@ -9161,6 +9222,7 @@ int main(int argc, char** argv) {
             testCorpusSpecialWeaponFx(textureRoot, modelRoot);
             testCorpusSurfaceFlora(textureRoot, modelRoot);
             testCorpusWeaponCrosshairAndTrophyRegistries(textureRoot, modelRoot);
+            testCorpusRoutingNoFogParity(sssRoot, modelRoot, textureRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);

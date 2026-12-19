@@ -188,11 +188,12 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
 
     // 11. Floating water plants & aquatic flora
     if (low == "lilly_pad" || low == "lilly_blossom") {
-        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::Water, "alpha", false, true, false, false};
+        // alpha.sss sets TXT-RSFog="No".
+        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::Water, "alpha", true, true, false, false};
     }
     if (low == "coral_cluster" || low == "coral_fan" || low == "coral_red") {
-        // alpha.sss sets TXT-RSAlphaBlend="Yes", TXT-RSZWrite="No", TXT-SortType="Alpha".
-        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::WorldAlphaBlend, "alpha", false, false, false, false};
+        // alpha.sss sets TXT-RSAlphaBlend="Yes", TXT-RSZWrite="No", TXT-SortType="Alpha", TXT-RSFog="No".
+        return {ModelVisualCategory::AquaticFlora, VisualDrawPass::WorldAlphaBlend, "alpha", true, false, false, false};
     }
 
     // 12. Land & underwater flora (reusing surface_flora.hpp rule table)
@@ -218,14 +219,16 @@ inline ModelVisualRoute resolveModelVisualRoute(std::string_view modelNameOrPath
             out.pass = VisualDrawPass::WorldAlphaBlend;
         }
         out.materialStem = floraMaterialTagStem(rule->renderClass);
-        out.noFog = false;
+        // alpha.sss explicitly sets TXT-RSFog="No"; bark/branches/todite keep fog enabled.
+        out.noFog = (out.materialStem == "alpha");
         out.floatingOnWater = rule->isFloating;
         return out;
     }
 
     // 13. Ambient fauna
     if (low == "dragonfly") {
-        return {ModelVisualCategory::AmbientFauna, VisualDrawPass::WorldAlphaTest, "alpha", false, false, false, false};
+        // Aligns with texture_routing.hpp dragonfly_wings (branches.sss: AlphaTest, fog enabled).
+        return {ModelVisualCategory::AmbientFauna, VisualDrawPass::WorldAlphaTest, "branches", false, false, false, false};
     }
     if (low == "fish") {
         return {ModelVisualCategory::AmbientFauna, VisualDrawPass::WorldOpaque, "bark", false, false, false, false};
