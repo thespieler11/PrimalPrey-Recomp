@@ -2774,3 +2774,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 160)
 - Build `2698` (`Run-AudioHud.ps1 -Action build -Num 2698`): built Release x64 targets cleanly (`Exit=0`, `6.72s`).
 - Full CTest `2699` (no filter, 82 tests): `82/82` passed (`100%`, `21.11 sec`, `Exit=0`).
+
+## Implemented (Turn 161)
+- `Native/audio/sound_runtime.cpp`:
+  - Audited `sound fade`, `sound range`, and `Native/hud/hud_runtime.cpp` console commands for negative-value, non-finite, and arity gaps.
+  - Extracted shared `pruneDeadLoopVoices()` helper inside `SoundRuntime::executeConsoleCommand()` and reused it across `sound stop <stem>` and `sound fade ... stop` so stale `callBoxLoopVoice_`, `weather_.loopVoice()`, `weaponLoop_.activeVoice()`, and emitter `activeVoice` handles are pruned immediately.
+  - Hardened `sound fade` to return `Usage: sound fade <all|id|stem> <gain> <sec> [stop|0|1]` for invalid `stopAtEnd`, non-finite `targetGain`, or negative/non-finite `durationSec` (while preserving clamping of negative `targetGain` to `0.0f`), and to return `false` with `kMsgStopNoSounds` when `sound fade all` is invoked with zero active voices.
+  - Hardened `sound range` to check `std::isfinite()` on `minDist`, `maxDist`, and `rolloff` and return `Usage: sound range <all|id|stem> <min> <max> [rolloff]` on invalid parameter combinations instead of `kMsgStopNotFoundPrefix`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks for `sound fade all` idle rejection, `sound fade` usage errors (non-finite gain, negative duration, invalid stop token), `sound range` usage errors (negative `minDist`, `maxDist <= minDist`, non-positive `rolloff`, `+inf` `maxDist`), and `sound fade <stem> 0 0 stop` immediate `activeEmitters` pruning.
+
+## Verification (Turn 161)
+- Build `2702` (`Run-AudioHud.ps1 -Action build -Num 2702`): built Release x64 targets cleanly (`Exit=0`, `6.84s`). (Earlier test run `2701` caught existing negative-gain clamping expectation on `sound fade all`; restored negative `targetGain` clamping before `2702`.)
+- Full CTest `2703` (no filter, 82 tests): `82/82` passed (`100%`, `22.37 sec`, `Exit=0`).

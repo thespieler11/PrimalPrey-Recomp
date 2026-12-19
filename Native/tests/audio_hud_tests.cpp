@@ -9558,6 +9558,40 @@ object HexDino
             check(rt.executeConsoleCommand("sound stop reset_test_clip", &emMsg) &&
                       rt.stats().activeEmitters == 0,
                   "sound stop <stem> clears activeEmitters immediately");
+
+            // sound fade / sound range usage-error symmetry and fade-stop pruning.
+            std::string cmdMsg;
+            check(!rt.executeConsoleCommand("sound fade all 0 0 stop", &cmdMsg) &&
+                      cmdMsg == pp::audio::kMsgStopNoSounds,
+                  "sound fade all returns false with kMsgStopNoSounds when idle");
+            check(!rt.executeConsoleCommand("sound fade reset_test_clip nan 0.5", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound fade") == 0,
+                  "sound fade rejects non-finite targetGain with usage message");
+            check(!rt.executeConsoleCommand("sound fade reset_test_clip 0.5 -1", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound fade") == 0,
+                  "sound fade rejects negative duration with usage message");
+            check(!rt.executeConsoleCommand("sound fade reset_test_clip 0.5 0.5 bogus", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound fade") == 0,
+                  "sound fade rejects invalid stop token with usage message");
+            check(!rt.executeConsoleCommand("sound range reset_test_clip -1 10", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound range") == 0,
+                  "sound range rejects negative minDist with usage message");
+            check(!rt.executeConsoleCommand("sound range reset_test_clip 10 5", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound range") == 0,
+                  "sound range rejects maxDist <= minDist with usage message");
+            check(!rt.executeConsoleCommand("sound range reset_test_clip 2 50 0", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound range") == 0,
+                  "sound range rejects non-positive rolloff with usage message");
+            check(!rt.executeConsoleCommand("sound range reset_test_clip 2 inf 1", &cmdMsg) &&
+                      cmdMsg.find("Usage: sound range") == 0,
+                  "sound range rejects non-finite maxDist with usage message");
+
+            rt.update(snap, 0.016);
+            check(rt.stats().activeEmitters == 1,
+                  "emitter restarted before sound fade <stem> 0 0 stop");
+            check(rt.executeConsoleCommand("sound fade reset_test_clip 0 0 stop", &cmdMsg) &&
+                      rt.stats().activeEmitters == 0,
+                  "sound fade <stem> 0 0 stop clears activeEmitters immediately");
         }
     }
 }
