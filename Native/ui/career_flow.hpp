@@ -366,11 +366,11 @@ struct HunterProfileState {
         if (target.empty()) {
             return false;
         }
-        if (trimAscii(equippedWeaponId) == target) {
+        if (detail::hunt::iequalsAscii(trimAscii(equippedWeaponId), target)) {
             return true;
         }
         for (const auto& wid : equippedWeaponIds) {
-            if (trimAscii(wid) == target) {
+            if (detail::hunt::iequalsAscii(trimAscii(wid), target)) {
                 return true;
             }
         }

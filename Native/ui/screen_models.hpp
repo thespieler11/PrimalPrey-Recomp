@@ -547,6 +547,20 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     return vm;
 }
 
+inline bool containsCaseInsensitive(const std::set<std::string>& values,
+                                    std::string_view needle) noexcept {
+    const std::string_view trimmed = trimAscii(needle);
+    if (trimmed.empty()) {
+        return false;
+    }
+    for (const auto& entry : values) {
+        if (pp::detail::hunt::iequalsAscii(trimAscii(entry), trimmed)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
                                                const CareerCatalog& catalog,
                                                bool enforceEpisodeGate = true) {
@@ -601,9 +615,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         row.tooltip = std::string(contractRowTooltip(c));
 
         const bool completed = profile.has_value() &&
-                               (profile->completedMissions.count(c.objectName) > 0 ||
-                                (objectName.size() != c.objectName.size() &&
-                                 profile->completedMissions.count(std::string(objectName)) > 0));
+                               containsCaseInsensitive(profile->completedMissions, objectName);
         const bool unlocked = !enforceEpisodeGate ||
                               (profile.has_value() &&
                                profile->unlockedEpisode.meets(c.requiredBaseEpisode,
@@ -743,13 +755,9 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         }
         seenWeapons.push_back(std::move(key));
         const bool owned = profile.has_value() &&
-                           (profile->ownedWeapons.count(w.id) > 0 ||
-                            (itemId.size() != w.id.size() &&
-                             profile->ownedWeapons.count(std::string(itemId)) > 0));
+                           containsCaseInsensitive(profile->ownedWeapons, itemId);
         const bool equipped = profile.has_value() &&
-                              (profile->isWeaponEquipped(w.id) ||
-                               (itemId.size() != w.id.size() &&
-                                profile->isWeaponEquipped(itemId)));
+                              profile->isWeaponEquipped(itemId);
         appendItem(w, owned, equipped);
     }
     std::vector<std::string> seenEquipment;
@@ -765,13 +773,9 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         }
         seenEquipment.push_back(std::move(key));
         const bool owned = profile.has_value() &&
-                           (profile->ownedEquipment.count(e.id) > 0 ||
-                            (itemId.size() != e.id.size() &&
-                             profile->ownedEquipment.count(std::string(itemId)) > 0));
+                           containsCaseInsensitive(profile->ownedEquipment, itemId);
         const bool equipped = profile.has_value() &&
-                              (profile->equippedEquipmentIds.count(e.id) > 0 ||
-                               (itemId.size() != e.id.size() &&
-                                profile->equippedEquipmentIds.count(std::string(itemId)) > 0));
+                              containsCaseInsensitive(profile->equippedEquipmentIds, itemId);
         appendItem(e, owned, equipped);
     }
 

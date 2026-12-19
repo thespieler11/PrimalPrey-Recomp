@@ -18433,12 +18433,16 @@ void testScreenModelsContractAndStoreDedup() {
     profile.name = "DedupHunter";
     profile.credits = 500;
     profile.unlockedEpisode = EpisodeRank{1, 1};
-    profile.completedMissions.insert("Mission11");
-    profile.ownedWeapons.insert("TranqPistol");
-    profile.equippedWeaponId = "TranqPistol";
-    profile.equippedWeaponIds = {"TranqPistol"};
-    profile.ownedEquipment.insert("Binoculars");
-    profile.equippedEquipmentIds.insert("Binoculars");
+    profile.completedMissions.insert("mission11");
+    profile.ownedWeapons.insert("tranqpistol");
+    profile.equippedWeaponId = "TRANQPISTOL";
+    profile.equippedWeaponIds = {"tranqpistol"};
+    profile.ownedEquipment.insert("binoculars");
+    profile.equippedEquipmentIds.insert("BINOCULARS");
+
+    pp::require(profile.isWeaponEquipped("TranqPistol") &&
+                    profile.isWeaponEquipped("  tranqPistol "),
+                "profile: isWeaponEquipped matches case-insensitively with trimming");
 
     CareerFlow flow;
     pp::require(flow.selectProfile(profile).ok, "contract/store dedup: select profile");
