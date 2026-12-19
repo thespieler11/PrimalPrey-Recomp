@@ -121,7 +121,7 @@ bool parseLayoutCommand(std::string_view command, ScreenLayoutCommand& out) {
         tokens.push_back(std::move(cur));
     }
 
-    if (tokens.size() < 3 || tokens[0] != "layout") {
+    if (tokens.size() < 3 || tokens.size() > 4 || tokens[0] != "layout") {
         return false;
     }
 
@@ -177,7 +177,7 @@ void HudScreenState::hideLayer(std::string_view layer) {
 void HudScreenState::setBinocVisible(bool visible, float viewportW) {
     if (visible) {
         // Matches HudScreenAnchors threshold (PLACEHOLDER: pending PrimalPrey.exe parity).
-        const ScreenLayoutSlot slot = (viewportW >= 800.0f)
+        const ScreenLayoutSlot slot = (std::isfinite(viewportW) && viewportW >= 800.0f)
                                           ? ScreenLayoutSlot::BinocInfoHiRes
                                           : ScreenLayoutSlot::BinocInfoLowRes;
         show(slot, false);

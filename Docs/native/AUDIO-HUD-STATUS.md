@@ -2656,3 +2656,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 152)
 - Build `2680` (`Run-AudioHud.ps1 -Action build -Num 2680`): built Release x64 targets cleanly (`Exit=0`, `5.53s`).
 - Full CTest `2681` (no filter, 82 tests): `82/82` passed (`100%`, `21.19 sec`, `Exit=0`).
+
+## Implemented (Turn 153)
+- `Native/hud/hud_screens.cpp`:
+  - Hardened `parseLayoutCommand()` to reject unexpected trailing tokens (`tokens.size() > 4`).
+  - Guarded `HudScreenState::setBinocVisible()` with `std::isfinite(viewportW)` before selecting the high-res binoculars slot.
+- `Native/hud/hud_layout.cpp`:
+  - Clamped `snapshot.weapon.ammoInMag` and `snapshot.weapon.ammoReserve` to `>= 0` when formatting `hud_ammo_text` (matching `layoutNumericDigits()`).
+  - Hardened `HudSpriteCatalog::normalizeStxStem()` to require `dash + 1 < s.size()` before stripping a leading `<digits>-` prefix so orphan prefixes like `"0123-.stx"` are preserved instead of becoming empty.
+  - Used a per-entry `std::error_code entryEc;` in `HudSpriteCatalog::loadDirectory()` so a single entry error cannot poison the directory iterator error code.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `parseLayoutCommand()` trailing tokens, `HudScreenState::setBinocVisible()` on NaN viewport, negative ammo clamping in `computeHudLayout()`, and `HudSpriteCatalog::normalizeStxStem("0123-.stx")`.
+
+## Verification (Turn 153)
+- Build `2683` (`Run-AudioHud.ps1 -Action build -Num 2683`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
+- Full CTest `2684` (no filter, 82 tests): `82/82` passed (`100%`, `21.22 sec`, `Exit=0`).

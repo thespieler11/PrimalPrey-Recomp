@@ -9180,6 +9180,38 @@ object HexDino
                   projEntries[0].stemsByMaterial.at("dirt")[0] == "hit03",
               "parseProjectileCollisionAudio trims valid material and rejects blank/spaced material");
     }
+
+    // HUD screens and layout hardening: trailing tokens, NaN viewport, negative ammo, empty stem suffix.
+    {
+        pp::hud::ScreenLayoutCommand cmd{};
+        check(!pp::hud::parseLayoutCommand("layout s gameinfo screens.scr:windialog extra", cmd),
+              "parseLayoutCommand rejects unexpected trailing tokens");
+
+        pp::hud::HudScreenState scr;
+        scr.setBinocVisible(true, nanVal);
+        check(scr.isVisible(pp::hud::ScreenLayoutSlot::BinocInfoLowRes) &&
+                  !scr.isVisible(pp::hud::ScreenLayoutSlot::BinocInfoHiRes),
+              "HudScreenState::setBinocVisible falls back to low-res on NaN viewport");
+
+        pp::hud::HudConfig cfg{};
+        cfg.clAmmoString = true;
+        pp::hud::HudSnapshot snap{};
+        snap.weapon.name = "Rifle";
+        snap.weapon.ammoInMag = -4;
+        snap.weapon.ammoReserve = -12;
+        const auto layout = pp::hud::computeHudLayout(cfg, snap);
+        bool sawClampedAmmo = false;
+        for (const auto& t : layout.texts) {
+            if (t.id == "hud_ammo_text") {
+                sawClampedAmmo = (t.text == "Rifle 0/0");
+                break;
+            }
+        }
+        check(sawClampedAmmo, "computeHudLayout clamps negative ammo counts in hud_ammo_text");
+
+        check(pp::hud::HudSpriteCatalog::normalizeStxStem("0123-.stx") == "0123-",
+              "normalizeStxStem preserves numeric prefix when nothing follows dash");
+    }
 }
 
 int main(int argc, char** argv) {

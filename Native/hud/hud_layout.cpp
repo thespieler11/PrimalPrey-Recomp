@@ -746,8 +746,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             } else {
                 std::snprintf(buf, sizeof(buf), "%s %d/%d",
                               snapshot.weapon.name.c_str(),
-                              snapshot.weapon.ammoInMag,
-                              snapshot.weapon.ammoReserve);
+                              std::max(0, snapshot.weapon.ammoInMag),
+                              std::max(0, snapshot.weapon.ammoReserve));
             }
             HudTextCommand ammoText;
             ammoText.id = "hud_ammo_text";
@@ -889,7 +889,7 @@ std::string HudSpriteCatalog::normalizeStxStem(std::string_view filenameOrStem) 
     std::string s = std::filesystem::path(filenameOrStem).stem().string();
     s = normalizeAsciiLower(s);
     const std::size_t dash = s.find('-');
-    if (dash != std::string::npos && dash > 0) {
+    if (dash != std::string::npos && dash > 0 && dash + 1 < s.size()) {
         bool allDigits = true;
         for (std::size_t i = 0; i < dash; ++i) {
             if (s[i] < '0' || s[i] > '9') {
@@ -916,7 +916,11 @@ bool HudSpriteCatalog::loadDirectory(const std::filesystem::path& stxDir,
     std::vector<std::filesystem::path> paths;
     for (const auto& entry : std::filesystem::directory_iterator(stxDir, ec)) {
         if (ec) break;
-        if (!entry.is_regular_file(ec) || entry.is_symlink(ec)) continue;
+        std::error_code entryEc;
+        const bool isFile = entry.is_regular_file(entryEc);
+        if (entryEc || !isFile) continue;
+        const bool isLink = entry.is_symlink(entryEc);
+        if (entryEc || isLink) continue;
         if (normalizeAsciiLower(entry.path().extension().string()) == ".stx") {
             paths.push_back(entry.path());
         }
