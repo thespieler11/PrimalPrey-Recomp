@@ -8556,6 +8556,90 @@ void testValidateVisualSubmissionSynthetic() {
         check(!(computeSubmissionDigest(noWeatherRender) ==
                 computeSubmissionDigest(defaultWeatherRender)),
               "computeSubmissionDigest distinguishes absent vs default weatherRender");
+
+        {
+            RenderDrawBatcher rawBatcher;
+            DrawQueueItem badPassItem{};
+            badPassItem.pass = static_cast<VisualDrawPass>(99u);
+            badPassItem.materialStem = "no_fog";
+            rawBatcher.items.push_back(badPassItem);
+            const DrawBatchStats rawStats = rawBatcher.computeStats();
+            check(rawStats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldOpaque)] == 0u &&
+                      rawStats.perPass[visualDrawPassIndex(VisualDrawPass::WorldOpaque)].drawCount == 0u,
+                  "computeDrawBatchStats ignores out-of-range item.pass instead of clamping to WorldOpaque");
+            const auto rawRanges = rawBatcher.passRanges();
+            check(rawRanges[visualDrawPassIndex(VisualDrawPass::WorldOpaque)].count == 0u,
+                  "passRanges ignores out-of-range item.pass instead of clamping to WorldOpaque");
+        }
+
+        {
+            DrawBatchStats a = valid.stats;
+            DrawBatchStats b = valid.stats;
+            b.totalItems += 1u;
+            check(!detail::drawBatchStatsDiffsEqual(a, b),
+                  "drawBatchStatsDiffsEqual detects totalItems mismatch");
+            DrawBatchStats c = valid.stats;
+            c.passCounts[visualDrawPassIndex(VisualDrawPass::Sky)] += 1u;
+            check(!detail::drawBatchStatsDiffsEqual(a, c),
+                  "drawBatchStatsDiffsEqual detects passCounts mismatch");
+        }
+
+        {
+            VisualDrawSubmission badRangeOverflow = valid;
+            badRangeOverflow.passRanges[0].offset = 0u;
+            badRangeOverflow.passRanges[0].count = std::numeric_limits<std::size_t>::max();
+            const auto ro = validateVisualSubmission(badRangeOverflow);
+            check(ro.has(SubmissionInvariantIssue::PassRangeMismatch),
+                  "validator rejects overflowing passRanges[0].count without wraparound");
+        }
+
+        if (!valid.sortedItems.empty()) {
+            VisualDrawSubmission badAlpha = valid;
+            badAlpha.sortedItems[0].drawState.alpha = static_cast<pp::AlphaMode>(99u);
+            check(validateVisualSubmission(badAlpha).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.alpha");
+
+            VisualDrawSubmission badDepth = valid;
+            badDepth.sortedItems[0].drawState.depth = static_cast<pp::DepthMode>(99u);
+            check(validateVisualSubmission(badDepth).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.depth");
+
+            VisualDrawSubmission badCull = valid;
+            badCull.sortedItems[0].drawState.cull = static_cast<pp::CullMode>(99u);
+            check(validateVisualSubmission(badCull).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.cull");
+
+            VisualDrawSubmission badAddrU = valid;
+            badAddrU.sortedItems[0].drawState.addressU = static_cast<pp::AddressMode>(99u);
+            check(validateVisualSubmission(badAddrU).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.addressU");
+
+            VisualDrawSubmission badAddrV = valid;
+            badAddrV.sortedItems[0].drawState.addressV = static_cast<pp::AddressMode>(99u);
+            check(validateVisualSubmission(badAddrV).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.addressV");
+
+            VisualDrawSubmission badFilter = valid;
+            badFilter.sortedItems[0].drawState.filter = static_cast<pp::FilterMode>(99u);
+            check(validateVisualSubmission(badFilter).has(SubmissionInvariantIssue::NonFiniteDrawItem),
+                  "validator rejects out-of-range drawState.filter");
+        }
+
+        {
+            VisualDrawSubmission emptyFlora = valid;
+            emptyFlora.floraInstances.clear();
+            emptyFlora.celestialDraws.clear();
+            VisualDrawSubmission oneFlora = emptyFlora;
+            oneFlora.floraInstances.push_back(EvaluatedFloraInstance{});
+            check(!(computeSubmissionDigest(emptyFlora) == computeSubmissionDigest(oneFlora)),
+                  "computeSubmissionDigest domain-separates empty vs non-empty floraInstances");
+            VisualDrawSubmission oneCel = emptyFlora;
+            oneCel.celestialDraws.push_back(CelestialObjectDrawDesc{});
+            check(!(computeSubmissionDigest(emptyFlora) == computeSubmissionDigest(oneCel)),
+                  "computeSubmissionDigest domain-separates empty vs non-empty celestialDraws");
+            check(!(computeSubmissionDigest(oneFlora) == computeSubmissionDigest(oneCel)),
+                  "computeSubmissionDigest distinguishes floraInstances vs celestialDraws boundary");
+        }
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {

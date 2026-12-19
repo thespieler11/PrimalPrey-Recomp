@@ -147,7 +147,7 @@ namespace detail {
     stats.totalItems = items.size();
     for (std::size_t i = 0; i < items.size(); ++i) {
         const auto& item = items[i];
-        const std::size_t passIdx = visualDrawPassIndex(item.pass);
+        const std::size_t passIdx = static_cast<std::size_t>(item.pass);
         if (passIdx >= kVisualDrawPassCount) {
             continue;
         }
@@ -198,7 +198,8 @@ namespace detail {
 
 [[nodiscard]] inline bool drawBatchStatsDiffsEqual(const DrawBatchStats& a,
                                                    const DrawBatchStats& b) noexcept {
-    if (a.passChanges != b.passChanges ||
+    if (a.totalItems != b.totalItems ||
+        a.passChanges != b.passChanges ||
         a.materialChanges != b.materialChanges ||
         a.alphaStateChanges != b.alphaStateChanges ||
         a.depthStateChanges != b.depthStateChanges ||
@@ -207,6 +208,9 @@ namespace detail {
         return false;
     }
     for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
+        if (a.passCounts[p] != b.passCounts[p]) {
+            return false;
+        }
         const PassStateStats& pa = a.perPass[p];
         const PassStateStats& pb = b.perPass[p];
         if (pa.drawCount != pb.drawCount ||
@@ -306,12 +310,12 @@ struct RenderDrawBatcher {
         std::size_t i = 0;
         while (i < items.size()) {
             const VisualDrawPass pass = items[i].pass;
-            const std::size_t idx = visualDrawPassIndex(pass);
+            const std::size_t idx = static_cast<std::size_t>(pass);
             const std::size_t start = i;
             while (i < items.size() && items[i].pass == pass) {
                 ++i;
             }
-            if (ranges[idx].count == 0) {
+            if (idx < kVisualDrawPassCount && ranges[idx].count == 0) {
                 ranges[idx].offset = start;
                 ranges[idx].count = i - start;
             }
@@ -1360,29 +1364,25 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressV));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.filter));
     }
-    if (!submission.floraInstances.empty()) {
-        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.floraInstances.size()));
-        for (const auto& f : submission.floraInstances) {
-            detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(f.meshId));
-            detail::fnv1aMixFloatQ(qh, f.renderYRaw);
-            detail::fnv1aMixFloatQ(qh, f.waveBobOffsetRaw);
-            detail::fnv1aMixFloatQ(qh, f.windSwayOffset);
-            detail::fnv1aMixFloatQ(qh, f.billboardAlpha);
-            detail::fnv1aMixFloatQ(qh, f.shorelineFoam);
-            detail::fnv1aMixU8(qh, f.visible ? 1u : 0u);
-            detail::fnv1aMixU8(qh, f.floatingOnWater ? 1u : 0u);
-        }
+    detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.floraInstances.size()));
+    for (const auto& f : submission.floraInstances) {
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(f.meshId));
+        detail::fnv1aMixFloatQ(qh, f.renderYRaw);
+        detail::fnv1aMixFloatQ(qh, f.waveBobOffsetRaw);
+        detail::fnv1aMixFloatQ(qh, f.windSwayOffset);
+        detail::fnv1aMixFloatQ(qh, f.billboardAlpha);
+        detail::fnv1aMixFloatQ(qh, f.shorelineFoam);
+        detail::fnv1aMixU8(qh, f.visible ? 1u : 0u);
+        detail::fnv1aMixU8(qh, f.floatingOnWater ? 1u : 0u);
     }
-    if (!submission.celestialDraws.empty()) {
-        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.celestialDraws.size()));
-        for (const auto& c : submission.celestialDraws) {
-            detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(c.type));
-            detail::fnv1aMixString(qh, c.textureStem);
-            detail::fnv1aMixFloatQ(qh, c.elevationRad);
-            detail::fnv1aMixFloatQ(qh, c.opacity);
-            for (float d : c.direction) {
-                detail::fnv1aMixFloatQ(qh, d);
-            }
+    detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.celestialDraws.size()));
+    for (const auto& c : submission.celestialDraws) {
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(c.type));
+        detail::fnv1aMixString(qh, c.textureStem);
+        detail::fnv1aMixFloatQ(qh, c.elevationRad);
+        detail::fnv1aMixFloatQ(qh, c.opacity);
+        for (float d : c.direction) {
+            detail::fnv1aMixFloatQ(qh, d);
         }
     }
     if (submission.weatherRender.has_value()) {
@@ -1545,7 +1545,7 @@ struct SubmissionInvariantReport {
             report.record(SubmissionInvariantIssue::PassCountMismatch, p);
         }
         if (r.count > 0u) {
-            if (r.offset != cursor || r.offset + r.count > n) {
+            if (r.offset != cursor || r.offset > n || r.count > n - r.offset) {
                 report.record(SubmissionInvariantIssue::PassRangeMismatch, r.offset);
                 break;
             }
@@ -1568,7 +1568,19 @@ struct SubmissionInvariantReport {
             !std::isfinite(item.cameraDistance) ||
             !std::isfinite(item.drawState.alphaReference) ||
             item.drawState.alphaReference < 0.0f ||
-            item.drawState.alphaReference > 1.0f) {
+            item.drawState.alphaReference > 1.0f ||
+            static_cast<std::uint8_t>(item.drawState.alpha) >
+                static_cast<std::uint8_t>(AlphaMode::AlphaTestAndBlend) ||
+            static_cast<std::uint8_t>(item.drawState.depth) >
+                static_cast<std::uint8_t>(DepthMode::Disabled) ||
+            static_cast<std::uint8_t>(item.drawState.cull) >
+                static_cast<std::uint8_t>(CullMode::Front) ||
+            static_cast<std::uint8_t>(item.drawState.addressU) >
+                static_cast<std::uint8_t>(AddressMode::Clamp) ||
+            static_cast<std::uint8_t>(item.drawState.addressV) >
+                static_cast<std::uint8_t>(AddressMode::Clamp) ||
+            static_cast<std::uint8_t>(item.drawState.filter) >
+                static_cast<std::uint8_t>(FilterMode::Linear)) {
             report.record(SubmissionInvariantIssue::NonFiniteDrawItem, i);
         }
         if (i > 0u) {
