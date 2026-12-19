@@ -7371,6 +7371,69 @@ static void testZoneSessionMissionEquipPortalHelpersSynthetic() {
           "stepSessionClaimPortal finalizes and retires portal after anim completion");
 }
 
+void testZoneSessionAnimAndMaterialHelpersSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    // Register representative opaque and fog-disabled materials.
+    pack.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+    pack.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+    pack.materials.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+
+    ZoneVisualSession session = initializeZoneVisualSession(pack, {}, {}, "anim_mat_zone");
+
+    // Dino animation command bridge logs StateChanged events.
+    const std::size_t eventsBeforeDino = session.rig.anim.events.size();
+    check(transitionSessionDino(session, DinoAnimState::Walk),
+          "transitionSessionDino enters Walk state");
+    check(session.rig.anim.dino.current == DinoAnimState::Walk,
+          "transitionSessionDino updates dino current state to Walk");
+    check(session.rig.anim.events.size() == eventsBeforeDino + 1u &&
+              session.rig.anim.events.back().source == AnimEventSource::Dino &&
+              session.rig.anim.events.back().kind == AnimEventKind::StateChanged,
+          "transitionSessionDino appends Dino StateChanged event");
+
+    // Weapon animation command bridges (fire / reload / raise / lower).
+    const std::size_t eventsBeforeWeapon = session.rig.anim.events.size();
+    check(fireSessionWeapon(session),
+          "fireSessionWeapon triggers Fire state");
+    check(session.rig.anim.weapon.current == WeaponAnimState::Fire,
+          "fireSessionWeapon transitions weapon to Fire");
+    // Reload queued during Fire should not emit an immediate StateChanged event.
+    check(reloadSessionWeapon(session),
+          "reloadSessionWeapon queues reload during active Fire");
+    check(session.rig.anim.weapon.current == WeaponAnimState::Fire,
+          "reloadSessionWeapon defers state switch until Fire completes");
+    check(session.rig.anim.events.size() == eventsBeforeWeapon + 1u,
+          "fireSessionWeapon + queued reload emits exactly one immediate event");
+
+    check(lowerSessionWeapon(session),
+          "lowerSessionWeapon triggers Lower state");
+    check(session.rig.anim.weapon.current == WeaponAnimState::Lower,
+          "lowerSessionWeapon transitions weapon to Lower");
+    check(raiseSessionWeapon(session),
+          "raiseSessionWeapon triggers Raise state");
+    check(session.rig.anim.weapon.current == WeaponAnimState::Raise,
+          "raiseSessionWeapon transitions weapon to Raise");
+
+    // Material draw-state, fog, bucket, and sort-key lookup helpers.
+    check(isSessionMaterialFogEnabled(session, "bark"),
+          "isSessionMaterialFogEnabled returns true for bark");
+    check(!isSessionMaterialFogEnabled(session, "no_fog"),
+          "isSessionMaterialFogEnabled returns false for no_fog");
+    const pp::DrawState alphaState = resolveSessionMaterialDrawState(session, "alpha");
+    check(alphaState.alpha == pp::AlphaMode::AlphaBlend,
+          "resolveSessionMaterialDrawState reflects AlphaBlend for alpha");
+    check(resolveSessionMaterialSortBucket(session, "bark") == MaterialSortBucket::Opaque,
+          "resolveSessionMaterialSortBucket classifies bark as Opaque");
+    check(resolveSessionMaterialSortBucket(session, "alpha") == MaterialSortBucket::AlphaBlend,
+          "resolveSessionMaterialSortBucket classifies alpha as AlphaBlend");
+    const MaterialSortKey barkKey = resolveSessionMaterialSortKey(session, "bark", 7u);
+    const MaterialSortKey alphaKey = resolveSessionMaterialSortKey(session, "alpha", 7u);
+    check(barkKey.value < alphaKey.value,
+          "resolveSessionMaterialSortKey orders Opaque before AlphaBlend");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7481,6 +7544,7 @@ int main(int argc, char** argv) {
         testZoneSessionDinoProfileAndParticlesSynthetic();
         testZoneSessionEnvironmentAndSkinHelpersSynthetic();
         testZoneSessionMissionEquipPortalHelpersSynthetic();
+        testZoneSessionAnimAndMaterialHelpersSynthetic();
     }
 
     if (g_failures != 0) {

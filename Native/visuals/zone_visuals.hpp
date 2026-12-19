@@ -648,6 +648,55 @@ inline ClaimPortalStepResult stepSessionClaimPortal(ZoneVisualSession& session) 
     return res;
 }
 
+// Event-logging dinosaur and weapon animation command bridges forwarding
+// through session.rig.anim (preserving monotonic AnimEvent logs).
+inline bool transitionSessionDino(ZoneVisualSession& session, DinoAnimState next) {
+    return session.rig.anim.transitionDino(next);
+}
+
+inline bool fireSessionWeapon(ZoneVisualSession& session) {
+    return session.rig.anim.fireWeapon();
+}
+
+inline bool reloadSessionWeapon(ZoneVisualSession& session) {
+    return session.rig.anim.reloadWeapon();
+}
+
+inline bool raiseSessionWeapon(ZoneVisualSession& session) {
+    return session.rig.anim.raiseWeapon();
+}
+
+inline bool lowerSessionWeapon(ZoneVisualSession& session) {
+    return session.rig.anim.lowerWeapon();
+}
+
+// Material draw-state and sort-key lookup helpers forwarding through
+// session.rig.materials (loaded from the 9 stock material tag .sss scripts).
+[[nodiscard]] inline DrawState resolveSessionMaterialDrawState(
+    const ZoneVisualSession& session,
+    std::string_view materialStem) noexcept {
+    return session.rig.resolveMaterialDrawState(materialStem);
+}
+
+[[nodiscard]] inline bool isSessionMaterialFogEnabled(
+    const ZoneVisualSession& session,
+    std::string_view materialStem) noexcept {
+    return session.rig.isMaterialFogEnabled(materialStem);
+}
+
+[[nodiscard]] inline MaterialSortBucket resolveSessionMaterialSortBucket(
+    const ZoneVisualSession& session,
+    std::string_view materialStem) noexcept {
+    return session.rig.materialSortBucket(materialStem);
+}
+
+[[nodiscard]] inline MaterialSortKey resolveSessionMaterialSortKey(
+    const ZoneVisualSession& session,
+    std::string_view materialStem,
+    std::uint16_t materialId = 0) noexcept {
+    return session.rig.materialSortKey(materialStem, materialId);
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {
