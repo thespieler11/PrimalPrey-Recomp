@@ -16516,6 +16516,119 @@ void testMenuControllerConfigBackupAndPrefixTrimming() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuControllerProfileBackupAndEpisodeMarkerTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_ctrl_prof_backup_ep_trim";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot);
+
+    SandboxRoot root = SandboxRoot::fromPath(tempRoot);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    pp::require(ctrl.createHunter("Rex").ok, "ctrl-prof-ep-trim: createHunter Rex");
+
+    // Blank / whitespace-only guards.
+    pp::require(ctrl.listHunterEpisodeMarkers(" \t ").empty(),
+                "ctrl-prof-ep-trim: listHunterEpisodeMarkers rejects blank");
+    pp::require(!ctrl.loadHunterEpisodeMarker(" \t ", 1, 1).has_value(),
+                "ctrl-prof-ep-trim: loadHunterEpisodeMarker rejects blank");
+    pp::require(!ctrl.buildHunterEpisodeMarkersViewModel(" \t ").has_value(),
+                "ctrl-prof-ep-trim: buildHunterEpisodeMarkersViewModel rejects blank");
+    pp::require(ctrl.listHunterBackupEpisodeMarkers(" \t ").empty(),
+                "ctrl-prof-ep-trim: listHunterBackupEpisodeMarkers rejects blank");
+    pp::require(!ctrl.loadHunterBackupEpisodeMarker(" \t ", 1, 1).has_value(),
+                "ctrl-prof-ep-trim: loadHunterBackupEpisodeMarker rejects blank");
+    pp::require(!ctrl.buildProfileBackupEpisodeMarkersViewModel(" \t ").has_value(),
+                "ctrl-prof-ep-trim: buildProfileBackupEpisodeMarkersViewModel rejects blank");
+    pp::require(!ctrl.saveHunterEpisodeMarker(" \t ", 1, 1, "ABCDE").ok,
+                "ctrl-prof-ep-trim: saveHunterEpisodeMarker rejects blank hunter");
+    pp::require(!ctrl.deleteHunterEpisodeMarker(" \t ", 1, 1).ok,
+                "ctrl-prof-ep-trim: deleteHunterEpisodeMarker rejects blank hunter");
+    pp::require(!ctrl.clearHunterEpisodeMarkers(" \t ").ok,
+                "ctrl-prof-ep-trim: clearHunterEpisodeMarkers rejects blank hunter");
+    pp::require(!ctrl.backupHunter(" \t ", "snap1").ok &&
+                    !ctrl.backupHunter("Rex", " \t ").ok,
+                "ctrl-prof-ep-trim: backupHunter rejects blank args");
+    pp::require(!ctrl.restoreHunterBackup(" \t ", "Rex").ok &&
+                    !ctrl.restoreHunterBackup("snap1", " \t ").ok,
+                "ctrl-prof-ep-trim: restoreHunterBackup rejects blank args");
+    pp::require(!ctrl.deleteHunterBackup(" \t ").ok,
+                "ctrl-prof-ep-trim: deleteHunterBackup rejects blank");
+    pp::require(!ctrl.copyHunterBackup(" \t ", "snap2").ok &&
+                    !ctrl.copyHunterBackup("snap1", " \t ").ok,
+                "ctrl-prof-ep-trim: copyHunterBackup rejects blank args");
+    pp::require(!ctrl.renameHunterBackup(" \t ", "snap2").ok &&
+                    !ctrl.renameHunterBackup("snap1", " \t ").ok,
+                "ctrl-prof-ep-trim: renameHunterBackup rejects blank args");
+
+    // Episode marker helpers trim hunterName and token.
+    pp::require(ctrl.saveHunterEpisodeMarker("  Rex  ", 1, 2, "  ABCDE  ").ok &&
+                    ctrl.lastStatusMessage() == "Saved episode marker Rex:12=ABCDE",
+                "ctrl-prof-ep-trim: saveHunterEpisodeMarker trims hunter and token");
+    const auto markers = ctrl.listHunterEpisodeMarkers(" \tRex ");
+    pp::require(markers.size() == 1 && markers[0] == "ep12.dat",
+                "ctrl-prof-ep-trim: listHunterEpisodeMarkers trims hunter");
+    const auto marker = ctrl.loadHunterEpisodeMarker("  Rex\t", 1, 2);
+    pp::require(marker.has_value() && marker->token == "ABCDE",
+                "ctrl-prof-ep-trim: loadHunterEpisodeMarker trims hunter");
+    const auto markerVm = ctrl.buildHunterEpisodeMarkersViewModel("  Rex  ");
+    pp::require(markerVm.has_value() && markerVm->rows.size() == 1 &&
+                    markerVm->rows[0].id == "ep12.dat",
+                "ctrl-prof-ep-trim: buildHunterEpisodeMarkersViewModel trims hunter");
+
+    // Profile backup helpers trim hunterName and snapshot names.
+    pp::require(ctrl.backupHunter("  Rex  ", "  snap1  ").ok &&
+                    ctrl.lastStatusMessage() == "Backed up hunter Rex to snapshot snap1",
+                "ctrl-prof-ep-trim: backupHunter trims args");
+    const auto bMarkers = ctrl.listHunterBackupEpisodeMarkers("  snap1  ");
+    pp::require(bMarkers.size() == 1 && bMarkers[0] == "ep12.dat",
+                "ctrl-prof-ep-trim: listHunterBackupEpisodeMarkers trims snapshot");
+    const auto bMarker = ctrl.loadHunterBackupEpisodeMarker(" \tsnap1 ", 1, 2);
+    pp::require(bMarker.has_value() && bMarker->token == "ABCDE",
+                "ctrl-prof-ep-trim: loadHunterBackupEpisodeMarker trims snapshot");
+    const auto bMarkerVm = ctrl.buildProfileBackupEpisodeMarkersViewModel("  snap1  ");
+    pp::require(bMarkerVm.has_value() && bMarkerVm->rows.size() == 1 &&
+                    bMarkerVm->rows[0].id == "ep12.dat",
+                "ctrl-prof-ep-trim: buildProfileBackupEpisodeMarkersViewModel trims snapshot");
+
+    pp::require(ctrl.copyHunterBackup("  snap1  ", "  snap2  ").ok &&
+                    ctrl.lastStatusMessage() == "Copied profile backup snap1 to snap2",
+                "ctrl-prof-ep-trim: copyHunterBackup trims args");
+    pp::require(ctrl.renameHunterBackup("  snap2  ", "  snap3  ").ok &&
+                    ctrl.lastStatusMessage() == "Renamed profile backup snap2 to snap3",
+                "ctrl-prof-ep-trim: renameHunterBackup trims args");
+
+    pp::require(ctrl.deleteHunterEpisodeMarker("  Rex  ", 1, 2).ok &&
+                    ctrl.lastStatusMessage() == "Deleted episode marker Rex:12",
+                "ctrl-prof-ep-trim: deleteHunterEpisodeMarker trims hunter");
+    pp::require(ctrl.saveHunterEpisodeMarker("Rex", 2, 1, "FGHIJ").ok,
+                "ctrl-prof-ep-trim: saveHunterEpisodeMarker ep21");
+    pp::require(ctrl.clearHunterEpisodeMarkers("  Rex  ").ok &&
+                    ctrl.lastStatusMessage() == "Cleared 1 episode marker(s) for Rex",
+                "ctrl-prof-ep-trim: clearHunterEpisodeMarkers trims hunter");
+
+    pp::require(ctrl.restoreHunterBackup("  snap3  ", "  Rex  ").ok &&
+                    ctrl.lastStatusMessage() == "Restored backup snap3 to hunter Rex",
+                "ctrl-prof-ep-trim: restoreHunterBackup trims args");
+    pp::require(ctrl.listHunterEpisodeMarkers("Rex").size() == 1 &&
+                    ctrl.listHunterEpisodeMarkers("Rex")[0] == "ep12.dat",
+                "ctrl-prof-ep-trim: restoreHunterBackup restored ep12.dat");
+
+    pp::require(ctrl.deleteHunterBackup("  snap3  ").ok &&
+                    ctrl.lastStatusMessage() == "Deleted profile backup snap3",
+                "ctrl-prof-ep-trim: deleteHunterBackup trims snapshot");
+    pp::require(ctrl.deleteHunterBackup("snap1").ok,
+                "ctrl-prof-ep-trim: cleanup snap1");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -16665,6 +16778,7 @@ int main(int argc, char** argv) {
         testMenuControllerSettingAndBindMutatorTrimming();
         testMenuControllerLayoutMutatorTrimming();
         testMenuControllerConfigBackupAndPrefixTrimming();
+        testMenuControllerProfileBackupAndEpisodeMarkerTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

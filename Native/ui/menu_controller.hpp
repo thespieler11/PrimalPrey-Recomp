@@ -2174,11 +2174,12 @@ public:
     // Lists sorted valid episode marker basenames (ep11.dat..ep43.dat) on disk
     // for the named hunter. Returns empty if blank, missing, or on error.
     std::vector<std::string> listHunterEpisodeMarkers(std::string_view hunterName) const {
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmed = trimAscii(hunterName);
+        if (trimmed.empty()) {
             return {};
         }
         try {
-            return store_.listProfileEpisodeMarkers(hunterName);
+            return store_.listProfileEpisodeMarkers(trimmed);
         } catch (const std::exception&) {
             return {};
         }
@@ -2189,11 +2190,12 @@ public:
     std::optional<pp::EpisodeMarker> loadHunterEpisodeMarker(std::string_view hunterName,
                                                              int firstDigit,
                                                              int secondDigit) const {
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmed = trimAscii(hunterName);
+        if (trimmed.empty()) {
             return std::nullopt;
         }
         try {
-            return store_.loadEpisodeMarker(hunterName, firstDigit, secondDigit);
+            return store_.loadEpisodeMarker(trimmed, firstDigit, secondDigit);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -2204,11 +2206,12 @@ public:
     std::optional<ScreenViewModel> buildHunterEpisodeMarkersViewModel(
         std::string_view hunterName,
         std::string_view title = "Episode Markers") const {
-        if (!hasNonWhitespace(hunterName)) {
+        const std::string_view trimmed = trimAscii(hunterName);
+        if (trimmed.empty()) {
             return std::nullopt;
         }
         try {
-            if (!store_.profileExists(hunterName)) {
+            if (!store_.profileExists(trimmed)) {
                 return std::nullopt;
             }
         } catch (const std::exception&) {
@@ -2216,22 +2219,23 @@ public:
         }
         std::optional<EpisodeRank> unlocked;
         std::optional<std::int64_t> credits;
-        if (const auto sum = loadProfileSummary(hunterName); sum.has_value() && sum->valid) {
+        if (const auto sum = loadProfileSummary(trimmed); sum.has_value() && sum->valid) {
             unlocked = sum->unlockedEpisode;
             credits = sum->credits;
         }
-        return buildEpisodeMarkersViewModelFor(hunterName, "profile_episode_markers", title,
+        return buildEpisodeMarkersViewModelFor(trimmed, "profile_episode_markers", title,
                                                unlocked, credits);
     }
 
     // Lists sorted valid episode marker basenames (ep11.dat..ep43.dat) inside
     // a profile backup snapshot. Returns empty if blank, missing, or on error.
     std::vector<std::string> listHunterBackupEpisodeMarkers(std::string_view snapshotName) const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const std::string_view trimmed = trimAscii(snapshotName);
+        if (trimmed.empty()) {
             return {};
         }
         try {
-            return store_.listProfileBackupEpisodeMarkers(snapshotName);
+            return store_.listProfileBackupEpisodeMarkers(trimmed);
         } catch (const std::exception&) {
             return {};
         }
@@ -2242,11 +2246,12 @@ public:
     std::optional<pp::EpisodeMarker> loadHunterBackupEpisodeMarker(std::string_view snapshotName,
                                                                    int firstDigit,
                                                                    int secondDigit) const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const std::string_view trimmed = trimAscii(snapshotName);
+        if (trimmed.empty()) {
             return std::nullopt;
         }
         try {
-            return store_.loadProfileBackupEpisodeMarker(snapshotName, firstDigit, secondDigit);
+            return store_.loadProfileBackupEpisodeMarker(trimmed, firstDigit, secondDigit);
         } catch (const std::exception&) {
             return std::nullopt;
         }
@@ -2257,11 +2262,12 @@ public:
     std::optional<ScreenViewModel> buildProfileBackupEpisodeMarkersViewModel(
         std::string_view snapshotName,
         std::string_view title = "Backup Episode Markers") const {
-        if (!hasNonWhitespace(snapshotName)) {
+        const std::string_view trimmed = trimAscii(snapshotName);
+        if (trimmed.empty()) {
             return std::nullopt;
         }
         try {
-            if (!store_.profileBackupExists(snapshotName)) {
+            if (!store_.profileBackupExists(trimmed)) {
                 return std::nullopt;
             }
         } catch (const std::exception&) {
@@ -2269,12 +2275,12 @@ public:
         }
         std::optional<EpisodeRank> unlocked;
         std::optional<std::int64_t> credits;
-        if (const auto sum = loadProfileBackupSummary(snapshotName);
+        if (const auto sum = loadProfileBackupSummary(trimmed);
             sum.has_value() && sum->valid) {
             unlocked = sum->unlockedEpisode;
             credits = sum->credits;
         }
-        return buildEpisodeMarkersViewModelFor(snapshotName, "profile_backup_episode_markers",
+        return buildEpisodeMarkersViewModelFor(trimmed, "profile_backup_episode_markers",
                                                title, unlocked, credits, /*isBackup=*/true);
     }
 
@@ -2283,23 +2289,25 @@ public:
                                              int secondDigit,
                                              std::string_view token = "ABCDE") {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName)) {
-            return failAndTrace(cur, cur, "save_episode_marker", hunterName,
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedToken = trimAscii(token);
+        if (trimmedHunter.empty()) {
+            return failAndTrace(cur, cur, "save_episode_marker", trimmedHunter,
                                 "hunter name must not be empty");
         }
         const std::string target =
-            std::string(hunterName) + ":" + std::to_string(firstDigit) +
-            std::to_string(secondDigit) + "=" + std::string(token);
+            std::string(trimmedHunter) + ":" + std::to_string(firstDigit) +
+            std::to_string(secondDigit) + "=" + std::string(trimmedToken);
         try {
-            if (!store_.profileExists(hunterName)) {
+            if (!store_.profileExists(trimmedHunter)) {
                 return failAndTrace(cur, cur, "save_episode_marker", target,
-                                    "hunter profile not found: " + std::string(hunterName));
+                                    "hunter profile not found: " + std::string(trimmedHunter));
             }
             pp::EpisodeMarker marker;
             marker.firstDigit = firstDigit;
             marker.secondDigit = secondDigit;
-            marker.token = std::string(token);
-            store_.saveEpisodeMarker(hunterName, marker);
+            marker.token = std::string(trimmedToken);
+            store_.saveEpisodeMarker(trimmedHunter, marker);
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "save_episode_marker", target, ex.what());
         }
@@ -2312,19 +2320,20 @@ public:
                                                int firstDigit,
                                                int secondDigit) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName)) {
-            return failAndTrace(cur, cur, "delete_episode_marker", hunterName,
+        const std::string_view trimmed = trimAscii(hunterName);
+        if (trimmed.empty()) {
+            return failAndTrace(cur, cur, "delete_episode_marker", trimmed,
                                 "hunter name must not be empty");
         }
         const std::string target =
-            std::string(hunterName) + ":" + std::to_string(firstDigit) + std::to_string(secondDigit);
+            std::string(trimmed) + ":" + std::to_string(firstDigit) + std::to_string(secondDigit);
         bool removed = false;
         try {
-            if (!store_.profileExists(hunterName)) {
+            if (!store_.profileExists(trimmed)) {
                 return failAndTrace(cur, cur, "delete_episode_marker", target,
-                                    "hunter profile not found: " + std::string(hunterName));
+                                    "hunter profile not found: " + std::string(trimmed));
             }
-            removed = store_.deleteProfileEpisodeMarker(hunterName, firstDigit, secondDigit);
+            removed = store_.deleteProfileEpisodeMarker(trimmed, firstDigit, secondDigit);
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "delete_episode_marker", target, ex.what());
         }
@@ -2339,44 +2348,48 @@ public:
 
     TransitionResult clearHunterEpisodeMarkers(std::string_view hunterName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName)) {
-            return failAndTrace(cur, cur, "clear_episode_markers", hunterName,
+        const std::string_view trimmed = trimAscii(hunterName);
+        if (trimmed.empty()) {
+            return failAndTrace(cur, cur, "clear_episode_markers", trimmed,
                                 "hunter name must not be empty");
         }
         std::size_t removed = 0;
         try {
-            if (!store_.profileExists(hunterName)) {
-                return failAndTrace(cur, cur, "clear_episode_markers", hunterName,
-                                    "hunter profile not found: " + std::string(hunterName));
+            if (!store_.profileExists(trimmed)) {
+                return failAndTrace(cur, cur, "clear_episode_markers", trimmed,
+                                    "hunter profile not found: " + std::string(trimmed));
             }
-            removed = store_.clearProfileEpisodeMarkers(hunterName);
+            removed = store_.clearProfileEpisodeMarkers(trimmed);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "clear_episode_markers", hunterName, ex.what());
+            return failAndTrace(cur, cur, "clear_episode_markers", trimmed, ex.what());
         }
         lastStatus_ = "Cleared " + std::to_string(removed) + " episode marker(s) for " +
-                      std::string(hunterName);
-        recordTrace(cur, cur, "clear_episode_markers", hunterName, true, lastStatus_);
+                      std::string(trimmed);
+        recordTrace(cur, cur, "clear_episode_markers", trimmed, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult backupHunter(std::string_view hunterName,
                                   std::string_view snapshotName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(hunterName) || !hasNonWhitespace(snapshotName)) {
-            return failAndTrace(cur, cur, "backup_hunter", snapshotName,
+        const std::string_view trimmedHunter = trimAscii(hunterName);
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        if (trimmedHunter.empty() || trimmedSnapshot.empty()) {
+            return failAndTrace(cur, cur, "backup_hunter", trimmedSnapshot,
                                 "hunter name and snapshot name must not be empty");
         }
-        const std::string tracePayload = std::string(hunterName) + "=" + std::string(snapshotName);
+        const std::string tracePayload =
+            std::string(trimmedHunter) + "=" + std::string(trimmedSnapshot);
         try {
-            if (!store_.backupProfile(hunterName, snapshotName)) {
+            if (!store_.backupProfile(trimmedHunter, trimmedSnapshot)) {
                 return failAndTrace(cur, cur, "backup_hunter", tracePayload,
-                                    "hunter profile not found: " + std::string(hunterName));
+                                    "hunter profile not found: " + std::string(trimmedHunter));
             }
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "backup_hunter", tracePayload, ex.what());
         }
-        lastStatus_ = "Backed up hunter " + std::string(hunterName) +
-                      " to snapshot " + std::string(snapshotName);
+        lastStatus_ = "Backed up hunter " + std::string(trimmedHunter) +
+                      " to snapshot " + std::string(trimmedSnapshot);
         recordTrace(cur, cur, "backup_hunter", tracePayload, true, lastStatus_);
         return TransitionResult::success();
     }
@@ -2385,74 +2398,79 @@ public:
                                          std::string_view targetHunterName,
                                          bool overwriteExisting = true) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(snapshotName) || !hasNonWhitespace(targetHunterName)) {
-            return failAndTrace(cur, cur, "restore_hunter_backup", snapshotName,
+        const std::string_view trimmedSnapshot = trimAscii(snapshotName);
+        const std::string_view trimmedTarget = trimAscii(targetHunterName);
+        if (trimmedSnapshot.empty() || trimmedTarget.empty()) {
+            return failAndTrace(cur, cur, "restore_hunter_backup", trimmedSnapshot,
                                 "snapshot name and target hunter name must not be empty");
         }
         const std::string tracePayload =
-            std::string(snapshotName) + "=" + std::string(targetHunterName);
+            std::string(trimmedSnapshot) + "=" + std::string(trimmedTarget);
         try {
-            if (!store_.restoreProfileBackup(snapshotName, targetHunterName, overwriteExisting)) {
+            if (!store_.restoreProfileBackup(trimmedSnapshot, trimmedTarget, overwriteExisting)) {
                 return failAndTrace(cur, cur, "restore_hunter_backup", tracePayload,
-                                    "profile backup not found: " + std::string(snapshotName));
+                                    "profile backup not found: " + std::string(trimmedSnapshot));
             }
             if (flow_.activeProfile().has_value() &&
-                flow_.activeProfile()->name == targetHunterName) {
-                if (auto reloaded = profile::loadProfileState(store_, targetHunterName)) {
+                flow_.activeProfile()->name == trimmedTarget) {
+                if (auto reloaded = profile::loadProfileState(store_, trimmedTarget)) {
                     *flow_.activeProfile() = std::move(*reloaded);
                 }
             }
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "restore_hunter_backup", tracePayload, ex.what());
         }
-        lastStatus_ = "Restored backup " + std::string(snapshotName) +
-                      " to hunter " + std::string(targetHunterName);
+        lastStatus_ = "Restored backup " + std::string(trimmedSnapshot) +
+                      " to hunter " + std::string(trimmedTarget);
         recordTrace(cur, cur, "restore_hunter_backup", tracePayload, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult deleteHunterBackup(std::string_view snapshotName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(snapshotName)) {
-            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName,
+        const std::string_view trimmed = trimAscii(snapshotName);
+        if (trimmed.empty()) {
+            return failAndTrace(cur, cur, "delete_hunter_backup", trimmed,
                                 "snapshot name must not be empty");
         }
         bool removed = false;
         try {
-            removed = store_.deleteProfileBackup(snapshotName);
+            removed = store_.deleteProfileBackup(trimmed);
         } catch (const std::exception& ex) {
-            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName, ex.what());
+            return failAndTrace(cur, cur, "delete_hunter_backup", trimmed, ex.what());
         }
         if (!removed) {
-            return failAndTrace(cur, cur, "delete_hunter_backup", snapshotName,
-                                "profile backup not found: " + std::string(snapshotName));
+            return failAndTrace(cur, cur, "delete_hunter_backup", trimmed,
+                                "profile backup not found: " + std::string(trimmed));
         }
-        lastStatus_ = "Deleted profile backup " + std::string(snapshotName);
-        recordTrace(cur, cur, "delete_hunter_backup", snapshotName, true, lastStatus_);
+        lastStatus_ = "Deleted profile backup " + std::string(trimmed);
+        recordTrace(cur, cur, "delete_hunter_backup", trimmed, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult copyHunterBackup(std::string_view sourceName,
                                       std::string_view destName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(sourceName) || !hasNonWhitespace(destName)) {
-            return failAndTrace(cur, cur, "copy_hunter_backup", destName,
+        const std::string_view trimmedSrc = trimAscii(sourceName);
+        const std::string_view trimmedDest = trimAscii(destName);
+        if (trimmedSrc.empty() || trimmedDest.empty()) {
+            return failAndTrace(cur, cur, "copy_hunter_backup", trimmedDest,
                                 "source and destination snapshot names must not be empty");
         }
         const std::string tracePayload =
-            std::string(sourceName) + "=" + std::string(destName);
+            std::string(trimmedSrc) + "=" + std::string(trimmedDest);
         bool copied = false;
         try {
-            copied = store_.copyProfileBackup(sourceName, destName);
+            copied = store_.copyProfileBackup(trimmedSrc, trimmedDest);
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "copy_hunter_backup", tracePayload, ex.what());
         }
         if (!copied) {
             return failAndTrace(cur, cur, "copy_hunter_backup", tracePayload,
-                                "profile backup not found: " + std::string(sourceName));
+                                "profile backup not found: " + std::string(trimmedSrc));
         }
-        lastStatus_ = "Copied profile backup " + std::string(sourceName) +
-                      " to " + std::string(destName);
+        lastStatus_ = "Copied profile backup " + std::string(trimmedSrc) +
+                      " to " + std::string(trimmedDest);
         recordTrace(cur, cur, "copy_hunter_backup", tracePayload, true, lastStatus_);
         return TransitionResult::success();
     }
@@ -2460,24 +2478,26 @@ public:
     TransitionResult renameHunterBackup(std::string_view oldName,
                                         std::string_view newName) {
         const ScreenId cur = flow_.currentScreen();
-        if (!hasNonWhitespace(oldName) || !hasNonWhitespace(newName)) {
-            return failAndTrace(cur, cur, "rename_hunter_backup", newName,
+        const std::string_view trimmedOld = trimAscii(oldName);
+        const std::string_view trimmedNew = trimAscii(newName);
+        if (trimmedOld.empty() || trimmedNew.empty()) {
+            return failAndTrace(cur, cur, "rename_hunter_backup", trimmedNew,
                                 "old and new snapshot names must not be empty");
         }
         const std::string tracePayload =
-            std::string(oldName) + "=" + std::string(newName);
+            std::string(trimmedOld) + "=" + std::string(trimmedNew);
         bool renamed = false;
         try {
-            renamed = store_.renameProfileBackup(oldName, newName);
+            renamed = store_.renameProfileBackup(trimmedOld, trimmedNew);
         } catch (const std::exception& ex) {
             return failAndTrace(cur, cur, "rename_hunter_backup", tracePayload, ex.what());
         }
         if (!renamed) {
             return failAndTrace(cur, cur, "rename_hunter_backup", tracePayload,
-                                "profile backup not found: " + std::string(oldName));
+                                "profile backup not found: " + std::string(trimmedOld));
         }
-        lastStatus_ = "Renamed profile backup " + std::string(oldName) +
-                      " to " + std::string(newName);
+        lastStatus_ = "Renamed profile backup " + std::string(trimmedOld) +
+                      " to " + std::string(trimmedNew);
         recordTrace(cur, cur, "rename_hunter_backup", tracePayload, true, lastStatus_);
         return TransitionResult::success();
     }
