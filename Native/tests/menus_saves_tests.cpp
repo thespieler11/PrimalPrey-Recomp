@@ -6922,24 +6922,43 @@ void testAssetKeysSettingsTipsAndInspectTrophyShortcut() {
     pp::require(ctrl.flow().transitionTo(ScreenId::TrophyRoom).ok,
                 "inspect_trophy: enter TrophyRoom");
     const auto emptyRes = ctrl.dispatchAction("inspect_trophy", "   ");
-    pp::require(!emptyRes.ok && emptyRes.error == "trophy actor name must not be empty",
-                "inspect_trophy: whitespace rejected");
-    const auto missRes = ctrl.dispatchAction("inspect_trophy", "Trophy-999");
-    pp::require(!missRes.ok && missRes.error == "trophy actor not found: Trophy-999",
-                "inspect_trophy: missing actor fails cleanly");
+    pp::require(!emptyRes.ok && emptyRes.error == "trophy actor name must not be empty" &&
+                    trace.entries().back().payload.empty(),
+                "inspect_trophy: whitespace rejected with empty trace payload");
+    const auto missRes = ctrl.dispatchAction("inspect_trophy", "  Trophy-999  ");
+    pp::require(!missRes.ok && missRes.error == "trophy actor not found: Trophy-999" &&
+                    trace.entries().back().payload == "Trophy-999",
+                "inspect_trophy: missing actor fails cleanly with trimmed trace payload");
 
     const auto gallery = TrophyRoomGallery::build(ctrl.flow().activeProfile()->trophies);
     pp::require(!gallery.signs().empty(), "inspect_trophy: gallery has sign");
     const std::string actorName = gallery.signs().front().actorName;
+    std::string lowerActor = actorName;
+    for (char& ch : lowerActor) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
     const auto traceBeforeOk = trace.size();
-    const auto okRes = ctrl.dispatchAction("inspect_trophy", actorName);
+    const auto okRes = ctrl.dispatchAction("inspect_trophy", "  " + lowerActor + "  ");
     pp::require(okRes.ok && ctrl.lastStatusMessage().find("Utahraptor") != std::string::npos,
                 "inspect_trophy: valid actor succeeds with title in status");
     pp::require(trace.size() == traceBeforeOk + 1u &&
                     trace.entries().back().actionId == "inspect_trophy" &&
                     trace.entries().back().payload == actorName &&
                     trace.entries().back().ok,
-                "inspect_trophy: valid actor traced exactly once");
+                "inspect_trophy: valid actor traced canonically once");
+
+    const auto filterTraceBefore = trace.size();
+    pp::require(ctrl.dispatchAction("filter_species", "  Utahraptor  ").ok &&
+                    ctrl.trophySpeciesFilter() == "Utahraptor" &&
+                    trace.size() == filterTraceBefore + 1u &&
+                    trace.entries().back().payload == "Utahraptor",
+                "filter_species: trimmed payload traced");
+    pp::require(ctrl.dispatchAction("filter_species", "  \t ").ok &&
+                    ctrl.trophySpeciesFilter().empty() &&
+                    trace.entries().back().payload.empty(),
+                "filter_species: whitespace-only payload traced empty");
 }
 
 void testControlLabelsMissionLabelAndInspectSpeciesShortcut() {
@@ -7007,19 +7026,20 @@ void testControlLabelsMissionLabelAndInspectSpeciesShortcut() {
     pp::require(ctrl.flow().transitionTo(ScreenId::Dinopedia).ok,
                 "inspect_species: enter Dinopedia");
 
-    const auto missRes = ctrl.dispatchAction("inspect_species", "Triceratops");
-    pp::require(!missRes.ok && missRes.error == "species not found: Triceratops",
-                "inspect_species: missing species fails cleanly");
+    const auto missRes = ctrl.dispatchAction("inspect_species", "  Triceratops  ");
+    pp::require(!missRes.ok && missRes.error == "species not found: Triceratops" &&
+                    trace.entries().back().payload == "Triceratops",
+                "inspect_species: missing species fails cleanly with trimmed trace payload");
 
     const auto traceBeforeOk = trace.size();
-    const auto okRes = ctrl.dispatchAction("inspect_species", "utahraptor");
+    const auto okRes = ctrl.dispatchAction("inspect_species", "  utahraptor  ");
     pp::require(okRes.ok && ctrl.lastStatusMessage() == "Inspected species: Utahraptor",
                 "inspect_species: valid species succeeds with canonical name in status");
     pp::require(trace.size() == traceBeforeOk + 1u &&
                     trace.entries().back().actionId == "inspect_species" &&
-                    trace.entries().back().payload == "utahraptor" &&
+                    trace.entries().back().payload == "Utahraptor" &&
                     trace.entries().back().ok,
-                "inspect_species: valid species traced exactly once");
+                "inspect_species: valid species traced canonically once");
 }
 
 void testLoaderBackgroundKeysAndControlBindingCommands() {
@@ -15339,11 +15359,23 @@ void testProfileAdapterAndMainMenuDispatchAsciiTrimming() {
                     bindIt->args[2].text == "+sprint",
                 "mm-trim: set_bind stores trimmed key and commands");
 
+    pp::ui::ScreenFlowTrace resetTrace;
+    ctrl.setFlowTrace(&resetTrace);
     pp::require(ctrl.dispatchAction("reset_settings", " \t keep_refs \t ").ok,
                 "mm-trim: reset_settings accepts trimmed keep_refs");
     const auto badReset = ctrl.dispatchAction("reset_settings", " \t bogus \t ");
-    pp::require(!badReset.ok && badReset.error == "unknown reset_settings mode: bogus",
-                "mm-trim: reset_settings trims unknown mode in error");
+    pp::require(!badReset.ok && badReset.error == "unknown reset_settings mode: bogus" &&
+                    resetTrace.entries().back().payload == "bogus",
+                "mm-trim: reset_settings trims unknown mode in error and trace");
+    const auto badMergeMode = ctrl.dispatchAction("merge_config_backup", " \t snap \t | \t weird \t ");
+    pp::require(!badMergeMode.ok && badMergeMode.error == "unknown merge_config_backup mode: weird" &&
+                    resetTrace.entries().back().payload == "weird",
+                "mm-trim: merge_config_backup trims unknown mode in error and trace");
+    const auto emptyMergeName = ctrl.dispatchAction("merge_config_backup", " \t | \t keep \t ");
+    pp::require(!emptyMergeName.ok && emptyMergeName.error == "backup name must not be empty" &&
+                    resetTrace.entries().back().payload.empty(),
+                "mm-trim: merge_config_backup traces empty trimmed name");
+    ctrl.setFlowTrace(nullptr);
 }
 
 void testSettingsSnapshotAndConfigViewsAsciiTrimming() {

@@ -78,6 +78,8 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6112`: all targets compiled and linked cleanly (`Exit=0`, `10.95s`).
+- Full CTest run `6113`: **81/81 passed (100%)** (`20.85 sec`; `menus_saves_synthetic` `2.86 sec`).
 - Build `6110`: all targets compiled and linked cleanly (`Exit=0`, `11.21s`).
 - Full CTest run `6111`: **81/81 passed (100%)** (`20.76 sec`; `menus_saves_synthetic` `2.94 sec`).
 - Earlier run: `6109` (build failed: unqualified `ContractEntry` in extended `testLoadoutSlotNormalizationAndDispatch`; qualified `pp::ui::ContractEntry` before `6110`).

@@ -5631,7 +5631,7 @@ public:
                 if (mode == "clear_refs") {
                     return resetSettingsToDefaults(false);
                 }
-                return failAndTrace(cur, cur, actionId, payload,
+                return failAndTrace(cur, cur, actionId, mode,
                                     "unknown reset_settings mode: " + std::string(mode));
             }
             if (actionId == "set_bind") {
@@ -5955,11 +5955,11 @@ public:
                 const std::string_view mode =
                     trimAscii(pipe == std::string_view::npos ? std::string_view{} : payload.substr(pipe + 1));
                 if (name.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, name,
                                         "backup name must not be empty");
                 }
                 if (!mode.empty() && mode != "overwrite" && mode != "keep") {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, mode,
                                         "unknown merge_config_backup mode: " + std::string(mode));
                 }
                 const bool overwriteExisting = (mode != "keep");
@@ -6241,7 +6241,8 @@ public:
                     trophySpeciesFilter_.assign(trimmed);
                     lastStatus_ = "Filtered trophies to " + trophySpeciesFilter_;
                 }
-                return finish(TransitionResult::success());
+                recordTrace(cur, cur, actionId, trophySpeciesFilter_, true, lastStatus_);
+                return TransitionResult::success();
             }
             if (actionId == "clear_filter") {
                 trophySpeciesFilter_.clear();
@@ -6251,16 +6252,17 @@ public:
             if (actionId == "inspect_trophy") {
                 const std::string_view trimmed = trimAscii(payload);
                 if (trimmed.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmed,
                                         "trophy actor name must not be empty");
                 }
                 const auto card = inspectTrophyActor(trimmed);
                 if (!card.has_value()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmed,
                                         "trophy actor not found: " + std::string(trimmed));
                 }
                 lastStatus_ = "Inspected trophy: " + card->title;
-                return finish(TransitionResult::success());
+                recordTrace(cur, cur, actionId, card->actorName, true, lastStatus_);
+                return TransitionResult::success();
             }
         }
         if (cur == ScreenId::Dinopedia) {
@@ -6282,20 +6284,21 @@ public:
             if (actionId == "inspect_species") {
                 const std::string_view trimmed = trimAscii(payload);
                 if (trimmed.empty()) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmed,
                                         "species name must not be empty");
                 }
                 if (!dinopedia_) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmed,
                                         "dinopedia catalog not available");
                 }
                 const DinopediaCard* card = inspectDinopediaSpecies(trimmed);
                 if (!card) {
-                    return failAndTrace(cur, cur, actionId, payload,
+                    return failAndTrace(cur, cur, actionId, trimmed,
                                         "species not found: " + std::string(trimmed));
                 }
                 lastStatus_ = "Inspected species: " + card->speciesName;
-                return finish(TransitionResult::success());
+                recordTrace(cur, cur, actionId, card->speciesName, true, lastStatus_);
+                return TransitionResult::success();
             }
         }
 
