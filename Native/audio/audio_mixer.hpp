@@ -483,7 +483,11 @@ public:
     bool isPlaying(VoiceHandle) const noexcept override { return false; }
     std::size_t activeVoiceCount() const noexcept override { return 0; }
     void setListener(const ListenerState& listener) noexcept override { listener_ = listener; }
-    void setMasterGain(float gain) noexcept override { masterGain_ = gain; }
+    void setMasterGain(float gain) noexcept override {
+        if (std::isfinite(gain)) {
+            masterGain_ = std::clamp(gain, 0.0f, 4.0f);
+        }
+    }
     float masterGain() const noexcept override { return masterGain_; }
     void setMuted(bool muted) noexcept override { muted_ = muted; }
     bool isMuted() const noexcept override { return muted_; }

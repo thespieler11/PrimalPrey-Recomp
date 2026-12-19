@@ -18,6 +18,14 @@ namespace pp::audio {
 
 namespace {
 
+float finiteOr(float v, float fallback) noexcept {
+    return std::isfinite(v) ? v : fallback;
+}
+
+double finiteOrDouble(double v, double fallback) noexcept {
+    return std::isfinite(v) ? v : fallback;
+}
+
 std::string toLowerAscii(std::string_view sv) {
     std::string out;
     out.reserve(sv.size());
@@ -391,8 +399,8 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Keep live SDECallBox standby loop scaled by Sfx bus, ducking, and
     // AreaLimitations, and prune stale handles if the backend stopped it.
-    // Stop the loop when the player is dead (health <= 0).
-    if (snapshot.vitals.health <= 0.0f) {
+    // Stop the loop when the player is dead (health <= 0 or NaN).
+    if (!(snapshot.vitals.health > 0.0f)) {
         stopCallBoxLoop();
     } else if (callBoxLoopVoice_ != kInvalidVoice) {
         if (!backend_.isPlaying(callBoxLoopVoice_)) {
@@ -411,9 +419,9 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Keep live equipped-weapon idle loop (SDWRail / SDWShrink vtable[17]/[18])
     // synchronized with snapshot.weapon.name and scaled by Sfx bus/duck/AreaLimitations.
-    // Stop the loop when the player is dead (health <= 0).
+    // Stop the loop when the player is dead (health <= 0 or NaN).
     const std::string_view activeLoopWeapon =
-        (snapshot.vitals.health <= 0.0f) ? std::string_view{} : std::string_view(snapshot.weapon.name);
+        !(snapshot.vitals.health > 0.0f) ? std::string_view{} : std::string_view(snapshot.weapon.name);
     weaponLoop_.update(backend_, bank_, cues_, activeLoopWeapon,
                        listener_, sfxGainScale(), &resolvedTarget);
 
@@ -865,8 +873,8 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " cov=" << auditCueCoverage().boundClips << "/" << bank_.clips().size()
        << " emitters=" << stats_.activeEmitters << "/" << emitters_.size()
        << " pending=" << scheduler_.pendingCount()
-       << " master=" << backend_.masterGain()
-       << " area_sound_pct=" << (areaLimits_.valid ? areaLimits_.soundPct : 100.0f)
+       << " master=" << finiteOr(backend_.masterGain(), 0.0f)
+       << " area_sound_pct=" << (areaLimits_.valid ? finiteOr(areaLimits_.soundPct, 100.0f) : 100.0f)
        << " hud_ev=" << stats_.dispatchedHudEvents
        << " cb_ev=" << stats_.dispatchedCallBoxEvents
        << " sched_ev=" << stats_.firedScheduledEvents
@@ -875,7 +883,7 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " em_plays=" << stats_.emitterPlays
        << " thunder=" << stats_.playedThunder
        << " imus=" << (buses_.interfaceMusicEnabled() ? 1 : 0)
-       << " duck=" << buses_.currentDuckGain()
+       << " duck=" << finiteOr(buses_.currentDuckGain(), 1.0f)
        << " snd=" << (soundEnabled_ ? 1 : 0)
        << " 3d=" << (sound3DEnabled_ ? 1 : 0)
        << " 3dres=" << sound3DResolution_
@@ -885,16 +893,16 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " cull_ev=" << stats_.culledSounds
        << " muted=" << (backend_.isMuted() ? 1 : 0)
        << " mono=" << (backend_.isOutputMono() ? 1 : 0)
-       << " bal=" << backend_.outputBalance()
+       << " bal=" << finiteOr(backend_.outputBalance(), 0.0f)
        << " lim=" << outputLimiterModeName(backend_.limiterMode())
        << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0)
        << " ambi_anim=" << (ambientAnimalsEnabled_ ? 1 : 0)
        << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
-       << " wx_gain=" << weather_.effectiveLoopGain()
+       << " wx_gain=" << finiteOr(weather_.effectiveLoopGain(), 0.0f)
        << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
-       << " cb_gain=" << callBoxLoopGain()
+       << " cb_gain=" << finiteOr(callBoxLoopGain(), 0.0f)
        << " wp_loop=" << (weaponLoop_.isActive() ? 1 : 0)
-       << " wp_gain=" << weaponLoop_.effectiveGain();
+       << " wp_gain=" << finiteOr(weaponLoop_.effectiveGain(), 0.0f);
     return ss.str();
 }
 
@@ -1114,15 +1122,15 @@ std::string SoundRuntime::formatQueuedSounds() const {
        << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
        << " wp_loop=" << (weaponLoop_.isActive() ? 1 : 0);
     for (const auto& v : voices) {
-        const float effectiveVol = v.baseGain * v.gains.attenuation;
+        const float effectiveVol = finiteOr(v.baseGain * v.gains.attenuation, 0.0f);
         ss << "\n  #" << v.handle << " " << v.stem
            << kMsgPlayingQueuedVolume << effectiveVol;
         if (v.positional) {
-            ss << kMsgPlayingQueuedDistance3D << v.gains.distance
-               << " pan=" << v.gains.pan;
+            ss << kMsgPlayingQueuedDistance3D << finiteOr(v.gains.distance, 0.0f)
+               << " pan=" << finiteOr(v.gains.pan, 0.0f);
         }
         if (v.sampleRate > 0 && v.totalFrames > 0) {
-            const double posSec = v.frameCursor / static_cast<double>(v.sampleRate);
+            const double posSec = finiteOrDouble(v.frameCursor / static_cast<double>(v.sampleRate), 0.0);
             const double durSec = static_cast<double>(v.totalFrames) /
                                   static_cast<double>(v.sampleRate);
             ss << " pos=" << posSec << "/" << durSec << "s";
@@ -1133,9 +1141,10 @@ std::string SoundRuntime::formatQueuedSounds() const {
         if (v.paused) {
             ss << " [paused]";
         }
-        if (v.playbackRate < 1.0f - kSoundDistanceEpsilon001 ||
-            v.playbackRate > 1.0f + kSoundDistanceEpsilon001) {
-            ss << " rate=" << v.playbackRate;
+        const float rate = finiteOr(v.playbackRate, 1.0f);
+        if (rate < 1.0f - kSoundDistanceEpsilon001 ||
+            rate > 1.0f + kSoundDistanceEpsilon001) {
+            ss << " rate=" << rate;
         }
     }
     if (sound3DSoftware_) {
@@ -1253,14 +1262,18 @@ std::string SoundRuntime::formatListenerStatus() const {
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(2);
     ss << kMsgListener3DCreated
-       << "\n  pos=(" << listener_.position.x << "," << listener_.position.y << ","
-       << listener_.position.z << ")"
-       << " fwd=(" << listener_.forward.x << "," << listener_.forward.y << ","
-       << listener_.forward.z << ")"
-       << " right=(" << listener_.right.x << "," << listener_.right.y << ","
-       << listener_.right.z << ")"
-       << " up=(" << listener_.up.x << "," << listener_.up.y << ","
-       << listener_.up.z << ")";
+       << "\n  pos=(" << finiteOr(listener_.position.x, 0.0f) << ","
+       << finiteOr(listener_.position.y, 0.0f) << ","
+       << finiteOr(listener_.position.z, 0.0f) << ")"
+       << " fwd=(" << finiteOr(listener_.forward.x, 0.0f) << ","
+       << finiteOr(listener_.forward.y, 0.0f) << ","
+       << finiteOr(listener_.forward.z, 0.0f) << ")"
+       << " right=(" << finiteOr(listener_.right.x, 0.0f) << ","
+       << finiteOr(listener_.right.y, 0.0f) << ","
+       << finiteOr(listener_.right.z, 0.0f) << ")"
+       << " up=(" << finiteOr(listener_.up.x, 0.0f) << ","
+       << finiteOr(listener_.up.y, 0.0f) << ","
+       << finiteOr(listener_.up.z, 0.0f) << ")";
     return ss.str();
 }
 
@@ -2994,11 +3007,12 @@ std::string SoundRuntime::formatSoundEmitters() const {
     for (const auto& em : emitters_) {
         ss << "\n  id=" << em.id
            << " cue=" << em.cueOrStem
-           << " pos=(" << em.params.position.x << "," << em.params.position.y << ","
-           << em.params.position.z << ")"
-           << " dist=" << em.lastGains.distance
-           << " atten=" << em.lastGains.attenuation
-           << " pan=" << em.lastGains.pan
+           << " pos=(" << finiteOr(em.params.position.x, 0.0f) << ","
+           << finiteOr(em.params.position.y, 0.0f) << ","
+           << finiteOr(em.params.position.z, 0.0f) << ")"
+           << " dist=" << finiteOr(em.lastGains.distance, 0.0f)
+           << " atten=" << finiteOr(em.lastGains.attenuation, 0.0f)
+           << " pan=" << finiteOr(em.lastGains.pan, 0.0f)
            << " loop=" << (em.params.loop ? 1 : 0)
            << " active=" << (em.active ? 1 : 0)
            << " anim=" << (em.isAmbientAnimal ? 1 : 0)

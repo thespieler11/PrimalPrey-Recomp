@@ -8967,6 +8967,79 @@ object HexDino
         check(radarStr.find("range=0.0") != std::string::npos,
               "HudRuntime::formatRadar sanitizes non-finite radarRange");
     }
+
+    // AudioMixer & SoundRuntime non-finite/negative input hardening.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float posInf = std::numeric_limits<float>::infinity();
+
+        pp::audio::NullAudioBackend nullBackend;
+        nullBackend.setMasterGain(0.75f);
+        nullBackend.setMasterGain(nanVal);
+        check(std::fabs(nullBackend.masterGain() - 0.75f) < 1e-4f,
+              "NullAudioBackend::setMasterGain ignores NaN");
+        nullBackend.setMasterGain(-2.0f);
+        check(nullBackend.masterGain() == 0.0f,
+              "NullAudioBackend::setMasterGain clamps negative gain to 0.0");
+
+        pp::audio::ListenerState badListener{};
+        badListener.right = pp::audio::Vec3{posInf, 0.0f, 0.0f};
+        pp::audio::SpatialSoundParams sp{};
+        sp.position = pp::audio::Vec3{10.0f, 0.0f, 0.0f};
+        sp.minDistance = posInf;
+        sp.maxDistance = posInf;
+        sp.rolloffFactor = nanVal;
+        const pp::audio::SpatialGainResult gains =
+            pp::audio::computeSpatialGains(badListener, sp);
+        check(std::isfinite(gains.attenuation) && std::isfinite(gains.pan) &&
+                  std::fabs(gains.pan) < 1e-4f,
+              "computeSpatialGains sanitizes +Inf min/maxDistance and right vector");
+
+        pp::audio::SoftwareAudioMixer mixer(44100);
+        mixer.setMasterGain(0.8f);
+        mixer.setMasterGain(nanVal);
+        check(std::fabs(mixer.masterGain() - 0.8f) < 1e-4f,
+              "SoftwareAudioMixer::setMasterGain ignores NaN");
+
+        pp::audio::AudioClip clip{};
+        clip.stem = "hardening_test";
+        clip.sampleRate = 44100;
+        clip.pcm = {0, 1000, -1000, 0};
+        pp::audio::SpatialSoundParams badParams{};
+        badParams.position = pp::audio::Vec3{nanVal, 0.0f, 0.0f};
+        badParams.minDistance = -5.0f;
+        badParams.maxDistance = nanVal;
+        badParams.rolloffFactor = -1.0f;
+        badParams.baseGain = posInf;
+        badParams.playbackRate = nanVal;
+        const pp::audio::VoiceHandle vh = mixer.play(clip, badParams);
+        check(vh != pp::audio::kInvalidVoice,
+              "SoftwareAudioMixer::play accepts and sanitizes non-finite params");
+        check(std::fabs(mixer.voicePlaybackRate(vh) - 1.0f) < 1e-4f,
+              "SoftwareAudioMixer::play falls back to 1.0 playbackRate on NaN");
+        check(mixer.voiceGain(vh) == 0.0f,
+              "SoftwareAudioMixer::play sanitizes +Inf baseGain to 0.0");
+
+        pp::audio::SoundRuntime srt(mixer);
+        pp::hud::HudSnapshot nanHealthSnap;
+        nanHealthSnap.vitals.health = nanVal;
+        nanHealthSnap.areaLimitations.valid = true;
+        nanHealthSnap.areaLimitations.soundPct = nanVal;
+        srt.update(nanHealthSnap, 0.05);
+        const std::string statusStr = srt.formatSoundStatus();
+        check(statusStr.find("area_sound_pct=100.0") != std::string::npos,
+              "SoundRuntime::formatSoundStatus sanitizes NaN area_sound_pct");
+
+        pp::hud::HudSnapshot badPosSnap;
+        badPosSnap.viewerX = nanVal;
+        badPosSnap.viewerZ = posInf;
+        badPosSnap.vitals.health = 100.0f;
+        srt.update(badPosSnap, 0.0);
+        const std::string listenerStr = srt.formatListenerStatus();
+        check(listenerStr.find("nan") == std::string::npos &&
+                  listenerStr.find("inf") == std::string::npos,
+              "SoundRuntime::formatListenerStatus sanitizes non-finite listener");
+    }
 }
 
 int main(int argc, char** argv) {

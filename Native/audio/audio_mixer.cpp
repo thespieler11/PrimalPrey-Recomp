@@ -22,6 +22,27 @@ float clampf(float v, float lo, float hi) noexcept {
     return v;
 }
 
+SpatialSoundParams sanitizeSpatialParams(SpatialSoundParams p) noexcept {
+    if (!std::isfinite(p.position.x) || !std::isfinite(p.position.y) ||
+        !std::isfinite(p.position.z)) {
+        p.position = Vec3{};
+    }
+    p.minDistance = (std::isfinite(p.minDistance) && p.minDistance >= 0.0f)
+                        ? p.minDistance
+                        : kSoundDistanceEpsilon001;
+    p.maxDistance = (std::isfinite(p.maxDistance) && p.maxDistance >= p.minDistance)
+                        ? p.maxDistance
+                        : p.minDistance;
+    p.rolloffFactor = (std::isfinite(p.rolloffFactor) && p.rolloffFactor >= 0.0f)
+                          ? p.rolloffFactor
+                          : 0.0f;
+    p.baseGain = std::isfinite(p.baseGain) ? clampf(p.baseGain, 0.0f, 4.0f) : 0.0f;
+    p.playbackRate = std::isfinite(p.playbackRate)
+                         ? clampf(p.playbackRate, kMinPlaybackRate, kMaxPlaybackRate)
+                         : 1.0f;
+    return p;
+}
+
 bool contains(std::string_view haystack, std::string_view needle) noexcept {
     return haystack.find(needle) != std::string_view::npos;
 }
@@ -183,11 +204,16 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
     }
     out.distance = dist;
 
-    const float minD = (params.minDistance > kSoundDistanceEpsilon001)
-        ? params.minDistance
-        : kSoundDistanceEpsilon001;
-    const float maxD = (params.maxDistance > minD) ? params.maxDistance : minD;
-    const float rolloff = (params.rolloffFactor >= 0.0f) ? params.rolloffFactor : 0.0f;
+    const float minD = (std::isfinite(params.minDistance) &&
+                        params.minDistance > kSoundDistanceEpsilon001)
+                           ? params.minDistance
+                           : kSoundDistanceEpsilon001;
+    const float maxD = (std::isfinite(params.maxDistance) && params.maxDistance > minD)
+                           ? params.maxDistance
+                           : minD;
+    const float rolloff = (std::isfinite(params.rolloffFactor) && params.rolloffFactor >= 0.0f)
+                              ? params.rolloffFactor
+                              : 0.0f;
 
     float atten = 1.0f;
     if (params.attenuationModel == AttenuationModel::DinoLinearMillibel) {
@@ -211,9 +237,11 @@ SpatialGainResult computeSpatialGains(const ListenerState& listener,
         const float ry = listener.right.y;
         const float rz = listener.right.z;
         const float rightLen = std::sqrt(rx * rx + ry * ry + rz * rz);
-        if (rightLen > 1e-4f) {
+        if (std::isfinite(rightLen) && rightLen > 1e-4f) {
             const float dot = (dx * rx + dy * ry + dz * rz) * (invDist / rightLen);
-            pan = clampf(dot, -1.0f, 1.0f);
+            if (std::isfinite(dot)) {
+                pan = clampf(dot, -1.0f, 1.0f);
+            }
         }
     }
     out.pan = pan;
@@ -451,10 +479,9 @@ VoiceHandle SoftwareAudioMixer::play(const AudioClip& clip,
     v.handle = nextHandle_++;
     if (nextHandle_ == kInvalidVoice) nextHandle_ = 1;
     v.clip = &clip;
-    v.params = params;
-    v.params.playbackRate = clampf(params.playbackRate, kMinPlaybackRate, kMaxPlaybackRate);
+    v.params = sanitizeSpatialParams(params);
     v.frameCursor = 0.0;
-    v.cachedGains = computeSpatialGains(listener_, params);
+    v.cachedGains = computeSpatialGains(listener_, v.params);
     return v.handle;
 }
 
@@ -496,6 +523,7 @@ void SoftwareAudioMixer::setListener(const ListenerState& listener) noexcept {
 }
 
 void SoftwareAudioMixer::setMasterGain(float gain) noexcept {
+    if (!std::isfinite(gain)) return;
     masterGain_ = clampf(gain, 0.0f, 4.0f);
 }
 
@@ -509,9 +537,8 @@ bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
     if (handle == kInvalidVoice) return false;
     for (auto& v : voices_) {
         if (v.active && v.handle == handle) {
-            v.params = params;
-            v.params.playbackRate = clampf(params.playbackRate, kMinPlaybackRate, kMaxPlaybackRate);
-            v.cachedGains = computeSpatialGains(listener_, params);
+            v.params = sanitizeSpatialParams(params);
+            v.cachedGains = computeSpatialGains(listener_, v.params);
             return true;
         }
     }

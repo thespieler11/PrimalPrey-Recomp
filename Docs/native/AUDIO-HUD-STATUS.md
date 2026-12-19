@@ -2597,3 +2597,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 148)
 - Build `2670` (`Run-AudioHud.ps1 -Action build -Num 2670`): built Release x64 targets cleanly (`Exit=0`, `5.72s`).
 - Full CTest `2671` (no filter, 82 tests): `82/82` passed (`100%`, `20.95 sec`, `Exit=0`).
+
+## Implemented (Turn 149)
+- `Native/audio/audio_mixer.hpp`:
+  - Hardened `NullAudioBackend::setMasterGain()` to ignore non-finite values and clamp finite gains to `[0.0f, 4.0f]`.
+- `Native/audio/audio_mixer.cpp`:
+  - Added `sanitizeSpatialParams()` to sanitize non-finite positions, negative/non-finite `minDistance`/`maxDistance`/`rolloffFactor`/`baseGain`, and non-finite `playbackRate` (defaulting to `1.0f` instead of clamping `NaN` to `kMinPlaybackRate`).
+  - Applied `sanitizeSpatialParams()` in `SoftwareAudioMixer::play()` and `updateVoiceParams()`.
+  - Hardened `computeSpatialGains()` against `+Inf` `minDistance`/`maxDistance`/`rolloffFactor` and non-finite `listener.right` / pan dot products.
+  - Hardened `SoftwareAudioMixer::setMasterGain()` to ignore non-finite values (consistent with `setOutputBalance()`).
+- `Native/audio/sound_runtime.cpp`:
+  - Added `finiteOr()` and `finiteOrDouble()` helpers.
+  - Updated `SoundRuntime::update()` so `NaN` health (`!(snapshot.vitals.health > 0.0f)`) stops active CallBox and equipped-weapon loops (matching `HudRuntime::update()`).
+  - Sanitized `formatSoundStatus()`, `formatQueuedSounds()`, `formatListenerStatus()`, and `formatSoundEmitters()` against non-finite fields.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `NullAudioBackend::setMasterGain()`, `computeSpatialGains()` (`+Inf` distances/right vector), `SoftwareAudioMixer::setMasterGain()`/`play()`, and `SoundRuntime::formatSoundStatus()`/`formatListenerStatus()`.
+
+## Verification (Turn 149)
+- Build `2672` (`Run-AudioHud.ps1 -Action build -Num 2672`): built Release x64 targets cleanly (`Exit=0`, `12.87s`).
+- Full CTest `2673` (no filter, 82 tests): `82/82` passed (`100%`, `21.37 sec`, `Exit=0`).
