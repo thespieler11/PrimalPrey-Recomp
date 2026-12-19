@@ -1337,4 +1337,184 @@ struct StasisMineVisualState {
     }
 };
 
+// ---------------------------------------------------------------------------
+// MappingDevice (TSU) & CoverScent visual state controllers
+// Grounded in original binary strings & Equip.sss:
+//   - "set weapon TSU"               (0x005F749C / 0x005FA1FC) [kStockSetWeaponTsuCmd]
+//   - "TSUBlips-tsu_blip_dino--24-0" (0x005F2534) [kStockTsuBlipDinoTextureKey]
+//   - "CoverScent"                   (0x005F4A60 / 0x005F4AC4 / 0x005F7EB4 / 0x005F7F1C / 0x005FAB64)
+//   - "Scent: "                      (0x005F6D64 / 0x005F6DA8)
+//   - "MinScentRange"                (0x005F31C8)
+//   - "MaxScentRange"                (0x005F31D8)
+//   - Equip.sss MappingDevice: SSMName="TSU", SSMScale=1.0
+//   - Equip.sss CoverScent:    SSMName="CoverScent", SSMScale=1.8
+//   - Corpus assets: v_tsu.SSM, tsu_hologram.SSM, tsu_map.SSM, tsu.sss, cover_scent.SSM
+// ---------------------------------------------------------------------------
+inline constexpr std::string_view kStockTsuViewmodelStem = "v_tsu";
+inline constexpr std::string_view kStockTsuHologramStem = "tsu_hologram";
+inline constexpr std::string_view kStockTsuMapStem = "tsu_map";
+inline constexpr std::string_view kStockTsuMaterialStem = "tsu";
+inline constexpr std::string_view kStockTsuBlipDinoTextureStem = "tsu_blip_dino";
+inline constexpr std::string_view kStockTsuBlipGoalTextureStem = "tsu_blip_goal";
+inline constexpr std::string_view kStockTsuBlipItemTextureStem = "tsu_blip_item";
+inline constexpr std::string_view kStockTsuBlipPlayerTextureStem = "tsu_blip_player";
+inline constexpr std::string_view kStockTsuCompassTextureStem = "tsu_compass";
+inline constexpr std::string_view kStockTsuKeyTextureStem = "tsu_key";
+
+inline constexpr std::string_view kStockCoverScentWorldModelStem = "cover_scent";
+inline constexpr float kStockCoverScentDefaultScale = 1.8f;
+inline constexpr std::string_view kStockCoverScentHudLabel = "Scent: ";
+inline constexpr std::string_view kStockCoverScentMinRangeKey = "MinScentRange";
+inline constexpr std::string_view kStockCoverScentMaxRangeKey = "MaxScentRange";
+
+inline constexpr float kPlaceholderCoverScentDurationSec = 120.0f; // PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderCoverScentReductionFactor = 0.25f; // PLACEHOLDER: pending original binary parity
+
+enum class TsuBlipKind : std::uint8_t {
+    Player = 0,
+    Dino = 1,
+    Goal = 2,
+    Item = 3,
+};
+
+inline constexpr std::string_view tsuBlipTextureStem(TsuBlipKind kind) noexcept {
+    switch (kind) {
+        case TsuBlipKind::Player: return kStockTsuBlipPlayerTextureStem;
+        case TsuBlipKind::Dino:   return kStockTsuBlipDinoTextureStem;
+        case TsuBlipKind::Goal:   return kStockTsuBlipGoalTextureStem;
+        case TsuBlipKind::Item:   return kStockTsuBlipItemTextureStem;
+    }
+    return kStockTsuBlipDinoTextureStem;
+}
+
+struct TsuBlipDesc {
+    TsuBlipKind kind = TsuBlipKind::Dino;
+    float mapU = 0.5f; // normalized [0, 1]
+    float mapV = 0.5f; // normalized [0, 1]
+    std::string label{};
+
+    constexpr std::string_view textureStem() const noexcept {
+        return tsuBlipTextureStem(kind);
+    }
+};
+
+struct TsuVisualState {
+    static constexpr std::size_t kMaxBlips = 64;
+
+    bool active = false;
+    bool hologramVisible = false;
+    float compassYawDeg = 0.0f;
+    std::vector<TsuBlipDesc> blips{};
+
+    std::string_view viewmodelStem() const noexcept {
+        return kStockTsuViewmodelStem;
+    }
+
+    void setActive(bool enabled) noexcept {
+        active = enabled;
+        hologramVisible = enabled;
+    }
+
+    std::int32_t handleCommand(std::string_view cmd) noexcept {
+        const std::string low = detail::toLowerAscii(cmd);
+        if (low == detail::toLowerAscii(kStockSetWeaponTsuCmd)) {
+            setActive(true);
+            return 1;
+        }
+        return 0;
+    }
+
+    void addBlip(TsuBlipKind kind, float mapU, float mapV, std::string label = {}) {
+        if (blips.size() >= kMaxBlips) {
+            return;
+        }
+        TsuBlipDesc desc{};
+        desc.kind = kind;
+        desc.mapU = std::clamp(mapU, 0.0f, 1.0f);
+        desc.mapV = std::clamp(mapV, 0.0f, 1.0f);
+        desc.label = std::move(label);
+        blips.push_back(std::move(desc));
+    }
+
+    void clearBlips() noexcept {
+        blips.clear();
+    }
+
+    void submitTo(RenderDrawBatcher& batcher,
+                  const VisualMaterialCache& cache,
+                  std::uint32_t meshIdBase = 0u,
+                  float cameraDistance = 1.0f) const {
+        if (!active) {
+            return;
+        }
+        if (hologramVisible) {
+            batcher.submit(VisualDrawPass::WorldAlphaBlend,
+                           cache,
+                           "no_fog",
+                           meshIdBase,
+                           0u,
+                           cameraDistance);
+        }
+        batcher.submit(VisualDrawPass::Overlay,
+                       cache,
+                       kStockTsuMaterialStem,
+                       meshIdBase + 1u,
+                       0u,
+                       0.0f);
+    }
+
+    void reset() noexcept {
+        active = false;
+        hologramVisible = false;
+        compassYawDeg = 0.0f;
+        blips.clear();
+    }
+};
+
+struct CoverScentVisualState {
+    bool active = false;
+    float remainingDurationSec = 0.0f;
+    float scentReductionFactor = kPlaceholderCoverScentReductionFactor; // PLACEHOLDER: pending original binary parity
+    float modelScale = kStockCoverScentDefaultScale;
+
+    std::string_view worldModelStem() const noexcept {
+        return kStockCoverScentWorldModelStem;
+    }
+
+    void activate(float durationSec = kPlaceholderCoverScentDurationSec) noexcept {
+        if (durationSec <= 0.0f) {
+            active = false;
+            remainingDurationSec = 0.0f;
+            return;
+        }
+        active = true;
+        remainingDurationSec = durationSec;
+    }
+
+    void step(float dtSec) noexcept {
+        if (!active || dtSec <= 0.0f) {
+            return;
+        }
+        remainingDurationSec = std::max(0.0f, remainingDurationSec - dtSec);
+        if (remainingDurationSec <= 0.0f) {
+            active = false;
+        }
+    }
+
+    float effectiveScentPct(float baseScentPct) const noexcept {
+        const float clampedBase = std::max(0.0f, baseScentPct);
+        if (!active) {
+            return clampedBase;
+        }
+        return clampedBase * std::clamp(scentReductionFactor, 0.0f, 1.0f);
+    }
+
+    void reset() noexcept {
+        active = false;
+        remainingDurationSec = 0.0f;
+        scentReductionFactor = kPlaceholderCoverScentReductionFactor;
+        modelScale = kStockCoverScentDefaultScale;
+    }
+};
+
 } // namespace pp::visuals

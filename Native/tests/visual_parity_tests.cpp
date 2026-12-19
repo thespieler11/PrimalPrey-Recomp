@@ -6619,6 +6619,118 @@ void testDeployableEquipVisualStateSynthetic() {
           "StasisMineVisualState reset restores defaults");
 }
 
+void testTsuAndCoverScentVisualStateSynthetic() {
+    using namespace pp::visuals;
+
+    check(kStockTsuViewmodelStem == "v_tsu" &&
+              kStockTsuHologramStem == "tsu_hologram" &&
+              kStockTsuMapStem == "tsu_map" &&
+              kStockTsuMaterialStem == "tsu" &&
+              kStockTsuBlipDinoTextureStem == "tsu_blip_dino" &&
+              kStockTsuBlipGoalTextureStem == "tsu_blip_goal" &&
+              kStockTsuBlipItemTextureStem == "tsu_blip_item" &&
+              kStockTsuBlipPlayerTextureStem == "tsu_blip_player" &&
+              kStockTsuCompassTextureStem == "tsu_compass" &&
+              kStockTsuKeyTextureStem == "tsu_key",
+          "TSU asset stem constants match corpus");
+    check(kStockCoverScentWorldModelStem == "cover_scent" &&
+              approx(kStockCoverScentDefaultScale, 1.8f) &&
+              kStockCoverScentHudLabel == "Scent: " &&
+              kStockCoverScentMinRangeKey == "MinScentRange" &&
+              kStockCoverScentMaxRangeKey == "MaxScentRange",
+          "CoverScent constants match Equip.sss and original binary strings");
+
+    check(tsuBlipTextureStem(TsuBlipKind::Player) == "tsu_blip_player" &&
+              tsuBlipTextureStem(TsuBlipKind::Dino) == "tsu_blip_dino" &&
+              tsuBlipTextureStem(TsuBlipKind::Goal) == "tsu_blip_goal" &&
+              tsuBlipTextureStem(TsuBlipKind::Item) == "tsu_blip_item",
+          "tsuBlipTextureStem maps all 4 blip kinds");
+
+    TsuVisualState tsu;
+    check(!tsu.active && !tsu.hologramVisible && tsu.viewmodelStem() == "v_tsu",
+          "TsuVisualState starts inactive");
+    check(tsu.handleCommand("set weapon bait") == 0 && !tsu.active,
+          "TsuVisualState ignores unrelated commands");
+    check(tsu.handleCommand("SET WEAPON TSU") == 1 && tsu.active && tsu.hologramVisible,
+          "TsuVisualState activates on case-insensitive set weapon TSU");
+
+    tsu.addBlip(TsuBlipKind::Player, -0.5f, 1.5f, "player");
+    tsu.addBlip(TsuBlipKind::Dino, 0.25f, 0.75f, "trex");
+    check(tsu.blips.size() == 2 &&
+              approx(tsu.blips[0].mapU, 0.0f) && approx(tsu.blips[0].mapV, 1.0f) &&
+              tsu.blips[1].textureStem() == "tsu_blip_dino",
+          "TsuVisualState clamps blip coordinates and preserves texture stem");
+
+    // Cap enforcement
+    for (std::size_t i = 0; i < TsuVisualState::kMaxBlips + 10; ++i) {
+        tsu.addBlip(TsuBlipKind::Item, 0.5f, 0.5f);
+    }
+    check(tsu.blips.size() == TsuVisualState::kMaxBlips,
+          "TsuVisualState caps blip count at kMaxBlips");
+
+    // Draw submission routes tsu_hologram to WorldAlphaBlend and tsu_map to Overlay
+    VisualMaterialCache cache;
+    RenderDrawBatcher batcher;
+    tsu.submitTo(batcher, cache, 42u, 2.5f);
+    batcher.sort();
+    check(batcher.items.size() == 2, "active TsuVisualState submits hologram and map");
+    bool sawHologram = false;
+    bool sawMap = false;
+    for (const auto& item : batcher.items) {
+        if (item.meshId == 42u &&
+            item.pass == VisualDrawPass::WorldAlphaBlend &&
+            item.materialStem == "no_fog") {
+            sawHologram = true;
+        }
+        if (item.meshId == 43u &&
+            item.pass == VisualDrawPass::Overlay &&
+            item.materialStem == "tsu") {
+            sawMap = true;
+        }
+    }
+    check(sawHologram && sawMap, "TsuVisualState routes hologram/map to expected passes and materials");
+
+    tsu.clearBlips();
+    check(tsu.blips.empty(), "TsuVisualState clearBlips empties blip list");
+    tsu.reset();
+    check(!tsu.active && !tsu.hologramVisible && approx(tsu.compassYawDeg, 0.0f),
+          "TsuVisualState reset restores defaults");
+
+    // Inactive TSU submits nothing
+    RenderDrawBatcher emptyBatcher;
+    tsu.submitTo(emptyBatcher, cache, 42u, 2.5f);
+    emptyBatcher.sort();
+    check(emptyBatcher.empty(), "inactive TsuVisualState submits no draws");
+
+    CoverScentVisualState scent;
+    check(!scent.active && scent.worldModelStem() == "cover_scent" &&
+              approx(scent.modelScale, 1.8f) &&
+              approx(scent.effectiveScentPct(100.0f), 100.0f),
+          "CoverScentVisualState starts inactive with no scent reduction");
+
+    scent.activate(0.0f);
+    check(!scent.active, "CoverScentVisualState ignores non-positive duration");
+
+    scent.activate(10.0f);
+    check(scent.active && approx(scent.remainingDurationSec, 10.0f) &&
+              approx(scent.effectiveScentPct(100.0f), 100.0f * kPlaceholderCoverScentReductionFactor),
+          "CoverScentVisualState reduces scent while active");
+
+    scent.step(4.0f);
+    check(scent.active && approx(scent.remainingDurationSec, 6.0f),
+          "CoverScentVisualState counts down remaining duration");
+    scent.step(7.0f);
+    check(!scent.active && approx(scent.remainingDurationSec, 0.0f) &&
+              approx(scent.effectiveScentPct(100.0f), 100.0f),
+          "CoverScentVisualState expires and restores full scent");
+
+    scent.activate(30.0f);
+    scent.reset();
+    check(!scent.active && approx(scent.remainingDurationSec, 0.0f) &&
+              approx(scent.modelScale, 1.8f),
+          "CoverScentVisualState reset restores defaults");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -6721,6 +6833,7 @@ int main(int argc, char** argv) {
         testCallBoxAndScopeCmdSynthetic();
         testBinocAndEquipCmdSynthetic();
         testDeployableEquipVisualStateSynthetic();
+        testTsuAndCoverScentVisualStateSynthetic();
     }
 
     if (g_failures != 0) {
