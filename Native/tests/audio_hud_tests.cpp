@@ -5180,9 +5180,9 @@ static void testVoicePosition() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("POS <id|stem> <x> <y> <z>") != std::string::npos,
+    check(msg.find("POS <id|all|stem> <x> <y> <z>") != std::string::npos,
           "sound help documents POS command");
-    check(msg.find("3D <id|stem> <on|off>") != std::string::npos,
+    check(msg.find("3D <id|all|stem> <on|off>") != std::string::npos,
           "sound help documents 3D command");
 }
 
@@ -5316,7 +5316,7 @@ static void testVoiceRange() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("RANGE <id|stem> <min> <max> [rolloff]") != std::string::npos,
+    check(msg.find("RANGE <id|all|stem> <min> <max> [rolloff]") != std::string::npos,
           "sound help documents RANGE command");
 }
 
@@ -5436,8 +5436,8 @@ static void testVoiceQueriesAndBulkControls() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("STOP [id|stem]") != std::string::npos,
-          "sound help documents STOP [id|stem]");
+    check(msg.find("STOP [id|all|stem]") != std::string::npos,
+          "sound help documents STOP [id|all|stem]");
     check(msg.find("PAUSE <id|all|stem>") != std::string::npos,
           "sound help documents PAUSE <id|all|stem>");
     check(msg.find("RESUME <id|all|stem>") != std::string::npos,
@@ -5680,10 +5680,10 @@ static void testStemGainRateAndPauseAll() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("RATE <id|stem> <rate>") != std::string::npos,
-          "sound help documents RATE <id|stem> <rate>");
-    check(msg.find("GAIN <id|stem> <gain>") != std::string::npos,
-          "sound help documents GAIN <id|stem> <gain>");
+    check(msg.find("RATE <id|all|stem> <rate>") != std::string::npos,
+          "sound help documents RATE <id|all|stem> <rate>");
+    check(msg.find("GAIN <id|all|stem> <gain>") != std::string::npos,
+          "sound help documents GAIN <id|all|stem> <gain>");
 }
 
 static void testStemLoopPositionalAndRange() {
@@ -5812,12 +5812,12 @@ static void testStemLoopPositionalAndRange() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("LOOP <id|stem> <on|off>") != std::string::npos,
-          "sound help documents LOOP <id|stem> <on|off>");
-    check(msg.find("3D <id|stem> <on|off>") != std::string::npos,
-          "sound help documents 3D <id|stem> <on|off>");
-    check(msg.find("RANGE <id|stem> <min> <max> [rolloff]") != std::string::npos,
-          "sound help documents RANGE <id|stem> <min> <max> [rolloff]");
+    check(msg.find("LOOP <id|all|stem> <on|off>") != std::string::npos,
+          "sound help documents LOOP <id|all|stem> <on|off>");
+    check(msg.find("3D <id|all|stem> <on|off>") != std::string::npos,
+          "sound help documents 3D <id|all|stem> <on|off>");
+    check(msg.find("RANGE <id|all|stem> <min> <max> [rolloff]") != std::string::npos,
+          "sound help documents RANGE <id|all|stem> <min> <max> [rolloff]");
 }
 
 static void testStemPositionAndSeek() {
@@ -5915,10 +5915,10 @@ static void testStemPositionAndSeek() {
 
     msg.clear();
     check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
-    check(msg.find("POS <id|stem> <x> <y> <z>") != std::string::npos,
-          "sound help documents POS <id|stem> <x> <y> <z>");
-    check(msg.find("SEEK <id|stem> <sec>") != std::string::npos,
-          "sound help documents SEEK <id|stem> <sec>");
+    check(msg.find("POS <id|all|stem> <x> <y> <z>") != std::string::npos,
+          "sound help documents POS <id|all|stem> <x> <y> <z>");
+    check(msg.find("SEEK <id|all|stem> <sec>") != std::string::npos,
+          "sound help documents SEEK <id|all|stem> <sec>");
 }
 
 static void testSoundInfoStemAndAll() {
@@ -5980,6 +5980,107 @@ static void testSoundInfoStemAndAll() {
           "sound help documents INFO <id|all|stem>");
 }
 
+static void testSoundAllTargetSymmetry() {
+    using namespace pp::audio;
+
+    AudioClip clipA;
+    clipA.stem = "all_alpha";
+    clipA.sampleRate = 1000;
+    clipA.pcm.assign(4000, 4000);
+
+    AudioClip clipB;
+    clipB.stem = "all_beta";
+    clipB.sampleRate = 1000;
+    clipB.pcm.assign(4000, 4000);
+
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(clipA);
+    runtime.bank().addClip(clipB);
+
+    std::string msg;
+    // Idle rejections return kMsgStopNoSounds.
+    check(!runtime.executeConsoleCommand("sound rate all 1.5", &msg) && msg == kMsgStopNoSounds,
+          "sound rate all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound gain all 0.5", &msg) && msg == kMsgStopNoSounds,
+          "sound gain all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound loop all on", &msg) && msg == kMsgStopNoSounds,
+          "sound loop all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound pos all 1 2 3", &msg) && msg == kMsgStopNoSounds,
+          "sound pos all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound 3d all off", &msg) && msg == kMsgStopNoSounds,
+          "sound 3d all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound range all 5 50 1.5", &msg) && msg == kMsgStopNoSounds,
+          "sound range all reports no sounds when idle");
+    check(!runtime.executeConsoleCommand("sound seek all 1.0", &msg) && msg == kMsgStopNoSounds,
+          "sound seek all reports no sounds when idle");
+
+    // Start two distinct voices.
+    check(runtime.executeConsoleCommand("sound play all_alpha 0 0 5 1 0", &msg),
+          "play all_alpha");
+    check(runtime.executeConsoleCommand("sound play all_beta 0 0 8 1 0", &msg),
+          "play all_beta");
+
+    check(runtime.executeConsoleCommand("sound rate all 1.5", &msg) &&
+              msg.find("2 voice(s) rate=1.50") != std::string::npos,
+          "sound rate all updates both voices");
+    check(runtime.executeConsoleCommand("sound gain all 0.5", &msg) &&
+              msg.find("2 voice(s) gain=0.50") != std::string::npos,
+          "sound gain all updates both voices");
+    check(runtime.executeConsoleCommand("sound loop all on", &msg) &&
+              msg.find("2 voice(s) loop=1") != std::string::npos,
+          "sound loop all updates both voices");
+    check(runtime.executeConsoleCommand("sound pos all 3 4 5", &msg) &&
+              msg.find("2 voice(s) (3.00,4.00,5.00)") != std::string::npos,
+          "sound pos all updates both voices");
+    check(runtime.executeConsoleCommand("sound range all 2 60 1.25", &msg) &&
+              msg.find("2 voice(s) min=2.00 max=60.00 rolloff=1.25") != std::string::npos,
+          "sound range all updates both voices");
+    check(runtime.executeConsoleCommand("sound seek all 1.25", &msg) &&
+              msg.find("2 voice(s) pos=1.25s") != std::string::npos,
+          "sound seek all updates both voices");
+
+    const auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 2, "two active snapshots present");
+    for (const auto& s : snaps) {
+        check(s.playbackRate > 1.49f && s.playbackRate < 1.51f, "rate applied to voice");
+        check(s.baseGain > 0.49f && s.baseGain < 0.51f, "gain applied to voice");
+        check(s.loop, "loop applied to voice");
+        check(s.position.x == 3.0f && s.position.y == 4.0f && s.position.z == 5.0f,
+              "position applied to voice");
+        check(s.minDistance == 2.0f && s.maxDistance == 60.0f && s.rolloffFactor == 1.25f,
+              "range applied to voice");
+        check(s.frameCursor > 1200.0 && s.frameCursor < 1300.0, "seek applied to voice");
+    }
+
+    check(runtime.executeConsoleCommand("sound 3d all off", &msg) &&
+              msg.find("2 voice(s) 3d=0") != std::string::npos,
+          "sound 3d all off updates both voices");
+    for (const auto& s : mixer.activeVoiceSnapshots()) {
+        check(!s.positional, "3d=0 applied to voice");
+    }
+
+    // Invalid range against active voices returns false.
+    check(!runtime.executeConsoleCommand("sound range all 50 10", &msg),
+          "sound range all rejects invalid min>=max");
+
+    check(runtime.executeConsoleCommand("sound stop all", &msg),
+          "sound stop all succeeds");
+    check(mixer.activeVoiceCount() == 0, "sound stop all stops all active voices");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound help", &msg), "sound help succeeds");
+    check(msg.find("STOP [id|all|stem]") != std::string::npos &&
+              msg.find("RATE <id|all|stem> <rate>") != std::string::npos &&
+              msg.find("GAIN <id|all|stem> <gain>") != std::string::npos &&
+              msg.find("LOOP <id|all|stem> <on|off>") != std::string::npos &&
+              msg.find("POS <id|all|stem> <x> <y> <z>") != std::string::npos &&
+              msg.find("3D <id|all|stem> <on|off>") != std::string::npos &&
+              msg.find("RANGE <id|all|stem> <min> <max> [rolloff]") != std::string::npos &&
+              msg.find("SEEK <id|all|stem> <sec>") != std::string::npos,
+          "sound help documents <id|all|stem> across all live voice commands");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -6020,6 +6121,7 @@ int main(int argc, char** argv) {
         testStemLoopPositionalAndRange();
         testStemPositionAndSeek();
         testSoundInfoStemAndAll();
+        testSoundAllTargetSymmetry();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

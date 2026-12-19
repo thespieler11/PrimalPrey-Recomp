@@ -1500,3 +1500,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 79)
 - Build `2444` (`Run-AudioHud.ps1 -Action build -Num 2444`): built Release x64 targets cleanly (`Exit=0`, `5.95s`).
 - Full CTest `2445` (no filter, 82 tests): `82/82` passed (`100%`, `20.87 sec`, `Exit=0`).
+
+## Implemented (Turn 80)
+
+### 1. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Extended `SOUND STOP [id|all|stem]`, `SOUND RATE <id|all|stem> <rate>`, `SOUND GAIN <id|all|stem> <gain>`, `SOUND LOOP <id|all|stem> <on|off>`, `SOUND POS <id|all|stem> <x> <y> <z>`, `SOUND 3D <id|all|stem> <on|off>`, `SOUND RANGE <id|all|stem> <min> <max> [rolloff]`, and `SOUND SEEK <id|all|stem> <sec>` to support `all` targets alongside `<id>` and case-insensitive `<stem>`.
+- Completes full `<id|all|stem>` target symmetry across all 12 live voice commands (`STOP`, `PAUSE`, `RESUME`, `RATE`, `GAIN`, `FADE`, `LOOP`, `POS`, `3D`, `RANGE`, `SEEK`, and `INFO`).
+- `SOUND STOP all` delegates to `stopAllSounds(outMessage)`. The other 7 commands iterate `backend_.activeVoiceSnapshots()` and return `kMsgStopNoSounds` (`false`) when no voices are active, matching `SOUND INFO all`.
+- Updated `formatSoundHelp()` to document `[id|all|stem]` / `<id|all|stem>` for all 8 newly extended commands.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Updated `sound help` assertions in existing tests for `STOP`, `RATE`, `GAIN`, `LOOP`, `POS`, `3D`, `RANGE`, and `SEEK`.
+- Added `testSoundAllTargetSymmetry()` covering idle `kMsgStopNoSounds` responses, live bulk updates across two active voices with snapshot verification, invalid `sound range all` rejection, `sound stop all`, and `sound help` documentation.
+
+## Verification (Turn 80)
+- Build `2446` (`Run-AudioHud.ps1 -Action build -Num 2446`): built Release x64 targets cleanly (`Exit=0`, `5.85s`).
+- Full CTest `2447` (no filter, 82 tests): `82/82` passed (`100%`, `21.08 sec`, `Exit=0`).
