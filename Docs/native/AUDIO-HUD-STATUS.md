@@ -3158,3 +3158,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2781`: Release x64 succeeded cleanly (`Exit=0`, `7.53s`). (Build `2780` caught a duplicate local variable name `extAnchors`, renamed to `extScreenAnchors`.)
   - Full CTest `2782`: `82/82` passed (`100%`, `21.25 sec`, `Exit=0`).
+
+## Turn 188 — Extreme-Float Overflow Hardening in `HudRect` and `computeHudLayout`
+- **Changed**:
+  - `Native/hud/hud_layout.hpp`:
+    - Included `<algorithm>` and hardened `HudRect::centerX()`, `centerY()`, `right()`, and `bottom()` to compute in `double` clamped via `clampToFloat()` to `[-FLT_MAX, FLT_MAX]` (returning `0.0f` for non-finite inputs).
+  - `Native/hud/hud_layout.cpp`:
+    - Hardened `computeHudLayout()` crosshair bar segment positioning, ammo text placement, equipment slot vertical stacking (`double eqY`), callbox text, mission timer text, binocular target/range text, and area limitations text to compute in `double` clamped via `clampToFloat()`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `HudRect` accessors and `computeHudLayout()` stay finite under `FLT_MAX` viewport and font metrics.
+- **Verification**:
+  - Build `2783`: Release x64 succeeded cleanly (`Exit=0`, `17.27s`).
+  - Full CTest `2784`: `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).

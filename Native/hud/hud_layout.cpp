@@ -576,12 +576,12 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             snapshot.crosshairBarAlternatePalette);
         layout.crosshairBar.assign(segments.begin(), segments.end());
 
-        const float cx = w * 0.5f;
-        const float cy = h * 0.5f;
-        const float segW = 4.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
-        const float segH = 12.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
-        const float segStep = segW + 2.0f;
-        const float startX = cx + 28.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        const double cx = static_cast<double>(w) * 0.5;
+        const double cy = static_cast<double>(h) * 0.5;
+        const double segW = 4.0;  // PLACEHOLDER: pending PrimalPrey.exe parity
+        const double segH = 12.0; // PLACEHOLDER: pending PrimalPrey.exe parity
+        const double segStep = segW + 2.0;
+        const double startX = cx + 28.0; // PLACEHOLDER: pending PrimalPrey.exe parity
         for (std::size_t i = 0; i < segments.size(); ++i) {
             const auto& seg = segments[i];
             HudSpriteCommand cmd;
@@ -589,10 +589,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             cmd.textureStem = seg.lit
                                   ? hudBarSpriteStem(HudBarState::Full, true)
                                   : hudBarSpriteStem(HudBarState::Empty, true);
-            cmd.rect = {startX + static_cast<float>(i) * segStep,
-                        cy - segH * 0.5f,
-                        segW,
-                        segH};
+            cmd.rect = {clampToFloat(startX + static_cast<double>(i) * segStep),
+                        clampToFloat(cy - segH * 0.5),
+                        static_cast<float>(segW),
+                        static_cast<float>(segH)};
             cmd.tint = seg.lit
                            ? (seg.alternatePalette ? HudColorRgba{255, 196, 64, 255}
                                                    : HudColorRgba{120, 255, 120, 255})
@@ -798,26 +798,26 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             ammoText.id = "hud_ammo_text";
             ammoText.text = buf;
             const float textW = config.font.measureTextWidth(ammoText.text);
-            ammoText.x = ammoRight - textW;
-            ammoText.y = ammoY - safeLineSpacing - 4.0f;
+            ammoText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(textW));
+            ammoText.y = clampToFloat(static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 4.0);
             layout.texts.push_back(std::move(ammoText));
         }
     }
 
     // Equipment slot badges stacked above bottom-right corner.
-    float eqY = ammoY - safeLineSpacing - 28.0f;
+    double eqY = static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 28.0;
     for (const auto& eq : snapshot.equipment) {
         if (!eq.equipped) continue;
         HudTextCommand eqText;
         eqText.id = "hud_equip_" + std::to_string(eq.slotIndex);
         eqText.text = eq.active ? ("[" + eq.name + "]") : eq.name;
         const float tw = config.font.measureTextWidth(eqText.text);
-        eqText.x = ammoRight - tw;
-        eqText.y = eqY;
+        eqText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(tw));
+        eqText.y = clampToFloat(eqY);
         eqText.color = eq.active ? HudColorRgba{120, 255, 120, 255}
                                  : HudColorRgba{220, 220, 220, 255};
         layout.texts.push_back(std::move(eqText));
-        eqY -= safeLineSpacing;
+        eqY -= static_cast<double>(safeLineSpacing);
     }
 
     // Callbox widget anchored to screens.scr:hudcallbox (0x005F18E4 / 0x005F1A00).
@@ -834,8 +834,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             HudTextCommand cbText;
             cbText.id = "hud_callbox_text";
             cbText.text = snapshot.callboxText;
-            cbText.x = layout.anchors.hudCallbox.x + 8.0f;
-            cbText.y = layout.anchors.hudCallbox.centerY() - safeGlyphHeight * 0.5f;
+            cbText.x = clampToFloat(static_cast<double>(layout.anchors.hudCallbox.x) + 8.0);
+            cbText.y = clampToFloat(static_cast<double>(layout.anchors.hudCallbox.centerY()) - static_cast<double>(safeGlyphHeight) * 0.5);
             cbText.color = {200, 255, 200, 255};
             layout.texts.push_back(std::move(cbText));
         }
@@ -856,8 +856,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         timeText.id = "hud_time";
         timeText.text = tbuf;
         const float tw = config.font.measureTextWidth(timeText.text);
-        timeText.x = layout.anchors.hudTime.centerX() - tw * 0.5f;
-        timeText.y = layout.anchors.hudTime.centerY() - safeGlyphHeight * 0.5f;
+        timeText.x = clampToFloat(static_cast<double>(layout.anchors.hudTime.centerX()) - static_cast<double>(tw) * 0.5);
+        timeText.y = clampToFloat(static_cast<double>(layout.anchors.hudTime.centerY()) - static_cast<double>(safeGlyphHeight) * 0.5);
         layout.texts.push_back(std::move(timeText));
     }
 
@@ -879,8 +879,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         nameText.id = "hud_binoc_target";
         nameText.text = label;
         const float nameW = config.font.measureTextWidth(nameText.text);
-        nameText.x = layout.anchors.binocInfo.centerX() - nameW * 0.5f;
-        nameText.y = layout.anchors.binocInfo.y + 8.0f;
+        nameText.x = clampToFloat(static_cast<double>(layout.anchors.binocInfo.centerX()) - static_cast<double>(nameW) * 0.5);
+        nameText.y = clampToFloat(static_cast<double>(layout.anchors.binocInfo.y) + 8.0);
         nameText.color = {140, 255, 140, 255};
         nameText.layer = 11;
         layout.texts.push_back(std::move(nameText));
@@ -902,8 +902,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         rangeText.id = "hud_binoc_range";
         rangeText.text = rbuf;
         const float rangeW = config.font.measureTextWidth(rangeText.text);
-        rangeText.x = layout.anchors.binocInfo.centerX() - rangeW * 0.5f;
-        rangeText.y = layout.anchors.binocInfo.y + 8.0f + safeLineSpacing;
+        rangeText.x = clampToFloat(static_cast<double>(layout.anchors.binocInfo.centerX()) - static_cast<double>(rangeW) * 0.5);
+        rangeText.y = clampToFloat(static_cast<double>(layout.anchors.binocInfo.y) + 8.0 + static_cast<double>(safeLineSpacing));
         rangeText.color = {200, 255, 200, 255};
         rangeText.layer = 11;
         layout.texts.push_back(std::move(rangeText));
@@ -921,8 +921,8 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         areaText.id = "hud_area_limits";
         areaText.text = abuf;
         const float aw = config.font.measureTextWidth(areaText.text);
-        areaText.x = (w - aw) * 0.5f;
-        areaText.y = layout.anchors.hudTime.y - safeLineSpacing - 6.0f;
+        areaText.x = clampToFloat((static_cast<double>(w) - static_cast<double>(aw)) * 0.5);
+        areaText.y = clampToFloat(static_cast<double>(layout.anchors.hudTime.y) - static_cast<double>(safeLineSpacing) - 6.0);
         areaText.color = {240, 220, 140, 255};
         layout.texts.push_back(std::move(areaText));
     }

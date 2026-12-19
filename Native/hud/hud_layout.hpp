@@ -2,6 +2,7 @@
 
 #include "core/sss.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -81,10 +82,17 @@ struct HudRect {
     float w = 0.0f;
     float h = 0.0f;
 
-    float centerX() const noexcept { return x + w * 0.5f; }
-    float centerY() const noexcept { return y + h * 0.5f; }
-    float right() const noexcept { return x + w; }
-    float bottom() const noexcept { return y + h; }
+    float centerX() const noexcept { return clampToFloat(static_cast<double>(x) + static_cast<double>(w) * 0.5); }
+    float centerY() const noexcept { return clampToFloat(static_cast<double>(y) + static_cast<double>(h) * 0.5); }
+    float right() const noexcept { return clampToFloat(static_cast<double>(x) + static_cast<double>(w)); }
+    float bottom() const noexcept { return clampToFloat(static_cast<double>(y) + static_cast<double>(h)); }
+
+  private:
+    static float clampToFloat(double v) noexcept {
+        if (!std::isfinite(v)) return 0.0f;
+        constexpr double kMaxF = static_cast<double>(std::numeric_limits<float>::max());
+        return static_cast<float>(std::clamp(v, -kMaxF, kMaxF));
+    }
 };
 
 struct HudColorRgba {

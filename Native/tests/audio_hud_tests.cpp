@@ -10887,6 +10887,58 @@ object HexDino
                     }
                     check(discFinite,
                           "computeRadarDiscLayout stays finite under FLT_MAX inputs");
+
+                    const pp::hud::HudRect extRect{maxF, -maxF, maxF, -maxF};
+                    check(std::isfinite(extRect.centerX()) &&
+                              std::isfinite(extRect.centerY()) &&
+                              std::isfinite(extRect.right()) &&
+                              std::isfinite(extRect.bottom()),
+                          "HudRect accessors stay finite under FLT_MAX inputs");
+
+                    pp::hud::HudConfig extHudCfg{};
+                    extHudCfg.viewportWidth = maxF;
+                    extHudCfg.viewportHeight = maxF;
+                    extHudCfg.font.glyphWidth = maxF;
+                    extHudCfg.font.glyphHeight = maxF;
+                    extHudCfg.font.advanceX = maxF;
+                    extHudCfg.font.lineSpacing = maxF;
+                    pp::hud::HudSnapshot extHudSnap{};
+                    extHudSnap.crosshairBarValue = 0.5f;
+                    extHudSnap.callboxActive = true;
+                    extHudSnap.callboxText = "TEST";
+                    extHudSnap.showHudTime = true;
+                    extHudSnap.missionTimeSeconds = maxF;
+                    extHudSnap.binocTarget.active = true;
+                    extHudSnap.binocTarget.targetName = "Raptor";
+                    extHudSnap.binocTarget.distanceMeters = 50.0f;
+                    extHudSnap.binocTarget.zoomFactor = 4.0f;
+                    extHudSnap.areaLimitations.valid = true;
+                    extHudSnap.areaLimitations.visionPct = 80.0f;
+                    extHudSnap.areaLimitations.scentPct = 60.0f;
+                    extHudSnap.areaLimitations.soundPct = 40.0f;
+                    extHudSnap.equipment = {
+                        {0, "Lure", true, true},
+                        {1, "Bait", true, false},
+                        {2, "Mine", true, false},
+                    };
+                    const auto extHudLayout =
+                        pp::hud::computeHudLayout(extHudCfg, extHudSnap);
+                    bool hudLayoutFinite = !extHudLayout.sprites.empty() &&
+                                           !extHudLayout.texts.empty();
+                    for (const auto& s : extHudLayout.sprites) {
+                        hudLayoutFinite = hudLayoutFinite &&
+                                          std::isfinite(s.rect.x) &&
+                                          std::isfinite(s.rect.y) &&
+                                          std::isfinite(s.rect.w) &&
+                                          std::isfinite(s.rect.h);
+                    }
+                    for (const auto& t : extHudLayout.texts) {
+                        hudLayoutFinite = hudLayoutFinite &&
+                                          std::isfinite(t.x) &&
+                                          std::isfinite(t.y);
+                    }
+                    check(hudLayoutFinite,
+                          "computeHudLayout stays finite under FLT_MAX inputs");
                 }
             }
         }
