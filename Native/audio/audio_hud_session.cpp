@@ -52,6 +52,14 @@ std::uint8_t floatToByte(float v) noexcept {
     return static_cast<std::uint8_t>(std::lround(clamped * 255.0f));
 }
 
+Vec3 sanitizeVec3(const Vec3& v) noexcept {
+    return Vec3{
+        std::isfinite(v.x) ? v.x : 0.0f,
+        std::isfinite(v.y) ? v.y : 0.0f,
+        std::isfinite(v.z) ? v.z : 0.0f,
+    };
+}
+
 } // namespace
 
 float computePlayerHurtFlashAlpha(const PlayerHurtFlashParams& flash,
@@ -420,7 +428,8 @@ StasisMineDeployResult AudioHudSession::deployStasisMine(
     if (out.plan.allowed) {
         stasisMine_.remainingCount = out.plan.nextCount;
         stasisMine_.handle = handle;
-        stasisMinePosition_ = deployPosition ? *deployPosition : sound_.listener().position;
+        stasisMinePosition_ =
+            sanitizeVec3(deployPosition ? *deployPosition : sound_.listener().position);
         stasisMineBeepTimerSec_ = 0.0f;
         ++stats_.deployablesDeployed;
         if (sound_.soundEnabled()) {
@@ -478,7 +487,7 @@ std::vector<CuePlayResult> AudioHudSession::detonateStasisMine(
     ++stats_.stasisMineDetonations;
     if (sound_.soundEnabled()) {
         SpatialSoundParams params{};
-        params.position = position;
+        params.position = sanitizeVec3(position);
         params.baseGain = computeSfxAreaGain(sound_, areaLimitations, 1.0f);
         const CuePlayResult res = playCueAt(
             sound_.backend(), sound_.bank(), sound_.cues(),
@@ -492,8 +501,10 @@ std::vector<CuePlayResult> AudioHudSession::detonateStasisMine(
 }
 
 void AudioHudSession::resetDeployables(int baitCount, int mineCount) noexcept {
-    dinoBait_ = pp::hud::DinoBaitReclaimState{baitCount, {}};
-    stasisMine_ = pp::hud::StasisMineReclaimState{mineCount, 0u};
+    const int safeBait = baitCount > 0 ? baitCount : 0;
+    const int safeMine = mineCount > 0 ? mineCount : 0;
+    dinoBait_ = pp::hud::DinoBaitReclaimState{safeBait, {}};
+    stasisMine_ = pp::hud::StasisMineReclaimState{safeMine, 0u};
     stasisMinePosition_ = Vec3{};
     stasisMineBeepTimerSec_ = 0.0f;
     lastItemUsedDialogKey_ = nullptr;

@@ -110,6 +110,12 @@ void ScheduledSoundQueue::schedule(std::string_view cueId,
     ev.cueId.assign(cueId.data(), cueId.size());
     ev.fallbackCategory = fallbackCategory;
     ev.params = params;
+    ev.params.position.x = std::isfinite(ev.params.position.x) ? ev.params.position.x : 0.0f;
+    ev.params.position.y = std::isfinite(ev.params.position.y) ? ev.params.position.y : 0.0f;
+    ev.params.position.z = std::isfinite(ev.params.position.z) ? ev.params.position.z : 0.0f;
+    ev.params.baseGain = (std::isfinite(ev.params.baseGain) && ev.params.baseGain > 0.0f)
+                             ? ev.params.baseGain
+                             : 0.0f;
     ev.fallbackVariantIndex = fallbackVariantIndex;
     pending_.push_back(std::move(ev));
 }
@@ -120,7 +126,8 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
                                                 std::size_t fallbackVariantIndex) {
     double delay = 0.0;
     if (const DinoAudioEntry* dino = cfg.findDino(dinoName)) {
-        delay = (dino->deathDropSoundDelaySec > 0.0f)
+        delay = (std::isfinite(dino->deathDropSoundDelaySec) &&
+                 dino->deathDropSoundDelaySec > 0.0f)
                     ? static_cast<double>(dino->deathDropSoundDelaySec)
                     : 0.0;
     }

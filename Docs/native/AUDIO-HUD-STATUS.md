@@ -2629,3 +2629,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 150)
 - Build `2674` (`Run-AudioHud.ps1 -Action build -Num 2674`): built Release x64 targets cleanly (`Exit=0`, `5.24s`).
 - Full CTest `2675` (no filter, 82 tests): `82/82` passed (`100%`, `20.34 sec`, `Exit=0`).
+
+## Implemented (Turn 151)
+- `Native/audio/sound_scene.cpp`:
+  - Hardened `ScheduledSoundQueue::schedule()` to sanitize non-finite `params.position` coordinates to `0.0f` and non-finite or negative `params.baseGain` to `0.0f`.
+  - Guarded `dino->deathDropSoundDelaySec` in `ScheduledSoundQueue::scheduleDinoDeathDrop()` with `std::isfinite()`.
+- `Native/audio/audio_hud_session.cpp`:
+  - Added `sanitizeVec3()` helper and applied it to `stasisMinePosition_` in `deployStasisMine()` and `params.position` in `detonateStasisMine()`.
+  - Clamped negative `baitCount` and `mineCount` to `0` in `resetDeployables()`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with regression checks covering `ScheduledSoundQueue::scheduleDinoDeathDrop()` (`+Inf` delay, non-finite position and `baseGain`), `AudioHudSession::resetDeployables()` (negative counts clamped to `0`), and `AudioHudSession::deployStasisMine()` (non-finite `deployPosition` sanitized to `0`).
+
+## Verification (Turn 151)
+- Build `2676` (`Run-AudioHud.ps1 -Action build -Num 2676`): built Release x64 targets cleanly (`Exit=0`, `6s`).
+- Full CTest `2677` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).

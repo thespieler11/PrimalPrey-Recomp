@@ -9096,6 +9096,50 @@ object HexDino
         check(std::fabs(bus.currentDuckGain() - 1.0f) < 1e-4f,
               "AudioBusController::updateDuck ignores NaN dtSec");
     }
+
+    // ScheduledSoundQueue and AudioHudSession hardening.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float posInf = std::numeric_limits<float>::infinity();
+
+        pp::audio::AudioBank qbank;
+        qbank.addClip(makeConstClip("drop01", 22050, 32, 1000));
+        pp::audio::AudioCueTable qcues;
+        qcues.bind("dino:raptor:deathdrop", "drop01");
+        pp::audio::SoftwareAudioMixer qmixer(44100);
+        pp::audio::ListenerState qlistener{};
+
+        pp::audio::ScriptAudioConfig scfg;
+        pp::audio::DinoAudioEntry dino{};
+        dino.name = "Raptor";
+        dino.deathDropSoundDelaySec = posInf;
+        scfg.dinos.push_back(dino);
+
+        pp::audio::ScheduledSoundQueue sq;
+        pp::audio::SpatialSoundParams badSp{};
+        badSp.position = pp::audio::Vec3{nanVal, 1.0f, posInf};
+        badSp.baseGain = posInf;
+        sq.scheduleDinoDeathDrop(scfg, "Raptor", badSp);
+        const auto fired = sq.tick(0.0, qmixer, qbank, qcues, qlistener);
+        check(fired.size() == 1 && fired[0].ok() &&
+                  fired[0].gains.leftGain == 0.0f &&
+                  fired[0].gains.rightGain == 0.0f,
+              "ScheduledSoundQueue sanitizes +Inf death drop delay, position, and baseGain");
+
+        pp::audio::SoftwareAudioMixer smixer(44100);
+        pp::audio::AudioHudSession sess(smixer);
+        sess.resetDeployables(-3, -2);
+        check(sess.dinoBaitState().remainingCount == 0 &&
+                  sess.stasisMineState().remainingCount == 0,
+              "AudioHudSession::resetDeployables clamps negative counts to 0");
+        sess.resetDeployables(2, 1);
+        const pp::audio::Vec3 badMinePos{nanVal, posInf, -posInf};
+        sess.deployStasisMine(static_cast<std::uintptr_t>(0x5555), nullptr, &badMinePos);
+        check(sess.stasisMinePosition().x == 0.0f &&
+                  sess.stasisMinePosition().y == 0.0f &&
+                  sess.stasisMinePosition().z == 0.0f,
+              "AudioHudSession::deployStasisMine sanitizes non-finite deployPosition");
+    }
 }
 
 int main(int argc, char** argv) {
