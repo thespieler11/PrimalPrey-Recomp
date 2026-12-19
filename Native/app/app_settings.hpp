@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -81,9 +84,13 @@ inline bool parseBool(std::string_view value, bool& out) noexcept {
 inline bool parseInt(std::string_view value, int& out) noexcept {
     const std::string t = trim(value);
     if (t.empty()) return false;
+    errno = 0;
     char* end = nullptr;
     const long v = std::strtol(t.c_str(), &end, 10);
-    if (end == t.c_str() || *end != '\0') return false;
+    if (end == t.c_str() || *end != '\0' || errno == ERANGE ||
+        v < std::numeric_limits<int>::min() || v > std::numeric_limits<int>::max()) {
+        return false;
+    }
     out = static_cast<int>(v);
     return true;
 }

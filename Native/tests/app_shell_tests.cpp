@@ -21368,6 +21368,166 @@ void testLoadingCoordinatorNonFiniteProgressAndAppShellNonFiniteDt() {
     CHECK(shell.router().totalAppTimeSeconds() > 0.0);
 }
 
+void testAppShellPausePressedIgnoredInNonHuntStates() {
+    using namespace pp::app;
+
+    AppShell shell;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ContractSelection contract{};
+    contract.contractId = "pause_non_hunt_01";
+    contract.title = "Non-Hunt Pause Test";
+    contract.zoneFile = "test.zon";
+
+    auto pressPause = [&]() -> AppFrameReport {
+        RawFrameInput release{};
+        release.focused = true;
+        (void)shell.advanceFrame(1.0 / 60.0, release, noop);
+
+        RawFrameInput pause{};
+        pause.focused = true;
+        pause.setKey(AppKey::Escape, true);
+        return shell.advanceFrame(1.0 / 60.0, pause, noop);
+    };
+
+    // MainMenu
+    CHECK(shell.router().state() == AppState::MainMenu);
+    const auto rMenu = pressPause();
+    CHECK(rMenu.state == AppState::MainMenu);
+    CHECK(rMenu.input.pausePressed);
+    CHECK(rMenu.stepsExecuted == 0);
+    CHECK(shell.diagnostics().pauseTransitions == 0);
+    CHECK(shell.diagnostics().focusLossEvents == 0);
+
+    // ContractBriefing
+    CHECK(shell.router().selectContract(contract) == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::ContractBriefing);
+    const auto rBrief = pressPause();
+    CHECK(rBrief.state == AppState::ContractBriefing);
+    CHECK(rBrief.input.pausePressed);
+    CHECK(rBrief.stepsExecuted == 0);
+    CHECK(shell.diagnostics().pauseTransitions == 0);
+
+    // Loading
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::Loading);
+    const auto rLoad = pressPause();
+    CHECK(rLoad.state == AppState::Loading);
+    CHECK(rLoad.input.pausePressed);
+    CHECK(rLoad.stepsExecuted == 0);
+    CHECK(shell.diagnostics().pauseTransitions == 0);
+
+    // LiveHunt -> TrophySummary
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+    pp::HuntSummary summary{};
+    summary.status = pp::MissionStatus::Succeeded;
+    CHECK(shell.router().completeHunt(summary) == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::TrophySummary);
+    const int slotBefore = shell.controls().activeWeaponSlot();
+    const bool radarBefore = shell.controls().radarEnabled();
+    const auto rTrophy = pressPause();
+    CHECK(rTrophy.state == AppState::TrophySummary);
+    CHECK(rTrophy.input.pausePressed);
+    CHECK(rTrophy.stepsExecuted == 0);
+    CHECK(shell.diagnostics().pauseTransitions == 0);
+    CHECK(shell.diagnostics().focusLossEvents == 0);
+    CHECK(shell.controls().activeWeaponSlot() == slotBefore);
+    CHECK(shell.controls().radarEnabled() == radarBefore);
+}
+
+void testInputControlsAndAppSettingsNonFiniteAndOverflowSanitization() {
+    using namespace pp::app;
+
+    // 1. Direct applyRadialDeadzone edge cases (NaN / Inf / negative / >= 1.0 deadzone).
+    {
+        float ox = -1.0f, oy = -1.0f;
+        controls_detail::applyRadialDeadzone(0.5f, 0.0f, std::numeric_limits<float>::quiet_NaN(), ox, oy);
+        CHECK(std::isfinite(ox) && std::isfinite(oy));
+        CHECK(approxEq(ox, 0.5f, 1e-5f) && approxEq(oy, 0.0f, 1e-5f));
+
+        controls_detail::applyRadialDeadzone(0.5f, 0.0f, -0.5f, ox, oy);
+        CHECK(approxEq(ox, 0.5f, 1e-5f) && approxEq(oy, 0.0f, 1e-5f));
+
+        controls_detail::applyRadialDeadzone(0.5f, 0.5f, 1.0f, ox, oy);
+        CHECK(approxEq(ox, 0.0f) && approxEq(oy, 0.0f));
+
+        controls_detail::applyRadialDeadzone(0.5f, 0.5f, std::numeric_limits<float>::infinity(), ox, oy);
+        CHECK(approxEq(ox, 0.0f) && approxEq(oy, 0.0f));
+
+        controls_detail::applyRadialDeadzone(std::numeric_limits<float>::quiet_NaN(), 0.5f, 0.2f, ox, oy);
+        CHECK(approxEq(ox, 0.0f) && approxEq(oy, 0.0f));
+    }
+
+    // 2. ControlsState::update with non-finite raw mouse deltas, dt, and external zoom scale.
+    {
+        SensitivitySettings bad{};
+        bad.mouseYawDegPerCount = std::numeric_limits<float>::quiet_NaN();
+        bad.mousePitchDegPerCount = std::numeric_limits<float>::infinity();
+        bad.moveDeadzone = -std::numeric_limits<float>::infinity();
+        bad.lookDeadzone = std::numeric_limits<float>::quiet_NaN();
+        bad.scopeZoomSensMultiplier = std::numeric_limits<float>::infinity();
+        ControlsState controls(bad);
+
+        CHECK(std::isfinite(controls.settings().mouseYawDegPerCount));
+        CHECK(std::isfinite(controls.settings().mousePitchDegPerCount));
+        CHECK(std::isfinite(controls.settings().moveDeadzone));
+        CHECK(std::isfinite(controls.settings().lookDeadzone));
+        CHECK(std::isfinite(controls.settings().scopeZoomSensMultiplier));
+
+        RawFrameInput raw{};
+        raw.focused = true;
+        raw.padConnected = true;
+        raw.mouseDeltaX = std::numeric_limits<float>::quiet_NaN();
+        raw.mouseDeltaY = -std::numeric_limits<float>::infinity();
+        raw.moveStickX = std::numeric_limits<float>::infinity();
+        raw.lookStickY = std::numeric_limits<float>::quiet_NaN();
+
+        const FrameInputSnapshot snap = controls.update(
+            raw,
+            std::numeric_limits<double>::quiet_NaN(),
+            true,
+            std::numeric_limits<float>::quiet_NaN());
+        CHECK(std::isfinite(snap.moveRight) && std::isfinite(snap.moveForward));
+        CHECK(std::isfinite(snap.lookYawDeltaRad) && std::isfinite(snap.lookPitchDeltaRad));
+        CHECK(approxEq(snap.moveRight, 0.0f) && approxEq(snap.moveForward, 0.0f));
+        CHECK(approxEq(snap.lookYawDeltaRad, 0.0f) && approxEq(snap.lookPitchDeltaRad, 0.0f));
+    }
+
+    // 3. parseAppSettings rejects integer overflow, non-finite floats, and 3/5-part binding rows.
+    {
+        AppSettings settings{};
+        settings.display.width = 1600;
+        settings.display.height = 900;
+        settings.display.verticalFovDegrees = 70.0f;
+        settings.sensitivity.mouseYawDegPerCount = 0.12f;
+        settings.bindings[static_cast<std::size_t>(AppAction::MoveForward)] =
+            ActionBinding{AppAction::MoveForward, AppKey::W, AppKey::Up, AppMouseBtn::None, AppPadBtn::None};
+
+        const std::string ini =
+            "[display]\n"
+            "width=99999999999999999999\n"
+            "height=-99999999999999999999\n"
+            "cl_fov=nan\n"
+            "aspectOverride=-inf\n"
+            "[sensitivity]\n"
+            "mouseYawDegPerCount=inf\n"
+            "[bindings]\n"
+            "MoveForward=A,B,C\n"
+            "MoveBackward=S,Down,None,None,Extra\n";
+
+        const AppSettingsParseResult res = parseAppSettings(ini, settings);
+        CHECK(res.ok);
+        CHECK(res.appliedKeys == 0);
+        CHECK(res.ignoredKeys == 7);
+        CHECK(settings.display.width == 1600);
+        CHECK(settings.display.height == 900);
+        CHECK(approxEq(settings.display.verticalFovDegrees, 70.0f, 1e-4f));
+        CHECK(approxEq(settings.sensitivity.mouseYawDegPerCount, 0.12f, 1e-5f));
+        CHECK(settings.bindings[static_cast<std::size_t>(AppAction::MoveForward)].primaryKey == AppKey::W);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -21590,6 +21750,8 @@ int main(int argc, char** argv) {
             testCatalogMultiBitMaskFiltersBriefingLimitAndTrophyCardFormatting();
             testGameStateRouterStateChangedEdgeAndNonFiniteSanitization();
             testLoadingCoordinatorNonFiniteProgressAndAppShellNonFiniteDt();
+            testAppShellPausePressedIgnoredInNonHuntStates();
+            testInputControlsAndAppSettingsNonFiniteAndOverflowSanitization();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

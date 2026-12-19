@@ -310,6 +310,14 @@ inline void applyRadialDeadzone(float inX, float inY, float dz, float& outX, flo
     outX = 0.0f;
     outY = 0.0f;
     if (!std::isfinite(inX) || !std::isfinite(inY)) return;
+    if (!std::isfinite(dz)) {
+        if (dz > 0.0f) return;
+        dz = 0.0f;
+    } else if (dz < 0.0f) {
+        dz = 0.0f;
+    } else if (dz >= 1.0f) {
+        return;
+    }
     const float lenSq = inX * inX + inY * inY;
     if (lenSq <= 0.0f) return;
     const float len = std::sqrt(lenSq);
