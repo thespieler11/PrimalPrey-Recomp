@@ -586,6 +586,43 @@ RailTrailTickPlan planRailTrailTick(std::uint32_t nowMs,
     return plan;
 }
 
+int dispatchEquipAmmoReadout(bool solidBar,
+                             int currentAmmo,
+                             float currentEnergy) noexcept {
+    // Mirrors shared equipment vtable[6] (0x0045F194).
+    if (solidBar) {
+        return currentAmmo > 0 ? currentAmmo : 0;
+    }
+    return static_cast<int>(currentEnergy * kEquipChargeReadoutScale);
+}
+
+EquipVtable19Result dispatchEquipSharedVtable19(std::uint32_t flags,
+                                                int currentAmmo,
+                                                int maxAmmo) noexcept {
+    // Mirrors shared equipment vtable[19] (0x00462A79).
+    EquipVtable19Result result;
+    result.nextFlags = flags & ~kEquipFlagBit1;
+    if (currentAmmo >= maxAmmo) {
+        result.returnValue = 1;
+        return result;
+    }
+    result.clearedState = true;
+    result.clearedOffset = kEquipStateTimerOffset;
+    result.returnValue = 0;
+    return result;
+}
+
+ShrinkVtable16Plan planShrinkVtable16(int animState) noexcept {
+    // Mirrors SDWShrink::vtable[16] (0x00465E87).
+    ShrinkVtable16Plan plan;
+    plan.stopSoundLoop = true;
+    plan.soundHandleOffset = kShrinkSoundHandleOffset;
+    plan.animIsActive = (animState == 1);
+    plan.stopAnimIfActive = plan.animIsActive;
+    plan.baseReturnValue = dispatchEquipSharedVtable16();
+    return plan;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

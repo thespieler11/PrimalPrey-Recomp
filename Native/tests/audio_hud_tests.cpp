@@ -2912,6 +2912,41 @@ void testHudOptics() {
         check(!trailDone.unchanged && !trailDone.emitFrame && trailDone.removeTrail &&
                   trailDone.frameIndex == 11u && trailDone.nextLastFrame == 10u,
               "SRailTrail::vtable[24] removes trail when step >= 11");
+
+        // Shared equipment vtable[6] (0x0045F194) ammo/charge readout.
+        check(kEquipChargeReadoutScale == 10.0f &&
+                  dispatchEquipAmmoReadout(true, 7, 0.2f) == 7 &&
+                  dispatchEquipAmmoReadout(true, 0, 0.9f) == 0 &&
+                  dispatchEquipAmmoReadout(true, -3, 0.9f) == 0 &&
+                  dispatchEquipAmmoReadout(false, 7, 0.78f) == 7 &&
+                  dispatchEquipAmmoReadout(false, 7, 1.0f) == 10,
+              "Shared equipment vtable[6] ammo/charge readout matches 0x0045F194");
+
+        // Shared equipment vtable[19] (0x00462A79).
+        check(kEquipStateTimerOffset == 0x160u &&
+                  kEquipFlagsOffset == 0x188u &&
+                  kEquipFlagBit1 == 0x2u,
+              "Shared equipment vtable[19] offsets and mask match 0x00462A79");
+        const auto v19Full = dispatchEquipSharedVtable19(0x0Fu, 10, 10);
+        check(v19Full.nextFlags == 0x0Du && !v19Full.clearedState && v19Full.returnValue == 1,
+              "Shared equipment vtable[19] clears bit 1 and returns 1 when full");
+        const auto v19Low = dispatchEquipSharedVtable19(0x06u, 3, 10);
+        check(v19Low.nextFlags == 0x04u && v19Low.clearedState &&
+                  v19Low.clearedOffset == 0x160u && v19Low.returnValue == 0,
+              "Shared equipment vtable[19] clears [this+0x160] and returns 0 when below max");
+
+        // SDWShrink::vtable[16] (0x00465E87).
+        check(kShrinkSoundHandleOffset == 0xF8u && kShrinkAnimObjectOffset == 0x04u,
+              "SDWShrink::vtable[16] offsets match 0x00465E87");
+        const auto shrinkActive = planShrinkVtable16(1);
+        check(shrinkActive.stopSoundLoop && shrinkActive.soundHandleOffset == 0xF8u &&
+                  shrinkActive.animIsActive && shrinkActive.stopAnimIfActive &&
+                  shrinkActive.baseReturnValue == 0,
+              "SDWShrink::vtable[16] stops sound loop and active anim, returns 0");
+        const auto shrinkIdle = planShrinkVtable16(0);
+        check(shrinkIdle.stopSoundLoop && !shrinkIdle.animIsActive &&
+                  !shrinkIdle.stopAnimIfActive && shrinkIdle.baseReturnValue == 0,
+              "SDWShrink::vtable[16] skips anim stop when state != 1, returns 0");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.

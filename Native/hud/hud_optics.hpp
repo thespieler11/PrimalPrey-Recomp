@@ -562,6 +562,55 @@ RailTrailTickPlan planRailTrailTick(std::uint32_t nowMs,
                                     std::uint32_t startMs,
                                     std::uint32_t lastFrame) noexcept;
 
+// Disassembly-grounded shared equipment vtable[6] ammo/charge readout
+// (0x0045F194, shared across SDEBinoc, SDWFoam, SDWRail, +6 more):
+// - If [this + 0x174] == 1 (solid/discrete ammo mode):
+//     returns max(0, int([this + 0x170])).
+// - Otherwise (energy/bar mode):
+//     returns trunc(float([this + 0x138]) * 10.0f) (f32=10 at 0x005C0FBC, _ftol @ 0x59B058).
+inline constexpr float kEquipChargeReadoutScale = 10.0f;
+
+int dispatchEquipAmmoReadout(bool solidBar,
+                             int currentAmmo,
+                             float currentEnergy) noexcept;
+
+// Disassembly-grounded shared equipment vtable[19]
+// (0x00462A79, shared across SDEBinoc, SDEDinoBait, SDEStasisMine, +8 more):
+// - Clears bit 1 (0x2) in [this + 0x188] (and ecx, 0xFFFFFFFD).
+// - If int([this + 0x170]) >= int([this + 0x16C]): returns 1.
+// - Otherwise clears [this + 0x160] = 0 and returns 0.
+inline constexpr std::size_t kEquipStateTimerOffset = 0x160u;
+inline constexpr std::size_t kEquipFlagsOffset = 0x188u;
+inline constexpr std::uint32_t kEquipFlagBit1 = 0x2u;
+
+struct EquipVtable19Result {
+    std::uint32_t nextFlags = 0;
+    bool clearedState = false;
+    std::size_t clearedOffset = 0;
+    int returnValue = 0;
+};
+
+EquipVtable19Result dispatchEquipSharedVtable19(std::uint32_t flags,
+                                                int currentAmmo,
+                                                int maxAmmo) noexcept;
+
+// Disassembly-grounded SDWShrink::vtable[16] (0x00465E87, vt=0x005C2350):
+// - Stops loop sound handle [this + 0xF8] (0x47094F -> 0x41BD30 -> 0x4C3ED4).
+// - Checks anim/state object [this + 0x04] (call 0x518750); if == 1 calls 0x518790.
+// - Tail-calls shared base stub vtable[16] (0x0043BF80 -> returns 0).
+inline constexpr std::size_t kShrinkSoundHandleOffset = 0xF8u;
+inline constexpr std::size_t kShrinkAnimObjectOffset = 0x04u;
+
+struct ShrinkVtable16Plan {
+    bool stopSoundLoop = false;
+    std::size_t soundHandleOffset = 0;
+    bool stopAnimIfActive = false;
+    bool animIsActive = false;
+    int baseReturnValue = 0;
+};
+
+ShrinkVtable16Plan planShrinkVtable16(int animState) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

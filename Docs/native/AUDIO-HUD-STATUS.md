@@ -1923,3 +1923,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 103)
 - Build `2503` (`Run-AudioHud.ps1 -Action build -Num 2503`): built Release x64 targets cleanly (`Exit=0`, `6.13s`).
 - Full CTest `2504` (no filter, 82 tests): `82/82` passed (`100%`, `20.48 sec`, `Exit=0`).
+
+
+## Implemented (Turn 104)
+
+### 1. Shared Equipment Vtable[6]/[19] & `SDWShrink::vtable[16]` (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared equipment `vtable[6]` ammo/charge readout (`0x0045F194`, across `SDEBinoc`, `SDWFoam`, `SDWRail`, +6 more):
+  - Added `kEquipChargeReadoutScale = 10.0f` (`0x005C0FBC`) and `dispatchEquipAmmoReadout(solidBar, currentAmmo, currentEnergy)`.
+  - Discrete/solid mode (`[this + 0x174] == 1`) returns `max(0, [this + 0x170])`; bar/energy mode returns `trunc([this + 0x138] * 10.0f)` (`_ftol` at `0x59B058`).
+- Grounded shared equipment `vtable[19]` (`0x00462A79`, across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +8 more):
+  - Added `kEquipStateTimerOffset = 0x160u`, `kEquipFlagsOffset = 0x188u`, `kEquipFlagBit1 = 0x2u`, `EquipVtable19Result`, and `dispatchEquipSharedVtable19(flags, currentAmmo, maxAmmo)`.
+  - Clears bit 1 (`0xFFFFFFFD`) in `[this + 0x188]`; returns `1` if `currentAmmo >= maxAmmo`, otherwise clears `[this + 0x160] = 0` and returns `0`.
+- Grounded `SDWShrink::vtable[16]` (`0x00465E87`, `vt=0x005C2350`):
+  - Added `kShrinkSoundHandleOffset = 0xF8u`, `kShrinkAnimObjectOffset = 0x04u`, `ShrinkVtable16Plan`, and `planShrinkVtable16(animState)`.
+  - Stops loop sound handle `[this + 0xF8]`, stops anim object `[this + 0x04]` when `animState == 1`, and returns `dispatchEquipSharedVtable16()` (`0`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `dispatchEquipAmmoReadout`, `dispatchEquipSharedVtable19`, and `planShrinkVtable16`.
+
+## Verification (Turn 104)
+- Build `2505` (`Run-AudioHud.ps1 -Action build -Num 2505`): built Release x64 targets cleanly (`Exit=0`, `5.99s`).
+- Full CTest `2506` (no filter, 82 tests): `82/82` passed (`100%`, `20.50 sec`, `Exit=0`).
