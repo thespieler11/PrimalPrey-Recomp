@@ -416,6 +416,13 @@ public:
         customSandboxDir_ = std::move(dir);
     }
 
+    // Optional caller-supplied career catalog (loaded from real Missions/Projectiles/Equip SSS).
+    // When unset, makeDefaultSyntheticCatalog() is used.
+    void setCatalog(pp::ui::CareerCatalog catalog) {
+        customCatalog_ = std::move(catalog);
+        hasCustomCatalog_ = true;
+    }
+
     static pp::ui::CareerCatalog makeDefaultSyntheticCatalog() {
         pp::MissionScript ms{};
         pp::MissionSpec m{};
@@ -447,7 +454,7 @@ public:
             std::filesystem::create_directories(sandboxDir_);
             const pp::profile::SandboxRoot root = pp::profile::SandboxRoot::fromPath(sandboxDir_);
             store_ = std::make_unique<pp::profile::SandboxProfileStore>(root);
-            catalog_ = makeDefaultSyntheticCatalog();
+            catalog_ = hasCustomCatalog_ ? customCatalog_ : makeDefaultSyntheticCatalog();
             menu_ = std::make_unique<pp::ui::LiveMenuIntegration>(
                 *store_, catalog_, nullptr, nullptr, nullptr, false);
             menu_->syncNavigation();
@@ -577,6 +584,8 @@ private:
     std::filesystem::path sandboxDir_;
     bool ownsTempSandbox_ = false;
     std::unique_ptr<pp::profile::SandboxProfileStore> store_;
+    pp::ui::CareerCatalog customCatalog_{};
+    bool hasCustomCatalog_ = false;
     pp::ui::CareerCatalog catalog_{};
     std::unique_ptr<pp::ui::LiveMenuIntegration> menu_;
     pp::ui::UiDrawList lastDrawList_{};
@@ -684,6 +693,13 @@ public:
     void setUseWasapiIfAvailable(bool enable) noexcept { useWasapi_ = enable; }
     void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
     void setRenderTextGlyphs(bool enable) noexcept { renderTextGlyphs_ = enable; }
+    void setAssetPaths(std::filesystem::path audioDir,
+                       std::filesystem::path scriptsDir,
+                       std::filesystem::path stxDir) {
+        audioDir_ = std::move(audioDir);
+        scriptsDir_ = std::move(scriptsDir);
+        stxDir_ = std::move(stxDir);
+    }
     void setViewmodelState(const pp::visuals::LiveViewmodelTransform& vm, bool aiming) noexcept {
         viewmodelTransform_ = vm;
         viewmodelAiming_ = aiming;
@@ -697,6 +713,11 @@ public:
         cfg.viewportHeight = ctx.viewportHeight > 0u ? static_cast<float>(ctx.viewportHeight) : 720.0f;
         cfg.emitOverlayDrawList = true;
         audioHud_ = std::make_unique<pp::audio::LiveAudioHudIntegration>(cfg);
+        corpusLoaded_ = false;
+        loadedHudTextures_ = 0u;
+        if (!audioDir_.empty() || !scriptsDir_.empty() || !stxDir_.empty()) {
+            corpusLoaded_ = audioHud_->loadCorpus(audioDir_, scriptsDir_, stxDir_, nullptr);
+        }
         if (useWasapi_) {
             (void)audioHud_->initializeOutput();
         }
@@ -706,6 +727,9 @@ public:
             if (SUCCEEDED(hudOverlay_.initialize(dev))) {
                 hudOverlay_.setSkipUntexturedTextQuads(skipUntexturedTextQuads_);
                 hudOverlay_.setRenderTextGlyphs(renderTextGlyphs_);
+                if (!stxDir_.empty() && std::filesystem::is_directory(stxDir_)) {
+                    loadedHudTextures_ = hudOverlay_.loadStexDirectory(stxDir_, nullptr);
+                }
                 overlayInitialized_ = true;
             }
         }
@@ -799,6 +823,8 @@ public:
     const pp::audio::LiveAudioHudIntegration* audioHud() const noexcept { return audioHud_.get(); }
     const pp::audio::LiveAudioHudFrameResult& lastResult() const noexcept { return lastResult_; }
     bool isInitialized() const noexcept { return initialized_; }
+    bool isCorpusLoaded() const noexcept { return corpusLoaded_; }
+    std::size_t loadedHudTextures() const noexcept { return loadedHudTextures_; }
     bool isOverlayInitialized() const noexcept {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         return overlayInitialized_;
@@ -822,6 +848,11 @@ private:
     bool useWasapi_ = false;
     bool skipUntexturedTextQuads_ = true;
     bool renderTextGlyphs_ = true;
+    std::filesystem::path audioDir_;
+    std::filesystem::path scriptsDir_;
+    std::filesystem::path stxDir_;
+    bool corpusLoaded_ = false;
+    std::size_t loadedHudTextures_ = 0u;
     pp::visuals::LiveViewmodelTransform viewmodelTransform_{};
     bool viewmodelAiming_ = false;
     bool hasViewmodel_ = false;

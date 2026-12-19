@@ -614,6 +614,11 @@ struct LiveGameApp {
     ActorPlaybackScene actorPlayback{};
     HuntSpawnResult huntSpawnResult{};
     std::string activeMissionName;
+    bool hasRealCatalog = false;
+    pp::ui::CareerCatalog realCatalog{};
+    fs::path audioAssetDir;
+    fs::path scriptsAssetDir;
+    fs::path hudStxAssetDir;
 
     fs::path homePath;
     std::string activeZoneName;
@@ -813,6 +818,48 @@ struct LiveGameApp {
 
                 const fs::path missionsPath = findSssPath("missions.sss");
                 const fs::path dinosPath = findSssPath("dinosaurs.sss");
+                const fs::path projectilesPath = findSssPath("projectiles.sss");
+                const fs::path equipPath = findSssPath("equip.sss");
+
+                // Cache resolved asset directories for AudioHudHook corpus loading.
+                if (!missionsPath.empty()) {
+                    scriptsAssetDir = missionsPath.parent_path();
+                } else if (!dinosPath.empty()) {
+                    scriptsAssetDir = dinosPath.parent_path();
+                }
+                for (const fs::path& cand : {homePath / "sounds", homePath / "audio", homePath / "wav"}) {
+                    if (fs::is_directory(cand)) {
+                        audioAssetDir = cand;
+                        break;
+                    }
+                }
+                for (const fs::path& cand : {homePath / "stx", homePath / "textures", homePath / "hud"}) {
+                    if (fs::is_directory(cand)) {
+                        hudStxAssetDir = cand;
+                        break;
+                    }
+                }
+
+                // Build real CareerCatalog for MenusSavesHook when Missions.sss is available.
+                hasRealCatalog = false;
+                if (!missionsPath.empty()) {
+                    try {
+                        const MissionScript realMissions = parseMissionScript(readTextBinary(missionsPath));
+                        if (!realMissions.missions.empty()) {
+                            const ProjectileScript realProjectiles = !projectilesPath.empty()
+                                ? parseProjectileScript(readTextBinary(projectilesPath))
+                                : ProjectileScript{};
+                            const EquipmentScript realEquip = !equipPath.empty()
+                                ? parseEquipmentScript(readTextBinary(equipPath))
+                                : EquipmentScript{};
+                            realCatalog = pp::ui::CareerCatalog::build(
+                                realMissions, realProjectiles, realEquip, dinoCatalog.get());
+                            hasRealCatalog = !realCatalog.contracts.empty();
+                        }
+                    } catch (...) {
+                        hasRealCatalog = false;
+                    }
+                }
                 if (!missionsPath.empty() && !dinosPath.empty() && !zoneMap->regions.empty()) {
                     try {
                         const MissionScript missions = parseMissionScript(readTextBinary(missionsPath));
@@ -1072,6 +1119,12 @@ struct LiveGameApp {
         appShellHook.setHeadless(offscreen);
         appShellHook.setEnableXInput(!offscreen);
         appShellHook.setEnableRawMouse(!offscreen);
+        if (!offscreen && hasRealCatalog) {
+            menusSavesHook.setCatalog(realCatalog);
+        }
+        if (!audioAssetDir.empty() || !scriptsAssetDir.empty() || !hudStxAssetDir.empty()) {
+            audioHudHook.setAssetPaths(audioAssetDir, scriptsAssetDir, hudStxAssetDir);
+        }
         audioHudHook.setUseWasapiIfAvailable(!offscreen);
         audioHudHook.setSkipUntexturedTextQuads(true);
         audioHudHook.setRenderTextGlyphs(true);
