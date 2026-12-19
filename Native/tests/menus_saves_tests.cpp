@@ -19308,6 +19308,17 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(dl.screenId == ScreenId::TrophyRoom, "expected TrophyRoom draw list");
         pp::require(dl.countKind(UiPrimitiveKind::StrokedRect) >= 1,
                     "TrophyRoom must emit plaque border primitives");
+        bool sawTrophySummary = false;
+        for (const auto& p : dl.primitives) {
+            if (p.itemId == "summary_bar" && p.text.find("Trophies: 1") != std::string::npos) {
+                sawTrophySummary = true;
+            }
+        }
+        pp::require(sawTrophySummary, "TrophyRoom must emit summary_bar with trophy count");
+        for (const auto& h : dl.hitRegions) {
+            pp::require(h.rect.x + h.rect.w <= dl.viewportW - 39.0f,
+                        "TrophyRoom hit regions must fit within viewport width");
+        }
         const auto* firstHit = dl.findHitById("Trophy-Allosaurus-0");
         pp::require(firstHit != nullptr, "TrophyRoom must emit hit region for Trophy-Allosaurus-0");
         pp::require(live.activateItem(firstHit->itemId).handled,
@@ -19334,6 +19345,13 @@ void testLiveMenuEndToEndPlayableLoop() {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::Dinopedia, "expected Dinopedia draw list");
         pp::require(dl.countKind(UiPrimitiveKind::FilledRect) >= 1, "Dinopedia must emit cards");
+        bool sawDinoSummary = false;
+        for (const auto& p : dl.primitives) {
+            if (p.itemId == "summary_bar" && p.text.find("Entries: ") != std::string::npos) {
+                sawDinoSummary = true;
+            }
+        }
+        pp::require(sawDinoSummary, "Dinopedia must emit summary_bar with entry count");
         const auto* dinoHit = dl.findHitById("Allosaurus");
         pp::require(dinoHit != nullptr, "Dinopedia must emit hit region for Allosaurus");
         pp::require(live.activateItem(dinoHit->itemId).handled,
@@ -19390,13 +19408,19 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(reloaded.openProfileSelect(), "openProfileSelect failed");
         const UiDrawList shortDl = reloaded.buildDrawList(1280.0f, 220.0f);
         bool sawScrollIndicator = false;
+        bool sawProfileSummary = false;
         for (const auto& p : shortDl.primitives) {
             if (p.itemId == "scroll_indicator" && p.text.find(" of 2") != std::string::npos) {
                 sawScrollIndicator = true;
             }
+            if (p.itemId == "summary_bar" && p.text.find("Profiles: 2") != std::string::npos) {
+                sawProfileSummary = true;
+            }
         }
         pp::require(sawScrollIndicator,
                     "ProfileSelect must emit scroll_indicator badge when rows overflow viewport");
+        pp::require(sawProfileSummary,
+                    "ProfileSelect must emit summary_bar with profile count");
 
         pp::ui::CareerCatalog emptyCatalog;
         pp::ui::LiveMenuIntegration emptyLive(store, emptyCatalog);
@@ -19404,10 +19428,15 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(emptyLive.openContractSelect(), "emptyLive openContractSelect failed");
         const UiDrawList cDl = emptyLive.buildDrawList(1280.0f, 720.0f);
         bool sawContractsEmpty = false;
+        bool sawContractsSummary = false;
         for (const auto& p : cDl.primitives) {
             if (p.itemId == "contracts_empty_hint") sawContractsEmpty = true;
+            if (p.itemId == "summary_bar" && p.text.find("Credits: ") != std::string::npos) {
+                sawContractsSummary = true;
+            }
         }
         pp::require(sawContractsEmpty, "ContractSelect must emit contracts_empty_hint when empty");
+        pp::require(sawContractsSummary, "ContractSelect must emit summary_bar with credits");
 
         pp::require(emptyLive.openLoadoutStore(), "emptyLive openLoadoutStore failed");
         const UiDrawList sDl = emptyLive.buildDrawList(1280.0f, 720.0f);

@@ -186,6 +186,39 @@ void emitScrollIndicatorBadge(UiDrawList& dl, const RowWindow& win, std::size_t 
               label, UiColor{28, 36, 40, 235}, kTextSecondary, "scroll_indicator");
 }
 
+std::string joinSummaryLines(const std::vector<std::string>& lines) {
+    std::string out;
+    for (const auto& line : lines) {
+        if (line.empty()) continue;
+        if (!out.empty()) out += "  |  ";
+        out += line;
+    }
+    return out;
+}
+
+float emitSummaryBar(UiDrawList& dl,
+                     const std::vector<std::string>& summaryLines,
+                     float x,
+                     float y,
+                     float w) {
+    const std::string joined = joinSummaryLines(summaryLines);
+    if (joined.empty()) {
+        return 0.0f;
+    }
+    pushText(dl, {x, y, w, 18.0f}, joined, kTextSecondary, 12.0f, "summary_bar");
+    return 22.0f;
+}
+
+float computeButtonWidth(std::size_t count,
+                         float availW,
+                         float gap,
+                         float minW,
+                         float maxW) noexcept {
+    if (count == 0) return maxW;
+    const float raw = (availW - gap * static_cast<float>(count - 1)) / static_cast<float>(count);
+    return std::min(maxW, std::max(minW, raw));
+}
+
 void pushImage(UiDrawList& dl,
                UiRect r,
                std::string_view assetKey,
@@ -1377,6 +1410,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
     float y = 88.0f;
     const float w = dl.viewportW - 96.0f;
     pushRect(dl, {x, y - 12.0f, w, dl.viewportH - 134.0f}, kPanelBg, kPanelBorder);
+    y += emitSummaryBar(dl, vm.summaryLines, x + 20.0f, y - 2.0f, w - 200.0f);
 
     const float rowH = 52.0f;
     const float rowGap = 8.0f;
@@ -1438,7 +1472,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
     const float startX = 40.0f;
-    const float startY = 82.0f;
+    const float startY = 82.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
     const float cardW = 370.0f;
     const float cardH = 112.0f;
     const float gap = 16.0f;
@@ -1751,14 +1785,8 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     }
 
     navIdx = static_cast<int>(vm.rows.size());
-    const float availBtnW = pw - 48.0f;
     const float btnGap = 12.0f;
-    const float btnW = vm.actions.empty()
-        ? 180.0f
-        : std::min(180.0f,
-                   std::max(110.0f,
-                            (availBtnW - btnGap * static_cast<float>(vm.actions.size() - 1)) /
-                                static_cast<float>(vm.actions.size())));
+    const float btnW = computeButtonWidth(vm.actions.size(), pw - 48.0f, btnGap, 110.0f, 180.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
@@ -1780,7 +1808,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
     const float startX = 40.0f;
-    const float startY = 88.0f;
+    const float startY = 88.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
     const float plaqueW = 360.0f;
     const float plaqueH = 112.0f;
     const float gap = 16.0f;
@@ -1855,10 +1883,12 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
+    const float btnGap = 8.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), dl.viewportW - 80.0f, btnGap, 96.0f, 142.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 142.0f, 38.0f};
+        const UiRect r{bx, by, btnW, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1866,7 +1896,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 150.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
@@ -1876,7 +1906,7 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
     const float startX = 40.0f;
-    const float startY = 86.0f;
+    const float startY = 86.0f + emitSummaryBar(dl, vm.summaryLines, startX, 64.0f, dl.viewportW - 220.0f);
     const float cardW = 360.0f;
     const float cardH = 112.0f;
     const float gap = 16.0f;
@@ -1955,10 +1985,12 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     int navIdx = static_cast<int>(vm.rows.size());
     float bx = 40.0f;
     const float by = dl.viewportH - 96.0f;
+    const float btnGap = 11.0f;
+    const float btnW = computeButtonWidth(vm.actions.size(), dl.viewportW - 80.0f, btnGap, 110.0f, 175.0f);
     for (const auto& a : vm.actions) {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{bx, by, 175.0f, 38.0f};
+        const UiRect r{bx, by, btnW, 38.0f};
         pushRect(dl, r, resolveItemFill(focused, hovered, false, !a.enabled),
                  resolveItemBorder(focused, hovered, !a.enabled),
                  focused, hovered, false, !a.enabled, a.id, navIdx);
@@ -1966,7 +1998,7 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 13.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
-        bx += 186.0f;
+        bx += btnW + btnGap;
         ++navIdx;
     }
 }
