@@ -214,9 +214,7 @@ class WalkController {
 public:
     explicit WalkController(const WalkControllerConfig& config = WalkControllerConfig{}) noexcept
         : config_(config), inputAdapter_(config.input) {
-        // PLACEHOLDER: pending PrimalPrey.exe parity
-        // Default standEyeHeight (1.7f in core/ground_walk.hpp) is unverified
-        // per Docs/native/CAMERA.md and Docs/native/PHYSICS.md.
+        // Initial standEyeHeight uses verified SPlayer init eye level (2.0f, 0x004AEE27/0x004B20B7).
         const float standEye = controller_detail::sanitizeNonNegativeF(config_.ground.standEyeHeight);
         state_.eyeOffset = standEye;
         state_.eyeY = standEye;

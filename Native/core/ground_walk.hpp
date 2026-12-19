@@ -33,12 +33,26 @@ constexpr float kDefaultGroundWalkSpeed = 5.0f;                // world units pe
 constexpr float kDefaultGroundCrouchMultiplier = 0.5f;         // crouch speed scale vs walk
 // PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundSprintMultiplier = 1.8f;         // sprint speed scale vs walk
-// PLACEHOLDER: pending PrimalPrey.exe parity
-constexpr float kDefaultStandEyeHeight = 1.7f;                 // eye height above groundY while standing
-// PLACEHOLDER: pending PrimalPrey.exe parity
-constexpr float kDefaultCrouchEyeHeight = 1.0f;                // eye height above groundY while crouching
-// PLACEHOLDER: pending PrimalPrey.exe parity
-constexpr float kDefaultEyeHeightTransitionSpeed = 8.0f;       // eye offset transition rate (units/sec; 0 = instant)
+// Verified SPlayer / SZoneActor eye-level constants from original-1.0.0.1.bin:
+//   - setter 0x0040E947 writes [this+0x100] (current) and raises [this+0xC8] (stand/max)
+//   - getters: 0x00408DD0 returns [this+0x100], 0x0042A420 returns [this+0xC8]
+//   - 0x004AEE27 / 0x004B20B7: 2.0f (0x005C4390) SPlayer init/standing eye level
+//   - 0x004B30FB: 1.9f (0x005C4398) eye level when exiting crouch
+//   - 0x004B20A3: 0.5f (0x005C4394) crouching event eye level
+//   - 0x00427205..0x0042733A: per-frame crouch target = stand * 0.61f (0x005C1648),
+//     transition speed = 2.5f units/s (0x005C1644)
+inline constexpr float kOriginalPlayerInitEyeLevel = 2.0f;
+inline constexpr float kOriginalPlayerCrouchExitEyeLevel = 1.9f;
+inline constexpr float kOriginalPlayerCrouchEventEyeLevel = 0.5f;
+inline constexpr float kOriginalPlayerCrouchEyeRatio = 0.61f;
+inline constexpr float kOriginalPlayerEyeTransitionSpeed = 2.5f;
+
+// Verified from SPlayer / SZoneActor eye-level init & interpolation above.
+constexpr float kDefaultStandEyeHeight = kOriginalPlayerInitEyeLevel; // 2.0f
+constexpr float kDefaultCrouchEyeHeight =
+    kOriginalPlayerInitEyeLevel * kOriginalPlayerCrouchEyeRatio; // 1.22f
+constexpr float kDefaultEyeHeightTransitionSpeed =
+    kOriginalPlayerEyeTransitionSpeed; // 2.5f units/sec
 // PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundMaxSlopeRadians = 0.7853981634f; // 45 degrees in radians
 // PLACEHOLDER: pending PrimalPrey.exe parity
@@ -153,20 +167,6 @@ inline constexpr float kClientPhysicsSpeedBase = 100.0f;          // 0x005C16A8 
 inline constexpr float kClientPhysicsSpeedMinRange = 50.0f;       // 100.0f / 2.0f @ 0x0042B2CB..0x0042B2D7
 inline constexpr float kClientPhysicsSpeedMaxRange = 70.0f;       // 100.0f * 0.7f @ 0x0042B2DA..0x0042B2E6 (0x005C16D4)
 inline constexpr float kClientPhysicsArcRefHalfAngleDeg = 45.0f;  // 180.0f - 45.0f - 90.0f @ 0x0042B3E8..0x0042B3F4
-
-// Verified SPlayer / SZoneActor eye-level constants from original-1.0.0.1.bin:
-//   - setter 0x0040E947 writes [this+0x100] (current) and raises [this+0xC8] (stand/max)
-//   - getters: 0x00408DD0 returns [this+0x100], 0x0042A420 returns [this+0xC8]
-//   - 0x004AEE27 / 0x004B20B7: 2.0f (0x005C4390) SPlayer init/standing eye level
-//   - 0x004B30FB: 1.9f (0x005C4398) eye level when exiting crouch
-//   - 0x004B20A3: 0.5f (0x005C4394) crouching event eye level
-//   - 0x00427205..0x0042733A: per-frame crouch target = stand * 0.61f (0x005C1648),
-//     transition speed = 2.5f units/s (0x005C1644)
-inline constexpr float kOriginalPlayerInitEyeLevel = 2.0f;
-inline constexpr float kOriginalPlayerCrouchExitEyeLevel = 1.9f;
-inline constexpr float kOriginalPlayerCrouchEventEyeLevel = 0.5f;
-inline constexpr float kOriginalPlayerCrouchEyeRatio = 0.61f;
-inline constexpr float kOriginalPlayerEyeTransitionSpeed = 2.5f;
 
 // Mirrors 0x00427205..0x0042733A crouch/stand eye-level interpolation toward standEye * 0.61f
 // (crouching) or standEye (standing) at 2.5f units/sec.

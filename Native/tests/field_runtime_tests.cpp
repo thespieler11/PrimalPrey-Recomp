@@ -4495,6 +4495,9 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchEventEyeLevel, 0.5, 1e-6);
         FR_REQUIRE_NEAR(pp::kOriginalPlayerCrouchEyeRatio, 0.61, 1e-6);
         FR_REQUIRE_NEAR(pp::kOriginalPlayerEyeTransitionSpeed, 2.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDefaultStandEyeHeight, 2.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDefaultCrouchEyeHeight, 1.22, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDefaultEyeHeightTransitionSpeed, 2.5, 1e-6);
         FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(2.0f, 2.0f, true, 0.1f), 1.75, 1e-5);
         FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(2.0f, 2.0f, true, 1.0f), 1.22, 1e-5);
         FR_REQUIRE_NEAR(pp::stepOriginalPlayerEyeLevel(1.22f, 2.0f, false, 0.1f), 1.47, 1e-5);

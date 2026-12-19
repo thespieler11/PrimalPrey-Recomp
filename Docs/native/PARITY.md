@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire verified `SPlayer` eye-height defaults into `ground_walk.hpp`)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer` / `SZoneActor` eye-level setter `0x0040E947` (`[this+0x100]` current, `[this+0xC8]` stand/max; getters `0x00408DD0`/`0x0042A420`):
+    - Init/standing: `2.0f` (`0x005C4390` @ `0x004AEE27`, `0x004B20B7`).
+    - Per-frame crouch target: `stand * 0.61f` (`0x005C1648` @ `0x00427205..0x0042733A`) = `1.22f`.
+    - Transition speed: `2.5f` units/sec (`0x005C1644` @ `0x00427205..0x0042733A`).
+- **Changed:**
+  - `Native/core/ground_walk.hpp`: moved `kOriginalPlayer*Eye*` constants above shell defaults and replaced the three `PLACEHOLDER` eye-height defaults with `kDefaultStandEyeHeight = kOriginalPlayerInitEyeLevel` (`2.0f`), `kDefaultCrouchEyeHeight = kOriginalPlayerInitEyeLevel * kOriginalPlayerCrouchEyeRatio` (`1.22f`), and `kDefaultEyeHeightTransitionSpeed = kOriginalPlayerEyeTransitionSpeed` (`2.5f`).
+  - `Native/input/walk_controller.hpp`: updated comment on `standEyeHeight` initialization to reflect verified `SPlayer` init eye level.
+  - `Native/tests/walk_controller_tests.cpp`: updated crouch-transition step assertions (`1.875` after `0.05s`, 7×`0.05s` loop respecting the `0.1s` `dt` clamp to reach `1.22`, and `1.345` after `0.05s` rise on focus loss).
+  - `Native/tests/field_runtime_tests.cpp`: added assertions verifying `kDefaultStandEyeHeight == 2.0f`, `kDefaultCrouchEyeHeight == 1.22f`, and `kDefaultEyeHeightTransitionSpeed == 2.5f`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3087` (`x64 Release build`): `Exit=0`, `20.09s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3088` (`x64 Release test`): failed (`78/79`, `walk_controller_synthetic` line `453`: `0.35s` single step clamped to `0.1s`); fixed with 7×`0.05s` loop in `3089`/`3090`.
+  - `3089` (`x64 Release build`): `Exit=0`, `2.01s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3090` (`x64 Release test`): `Exit=0`, `21.27s` (`21.20s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3091` (`Win32 Release build`): `Exit=0`, `9.84s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3092` (`Win32 Release test`): `Exit=0`, `1.74s` (`1.67s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Weapon fire-rate/magazine/reload/zoom constants (weapon constructors not yet in `_local_disasm/` and `original-1.0.0.1.bin` read is outside sandbox); `SClientPhysics` gravity, max walkable slope, and water-depth limits; wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Port actor physics flags, vertical ground/water clip helper `0x004050B8`, `SlopeEffect`/`PitchToSlope` constants, and wire `SPlayer` stealth defaults into `FieldPlayerConfig`)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - Actor physics flags word (`0x00408EF0`):

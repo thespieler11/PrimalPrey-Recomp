@@ -438,7 +438,7 @@ void testStanceTogglesEyeHeightAndFocusLoss() {
                         1e-5);
         WC_REQUIRE_NEAR(sprintOut.camera.eye.y, pp::kDefaultStandEyeHeight, 1e-6);
 
-        // Crouch overrides sprint and lowers eye offset linearly (1.7 -> 1.3 -> 1.0 at 8.0 u/s).
+        // Crouch overrides sprint and lowers eye offset linearly (2.0 -> 1.875 -> 1.22 at 2.5 u/s).
         kb.crouch = true;
         const WalkStepOutput crouch1 = controller.step(kb, 0.05f, flatTerrain);
         WC_REQUIRE(controller.state().stance == pp::GroundStance::Crouching);
@@ -447,9 +447,12 @@ void testStanceTogglesEyeHeightAndFocusLoss() {
                         static_cast<double>(pp::kDefaultGroundWalkSpeed) *
                             static_cast<double>(pp::kDefaultGroundCrouchMultiplier),
                         1e-5);
-        WC_REQUIRE_NEAR(crouch1.camera.eye.y, 1.3, 1e-5);
+        WC_REQUIRE_NEAR(crouch1.camera.eye.y, 1.875, 1e-5);
 
-        const WalkStepOutput crouch2 = controller.step(kb, 0.05f, flatTerrain);
+        WalkStepOutput crouch2{};
+        for (int i = 0; i < 7; ++i) {
+            crouch2 = controller.step(kb, 0.05f, flatTerrain);
+        }
         WC_REQUIRE_NEAR(crouch2.camera.eye.y, pp::kDefaultCrouchEyeHeight, 1e-5);
     }
 
@@ -480,12 +483,15 @@ void testStanceTogglesEyeHeightAndFocusLoss() {
         WC_REQUIRE(controller.inputAdapter().crouchLatched());
         WC_REQUIRE(!controller.inputAdapter().sprintLatched());
         WC_REQUIRE(controller.state().stance == pp::GroundStance::Crouching);
-        WC_REQUIRE_NEAR(c1.camera.eye.y, 1.3, 1e-5);
+        WC_REQUIRE_NEAR(c1.camera.eye.y, 1.875, 1e-5);
 
         // Release crouch and tap sprint while crouched -> stays crouched, sprint stays unlatched.
         kb.crouch = false;
         kb.sprint = true;
-        const WalkStepOutput c2 = controller.step(kb, 0.05f, flatTerrain);
+        WalkStepOutput c2{};
+        for (int i = 0; i < 7; ++i) {
+            c2 = controller.step(kb, 0.05f, flatTerrain);
+        }
         WC_REQUIRE(controller.inputAdapter().crouchLatched());
         WC_REQUIRE(!controller.inputAdapter().sprintLatched());
         WC_REQUIRE_NEAR(c2.camera.eye.y, pp::kDefaultCrouchEyeHeight, 1e-5);
@@ -505,7 +511,7 @@ void testStanceTogglesEyeHeightAndFocusLoss() {
         WC_REQUIRE(controller.state().x == xBefore);
         WC_REQUIRE(controller.state().z == zBefore);
         WC_REQUIRE(controller.yaw() == yawBefore);
-        WC_REQUIRE_NEAR(lost.camera.eye.y, 1.4, 1e-5);
+        WC_REQUIRE_NEAR(lost.camera.eye.y, 1.345, 1e-5);
     }
 }
 
