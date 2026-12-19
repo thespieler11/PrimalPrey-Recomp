@@ -13,16 +13,19 @@ namespace pp {
 
 // Batch-builder options for ground-projected blood-drop decals emitted by
 // SDinosaur::vtable[42] (0x0044F08A..0x0044F148, vt=0x005C1EA4) -> 0x004500F7.
-// Verified in _local_disasm/helium_extra3.txt (0x004500F7..0x004501C0) and implemented
-// in core/wildlife.hpp (computeBloodDropSpawnScale / computeBloodDropJitterOffset):
+// Verified in _local_disasm/helium_extra3.txt, helium_extra14.txt, helium_extra15.txt
+// and implemented in core/wildlife.hpp (computeBloodDropSpawnScale / computeBloodDropJitterOffset):
 //   - vt42 passes scale = (actor->scale * bloodDropScale) * rand_range(0.8, 1.2)
 //     (0x0044F11F..0x0044F148; 0x3FE99999A0000000 = 0.8, 0x3FF3333340000000 = 1.2).
-//   - 0x004500F7 adds rand(1.0) jitter (callee 0x42c8e0) to X and Y (0x00450133..0x0045016C),
+//   - 0x0042C8E0..0x0042C906 confirmed symmetric rand_range(-range, +range).
+//   - 0x004500F7 adds 0x0042C8E0(1.0) jitter to X and Y (0x00450133..0x0045016C),
 //     applied to FieldBloodDropEvent::position X/Z in core/field_session.hpp.
 //   - When arg0 == 0.0f (0x00450183..0x004501BD), 0x004500F7 computes
 //     u = rand_range(0.5, 1.0); scale = u * u * 2.0 + 1.0 (range [1.5, 3.0], f64[0x5C0EE0] = 1.0).
-// The decal pool/quad parameters below remain placeholders until 0x004501C0+ is
-// added to _local_disasm/.
+//   - 0x004501C5..0x00450244 spawns 3 drops in a rand_range(-1.0, +1.0) X/Z random walk,
+//     calling 0x0046DF34("Markings-Blood--24-0", x, z, y, scale, 0, 1, 0).
+//   - 0x0046DFA2 caps shared world decals per cell at 60 (0x3c), evicting the oldest entry.
+// The quad geometry/tint parameters below remain placeholders pending decal mesh layout parity.
 struct BloodDropDecalBatchOptions {
     // PLACEHOLDER: pending PrimalPrey.exe parity (0x004500F7 ground lift offset).
     float yOffset = 0.03f;

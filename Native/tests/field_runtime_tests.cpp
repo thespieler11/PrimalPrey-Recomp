@@ -6895,6 +6895,12 @@ OBJECT Quetzalcoatlus:Dinosaur
         const pp::Point startFoot = bloodWalk.currentFrame().footPosition;
 
         pp::FieldRuntimeConfig rtBloodCfg{};
+        FR_REQUIRE(rtBloodCfg.maxBloodDropDecals == pp::kOriginalDecalCellCap);
+        FR_REQUIRE(rtBloodCfg.maxFootprintDecals == pp::kOriginalDecalCellCap);
+        FR_REQUIRE(pp::kOriginalDecalCellCap == 60u);
+        FR_REQUIRE(pp::kBloodDropDecalCountPerSpawn == 3u);
+        FR_REQUIRE(std::fabs(pp::computeBloodDropJitterOffset(0.0, 1.0f) + 1.0f) < 1e-6f);
+        FR_REQUIRE(std::fabs(pp::computeBloodDropJitterOffset(1.0, 1.0f) - 1.0f) < 1e-6f);
         rtBloodCfg.maxBloodDropDecals = 2u;
         rtBloodCfg.session.weapon.payload = pp::makeDamageShotPayload(25.0f, false);
         rtBloodCfg.session.weapon.maxRange = 200.0f;

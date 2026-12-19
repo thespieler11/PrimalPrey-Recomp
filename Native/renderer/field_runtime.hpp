@@ -178,10 +178,11 @@ struct FieldRuntimeConfig {
     bool freezeWalkOnPlayerDowned = true;
     bool freezeWalkOnMissionEnd = false;
 
-    // PLACEHOLDER: pending PrimalPrey.exe decal pool cap (0x004500F7 not in _local_disasm).
-    std::size_t maxBloodDropDecals = 256u;
-    // PLACEHOLDER: pending PrimalPrey.exe parity (footprint decal pool cap).
-    std::size_t maxFootprintDecals = 256u;
+    // Original binary shared decal spawner 0x0046DF34 (0x0046DFA2: mov [ebp-0x28], 0x3c)
+    // caps decals per cell at 60 and evicts the oldest matching entry (called by both
+    // blood-drop spawner 0x0045023F and footprint spawner 0x00450685).
+    std::size_t maxBloodDropDecals = kOriginalDecalCellCap;
+    std::size_t maxFootprintDecals = kOriginalDecalCellCap;
 
     std::uint32_t fallbackRngSeed = 1u;
     int fallbackTimeOfDayHour = 12;

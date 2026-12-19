@@ -1264,14 +1264,21 @@ inline DinosaurBloodDropStepResult stepDinosaurBloodDropTimer(DinosaurBloodDropS
     return out;
 }
 
-// Blood-drop decal spawn helper 0x004500F7..0x004501BD (_local_disasm/helium_extra3.txt):
-//   - adds rand(1.0) jitter (callee 0x42c8e0) to X and Y (world horizontal X/Z).
+// Blood-drop decal spawn helper 0x004500F7..0x00450244 (_local_disasm/helium_extra3.txt,
+// _local_disasm/helium_extra14.txt, _local_disasm/helium_extra15.txt):
+//   - adds rand_range(-1.0, +1.0) jitter (callee 0x0042C8E0) to X and Y (world horizontal X/Z).
 //   - when arg0 == 0.0f (0x00450183..0x004501BD), computes
 //     u = rand_range(0.5, 1.0) (0x418e90); scale = u * u * 2.0 + 1.0 (range [1.5, 3.0], f64[0x5C0EE0] = 1.0).
+//   - loops 3 times (0x004501D7: cmp [ebp-0x10], 3), walking X/Z by rand_range(-1.0, +1.0)
+//     and calling 0x0046DF34("Markings-Blood--24-0", x, z, y, scale, 0, 1, 0).
+//   - 0x0046DF34 caps shared world decals per cell at 60 (0x0046DFA2: mov [ebp-0x28], 0x3c),
+//     evicting the oldest matching decal entry.
 inline constexpr double kBloodDropFallbackRandMin = 0.5;     // 0x0045019A: 0x3FE0000000000000
 inline constexpr double kBloodDropFallbackRandMax = 1.0;     // 0x00450193: 0x3FF0000000000000
 inline constexpr double kBloodDropFallbackScaleOffset = 1.0; // 0x004501B4: f64[0x5C0EE0]
 inline constexpr float kBloodDropJitterRange = 1.0f;         // 0x00450133 / 0x0045015A: double 1.0
+inline constexpr std::uint32_t kBloodDropDecalCountPerSpawn = 3u; // 0x004501D7: cmp [ebp-0x10], 3
+inline constexpr std::size_t kOriginalDecalCellCap = 60u;    // 0x0046DFA2: mov [ebp-0x28], 0x3c
 
 // Mirrors 0x00450183..0x004501BD: preserves non-zero positive scale passed by
 // SDinosaur::vtable[42] (0x0044F08A..0x0044F148), or computes u*u*2.0 + 1.0 in [1.5, 3.0]
@@ -1288,9 +1295,10 @@ inline float computeBloodDropSpawnScale(float requestedScale, double rand01Fallb
     return static_cast<float>(u * u * 2.0 + kBloodDropFallbackScaleOffset);
 }
 
-// PLACEHOLDER: pending PrimalPrey.exe parity (0x42c8e0 sign convention: symmetric [-range, +range] vs [0, range]).
-// Matches 0x00450133..0x0045016C calling 0x42c8e0(1.0) for each horizontal axis;
-// SDEDinoBait (0x00441B95..0x00441BC9) also calls 0x42c8e0(2.0) to scatter bait around the player.
+// Verified against original binary 0x0042C8E0..0x0042C906 (_local_disasm/helium_extra14.txt):
+//   fld qword ptr [ebp+8]; fchs; call 0x418e90  -> symmetric rand_range(-range, +range).
+// Matches 0x00450133..0x0045016C calling 0x0042C8E0(1.0) for each horizontal axis;
+// SDEDinoBait (0x00441B95..0x00441BC9) also calls 0x0042C8E0(2.0) to scatter bait around the player.
 inline float computeBloodDropJitterOffset(double rand01,
                                           float range = kBloodDropJitterRange) noexcept {
     if (!std::isfinite(range) || range <= 0.0f) {

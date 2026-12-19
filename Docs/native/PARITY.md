@@ -1,5 +1,25 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Align decal cell cap, blood-drop jitter sign, and spawner tail with original binary `0x0042C8E0` / `0x004501C5` / `0x00450649` / `0x0046DF34`)
+- **Original binary evidence (`_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `0x0042C8E0..0x0042C906`: `fld qword ptr [ebp+8]; fchs; call 0x418e90` — confirms jitter helper returns symmetric `rand_range(-range, +range)`.
+  - `0x004501C5..0x00450244`: blood-drop spawner loops **3 times** (`cmp [ebp-0x10], 3; jge 0x450246`), doing an X/Z random walk by `rand_range(-1.0, +1.0)` and calling `0x0046DF34("Markings-Blood--24-0", x, z, y, scale, 0, 1, 0)`.
+  - `0x00450649..0x00450685`: footprint spawner formats `0x005F2D5C` (`"Overlays-footprint_%s--24-0"`) and calls the same `0x0046DF34` with `(x, z, yaw, scale, 0, 3, 0)`.
+  - `0x0046DFA2`: `mov dword ptr [ebp-0x28], 0x3c` — shared world decal spawner caps decals per cell at **60**, evicting the oldest matching entry (`[ecx+0x60]`).
+- **Changed:**
+  - `Native/core/wildlife.hpp`: removed `PLACEHOLDER` on `computeBloodDropJitterOffset` (confirmed symmetric `[-range, +range]` at `0x0042C8E0`); added `kBloodDropDecalCountPerSpawn = 3u` (`0x004501D7`) and `kOriginalDecalCellCap = 60u` (`0x0046DFA2`).
+  - `Native/renderer/field_runtime.hpp`: replaced placeholder `maxBloodDropDecals = 256u` and `maxFootprintDecals = 256u` with `kOriginalDecalCellCap` (`60u`).
+  - `Native/renderer/blood_drop_decals.hpp` & `Native/renderer/footprint_decals.hpp`: documented exact original binary VAs and texture labels (`Markings-Blood--24-0`, `Overlays-footprint_%s--24-0`).
+  - `Native/tests/field_runtime_tests.cpp`: asserted `maxBloodDropDecals == 60u`, `maxFootprintDecals == 60u`, `kBloodDropDecalCountPerSpawn == 3u`, and `computeBloodDropJitterOffset` endpoints `[-1.0, +1.0]`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3188` (`Win32 Release build`, on `8c2082cb`): `Exit=0`, `9.96s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3189` (`Win32 Release test`, on `8c2082cb`): `Exit=0`, `1.09s` (`1.01s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3190` (`x64 Release build`): `Exit=0`, `26.37s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3191` (`x64 Release test`): `Exit=0`, `21.93s` (`21.33s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3192` (`Win32 Release build`): `Exit=0`, `9.98s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3193` (`Win32 Release test`): `Exit=0`, `1.13s` (`1.06s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Blood-drop 3-drop random walk emitter wiring in `FieldSession`; decal quad mesh geometry/tint/alpha parity; `Markings-Blood--24-0` exact STX mapping (`0030-Blood.stx` vs `0047-Blood.stx`); real-map offscreen capture for decal SRVs; `SDW*` weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Propagate `Missions.sss` `winweight`/`wintime` and document `timeLimit` seconds proof)
 - **Game-data evidence (`H:\PP-scratch\native\verify-1215\corpus\scripts\Missions.sss`):**
   - Header lines 11–12 define `winweight` in pounds (`"In pounds"`) and `wintime` in seconds (`"In seconds"`), populated across campaign missions (e.g. `Mission11`: `4000` / `200`, `Mission42`: `16250` / `240`, `Mission45`: `10750` / `300`).

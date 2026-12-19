@@ -13,7 +13,9 @@
 namespace pp {
 
 // Maps a DinosaurSpecies to its exact stock footprint STX corpus label.
-// Derived from H:\PP-scratch\native\verify-1215\stx (0034..0043-footprint_*.stx).
+// Derived from H:\PP-scratch\native\verify-1215\stx (0034..0043-footprint_*.stx)
+// and verified against original binary 0x00450649..0x00450685
+// (format string 0x005F2D5C: "Overlays-footprint_%s--24-0" -> decal spawner 0x0046DF34).
 // Note stock spellings: "footprint_styrachosaurus.stx" and "footprint_iguanadon.stx".
 // Quetzalcoatlus is a flyer (Dinosaurs.sss FootSound00 = "none") and has no footprint STX.
 inline constexpr const char* footprintTextureLabelForSpecies(DinosaurSpecies species) noexcept {
