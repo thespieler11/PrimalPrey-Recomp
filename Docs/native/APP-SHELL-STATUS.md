@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5942` (`Run-AppShell.ps1 -Action build -Num 5942`): `Exit=0`, `20.87s`.
-- Full CTest `5943` (`Run-AppShell.ps1 -Action test -Num 5943`): `Exit=0`, `81/81` tests passed (`100%`, `21.14s` elapsed / `21.08s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5946` (`Run-AppShell.ps1 -Action build -Num 5946`): `Exit=0`, `22s`.
+- Full CTest `5947` (`Run-AppShell.ps1 -Action test -Num 5947`): `Exit=0`, `81/81` tests passed (`100%`, `21.85s` elapsed / `21.79s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `contract_catalog.hpp`, `briefing_card.hpp`, and `trophy_card.hpp` for any remaining whitespace-trimming, filter, or non-finite formatting edge cases on corpus mission records.
-2. Audit `field_session_bridge.hpp`, `display_timing.hpp`, and `frame_limiter.hpp` for any remaining high-refresh (`120/144/240 Hz`) dt clamping or focus-loss delta-drop edge cases.
-3. Add a focused corpus test verifying `AppShellWin32Host` + `Win32WindowPump` + `ShellAudioCueTracker` across `ContractBriefing` load-failure retry, `TrophySummary` extreme elapsed/species formatting, and `240 Hz` vsync-toggle frame budget stats.
+1. Audit `interpolateScalar` in `display_timing.hpp` for non-finite `prev`/`curr` guarding matching `interpolateAngleRad`, plus `win32_input.hpp` and `win32_raw_input_reg.hpp` for raw-mouse registration/scaling edge cases.
+2. Audit `shell_cli_args.hpp`, `app_settings.hpp`, and `shell_host_entry.hpp` for any remaining CLI/INI round-trip or malformed-line diagnostic edge cases.
+3. Add a focused corpus test verifying `AppShellWin32Host` startup/shutdown cycles with malformed INI warnings, `WM_CAPTURECHANGED` / `WM_DISPLAYCHANGE` anchor resets, and `interpolateScalar` non-finite stability.

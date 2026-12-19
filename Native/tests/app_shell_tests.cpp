@@ -3580,6 +3580,133 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(tracker.history().size() > 0u);
         host.shutdown(false);
     }
+
+    // Corpus ContractBriefing load-failure retry, 240 Hz vsync-toggle budget stats, and TrophySummary extreme formatting.
+    {
+        const std::string sssArg = "--sss=" + missionsPath.string();
+        const std::string contractArg = "--contract=" + catalog.front().selection.contractId;
+        const char* argv[] = {
+            "app_shell", sssArg.c_str(), contractArg.c_str(),
+            "--refresh=240", "--vsync"
+        };
+
+        AppShellWin32Host host;
+        const ShellHostStartupResult startRes = host.startup(5, argv);
+        CHECK(startRes.ok && !startRes.exitEarly && startRes.loadedCatalog && startRes.selectedInitialContract);
+
+        auto& driver = host.driver();
+        auto& controller = driver.controller();
+        auto& router = controller.shell().router();
+        auto& loader = driver.loader();
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(12);
+        tracker.reset(driver);
+
+        CHECK(router.state() == AppState::ContractBriefing);
+
+        // With vsync=on at 240 Hz, frame limiter pacing must be inactive.
+        const Win32HostFrameReport vsyncOnRep = host.stepFrame(1.0 / 240.0, 0.001, noop);
+        CHECK(!vsyncOnRep.pace.active);
+        tracker.collectAndRecord(driver, vsyncOnRep.session);
+
+        // First load attempt fails -> returns to ContractBriefing with LoadFailed cue + surfaced error.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 240.0, 0.001, noop).session);
+        CHECK(driver.failLoad("  zone read error 1  "));
+        CHECK(router.state() == AppState::ContractBriefing);
+        const auto fail1Cues = tracker.collectAndRecord(driver, host.stepFrame(1.0 / 240.0, 0.001, noop).session);
+        bool sawFail1 = false;
+        for (const auto& c : fail1Cues) {
+            if (c.id == ShellAudioCueId::LoadFailed) {
+                sawFail1 = true;
+            }
+        }
+        CHECK(sawFail1);
+        CHECK(host.formatOverlaySummary().find("zone read error 1") != std::string::npos);
+
+        // Second load attempt fails with a different error -> must still emit LoadFailed.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 240.0, 0.001, noop).session);
+        CHECK(driver.failLoad("zone read error 2"));
+        CHECK(router.state() == AppState::ContractBriefing);
+        const auto fail2Cues = tracker.collectAndRecord(driver, host.stepFrame(1.0 / 240.0, 0.001, noop).session);
+        bool sawFail2 = false;
+        for (const auto& c : fail2Cues) {
+            if (c.id == ShellAudioCueId::LoadFailed) {
+                sawFail2 = true;
+                CHECK(c.detail == "zone read error 2");
+            }
+        }
+        CHECK(sawFail2);
+        CHECK(host.formatOverlaySummary().find("zone read error 2") != std::string::npos);
+
+        // Third attempt succeeds into LiveHunt.
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(loader.setStageProgress(controller, LoadStage::ZoneGeometry, 1.0f, "   "));
+        CHECK(loader.complete(controller));
+        CHECK(router.state() == AppState::LiveHunt);
+
+        // Toggle vsync off at 240 Hz and verify active pacing + over-budget counting.
+        DisplayConfig disp = controller.shell().display();
+        disp.refreshHz = 240;
+        disp.vsync = false;
+        controller.shell().setDisplay(disp);
+        host.syncFrameLimiterFromDisplay();
+        host.resetBudgetStats();
+
+        const double dt240 = 1.0 / 240.0;
+        const Win32HostFrameReport underRep = host.stepFrame(dt240, 0.001, noop);
+        CHECK(underRep.pace.active && !underRep.pace.overBudget);
+        CHECK(approxEq(underRep.pace.targetFrameSeconds, dt240, 1e-6));
+
+        const Win32HostFrameReport overRep = host.stepFrame(dt240, 0.010, noop);
+        CHECK(overRep.pace.active && overRep.pace.overBudget);
+
+        const Win32FrameBudgetStats& stats = host.budgetStats();
+        CHECK(stats.totalFrames == 2u);
+        CHECK(stats.pacedFrames == 2u);
+        CHECK(stats.overBudgetFrames == 1u);
+
+        // Complete hunt with extreme elapsed/timeLimit/species values and verify safe TrophyCard formatting.
+        pp::HuntSummary extreme{};
+        extreme.status = pp::MissionStatus::Failed;
+        extreme.failureReason = pp::MissionFailureReason::TimeExpired;
+        extreme.failureDetail = "  expired at ridge  ";
+        extreme.missionId = "  " + catalog.front().selection.contractId + "  ";
+        extreme.missionName = "   ";
+        extreme.mapName = "  cretaceous13.zon  ";
+        extreme.elapsedSeconds = 1e30;
+        extreme.hasTimeLimit = true;
+        extreme.timeLimitSeconds = std::numeric_limits<double>::quiet_NaN();
+        extreme.heaviestTargetWeight = 123456.75f;
+        pp::SpeciesTally sp{};
+        sp.speciesTag = "   ";
+        sp.totalTaken = 2u;
+        sp.defeatedCount = 1u;
+        sp.sedatedCount = 1u;
+        sp.heaviestWeight = std::numeric_limits<float>::quiet_NaN();
+        extreme.speciesTallies.push_back(sp);
+
+        CHECK(router.completeHunt(extreme) == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+        CHECK(router.state() == AppState::TrophySummary);
+        tracker.collectAndRecord(driver, host.stepFrame(dt240, 0.001, noop).session);
+
+        const std::string trophyText = formatTrophyCardText(controller.trophyCard());
+        CHECK(trophyText.find("Detail: expired at ridge") != std::string::npos);
+        CHECK(trophyText.find("16666666666:39") != std::string::npos);
+        CHECK(trophyText.find("/ 0:00") == std::string::npos);
+        CHECK(trophyText.find("Species: Unknown") != std::string::npos);
+        CHECK(trophyText.find("max=0.0 lb") != std::string::npos);
+        CHECK(trophyText.find("123456.8 lb") != std::string::npos);
+        CHECK(tracker.history().size() <= 12u);
+
+        host.shutdown(false);
+    }
 }
 
 } // namespace
