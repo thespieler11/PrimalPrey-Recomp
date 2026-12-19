@@ -18155,6 +18155,64 @@ void testMenuControllerTitleAndOwnerTrimming() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testMenuControllerDiffAndConfigSummaryTrimming() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ProfileDiff diff;
+    diff.baseName = "  Alpha  ";
+    diff.otherName = "  Beta ";
+    diff.valid = true;
+    diff.equal = false;
+    diff.equippedWeaponChanged = true;
+    diff.baseEquippedWeaponId = "   ";
+    diff.otherEquippedWeaponId = "  rifle_1  ";
+    diff.addedWeapons = {"", "  ", "  shotgun_1  "};
+    const ScreenViewModel diffVm =
+        MenuController::formatProfileDiffViewModel(diff, "   ", " \t ");
+    pp::require(diffVm.screenKey == "profile_diff",
+                "mc-diff-trim: blank screenKey defaults cleanly");
+    pp::require(diffVm.title == "Profile Differences",
+                "mc-diff-trim: blank title defaults cleanly");
+    pp::require(!diffVm.summaryLines.empty() &&
+                    diffVm.summaryLines[0] == "Base: Alpha | Other: Beta",
+                "mc-diff-trim: base/other names are trimmed");
+    pp::require(diffVm.rows.size() == 2u,
+                "mc-diff-trim: blank added weapon entries are skipped");
+    pp::require(diffVm.rows[0].subtitle == "None -> rifle_1",
+                "mc-diff-trim: whitespace weapon id renders as None");
+    pp::require(diffVm.rows[1].id == "weapon:shotgun_1" &&
+                    diffVm.rows[1].title == "shotgun_1",
+                "mc-diff-trim: diff item id and title are trimmed");
+
+    ProfileDiff errDiff;
+    errDiff.valid = false;
+    errDiff.error = "   ";
+    const ScreenViewModel errDiffVm =
+        MenuController::formatProfileDiffViewModel(errDiff, "custom_key", "  Title ");
+    pp::require(errDiffVm.title == "Title",
+                "mc-diff-trim: padded title is trimmed");
+    pp::require(errDiffVm.rows.size() == 1u &&
+                    errDiffVm.rows[0].subtitle == "Diff failed",
+                "mc-diff-trim: blank diff error defaults cleanly");
+
+    ConfigBackupInfo cfgInfo;
+    cfgInfo.valid = false;
+    cfgInfo.error = "  \t ";
+    const ScreenViewModel cfgVm = MenuController::formatConfigSummaryViewModel(
+        cfgInfo, " config_backup_summary ", "   ", "   ");
+    pp::require(cfgVm.screenKey == "config_backup_summary",
+                "mc-cfg-trim: screenKey is trimmed");
+    pp::require(cfgVm.title == "Config Backup Summary",
+                "mc-cfg-trim: blank backup summary title defaults cleanly");
+    pp::require(!cfgVm.summaryLines.empty() && cfgVm.summaryLines[0] == "Status: Corrupt",
+                "mc-cfg-trim: blank fileSummaryLine is omitted");
+    pp::require(cfgVm.rows.size() == 1u &&
+                    cfgVm.rows[0].title == "Corrupt backup" &&
+                    cfgVm.rows[0].subtitle == "Invalid config",
+                "mc-cfg-trim: blank config error defaults cleanly");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18326,6 +18384,7 @@ int main(int argc, char** argv) {
         testScreenModelsBackupDedupAndHunterTrimParity();
         testScreenModelsLastWinsDeduplication();
         testMenuControllerTitleAndOwnerTrimming();
+        testMenuControllerDiffAndConfigSummaryTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -2977,18 +2977,26 @@ public:
         std::string_view title) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::ProfileSelect;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        vm.screenKey = trimmedKey.empty() ? std::string("profile_diff") : std::string(trimmedKey);
+        const std::string_view trimmedTitle = trimAscii(title);
+        vm.title = trimmedTitle.empty() ? std::string("Profile Differences")
+                                        : std::string(trimmedTitle);
         vm.actions.push_back({"back", "Back", true, {}, {}});
 
-        vm.summaryLines.push_back("Base: " + diff.baseName + " | Other: " + diff.otherName);
+        const std::string baseName(trimAscii(diff.baseName));
+        const std::string otherName(trimAscii(diff.otherName));
+        vm.summaryLines.push_back("Base: " + baseName + " | Other: " + otherName);
 
         if (!diff.valid) {
-            vm.summaryLines.push_back("Error: " + diff.error);
+            const std::string_view trimmedErr = trimAscii(diff.error);
+            const std::string errText = trimmedErr.empty() ? std::string("Diff failed")
+                                                           : std::string(trimmedErr);
+            vm.summaryLines.push_back("Error: " + errText);
             ScreenRow row;
             row.id = "diff_error";
             row.title = "Diff failed";
-            row.subtitle = diff.error;
+            row.subtitle = errText;
             row.badge = "Error";
             vm.rows.push_back(std::move(row));
             return vm;
@@ -2999,7 +3007,7 @@ public:
             ScreenRow row;
             row.id = "diff_equal";
             row.title = "Profiles match";
-            row.subtitle = diff.baseName + " and " + diff.otherName + " have identical state";
+            row.subtitle = baseName + " and " + otherName + " have identical state";
             row.badge = "Equal";
             vm.rows.push_back(std::move(row));
             return vm;
@@ -3036,12 +3044,14 @@ public:
             vm.rows.push_back(std::move(row));
         }
         if (diff.equippedWeaponChanged) {
+            const std::string_view baseW = trimAscii(diff.baseEquippedWeaponId);
+            const std::string_view otherW = trimAscii(diff.otherEquippedWeaponId);
             ScreenRow row;
             row.id = "diff_equipped_weapon";
             row.title = "Equipped Weapon";
-            row.subtitle = (diff.baseEquippedWeaponId.empty() ? "None" : diff.baseEquippedWeaponId) +
+            row.subtitle = (baseW.empty() ? std::string("None") : std::string(baseW)) +
                            " -> " +
-                           (diff.otherEquippedWeaponId.empty() ? "None" : diff.otherEquippedWeaponId);
+                           (otherW.empty() ? std::string("None") : std::string(otherW));
             row.badge = "Changed";
             vm.rows.push_back(std::move(row));
         }
@@ -3068,9 +3078,14 @@ public:
                                    const std::string& badge,
                                    const std::vector<std::string>& items) {
             for (const auto& item : items) {
+                const std::string_view trimmedItem = trimAscii(item);
+                if (trimmedItem.empty()) {
+                    continue;
+                }
+                const std::string itemText(trimmedItem);
                 ScreenRow row;
-                row.id = prefix + ":" + item;
-                row.title = item;
+                row.id = prefix + ":" + itemText;
+                row.title = itemText;
                 row.subtitle = prefix;
                 row.badge = badge;
                 vm.rows.push_back(std::move(row));
@@ -4158,9 +4173,20 @@ public:
         std::string_view fileSummaryLine) {
         ScreenViewModel vm;
         vm.screenId = ScreenId::MainMenu;
-        vm.screenKey = std::string(screenKey);
-        vm.title = std::string(title);
-        vm.summaryLines.push_back(std::string(fileSummaryLine));
+        const std::string_view trimmedKey = trimAscii(screenKey);
+        vm.screenKey = trimmedKey.empty() ? std::string("config_summary") : std::string(trimmedKey);
+        const std::string_view trimmedTitle = trimAscii(title);
+        if (trimmedTitle.empty()) {
+            vm.title = trimmedKey == "config_backup_summary"
+                           ? std::string("Config Backup Summary")
+                           : std::string("Config Summary");
+        } else {
+            vm.title = std::string(trimmedTitle);
+        }
+        const std::string_view trimmedFileLine = trimAscii(fileSummaryLine);
+        if (!trimmedFileLine.empty()) {
+            vm.summaryLines.push_back(std::string(trimmedFileLine));
+        }
         if (info.valid) {
             vm.summaryLines.push_back("Status: Valid");
             auto addCountRow = [&](std::string id, std::string label, std::size_t count) {
@@ -4177,14 +4203,15 @@ public:
                 addCountRow("comments", "Comments", info.commentCount);
             }
         } else {
-            const std::string err = hasNonWhitespace(info.error)
-                                        ? info.error
-                                        : std::string("Invalid config");
+            const std::string_view trimmedErr = trimAscii(info.error);
+            const std::string err = trimmedErr.empty()
+                                        ? std::string("Invalid config")
+                                        : std::string(trimmedErr);
             vm.summaryLines.push_back("Status: Corrupt");
             ScreenRow errRow;
             errRow.id = "error";
-            errRow.title = screenKey == "config_backup_summary" ? "Corrupt backup"
-                                                                : "Corrupt config";
+            errRow.title = trimmedKey == "config_backup_summary" ? "Corrupt backup"
+                                                                 : "Corrupt config";
             errRow.subtitle = err;
             errRow.badge = "Corrupt";
             errRow.locked = true;

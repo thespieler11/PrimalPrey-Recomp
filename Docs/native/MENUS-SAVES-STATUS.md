@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6172`: all targets compiled and linked cleanly (`Exit=0`, `11.72s`).
+- Full CTest run `6173`: **81/81 passed (100%)** (`21.55 sec`; `menus_saves_synthetic` `3.29 sec`).
+- Earlier run: `6170` (build failed: `MenuController::ConfigBackupInfo` namespace qualification in new `testMenuControllerDiffAndConfigSummaryTrimming`; fixed to `ConfigBackupInfo` before `6172`).
 - Build `6168`: all targets compiled and linked cleanly (`Exit=0`, `12.62s`).
 - Full CTest run `6169`: **81/81 passed (100%)** (`22.03 sec`; `menus_saves_synthetic` `3.22 sec`).
 - Build `6162`: all targets compiled and linked cleanly (`Exit=0`, `11.69s`).
