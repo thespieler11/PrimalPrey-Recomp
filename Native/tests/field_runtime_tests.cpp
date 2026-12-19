@@ -6873,20 +6873,33 @@ OBJECT Quetzalcoatlus:Dinosaur
         for (int t = 0; t < 10; ++t) {
             const auto tick = bloodSession.step(fireIn, 0.05f, flatGround);
             const pp::Point curPos = bloodSession.animals()[0].agent.position;
-            for (const auto& drop : tick.bloodDrops) {
+            // 0x004501C5..0x00450244 emits 3 decals per blood-drop trigger.
+            FR_REQUIRE(tick.bloodDrops.size() % pp::kBloodDropDecalCountPerSpawn == 0u);
+            for (std::size_t d = 0u; d < tick.bloodDrops.size(); ++d) {
+                const auto& drop = tick.bloodDrops[d];
                 FR_REQUIRE(drop.actorId == 8804u);
                 FR_REQUIRE(drop.animalIndex == 0u);
                 // actorScale (1.0 unshrunk) * bloodSize (0.5) * rng(0.8..1.2) = [0.4, 0.6]
                 FR_REQUIRE(drop.scale >= 0.39f && drop.scale <= 0.61f);
-                // 0x00450133..0x0045016C horizontal jitter stays within [-1, +1] of animal.
-                FR_REQUIRE(std::fabs(drop.position.x - curPos.x) <=
-                           pp::kBloodDropJitterRange + 1e-4f);
-                FR_REQUIRE(std::fabs(drop.position.z - curPos.z) <=
-                           pp::kBloodDropJitterRange + 1e-4f);
+                // Initial jitter [-1, +1] + (step+1) random-walk steps of [-1, +1].
+                const std::size_t walkIdx = d % pp::kBloodDropDecalCountPerSpawn;
+                const float maxOffset =
+                    static_cast<float>(walkIdx + 2u) * pp::kBloodDropJitterRange + 1e-4f;
+                FR_REQUIRE(std::fabs(drop.position.x - curPos.x) <= maxOffset);
+                FR_REQUIRE(std::fabs(drop.position.z - curPos.z) <= maxOffset);
+                if (walkIdx > 0u) {
+                    const auto& prev = tick.bloodDrops[d - 1u];
+                    FR_REQUIRE(std::fabs(drop.position.x - prev.position.x) <=
+                               pp::kBloodDropJitterRange + 1e-4f);
+                    FR_REQUIRE(std::fabs(drop.position.z - prev.position.z) <=
+                               pp::kBloodDropJitterRange + 1e-4f);
+                    FR_REQUIRE(std::fabs(drop.scale - prev.scale) <= 1e-6f);
+                }
             }
             totalDrops += tick.bloodDrops.size();
         }
-        FR_REQUIRE(totalDrops >= 1u);
+        FR_REQUIRE(totalDrops >= pp::kBloodDropDecalCountPerSpawn);
+        FR_REQUIRE(totalDrops % pp::kBloodDropDecalCountPerSpawn == 0u);
 
         // Verify FieldRuntime accumulates blood-drop decals, enforces cap, and clears on reset.
         const pp::ZoneMap bloodMap = buildSyntheticOutdoorZone();

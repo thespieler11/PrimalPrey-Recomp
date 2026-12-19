@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire 3-drop blood-drop X/Z random walk `0x004501C5..0x00450244` into `FieldSession`)
+- **Original binary evidence (`_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `0x00450133..0x0045016C`: initial horizontal offset via `0x0042C8E0(1.0)` (`rand_range(-1.0, +1.0)`) on each horizontal axis.
+  - `0x004501C5..0x00450244`: loops **3 times** (`kBloodDropDecalCountPerSpawn = 3u`), accumulating `x += rand_range(-1.0, +1.0)` and `z += rand_range(-1.0, +1.0)` per step, calling `0x0046DF34("Markings-Blood--24-0", x, z, y, scale, 0, 1, 0)`.
+- **Changed:**
+  - `Native/core/wildlife.hpp`: added `bloodDropWalkJitterX` / `bloodDropWalkJitterZ` (`std::array<float, 3u>`) to `WildlifeStepResult` with `static_assert` binding their size to `kBloodDropDecalCountPerSpawn`; populated the 3-step X/Z random walk starting from `(bloodDropJitterX, bloodDropJitterZ)` in `stepWildlifeAgent`.
+  - `Native/core/field_session.hpp`: emitted all `kBloodDropDecalCountPerSpawn` (`3u`) `FieldBloodDropEvent` decals per trigger using `bloodDropWalkJitterX/Z`.
+  - `Native/tests/field_runtime_tests.cpp`: verified `tick.bloodDrops.size() % 3 == 0`, per-step max offset `(walkIdx + 2) * 1.0`, consecutive step delta `<= 1.0` on X/Z, and matching `scale` within each 3-drop burst.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3194` (`x64 Release build`): `Exit=0`, `25.26s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3195` (`x64 Release test`): `Exit=0`, `20.99s` (`20.91s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3196` (`Win32 Release build`): `Exit=0`, `9.86s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3197` (`Win32 Release test`): `Exit=0`, `1.09s` (`1.01s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`, sandbox denied reading `Dino.cat`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Align decal cell cap, blood-drop jitter sign, and spawner tail with original binary `0x0042C8E0` / `0x004501C5` / `0x00450649` / `0x0046DF34`)
 - **Original binary evidence (`_local_disasm/helium_extra14.txt`, `_local_disasm/helium_extra15.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `0x0042C8E0..0x0042C906`: `fld qword ptr [ebp+8]; fchs; call 0x418e90` — confirms jitter helper returns symmetric `rand_range(-range, +range)`.

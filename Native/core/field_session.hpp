@@ -1482,16 +1482,20 @@ public:
             }
 
             if (wStep.emittedBloodDrop) {
-                FieldBloodDropEvent drop{};
-                drop.actorId = animal.agent.id;
-                drop.animalIndex = i;
-                drop.position = Point{
-                    animal.agent.position.x + wStep.bloodDropJitterX,
-                    animal.agent.position.y,
-                    animal.agent.position.z + wStep.bloodDropJitterZ,
-                };
-                drop.scale = wStep.bloodDropScale;
-                result.bloodDrops.push_back(drop);
+                // Mirror 0x004501C5..0x00450244: spawn 3 "Markings-Blood--24-0" decals
+                // along the X/Z rand_range(-1.0, +1.0) random walk.
+                for (std::uint32_t d = 0u; d < kBloodDropDecalCountPerSpawn; ++d) {
+                    FieldBloodDropEvent drop{};
+                    drop.actorId = animal.agent.id;
+                    drop.animalIndex = i;
+                    drop.position = Point{
+                        animal.agent.position.x + wStep.bloodDropWalkJitterX[d],
+                        animal.agent.position.y,
+                        animal.agent.position.z + wStep.bloodDropWalkJitterZ[d],
+                    };
+                    drop.scale = wStep.bloodDropScale;
+                    result.bloodDrops.push_back(drop);
+                }
             }
 
             if (wStep.emittedFootstep) {

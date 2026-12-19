@@ -623,6 +623,9 @@ struct WildlifeStepResult {
     float bloodDropScale = 0.0f;
     float bloodDropJitterX = 0.0f;
     float bloodDropJitterZ = 0.0f;
+    // 0x004501C5..0x00450244: 3-drop X/Z random walk starting from (bloodDropJitterX, bloodDropJitterZ).
+    std::array<float, 3u> bloodDropWalkJitterX{};
+    std::array<float, 3u> bloodDropWalkJitterZ{};
     bool bloodDropDeactivated = false;
     bool emittedFootstep = false;
     bool footstepIsSplash = false;
@@ -1278,6 +1281,12 @@ inline constexpr double kBloodDropFallbackRandMax = 1.0;     // 0x00450193: 0x3F
 inline constexpr double kBloodDropFallbackScaleOffset = 1.0; // 0x004501B4: f64[0x5C0EE0]
 inline constexpr float kBloodDropJitterRange = 1.0f;         // 0x00450133 / 0x0045015A: double 1.0
 inline constexpr std::uint32_t kBloodDropDecalCountPerSpawn = 3u; // 0x004501D7: cmp [ebp-0x10], 3
+static_assert(std::tuple_size_v<decltype(WildlifeStepResult::bloodDropWalkJitterX)> ==
+                  kBloodDropDecalCountPerSpawn,
+              "WildlifeStepResult::bloodDropWalkJitterX size must match kBloodDropDecalCountPerSpawn");
+static_assert(std::tuple_size_v<decltype(WildlifeStepResult::bloodDropWalkJitterZ)> ==
+                  kBloodDropDecalCountPerSpawn,
+              "WildlifeStepResult::bloodDropWalkJitterZ size must match kBloodDropDecalCountPerSpawn");
 inline constexpr std::size_t kOriginalDecalCellCap = 60u;    // 0x0046DFA2: mov [ebp-0x28], 0x3c
 
 // Mirrors 0x00450183..0x004501BD: preserves non-zero positive scale passed by
@@ -2027,7 +2036,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         result.emittedBloodDrop = bloodRes.emittedDrop;
         result.bloodDropDeactivated = bloodRes.deactivated;
         if (bloodRes.emittedDrop) {
-            // Mirror 0x004500F7..0x004501BD horizontal jitter & zero-scale fallback.
+            // Mirror 0x004500F7..0x00450244: initial horizontal jitter, zero-scale fallback,
+            // and 3-drop X/Z rand_range(-1.0, +1.0) random walk.
             const double jitterRandX = dw::nextRngUnitD(agent.rngState);
             const double jitterRandZ = dw::nextRngUnitD(agent.rngState);
             result.bloodDropJitterX = computeBloodDropJitterOffset(jitterRandX);
@@ -2037,6 +2047,14 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 result.bloodDropScale = computeBloodDropSpawnScale(0.0f, fallbackRand);
             } else {
                 result.bloodDropScale = bloodRes.dropScale;
+            }
+            float walkX = result.bloodDropJitterX;
+            float walkZ = result.bloodDropJitterZ;
+            for (std::uint32_t d = 0u; d < kBloodDropDecalCountPerSpawn; ++d) {
+                walkX += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
+                walkZ += computeBloodDropJitterOffset(dw::nextRngUnitD(agent.rngState));
+                result.bloodDropWalkJitterX[d] = walkX;
+                result.bloodDropWalkJitterZ[d] = walkZ;
             }
         }
     }
