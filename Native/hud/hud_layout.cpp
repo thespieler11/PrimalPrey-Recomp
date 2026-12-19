@@ -622,10 +622,14 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     }
 
     // Top-center compass strip (hud_compass.stx).
-    const float compassW = std::min(320.0f, w * 0.4f);
-    const float compassH = 28.0f;
-    const float compassX = (w - compassW) * 0.5f;
-    const float compassY = margin;
+    const double compassWD = std::min(320.0, static_cast<double>(w) * 0.4);
+    const double compassHD = 28.0;
+    const double compassXD = (static_cast<double>(w) - compassWD) * 0.5;
+    const double compassYD = static_cast<double>(margin);
+    const float compassW = clampToFloat(compassWD);
+    const float compassH = static_cast<float>(compassHD);
+    const float compassX = clampToFloat(compassXD);
+    const float compassY = static_cast<float>(compassYD);
     {
         HudSpriteCommand compass;
         compass.id = "hud_compass_strip";
@@ -649,12 +653,13 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             blip);
 
         if (p.visibleOnCompassStrip) {
-            const float blipSize = 10.0f;
+            const double blipSizeD = 10.0;
+            const float blipSize = static_cast<float>(blipSizeD);
             HudSpriteCommand b;
             b.id = "compass_blip_" + p.id;
             b.textureStem = blipSpriteStem(p.kind);
-            b.rect = {compassX + p.compassStripU * compassW - blipSize * 0.5f,
-                      compassY + compassH * 0.5f - blipSize * 0.5f,
+            b.rect = {clampToFloat(compassXD + static_cast<double>(p.compassStripU) * compassWD - blipSizeD * 0.5),
+                      clampToFloat(compassYD + compassHD * 0.5 - blipSizeD * 0.5),
                       blipSize, blipSize};
             b.layer = 3;
             layout.sprites.push_back(std::move(b));
@@ -664,9 +669,10 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     if (config.showRadarDisc) {
         RadarDiscConfig disc;
-        disc.diameter = std::min(148.0f, std::min(w, h) * 0.22f);
-        disc.centerX = margin + disc.diameter * 0.5f;
-        disc.centerY = margin + disc.diameter * 0.5f + 22.0f;
+        const double discDia = std::min(148.0, std::min(static_cast<double>(w), static_cast<double>(h)) * 0.22);
+        disc.diameter = clampToFloat(discDia);
+        disc.centerX = clampToFloat(static_cast<double>(margin) + discDia * 0.5);
+        disc.centerY = clampToFloat(static_cast<double>(margin) + discDia * 0.5 + 22.0);
         auto discSprites = computeRadarDiscLayout(disc, snapshot.viewerYawDeg, layout.projectedBlips);
         for (auto& s : discSprites) {
             layout.sprites.push_back(std::move(s));
@@ -798,20 +804,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         }
 
         if (config.clAmmoString) {
-            char buf[96];
-            if (snapshot.weapon.reloading) {
-                std::snprintf(buf, sizeof(buf), "%s RELOAD %d%%",
-                              snapshot.weapon.name.c_str(),
-                              static_cast<int>(clampf(snapshot.weapon.reloadProgress, 0.0f, 1.0f) * 100.0f));
-            } else {
-                std::snprintf(buf, sizeof(buf), "%s %d/%d",
-                              snapshot.weapon.name.c_str(),
-                              std::max(0, snapshot.weapon.ammoInMag),
-                              std::max(0, snapshot.weapon.ammoReserve));
-            }
             HudTextCommand ammoText;
             ammoText.id = "hud_ammo_text";
-            ammoText.text = buf;
+            if (snapshot.weapon.reloading) {
+                const int pct = static_cast<int>(clampf(snapshot.weapon.reloadProgress, 0.0f, 1.0f) * 100.0f);
+                ammoText.text = snapshot.weapon.name + " RELOAD " + std::to_string(pct) + "%";
+            } else {
+                ammoText.text = snapshot.weapon.name + " " +
+                                std::to_string(std::max(0, snapshot.weapon.ammoInMag)) + "/" +
+                                std::to_string(std::max(0, snapshot.weapon.ammoReserve));
+            }
             const float textW = config.font.measureTextWidth(ammoText.text);
             ammoText.x = clampToFloat(static_cast<double>(ammoRight) - static_cast<double>(textW));
             ammoText.y = clampToFloat(static_cast<double>(ammoY) - static_cast<double>(safeLineSpacing) - 4.0);

@@ -11047,6 +11047,60 @@ object HexDino
                           "hud_wind does not truncate or produce inf under FLT_MAX windSpeedMps");
                     check(foundBinocRange && binocRangeUntruncated,
                           "hud_binoc_range does not truncate or produce inf under FLT_MAX telemetry");
+
+                    // Long weapon names must not truncate ammo count or reload percentage.
+                    pp::hud::HudConfig ammoCfg;
+                    ammoCfg.viewportWidth = 1024.0f;
+                    ammoCfg.viewportHeight = 768.0f;
+                    ammoCfg.clHud = true;
+                    ammoCfg.clAmmoString = true;
+
+                    const std::string longName(130, 'W');
+                    pp::hud::HudSnapshot ammoSnap;
+                    ammoSnap.weapon.name = longName;
+                    ammoSnap.weapon.ammoInMag = 7;
+                    ammoSnap.weapon.ammoReserve = 42;
+                    ammoSnap.weapon.reloading = false;
+                    const auto ammoLayout = pp::hud::computeHudLayout(ammoCfg, ammoSnap);
+                    bool ammoOk = false;
+                    for (const auto& t : ammoLayout.texts) {
+                        if (t.id == "hud_ammo_text") {
+                            ammoOk = (t.text == (longName + " 7/42"));
+                        }
+                    }
+                    check(ammoOk, "hud_ammo_text does not truncate long weapon name with ammo");
+
+                    ammoSnap.weapon.reloading = true;
+                    ammoSnap.weapon.reloadProgress = 0.75f;
+                    const auto reloadLayout = pp::hud::computeHudLayout(ammoCfg, ammoSnap);
+                    bool reloadOk = false;
+                    for (const auto& t : reloadLayout.texts) {
+                        if (t.id == "hud_ammo_text") {
+                            reloadOk = (t.text == (longName + " RELOAD 75%"));
+                        }
+                    }
+                    check(reloadOk, "hud_ammo_text does not truncate long weapon name while reloading");
+
+                    // Extreme viewport keeps compass strip and radar disc finite.
+                    pp::hud::HudConfig extVpCfg;
+                    extVpCfg.viewportWidth = std::numeric_limits<float>::max();
+                    extVpCfg.viewportHeight = std::numeric_limits<float>::max();
+                    extVpCfg.clHud = true;
+                    extVpCfg.showRadarDisc = true;
+                    pp::hud::HudSnapshot extVpSnap;
+                    const auto extVpLayout = pp::hud::computeHudLayout(extVpCfg, extVpSnap);
+                    bool compassRadarFinite = false;
+                    for (const auto& s : extVpLayout.sprites) {
+                        if (s.id == "hud_compass_strip" || s.id == "radar_disc_bg") {
+                            compassRadarFinite = std::isfinite(s.rect.x) &&
+                                                 std::isfinite(s.rect.y) &&
+                                                 std::isfinite(s.rect.w) &&
+                                                 std::isfinite(s.rect.h);
+                            if (!compassRadarFinite) break;
+                        }
+                    }
+                    check(compassRadarFinite,
+                          "hud_compass_strip and radar_disc_bg stay finite under FLT_MAX viewport");
                 }
             }
         }

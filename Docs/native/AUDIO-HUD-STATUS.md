@@ -3228,3 +3228,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2796`: Release x64 succeeded cleanly (`Exit=0`, `9.85s`).
   - Full CTest `2797`: `82/82` passed (`100%`, `21.15 sec`, `Exit=0`).
+
+## Turn 194 — Eliminate `hud_ammo_text` Truncation and Harden Compass/Radar Layout
+- **Changed**:
+  - `Native/hud/hud_layout.cpp`:
+    - Replaced the fixed `char buf[96]` `std::snprintf` buffer in `hud_ammo_text` with direct `std::string` construction so long `snapshot.weapon.name` values never truncate ammo counts or reload percentages.
+    - Hardened `hud_compass_strip`, `compass_blip_*`, and `RadarDiscConfig` geometry inside `computeHudLayout()` to compute intermediates in `double` and clamp via `clampToFloat()` so extreme `viewportWidth`/`viewportHeight` (`FLT_MAX`) cannot overflow to `±Inf`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `hud_ammo_text` does not truncate a 130-character weapon name in either ammo (`7/42`) or reload (`RELOAD 75%`) mode.
+    - Added regression assertions verifying `hud_compass_strip` and `radar_disc_bg` stay finite under a `FLT_MAX` viewport.
+- **Verification**:
+  - Build `2798`: Release x64 succeeded cleanly (`Exit=0`, `9.72s`).
+  - Full CTest `2799`: `82/82` passed (`100%`, `20.10 sec`, `Exit=0`).
