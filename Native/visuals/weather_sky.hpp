@@ -208,28 +208,36 @@ struct WindState {
     float speedMph = 0.0f;     // game_wind_mph
     float speedMps = 0.0f;     // game_wind_mps (= speedMph * 0.44704)
 
+    [[nodiscard]] static float wrapDirectionDeg(float dirDeg) noexcept {
+        if (!std::isfinite(dirDeg)) {
+            return 0.0f;
+        }
+        double wrapped = std::fmod(static_cast<double>(dirDeg), 360.0);
+        if (wrapped < 0.0) {
+            wrapped += 360.0;
+        }
+        float out = static_cast<float>(wrapped);
+        if (!std::isfinite(out) || out < 0.0f || out >= 360.0f) {
+            out = 0.0f;
+        }
+        return out;
+    }
+
     void setFromMph(float dirDeg, float mph) noexcept {
-        directionDeg = std::isfinite(dirDeg) ? std::fmod(dirDeg, 360.0f) : 0.0f;
-        if (directionDeg < 0.0f) {
-            directionDeg += 360.0f;
-        }
-        if (directionDeg >= 360.0f) {
-            directionDeg = 0.0f;
-        }
+        directionDeg = wrapDirectionDeg(dirDeg);
         speedMph = (std::isfinite(mph) && mph > 0.0f) ? mph : 0.0f;
-        speedMps = speedMph * kMphToMps;
+        constexpr double kMphToMpsD = kStockWeatherMilesToMeters / kStockWeatherSecondsPerHour;
+        const double mps = static_cast<double>(speedMph) * kMphToMpsD;
+        speedMps = (std::isfinite(mps) && mps <= static_cast<double>(std::numeric_limits<float>::max()))
+            ? static_cast<float>(mps)
+            : std::numeric_limits<float>::max();
     }
 
     void setFromMps(float dirDeg, float mps) noexcept {
-        directionDeg = std::isfinite(dirDeg) ? std::fmod(dirDeg, 360.0f) : 0.0f;
-        if (directionDeg < 0.0f) {
-            directionDeg += 360.0f;
-        }
-        if (directionDeg >= 360.0f) {
-            directionDeg = 0.0f;
-        }
+        directionDeg = wrapDirectionDeg(dirDeg);
         speedMps = (std::isfinite(mps) && mps > 0.0f) ? mps : 0.0f;
-        const double mph = static_cast<double>(speedMps) / static_cast<double>(kMphToMps);
+        constexpr double kMphToMpsD = kStockWeatherMilesToMeters / kStockWeatherSecondsPerHour;
+        const double mph = static_cast<double>(speedMps) / kMphToMpsD;
         speedMph = (std::isfinite(mph) && mph <= static_cast<double>(std::numeric_limits<float>::max()))
             ? static_cast<float>(mph)
             : std::numeric_limits<float>::max();
@@ -237,9 +245,7 @@ struct WindState {
 
     [[nodiscard]] WindState sanitized() const noexcept {
         WindState out = *this;
-        if (!std::isfinite(out.directionDeg)) {
-            out.directionDeg = 0.0f;
-        }
+        out.directionDeg = wrapDirectionDeg(out.directionDeg);
         if (!std::isfinite(out.speedMph) || out.speedMph < 0.0f) {
             out.speedMph = 0.0f;
         }
@@ -254,8 +260,14 @@ struct WindState {
         if (!std::isfinite(directionDeg) || !std::isfinite(speedMps)) {
             return {0.0f, 0.0f};
         }
-        const float rad = directionDeg * kDegToRadF;
-        return {std::sin(rad) * speedMps, std::cos(rad) * speedMps};
+        constexpr double kDegToRadD = 3.14159265358979323846 / 180.0;
+        const double rad = static_cast<double>(wrapDirectionDeg(directionDeg)) * kDegToRadD;
+        const double vx = std::sin(rad) * static_cast<double>(speedMps);
+        const double vz = std::cos(rad) * static_cast<double>(speedMps);
+        return {
+            std::isfinite(vx) ? static_cast<float>(vx) : 0.0f,
+            std::isfinite(vz) ? static_cast<float>(vz) : 0.0f,
+        };
     }
 };
 
@@ -1190,29 +1202,35 @@ struct CelestialBodyState {
 
 inline CelestialBodyState evaluateCelestialArc(std::int32_t minuteOfDay) noexcept {
     CelestialBodyState out{};
-    std::int32_t wrapped = minuteOfDay % kStockMinutesPerDay;
-    if (wrapped < 0) {
-        wrapped += kStockMinutesPerDay;
-    }
+    const std::int64_t period = static_cast<std::int64_t>(kStockMinutesPerDay);
+    const std::int32_t wrapped = static_cast<std::int32_t>(
+        ((static_cast<std::int64_t>(minuteOfDay) % period) + period) % period);
     out.minuteOfDay = wrapped;
     out.todSeconds = wrapped * kStockSecondsPerMinute;
 
     // Angle relative to 06:00 sunrise (kStockTodQuarterDaySeconds = 21600.0).
+    constexpr double kPiD = 3.14159265358979323846;
+    constexpr double kTwoPiD = 6.28318530717958647692;
     const double quarterPhase =
         (static_cast<double>(out.todSeconds) - kStockTodQuarterDaySeconds) * kStockTodInvQuarterDaySeconds;
-    const float angle = static_cast<float>(quarterPhase * (static_cast<double>(kPiF) * 0.5));
-    const float sinEl = std::sin(angle);
-    const float cosEl = std::cos(angle);
-    const float azimuth = (static_cast<float>(wrapped) / static_cast<float>(kStockMinutesPerDay)) * kTwoPiF;
+    const double angle = quarterPhase * (kPiD * 0.5);
+    const double sinEl = std::clamp(std::sin(angle), -1.0, 1.0);
+    const double cosEl = std::cos(angle);
+    const double azimuth =
+        (static_cast<double>(wrapped) / static_cast<double>(kStockMinutesPerDay)) * kTwoPiD;
 
-    out.sunElevationRad = std::asin(std::clamp(sinEl, -1.0f, 1.0f));
+    out.sunElevationRad = static_cast<float>(std::asin(sinEl));
     out.moonElevationRad = -out.sunElevationRad;
-    out.sunAzimuthRad = azimuth;
-    out.sunDirection = {cosEl * std::sin(azimuth), sinEl, cosEl * std::cos(azimuth)};
+    out.sunAzimuthRad = static_cast<float>(azimuth);
+    out.sunDirection = {
+        static_cast<float>(cosEl * std::sin(azimuth)),
+        static_cast<float>(sinEl),
+        static_cast<float>(cosEl * std::cos(azimuth)),
+    };
     out.moonDirection = {-out.sunDirection[0], -out.sunDirection[1], -out.sunDirection[2]};
-    out.sunVisible = (sinEl >= -0.05f);
-    out.moonVisible = (sinEl <= 0.05f);
-    out.daylightFactor = std::clamp((sinEl + 0.12f) / 0.62f, 0.0f, 1.0f);
+    out.sunVisible = (sinEl >= -0.05);
+    out.moonVisible = (sinEl <= 0.05);
+    out.daylightFactor = static_cast<float>(std::clamp((sinEl + 0.12) / 0.62, 0.0, 1.0));
     return out;
 }
 

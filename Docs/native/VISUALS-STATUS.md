@@ -71,13 +71,15 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4647`: `Exit=0`, `Elapsed=6.92s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4648`: **81/81 passed (100%)** in `20.41s` (`Exit=0 Elapsed=20.47`).
-- Promoted remaining float timer math to `double` and hardened overflow/NaN guards in `equip_visuals.hpp`:
-  - `ShrinkArcVisualState::step`: promotes elapsed accumulation to `double`, saturating at `FLT_MAX`.
-  - `stepEquipCooldownTimers`: promotes addition to `double`, guards non-finite `elapsed`/`limit`, and saturates at `FLT_MAX`.
-  - `CoverScentVisualState::step`: promotes countdown subtraction to `double` and deactivates cleanly on non-positive or non-finite result.
-  - `visual_parity_tests.cpp`: added `testEquipTimerDoublePromotionSynthetic()`.
+- Build `4652`: `Exit=0`, `Elapsed=7.51s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4653`: **81/81 passed (100%)** in `21.21s` (`Exit=0 Elapsed=21.27`).
+- Promoted `WindState` and `evaluateCelestialArc` math to `double` in `weather_sky.hpp`:
+  - `WindState::wrapDirectionDeg`: shared helper wrapping finite headings in `double` into `[0, 360)` (reused by `setFromMph`, `setFromMps`, and `sanitized`).
+  - `WindState::setFromMph` / `setFromMps`: use exact double ratio `kStockWeatherMilesToMeters / kStockWeatherSecondsPerHour` with `FLT_MAX` saturation.
+  - `WindState::velocityXZ`: wraps heading and evaluates `sin`/`cos` in `double`.
+  - `evaluateCelestialArc`: wraps `minuteOfDay` via `std::int64_t` (safe for `INT32_MIN`) and evaluates trig/direction math in `double`.
+  - `visual_parity_tests.cpp`: added `testWindAndCelestialDoublePromotionSynthetic()`.
+- Previous: Build `4647` / full CTest `4648` (**81/81 passed**, `20.41s`) — promoted `ShrinkArc`, cooldown, and `CoverScent` timers to `double` in `equip_visuals.hpp`.
 - Previous: Build `4645` / full CTest `4646` (**81/81 passed**, `20.69s`) — fixed `EquipVisualRig::handleCommand` overlay clearing on `"set weapon bait"` and `"set weapon StasisMine"`.
 - Previous: Build `4643` / full CTest `4644` (**81/81 passed**, `21.07s`) — promoted water reflection, clip timing, and dino speed math to double in `water_anim.hpp`.
 - Previous: Build `4641` / full CTest `4642` (**81/81 passed**, `21.12s`) — hardened `weather_sky.hpp` step decay, drift, and streak slope math to double.

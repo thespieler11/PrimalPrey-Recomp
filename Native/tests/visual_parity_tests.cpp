@@ -11874,6 +11874,51 @@ void testEquipTimerDoublePromotionSynthetic() {
           "CoverScentVisualState::step ignores negative and NaN dt");
 }
 
+void testWindAndCelestialDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // WindState::wrapDirectionDeg / setFromMph / setFromMps / sanitized wrap accurately in double.
+    WindState wind{};
+    wind.setFromMph(-1e-6f, 10.0f);
+    check(wind.directionDeg >= 0.0f && wind.directionDeg < 360.0f,
+          "WindState::setFromMph wraps tiny negative angle strictly into [0, 360)");
+    wind.setFromMph(720.0f + 90.0f, 10.0f);
+    check(approx(wind.directionDeg, 90.0f),
+          "WindState::setFromMph wraps multi-turn positive angle");
+    check(approx(wind.speedMps, 4.4704f, 1e-4f),
+          "WindState::setFromMph converts 10 mph via exact double ratio");
+
+    WindState rawWind{};
+    rawWind.directionDeg = -45.0f;
+    rawWind.speedMph = 5.0f;
+    rawWind.speedMps = 2.0f;
+    const WindState sanitized = rawWind.sanitized();
+    check(approx(sanitized.directionDeg, 315.0f),
+          "WindState::sanitized wraps negative directionDeg into [0, 360)");
+
+    WindState bigAngle{};
+    bigAngle.setFromMps(3600000.0f + 90.0f, 10.0f);
+    const auto v = bigAngle.velocityXZ();
+    check(approx(v[0], 10.0f, 1e-3f) && approx(v[1], 0.0f, 1e-3f),
+          "WindState::velocityXZ preserves accuracy on large wrapped heading");
+
+    // evaluateCelestialArc handles INT32_MIN safely and maintains unit-length sun/moon directions.
+    const CelestialBodyState minCel = evaluateCelestialArc(std::numeric_limits<std::int32_t>::min());
+    check(minCel.minuteOfDay >= 0 && minCel.minuteOfDay < pp::kStockMinutesPerDay,
+          "evaluateCelestialArc wraps INT32_MIN cleanly into [0, 1440)");
+    const double sunLenSq =
+        static_cast<double>(minCel.sunDirection[0]) * static_cast<double>(minCel.sunDirection[0]) +
+        static_cast<double>(minCel.sunDirection[1]) * static_cast<double>(minCel.sunDirection[1]) +
+        static_cast<double>(minCel.sunDirection[2]) * static_cast<double>(minCel.sunDirection[2]);
+    check(std::fabs(sunLenSq - 1.0) < 1e-5,
+          "evaluateCelestialArc keeps sunDirection unit length");
+    const CelestialBodyState noon = evaluateCelestialArc(720);
+    check(approx(noon.sunDirection[1], 1.0f, 1e-5f) &&
+              approx(noon.moonDirection[1], -1.0f, 1e-5f) &&
+              noon.sunVisible && !noon.moonVisible,
+          "evaluateCelestialArc places sun at zenith at noon");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12025,6 +12070,7 @@ int main(int argc, char** argv) {
         testWaterAndDinoDoublePromotionSynthetic();
         testEquipSetWeaponOverlayClearSynthetic();
         testEquipTimerDoublePromotionSynthetic();
+        testWindAndCelestialDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {
