@@ -178,6 +178,13 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
             out += " | ";
             out += headline;
         }
+        if (!view.lastError.empty()) {
+            out += " | error: ";
+            out += view.lastError;
+        } else if (view.loadStatus.failed && !view.loadStatus.error.empty()) {
+            out += " | error: ";
+            out += view.loadStatus.error;
+        }
     } else if (view.hasActivePause) {
         const std::string headline = !view.pause.contractTitle.empty()
             ? view.pause.contractTitle

@@ -86,13 +86,15 @@ struct ShellAudioCueTracker {
     bool lastSettingsOpen = false;
     int lastSelectedMenuIndex = -1;
     LoadStage lastLoadStage = LoadStage::Idle;
+    std::string lastLoadError;
     bool initialized = false;
 
-    void reset(const ShellSessionDriver& driver) noexcept {
+    void reset(const ShellSessionDriver& driver) {
         lastState = driver.controller().shell().router().state();
         lastSettingsOpen = driver.controller().isSettingsOpen();
         lastSelectedMenuIndex = driver.controller().menu().selectedIndex();
         lastLoadStage = driver.loader().stage();
+        lastLoadError = driver.loader().error();
         initialized = true;
     }
 
@@ -109,6 +111,9 @@ struct ShellAudioCueTracker {
         const bool curSettingsOpen = driver.controller().isSettingsOpen();
         const int curSelectedIndex = driver.controller().menu().selectedIndex();
         const LoadStage curLoadStage = driver.loader().stage();
+        const std::string curLoadError = !step.loadStatus.error.empty()
+            ? step.loadStatus.error
+            : driver.loader().error();
 
         // Menu navigation edges.
         if (curState == lastState &&
@@ -188,7 +193,7 @@ struct ShellAudioCueTracker {
                     ShellAudioCueId::LoadFailed,
                     curState,
                     curLoadStage,
-                    step.loadStatus.error,
+                    curLoadError,
                 });
             } else if (curLoadStage != LoadStage::Idle) {
                 events.push_back(ShellAudioCueEvent{
@@ -198,12 +203,20 @@ struct ShellAudioCueTracker {
                     loadStageName(curLoadStage),
                 });
             }
+        } else if (curLoadStage == LoadStage::Failed && curLoadError != lastLoadError) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::LoadFailed,
+                curState,
+                curLoadStage,
+                curLoadError,
+            });
         }
 
         lastState = curState;
         lastSettingsOpen = curSettingsOpen;
         lastSelectedMenuIndex = curSelectedIndex;
         lastLoadStage = curLoadStage;
+        lastLoadError = curLoadError;
         return events;
     }
 

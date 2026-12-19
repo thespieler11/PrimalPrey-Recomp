@@ -22787,6 +22787,113 @@ void testAppSettingsDirectoryLoadAndHostIgnoredKeyWarnings() {
     fs::remove_all(tmpDir, ec);
 }
 
+void testPresetSwitchDiffWithCustomAspectAndClips() {
+    using namespace pp::app;
+
+    AppShell shell;
+    DisplayConfig cfg = shell.display();
+    cfg.aspectOverride = 2.3888f;
+    cfg.nearClip = 0.25f;
+    cfg.farClip = 4500.0f;
+    shell.setDisplay(cfg);
+
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+
+    // Switching to HighRefreshCompetitive preserves custom aspectOverride/nearClip/farClip.
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    CHECK(approxEq(model.working().display.aspectOverride, 2.3888f, 1e-4f));
+    CHECK(approxEq(model.working().display.nearClip, 0.25f, 1e-4f));
+    CHECK(approxEq(model.working().display.farClip, 4500.0f, 1e-2f));
+    const std::string compDiff = formatSettingsDiff(model);
+    CHECK(compDiff.find("display.aspect_override") == std::string::npos);
+    CHECK(compDiff.find("display.near_clip") == std::string::npos);
+    CHECK(compDiff.find("display.far_clip") == std::string::npos);
+
+    // Switching to Default resets all three back to factory defaults and reports them in diff.
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    const std::string defDiff = formatSettingsDiff(model);
+    CHECK(defDiff.find("display.aspect_override") != std::string::npos);
+    CHECK(defDiff.find("display.near_clip") != std::string::npos);
+    CHECK(defDiff.find("display.far_clip") != std::string::npos);
+}
+
+void testSessionDriverIdempotentOpenSettings() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+
+    driver.settingsModel().setVerticalFovDegrees(88.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    // Redundant openSettings() while already open must preserve unsaved working edits.
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, 88.0f, 1e-4f));
+
+    // Closing via menu activation reverts unsaved edits cleanly.
+    CHECK(driver.activateMenuItemId("settings"));
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+}
+
+void testAudioCueAndHudRepeatedLoadFailureRetries() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "retry_cue_hud";
+    entry.selection.title = "Retry Cue HUD";
+    entry.selection.zoneFile = "retry.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+
+    ShellAudioCueTracker tracker;
+    tracker.reset(driver);
+
+    // First failure reported with empty step.loadStatus.error -> falls back to loader().error().
+    CHECK(driver.failLoad("missing mesh"));
+    ShellSessionStepReport step1{};
+    const auto cues1 = tracker.collect(driver, step1);
+    bool sawFail1 = false;
+    for (const auto& ev : cues1) {
+        if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "missing mesh") {
+            sawFail1 = true;
+        }
+    }
+    CHECK(sawFail1);
+
+    // HUD overlay summary on ContractBriefing surfaces the load failure error.
+    const ShellHudViewState view1 = buildShellHudViewState(driver);
+    CHECK(view1.hasActiveBriefing);
+    const std::string overlay1 = formatShellHudOverlaySummary(view1);
+    CHECK(overlay1.find("error: missing mesh") != std::string::npos);
+
+    // Synchronous retry + second failure with a new error before next collect() poll
+    // must still emit LoadFailed with the new error detail.
+    CHECK(driver.restartHunt("retry again"));
+    CHECK(driver.failLoad("bad catalog"));
+    ShellSessionStepReport step2{};
+    const auto cues2 = tracker.collect(driver, step2);
+    bool sawFail2 = false;
+    for (const auto& ev : cues2) {
+        if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "bad catalog") {
+            sawFail2 = true;
+        }
+    }
+    CHECK(sawFail2);
+
+    const ShellHudViewState view2 = buildShellHudViewState(driver);
+    const std::string overlay2 = formatShellHudOverlaySummary(view2);
+    CHECK(overlay2.find("error: bad catalog") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23037,6 +23144,9 @@ int main(int argc, char** argv) {
             testDisplayExtremeAspectAndNonFiniteFovClamping();
             testFieldBridgeStopsMultiStepAfterMissionCompletion();
             testAppSettingsDirectoryLoadAndHostIgnoredKeyWarnings();
+            testPresetSwitchDiffWithCustomAspectAndClips();
+            testSessionDriverIdempotentOpenSettings();
+            testAudioCueAndHudRepeatedLoadFailureRetries();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -131,6 +131,7 @@ public:
     }
 
     // Explicitly opens the settings overlay on MainMenu or PauseMenu and syncs the working copy.
+    // Idempotent: if already open, preserves any unsaved working-copy edits.
     bool openSettings() {
         const AppState st = controller_.shell().router().state();
         if (st != AppState::MainMenu && st != AppState::PauseMenu) {
@@ -138,8 +139,8 @@ public:
         }
         if (!controller_.isSettingsOpen()) {
             controller_.activateMenuItemId("settings");
+            settingsModel_.syncFromShell(controller_.shell());
         }
-        settingsModel_.syncFromShell(controller_.shell());
         return true;
     }
 
