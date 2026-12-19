@@ -112,10 +112,13 @@ struct AudioListenerState {
 };
 
 struct AudioSpatialParams {
-    // PLACEHOLDER: pending PrimalPrey.exe parity — SSoundEmitter / DirectSound3D
-    // SetMinDistance / SetMaxDistance / rolloff values not yet extracted from binary.
+    // PLACEHOLDER: pending PrimalPrey.exe parity — DirectSound3D SetMinDistance / rolloffFactor
+    // values not yet extracted from binary.
     float minDistance = 8.0f;
-    float maxDistance = 240.0f;
+    // Aligned with kSoundCullDistance (400.0f, exe 0x004C59C0 / 0x004C5A0C, .rdata 0x005C1634)
+    // and SSound::Create3DBuffer DSBCAPS_MUTE3DATMAXDISTANCE (0x004C48DB) so default spatial
+    // attenuation does not hard-mute voices inside (240, 400] before dispatch culling.
+    float maxDistance = kSoundCullDistance;
     float rolloffFactor = 1.0f;
 };
 
@@ -132,6 +135,11 @@ struct AudioSpatialGain {
 // DSBCAPS_MUTE3DATMAXDISTANCE), so voices are hard-muted once dist >= maxDistance.
 inline constexpr std::uint32_t kOriginalSound3DBufferCaps = 0x000200b2u;
 inline constexpr std::uint32_t kOriginalSoundMaxDinoFootSounds = 4u; // 0x0044A4B6: cmp [ebp-0x18], 4
+
+// Caps dinosaur FootSound00..FootSound03 slot count per exe 0x0044A430..0x0044A5F7.
+inline constexpr std::size_t clampDinoFootSoundCount(std::size_t count) noexcept {
+    return count > kOriginalSoundMaxDinoFootSounds ? kOriginalSoundMaxDinoFootSounds : count;
+}
 
 inline AudioSpatialGain computeAudioSpatialGain(
     const Point& sourcePosition,
@@ -270,6 +278,13 @@ public:
 
     const AudioListenerState& listenerState() const noexcept {
         return listener_;
+    }
+
+    AudioSpatialGain computeVoiceSpatialGain(
+        const AudioVoiceHandle& voice,
+        const AudioSpatialParams& params = AudioSpatialParams{}) const noexcept {
+        const char* group = voice.soundGroup.empty() ? nullptr : voice.soundGroup.c_str();
+        return computeAudioSpatialGain(voice.position, listener_, params, isVoiceSpatialized(group));
     }
 
     // Opt-in PrimalPrey.exe 0x004C59C0 / 0x004C5A0C distance cull (> 400.0f) for spatialized cues.

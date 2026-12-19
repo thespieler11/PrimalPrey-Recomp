@@ -5685,6 +5685,46 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(beyondMax.gain == 0.f);
     }
 
+    // 67) Default AudioSpatialParams::maxDistance aligned with kSoundCullDistance (400.0f,
+    //     0x004C5A0C), AudioCueRouter::computeVoiceSpatialGain, and FootSound cap helper (0x0044A4B6).
+    {
+        const pp::AudioSpatialParams defParams{};
+        FR_REQUIRE(defParams.maxDistance == pp::kSoundCullDistance);
+        FR_REQUIRE(defParams.maxDistance == 400.0f);
+
+        const pp::AudioListenerState listener =
+            pp::AudioListenerState::fromYaw(pp::Point{0.0f, 0.0f, 0.0f}, 0.0f);
+        const pp::AudioSpatialGain insideCull =
+            pp::computeAudioSpatialGain(pp::Point{0.0f, 0.0f, 300.0f}, listener, defParams, true);
+        const pp::AudioSpatialGain atCull =
+            pp::computeAudioSpatialGain(pp::Point{0.0f, 0.0f, 400.0f}, listener, defParams, true);
+        FR_REQUIRE(insideCull.gain > 0.0f);
+        FR_REQUIRE(!pp::shouldCullSoundByDistance(300.0f));
+        FR_REQUIRE(atCull.gain == 0.0f);
+        FR_REQUIRE(pp::shouldCullSoundByDistance(400.01f));
+
+        pp::AudioCueRouter router;
+        router.setListenerState(listener);
+        pp::AudioVoiceHandle playerVoice{};
+        playerVoice.soundGroup = "PlayerSounds";
+        playerVoice.position = pp::Point{500.0f, 0.0f, 0.0f};
+        const pp::AudioSpatialGain playerGain = router.computeVoiceSpatialGain(playerVoice);
+        FR_REQUIRE(playerGain.gain == 1.0f);
+        FR_REQUIRE(playerGain.pan == 0.0f);
+
+        pp::AudioVoiceHandle dinoVoice{};
+        dinoVoice.soundGroup = "Dinosaur";
+        dinoVoice.position = pp::Point{300.0f, 0.0f, 0.0f};
+        const pp::AudioSpatialGain dinoGain = router.computeVoiceSpatialGain(dinoVoice);
+        FR_REQUIRE(dinoGain.gain > 0.0f);
+        FR_REQUIRE(std::fabs(dinoGain.pan - 1.0f) < 1e-5f);
+
+        static_assert(pp::clampDinoFootSoundCount(0u) == 0u);
+        static_assert(pp::clampDinoFootSoundCount(3u) == 3u);
+        static_assert(pp::clampDinoFootSoundCount(4u) == 4u);
+        static_assert(pp::clampDinoFootSoundCount(9u) == 4u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

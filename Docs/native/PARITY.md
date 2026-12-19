@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Align default `AudioSpatialParams::maxDistance` with `kSoundCullDistance` `400.0f`; add `computeVoiceSpatialGain` and `clampDinoFootSoundCount`)
+- **Changed:**
+  - `Native/core/audio_router.hpp`:
+    - Replaced placeholder `AudioSpatialParams::maxDistance = 240.0f` with `kSoundCullDistance` (`400.0f`, exe `0x004C59C0` / `0x004C5A0C`, `.rdata` `0x005C1634`) so `computeAudioSpatialGain`'s `DSBCAPS_MUTE3DATMAXDISTANCE` (`0x004C48DB`) hard-mute matches dispatch culling instead of prematurely muting voices in `(240, 400]`. Kept `minDistance = 8.0f` and `rolloffFactor = 1.0f` marked as placeholders.
+    - Added `clampDinoFootSoundCount(std::size_t)` capped at `kOriginalSoundMaxDinoFootSounds = 4u` (exe `0x0044A430..0x0044A5F7`, `0x0044A4B6`).
+    - Added `AudioCueRouter::computeVoiceSpatialGain(const AudioVoiceHandle&, const AudioSpatialParams&)` applying listener state and `isVoiceSpatialized`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 67 verifying default `AudioSpatialParams::maxDistance == kSoundCullDistance` (`400.0f`), non-mute at `300.0f` vs mute at `400.0f`, `AudioCueRouter::computeVoiceSpatialGain` (player non-spatial vs dinosaur spatial), and `clampDinoFootSoundCount` (`0/3/4/9`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2972` (`x64 Release build`): `Exit=0`, `24.8s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`. (First attempt stalled pre-lock with zero output files and was cancelled before retry.)
+  - `2973` (`x64 Release test`): `Exit=0`, `21.07s` (`21.01s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2974` (`Win32 Release build`): `Exit=0`, `9.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `2975` (`Win32 Release test`): cancelled after 120s pre-lock stall (no output files written).
+  - `2976` (`Win32 Release test`): `Exit=0`, `1.12s` (`1.04s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Still pending (placeholders):** `AudioSpatialParams::minDistance` (`8.0f`) and `rolloffFactor` (`1.0f`), `SRailTrail` runtime world-scale confirmation for `rail_trail.SSM` (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), `Mud`/`Stone`/`Quicksand` terrain-material classification for `PlayerFootstepSurface`, `FieldPlayerConfig` footstep stride constants (`1.6f`, `0.75f`, `1.25f`), confirming PE IAT symbol names for `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F`, recovering `SPlayer` movement speeds/eye heights, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-19 (Port DirectSound3D caps & dino FootSound cap; record `SRailTrail` ctor / `rail_trail.SSM` bounds; verify live `--audio-cull --footstep-audio` walk)
 - **Recovered from original binary (`4FE6AEB8...B6278`) & corpus data:**
   - `SSound::Create3DBuffer` (`0x004C48DB`): creates 3D buffers with `DSBCAPS = 0x000200b2` (`DSBCAPS_STATIC | DSBCAPS_CTRL3D | DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLVOLUME | DSBCAPS_MUTE3DATMAXDISTANCE`, plus `0x4` `DSBCAPS_LOCHARDWARE` when `[this+0xac] != 0`), confirming hard-mute at `maxDistance`.
