@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Switch `FieldBridge` & `zone_capture` night vision to `SD3D6Parser` shader tint path)
+- **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SD3D6Parser::vtable[135]` (`0x005131F0..0x0051329C`, vt `0x005C4AE4`) sets `[this+0x472f9] = 1` and forces scene tint RGB `(0.0f, 1.0f, 0.0f)` (`0x00513281..0x00513291`); `vtable[136]` (`0x005132A0`) clears `[this+0x472f9] = 0` and restores saved tint.
+- **Changed:**
+  - `Native/renderer/field_bridge.hpp`: added `syncNightVisionState(SubmitterT&)` and `clearNightVisionState(SubmitterT&)` helpers propagating `runtime_.session().isNightVisionActive()` onto the D3D11 submitter.
+  - `Native/renderer/zone_capture.cpp`: disabled the stacked translucent overlay fallback (`fieldBridge->setNightVisionOverlayEnabled(false)`) after bridge creation; called `fieldBridge->syncNightVisionState(renderer)` before scene/sky passes in both live (`renderLiveFrame`) and offscreen paths, and reset `renderer.setNightVisionActive(false)` before `drawFieldOverlays(...)` so HUD/reticle remain full-color.
+  - `Native/tests/field_runtime_tests.cpp`: added mock submitter regression checks verifying `syncNightVisionState` toggles active state with `setHasNightVisionBinocs`/`toggleBinoculars` and `clearNightVisionState` resets it.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3063` (`x64 Release build`): `Exit=0`, `19.62s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3064` (`x64 Release test`): `Exit=0`, `20.89s` (`20.81s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3065` (`Win32 Release build`): `Exit=0`, `8.79s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3066` (`Win32 Release test`): `Exit=0`, `1.05s` (`0.96s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map offscreen capture comparing `--night-vision` shader tint against baseline, directional light `(0.5f, 1.0f, 0.5f)` (requires per-vertex normals in `VSInput`), and remaining `SPlayer` / `SetRolloffFactor` placeholders.
+
 ## 2026-12-19 (Wire `SD3D6Parser` night-vision scene RGB tint `(0, 1, 0)` into D3D11 shaders & renderer)
 - **Disassembly evidence (`original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
   - `SD3D6Parser::vtable[135]` (`0x005131F0..0x0051329C`, vt `0x005C4AE4`): sets `[this+0x472f9] = 1`, forces renderer tint `[this+0x268..0x270] = (0.0f, 1.0f, 0.0f)` (`0x00513281..0x00513291`), and adds a downward directional light (type `3`, dir `(0, -1, 0)`, range `500.0f`, RGB `(0.5f, 1.0f, 0.5f)`) via `vtable[0x1a8]`. `vtable[136]` (`0x005132A0`) clears `[this+0x472f9] = 0` and restores the saved tint.

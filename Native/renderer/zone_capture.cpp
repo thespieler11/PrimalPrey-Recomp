@@ -12626,6 +12626,9 @@ int main(int argc, char** argv) {
                         }
                         fieldBridge->setBinocularsActive(true);
                     }
+                    // Use the SD3D6Parser::vtable[135] (0, 1, 0) shader tint on the D3D11
+                    // renderer rather than stacking the translucent overlay fallback on top.
+                    fieldBridge->setNightVisionOverlayEnabled(false);
                     const fs::path siblingAudioDir = pp::resolveSiblingAudioDir(opts.catalogPath);
                     std::error_code audioEc;
                     if (!siblingAudioDir.empty() &&
@@ -13237,6 +13240,11 @@ int main(int argc, char** argv) {
                     frameTarget.boundaryFogRangePolicy =
                         pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
+                    if (fieldBridge.has_value()) {
+                        fieldBridge->syncNightVisionState(renderer);
+                    } else {
+                        renderer.setNightVisionActive(false);
+                    }
                     frameHr = submitZoneSkyPass(
                         renderer,
                         frameTarget,
@@ -13414,6 +13422,7 @@ int main(int argc, char** argv) {
                         }
                     }
 
+                    renderer.setNightVisionActive(false);
                     if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
                         frameHr = fieldBridge->drawFieldOverlays(renderer, frameTarget);
                         if (FAILED(frameHr)) {
@@ -13637,6 +13646,11 @@ int main(int argc, char** argv) {
             passTarget.boundaryFogRangePolicy =
                 pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
+            if (fieldBridge.has_value()) {
+                fieldBridge->syncNightVisionState(renderer);
+            } else {
+                renderer.setNightVisionActive(false);
+            }
             hr = submitZoneSkyPass(
                 renderer,
                 passTarget,
@@ -14475,6 +14489,7 @@ int main(int argc, char** argv) {
         // Draw field overlays (hurt flash, OOB banner, high-contrast reticle) onto the
         // offscreen color target after scene-only metrics readback so model/fog metrics
         // remain uncontaminated while the output PNG renders the actual D3D11 overlays.
+        renderer.setNightVisionActive(false);
         if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
             hr = fieldBridge->drawFieldOverlays(renderer, passTarget);
             if (FAILED(hr)) {

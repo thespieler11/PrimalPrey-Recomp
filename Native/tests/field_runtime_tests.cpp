@@ -6171,12 +6171,28 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE_NEAR(bridge.currentNightVisionOverlayParams().alpha, 0.0f, 1e-6f);
 #endif
 
+        struct MockNightVisionSubmitter {
+            bool active = false;
+            int calls = 0;
+            void setNightVisionActive(bool v) noexcept {
+                active = v;
+                ++calls;
+            }
+        } nvSubmitter;
+        bridge.syncNightVisionState(nvSubmitter);
+        FR_REQUIRE(!nvSubmitter.active);
+        FR_REQUIRE(nvSubmitter.calls == 1);
+
         bridge.setHasNightVisionBinocs(true);
         FR_REQUIRE(bridge.hasNightVisionBinocs());
         FR_REQUIRE(!bridge.isNightVisionActive());
+        bridge.syncNightVisionState(nvSubmitter);
+        FR_REQUIRE(!nvSubmitter.active);
 
         FR_REQUIRE(bridge.toggleBinoculars());
         FR_REQUIRE(bridge.isNightVisionActive());
+        bridge.syncNightVisionState(nvSubmitter);
+        FR_REQUIRE(nvSubmitter.active);
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
         FR_REQUIRE_NEAR(
             bridge.currentNightVisionOverlayParams().alpha,
@@ -6190,6 +6206,8 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(!bridge.currentNightVisionOverlayParams().enabled);
         FR_REQUIRE_NEAR(bridge.currentNightVisionOverlayParams().alpha, 0.0f, 1e-6f);
 #endif
+        bridge.clearNightVisionState(nvSubmitter);
+        FR_REQUIRE(!nvSubmitter.active);
 
         bridge.setNightVisionOverlayEnabled(true);
         std::ostringstream oss;

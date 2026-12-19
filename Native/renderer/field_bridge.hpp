@@ -1644,6 +1644,17 @@ public:
     bool isNightVisionActive() const noexcept {
         return runtime_.session().isNightVisionActive();
     }
+    // Mirrors SD3D6Parser::vtable[135] (0x005131F0) / vtable[136] (0x005132A0):
+    // propagates session night-vision state onto a D3D11 submitter so scene and water
+    // batches receive the exact (0, 1, 0) RGB tint instead of the translucent overlay.
+    template <class SubmitterT>
+    void syncNightVisionState(SubmitterT& submitter) const noexcept {
+        submitter.setNightVisionActive(runtime_.session().isNightVisionActive());
+    }
+    template <class SubmitterT>
+    void clearNightVisionState(SubmitterT& submitter) const noexcept {
+        submitter.setNightVisionActive(false);
+    }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
         WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);
