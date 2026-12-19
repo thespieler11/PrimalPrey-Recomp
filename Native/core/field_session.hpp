@@ -904,6 +904,11 @@ public:
         setWildlifeWindFromMphAndDeg(config_.wildlife, windMph, windDirDeg);
     }
 
+    // Opt-in toggle for PlayerSounds footstep/quicksand slots 0..8 (0x004B0BB0..0x004B115E).
+    void setEmitFootstepAudioCues(bool enabled) noexcept {
+        config_.player.emitFootstepAudioCues = enabled;
+    }
+
     // Aim/zoom helpers for walk runtime look scaling and camera projection.
     float effectiveZoom() const noexcept { return weaponState_.effectiveZoom; }
 

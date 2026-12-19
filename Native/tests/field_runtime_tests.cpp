@@ -5620,6 +5620,52 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(summary.find("audio_culled_by_distance=0") != std::string::npos);
     }
 
+    // 65) Symmetric audio policy mutators and logSummary enabled flags.
+    {
+        const pp::ZoneMap map = buildSyntheticOutdoorZone();
+        pp::WalkRuntime walk = pp::WalkRuntime::create(map);
+        const pp::ActorPlaybackScene emptyPlayback{};
+        const pp::HuntSpawnResult emptyHunt{};
+
+        pp::FieldBridgeConfig cfg{};
+        cfg.enableReticle = false;
+        pp::FieldBridge bridge = pp::FieldBridge::create(
+            walk, emptyPlayback, emptyHunt, nullptr, nullptr, cfg);
+        FR_REQUIRE(!bridge.audioDistanceCullEnabled());
+        FR_REQUIRE(!bridge.footstepAudioCuesEnabled());
+
+        {
+            std::ostringstream summaryOut;
+            bridge.logSummary(summaryOut, "unit_off");
+            const std::string summary = summaryOut.str();
+            FR_REQUIRE(summary.find("audio_cull_enabled=0") != std::string::npos);
+            FR_REQUIRE(summary.find("audio_footsteps_enabled=0") != std::string::npos);
+        }
+
+        bridge.setAudioDistanceCullEnabled(true);
+        bridge.setFootstepAudioCuesEnabled(true);
+        FR_REQUIRE(bridge.audioDistanceCullEnabled());
+        FR_REQUIRE(bridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(bridge.config().enableFootstepAudioCues);
+        FR_REQUIRE(bridge.config().runtime.session.player.emitFootstepAudioCues);
+        FR_REQUIRE(bridge.runtime().session().config().player.emitFootstepAudioCues);
+
+        {
+            std::ostringstream summaryOut;
+            bridge.logSummary(summaryOut, "unit_on");
+            const std::string summary = summaryOut.str();
+            FR_REQUIRE(summary.find("audio_cull_enabled=1") != std::string::npos);
+            FR_REQUIRE(summary.find("audio_footsteps_enabled=1") != std::string::npos);
+        }
+
+        bridge.setFootstepAudioCuesEnabled(false);
+        bridge.setAudioDistanceCullEnabled(false);
+        FR_REQUIRE(!bridge.footstepAudioCuesEnabled());
+        FR_REQUIRE(!bridge.config().enableFootstepAudioCues);
+        FR_REQUIRE(!bridge.runtime().session().config().player.emitFootstepAudioCues);
+        FR_REQUIRE(!bridge.audioDistanceCullEnabled());
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

@@ -241,6 +241,8 @@ struct CliOptions {
     std::uint32_t height = kDefaultHeight;
     bool flyMode = false;
     bool walkMode = false;
+    bool audioDistanceCull = false;
+    bool footstepAudio = false;
     std::optional<double> walkSeconds;
     std::optional<double> animationTime;
 };
@@ -654,6 +656,7 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> [<output_png>]"
               << " [--fly | --walk | --walk-seconds <seconds>]"
+              << " [--audio-cull] [--footstep-audio]"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
               << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
@@ -1074,6 +1077,10 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.walkMode = true;
+        } else if (arg == "--audio-cull") {
+            opts.audioDistanceCull = true;
+        } else if (arg == "--footstep-audio") {
+            opts.footstepAudio = true;
         } else if (arg == "--walk-seconds") {
             if (i + 1 >= argc || opts.walkSeconds.has_value()) {
                 return false;
@@ -12583,6 +12590,8 @@ int main(int argc, char** argv) {
                     bridgeCfg.runtime.autoSelectWeaponPayloadFromMission = true;
                     bridgeCfg.runtime.yawSign = modelOpts.transform.yawSign;
                     bridgeCfg.enableHudStatus = opts.walkMode;
+                    bridgeCfg.enableAudioDistanceCull = opts.walkMode || opts.audioDistanceCull;
+                    bridgeCfg.enableFootstepAudioCues = opts.walkMode || opts.footstepAudio;
                     if (placedModels->huntProjectiles.has_value()) {
                         pp::applyProjectileScriptToBridgeConfig(
                             bridgeCfg, *placedModels->huntProjectiles);

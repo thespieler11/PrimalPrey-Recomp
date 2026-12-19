@@ -1518,6 +1518,11 @@ public:
     bool audioDistanceCullEnabled() const noexcept {
         return audioRouter_.distanceCullEnabled();
     }
+    void setFootstepAudioCuesEnabled(bool enabled) noexcept {
+        config_.enableFootstepAudioCues = enabled;
+        config_.runtime.session.player.emitFootstepAudioCues = enabled;
+        runtime_.setEmitFootstepAudioCues(enabled);
+    }
     bool footstepAudioCuesEnabled() const noexcept {
         return runtime_.session().config().player.emitFootstepAudioCues;
     }
@@ -1629,6 +1634,8 @@ public:
            << " rail_trail_srvs=0"
 #endif
            << " audio_cues=" << stats_.audioCuesDispatched
+           << " audio_cull_enabled=" << (audioDistanceCullEnabled() ? 1 : 0)
+           << " audio_footsteps_enabled=" << (footstepAudioCuesEnabled() ? 1 : 0)
            << " audio_footstep_cues=" << stats_.audioPlayerFootstepCues
            << " audio_culled_by_distance=" << stats_.audioCuesCulledByDistance
            << " audio_active_voices=" << stats_.audioActiveVoices

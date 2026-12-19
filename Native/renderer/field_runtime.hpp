@@ -1264,6 +1264,14 @@ public:
         }
     }
 
+    // Opt-in toggle for PlayerSounds footstep/quicksand slots 0..8 (0x004B0BB0..0x004B115E).
+    void setEmitFootstepAudioCues(bool enabled) noexcept {
+        config_.session.player.emitFootstepAudioCues = enabled;
+        if (session_.has_value()) {
+            session_->setEmitFootstepAudioCues(enabled);
+        }
+    }
+
     // Steps WalkRuntime (with zoom-scaled look) and FieldSession in one synchronized tick.
     FieldTickResult step(WalkRuntime& walkRuntime,
                          const FieldTickInput& input,
