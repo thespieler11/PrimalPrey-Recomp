@@ -1305,6 +1305,40 @@ struct LiveGameApp {
             &submitter);
     }
 
+    void reloadWorldForLaunch(const pp::ui::HuntLaunchDescriptor& launch) {
+        if (!launch.isValid() || homePath.empty()) {
+            return;
+        }
+        const std::string targetZoneAscii = fs::path(launch.zoneName).filename().string();
+        const std::string targetMissionAscii = launch.contractObjectName;
+        const bool zoneChanged =
+            !targetZoneAscii.empty() &&
+            toLowerAscii(targetZoneAscii) != toLowerAscii(activeZoneName);
+        const bool missionChanged =
+            !targetMissionAscii.empty() &&
+            toLowerAscii(targetMissionAscii) != toLowerAscii(activeMissionName);
+        if (!zoneChanged && !missionChanged) {
+            return;
+        }
+        const std::wstring zoneW(targetZoneAscii.begin(), targetZoneAscii.end());
+        const std::wstring missionW(targetMissionAscii.begin(), targetMissionAscii.end());
+        const std::uint64_t nextSeed = 1u;
+        if (!initWorld(homePath, zoneW, missionW, nextSeed)) {
+            return;
+        }
+        if (device) {
+            bindTerrainTextures();
+            loadedModelTextures = 0u;
+            placedModelGpuCache.reset();
+            if (!placedModelScene.textureRequests.empty()) {
+                const auto uploadStats =
+                    placedModelGpuCache.uploadSceneTextures(device.get(), placedModelScene);
+                loadedModelTextures =
+                    uploadStats.uploadedDeclaredMips + uploadStats.uploadedBaseOnly;
+            }
+        }
+    }
+
     void shutdown() {
         stepper.shutdown();
         actorPlayback = ActorPlaybackScene{};
@@ -1322,6 +1356,29 @@ struct LiveGameApp {
         device.reset();
     }
 };
+
+static void applyMenuStepResult(LiveGameApp& app,
+                                pp::ui::LiveMenuIntegration& menu,
+                                const pp::ui::LiveMenuStepResult& res) {
+    if (menu.currentScreen() == pp::ui::ScreenId::Loading) {
+        (void)menu.finishHuntLoad();
+    }
+    if (res.launchedHunt || menu.isInLiveHunt()) {
+        if (const auto& pending = menu.pendingLaunch(); pending.has_value()) {
+            app.reloadWorldForLaunch(*pending);
+        }
+        app.stepper.setPaused(false);
+        app.stepper.setPhase(GameLoopPhase::Playing);
+        app.walkDevice.setCursorEngaged(true);
+    } else if (res.returnedToMenu) {
+        app.stepper.setPaused(false);
+        app.stepper.setPhase(GameLoopPhase::Menu);
+        app.walkDevice.setCursorEngaged(false);
+    } else if (res.exitedApp) {
+        app.running = false;
+        PostQuitMessage(0);
+    }
+}
 
 LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     auto* app = reinterpret_cast<LiveGameApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -1376,21 +1433,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         mev,
                         static_cast<float>(app->stepper.width()),
                         static_cast<float>(app->stepper.height()));
-                    if (menu->currentScreen() == pp::ui::ScreenId::Loading) {
-                        (void)menu->finishHuntLoad();
-                    }
-                    if (res.launchedHunt || menu->isInLiveHunt()) {
-                        app->stepper.setPaused(false);
-                        app->stepper.setPhase(GameLoopPhase::Playing);
-                        app->walkDevice.setCursorEngaged(true);
-                    } else if (res.returnedToMenu) {
-                        app->stepper.setPaused(false);
-                        app->stepper.setPhase(GameLoopPhase::Menu);
-                        app->walkDevice.setCursorEngaged(false);
-                    } else if (res.exitedApp) {
-                        app->running = false;
-                        PostQuitMessage(0);
-                    }
+                    applyMenuStepResult(*app, *menu, res);
                 }
                 return 0;
             }
@@ -1428,21 +1471,7 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                 mev,
                                 static_cast<float>(app->stepper.width()),
                                 static_cast<float>(app->stepper.height()));
-                            if (menu->currentScreen() == pp::ui::ScreenId::Loading) {
-                                (void)menu->finishHuntLoad();
-                            }
-                            if (res.launchedHunt || menu->isInLiveHunt()) {
-                                app->stepper.setPaused(false);
-                                app->stepper.setPhase(GameLoopPhase::Playing);
-                                app->walkDevice.setCursorEngaged(true);
-                            } else if (res.returnedToMenu) {
-                                app->stepper.setPaused(false);
-                                app->stepper.setPhase(GameLoopPhase::Menu);
-                                app->walkDevice.setCursorEngaged(false);
-                            } else if (res.exitedApp) {
-                                app->running = false;
-                                PostQuitMessage(0);
-                            }
+                            applyMenuStepResult(*app, *menu, res);
                             return 0;
                         }
                     }
