@@ -1194,6 +1194,8 @@ void SoftwareAudioMixer::mixFloat(std::size_t frames,
     for (std::size_t i = 0; i < frames; ++i) {
         float& l = outInterleaved[i * 2 + 0];
         float& r = outInterleaved[i * 2 + 1];
+        if (!std::isfinite(l)) l = 0.0f;
+        if (!std::isfinite(r)) r = 0.0f;
         if (outputMono_) {
             const float mid = 0.5f * (l + r);
             l = mid;
@@ -1228,7 +1230,7 @@ void SoftwareAudioMixer::mixInt16(std::size_t frames,
     mixFloat(frames, tmp);
     outInterleaved.resize(tmp.size());
     for (std::size_t i = 0; i < tmp.size(); ++i) {
-        const float sample = std::isnan(tmp[i]) ? 0.0f : clampf(tmp[i], -1.0f, 1.0f);
+        const float sample = !std::isfinite(tmp[i]) ? 0.0f : clampf(tmp[i], -1.0f, 1.0f);
         const float scaled = sample * 32767.0f;
         outInterleaved[i] = static_cast<std::int16_t>(std::lround(scaled));
     }

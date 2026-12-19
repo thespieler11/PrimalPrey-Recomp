@@ -2358,3 +2358,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2602` (`Run-AudioHud.ps1 -Action build -Num 2602`): failed on `SoftwareAudioMixer::initialize` and `CuePlayResult::voice` in the new test.
 - Build `2603` (`Run-AudioHud.ps1 -Action build -Num 2603`): built Release x64 targets cleanly (`Exit=0`, `3.87s`).
 - Full CTest `2604` (no filter, 82 tests): `82/82` passed (`100%`, `21.09 sec`, `Exit=0`).
+
+## Implemented (Turn 132)
+- `Native/audio/audio_bus.cpp`:
+  - Changed `clamp01()` from `std::isnan(v)` to `!std::isfinite(v)` so `+inf`/`-inf` fail closed to `0.0f` consistently with `SoundRuntime`.
+  - Replaced `std::stof` in `parseFloatToken()` with `std::strtof` + leading-whitespace guard, `errno == 0`, full-string consumption, and `std::isfinite(v)`.
+- `Native/audio/audio_mixer.cpp`:
+  - Guarded `SoftwareAudioMixer::mixFloat()` against non-finite stereo samples (`!std::isfinite(l)` / `!std::isfinite(r)`) before mono downmix/balance/limiter so `NaN` cannot turn into `-1.0f` DC via `clampf` and `±inf` cannot leak into `meter_`.
+  - Changed `SoftwareAudioMixer::mixInt16()` sample guard from `std::isnan(tmp[i])` to `!std::isfinite(tmp[i])`.
+- `Native/audio/sound_runtime.cpp`:
+  - Replaced `std::stod` in `parseDoubleToken()` with `std::strtod` + ASCII whitespace trim, `errno == 0`, full-string consumption, and `std::isfinite(parsed)`.
+  - Added `parseIntToken()` using `std::strtol` + ASCII whitespace trim, `errno == 0`, full-string consumption, and `[INT_MIN, INT_MAX]` range check; used it for `sound error <code>` and `set snd_3dresolution <val>` instead of `std::stoi`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added `testNonFiniteAndParseHardening()` covering `AudioBusController` (`+inf`/`-inf`/`NaN` failing closed to `0.0f`, rejecting non-finite/overflow float tokens), `SoftwareAudioMixer::mixFloat`/`mixInt16` handling of `+inf`/`NaN` `baseGain`, and `SoundRuntime::executeConsoleCommand` rejecting overflowing integer codes and non-finite/overflowing gain tokens while accepting valid commands.
+
+## Verification (Turn 132)
+- Build `2605`–`2607`: failed on test call mismatches (`executeCommand`, `PcmClip`, 3-arg `mixer.play`); production files compiled cleanly.
+- Build `2608` (`Run-AudioHud.ps1 -Action build -Num 2608`): built Release x64 targets cleanly (`Exit=0`, `3.96s`).
+- Full CTest `2609` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).

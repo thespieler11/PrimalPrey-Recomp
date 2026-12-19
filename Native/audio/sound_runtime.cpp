@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <climits>
+#include <cmath>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -70,15 +74,40 @@ std::vector<std::string> tokenizePreserveCase(std::string_view sv) {
 }
 
 bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
-    try {
-        std::size_t consumed = 0;
-        const std::string str(tok);
-        const double parsed = std::stod(str, &consumed);
-        if (consumed == str.size() && std::isfinite(parsed)) {
-            outValue = parsed;
-            return true;
-        }
-    } catch (const std::exception&) {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+        tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+        tok.remove_suffix(1);
+    }
+    if (tok.empty()) return false;
+    const std::string str(tok);
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = std::strtod(str.c_str(), &end);
+    if (errno == 0 && end == str.c_str() + str.size() && std::isfinite(parsed)) {
+        outValue = parsed;
+        return true;
+    }
+    return false;
+}
+
+bool parseIntToken(std::string_view tok, int& outValue) noexcept {
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) {
+        tok.remove_prefix(1);
+    }
+    while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.back()))) {
+        tok.remove_suffix(1);
+    }
+    if (tok.empty()) return false;
+    const std::string str(tok);
+    char* end = nullptr;
+    errno = 0;
+    const long parsed = std::strtol(str.c_str(), &end, 10);
+    if (errno == 0 && end == str.c_str() + str.size() &&
+        parsed >= INT_MIN && parsed <= INT_MAX) {
+        outValue = static_cast<int>(parsed);
+        return true;
     }
     return false;
 }
@@ -1845,15 +1874,10 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return true;
         }
         if (tokens.size() == 3 && tokens[1] == "error") {
-            try {
-                std::size_t consumed = 0;
-                const std::string codeStr(tokens[2]);
-                const int code = std::stoi(codeStr, &consumed);
-                if (consumed == codeStr.size()) {
-                    if (outMessage) *outMessage = formatSoundError(code);
-                    return true;
-                }
-            } catch (const std::exception&) {
+            int code = 0;
+            if (parseIntToken(tokens[2], code)) {
+                if (outMessage) *outMessage = formatSoundError(code);
+                return true;
             }
             return false;
         }
@@ -2914,18 +2938,13 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             return true;
         }
         if (var == kCvarSnd3DResolution) {
-            try {
-                std::size_t consumed = 0;
-                const std::string valStr(valTok);
-                const int parsed = std::stoi(valStr, &consumed);
-                if (consumed == valStr.size()) {
-                    setSound3DResolution(parsed);
-                    if (outMessage) {
-                        *outMessage = "snd_3dresolution = " + std::to_string(sound3DResolution_);
-                    }
-                    return true;
+            int parsed = 0;
+            if (parseIntToken(valTok, parsed)) {
+                setSound3DResolution(parsed);
+                if (outMessage) {
+                    *outMessage = "snd_3dresolution = " + std::to_string(sound3DResolution_);
                 }
-            } catch (const std::exception&) {
+                return true;
             }
             return false;
         }

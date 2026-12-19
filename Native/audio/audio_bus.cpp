@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include <vector>
@@ -12,7 +14,7 @@ namespace pp::audio {
 namespace {
 
 float clamp01(float v) noexcept {
-    if (std::isnan(v)) return 0.0f;
+    if (!std::isfinite(v)) return 0.0f;
     return std::clamp(v, 0.0f, 1.0f);
 }
 
@@ -43,17 +45,17 @@ std::vector<std::string> splitTokens(std::string_view s) {
 }
 
 bool parseFloatToken(const std::string& token, float& out) {
-    try {
-        std::size_t idx = 0;
-        const float v = std::stof(token, &idx);
-        if (idx != token.size() || !std::isfinite(v)) {
-            return false;
-        }
-        out = v;
-        return true;
-    } catch (...) {
+    if (token.empty() || std::isspace(static_cast<unsigned char>(token.front()))) {
         return false;
     }
+    char* end = nullptr;
+    errno = 0;
+    const float v = std::strtof(token.c_str(), &end);
+    if (errno != 0 || end != token.c_str() + token.size() || !std::isfinite(v)) {
+        return false;
+    }
+    out = v;
+    return true;
 }
 
 bool parseBusName(std::string_view name, AudioBus& out) noexcept {

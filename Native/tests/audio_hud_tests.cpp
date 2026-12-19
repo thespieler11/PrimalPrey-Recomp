@@ -8117,6 +8117,74 @@ void testSessionDeployableLifecycle() {
           "lifecycle reset clears mine beep timer, detonation counters, and flashAlpha");
 }
 
+void testNonFiniteAndParseHardening() {
+    using namespace pp::audio;
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float posInf = std::numeric_limits<float>::infinity();
+    const float negInf = -posInf;
+
+    // AudioBusController: clamp01 fails closed on +/-inf and NaN, parseFloatToken rejects non-finite.
+    AudioBusController bus;
+    bus.setBusGain(AudioBus::Master, posInf);
+    check(bus.busGain(AudioBus::Master) == 0.0f,
+          "AudioBusController::setBusGain(+inf) fails closed to 0");
+    bus.setBusGain(AudioBus::Sfx, negInf);
+    check(bus.busGain(AudioBus::Sfx) == 0.0f,
+          "AudioBusController::setBusGain(-inf) fails closed to 0");
+    bus.setBusGain(AudioBus::Ui, nanVal);
+    check(bus.busGain(AudioBus::Ui) == 0.0f,
+          "AudioBusController::setBusGain(NaN) fails closed to 0");
+    bus.setDuckLevel(posInf);
+    check(bus.duckLevel() == 0.0f,
+          "AudioBusController::setDuckLevel(+inf) fails closed to 0");
+    bus.setBusGain(AudioBus::Master, 0.75f);
+    check(!bus.executeCommand("bus master inf") &&
+              !bus.executeCommand("bus master -inf") &&
+              !bus.executeCommand("bus master nan") &&
+              !bus.executeCommand("bus master 1e40") &&
+              std::fabs(bus.busGain(AudioBus::Master) - 0.75f) < 1e-6f,
+          "AudioBusController::executeCommand rejects inf/-inf/nan/overflow float tokens");
+
+    // SoftwareAudioMixer: non-finite gain/balance inputs never emit NaN/+inf/-inf or -1.0f DC.
+    AudioClip clip = makeConstClip("finite_tone", 44100, 4, 8192);
+    SoftwareAudioMixer mixer(44100);
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.baseGain = posInf;
+    mixer.play(clip, p);
+    std::vector<float> fbuf;
+    mixer.mixFloat(4, fbuf);
+    bool allFiniteFloat = (fbuf.size() == 8);
+    for (float s : fbuf) {
+        if (!std::isfinite(s)) allFiniteFloat = false;
+    }
+    check(allFiniteFloat,
+          "SoftwareAudioMixer::mixFloat emits only finite samples on +inf baseGain");
+    p.baseGain = nanVal;
+    mixer.play(clip, p);
+    std::vector<std::int16_t> ibuf;
+    mixer.mixInt16(4, ibuf);
+    check(ibuf.size() == 8 && ibuf[0] == 0 && ibuf[1] == 0,
+          "SoftwareAudioMixer::mixInt16 emits silence on NaN baseGain");
+
+    // SoundRuntime: strtod/strtol hardening rejects overflow and non-finite tokens.
+    SoundRuntime sr(mixer);
+    std::string msg;
+    check(!sr.executeConsoleCommand("sound error 99999999999999999999", &msg),
+          "SoundRuntime rejects overflowing sound error code");
+    check(!sr.executeConsoleCommand("set snd_3dresolution 99999999999999999999", &msg),
+          "SoundRuntime rejects overflowing snd_3dresolution");
+    check(!sr.executeConsoleCommand("sound master 1e300", &msg) &&
+              !sr.executeConsoleCommand("sound master inf", &msg) &&
+              !sr.executeConsoleCommand("sound master nan", &msg),
+          "SoundRuntime rejects non-finite/overflowing sound master gain");
+    check(sr.executeConsoleCommand("sound error 0", &msg),
+          "SoundRuntime accepts valid sound error 0");
+    check(sr.executeConsoleCommand("set snd_3dresolution 2", &msg) &&
+              sr.sound3DResolution() == 2,
+          "SoundRuntime accepts valid snd_3dresolution 2");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -8168,6 +8236,7 @@ int main(int argc, char** argv) {
         testPlayerMessageAttachmentAndEquipFrame();
         testSessionDeployablesAndReclaim();
         testSessionDeployableLifecycle();
+        testNonFiniteAndParseHardening();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
