@@ -13,6 +13,8 @@
 #include "core/equipment.hpp"
 #include "core/hunt.hpp"
 #include "core/playback.hpp"
+#include "core/saves.hpp"
+#include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "core/zone.hpp"
 
@@ -4710,7 +4712,13 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(sw.zoomed == 1);
 
         const auto qUseAfterLoad = pp::queryScopedWeaponCommand(sw, "usescope");
-        FR_REQUIRE(qUseAfterLoad.handled && !qUseAfterLoad.autoUnzoomed && qUseAfterLoad.value == 1);
+        FR_REQUIRE(qUseAfterLoad.handled && !qUseAfterLoad.autoUnzoomed &&
+                   qUseAfterLoad.fellThroughToBase && qUseAfterLoad.value == 0);
+        FR_REQUIRE(sw.zoomed == 0);
+        const auto qUseToggleOn = pp::queryScopedWeaponCommand(sw, "usescope");
+        FR_REQUIRE(qUseToggleOn.handled && !qUseToggleOn.autoUnzoomed &&
+                   qUseToggleOn.fellThroughToBase && qUseToggleOn.value == 1);
+        FR_REQUIRE(sw.zoomed == 1);
 
         // Unknown command still runs auto-unzoom for state 4.
         sw.actorState = pp::kEquipmentStateAutoUnzoomB;
@@ -4997,6 +5005,68 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::shouldResetPlayerToAction1(pp::kPlayerStateAction1));
         FR_REQUIRE(!pp::shouldResetPlayerToAction1(pp::kPlayerStateHurtLight));
         FR_REQUIRE(!pp::shouldResetPlayerToAction1(pp::kPlayerStateDeathDefault));
+    }
+
+    // 55. SDinosaur::vtable[43]/[44]/[47] and SClaimPortal::vtable[24].
+    {
+        // SDinosaur::vtable[43] anim event watcher reset on sequence change or rewind.
+        FR_REQUIRE(std::string_view(pp::kDinosaurAnimKeyFormat) == "Anim%s");
+        FR_REQUIRE(pp::kDinosaurAnimEventFrameReset == -1);
+        FR_REQUIRE(!pp::shouldResetDinosaurAnimEventFrame(2, 2, 12, 10));
+        FR_REQUIRE(pp::shouldResetDinosaurAnimEventFrame(2, 2, 3, 10)); // loop/rewind
+        FR_REQUIRE(pp::shouldResetDinosaurAnimEventFrame(4, 2, 5, 5));  // sequence change
+
+        // SDinosaur::vtable[44] anim state transition gate & record constants.
+        FR_REQUIRE(pp::kDinosaurAnimStateRecordSize == 0xcu);
+        FR_REQUIRE(pp::kDinosaurAnimFlagInterruptible == 0x8u);
+        FR_REQUIRE(pp::kDinosaurAnimIndexUnresolved == -1);
+        FR_REQUIRE(pp::kDinosaurAnimIndexMissing == -2);
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 1, false, false, true, 0u));
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 2, true, false, true, 0x8u));
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 2, false, true, false, 0u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, true, false, 0x8u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, true, true, 0u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, false, false, 0u));
+
+        // SDinosaur::vtable[47] 3x3 zone grid neighborhood scan.
+        FR_REQUIRE(pp::kDinosaurNeighborCellRadius == 1);
+        FR_REQUIRE(pp::kDinosaurNeighborCellGridSide == 3);
+        FR_REQUIRE(pp::kDinosaurNeighborCellCount == 9);
+
+        // SClaimPortal::vtable[24] two-phase claim/despawn state machine.
+        FR_REQUIRE_NEAR(pp::kClaimPortalAnimRate, 1.0f, 1e-6f);
+        FR_REQUIRE(pp::kClaimPortalAnimFlags == 0x10u);
+        std::int32_t portalPhase = 0;
+        FR_REQUIRE(pp::stepClaimPortal(true, portalPhase) == pp::ClaimPortalAction::Wait);
+        FR_REQUIRE(portalPhase == 0);
+        FR_REQUIRE(pp::stepClaimPortal(false, portalPhase) == pp::ClaimPortalAction::StartAnim);
+        FR_REQUIRE(portalPhase == 1);
+        FR_REQUIRE(pp::stepClaimPortal(true, portalPhase) == pp::ClaimPortalAction::Wait);
+        FR_REQUIRE(portalPhase == 1);
+        FR_REQUIRE(pp::stepClaimPortal(false, portalPhase) == pp::ClaimPortalAction::ClaimAndRemoveTarget);
+        FR_REQUIRE(portalPhase == 1);
+    }
+
+    // 56. SDEDinoBait::vtable[13] scatter constants, SDinosaur::vtable[34] tail,
+    //     sound distance cull thresholds (0x004C4AA9/0x004C59C0), and SGameConfig key table.
+    {
+        FR_REQUIRE_NEAR(pp::kDinoBaitScatterRange, 2.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::kDinoBaitGroundProbeY, 1000.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::kDinoBaitYawMaxDeg, 360.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::kDinoBaitScale, 1.0f, 1e-6f);
+
+        FR_REQUIRE_NEAR(pp::kDinosaurInitScaleBias, 0.5f, 1e-6f);
+        FR_REQUIRE(std::string_view(pp::kDinosaurAnimFallbackKey) == "Animxxx");
+
+        FR_REQUIRE_NEAR(pp::kSoundDistanceFallback, 10000.0f, 1e-6f);
+        FR_REQUIRE_NEAR(pp::kSoundCullDistance, 400.0f, 1e-6f);
+        FR_REQUIRE(!pp::shouldCullSoundByDistance(400.0f));
+        FR_REQUIRE(pp::shouldCullSoundByDistance(400.01f));
+        FR_REQUIRE(pp::shouldCullSoundByDistance(pp::kSoundDistanceFallback));
+
+        FR_REQUIRE(pp::kGameConfigKeys.size() == 11u);
+        FR_REQUIRE(pp::kGameConfigKeys.front() == "sys_data");
+        FR_REQUIRE(pp::kGameConfigKeys.back() == "game_mouse_sensitivity");
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

@@ -161,4 +161,15 @@ private:
 SoundSummary summarizeSoundReferences(const std::vector<SoundReference>& refs);
 const char* soundKeyFamilyName(SoundKeyFamily family) noexcept;
 
+// PrimalPrey.exe sound distance fallback & cull thresholds:
+//   - 0x004C4AA9 (0x004C4AD2 / 0x004C4B02): returns 10000.0f (0x005C1F78) when emitter
+//     is null or fails RTTI dynamic_cast (0x5fc138 -> 0x5fc158).
+//   - 0x004C59C0 (0x004C5A0C): skips sound playback early when distance > 400.0f (0x005C1634).
+inline constexpr float kSoundDistanceFallback = 10000.0f;
+inline constexpr float kSoundCullDistance = 400.0f;
+
+inline constexpr bool shouldCullSoundByDistance(float distance) noexcept {
+    return distance > kSoundCullDistance;
+}
+
 } // namespace pp

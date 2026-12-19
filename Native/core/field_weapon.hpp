@@ -302,7 +302,10 @@ inline constexpr float kTranqRifleInitOffset3C = -4.0f;
 //   2. "zoomed"  -> returns [this+0x1a0] (before auto-unzoom)
 //   3. Auto-unzoom: if [this+0x80] == 3 or 4, forces [this+0x1a0] = 0
 //   4. "loadscope" -> sets [this+0x198] = 1, returns 1
-//   5. "usescope"  -> returns 0 if [this+0x198] == 0, else 1 (tail past 0x465185 pending dump)
+//   5. "usescope"  -> returns 0 immediately if [this+0x198] == 0; else toggles
+//                     [this+0x1a0] (1 -> 0, otherwise -> 1) and falls through to
+//                     base equipment vtable[2] (0x461156)
+//                     (0x00463F9B..0x0046403F, 0x00465168..0x0046520C, 0x00466DAB..0x00466E4F)
 struct ScopedWeaponState {
     std::int16_t actorState = 0;   // [this+0x80]
     std::int32_t scopeLoaded = 0;  // [this+0x198]
@@ -313,6 +316,7 @@ struct ScopedWeaponState {
 struct ScopedWeaponQueryResult {
     bool handled = false;
     bool autoUnzoomed = false;
+    bool fellThroughToBase = false;
     std::int32_t value = 0;
 };
 
@@ -341,8 +345,15 @@ inline ScopedWeaponQueryResult queryScopedWeaponCommand(ScopedWeaponState& state
         return out;
     }
     if (cmd == "usescope") {
+        if (state.scopeLoaded == 0) {
+            out.handled = true;
+            out.value = 0;
+            return out;
+        }
+        state.zoomed = (state.zoomed == 1) ? 0 : 1;
         out.handled = true;
-        out.value = (state.scopeLoaded == 0) ? 0 : 1;
+        out.fellThroughToBase = true;
+        out.value = state.zoomed;
         return out;
     }
     return out;
@@ -386,6 +397,15 @@ inline bool reclaimSingleSlotEquipment(std::int32_t& countField16C,
 //   - vtable[6] returns [this+0x16c] directly.
 inline constexpr std::uint32_t kDinoBaitActorStructSize = 0x1f8u;
 inline constexpr const char* kDinoBaitClassTag = "SDEDinoBait";
+// SDEDinoBait::vtable[13] spawn scatter & grounding constants (0x00441B95..0x00441C75):
+//   - X/Z random scatter in [0, 2.0f] via 0x42c8e0(0.0, 2.0) (0x40000000 @ 0x00441B95, 0x00441BB0)
+//   - Terrain height probe origin Y = 1000.0f (0x447a0000 @ 0x00441C02)
+//   - Random yaw in [0, 360.0f] via 0x42c8c0(0.0, 360.0) (0x40768000 @ 0x00441C4B)
+//   - Initial actor scale = 1.0f (0x3f800000 @ 0x00441C75)
+inline constexpr float kDinoBaitScatterRange = 2.0f;
+inline constexpr float kDinoBaitGroundProbeY = 1000.0f;
+inline constexpr float kDinoBaitYawMaxDeg = 360.0f;
+inline constexpr float kDinoBaitScale = 1.0f;
 
 inline constexpr std::int32_t dinoBaitSlotIndexForRemainingCount(std::int32_t remainingCount) noexcept {
     if (remainingCount <= 0 || remainingCount > static_cast<std::int32_t>(kDinoBaitMaxCount)) {

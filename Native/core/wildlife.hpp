@@ -282,6 +282,26 @@ inline constexpr float stepDinosaurTerrainPitch(float currentPitch,
     return currentPitch;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[44] (0x0044F3EA..0x0044F554, vt=0x005C1EA4):
+//   Each state record at [this+0x23c + state*0xc] is 12 bytes (0xc).
+inline constexpr std::uint32_t kDinosaurAnimStateRecordSize = 0xcu;
+
+// PrimalPrey.exe SDinosaur::vtable[47] (0x00450BCB..0x00450C88, vt=0x005C1EA4):
+//   Scans a 3x3 zone grid neighborhood (dx in [-1, 1], dz in [-1, 1]) around the dinosaur's cell.
+inline constexpr std::int32_t kDinosaurNeighborCellRadius = 1;
+inline constexpr std::int32_t kDinosaurNeighborCellGridSide = (kDinosaurNeighborCellRadius * 2) + 1;
+inline constexpr std::int32_t kDinosaurNeighborCellCount =
+    kDinosaurNeighborCellGridSide * kDinosaurNeighborCellGridSide;
+
+// PrimalPrey.exe SDinosaur::vtable[34] tail (0x004493DB..0x00449522, vt=0x005C1EA4):
+//   - Species IDs stored at [this+0x1c4] match pp::DinosaurSpecies in core/dino_placements.hpp:
+//       Troodon=6 (0x005F2834), Triceratops=7 (0x005F283C), Quetzalcoatlus=8 (0x005F2848),
+//       Lambeosaurus=9 (0x005F2858), TRex=10 (0x005F2868), fallback=0 (0x004494AC).
+//   - Init scale/blend parameter = 0.5f (0x3f000000 @ 0x004494D9).
+//   - Fallback animation lookup key = "Animxxx" (0x005F2870 @ 0x00449522).
+inline constexpr float kDinosaurInitScaleBias = 0.5f;
+inline constexpr const char* kDinosaurAnimFallbackKey = "Animxxx";
+
 // PrimalPrey.exe SDinosaur::vtable[40]/[41] (0x0044ECCD/0x0044ECE8, vt=0x005C1EA4):
 //   - vtable[40] returns [this+0x384] (HitPoints loaded in vtable[36] at 0x00449C36..0x00449C51).
 //   - vtable[41] returns [this+0x380].

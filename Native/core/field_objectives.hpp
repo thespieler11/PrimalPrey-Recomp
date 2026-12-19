@@ -1314,4 +1314,34 @@ inline void applyTrophyRoomInitParams(std::int32_t behaviorField4,
     outField74 = 0;
 }
 
+// ---------------------------------------------------------------------------
+// PrimalPrey.exe SClaimPortal::vtable[24] (0x00425727..0x0042585E, vt=0x005C15A8)
+//   Two-phase claim portal tick:
+//   - If the portal animation is still playing (0x518750 != 0): Wait.
+//   - Else if phase ([this+0x1b0]) == 0: trigger portal anim
+//       (rate = 1.0f / 0x3f800000, flags = 0x10, loop = 1) and set phase = 1.
+//   - Else (phase != 0): claim & remove the linked target actor ([this+0x1ac])
+//       and its attached child actors.
+// ---------------------------------------------------------------------------
+inline constexpr float kClaimPortalAnimRate = 1.0f;          // 0x3f800000 @ 0x0042576E
+inline constexpr std::uint32_t kClaimPortalAnimFlags = 0x10u; // @ 0x0042576C
+
+enum class ClaimPortalAction : std::uint8_t {
+    Wait = 0,
+    StartAnim = 1,
+    ClaimAndRemoveTarget = 2,
+};
+
+inline constexpr ClaimPortalAction stepClaimPortal(bool animPlaying,
+                                                   std::int32_t& phase1B0) noexcept {
+    if (animPlaying) {
+        return ClaimPortalAction::Wait;
+    }
+    if (phase1B0 == 0) {
+        phase1B0 = 1;
+        return ClaimPortalAction::StartAnim;
+    }
+    return ClaimPortalAction::ClaimAndRemoveTarget;
+}
+
 } // namespace pp

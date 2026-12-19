@@ -10,6 +10,21 @@
 namespace pp {
 
 inline constexpr std::size_t kMaxSaveInputBytes = 1024u * 1024u;
+
+// PrimalPrey.exe SGameConfig key table (0x005F4E34..0x005F4E5F).
+inline constexpr std::array<std::string_view, 11> kGameConfigKeys = {
+    "sys_data",
+    "sys_exec",
+    "sys_ui",
+    "last_episode",
+    "last_mission",
+    "last_hunter",
+    "ambient_animals",
+    "game_res_width",
+    "game_res_height",
+    "game_default_quality",
+    "game_mouse_sensitivity",
+};
 enum class ScriptKind { blank, comment, set, bind, layout, unknown };
 struct ScriptToken { std::string text; bool quoted = false; };
 struct ScriptEntry {

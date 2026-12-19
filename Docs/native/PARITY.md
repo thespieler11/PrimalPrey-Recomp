@@ -1,5 +1,27 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Fix `"usescope"` toggle/fallthrough; port `SDEDinoBait::vtable[13]` scatter, `SDinosaur::vtable[34]/[44]/[47]`, `SClaimPortal::vtable[24]`, sound cull thresholds, and `SGameConfig` key table)
+- **Added / Fixed:**
+  - `Native/core/field_weapon.hpp`:
+    - Fixed `queryScopedWeaponCommand` `"usescope"` (`0x00463F9B..0x0046403F`, `0x00465168..0x0046520C`, `0x00466DAB..0x00466E4F`): returns `0` immediately when `[this+0x198] == 0`; otherwise toggles `[this+0x1a0]` (`1 -> 0`, else `1`) and sets `fellThroughToBase = true` (`0x461156`).
+    - Added `SDEDinoBait::vtable[13]` spawn scatter & grounding constants (`0x00441B95..0x00441C75`): `kDinoBaitScatterRange = 2.0f`, `kDinoBaitGroundProbeY = 1000.0f`, `kDinoBaitYawMaxDeg = 360.0f`, `kDinoBaitScale = 1.0f`.
+  - `Native/core/wildlife.hpp`:
+    - `kDinosaurAnimStateRecordSize = 0xcu` (`SDinosaur::vtable[44]`, `0x0044F3EA..0x0044F554`, `vt=0x005C1EA4`).
+    - `kDinosaurNeighborCellRadius = 1`, `kDinosaurNeighborCellGridSide = 3`, `kDinosaurNeighborCellCount = 9` (`SDinosaur::vtable[47]`, `0x00450BCB..0x00450C88`, `vt=0x005C1EA4`).
+    - `SDinosaur::vtable[34]` tail (`0x004493DB..0x00449522`): `kDinosaurInitScaleBias = 0.5f` (`0x3f000000`), `kDinosaurAnimFallbackKey = "Animxxx"` (`0x005F2870`); species IDs `Troodon=6`, `Triceratops=7`, `Quetzalcoatlus=8`, `Lambeosaurus=9`, `TRex=10`, fallback `0` verified matching `pp::DinosaurSpecies`.
+  - `Native/core/field_objectives.hpp`:
+    - `SClaimPortal::vtable[24]` (`0x00425727..0x0042585E`, `vt=0x005C15A8`): `kClaimPortalAnimRate = 1.0f`, `kClaimPortalAnimFlags = 0x10u`, `ClaimPortalAction`, `stepClaimPortal`.
+  - `Native/core/sound_refs.hpp`:
+    - Sound distance fallback & cull thresholds: `kSoundDistanceFallback = 10000.0f` (`0x004C4AD2`/`0x004C4B02`), `kSoundCullDistance = 400.0f` (`0x004C5A0C`), `shouldCullSoundByDistance`.
+  - `Native/core/saves.hpp`:
+    - `kGameConfigKeys` (`0x005F4E34..0x005F4E5F`): all 11 config keys (`sys_data` .. `game_mouse_sensitivity`).
+  - `Native/tests/field_runtime_tests.cpp`: updated `"usescope"` test for real toggle/fallthrough and added blocks 55 and 56.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Pending-changes check: `2922` (`x64 Release build`, `Exit=0`, `21.6s`), `2923` (`x64 Release test`, `Exit=0`, `22.47s`, **79/79 (100%)** excl. `installed_assets`, `boundary_render_synthetic` `45/45`).
+  - Full chunk: `2924` (`x64 Release build`, `Exit=0`, `30.21s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`), `2925` (`x64 Release test`, `Exit=0`, `22.03s`, **79/79 (100%)** excl. `installed_assets`, `boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2926` (`Win32 Release build`, `Exit=0`, `12.46s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`), `2927` (`Win32 Release test`, `Exit=0`, `3.11s`, **77/77 (100%)** excl. `installed_assets`).
+- **Still pending (placeholders):** `SDEDinoBait::vtable[13]` count decrement & spawn physics tail past `0x00441C7A`, recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants, `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire opt-in 10 Hz `SDinosaur::vtable[24]` tick gate; port `SDinosaur::vtable[8]/[40]/[41]` and `SPlayer::vtable[11]/[24]` rules)
 - **Added / Wired:**
   - `Native/core/wildlife.hpp`:
