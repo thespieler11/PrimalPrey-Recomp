@@ -198,8 +198,11 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
 
     // Tick armed stasis mine periodic beep cue ("ws-mine-beep", VA 0x005F21A8)
     // emitted from the mine's deployed 3D world position.
-    if (stasisMine_.handle != 0u && playerAlive && dtSec > 0.0) {
-        stasisMineBeepTimerSec_ += static_cast<float>(dtSec);
+    if (stasisMine_.handle != 0u && playerAlive && std::isfinite(dtSec) && dtSec > 0.0) {
+        const float dtF = static_cast<float>(dtSec);
+        if (std::isfinite(dtF)) {
+            stasisMineBeepTimerSec_ += dtF;
+        }
         if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {
             stasisMineBeepTimerSec_ -= kStasisMineBeepIntervalSec;
             if (stasisMineBeepTimerSec_ >= kStasisMineBeepIntervalSec) {

@@ -8342,6 +8342,105 @@ void testNonFiniteAndParseHardening() {
         check(weather.currentGainScale() == beforeScale,
               "WeatherAudioController::updateElementCount ignores +inf gainScale");
     }
+
+    // computeListenerFromHud sanitizes non-finite position, eyeHeight, and yaw.
+    {
+        pp::hud::HudSnapshot snap{};
+        snap.viewerX = nanVal;
+        snap.viewerZ = posInf;
+        snap.viewerYawDeg = nanVal;
+        const auto listener = pp::audio::computeListenerFromHud(snap, negInf);
+        check(listener.position.x == 0.0f && listener.position.y == 0.0f &&
+                  listener.position.z == 0.0f,
+              "computeListenerFromHud sanitizes non-finite position and eyeHeight");
+        check(std::isfinite(listener.forward.x) && std::isfinite(listener.forward.z) &&
+                  std::isfinite(listener.right.x) && std::isfinite(listener.right.z),
+              "computeListenerFromHud sanitizes non-finite yaw");
+    }
+
+    // stepPlayerEquipAnimationFrame avoids signed overflow at INT_MAX.
+    {
+        const auto step = pp::audio::stepPlayerEquipAnimationFrame(
+            0, true, std::numeric_limits<int>::max(), 10);
+        check(!step.valid && step.nextFrame == std::numeric_limits<int>::max(),
+              "stepPlayerEquipAnimationFrame handles INT_MAX without overflow");
+    }
+
+    // dispatchCallBoxEvents, WeaponLoopController, and dispatchPlayerSoundSlots
+    // clamp non-finite gainScale/gain to 0.
+    {
+        pp::audio::AudioBank bank;
+        pp::audio::AudioClip clip{};
+        clip.stem = "ws-railgun-loop";
+        clip.sampleRate = 44100;
+        clip.pcm = {1000, -1000, 1000, -1000};
+        bank.addClip(clip);
+        pp::audio::AudioClip roarClip{};
+        roarClip.stem = "test-roar";
+        roarClip.sampleRate = 44100;
+        roarClip.pcm = {1000, -1000};
+        bank.addClip(roarClip);
+        pp::audio::AudioClip painClip{};
+        painClip.stem = "player-pain01";
+        painClip.sampleRate = 44100;
+        painClip.pcm = {1000, -1000};
+        bank.addClip(painClip);
+
+        pp::audio::AudioCueTable cues;
+        cues.bind(pp::audio::kWeaponCueRailgunLoop, "ws-railgun-loop");
+        cues.bind(pp::audio::kPlayerCuePain, "player-pain01");
+        pp::audio::SoftwareAudioMixer mixer(44100);
+        pp::audio::ListenerState listener{};
+
+        pp::audio::WeaponLoopController loop;
+        const bool started = loop.update(mixer, bank, cues, "railgun", listener, posInf);
+        check(started && loop.effectiveGain() == 0.0f,
+              "WeaponLoopController::update clamps +inf gainScale to 0");
+        const bool updated = loop.updateGain(mixer, listener, posInf);
+        check(updated && loop.effectiveGain() == 0.0f,
+              "WeaponLoopController::updateGain clamps +inf gainScale to 0");
+
+        pp::audio::VoiceHandle activeLoop = pp::audio::kInvalidVoice;
+        std::vector<pp::hud::CallBoxAudioEvent> events;
+        pp::hud::CallBoxAudioEvent ev{};
+        ev.kind = pp::hud::CallBoxAudioEventKind::Roar;
+        ev.stem = "test-roar";
+        ev.lureRangeMeters = posInf;
+        events.push_back(ev);
+        const auto cbRes = pp::audio::dispatchCallBoxEvents(
+            mixer, bank, cues, events, listener, activeLoop, posInf);
+        check(cbRes.size() == 1 && cbRes[0].ok() && cbRes[0].gains.leftGain == 0.0f &&
+                  cbRes[0].gains.rightGain == 0.0f,
+              "dispatchCallBoxEvents clamps +inf gainScale and ignores +inf lureRangeMeters");
+
+        const auto playerRes = pp::audio::dispatchPlayerSoundSlots(
+            mixer, bank, cues, {pp::audio::PlayerSoundSlot::Pain1}, listener, posInf);
+        check(playerRes.size() == 1 && playerRes[0].ok() &&
+                  playerRes[0].gains.leftGain == 0.0f &&
+                  playerRes[0].gains.rightGain == 0.0f,
+              "dispatchPlayerSoundSlots clamps +inf gain to 0");
+    }
+
+    // AudioHudSession::step ignores non-finite and float-overflowing dtSec for stasis mine beep.
+    {
+        pp::audio::SoftwareAudioMixer sessionMixer(44100);
+        pp::audio::AudioHudSession session(sessionMixer);
+        pp::audio::AudioClip beepClip{};
+        beepClip.stem = "ws-mine-beep";
+        beepClip.sampleRate = 44100;
+        beepClip.pcm = {1000, -1000};
+        session.sound().bank().addClip(beepClip);
+        session.sound().cues().bind(pp::audio::kWeaponCueMineBeep, "ws-mine-beep");
+        session.deployStasisMine(static_cast<std::uintptr_t>(0x1234));
+        const std::size_t beepsBefore = session.stats().stasisMineBeeps;
+
+        pp::hud::HudSnapshot snap{};
+        snap.vitals.health = 100.0f;
+        session.step(snap, posInf);
+        session.step(snap, 1e300);
+        check(session.stats().stasisMineBeeps == beepsBefore,
+              "AudioHudSession::step ignores +inf and float-overflowing dtSec for mine beep");
+    }
 }
 
 int main(int argc, char** argv) {

@@ -202,12 +202,16 @@ std::size_t bindCorpusResidualSoundCues(AudioCueTable& cues, const AudioBank& ba
 
 ListenerState computeListenerFromHud(const pp::hud::HudSnapshot& snapshot,
                                      float eyeHeight) noexcept {
-    const float yawRad = pp::hud::normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;
+    const float safeYaw = std::isfinite(snapshot.viewerYawDeg) ? snapshot.viewerYawDeg : 0.0f;
+    const float safeX = std::isfinite(snapshot.viewerX) ? snapshot.viewerX : 0.0f;
+    const float safeY = std::isfinite(eyeHeight) ? eyeHeight : 0.0f;
+    const float safeZ = std::isfinite(snapshot.viewerZ) ? snapshot.viewerZ : 0.0f;
+    const float yawRad = pp::hud::normalizeAngleDeg(safeYaw) * kDegToRad;
     const float sinY = std::sin(yawRad);
     const float cosY = std::cos(yawRad);
 
     ListenerState listener{};
-    listener.position = Vec3{snapshot.viewerX, eyeHeight, snapshot.viewerZ};
+    listener.position = Vec3{safeX, safeY, safeZ};
     // +Z = North (0 deg), +X = East (90 deg), clockwise.
     listener.forward = Vec3{sinY, 0.0f, cosY};
     listener.right = Vec3{cosY, 0.0f, -sinY};
@@ -425,7 +429,8 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
     float gainScale) {
     std::vector<CuePlayResult> results;
     results.reserve(events.size());
-    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+    const float clampedScale =
+        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
 
     for (const auto& ev : events) {
         switch (ev.kind) {
@@ -460,7 +465,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
             }
             case pp::hud::CallBoxAudioEventKind::Roar: {
                 SpatialSoundParams params = makeNonPositionalParams(listener.position, 1.0f * clampedScale);
-                if (ev.lureRangeMeters > 0.0f) {
+                if (std::isfinite(ev.lureRangeMeters) && ev.lureRangeMeters > 0.0f) {
                     params.maxDistance = ev.lureRangeMeters;
                 }
                 CuePlayResult res = playCueOrStem(
@@ -582,7 +587,8 @@ bool WeaponLoopController::update(IAudioBackend& backend,
                                   float gainScale,
                                   IAudioBackend* liveTarget) {
     const std::string_view desiredCue = weaponIdleLoopCueForName(activeWeaponName);
-    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+    const float clampedScale =
+        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
 
     if (activeVoice_ != kInvalidVoice && !backend.isPlaying(activeVoice_)) {
         activeVoice_ = kInvalidVoice;
@@ -635,7 +641,8 @@ bool WeaponLoopController::updateGain(IAudioBackend& backend,
         effectiveGain_ = 0.0f;
         return false;
     }
-    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+    const float clampedScale =
+        (std::isfinite(gainScale) && gainScale > 0.0f) ? gainScale : 0.0f;
     SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
     params.loop = true;
     effectiveGain_ = params.baseGain;
@@ -808,7 +815,8 @@ std::vector<CuePlayResult> dispatchPlayerSoundSlots(
     float gain) {
     std::vector<CuePlayResult> results;
     results.reserve(slots.size());
-    const float clampedGain = gain > 0.0f ? gain : 0.0f;
+    const float clampedGain =
+        (std::isfinite(gain) && gain > 0.0f) ? gain : 0.0f;
     for (const PlayerSoundSlot slot : slots) {
         const std::string_view cueId = playerSoundSlotCueId(slot);
         if (cueId.empty()) {
@@ -878,15 +886,15 @@ PlayerEquipFrameStep stepPlayerEquipAnimationFrame(int activeEquipIndex,
         step.nextFrame = currentFrame;
         return step;
     }
-    const int candidate = currentFrame + 1;
+    const long long candidate = static_cast<long long>(currentFrame) + 1;
     // 0x004B554A..0x004B556F: requires 0 < candidate <= frameCount; wraps at == frameCount
-    if (candidate > 0 && candidate <= frameCount) {
+    if (candidate > 0 && candidate <= static_cast<long long>(frameCount)) {
         step.valid = true;
-        if (candidate == frameCount) {
+        if (candidate == static_cast<long long>(frameCount)) {
             step.nextFrame = 0;
             step.wrapped = true;
         } else {
-            step.nextFrame = candidate;
+            step.nextFrame = static_cast<int>(candidate);
             step.wrapped = false;
         }
     } else {

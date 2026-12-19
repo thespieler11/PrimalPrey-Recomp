@@ -2427,3 +2427,17 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 135)
 - Build `2615` (`Run-AudioHud.ps1 -Action build -Num 2615`): built Release x64 targets cleanly (`Exit=0`, `3.93s`). (Build `2614` failed to compile due to block-scoped test locals and getter name `currentGainScale()`; fixed in `2615`.)
 - Full CTest `2616` (no filter, 82 tests): `82/82` passed (`100%`, `21.46 sec`, `Exit=0`).
+
+## Implemented (Turn 136)
+- `Native/audio/audio_hud_session.cpp`:
+  - Guarded `AudioHudSession::step()` stasis mine beep timer against non-finite `dtSec` and `float`-overflowing finite `dtSec` (e.g., `1e300`).
+- `Native/audio/hud_audio_bridge.cpp`:
+  - Sanitized non-finite `viewerX`, `viewerZ`, `eyeHeight`, and `viewerYawDeg` in `computeListenerFromHud()`.
+  - Clamped non-finite `gainScale`/`gain` to `0.0f` in `dispatchCallBoxEvents()`, `WeaponLoopController::update()`, `WeaponLoopController::updateGain()`, and `dispatchPlayerSoundSlots()`, and guarded `ev.lureRangeMeters` against non-finite values.
+  - Widened `currentFrame + 1` to `long long` in `stepPlayerEquipAnimationFrame()` to eliminate signed integer overflow UB at `INT_MAX`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testNonFiniteAndParseHardening()` with unit checks for `computeListenerFromHud`, `stepPlayerEquipAnimationFrame(INT_MAX)`, `WeaponLoopController::update`/`updateGain`, `dispatchCallBoxEvents`, `dispatchPlayerSoundSlots`, and `AudioHudSession::step` mine beep timer.
+
+## Verification (Turn 136)
+- Build `2622` (`Run-AudioHud.ps1 -Action build -Num 2622`): built Release x64 targets cleanly (`Exit=0`, `3.92s`). (Builds `2620`–`2621` failed due to test-only variable names, `int16_t` PCM initializer, `AudioHudSession` ctor arg, and `SpatialGainResult` field names; fixed in `2622`.)
+- Full CTest `2623` (no filter, 82 tests): `82/82` passed (`100%`, `21.30 sec`, `Exit=0`).
