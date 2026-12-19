@@ -183,8 +183,7 @@ public:
 
         std::map<std::string, std::int32_t> maxWeight;
         for (const auto& t : trophies) {
-            const std::string key =
-                hasNonWhitespace(t.species) ? toLowerKey(t.species) : std::string("unknown");
+            const std::string key = speciesKeyOrUnknown(t.species);
             auto it = maxWeight.find(key);
             if (it == maxWeight.end() || t.weight > it->second) {
                 maxWeight[key] = t.weight;
@@ -194,13 +193,14 @@ public:
         std::map<std::string, bool> bestClaimed;
         for (std::size_t i = 0; i < trophies.size(); ++i) {
             const auto& t = trophies[i];
-            const std::string key =
-                hasNonWhitespace(t.species) ? toLowerKey(t.species) : std::string("unknown");
+            const std::string key = speciesKeyOrUnknown(t.species);
+            const std::string displaySpecies =
+                hasNonWhitespace(t.species) ? t.species : std::string("Unknown");
 
             TrophyRoomSign sign;
             sign.slotIndex = i;
             sign.signAssetKey = "ssm:trophy_sign_" + key;
-            sign.actorName = "Trophy-" + t.species + "-" + std::to_string(i);
+            sign.actorName = "Trophy-" + displaySpecies + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
             sign.sexLabel = !hasNonWhitespace(t.sex) ? "unknown" : t.sex;
@@ -693,6 +693,10 @@ public:
     }
 
 private:
+    static std::string speciesKeyOrUnknown(std::string_view species) {
+        return hasNonWhitespace(species) ? toLowerKey(species) : std::string("unknown");
+    }
+
     static void accumulateWeightStats(TrophyWeightStats& stats, std::int32_t weight) noexcept {
         if (stats.count == 0u) {
             stats.minWeight = weight;
@@ -726,10 +730,7 @@ private:
             accumulateWeightStats(bucket.stats, sign.trophy.weight);
             if (!bucket.heaviest || sign.trophy.weight > bucket.heaviest->trophy.weight) {
                 bucket.heaviest = &sign;
-                const std::string spKey = hasNonWhitespace(sign.trophy.species)
-                                              ? toLowerKey(sign.trophy.species)
-                                              : std::string("unknown");
-                bucket.signAssetKey = "ssm:trophy_sign_" + spKey;
+                bucket.signAssetKey = "ssm:trophy_sign_" + speciesKeyOrUnknown(sign.trophy.species);
             }
             if (!bucket.lightest || sign.trophy.weight < bucket.lightest->trophy.weight) {
                 bucket.lightest = &sign;
@@ -765,8 +766,8 @@ private:
             });
         } else if (order == TrophySortOrder::SpeciesAscending) {
             std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
-                const std::string ka = toLowerKey(a->trophy.species);
-                const std::string kb = toLowerKey(b->trophy.species);
+                const std::string ka = speciesKeyOrUnknown(a->trophy.species);
+                const std::string kb = speciesKeyOrUnknown(b->trophy.species);
                 if (ka != kb) return ka < kb;
                 if (a->trophy.weight != b->trophy.weight) return a->trophy.weight > b->trophy.weight;
                 return a->slotIndex < b->slotIndex;

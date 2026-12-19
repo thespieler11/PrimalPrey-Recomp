@@ -272,7 +272,7 @@ struct CareerCatalog {
             StoreItem item;
             item.kind = StoreItem::Kind::Weapon;
             item.id = p.id;
-            item.displayName = p.ui.displayName;
+            item.displayName = hasNonWhitespace(p.ui.displayName) ? p.ui.displayName : p.id;
             item.description = p.ui.description;
             item.price = p.ui.price;
             item.uiRangeBar = p.ui.uiRangeBar;

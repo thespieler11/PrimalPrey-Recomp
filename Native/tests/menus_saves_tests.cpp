@@ -128,7 +128,7 @@ void testSandboxSafety() {
                 "mixed-slash trailing GameVault path must fail");
 
     ScopedTempDir tmp("safety");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     pp::require(root.valid(), "temp sandbox root must be valid");
     expectThrow([&] { root.resolveChild("../escape.txt"); }, "escape via resolveChild must fail");
 }
@@ -1960,7 +1960,7 @@ void testMenuControllerAndSettings() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("controller_settings");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText =
@@ -2141,7 +2141,7 @@ void testStoreAssetsAndTrophyRoomController() {
 
     // 3) MenuController Trophy Room sorting & filtering actions.
     ScopedTempDir tmp("trophy_controller");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText = "object Mission\n{\n}\n";
@@ -2196,7 +2196,7 @@ void testMenuControllerEdgeCasesAndStoreDiagnostics() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("controller_edges");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText =
@@ -2359,7 +2359,7 @@ void testDinopediaFilterAndSessionBridge() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("dinopedia_bridge");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText =
@@ -2488,7 +2488,7 @@ void testFlowTraceAndResetFilters() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("flow_trace_filters");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText = "object Mission\n{\n}\n";
@@ -2598,7 +2598,7 @@ void testStoreTraceAndScreenEdgeCases() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("store_trace_vm_edges");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     // Contract with no display name, no description, no timeOfDay.
@@ -2728,7 +2728,7 @@ void testHunterDirectTracingAndSettingsRoundTrip() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("hunter_trace_settings");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     const std::string missionsText =
@@ -2904,7 +2904,7 @@ void testTrophyExportAndMultiWordSpeciesPersistence() {
 
     // 4) saveProfileState / loadProfileState round-trip with multi-word species names.
     ScopedTempDir tmp("multiword_species_save");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     HunterProfileState hunter;
@@ -2958,7 +2958,7 @@ void testProfileAdapterAndSandboxEdgeCases() {
                 "upsertSetInt updates last duplicate key");
 
     ScopedTempDir tmp("adapter_edges");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     // 2) Negative trophy_count and out-of-range episode ranks.
@@ -3459,7 +3459,7 @@ void testProfileAdapterRoundTripAndSaturation() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("adapter_roundtrip_sat");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     // 1) Credits and totalEarned outside int32 range saturate instead of wrapping.
@@ -3546,7 +3546,7 @@ void testMenuControllerAllScreensWithoutProfile() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("no_profile_all_screens");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     CareerCatalog catalog;
@@ -3854,7 +3854,7 @@ void testCareerAndAdapterWhitespaceEdgeCases() {
 
     // 6) loadProfileState falls back to directory hunterName when hunter_name is whitespace-only.
     ScopedTempDir tmp("ws_profile_adapter");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     store.createProfile("RealHunter");
     pp::SaveScript prefs;
@@ -3879,7 +3879,7 @@ void testMenuControllerWhitespaceEdgeCases() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("controller_ws_edges");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     const auto catalog = CareerCatalog::build(
         pp::parseMissionScript("object Mission\n{\n}\n"),
@@ -4091,7 +4091,7 @@ void testScreenModelsWhitespaceAndCorruptTrophies() {
 
     // 7) SandboxProfileStore missing/truncated/corrupted trophies.txt while DinoPrefs.txt is valid.
     ScopedTempDir tmp("corrupt_trophies_synth");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     HunterProfileState saved;
@@ -4177,7 +4177,7 @@ void testSandboxAndStoreAssetsWhitespaceAndCorruptEp() {
 
     // 5) SandboxProfileStore missing / invalid-token / multi-line ep*.dat with valid DinoPrefs.txt.
     ScopedTempDir tmp("corrupt_ep_synth");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     HunterProfileState saved;
@@ -4209,7 +4209,7 @@ void testProfilesStrayEntriesAndEpisodeBasenames() {
 
     // 1) Stray non-directory files in profiles/ and empty vs populated deleteProfile.
     ScopedTempDir tmp("profiles_stray_synth");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     pp::require(store.listProfiles().empty(), "profiles stray: missing profiles dir returns empty");
@@ -4335,7 +4335,7 @@ void testSandboxValidateComponentAndAtomicWrite() {
 
     // 4) writeTextFileAtomic replacing an existing file with CRLF content.
     ScopedTempDir tmp("atomic_write_synth");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const auto filePath = root.resolveNested({"sub", "notes.txt"});
     root.writeTextFileAtomic(filePath, "first line\n");
     pp::require(root.readTextFile(filePath) == "first line\n",
@@ -4403,7 +4403,7 @@ void testSandboxSizeLimitsAndSerializationBounds() {
     using namespace pp::profile;
 
     ScopedTempDir tmp("size_limits");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const auto target = root.resolveChild("max_save.txt");
     const auto tmpSibling = root.resolveChild("max_save.txt.tmp");
 
@@ -7328,7 +7328,7 @@ void testMenuControllerControlsAndSettingsHelpers() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("ctrl_settings_helpers");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog cat;
     MenuController ctrl(store, cat);
@@ -7399,7 +7399,7 @@ void testMenuControllerSetSettingIntAndSettingsDispatch() {
     using namespace pp::profile;
 
     ScopedTempDir tmp("set_int_dispatch");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog catalog;
     MenuController ctrl(store, catalog);
@@ -8168,7 +8168,7 @@ void testMenuControllerLayoutDirectives() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("controller_layouts");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog catalog;
     ScreenFlowTrace trace;
@@ -10511,7 +10511,7 @@ void testProfileDiffAndEpisodeMarkerControllerActions() {
 
     // 3) Sandboxed diffProfiles + MenuController helpers & dispatch actions.
     ScopedTempDir tmp("profile_diff_actions");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     saveProfileState(store, a, true);
@@ -10599,7 +10599,7 @@ void testProfileBackupsAndControllerActions() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("profile_backups");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const SandboxProfileStore store(root);
 
     // Empty store returns empty backup list.
@@ -10742,7 +10742,7 @@ void testProfileBackupCopyRenameAndDiff() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("profile_backup_ops");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const SandboxProfileStore store(root);
 
     // Missing source returns false.
@@ -10912,7 +10912,7 @@ void testProfileBackupSummariesAndPairDiff() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("profile_backup_summaries_pair_diff");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
 
     // 1) Missing backup summary returns exists=false, valid=false.
@@ -11054,7 +11054,7 @@ void testConfigBackupSummariesAndPairDiff() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("cfg_backup_sum_pair_diff");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     const CareerCatalog emptyCat =
         CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
@@ -11167,7 +11167,7 @@ void testConfigBackupListSummariesAndDefaultsDiff() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("cfg_backup_list_defaults");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     const CareerCatalog emptyCat =
         CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
@@ -11252,7 +11252,7 @@ void testConfigSummaryAndToggleSettingBoolAction() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("cfg_summary_toggle_bool");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog catalog;
     MenuController ctrl(store, catalog);
@@ -11356,7 +11356,7 @@ void testProfileSummaryLoadersAndActiveSummary() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("profile_summary_loaders");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog catalog;
     MenuController ctrl(store, catalog);
@@ -11600,7 +11600,7 @@ void testActiveUnsavedDiffAndLoadConfig() {
     catalog.weapons.push_back(rifle);
 
     ScopedTempDir tmp("active_unsaved_and_load_cfg");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const SandboxProfileStore store(root);
     MenuController ctrl(store, catalog);
 
@@ -12764,7 +12764,7 @@ void testTrophyRoomLightestAndRecent() {
     using pp::ui::TrophyRoomGallery;
 
     ScopedTempDir tmp("tr_light_recent");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog catalog;
     MenuController ctrl(store, catalog);
@@ -12909,7 +12909,7 @@ void testTrophyRoomExtremesAndFilteredView() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("trophy_extremes_filtered");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog cat;
     MenuController ctrl(store, cat);
@@ -13054,7 +13054,7 @@ void testTrophyRoomWeightsLocationAndFilteredExport() {
     using namespace pp::ui;
 
     ScopedTempDir tmp("trophy_weights_loc_export");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     SandboxProfileStore store(root);
     CareerCatalog cat;
     MenuController ctrl(store, cat);
@@ -14221,7 +14221,7 @@ void testTrophyBucketTopExportAndBlankSpeciesKeyNormalization() {
                 "tbte: oversized maxCount matches exportRankedBucketSummaryText");
 
     ScopedTempDir tmp("trophy_bucket_top_export");
-    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
     const SandboxProfileStore store(root);
     const CareerCatalog catalog;
     MenuController ctrl(store, catalog);
@@ -14313,6 +14313,87 @@ void testTrophyBucketTopExportAndBlankSpeciesKeyNormalization() {
         "snap_topexp", 1u, TrophyBucketSortOrder::TotalWeightDescending, "Top Sex");
     pp::require(backupSex.has_value() && backupSex->find("Top Sex\nfemale |") == 0u,
                 "tbte: backup top sex export isolated");
+}
+
+void testBlankSpeciesActorNameSortAndWeaponDisplayFallback() {
+    using pp::ui::CareerCatalog;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophyRoomGallery;
+    using pp::ui::TrophySortOrder;
+
+    // 1. Blank and whitespace-only species produce "Trophy-Unknown-<i>" actor names
+    //    and sort consistently with explicit "Unknown" under SpeciesAscending.
+    std::vector<TrophyRecord> trophies;
+    trophies.push_back({"Zebra", "male", 100, "Plains", "H1"});
+    trophies.push_back({"", "female", 250, "Swamp", "H2"});
+    trophies.push_back({"   ", "male", 400, "Swamp", "H3"});
+    trophies.push_back({"Unknown", "female", 300, "Swamp", "H4"});
+    trophies.push_back({"Alpha", "male", 500, "Jungle", "H5"});
+
+    const TrophyRoomGallery gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.speciesCount() == 3u,
+                "bsan: blank/whitespace/Unknown share one species bucket");
+    pp::require(gallery.signs()[1].actorName == "Trophy-Unknown-1",
+                "bsan: empty species actorName uses Unknown");
+    pp::require(gallery.signs()[2].actorName == "Trophy-Unknown-2",
+                "bsan: whitespace species actorName uses Unknown");
+    pp::require(gallery.findByActor("Trophy-Unknown-1") == &gallery.signs()[1],
+                "bsan: findByActor finds Trophy-Unknown-1");
+    pp::require(gallery.findByActor("Trophy-Unknown-2") == &gallery.signs()[2],
+                "bsan: findByActor finds Trophy-Unknown-2");
+    pp::require(gallery.signs()[2].isPersonalBestForSpecies,
+                "bsan: heaviest blank/whitespace/Unknown trophy wins PB");
+
+    const auto card = gallery.buildInfoCardByActor("Trophy-Unknown-2");
+    pp::require(card.has_value() && card->title == "Unknown (Personal Best)",
+                "bsan: info card for Trophy-Unknown-2 titles Unknown (Personal Best)");
+
+    const auto sorted = gallery.sortedSigns(TrophySortOrder::SpeciesAscending);
+    pp::require(sorted.size() == 5u, "bsan: sorted size is 5");
+    pp::require(sorted[0]->slotIndex == 4u, "bsan: Alpha comes first");
+    pp::require(sorted[1]->slotIndex == 2u, "bsan: Unknown 400 lbs comes first in unknown group");
+    pp::require(sorted[2]->slotIndex == 3u, "bsan: Unknown 300 lbs comes second in unknown group");
+    pp::require(sorted[3]->slotIndex == 1u, "bsan: Unknown 250 lbs comes third in unknown group");
+    pp::require(sorted[4]->slotIndex == 0u, "bsan: Zebra comes last");
+
+    // 2. Active species summary view model merges blank/whitespace/Unknown cleanly.
+    ScopedTempDir tmp("blank_species_actor_name");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    const CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    pp::require(ctrl.createHunter("BlankActor").ok, "bsan: createHunter BlankActor");
+    ctrl.flow().activeProfile()->trophies = trophies;
+    const auto vm = ctrl.buildActiveTrophySpeciesSummaryViewModel();
+    pp::require(vm.has_value() && vm->rows.size() == 3u,
+                "bsan: species summary VM has 3 merged rows");
+    const auto* unknownRow = vm->findRow("unknown");
+    pp::require(unknownRow != nullptr && unknownRow->badge == "3x" &&
+                    unknownRow->value == "400 lbs",
+                "bsan: unknown summary row reports 3x and 400 lbs best");
+
+    // 3. CareerCatalog::build() falls back to projectile id when ui.displayName is blank.
+    pp::MissionScript missions;
+    pp::ProjectileScript projectiles;
+    pp::ProjectileSpec wBlank;
+    wBlank.id = "DartGunX";
+    wBlank.ui.hasUiMetadata = true;
+    wBlank.ui.displayName = "   ";
+    projectiles.projectiles.push_back(wBlank);
+    pp::ProjectileSpec wNamed;
+    wNamed.id = "RifleY";
+    wNamed.ui.hasUiMetadata = true;
+    wNamed.ui.displayName = "Heavy Rifle";
+    projectiles.projectiles.push_back(wNamed);
+    pp::EquipmentScript equip;
+
+    const CareerCatalog built = CareerCatalog::build(missions, projectiles, equip);
+    pp::require(built.weapons.size() == 2u, "bsan: built 2 weapons");
+    pp::require(built.weapons[0].displayName == "DartGunX",
+                "bsan: blank weapon displayName falls back to id");
+    pp::require(built.weapons[1].displayName == "Heavy Rifle",
+                "bsan: non-blank weapon displayName preserved");
 }
 
 int main(int argc, char** argv) {
@@ -14437,6 +14518,7 @@ int main(int argc, char** argv) {
         testTrophyBucketRankingAndExport();
         testTrophyBucketTopNAndRankedExport();
         testTrophyBucketTopExportAndBlankSpeciesKeyNormalization();
+        testBlankSpeciesActorNameSortAndWeaponDisplayFallback();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

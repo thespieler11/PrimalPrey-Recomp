@@ -6517,6 +6517,7 @@ private:
         vm.rows.reserve(buckets.size());
         for (const auto& b : buckets) {
             const TrophyRoomSign* sign = b.heaviest;
+            if (!sign) continue;
             ScreenRow row;
             row.id = b.key;
             row.title = b.label;
