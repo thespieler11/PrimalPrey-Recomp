@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5567` (`Run-AppShell.ps1 -Action build -Num 5567`): `Exit=0`, `11.11s`.
-- Full CTest `5568` (`Run-AppShell.ps1 -Action test -Num 5568`): `Exit=0`, `81/81` tests passed (`100%`, `22.19s` elapsed / `22.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5572` (`Run-AppShell.ps1 -Action build -Num 5572`): `Exit=0`, `11.43s`.
+- Full CTest `5573` (`Run-AppShell.ps1 -Action test -Num 5573`): `Exit=0`, `81/81` tests passed (`100%`, `21.04s` elapsed / `20.97s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_raw_input_reg.hpp` + `win32_input.hpp` test verifying `WM_CAPTURECHANGED` + `WM_KILLFOCUS` combined with `WM_MOUSEWHEEL` remainder flips and raw mouse scale non-finite clamping.
-2. Add a `loading_coordinator.hpp` + `shell_audio_cue_bridge.hpp` test verifying multi-stage failure recovery with `setMaxHistory` shrinking mid-load preserves newest failure/retry cues.
-3. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatPauseSettingsFooter` and `weaponSlotBarText` across keyboard/mouse and gamepad when weapon slots and `Pause`/`Cancel` are rebound.
+1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DISPLAYCHANGE` + `WM_DPICHANGED` + `WM_CLOSE` preserves canonical `formatDisplaySummaryLine(...)` and `windowDpiScale()` in `formatShutdownSummary(...)`.
+2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` combined with explicit `--fov`/`--refresh`/`--mode` overrides and invalid `--contract` rejection in `startupSummary()`.
+3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying `SimulationClock` interpolation alpha monotonicity and focus-loss residual clearing during 60/120/240 Hz refresh switches.

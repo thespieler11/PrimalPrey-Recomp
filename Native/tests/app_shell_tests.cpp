@@ -19228,6 +19228,262 @@ void testShellMainAndPauseSettingsOverlayPauseCancelAfterReset() {
     CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
 }
 
+void testWin32RawInputFlagsWheelFlipsCaptureKillFocusAndScaleClamp() {
+    using namespace pp::app;
+
+    // 1. Raw mouse registration flags: disable ignores all opt-in flags.
+    RawMouseRegistrationOptions allOpts{};
+    allOpts.disableLegacyMouseMessages = true;
+    allOpts.captureMouse = true;
+    allOpts.inputSink = true;
+    CHECK(computeRawMouseFlags(false, allOpts) == win32_raw_input::kFlagRemove);
+    const std::uint32_t expectedAll = win32_raw_input::kFlagNoLegacy |
+                                      win32_raw_input::kFlagCaptureMouse |
+                                      win32_raw_input::kFlagInputSink;
+    CHECK(computeRawMouseFlags(true, allOpts) == expectedAll);
+    CHECK(computeRawMouseFlags(true, RawMouseRegistrationOptions{}) == 0u);
+
+    // 2. Raw mouse scale clamping & non-finite rejection.
+    Win32InputAccumulator acc;
+    CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+    acc.setRawMouseScale(2.5f);
+    CHECK(approxEq(acc.rawMouseScale(), 2.5, 1e-6));
+    acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+    acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+    acc.setRawMouseScale(-std::numeric_limits<float>::infinity());
+    CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+    acc.setRawMouseScale(0.001f);
+    CHECK(approxEq(acc.rawMouseScale(), 0.05, 1e-6));
+    acc.setRawMouseScale(50.0f);
+    CHECK(approxEq(acc.rawMouseScale(), 10.0, 1e-6));
+
+    // Set valid scale, verify non-finite delta rejection and Y-flip for Win32 raw counts.
+    acc.setRawMouseScale(2.0f);
+    acc.addRawMouseDelta(std::numeric_limits<float>::quiet_NaN(),
+                         std::numeric_limits<float>::infinity());
+    acc.addWin32RawMouseCounts(3, -4); // +3 right, -4 down -> (+6, +8) after scale 2.0
+    const RawFrameInput rawSnap = acc.consumeFrameInput();
+    CHECK(approxEq(rawSnap.mouseDeltaX, 6.0, 1e-5));
+    CHECK(approxEq(rawSnap.mouseDeltaY, 8.0, 1e-5));
+
+    auto makeWheelWParam = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16;
+    };
+
+    // 3. WM_MOUSEWHEEL remainder flips combined with WM_CAPTURECHANGED.
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0, 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, makeWheelWParam(50), 0));
+    CHECK(acc.wheelDeltaRemainder() == 50);
+    // Direction reversal resets positive remainder before adding negative delta.
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, makeWheelWParam(-80), 0));
+    CHECK(acc.wheelDeltaRemainder() == -80);
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, makeWheelWParam(-60), 0));
+    CHECK(acc.wheelDeltaRemainder() == -20);
+    acc.addWin32RawMouseCounts(5, 5);
+
+    // WM_CAPTURECHANGED clears pointer state, raw delta, and wheel remainder, keeping focus & keys.
+    CHECK(acc.handleMessage(win32_msg::kCaptureChanged, 0, 0));
+    CHECK(acc.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput afterCapture = acc.consumeFrameInput();
+    CHECK(afterCapture.focused);
+    CHECK(afterCapture.hasKey(AppKey::W));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::Left));
+    CHECK(!afterCapture.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(approxEq(afterCapture.mouseDeltaX, 0.0, 1e-5));
+    CHECK(approxEq(afterCapture.mouseDeltaY, 0.0, 1e-5));
+
+    // 4. Accumulate fractional wheel + key + raw delta, then WM_KILLFOCUS clears everything.
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'S', 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, makeWheelWParam(70), 0));
+    CHECK(acc.wheelDeltaRemainder() == 70);
+    acc.addWin32RawMouseCounts(4, -2);
+    CHECK(acc.handleMessage(win32_msg::kKillFocus, 0, 0));
+    CHECK(!acc.isFocused());
+    CHECK(acc.wheelDeltaRemainder() == 0);
+    const RawFrameInput afterKill = acc.consumeFrameInput();
+    CHECK(!afterKill.focused);
+    CHECK(!afterKill.hasKey(AppKey::W));
+    CHECK(!afterKill.hasKey(AppKey::S));
+    CHECK(!afterKill.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(approxEq(afterKill.mouseDeltaX, 0.0, 1e-5));
+    CHECK(approxEq(afterKill.mouseDeltaY, 0.0, 1e-5));
+}
+
+void testLoadingMultiStageFailureRecoveryAudioCueHistoryShrink() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "load_shrink_contract";
+    entry.selection.title = "Load Shrink Hunt";
+    entry.selection.zoneFile = "shrink.zon";
+    driver.controller().setCatalog({entry});
+    driver.setAutoBeginLoadOnEnter(true);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(6);
+    tracker.reset(driver);
+
+    RawFrameInput idle{};
+    idle.focused = true;
+
+    // Enter briefing -> Loading (auto-begins ZoneGeometry).
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+
+    // Advance to CatalogAssets and fail load.
+    CHECK(driver.advanceLoadStage());
+    CHECK(driver.loader().stage() == LoadStage::CatalogAssets);
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.failLoad("catalog corrupt"));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(tracker.history().size() >= 2);
+    CHECK(tracker.history().back().id == ShellAudioCueId::LoadFailed);
+    CHECK(tracker.history().back().detail == "catalog corrupt");
+
+    // Shrink history mid-flow to 2 entries: must keep only the newest 2 (StateEnterBriefing, LoadFailed).
+    tracker.setMaxHistory(2);
+    CHECK(tracker.history().size() == 2);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::StateEnterBriefing);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::LoadFailed);
+    CHECK(tracker.history()[1].detail == "catalog corrupt");
+
+    // Retry hunt, advance through Finalize, and fail again.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.advanceLoadStage()); // CatalogAssets
+    CHECK(driver.advanceLoadStage()); // SessionEntities
+    CHECK(driver.advanceLoadStage()); // Finalize
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.failLoad("finalize timeout"));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(tracker.history().size() == 2);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::StateEnterBriefing);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::LoadFailed);
+    CHECK(tracker.history()[1].detail == "finalize timeout");
+
+    // Allow 3 entries, retry and complete load -> verify newest failure/retry/completion ordering.
+    tracker.setMaxHistory(3);
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.completeLoad());
+    (void)tracker.collectAndRecord(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+    CHECK(tracker.history().size() == 3);
+    CHECK(tracker.history()[0].id == ShellAudioCueId::LoadStageAdvanced ||
+          tracker.history()[0].id == ShellAudioCueId::StateEnterLoading);
+    CHECK(tracker.history()[1].id == ShellAudioCueId::StateEnterLiveHunt);
+    CHECK(tracker.history()[2].id == ShellAudioCueId::LoadCompleted);
+
+    // Shrinking to 0 clears the ring immediately.
+    tracker.setMaxHistory(0);
+    CHECK(tracker.history().empty());
+}
+
+void testHudPauseSettingsFooterAndWeaponBarReboundAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_rebind_contract";
+    entry.selection.title = "HUD Rebind Hunt";
+    entry.selection.zoneFile = "hud_rebind.zon";
+    driver.controller().setCatalog({entry});
+
+    // Rebind weapon slots and distinct Pause/Cancel keys & pad buttons.
+    ActionBindingTable binds = driver.controller().shell().controls().bindings();
+    binds.bindKey(AppAction::Slot1, AppKey::Q, false);
+    binds.bindPad(AppAction::Slot1, AppPadBtn::LB);
+    binds.bindKey(AppAction::Slot2, AppKey::E, false);
+    binds.bindPad(AppAction::Slot2, AppPadBtn::RB);
+    binds.bindKey(AppAction::Slot3, AppKey::None, false);
+    binds.bindPad(AppAction::Slot3, AppPadBtn::None);
+    binds.bindKey(AppAction::Slot4, AppKey::Digit4, false);
+    binds.bindPad(AppAction::Slot4, AppPadBtn::None);
+    binds.bindKey(AppAction::Pause, AppKey::Tab, false);
+    binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+    binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+    binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+    driver.controller().shell().controls().bindings().setAll(binds.all());
+    driver.syncSettingsFromShell();
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+
+    // LiveHunt weapon slot bar across KeyboardMouse, Gamepad, and Auto.
+    const ShellHudViewState liveKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveKm.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+    CHECK(liveKm.weaponSlotBarText.find("[E] 2") != std::string::npos);
+    CHECK(liveKm.weaponSlotBarText.find("[Unbound] 3") != std::string::npos);
+    CHECK(liveKm.weaponSlotBarText.find("[4] 4") != std::string::npos);
+
+    const std::string lb = padLabelForPrompt(AppPadBtn::LB);
+    const std::string rb = padLabelForPrompt(AppPadBtn::RB);
+    const ShellHudViewState livePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(livePad.weaponSlotBarText.find("[" + lb + "] 1") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[" + rb + "] 2") != std::string::npos);
+    CHECK(livePad.weaponSlotBarText.find("[Unbound] 3") != std::string::npos);
+    // Slot4 has no gamepad binding, so Gamepad falls back to keyboard label [4].
+    CHECK(livePad.weaponSlotBarText.find("[4] 4") != std::string::npos);
+
+    const ShellHudViewState liveAuto = buildShellHudViewState(driver, PromptDeviceFamily::Auto);
+    CHECK(liveAuto.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+    CHECK(liveAuto.weaponSlotBarText.find("[Unbound] 3") != std::string::npos);
+
+    // PauseMenu settings overlay footer with distinct Pause/Cancel bindings.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+
+    const ShellHudViewState pauseKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const std::string footerKm = formatPauseSettingsFooter(pauseKm);
+    CHECK(footerKm.find("[Esc] Close") != std::string::npos);
+    CHECK(footerKm.find("[Tab] Pause (Suppressed)") != std::string::npos);
+    CHECK(footerKm.find("Apply / Revert") == std::string::npos);
+
+    const std::string padCancel = padLabelForPrompt(AppPadBtn::East);
+    const std::string padPause = padLabelForPrompt(AppPadBtn::Start);
+    const ShellHudViewState pausePad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    const std::string footerPad = formatPauseSettingsFooter(pausePad);
+    CHECK(footerPad.find("[" + padCancel + "] Close") != std::string::npos);
+    CHECK(footerPad.find("[" + padPause + "] Pause (Suppressed)") != std::string::npos);
+
+    // Dirty settings append "Apply / Revert" and compact diff summary.
+    driver.settingsModel().setVerticalFovDegrees(88.0f);
+    const ShellHudViewState dirtyKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const std::string dirtyFooter = formatPauseSettingsFooter(dirtyKm);
+    CHECK(dirtyFooter.find("Apply / Revert") != std::string::npos);
+    CHECK(dirtyFooter.find("display.cl_fov") != std::string::npos ||
+          dirtyFooter.find("fov") != std::string::npos);
+
+    // Rebinding Pause and Cancel to share Escape/East (via setAll to keep shared bindings)
+    // removes "Pause (Suppressed)".
+    auto sharedAll = binds.all();
+    sharedAll[static_cast<std::size_t>(AppAction::Pause)].primaryKey = AppKey::Escape;
+    sharedAll[static_cast<std::size_t>(AppAction::Cancel)].primaryKey = AppKey::Escape;
+    sharedAll[static_cast<std::size_t>(AppAction::Pause)].pad = AppPadBtn::East;
+    sharedAll[static_cast<std::size_t>(AppAction::Cancel)].pad = AppPadBtn::East;
+    driver.controller().shell().controls().bindings().setAll(sharedAll);
+    const ShellHudViewState sharedKm = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    const std::string sharedFooter = formatPauseSettingsFooter(sharedKm);
+    CHECK(sharedKm.pauseAndCancelShareBinding);
+    CHECK(sharedFooter.find("[Esc] Close") != std::string::npos);
+    CHECK(sharedFooter.find("Pause (Suppressed)") == std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -19427,6 +19683,9 @@ int main(int argc, char** argv) {
             testWin32DpiMinimizeRestoreDisplayChangeDiagnostics();
             testSettingsResetApplyRevertAspectClipWithPresetsIniRoundTrip();
             testShellMainAndPauseSettingsOverlayPauseCancelAfterReset();
+            testWin32RawInputFlagsWheelFlipsCaptureKillFocusAndScaleClamp();
+            testLoadingMultiStageFailureRecoveryAudioCueHistoryShrink();
+            testHudPauseSettingsFooterAndWeaponBarReboundAcrossDevices();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
