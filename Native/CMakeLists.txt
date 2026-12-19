@@ -40,6 +40,7 @@ if(PREY_BUILD_VIEWER)
     if(TARGET PreyRendererD3D11)
         target_link_libraries(PreyNative PRIVATE PreyRendererD3D11 d3d11 dxgi)
     endif()
+    # Defer linking PreyAudioHud/PreyMenusSaves/PreyVisuals/PreyAppShell until after those targets are defined below.
     if(BUILD_TESTING)
         add_test(NAME installed_assets COMMAND PreyNative --verify)
         set_tests_properties(installed_assets PROPERTIES TIMEOUT 60)
@@ -619,17 +620,6 @@ if(BUILD_TESTING)
         add_test(NAME projectiles_corpus COMMAND PreyProjectilesTests --sss "${PREY_SSS_ROOT}")
     endif()
 
-    add_library(PreyVisuals STATIC visuals/live_visuals_pipeline.cpp)
-    target_link_libraries(PreyVisuals PUBLIC PreyCore)
-    if(WIN32)
-        target_compile_definitions(PreyVisuals PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    endif()
-    if(MSVC)
-        target_compile_options(PreyVisuals PRIVATE /fp:strict)
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(PreyVisuals PRIVATE -ffp-contract=off)
-    endif()
-
     add_executable(PreyVisualParityTests tests/visual_parity_tests.cpp)
     target_link_libraries(PreyVisualParityTests PRIVATE PreyVisuals PreyCore)
     if(WIN32)
@@ -665,6 +655,18 @@ if(BUILD_TESTING)
         add_test(NAME visual_parity_corpus COMMAND PreyVisualParityTests ${_prey_visual_parity_args})
         unset(_prey_visual_parity_args)
     endif()
+endif()
+
+# M5 live visuals pipeline library (linked into PreyNative and visual tests)
+add_library(PreyVisuals STATIC visuals/live_visuals_pipeline.cpp)
+target_link_libraries(PreyVisuals PUBLIC PreyCore)
+if(WIN32)
+    target_compile_definitions(PreyVisuals PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+if(MSVC)
+    target_compile_options(PreyVisuals PRIVATE /fp:strict)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(PreyVisuals PRIVATE -ffp-contract=off)
 endif()
 
 # M5 unified Audio + HUD static library target (ready to link into the playable executable)
@@ -785,23 +787,8 @@ endif()
 add_library(PreyAppShell STATIC
     app/live_app_host.cpp
     input/controller.cpp
-    input/input.cpp
-    audio/audio_bus.cpp
-    audio/audio_hud_session.cpp
-    audio/audio_mixer.cpp
-    audio/hud_audio_bridge.cpp
-    audio/script_audio.cpp
-    audio/sound_runtime.cpp
-    audio/sound_scene.cpp
-    audio/wasapi_backend.cpp
-    audio/weather_audio.cpp
-    hud/hud_callbox.cpp
-    hud/hud_font.cpp
-    hud/hud_layout.cpp
-    hud/hud_optics.cpp
-    hud/hud_runtime.cpp
-    hud/hud_screens.cpp)
-target_link_libraries(PreyAppShell PUBLIC PreyCore)
+    input/input.cpp)
+target_link_libraries(PreyAppShell PUBLIC PreyAudioHud PreyCore)
 if(WIN32)
     target_link_libraries(PreyAppShell PRIVATE user32 gdi32 ole32 xinput)
     target_compile_definitions(PreyAppShell PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -810,6 +797,11 @@ if(MSVC)
     target_compile_options(PreyAppShell PRIVATE /fp:strict)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(PreyAppShell PRIVATE -ffp-contract=off)
+endif()
+
+# Link all four merged live subsystem libraries into the native game target (x64 D3D11 host).
+if(TARGET PreyNative AND TARGET PreyRendererD3D11)
+    target_link_libraries(PreyNative PRIVATE PreyAudioHud PreyMenusSaves PreyVisuals PreyAppShell)
 endif()
 
 # Portable M5 playable app shell, state router, controls, and display/high-refresh timing tests
@@ -830,7 +822,7 @@ if(BUILD_TESTING)
     endif()
 
     add_executable(PreyGameLoopTests tests/game_loop_tests.cpp)
-    target_link_libraries(PreyGameLoopTests PRIVATE PreyCore)
+    target_link_libraries(PreyGameLoopTests PRIVATE PreyAudioHud PreyMenusSaves PreyVisuals PreyAppShell PreyCore)
     if(WIN32)
         target_compile_definitions(PreyGameLoopTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     endif()

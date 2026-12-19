@@ -27,6 +27,7 @@
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
+#include "renderer/live_subsystem_hooks.hpp"
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/placed_models.hpp"
 #include "renderer/sky_faces.hpp"
@@ -618,6 +619,10 @@ struct LiveGameApp {
     FieldRuntime fieldRuntime{};
     WalkDevice walkDevice{};
     GameLoopStepper stepper{};
+    AppShellHook appShellHook{};
+    MenusSavesHook menusSavesHook{};
+    VisualsHook visualsHook{};
+    AudioHudHook audioHudHook{};
     bool focused = true;
     bool running = true;
     bool headless = false;
@@ -1007,6 +1012,19 @@ struct LiveGameApp {
         initCtx.skyboxStem = skyboxStem;
         initCtx.activeZoneName = activeZoneName;
 
+        // Wire all four merged live subsystem adapters into the hook registry.
+        appShellHook.setHeadless(offscreen);
+        appShellHook.setEnableXInput(!offscreen);
+        appShellHook.setEnableRawMouse(!offscreen);
+        audioHudHook.setUseWasapiIfAvailable(!offscreen);
+        audioHudHook.setSkipUntexturedTextQuads(true);
+        audioHudHook.setRenderTextGlyphs(true);
+
+        stepper.hooks().appShell = &appShellHook;
+        stepper.hooks().menusSaves = &menusSavesHook;
+        stepper.hooks().visuals = &visualsHook;
+        stepper.hooks().audioHud = &audioHudHook;
+
         return stepper.initialize(config, &fieldRuntime, &walkRuntime, boundaryFog ? &*boundaryFog : nullptr, initCtx);
     }
 
@@ -1057,6 +1075,9 @@ struct LiveGameApp {
                 const double fovRad =
                     fieldRuntime.zoomedVerticalFovDegrees(baseFovDeg) * (3.14159265358979323846 / 180.0);
                 bool drewSkybox = false;
+                const std::array<float, 3> activeSkyZenith =
+                    visualsHook.hasBinding() ? visualsHook.lastBinding().skyZenithColor
+                                             : config.skyZenithColor;
                 if (loadedSkyboxFaces > 0u) {
                     const SkyVec3 lookDir{
                         wf.cameraPose.lookDirection.x,
@@ -1078,7 +1099,7 @@ struct LiveGameApp {
                                 ? static_cast<float>(swapChain.width()) /
                                       static_cast<float>(swapChain.height())
                                 : 1.0f;
-                        skyParams.fallbackZenith = config.skyZenithColor;
+                        skyParams.fallbackZenith = activeSkyZenith;
                         skyParams.uvBounds = kSkyUvUnit;
                         drewSkybox = SUCCEEDED(submitter.drawBoundarySkybox(passTarget, skyParams));
                     }
@@ -1086,7 +1107,7 @@ struct LiveGameApp {
                 if (!drewSkybox) {
                     (void)submitter.drawBoundarySky(
                         passTarget,
-                        config.skyZenithColor,
+                        activeSkyZenith,
                         wf.flyPose.pitch,
                         static_cast<float>(fovRad));
                 }
@@ -1101,6 +1122,9 @@ struct LiveGameApp {
                     1.0);
                 for (DrawBatch& batch : terrainScene.batches) {
                     batch.viewProjection = view.matrices.viewProjection;
+                    if (visualsHook.hasBinding()) {
+                        visualsHook.lastBinding().applyFogToBatch(batch, true, batch.fog.enabled);
+                    }
                     (void)submitter.submitBatch(passTarget, batch, resolveBatchSrv(batch));
                 }
 
@@ -1214,6 +1238,31 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     app->stepper.setPaused(!app->stepper.isPaused());
                     return 0;
                 }
+                if (isDown && app->stepper.phase() != GameLoopPhase::Playing) {
+                    if (auto* menu = app->menusSavesHook.menu()) {
+                        pp::ui::LiveMenuInputEvent mev{};
+                        if (wParam == VK_UP || wParam == 'W') mev.moveUp = true;
+                        else if (wParam == VK_DOWN || wParam == 'S') mev.moveDown = true;
+                        else if (wParam == VK_LEFT || wParam == 'A') mev.moveLeft = true;
+                        else if (wParam == VK_RIGHT || wParam == 'D') mev.moveRight = true;
+                        else if (wParam == VK_RETURN || wParam == VK_SPACE) mev.confirm = true;
+                        else if (wParam == VK_ESCAPE) mev.cancel = true;
+                        if (mev.moveUp || mev.moveDown || mev.moveLeft || mev.moveRight ||
+                            mev.confirm || mev.cancel) {
+                            const auto res = menu->handleInput(
+                                mev,
+                                static_cast<float>(app->stepper.width()),
+                                static_cast<float>(app->stepper.height()));
+                            if (res.launchedHunt || menu->isInLiveHunt()) {
+                                app->stepper.setPhase(GameLoopPhase::Playing);
+                            } else if (res.exitedApp) {
+                                app->running = false;
+                                PostQuitMessage(0);
+                            }
+                            return 0;
+                        }
+                    }
+                }
                 const bool isExtended = (lParam & (1LL << 24)) != 0;
                 const std::uint16_t scan = static_cast<std::uint16_t>((lParam >> 16) & 0xFFu);
                 std::uint16_t riFlags = isDown ? 0u : static_cast<std::uint16_t>(RI_KEY_BREAK);
@@ -1267,14 +1316,74 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
     }
 
     const bool offscreen = (cli.mode == GameLoopMode::Headless);
+    // Interactive boot starts at the Main Menu (Main Menu -> Mission/Loadout -> Live Hunt).
+    // --headless-frames starts in Playing unless --smoke explicitly drives the full route.
+    app.config.startInPlaying = offscreen && !cli.smoke;
     if (offscreen) {
         if (!app.initGraphics(nullptr, cli.width, cli.height, true, !cli.noWarp)) {
             app.shutdown();
             return 1;
         }
-        const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 1u;
-        for (std::uint32_t i = 0u; i < frameCount; ++i) {
+        if (cli.smoke) {
+            // Exercise the full playable route headlessly and assert all 4 adapters are active.
+            auto* menu = app.menusSavesHook.menu();
+            require(menu != nullptr && app.menusSavesHook.isInitialized(), "menusSaves adapter missing");
+            require(app.appShellHook.isInitialized(), "appShell adapter missing");
+            require(app.visualsHook.isInitialized(), "visuals adapter missing");
+            require(app.audioHudHook.isInitialized(), "audioHud adapter missing");
+
+            // Main Menu frame
             app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastPrimitiveCount() > 0u, "main menu draw list empty");
+
+            // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt
+            require(menu->openProfileSelect(), "openProfileSelect failed");
+            require(menu->createAndSelectProfile("SmokeHunter"), "createAndSelectProfile failed");
+            require(menu->openContractSelect(), "openContractSelect failed");
+            require(menu->selectContract("Hunt_TRex_01"), "selectContract failed");
+            require(menu->openLoadoutStore(), "openLoadoutStore failed");
+            require(menu->openHuntBriefing(), "openHuntBriefing failed");
+            require(menu->beginHuntLoad(), "beginHuntLoad failed");
+            require(menu->finishHuntLoad(), "finishHuntLoad failed");
+
+            // Inject synthetic controller input to verify W5 input forwarding.
+            pp::app::RawFrameInput pad{};
+            pad.padConnected = true;
+            pad.moveStickY = 1.0f;
+            app.appShellHook.setExternalControllerInput(pad);
+            app.stepper.setPhase(GameLoopPhase::Playing);
+
+            const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 6u;
+            for (std::uint32_t i = 0u; i < frameCount; ++i) {
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
+            app.appShellHook.clearExternalControllerInput();
+
+            require(app.visualsHook.hasBinding() && app.visualsHook.framesStepped() >= 1u,
+                    "visuals adapter did not step");
+            require(app.audioHudHook.framesStepped() >= 1u,
+                    "audioHud adapter did not step");
+            require(app.appShellHook.inputMergedFrames() >= 1u,
+                    "appShell adapter did not merge controller input");
+
+            // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
+            app.stepper.setPaused(true);
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(menu->isPauseMenuOpen(), "pause menu did not open");
+            app.stepper.setPaused(false);
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(!menu->isPauseMenuOpen(), "pause menu did not resume");
+            (void)menu->completeHuntFromFieldRuntime(app.fieldRuntime);
+            require(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary,
+                    "post-hunt summary screen did not activate");
+            require(menu->openTrophyRoom(), "openTrophyRoom failed");
+            app.stepOneFrame(app.config.fixedDtSeconds);
+            require(app.menusSavesHook.lastPrimitiveCount() > 0u, "trophy room draw list empty");
+        } else {
+            const std::uint32_t frameCount = (cli.headlessFrames > 0u) ? cli.headlessFrames : 1u;
+            for (std::uint32_t i = 0u; i < frameCount; ++i) {
+                app.stepOneFrame(app.config.fixedDtSeconds);
+            }
         }
         app.shutdown();
         return 0;

@@ -6,6 +6,7 @@
 #include "core/scene.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
+#include "renderer/live_subsystem_hooks.hpp"
 #include "renderer/walk_runtime.hpp"
 
 #if defined(_WIN32) && defined(_WIN64)
@@ -592,12 +593,184 @@ void testSwapChainOffscreenAndFramePipeline() {
 
 } // namespace
 
+void testLiveSubsystemHooksFullRoute() {
+    pp::ZoneMap map = makeSyntheticTerrainMap();
+    map.textures = {"synthetic_terrain.stx"};
+    map.layerAttributes.clear();
+    const std::array<std::uint8_t, 3> white{255u, 255u, 255u};
+    for (pp::ZoneMap::Triangle& tri : map.triangles) {
+        tri.layers = {0u};
+        tri.colors = {white, white, white};
+        tri.firstLayer = map.layerAttributes.size();
+        pp::ZoneMap::LayerAttributes attrs{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const auto& p = map.vertices[tri.vertices[c]].position;
+            attrs.corners[c] = {p.x * 0.05f, p.z * 0.05f, 255u};
+        }
+        map.layerAttributes.push_back(attrs);
+    }
+    const pp::BoundaryFogPolicy fog = makeSyntheticBoundaryFog();
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {88.0f, 0.0f}, {88.0f, 88.0f}, {0.0f, 88.0f},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map, walkCfg);
+    pp::FieldRuntime fieldRuntime = pp::FieldRuntime::create(walkRuntime);
+
+    pp::AppShellHook appShellHook;
+    pp::MenusSavesHook menusSavesHook;
+    pp::VisualsHook visualsHook;
+    pp::AudioHudHook audioHudHook;
+    appShellHook.setHeadless(true);
+    appShellHook.setEnableXInput(false);
+    audioHudHook.setUseWasapiIfAvailable(false);
+
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShellHook;
+    stepper.hooks().menusSaves = &menusSavesHook;
+    stepper.hooks().visuals = &visualsHook;
+    stepper.hooks().audioHud = &audioHudHook;
+
+    pp::GameLoopConfig cfg{};
+    cfg.width = 640u;
+    cfg.height = 360u;
+    cfg.fixedDtSeconds = 1.0 / 60.0;
+    cfg.maxFrameDtSeconds = 0.10;
+    cfg.startInPlaying = false; // Boot straight to Main Menu.
+
+#if defined(_WIN32) && defined(_WIN64)
+    pp::d3d11::ComRef<ID3D11Device> device;
+    pp::d3d11::ComRef<ID3D11DeviceContext> context;
+    D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    GL_REQUIRE(SUCCEEDED(pp::d3d11::createD3D11Device(device, context, level, true, nullptr)));
+    pp::d3d11::SwapChainTarget target;
+    GL_REQUIRE(SUCCEEDED(target.initializeOffscreen(device.get(), context.get(), cfg.width, cfg.height)));
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    GL_REQUIRE(SUCCEEDED(submitter.initialize(device.get(), context.get())));
+    pp::GameLoopFrameContext initCtx{};
+    initCtx.d3dDevice = device.get();
+    initCtx.d3dContext = context.get();
+    initCtx.backBufferRtv = target.rtv();
+    initCtx.depthDsv = target.dsv();
+    initCtx.rendererSubmitter = &submitter;
+    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog, initCtx));
+    GL_REQUIRE(audioHudHook.isOverlayInitialized());
+#else
+    GL_REQUIRE(stepper.initialize(cfg, &fieldRuntime, &walkRuntime, &fog));
+#endif
+
+    GL_REQUIRE(appShellHook.isInitialized());
+    GL_REQUIRE(menusSavesHook.isInitialized());
+    GL_REQUIRE(visualsHook.isInitialized());
+    GL_REQUIRE(audioHudHook.isInitialized());
+    GL_REQUIRE(stepper.phase() == pp::GameLoopPhase::Menu);
+
+    auto runOne = [&](double dt, const pp::FieldTickInput& in) {
+        return stepper.runFrame(
+            dt,
+            in,
+            true,
+            [&](const pp::GameLoopFrameContext&) {
+#if defined(_WIN32) && defined(_WIN64)
+                GL_REQUIRE(SUCCEEDED(target.beginFrame(cfg.clearColor)));
+#endif
+            },
+            [&](const pp::GameLoopFrameContext&) {
+#if defined(_WIN32) && defined(_WIN64)
+                GL_REQUIRE(SUCCEEDED(target.present(0u, 0u)));
+#endif
+            }
+#if defined(_WIN32) && defined(_WIN64)
+            , device.get(), context.get(), target.rtv(), target.dsv(), &submitter
+#endif
+        );
+    };
+
+    // 1. Main Menu
+    pp::FieldTickInput idleIn{};
+    idleIn.focused = true;
+    (void)runOne(1.0 / 60.0, idleIn);
+    GL_REQUIRE(menusSavesHook.currentScreen() == pp::ui::ScreenId::MainMenu);
+    GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+
+    // 2. Profile -> Mission/Contract -> Loadout -> Briefing -> Load -> Live Hunt
+    auto* menu = menusSavesHook.menu();
+    GL_REQUIRE(menu != nullptr);
+    GL_REQUIRE(menu->openProfileSelect());
+    GL_REQUIRE(menu->createAndSelectProfile("RouteHunter"));
+    GL_REQUIRE(menu->openContractSelect());
+    GL_REQUIRE(menu->selectContract("Hunt_TRex_01"));
+    GL_REQUIRE(menu->openLoadoutStore());
+    GL_REQUIRE(menu->openHuntBriefing());
+    GL_REQUIRE(menu->beginHuntLoad());
+    GL_REQUIRE(menu->finishHuntLoad());
+    GL_REQUIRE(menu->isInLiveHunt());
+
+    // 3. Live Hunt with injected controller movement + fire trigger.
+    const auto startPos = walkRuntime.currentFrame().cameraPose.eye;
+    pp::app::RawFrameInput pad{};
+    pad.padConnected = true;
+    pad.moveStickY = 1.0f;
+    appShellHook.setExternalControllerInput(pad);
+    stepper.setPhase(pp::GameLoopPhase::Playing);
+
+    pp::FieldTickInput huntIn{};
+    huntIn.focused = true;
+    huntIn.weapon.fireHeld = true;
+    for (int i = 0; i < 6; ++i) {
+        (void)runOne(1.0 / 60.0, huntIn);
+        huntIn.weapon.fireHeld = false;
+    }
+    appShellHook.clearExternalControllerInput();
+
+    const auto movedPos = walkRuntime.currentFrame().cameraPose.eye;
+    const float dx = movedPos.x - startPos.x;
+    const float dz = movedPos.z - startPos.z;
+    GL_REQUIRE(std::sqrt(dx * dx + dz * dz) > 0.05f);
+    GL_REQUIRE(appShellHook.inputMergedFrames() >= 1u);
+    GL_REQUIRE(visualsHook.hasBinding());
+    GL_REQUIRE(visualsHook.framesStepped() >= 6u);
+    GL_REQUIRE(audioHudHook.framesStepped() >= 6u);
+    GL_REQUIRE(audioHudHook.overlayQuadsEmitted() > 0u);
+#if defined(_WIN32) && defined(_WIN64)
+    GL_REQUIRE(audioHudHook.overlayDrawsSubmitted() >= 1u);
+#endif
+
+    // 4. Pause -> Resume
+    stepper.setPaused(true);
+    (void)runOne(1.0 / 60.0, idleIn);
+    GL_REQUIRE(menu->isPauseMenuOpen());
+    GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+    stepper.setPaused(false);
+    (void)runOne(1.0 / 60.0, idleIn);
+    GL_REQUIRE(!menu->isPauseMenuOpen());
+
+    // 5. Post-Hunt Summary -> Trophy Room
+    const auto completeRes = menu->completeHuntFromFieldRuntime(fieldRuntime);
+    GL_REQUIRE(completeRes.stateChanged || menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary);
+    GL_REQUIRE(menu->currentScreen() == pp::ui::ScreenId::PostHuntSummary);
+    GL_REQUIRE(menu->openTrophyRoom());
+    (void)runOne(1.0 / 60.0, idleIn);
+    GL_REQUIRE(menusSavesHook.currentScreen() == pp::ui::ScreenId::TrophyRoom);
+    GL_REQUIRE(menusSavesHook.lastPrimitiveCount() > 0u);
+
+    // 6. Clean shutdown
+    stepper.shutdown();
+#if defined(_WIN32) && defined(_WIN64)
+    submitter.reset();
+    target.reset();
+#endif
+}
+
 int main() {
     try {
         std::cout << "game_loop_tests: cli\n" << std::flush;
         testCliParser();
         std::cout << "game_loop_tests: hook_order\n" << std::flush;
         testHookOrderAndLiveStepper();
+        std::cout << "game_loop_tests: live_route\n" << std::flush;
+        testLiveSubsystemHooksFullRoute();
 #if defined(_WIN32) && defined(_WIN64)
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
