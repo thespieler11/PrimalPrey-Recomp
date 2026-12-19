@@ -18,17 +18,17 @@
 
 namespace pp::ui {
 
-inline bool isSpaceAscii(unsigned char c) noexcept {
+inline constexpr bool isSpaceAscii(unsigned char c) noexcept {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
 }
 
-inline std::string_view trimAscii(std::string_view s) noexcept {
+inline constexpr std::string_view trimAscii(std::string_view s) noexcept {
     while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     while (!s.empty() && isSpaceAscii(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     return s;
 }
 
-inline bool hasNonWhitespace(std::string_view s) noexcept {
+inline constexpr bool hasNonWhitespace(std::string_view s) noexcept {
     return !trimAscii(s).empty();
 }
 

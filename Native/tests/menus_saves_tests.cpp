@@ -15049,6 +15049,100 @@ void testSessionBridgeCareerFlowStoreAndDinopediaTrimming() {
                 "dinopedia-trim: StatRange8::parse stays strict on whitespace");
 }
 
+static void testScreenModelsAndControllerAsciiTrimming() {
+    using namespace pp::ui;
+
+    // 1. loaderBackgroundAssetKey trims CR/LF/VT/FF/tab/space.
+    pp::require(loaderBackgroundAssetKey(" \r\n night \t\v ", false) == "loader:load_night",
+                "screen-trim: loaderBackgroundAssetKey trims full ASCII whitespace");
+    pp::require(loaderBackgroundAssetKey(" \f 06:30 \r\n ", false) == "loader:load_dawn",
+                "screen-trim: loaderBackgroundAssetKey trims HH:MM");
+
+    // 2. dinopediaPreviewAssetKey trims ASCII whitespace before lowercasing.
+    pp::require(dinopediaPreviewAssetKey(" \t Velociraptor \r\n ") ==
+                    "dino_pedia_previews:velociraptor",
+                "screen-trim: dinopediaPreviewAssetKey trims species id");
+
+    // 3. findControlCommand / findControlLabel trim ASCII whitespace.
+    pp::require(findControlCommand("  Reload Weapon  ") == kControlReloadCmd,
+                "screen-trim: findControlCommand trims label");
+    pp::require(findControlLabel("\t" + std::string(kControlReloadCmd) + "\r\n") ==
+                    kControlReloadWeaponLabel,
+                "screen-trim: findControlLabel trims command");
+
+    // 4. buildProfileSelectView trims activeName and lastHunter and matches trimmed names.
+    const ScreenViewModel profVm = buildProfileSelectView({"Alex", "Casey"}, "  Alex \t", "\r\n Casey ");
+    pp::require(profVm.summaryLines.size() >= 1 && profVm.summaryLines[0] == "Last hunter: Casey",
+                "screen-trim: buildProfileSelectView trims lastHunter summary");
+    const ScreenRow* alexRow = profVm.findRow("Alex");
+    const ScreenRow* caseyRow = profVm.findRow("Casey");
+    pp::require(alexRow != nullptr && alexRow->selected && alexRow->badge == "Active",
+                "screen-trim: buildProfileSelectView matches trimmed activeName");
+    pp::require(caseyRow != nullptr && caseyRow->badge == "Last",
+                "screen-trim: buildProfileSelectView matches trimmed lastHunter");
+
+    // 5. buildSettingsView trims lastHunter and lastMission.
+    SettingsSnapshot settings;
+    settings.lastHunter = "  Alex \t";
+    settings.lastMission = "\r\n Mission11  ";
+    const ScreenViewModel settingsVm = buildSettingsView(settings);
+    pp::require(settingsVm.summaryLines.size() >= 2 &&
+                    settingsVm.summaryLines[0] == "Last hunter: Alex" &&
+                    settingsVm.summaryLines[1] == "Last mission: Mission11",
+                "screen-trim: buildSettingsView trims lastHunter/lastMission");
+
+    // 6. buildContractSelectView & buildTrophyRoomView trim fields and filters.
+    CareerCatalog cat;
+    ContractEntry c;
+    c.objectName = "  Mission11  ";
+    c.displayName = " \t First Hunt \r\n ";
+    c.mapName = "  zone01  ";
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    cat.contracts.push_back(c);
+
+    CareerFlow flow;
+    HunterProfileState p;
+    p.name = "Alex";
+    p.credits = 500;
+    p.ownedWeapons.insert("Rifle");
+    p.equippedWeaponId = "  Rifle  ";
+    p.equippedWeaponIds = {"  Rifle  "};
+    p.trophies.push_back({"  TRex \t", "  Male  ", 4200, "zone01", "  Mission11  "});
+    pp::require(flow.selectProfile(p).ok, "screen-trim: selectProfile");
+
+    const ScreenViewModel contractVm = buildContractSelectView(flow, cat, false);
+    pp::require(contractVm.rows.size() == 1 &&
+                    contractVm.rows[0].title == "First Hunt" &&
+                    contractVm.rows[0].subtitle == "zone01",
+                "screen-trim: buildContractSelectView trims title/subtitle");
+
+    const TrophyRoomGallery gallery = TrophyRoomGallery::build(flow.activeProfile()->trophies);
+    const ScreenViewModel trophyVm = buildTrophyRoomView(gallery, TrophySortOrder::SlotIndex, " \t trex \r\n ");
+    pp::require(trophyVm.rows.size() == 1 &&
+                    trophyVm.rows[0].title == "TRex" &&
+                    trophyVm.rows[0].subtitle == "Male - Mission11",
+                "screen-trim: buildTrophyRoomView trims filter/species/mission");
+    bool foundFilterLine = false;
+    for (const auto& line : trophyVm.summaryLines) {
+        if (line == "Filter: trex") foundFilterLine = true;
+    }
+    pp::require(foundFilterLine, "screen-trim: buildTrophyRoomView trims Filter summary line");
+
+    // 7. MenuController::setTrophySpeciesFilter trims ASCII whitespace.
+    const auto tmpDir = std::filesystem::temp_directory_path() / "pp_ms_trim_ctrl_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+    const auto root = pp::profile::SandboxRoot::fromPath(tmpDir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, cat);
+    ctrl.setTrophySpeciesFilter(" \t TRex \r\n ");
+    pp::require(ctrl.trophySpeciesFilter() == "TRex",
+                "screen-trim: MenuController::setTrophySpeciesFilter trims input");
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -15182,6 +15276,7 @@ int main(int argc, char** argv) {
         testSessionBridgeBlankVectorBackfillAndSingleTokenTrim();
         testTrophyRoomAndAdapterAsciiTrimming();
         testSessionBridgeCareerFlowStoreAndDinopediaTrimming();
+        testScreenModelsAndControllerAsciiTrimming();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

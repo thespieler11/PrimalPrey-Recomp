@@ -61,11 +61,12 @@ public:
     void setTrophySortOrder(TrophySortOrder order) noexcept { trophySortOrder_ = order; }
     const std::string& trophySpeciesFilter() const noexcept { return trophySpeciesFilter_; }
     void setTrophySpeciesFilter(std::string_view species) {
-        if (!hasNonWhitespace(species)) {
+        const std::string_view trimmed = trimAscii(species);
+        if (trimmed.empty()) {
             trophySpeciesFilter_.clear();
             return;
         }
-        trophySpeciesFilter_ = std::string(species);
+        trophySpeciesFilter_.assign(trimmed);
     }
     void clearTrophySpeciesFilter() noexcept { trophySpeciesFilter_.clear(); }
 

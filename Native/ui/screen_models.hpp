@@ -125,16 +125,9 @@ inline std::string_view loaderBackgroundAssetKey(std::string_view timeOfDay,
     if (isTrophyHunt) {
         return "loader:load_trophy";
     }
-    if (!hasNonWhitespace(timeOfDay)) {
+    timeOfDay = trimAscii(timeOfDay);
+    if (timeOfDay.empty()) {
         return "loader:load_day";
-    }
-    while (!timeOfDay.empty() &&
-           (timeOfDay.front() == ' ' || timeOfDay.front() == '\t')) {
-        timeOfDay.remove_prefix(1);
-    }
-    while (!timeOfDay.empty() &&
-           (timeOfDay.back() == ' ' || timeOfDay.back() == '\t')) {
-        timeOfDay.remove_suffix(1);
     }
     auto ieq = [&](std::string_view rhs) noexcept {
         if (timeOfDay.size() != rhs.size()) return false;
@@ -196,10 +189,11 @@ inline std::string mainMenuUpsellAssetKey(int episode) {
 // Authentic Dinopedia preview key from _local_disasm/strings_gameplay.txt:
 //   0x005F7A4C  "dino_pedia_previews:%s"
 inline std::string dinopediaPreviewAssetKey(std::string_view speciesId) {
-    if (!hasNonWhitespace(speciesId)) {
+    const std::string_view trimmed = trimAscii(speciesId);
+    if (trimmed.empty()) {
         return {};
     }
-    return "dino_pedia_previews:" + toLowerKey(speciesId);
+    return "dino_pedia_previews:" + toLowerKey(trimmed);
 }
 
 // Authentic mission-select star icon keys from _local_disasm/strings_gameplay.txt:
@@ -398,8 +392,12 @@ inline constexpr std::array<ControlBindingEntry, 10> kDefaultControlBindings = {
 }};
 
 inline constexpr std::string_view findControlCommand(std::string_view label) noexcept {
+    const std::string_view trimmed = trimAscii(label);
+    if (trimmed.empty()) {
+        return {};
+    }
     for (const auto& entry : kDefaultControlBindings) {
-        if (entry.label == label) {
+        if (entry.label == trimmed) {
             return entry.command;
         }
     }
@@ -407,8 +405,12 @@ inline constexpr std::string_view findControlCommand(std::string_view label) noe
 }
 
 inline constexpr std::string_view findControlLabel(std::string_view command) noexcept {
+    const std::string_view trimmed = trimAscii(command);
+    if (trimmed.empty()) {
+        return {};
+    }
     for (const auto& entry : kDefaultControlBindings) {
-        if (entry.command == command) {
+        if (entry.command == trimmed) {
             return entry.label;
         }
     }
@@ -492,21 +494,24 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     vm.screenKey = std::string(screenName(ScreenId::ProfileSelect));
     vm.title = "Select Hunter";
 
-    const bool hasActive = hasNonWhitespace(activeName);
-    const bool hasLast = hasNonWhitespace(lastHunter);
+    const std::string_view activeTrimmed = trimAscii(activeName);
+    const std::string_view lastTrimmed = trimAscii(lastHunter);
+    const bool hasActive = !activeTrimmed.empty();
+    const bool hasLast = !lastTrimmed.empty();
     if (hasLast) {
-        vm.summaryLines.push_back("Last hunter: " + std::string(lastHunter));
+        vm.summaryLines.push_back("Last hunter: " + std::string(lastTrimmed));
     }
     vm.summaryLines.push_back("Profiles: " + std::to_string(profileNames.size()));
 
     for (const auto& name : profileNames) {
+        const std::string_view nameTrimmed = trimAscii(name);
         ScreenRow row;
         row.id = name;
         row.title = name;
-        row.selected = (hasActive && name == activeName);
+        row.selected = (hasActive && nameTrimmed == activeTrimmed);
         if (row.selected) {
             row.badge = "Active";
-        } else if (hasLast && name == lastHunter) {
+        } else if (hasLast && nameTrimmed == lastTrimmed) {
             row.badge = "Last";
         }
         vm.rows.push_back(std::move(row));
@@ -547,11 +552,14 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
 
     for (const auto& c : catalog.contracts) {
         ScreenRow row;
+        const std::string_view displayName = trimAscii(c.displayName);
+        const std::string_view objectName = trimAscii(c.objectName);
+        const std::string_view mapName = trimAscii(c.mapName);
         row.id = c.objectName;
-        row.title = hasNonWhitespace(c.displayName) ? c.displayName : c.objectName;
-        row.subtitle = (c.isRandom && !hasNonWhitespace(c.mapName))
+        row.title = !displayName.empty() ? std::string(displayName) : std::string(objectName);
+        row.subtitle = (c.isRandom && mapName.empty())
                            ? std::string(kRandomHuntSubtitle)
-                           : c.mapName;
+                           : std::string(mapName);
         row.value = std::to_string(c.rewardCredits) + " Credits";
         row.selected = (selected.has_value() && selected->objectName == c.objectName);
         row.previewAssetKey = missionPreviewAssetKey(c);
@@ -613,10 +621,11 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
             equippedWeaponCount = 1u;
         }
         vm.creditsBadge = formatCreditsBadge(profile->credits);
+        const std::string_view equippedWeapon = trimAscii(profile->equippedWeaponId);
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
         vm.summaryLines.push_back("Equipped weapon: " +
-                                  (hasNonWhitespace(profile->equippedWeaponId) ? profile->equippedWeaponId
-                                                                               : std::string("None")));
+                                  (!equippedWeapon.empty() ? std::string(equippedWeapon)
+                                                           : std::string("None")));
         vm.summaryLines.push_back("Equipped weapons: " +
                                   std::to_string(equippedWeaponCount) + "/" +
                                   std::to_string(kMaxLoadoutWeapons));
@@ -630,8 +639,9 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
 
     auto appendItem = [&](const StoreItem& item, bool owned, bool equipped) {
         ScreenRow row;
+        const std::string_view displayName = trimAscii(item.displayName);
         row.id = item.id;
-        row.title = hasNonWhitespace(item.displayName) ? item.displayName : item.id;
+        row.title = !displayName.empty() ? std::string(displayName) : item.id;
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
         const std::string stats = formatStoreItemStats(item);
         if (!stats.empty()) {
@@ -718,23 +728,30 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
         return vm;
     }
 
-    if (hasNonWhitespace(b->contractDisplayName)) {
-        vm.title = b->contractDisplayName;
+    const std::string_view displayName = trimAscii(b->contractDisplayName);
+    const std::string_view hunterName = trimAscii(b->hunterName);
+    const std::string_view mapName = trimAscii(b->mapName);
+    const std::string_view timeOfDay = trimAscii(b->timeOfDay);
+    const std::string_view description = trimAscii(b->description);
+    const std::string_view primaryWeapon = trimAscii(b->equippedWeaponId);
+
+    if (!displayName.empty()) {
+        vm.title = std::string(displayName);
     }
-    vm.summaryLines.push_back("Hunter: " + b->hunterName);
-    if (hasNonWhitespace(b->mapName)) {
-        vm.summaryLines.push_back("Zone: " + b->mapName);
+    vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
+    if (!mapName.empty()) {
+        vm.summaryLines.push_back("Zone: " + std::string(mapName));
     }
-    if (hasNonWhitespace(b->timeOfDay)) {
-        vm.summaryLines.push_back("Time: " + b->timeOfDay);
+    if (!timeOfDay.empty()) {
+        vm.summaryLines.push_back("Time: " + std::string(timeOfDay));
     }
     vm.summaryLines.push_back("Prize money: " + std::to_string(b->rewardCredits));
-    if (hasNonWhitespace(b->description)) {
-        vm.summaryLines.push_back(b->description);
+    if (!description.empty()) {
+        vm.summaryLines.push_back(std::string(description));
     }
 
     vm.rows.push_back({"weapon",
-                       hasNonWhitespace(b->equippedWeaponId) ? b->equippedWeaponId : "None",
+                       !primaryWeapon.empty() ? std::string(primaryWeapon) : "None",
                        "Primary Weapon",
                        "Equipped",
                        {},
@@ -743,8 +760,10 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
                        false,
                        {}});
     for (const auto& w : b->equippedWeaponIds) {
-        if (hasNonWhitespace(w) && w != b->equippedWeaponId) {
-            vm.rows.push_back({w, w, "Secondary Weapon", "Equipped", {}, false, true, false, {}});
+        const std::string_view wTrimmed = trimAscii(w);
+        if (!wTrimmed.empty() && wTrimmed != primaryWeapon) {
+            const std::string ws(wTrimmed);
+            vm.rows.push_back({ws, ws, "Secondary Weapon", "Equipped", {}, false, true, false, {}});
         }
     }
     for (const auto& eq : b->equippedEquipmentIds) {
@@ -774,20 +793,23 @@ inline ScreenViewModel buildLoadingView(const CareerFlow& flow) {
     const auto& b = flow.currentBriefing();
     const bool hasBriefing = b.has_value();
     if (hasBriefing) {
-        if (hasNonWhitespace(b->hunterName)) {
-            vm.summaryLines.push_back("Hunter: " + b->hunterName);
+        const std::string_view hunterName = trimAscii(b->hunterName);
+        if (!hunterName.empty()) {
+            vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
         }
-        const std::string missionLabel =
-            hasNonWhitespace(b->contractDisplayName) ? b->contractDisplayName
-                                                     : b->contractObjectName;
-        if (hasNonWhitespace(missionLabel)) {
-            vm.summaryLines.push_back("Mission: " + missionLabel);
+        const std::string_view displayName = trimAscii(b->contractDisplayName);
+        const std::string_view objectName = trimAscii(b->contractObjectName);
+        const std::string_view missionLabel = !displayName.empty() ? displayName : objectName;
+        if (!missionLabel.empty()) {
+            vm.summaryLines.push_back("Mission: " + std::string(missionLabel));
         }
-        if (hasNonWhitespace(b->mapName)) {
-            vm.summaryLines.push_back("Zone: " + b->mapName);
+        const std::string_view mapName = trimAscii(b->mapName);
+        if (!mapName.empty()) {
+            vm.summaryLines.push_back("Zone: " + std::string(mapName));
         }
-        if (hasNonWhitespace(b->timeOfDay)) {
-            vm.summaryLines.push_back("Time: " + b->timeOfDay);
+        const std::string_view timeOfDay = trimAscii(b->timeOfDay);
+        if (!timeOfDay.empty()) {
+            vm.summaryLines.push_back("Time: " + std::string(timeOfDay));
         }
     } else {
         vm.summaryLines.push_back("No hunt briefing prepared.");
@@ -810,17 +832,19 @@ inline ScreenViewModel buildInHuntView(const CareerFlow& flow) {
 
     const auto& b = flow.currentBriefing();
     if (b.has_value()) {
-        if (hasNonWhitespace(b->hunterName)) {
-            vm.summaryLines.push_back("Hunter: " + b->hunterName);
+        const std::string_view hunterName = trimAscii(b->hunterName);
+        if (!hunterName.empty()) {
+            vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
         }
-        const std::string missionLabel =
-            hasNonWhitespace(b->contractDisplayName) ? b->contractDisplayName
-                                                     : b->contractObjectName;
-        if (hasNonWhitespace(missionLabel)) {
-            vm.summaryLines.push_back("Mission: " + missionLabel);
+        const std::string_view displayName = trimAscii(b->contractDisplayName);
+        const std::string_view objectName = trimAscii(b->contractObjectName);
+        const std::string_view missionLabel = !displayName.empty() ? displayName : objectName;
+        if (!missionLabel.empty()) {
+            vm.summaryLines.push_back("Mission: " + std::string(missionLabel));
         }
-        if (hasNonWhitespace(b->mapName)) {
-            vm.summaryLines.push_back("Zone: " + b->mapName);
+        const std::string_view mapName = trimAscii(b->mapName);
+        if (!mapName.empty()) {
+            vm.summaryLines.push_back("Zone: " + std::string(mapName));
         }
     } else {
         vm.summaryLines.push_back("Active hunt session.");
@@ -862,8 +886,9 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     if (outcome->succeeded) {
         vm.summaryLines.push_back(std::string(kMissionCompleteBonusPrompt));
     }
-    if (hasNonWhitespace(outcome->missionObjectName)) {
-        vm.summaryLines.push_back("Mission: " + outcome->missionObjectName);
+    const std::string_view missionObj = trimAscii(outcome->missionObjectName);
+    if (!missionObj.empty()) {
+        vm.summaryLines.push_back("Mission: " + std::string(missionObj));
     }
     vm.summaryLines.push_back("Prize money: " + std::to_string(outcome->prizeMoney));
     vm.summaryLines.push_back("Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s");
@@ -873,11 +898,13 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     }
     if (outcome->trophy.has_value()) {
         const auto& t = *outcome->trophy;
+        const std::string_view speciesTrimmed = trimAscii(t.species);
+        const std::string_view sexTrimmed = trimAscii(t.sex);
         const std::string displaySpecies =
-            hasNonWhitespace(t.species) ? t.species : std::string("Unknown");
+            !speciesTrimmed.empty() ? std::string(speciesTrimmed) : std::string("Unknown");
         vm.rows.push_back({displaySpecies,
                            displaySpecies,
-                           hasNonWhitespace(t.sex) ? t.sex : "unknown",
+                           !sexTrimmed.empty() ? std::string(sexTrimmed) : "unknown",
                            "Trophy",
                            std::to_string(t.weight) + " lbs",
                            false,
@@ -905,17 +932,20 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
     vm.summaryLines.push_back("Trophies: " + std::to_string(gallery.totalCount()));
     vm.summaryLines.push_back("Species: " + std::to_string(gallery.speciesCount()));
     vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
-    const bool hasFilter = hasNonWhitespace(speciesFilter);
+    const std::string_view filterTrimmed = trimAscii(speciesFilter);
+    const bool hasFilter = !filterTrimmed.empty();
     if (hasFilter) {
-        vm.summaryLines.push_back("Filter: " + std::string(speciesFilter));
+        vm.summaryLines.push_back("Filter: " + std::string(filterTrimmed));
     }
 
-    for (const auto* s : gallery.filteredSigns(sort, speciesFilter)) {
+    for (const auto* s : gallery.filteredSigns(sort, filterTrimmed)) {
+        const std::string_view speciesTrimmed = trimAscii(s->trophy.species);
+        const std::string_view missionTrimmed = trimAscii(s->missionLabel);
         ScreenRow row;
         row.id = s->actorName;
-        row.title = hasNonWhitespace(s->trophy.species) ? s->trophy.species : "Unknown";
-        row.subtitle = hasNonWhitespace(s->missionLabel) ? (s->sexLabel + " - " + s->missionLabel)
-                                                         : s->sexLabel;
+        row.title = !speciesTrimmed.empty() ? std::string(speciesTrimmed) : "Unknown";
+        row.subtitle = !missionTrimmed.empty() ? (s->sexLabel + " - " + std::string(missionTrimmed))
+                                               : s->sexLabel;
         row.badge = s->isPersonalBestForSpecies ? "Best" : "Trophy";
         row.value = s->weightLabel;
         vm.rows.push_back(std::move(row));
@@ -1035,11 +1065,13 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     vm.screenId = ScreenId::MainMenu;
     vm.screenKey = "settings";
     vm.title = "Settings";
-    if (hasNonWhitespace(s.lastHunter)) {
-        vm.summaryLines.push_back("Last hunter: " + s.lastHunter);
+    const std::string_view lastHunter = trimAscii(s.lastHunter);
+    if (!lastHunter.empty()) {
+        vm.summaryLines.push_back("Last hunter: " + std::string(lastHunter));
     }
-    if (hasNonWhitespace(s.lastMission)) {
-        vm.summaryLines.push_back("Last mission: " + s.lastMission);
+    const std::string_view lastMission = trimAscii(s.lastMission);
+    if (!lastMission.empty()) {
+        vm.summaryLines.push_back("Last mission: " + std::string(lastMission));
     }
 
     vm.rows.push_back({"cl_hud", "HUD", "Display on-screen HUD", {}, s.hudEnabled ? "On" : "Off", true, s.hudEnabled, false, {}});
