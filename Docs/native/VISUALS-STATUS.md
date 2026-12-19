@@ -71,12 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4641`: `Exit=0`, `Elapsed=7.57s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4642`: **81/81 passed (100%)** in `21.12s` (`Exit=0 Elapsed=21.18`).
-- Hardened `weather_sky.hpp` double-precision intermediate math:
-  - `stepWeatherState()`: promoted `elapsedSec` accumulation, `lightningFlash` decay, `thunderCooldownSec` decay, and wind-coupled `particleDriftXZ` deltas/sums to `double` with `float::max()` saturation/bounds checks so large wind speeds paired with small `dt` preserve finite drift instead of overflowing intermediate `float` products.
-  - `buildWeatherRenderDesc()`: promoted `streakSlopeXZ` ratio calculation to `double`, zeroing only when the final ratio is non-finite or exceeds `float::max()`.
-  - `visual_parity_tests.cpp`: added `testWeatherDriftAndStreakDoublePromotionSynthetic()`.
+- Build `4643`: `Exit=0`, `Elapsed=6.91s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4644`: **81/81 passed (100%)** in `21.07s` (`Exit=0 Elapsed=21.14`).
+- Hardened `water_anim.hpp` double-precision intermediate math:
+  - `buildWaterReflectionParams()`: promoted `2 * elevation - cameraY` to `double` with `float::max()` bounds check so extreme water/camera elevations preserve exact finite mirrored camera Y instead of overflowing `2 * elevation`.
+  - `extractClipTimings()`: promoted duration accumulation and `averageKeyDurationSec` division to `double`, saturating finite totals to `float::max()`.
+  - `computeDinoMaxRunSpeed()` and `computeDinoEffectiveSpeed()`: promoted `speed * baseSpeedFactor * instanceScale` products to `double` so canceling extreme factors stay finite instead of overflowing intermediate `base * scale`.
+  - `visual_parity_tests.cpp`: added `testWaterAndDinoDoublePromotionSynthetic()`.
+- Previous: Build `4641` / full CTest `4642` (**81/81 passed**, `21.12s`) — hardened `weather_sky.hpp` step decay, drift, and streak slope math to double.
 - Previous: Build `4637` / full CTest `4638` (**81/81 passed**, `21.67s`) — hardened `impact_fx.hpp` life ratios, scale saturation, and footprint yaw wrap.
 - Previous: Build `4630` / full CTest `4631` (**81/81 passed**, `20.52s`) — hardened weather particle endpoints and shoreline foam depth overflow in `weather_sky.hpp` and `water_anim.hpp`.
 - Previous: Build `4627` / full CTest `4628` (**81/81 passed**, `20.74s`) — hardened wrap bounds and yaw sanitization in `zone_visuals.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`.

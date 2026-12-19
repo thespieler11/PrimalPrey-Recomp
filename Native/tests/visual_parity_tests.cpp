@@ -11722,6 +11722,50 @@ void testWeatherDriftAndStreakDoublePromotionSynthetic() {
           "buildWeatherRenderDesc computes exact finite streakSlopeXZ in double");
 }
 
+void testWaterAndDinoDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+    const float maxF = std::numeric_limits<float>::max();
+
+    // 1. buildWaterReflectionParams promotes 2*elevation - cameraY to double.
+    WaterSurfaceState water{};
+    water.elevationRaw = 2.0e38f;
+    SkyTodFrame sky{};
+    const WaterReflectionParams refl = buildWaterReflectionParams(water, sky, 3.0e38f, 0.5f);
+    check(std::isfinite(refl.mirroredCameraYRaw) &&
+              std::fabs(refl.mirroredCameraYRaw - 1.0e38f) <= 1.0e34f,
+          "buildWaterReflectionParams computes exact mirroredCameraYRaw in double without 2*elev overflow");
+    check(!refl.cameraUnderwater,
+          "buildWaterReflectionParams marks camera above water as not underwater");
+
+    // 2. extractClipTimings saturates huge duration sums to float::max and computes average in double.
+    pp::Clip hugeClip{};
+    hugeClip.name = "huge";
+    hugeClip.keys = {0u, 1u};
+    hugeClip.duration = {maxF, maxF};
+    const auto timings = extractClipTimings({hugeClip});
+    check(timings.size() == 1u &&
+              timings[0].totalDurationSec == maxF &&
+              std::isfinite(timings[0].totalDurationSec),
+          "extractClipTimings saturates overflowed duration sum to float::max");
+    check(std::isfinite(timings[0].averageKeyDurationSec) &&
+              timings[0].averageKeyDurationSec > 0.0f,
+          "extractClipTimings computes finite averageKeyDurationSec in double");
+
+    // 3. computeDinoMaxRunSpeed and computeDinoEffectiveSpeed avoid intermediate base*scale overflow.
+    DinoLocomotionSpeedInput loco{};
+    loco.hasAnimData = true;
+    loco.rawState = 4; // run
+    loco.runSpeed = 1.0e-10f;
+    loco.baseSpeedFactor = 1.0e20f;
+    loco.instanceScale = 1.0e20f;
+    const float maxRun = computeDinoMaxRunSpeed(loco);
+    const float effSpeed = computeDinoEffectiveSpeed(loco);
+    check(std::isfinite(maxRun) && std::fabs(maxRun - 1.0e30f) <= 1.0e26f,
+          "computeDinoMaxRunSpeed preserves finite result in double when base*scale overflows float");
+    check(std::isfinite(effSpeed) && std::fabs(effSpeed - 1.0e30f) <= 1.0e26f,
+          "computeDinoEffectiveSpeed preserves finite result in double when base*scale overflows float");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11870,6 +11914,7 @@ int main(int argc, char** argv) {
         testFloraWaterElevationOverflowSynthetic();
         testImpactFxOverflowAndWrapSynthetic();
         testWeatherDriftAndStreakDoublePromotionSynthetic();
+        testWaterAndDinoDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {

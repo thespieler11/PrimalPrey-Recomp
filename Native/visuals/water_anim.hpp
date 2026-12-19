@@ -194,8 +194,13 @@ inline WaterReflectionParams buildWaterReflectionParams(
     const float safeElevation = std::isfinite(water.elevationRaw) ? water.elevationRaw : 0.0f;
     const float safeCameraY = std::isfinite(cameraYRaw) ? cameraYRaw : safeElevation;
     out.planeElevationRaw = safeElevation;
-    const float mirroredY = 2.0f * safeElevation - safeCameraY;
-    out.mirroredCameraYRaw = std::isfinite(mirroredY) ? mirroredY : safeElevation;
+    const double mirroredYD =
+        2.0 * static_cast<double>(safeElevation) - static_cast<double>(safeCameraY);
+    out.mirroredCameraYRaw =
+        (std::isfinite(mirroredYD) &&
+         std::abs(mirroredYD) <= static_cast<double>(std::numeric_limits<float>::max()))
+            ? static_cast<float>(mirroredYD)
+            : safeElevation;
     out.cameraUnderwater = (safeCameraY < safeElevation);
     out.fresnelFactor = out.cameraUnderwater ? 1.0f : water.reflectionFactor(cameraCosViewAngle);
     out.ripplePhaseRad = std::isfinite(water.ripplePhaseRad) ? water.ripplePhaseRad : 0.0f;
@@ -373,16 +378,22 @@ inline std::vector<SsmClipTiming> extractClipTimings(const std::vector<Clip>& cl
         SsmClipTiming timing{};
         timing.name = clip.name;
         timing.keyCount = clip.keys.size();
-        float total = 0.0f;
+        double totalD = 0.0;
         for (float d : clip.duration) {
             if (std::isfinite(d) && d > 0.0f) {
-                total += d;
+                totalD += static_cast<double>(d);
             }
         }
-        timing.totalDurationSec = total;
-        timing.averageKeyDurationSec = (timing.keyCount > 0)
-            ? (total / static_cast<float>(timing.keyCount))
-            : 0.0f;
+        const double maxF = static_cast<double>(std::numeric_limits<float>::max());
+        const double clampedTotal = std::isfinite(totalD) ? std::min(totalD, maxF) : maxF;
+        timing.totalDurationSec = static_cast<float>(clampedTotal);
+        if (timing.keyCount > 0) {
+            const double avgD = clampedTotal / static_cast<double>(timing.keyCount);
+            timing.averageKeyDurationSec =
+                (std::isfinite(avgD) && avgD <= maxF) ? static_cast<float>(avgD) : 0.0f;
+        } else {
+            timing.averageKeyDurationSec = 0.0f;
+        }
         out.push_back(std::move(timing));
     }
     return out;
@@ -1526,15 +1537,25 @@ inline float computeDinoMaxRunSpeed(const DinoLocomotionSpeedInput& in) noexcept
     const float safeBase = std::isfinite(in.baseSpeedFactor) ? in.baseSpeedFactor : 0.0f;
     const float safeScale = std::isfinite(in.instanceScale) ? in.instanceScale : 0.0f;
     const float safeRun = std::isfinite(in.runSpeed) ? in.runSpeed : 0.0f;
-    const float maxRun = safeRun * (safeBase * safeScale);
-    return std::isfinite(maxRun) ? maxRun : 0.0f;
+    const double maxRunD =
+        static_cast<double>(safeRun) * static_cast<double>(safeBase) * static_cast<double>(safeScale);
+    return (std::isfinite(maxRunD) &&
+            std::abs(maxRunD) <= static_cast<double>(std::numeric_limits<float>::max()))
+        ? static_cast<float>(maxRunD)
+        : 0.0f;
 }
 
 // Mirrors SDinosaur::vtable[37] (0x0044D838) target speed scaled by effectiveScale.
 inline float computeDinoEffectiveSpeed(const DinoLocomotionSpeedInput& in) noexcept {
     const DinoLocomotionSpeedResult r = computeDinoLocomotionSpeed(in);
-    const float eff = r.targetSpeed * r.effectiveScale;
-    return std::isfinite(eff) ? eff : 0.0f;
+    const float safeBase = std::isfinite(in.baseSpeedFactor) ? in.baseSpeedFactor : 0.0f;
+    const float safeScale = std::isfinite(in.instanceScale) ? in.instanceScale : 0.0f;
+    const double effD =
+        static_cast<double>(r.targetSpeed) * static_cast<double>(safeBase) * static_cast<double>(safeScale);
+    return (std::isfinite(effD) &&
+            std::abs(effD) <= static_cast<double>(std::numeric_limits<float>::max()))
+        ? static_cast<float>(effD)
+        : 0.0f;
 }
 
 // Verified .rdata modifier constants from SDinosaur::vtable[37] (0x0044D838):
