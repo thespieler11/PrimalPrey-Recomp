@@ -1354,8 +1354,18 @@ public:
 
     // SDENightVision ctor (0x00442860..0x0044291C, vt=0x005C1C24),
     // vtable[13] (0x0044291D..0x004429DD), and vtable[18] (0x004429DE..0x00442A57).
+    bool isBinocNightVisionActive() const noexcept {
+        return session_.has_value() && session_->isBinocNightVisionActive();
+    }
+
     NightVisionItemState nightVisionItemState() const noexcept {
         return session_.has_value() ? session_->nightVisionItemState() : NightVisionItemState{};
+    }
+
+    void setNightVisionItemEffectHandle(std::int32_t handle) noexcept {
+        if (session_.has_value()) {
+            session_->setNightVisionItemEffectHandle(handle);
+        }
     }
 
     NightVisionToggleResult toggleNightVisionItem(

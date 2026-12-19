@@ -1885,14 +1885,21 @@ public:
     // Full SDENightVision::vtable[13] (0x0044291D..0x004429DD) handshake against
     // SD3D6Parser::vtable[135] (+0x21c) / vtable[136] (+0x220):
     // allocates a handle when inactive, or releases the stored handle when active.
+    std::int32_t syncedNightVisionHandle() const noexcept {
+        return syncedNightVisionHandle_;
+    }
     template <class SubmitterT>
     NightVisionToggleResult dispatchNightVisionToggle(SubmitterT& submitter) {
         if (!runtime_.nightVisionItemState().active) {
             const std::int32_t handle = submitter.activateNightVisionEffect();
+            syncedNightVisionHandle_ = handle;
             return runtime_.toggleNightVisionItem(handle);
         }
         const NightVisionToggleResult result = runtime_.toggleNightVisionItem();
         submitter.deactivateNightVisionEffect(result.effectHandle);
+        if (syncedNightVisionHandle_ == result.effectHandle) {
+            syncedNightVisionHandle_ = kInvalidNightVisionEffectHandle;
+        }
         return result;
     }
     // Full SDENightVision::vtable[18] (0x004429DE..0x00442A57) handshake:
@@ -1903,9 +1910,42 @@ public:
         const std::int32_t storedHandle = runtime_.nightVisionItemState().effectHandle;
         if (runtime_.deactivateNightVisionItem()) {
             submitter.deactivateNightVisionEffect(storedHandle);
+            if (syncedNightVisionHandle_ == storedHandle) {
+                syncedNightVisionHandle_ = kInvalidNightVisionEffectHandle;
+            }
             return true;
         }
         return false;
+    }
+    // Per-frame reconciliation between FieldBridge::stepLive toggles (no submitter)
+    // and SD3D6Parser::vtable[135]/[136] dynamic handles, while keeping SPlayer::vtable[22]
+    // binoculars night-vision mode on setNightVisionActive(bool).
+    template <class SubmitterT>
+    void syncNightVisionFrame(SubmitterT& submitter) {
+        const NightVisionItemState item = runtime_.nightVisionItemState();
+        if (item.active) {
+            if (syncedNightVisionHandle_ == kInvalidNightVisionEffectHandle) {
+                if (item.effectHandle != kInvalidNightVisionEffectHandle) {
+                    syncedNightVisionHandle_ = item.effectHandle;
+                } else {
+                    const std::int32_t handle = submitter.activateNightVisionEffect();
+                    syncedNightVisionHandle_ = handle;
+                    runtime_.setNightVisionItemEffectHandle(handle);
+                }
+            }
+        } else if (syncedNightVisionHandle_ != kInvalidNightVisionEffectHandle) {
+            submitter.deactivateNightVisionEffect(syncedNightVisionHandle_);
+            syncedNightVisionHandle_ = kInvalidNightVisionEffectHandle;
+        }
+        submitter.setNightVisionActive(runtime_.isBinocNightVisionActive());
+    }
+    template <class SubmitterT>
+    void clearNightVisionFrame(SubmitterT& submitter) noexcept {
+        if (syncedNightVisionHandle_ != kInvalidNightVisionEffectHandle) {
+            submitter.deactivateNightVisionEffect(syncedNightVisionHandle_);
+            syncedNightVisionHandle_ = kInvalidNightVisionEffectHandle;
+        }
+        submitter.setNightVisionActive(false);
     }
     WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
                                              const Catalog* catalog = nullptr) {
@@ -2270,6 +2310,7 @@ private:
     std::vector<BatchRef> visibleAlphaTest_;
     std::vector<BatchRef> visibleAlphaBlend_;
     std::vector<AlphaSortEntry> alphaSortScratch_;
+    std::int32_t syncedNightVisionHandle_ = kInvalidNightVisionEffectHandle;
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
     std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
     std::vector<d3d11::FieldRailTrailSegment> railTrailScratch_;

@@ -13324,7 +13324,7 @@ int main(int argc, char** argv) {
                         pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
                     if (fieldBridge.has_value()) {
-                        fieldBridge->syncNightVisionState(renderer);
+                        fieldBridge->syncNightVisionFrame(renderer);
                     } else {
                         renderer.setNightVisionActive(false);
                     }
@@ -13745,7 +13745,7 @@ int main(int argc, char** argv) {
                 pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
             if (fieldBridge.has_value()) {
-                fieldBridge->syncNightVisionState(renderer);
+                fieldBridge->syncNightVisionFrame(renderer);
             } else {
                 renderer.setNightVisionActive(false);
             }

@@ -799,8 +799,12 @@ public:
 
     std::uint32_t opticsVisionMode() const noexcept { return player_.opticsVisionMode; }
 
+    bool isBinocNightVisionActive() const noexcept {
+        return player_.opticsVisionMode == kPlayerOpticsModeNightVision;
+    }
+
     bool isNightVisionActive() const noexcept {
-        return player_.opticsVisionMode == kPlayerOpticsModeNightVision ||
+        return isBinocNightVisionActive() ||
                nightVisionItemState_.active;
     }
 
@@ -808,6 +812,10 @@ public:
     // vtable[13] (0x0044291D..0x004429DD), and vtable[18] (0x004429DE..0x00442A57).
     const NightVisionItemState& nightVisionItemState() const noexcept {
         return nightVisionItemState_;
+    }
+
+    void setNightVisionItemEffectHandle(std::int32_t handle) noexcept {
+        nightVisionItemState_.effectHandle = handle;
     }
 
     NightVisionToggleResult toggleNightVisionItemState(

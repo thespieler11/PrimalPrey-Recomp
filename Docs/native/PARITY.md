@@ -1,5 +1,22 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `SDENightVision` per-frame `vtable[135]/[136]` handle reconciliation into `FieldBridge` and `zone_capture`)
+- **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
+  - `SDENightVision::vtable[13]` (`0x0044291D..0x004429DD`, `vt=0x005C1C24`): allocates handle via `SD3D6Parser::vtable[135]` (`+0x21c`, `0x005131F0`) into `[this+0x198]` when inactive, and releases `[this+0x198]` via `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) when active.
+  - `SDENightVision::vtable[18]` (`0x004429DE..0x00442A57`): releases `[this+0x198]` via `vtable[136]` only when active, clears `[this+0x194] = 0`, and preserves `[this+0x198]`.
+  - `SPlayer::vtable[22]` binoculars night-vision mode (`hasNightVisionBinocs && binocActive`) remains separate from the standalone `SDENightVision` item handle.
+- **Changed:**
+  - `Native/core/field_session.hpp` & `Native/renderer/field_runtime.hpp`: exposed `isBinocNightVisionActive()` and `setNightVisionItemEffectHandle(int32_t)`.
+  - `Native/renderer/field_bridge.hpp`: tracked `syncedNightVisionHandle_` on `FieldBridge` (kept in sync by `dispatchNightVisionToggle` / `dispatchNightVisionDeactivate`), and added `syncNightVisionFrame(SubmitterT&)` / `clearNightVisionFrame(SubmitterT&)` to reconcile `stepLive` toggles against `SD3D6Parser::vtable[135]/[136]` dynamic handles while driving `SPlayer::vtable[22]` binocs night-vision mode via `setNightVisionActive(bool)`.
+  - `Native/renderer/zone_capture.cpp`: switched both per-frame sync call sites from `syncNightVisionState(renderer)` to `syncNightVisionFrame(renderer)`.
+  - `Native/tests/field_runtime_tests.cpp`: extended Block 76 to test `syncNightVisionFrame` allocation on focused `N` press without setting the binocs boolean, no double-allocation across frames, release on toggle-off preserving `item.effectHandle`, handle adoption when mixing `dispatchNightVisionToggle` + `syncNightVisionFrame`, and `clearNightVisionFrame`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3228` (`x64 Release build`): `Exit=0`, `33.42s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3229` (`x64 Release test`): `Exit=0`, `22.55s` (`22.47s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `51/51`: `44/44` WARP D3D11 + `7/7` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3230` (`Win32 Release build`): `Exit=0`, `10.21s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3231` (`Win32 Release test`): `Exit=0`, `1.9s` (`1.82s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Inner logic of `SDWRail` callees `0x0046410B` / `0x00463950` (not in `_local_disasm/`); `Dino.cat` lookup for `Markings-Blood--24-0` (`0030-Blood.stx` vs `0047-Blood.stx`); decal quad mesh geometry/tint/alpha parity; real-map offscreen capture for decal SRVs; `SDW*` per-weapon constructors (fire-rate/magazine/reload/zoom); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime evaluator.
+
 ## 2026-12-19 (Add dynamic `SD3D6Parser::vtable[135]/[136]` night-vision effect-handle table and `FieldBridge` dispatch)
 - **Original binary evidence (`_local_disasm/helium_extra10.txt`, `_local_disasm/helium_extra11.txt`, `_local_disasm/disasm_gameplay.txt`, SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`):**
   - `SDENightVision::vtable[13]` (`0x0044291D..0x004429DD`, `vt=0x005C1C24`): calls `SD3D6Parser::vtable[135]` (`+0x21c`, `0x005131F0`) when `[this+0x194] == 0` storing the returned handle into `[this+0x198]`, or calls `SD3D6Parser::vtable[136]` (`+0x220`, `0x005132A0`) passing `[this+0x198]` when `[this+0x194] != 0`, then flips `[this+0x194]`.

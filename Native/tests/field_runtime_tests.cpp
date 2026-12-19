@@ -6659,6 +6659,89 @@ OBJECT Quetzalcoatlus:Dinosaur
         FR_REQUIRE(handleSubmitter.deactivateCalls == 2);
         FR_REQUIRE(handleSubmitter.deactivateNightVisionEffect(externalHandle));
         FR_REQUIRE(handleSubmitter.activeHandles.empty());
+        FR_REQUIRE(bridge.syncedNightVisionHandle() == pp::kInvalidNightVisionEffectHandle);
+
+        // Per-frame reconciliation (syncNightVisionFrame / clearNightVisionFrame) for stepLive toggles.
+        struct MockFrameNightVisionSubmitter {
+            bool boolActive = false;
+            std::int32_t nextHandle = 30;
+            int activateCalls = 0;
+            int deactivateCalls = 0;
+            std::int32_t lastDeactivatedHandle = -1;
+            std::vector<std::int32_t> activeHandles;
+            void setNightVisionActive(bool v) noexcept { boolActive = v; }
+            std::int32_t activateNightVisionEffect() {
+                ++activateCalls;
+                const std::int32_t h = nextHandle++;
+                activeHandles.push_back(h);
+                return h;
+            }
+            bool deactivateNightVisionEffect(std::int32_t handle) noexcept {
+                ++deactivateCalls;
+                lastDeactivatedHandle = handle;
+                for (std::size_t i = 0u; i < activeHandles.size(); ++i) {
+                    if (activeHandles[i] == handle) {
+                        activeHandles.erase(
+                            activeHandles.begin() + static_cast<std::ptrdiff_t>(i));
+                        return true;
+                    }
+                }
+                return false;
+            }
+        } frameNvSubmitter;
+
+        bridge.setBinocularsActive(false);
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(!frameNvSubmitter.boolActive);
+        FR_REQUIRE(frameNvSubmitter.activateCalls == 0);
+        FR_REQUIRE(frameNvSubmitter.deactivateCalls == 0);
+
+        // Focused N press toggles standalone SDENightVision on; next frame sync allocates a handle
+        // via vtable[135] and leaves the binocs boolean flag false.
+        bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, true, 0.016f);
+        FR_REQUIRE(bridge.nightVisionItemState().active);
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(frameNvSubmitter.activateCalls == 1);
+        FR_REQUIRE(frameNvSubmitter.activeHandles.size() == 1u);
+        FR_REQUIRE(frameNvSubmitter.activeHandles[0] == 30);
+        FR_REQUIRE(bridge.syncedNightVisionHandle() == 30);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 30);
+        FR_REQUIRE(!frameNvSubmitter.boolActive);
+
+        // Second sync while active must not double-allocate.
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(frameNvSubmitter.activateCalls == 1);
+        FR_REQUIRE(frameNvSubmitter.activeHandles.size() == 1u);
+
+        // Second focused N press toggles standalone SDENightVision off; next frame sync releases
+        // handle 30 via vtable[136] and leaves item.effectHandle unchanged.
+        bridge.stepLive(walkRuntime, zeroWalk, nPress, zeroPad, true, 0.016f);
+        FR_REQUIRE(!bridge.nightVisionItemState().active);
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(frameNvSubmitter.deactivateCalls == 1);
+        FR_REQUIRE(frameNvSubmitter.lastDeactivatedHandle == 30);
+        FR_REQUIRE(frameNvSubmitter.activeHandles.empty());
+        FR_REQUIRE(bridge.syncedNightVisionHandle() == pp::kInvalidNightVisionEffectHandle);
+        FR_REQUIRE(bridge.nightVisionItemState().effectHandle == 30);
+
+        // Mixing dispatchNightVisionToggle with syncNightVisionFrame adopts handle without duplicating.
+        const auto adoptOn = bridge.dispatchNightVisionToggle(frameNvSubmitter);
+        FR_REQUIRE(adoptOn.effectHandle == 31);
+        FR_REQUIRE(frameNvSubmitter.activateCalls == 2);
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(frameNvSubmitter.activateCalls == 2);
+        FR_REQUIRE(bridge.syncedNightVisionHandle() == 31);
+
+        // clearNightVisionFrame releases the active handle and clears the binocs boolean flag.
+        bridge.setBinocularsActive(true);
+        bridge.syncNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(frameNvSubmitter.boolActive);
+        bridge.clearNightVisionFrame(frameNvSubmitter);
+        FR_REQUIRE(!frameNvSubmitter.boolActive);
+        FR_REQUIRE(frameNvSubmitter.deactivateCalls == 2);
+        FR_REQUIRE(frameNvSubmitter.lastDeactivatedHandle == 31);
+        FR_REQUIRE(frameNvSubmitter.activeHandles.empty());
+        FR_REQUIRE(bridge.syncedNightVisionHandle() == pp::kInvalidNightVisionEffectHandle);
     }
 
     // 77. SDinosaur shrink floor (0.1f, 0x0044BFD8), ShrinkPct/StunDelayTime defaults (0x00448CDD/0x00448CEA, vtable[36] 0x00449CC6/0x00449D26),
