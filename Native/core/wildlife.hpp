@@ -332,6 +332,13 @@ struct WildlifeSpeciesTuning {
     std::int32_t killAnimType = 0;         // SPlayer::vtable[40] (0x004B6173) killer type via 0x450900 (0, 1, or 2)
     float deathDropSoundDelay = 0.0f;      // Dinosaurs.sss DeathDropSoundDelay (seconds)
     float treeColDistance = 6.0f;          // Dinosaurs.sss TreeColDistance (meters; Dinosaur base line 27 = 6.0)
+    // Dinosaurs.sss blood-drop & footprint 8-slot ranges (SDinosaur::vtable[42], 0x0044F08A).
+    std::int32_t minBloodDropRateMs = 0;   // MinBloodDropRate (ms; 0 = unset/disabled)
+    std::int32_t maxBloodDropRateMs = 0;   // MaxBloodDropRate (ms)
+    std::int32_t minBloodDropTimeMs = 0;   // MinBloodDropTime (ms)
+    std::int32_t maxBloodDropTimeMs = 0;   // MaxBloodDropTime (ms)
+    float bloodSize = 0.0f;                // BloodSize (100 = full size)
+    float footPrintScale = 100.0f;         // FootPrintScale (100 = full size)
     // SDinosaur FootSound loader (0x0044A430..0x0044A5F7, 0x0044A4B6): FootSound00..03 (max 4) & SplashSound00..01.
     std::vector<std::string> footSounds{};
     std::vector<std::string> splashSounds{};
@@ -542,6 +549,22 @@ struct DinosaurCallStepResult {
     bool deactivated = false;
 };
 
+// Matches SDinosaur::vtable[42] (0x0044F08A, vt=0x005C1EA4) blood-drop timer state.
+struct DinosaurBloodDropState {
+    bool active = false;             // [this + 0x328]
+    std::int32_t nextDropMs = 0;     // [this + 0x32c]
+    std::int32_t remainingMs = 0;    // [this + 0x330]
+    float bloodSize = 0.0f;          // [this + 0x334] (Dinosaurs.sss BloodSize)
+    std::int32_t minRateMs = 0;      // [this + 0x338] (Dinosaurs.sss MinBloodDropRate, ms)
+    std::int32_t maxRateMs = 0;      // [this + 0x33c] (Dinosaurs.sss MaxBloodDropRate, ms)
+};
+
+struct DinosaurBloodDropStepResult {
+    bool emittedDrop = false;
+    float dropScale = 0.0f;
+    bool deactivated = false;
+};
+
 struct WildlifeAgent {
     ActorId id = kInvalidActorId;
     std::uint32_t speciesId = 0u;
@@ -564,6 +587,7 @@ struct WildlifeAgent {
     std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
     ActorVitalState vitals{};
     DinosaurCallTimerState callTimer{};
+    DinosaurBloodDropState bloodDropTimer{};
     float pitchDeg = 0.0f;
     float pitchBaseOffsetDeg = 0.0f;
     bool animBlocked = false;
@@ -595,6 +619,9 @@ struct WildlifeStepResult {
     bool emittedCall = false;
     float callScale = 0.0f;
     bool callDeactivated = false;
+    bool emittedBloodDrop = false;
+    float bloodDropScale = 0.0f;
+    bool bloodDropDeactivated = false;
     bool emittedFootstep = false;
     bool footstepIsSplash = false;
     std::uint32_t footstepSlot = 0u;
@@ -1150,6 +1177,82 @@ inline DinosaurCallStepResult stepDinosaurCallTimer(DinosaurCallTimerState& stat
                               : 0.0;
         const float span = static_cast<float>(state.maxIntervalMs - state.minIntervalMs);
         state.nextCallMs = state.minIntervalMs + static_cast<std::int32_t>(ri * static_cast<double>(span));
+    }
+    if (state.remainingMs <= 0) {
+        state.active = false;
+        out.deactivated = true;
+    }
+    return out;
+}
+
+// Activates a dinosaur's blood-drop timer from Dinosaurs.sss-derived WildlifeSpeciesTuning.
+// Returns false when bloodSize <= 0 or no valid duration/rate range is configured.
+inline bool activateBloodDropTimer(DinosaurBloodDropState& state,
+                                   const WildlifeSpeciesTuning& species,
+                                   double rand01Duration = 0.5) noexcept {
+    if (!(std::isfinite(species.bloodSize) && species.bloodSize > 0.0f)) {
+        state = DinosaurBloodDropState{};
+        return false;
+    }
+    const std::int32_t minTime = (species.minBloodDropTimeMs > 0) ? species.minBloodDropTimeMs : 0;
+    const std::int32_t maxTime = (species.maxBloodDropTimeMs > minTime) ? species.maxBloodDropTimeMs : minTime;
+    if (maxTime <= 0) {
+        state = DinosaurBloodDropState{};
+        return false;
+    }
+    const std::int32_t minRate = (species.minBloodDropRateMs > 0) ? species.minBloodDropRateMs : 0;
+    const std::int32_t maxRate = (species.maxBloodDropRateMs > minRate) ? species.maxBloodDropRateMs : minRate;
+    const double t = std::isfinite(rand01Duration)
+                         ? (rand01Duration < 0.0 ? 0.0 : (rand01Duration > 1.0 ? 1.0 : rand01Duration))
+                         : 0.5;
+    state.active = true;
+    state.bloodSize = species.bloodSize;
+    state.minRateMs = minRate;
+    state.maxRateMs = maxRate;
+    state.nextDropMs = 0; // Immediate first drop on next step, matching 0x0044F0FE (<= 0).
+    state.remainingMs = minTime + static_cast<std::int32_t>(t * static_cast<double>(maxTime - minTime));
+    return true;
+}
+
+// Matches SDinosaur::vtable[42] (0x0044F08A, vt=0x005C1EA4) blood-drop timer update:
+//   - dtMs = int32(dtSeconds * 1000.0f) (0x0044F0AD..0x0044F0BB)
+//   - nextDropMs -= dtMs; remainingMs -= dtMs (0x0044F0D1..0x0044F0F5)
+//   - when nextDropMs <= 0:
+//       dropScale = actorScale * bloodSize * lerp(0.8, 1.2, rand01Scale) (0x0044F10E..0x0044F13E)
+//       nextDropMs = minRateMs + int32(healthFrac01 * float(maxRateMs - minRateMs)) (0x0044F153..0x0044F186)
+//   - when remainingMs <= 0: active = false (0x0044F18F..0x0044F19B)
+inline DinosaurBloodDropStepResult stepDinosaurBloodDropTimer(DinosaurBloodDropState& state,
+                                                              float dtSeconds,
+                                                              float actorScale,
+                                                              double rand01Scale,
+                                                              double healthFrac01) noexcept {
+    DinosaurBloodDropStepResult out{};
+    if (!state.active || !std::isfinite(dtSeconds)) {
+        return out;
+    }
+    const std::int32_t dtMs = static_cast<std::int32_t>(dtSeconds * kDinosaurMsPerSecond);
+    state.nextDropMs -= dtMs;
+    state.remainingMs -= dtMs;
+    if (state.nextDropMs <= 0) {
+        const double p = std::isfinite(rand01Scale)
+                             ? (rand01Scale < 0.0 ? 0.0 : (rand01Scale > 1.0 ? 1.0 : rand01Scale))
+                             : 0.5;
+        const double sizeJitter =
+            kDinosaurCallPitchScaleMin + (kDinosaurCallPitchScaleMax - kDinosaurCallPitchScaleMin) * p;
+        const double safeScale = (std::isfinite(actorScale) && actorScale > 0.0f)
+                                     ? static_cast<double>(actorScale)
+                                     : 0.0;
+        const double safeBase = std::isfinite(state.bloodSize) && state.bloodSize > 0.0f
+                                    ? static_cast<double>(state.bloodSize)
+                                    : 0.0;
+        out.emittedDrop = true;
+        out.dropScale = static_cast<float>(safeScale * safeBase * sizeJitter);
+
+        const double hf = std::isfinite(healthFrac01)
+                              ? (healthFrac01 < 0.0 ? 0.0 : (healthFrac01 > 1.0 ? 1.0 : healthFrac01))
+                              : 0.0;
+        const float span = static_cast<float>(state.maxRateMs - state.minRateMs);
+        state.nextDropMs = state.minRateMs + static_cast<std::int32_t>(hf * static_cast<double>(span));
     }
     if (state.remainingMs <= 0) {
         state.active = false;
@@ -1848,6 +1951,23 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         result.emittedCall = callRes.emittedCall;
         result.callScale = callRes.callScale;
         result.callDeactivated = callRes.deactivated;
+    }
+
+    // 5.52. Blood-drop timer (SDinosaur::vtable[42], 0x0044F08A) independent of call audio cues.
+    if (agent.bloodDropTimer.active &&
+        agent.behavior != WildlifeBehaviorState::Asleep &&
+        agent.behavior != WildlifeBehaviorState::Defeated) {
+        const double scaleRand = dw::nextRngUnitD(agent.rngState);
+        const double healthFrac =
+            (std::isfinite(agent.vitals.maxHealth) && agent.vitals.maxHealth > 0.0f)
+                ? static_cast<double>(agent.vitals.health / agent.vitals.maxHealth)
+                : 0.0;
+        const float actorScale = static_cast<float>(wildlifeShrinkSpeedFactor(agent.vitals));
+        const DinosaurBloodDropStepResult bloodRes = stepDinosaurBloodDropTimer(
+            agent.bloodDropTimer, static_cast<float>(dt), actorScale, scaleRand, healthFrac);
+        result.emittedBloodDrop = bloodRes.emittedDrop;
+        result.bloodDropScale = bloodRes.dropScale;
+        result.bloodDropDeactivated = bloodRes.deactivated;
     }
 
     // 5.55. Opt-in dinosaur footstep/splash cue emitter (FootSound00..03 / SplashSound00..01,

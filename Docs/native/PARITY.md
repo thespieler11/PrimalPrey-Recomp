@@ -1,5 +1,27 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Wire `Dinosaurs.sss` blood-drop & footprint ranges into `WildlifeSpeciesTuning` and dedicated blood-drop timer)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`):
+    - `dtMs = int32(dtSeconds * 1000.0f)` (`0x0044F0AD..0x0044F0BB`).
+    - Subtracts `dtMs` from `[this+0x32c]` (`nextDropMs`) and `[this+0x330]` (`remainingMs`) when `[this+0x328]` is active.
+    - When `nextDropMs <= 0`: emits blood drop with scale `actorScale * bloodSize * rng(0.8, 1.2)` (`0x0044F10E..0x0044F13E`; double constants `0x3fe99999a0000000` ≈ `0.8` and `0x3ff3333340000000` ≈ `1.2` passed to `0x418e90`), then schedules `nextDropMs = minRateMs + int32(healthFrac01 * float(maxRateMs - minRateMs))` (`0x0044F153..0x0044F186`).
+    - When `remainingMs <= 0`: clears `[this+0x328]` (`active = false`).
+- **Changed:**
+  - `Native/core/wildlife.hpp`:
+    - Added `minBloodDropRateMs`, `maxBloodDropRateMs`, `minBloodDropTimeMs`, `maxBloodDropTimeMs`, `bloodSize`, and `footPrintScale` to `WildlifeSpeciesTuning`.
+    - Added `DinosaurBloodDropState`, `DinosaurBloodDropStepResult`, `activateBloodDropTimer`, and `stepDinosaurBloodDropTimer` (separate from `callTimer` / `stepDinosaurCallTimer`, which remain intact for caller compatibility).
+    - Added `bloodDropTimer` to `WildlifeAgent`, `emittedBloodDrop` / `bloodDropScale` / `bloodDropDeactivated` to `WildlifeStepResult`, and stepped `bloodDropTimer` inside `stepWildlifeAgent`.
+  - `Native/renderer/field_runtime.hpp`: interpolated and clamped all 6 blood-drop/footprint ranges from `DinosaurSpec` into `WildlifeSpeciesTuning` in `makeDefaultSpeciesTuning`.
+  - `Native/tests/field_runtime_tests.cpp`: added assertions verifying `makeDefaultSpeciesTuning` transfers all 6 ranges, `activateBloodDropTimer` + `stepDinosaurBloodDropTimer` math/deactivation, and `stepWildlifeAgent` driving `bloodDropTimer` independently of `callTimer`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3117` (`x64 Release build`): failed (`C2039: WildlifeStimulus` typo in new test); fixed to `WildlifePlayerStimulus`.
+  - `3118` (`x64 Release build`): `Exit=0`, `10.2s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3119` (`x64 Release test`): `Exit=0`, `21.15s` (`21.08s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `47/47`: `42/42` WARP D3D11 + `5/5` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3120` (`Win32 Release build`): `Exit=0`, `9.49s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3121` (`Win32 Release test`): `Exit=0`, `1.07s` (`1.00s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Runtime blood-drop decal spawning (`0x004500F7`) and footprint rendering; `SDW*` per-weapon constructors (not yet in `_local_disasm/`); `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Bind `Dinosaurs.sss` blood-drop & footprint 8-slot stat ranges and clarify `SDinosaur::vtable[42]`)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`, `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
   - `Dinosaurs.sss` base `Dinosaur` lines 91-95, 100 define six 8-slot `DinosaurStatRange` fields that were not yet parsed in `Native/core/hunt.hpp`:

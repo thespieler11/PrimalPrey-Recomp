@@ -908,6 +908,13 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(tUta.wanderTurnRate, 90.0 * kDegToRad, 1e-4);
         FR_REQUIRE_NEAR(tUta.fleeTurnRate, 90.0 * kDegToRad, 1e-4);
         FR_REQUIRE_NEAR(tUta.chargeTurnRate, 0.0, 1e-6);
+        // Blood-drop & footprint ranges transferred into WildlifeSpeciesTuning.
+        FR_REQUIRE(tUta.minBloodDropRateMs == 200);
+        FR_REQUIRE(tUta.maxBloodDropRateMs == 600);
+        FR_REQUIRE(tUta.minBloodDropTimeMs == 6000);
+        FR_REQUIRE(tUta.maxBloodDropTimeMs == 10000);
+        FR_REQUIRE_NEAR(tUta.bloodSize, 40.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.footPrintScale, 150.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.chargeContactRadius, 3.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.sightRange, 80.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.hearingRange, 80.0, 1e-4);
@@ -6677,6 +6684,65 @@ OBJECT Quetzalcoatlus:Dinosaur
 
         FR_REQUIRE_NEAR(pp::FieldActorSyncState{}.foamSpeedScale, 1.0, 1e-6);
         FR_REQUIRE_NEAR(pp::FieldActorSyncState{}.tranqSpeedScale, 1.0, 1e-6);
+    }
+
+    // SDinosaur::vtable[42] (0x0044F08A) blood-drop timer: separate from call audio cues.
+    {
+        pp::WildlifeSpeciesTuning bloodSp{};
+        bloodSp.minBloodDropRateMs = 200;
+        bloodSp.maxBloodDropRateMs = 1000;
+        bloodSp.minBloodDropTimeMs = 1000;
+        bloodSp.maxBloodDropTimeMs = 2000;
+        bloodSp.bloodSize = 50.0f;
+
+        pp::DinosaurBloodDropState bt{};
+        FR_REQUIRE(pp::activateBloodDropTimer(bt, bloodSp, 0.5));
+        FR_REQUIRE(bt.active);
+        FR_REQUIRE(bt.remainingMs == 1500);
+        FR_REQUIRE(bt.nextDropMs == 0);
+        // Step 0.1s (100 ms): emits immediately, scales by actorScale * bloodSize * lerp(0.8, 1.2, 0.5),
+        // schedules next drop using healthFrac01 = 0.5 -> 200 + 0.5 * (1000 - 200) = 600 ms.
+        const auto bd1 = pp::stepDinosaurBloodDropTimer(bt, 0.1f, 2.0f, 0.5, 0.5);
+        FR_REQUIRE(bd1.emittedDrop);
+        FR_REQUIRE(!bd1.deactivated);
+        FR_REQUIRE_NEAR(bd1.dropScale, 100.0f, 1e-4);
+        FR_REQUIRE(bt.nextDropMs == 600);
+        FR_REQUIRE(bt.remainingMs == 1400);
+
+        // Next 0.2s (200 ms): no drop yet.
+        const auto bd2 = pp::stepDinosaurBloodDropTimer(bt, 0.2f, 2.0f, 0.0, 0.0);
+        FR_REQUIRE(!bd2.emittedDrop);
+        FR_REQUIRE(bt.nextDropMs == 400);
+
+        // Remaining 1.2s (1200 ms): emits and deactivates cleanly.
+        const auto bd3 = pp::stepDinosaurBloodDropTimer(bt, 1.2f, 1.0f, 0.0, 0.0);
+        FR_REQUIRE(bd3.emittedDrop);
+        FR_REQUIRE(bd3.deactivated);
+        FR_REQUIRE(!bt.active);
+        FR_REQUIRE_NEAR(bd3.dropScale, 40.0f, 1e-4);
+
+        // stepWildlifeAgent drives bloodDropTimer independently of callTimer.
+        pp::WildlifeAgent bleedAgent{};
+        bleedAgent.id = 8801u;
+        bleedAgent.vitals.maxHealth = 100.0f;
+        bleedAgent.vitals.health = 50.0f;
+        bleedAgent.vitals.status = pp::ActorVitalStatus::Awake;
+        bleedAgent.behavior = pp::WildlifeBehaviorState::Idle;
+        bleedAgent.callTimer.active = false;
+        FR_REQUIRE(pp::activateBloodDropTimer(bleedAgent.bloodDropTimer, bloodSp, 0.0));
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample gs{};
+            gs.valid = true;
+            gs.groundY = 0.0f;
+            return gs;
+        };
+        pp::WildlifePlayerStimulus stim{};
+        pp::WildlifeMissionTuning mt{};
+        const auto wr = pp::stepWildlifeAgent(bleedAgent, stim, 0.1f, bloodSp, mt, flatGround);
+        FR_REQUIRE(!wr.emittedCall);
+        FR_REQUIRE(wr.emittedBloodDrop);
+        FR_REQUIRE(wr.bloodDropScale >= 40.0f - 1e-4f && wr.bloodDropScale <= 60.0f + 1e-4f);
+        FR_REQUIRE(!wr.bloodDropDeactivated);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

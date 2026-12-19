@@ -858,6 +858,33 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
                 t.shrinkPct = interpShrink;
             }
         }
+        // Derived from Dinosaurs.sss blood-drop & footprint 8-slot ranges (SDinosaur::vtable[42], 0x0044F08A).
+        if (spec->minBloodDropRateMs.valid) {
+            const float v = spec->minBloodDropRateMs.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v >= 0.0f) t.minBloodDropRateMs = static_cast<std::int32_t>(v);
+        }
+        if (spec->maxBloodDropRateMs.valid) {
+            const float v = spec->maxBloodDropRateMs.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v >= 0.0f) t.maxBloodDropRateMs = static_cast<std::int32_t>(v);
+        }
+        if (t.maxBloodDropRateMs < t.minBloodDropRateMs) t.maxBloodDropRateMs = t.minBloodDropRateMs;
+        if (spec->minBloodDropTimeMs.valid) {
+            const float v = spec->minBloodDropTimeMs.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v >= 0.0f) t.minBloodDropTimeMs = static_cast<std::int32_t>(v);
+        }
+        if (spec->maxBloodDropTimeMs.valid) {
+            const float v = spec->maxBloodDropTimeMs.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v >= 0.0f) t.maxBloodDropTimeMs = static_cast<std::int32_t>(v);
+        }
+        if (t.maxBloodDropTimeMs < t.minBloodDropTimeMs) t.maxBloodDropTimeMs = t.minBloodDropTimeMs;
+        if (spec->bloodSize.valid) {
+            const float v = spec->bloodSize.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v >= 0.0f) t.bloodSize = v;
+        }
+        if (spec->footPrintScale.valid) {
+            const float v = spec->footPrintScale.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(v) && v > 0.0f) t.footPrintScale = v;
+        }
     }
 
     const bool isPredator = (spec != nullptr) ? spec->isCarnivore : dfr::isDefaultPredatorSpecies(spawn.species);
