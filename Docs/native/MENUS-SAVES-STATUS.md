@@ -78,6 +78,9 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Default values for `snd_3dresolution`, `snd_3dsoftware`, `inp_aiming_nload`, `inp_slope`, `cl_lgunimage`, `cfg_sysprofile`, and `game_projectiles` in `SettingsSnapshot`.
 
 ## Verification
+- Build `6182`: all targets compiled and linked cleanly (`Exit=0`, `13.2s`).
+- Full CTest run `6183`: **81/81 passed (100%)** (`23.02 sec`; `menus_saves_synthetic` `3.09 sec`).
+- Earlier runs: `6180` (build OK, `12.4s`), `6181` (`menus_saves_synthetic` failed: new `testScreenModelsDinopediaDedup` used `key = value` instead of SSS `set key value` syntax; fixed before `6182`).
 - Build `6178`: all targets compiled and linked cleanly (`Exit=0`, `11.74s`).
 - Full CTest run `6179`: **81/81 passed (100%)** (`21.51 sec`; `menus_saves_synthetic` `3.01 sec`).
 - Build `6176`: all targets compiled and linked cleanly (`Exit=0`, `12.04s`).

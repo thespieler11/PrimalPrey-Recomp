@@ -18469,6 +18469,51 @@ void testScreenModelsContractAndStoreDedup() {
                 "contract/store dedup: trimmed first-wins equipment row and equipped match");
 }
 
+void testScreenModelsDinopediaDedup() {
+    using namespace pp::ui;
+
+    const char* sss = R"(
+object Raptor:Carnivore
+{
+  set desc "First raptor entry"
+  set weight "100:200:150:250:100:200:150:250"
+}
+object Raptor:Carnivore
+{
+  set desc "Duplicate raptor entry"
+  set weight "999:999:999:999:999:999:999:999"
+}
+object Triceratops:Herbivore
+{
+  set desc "First trike entry"
+}
+object Triceratops:Herbivore
+{
+  set desc "Duplicate trike entry"
+}
+)";
+    const DinopediaCatalog catalog = DinopediaCatalog::buildFromSss(sss);
+
+    const ScreenViewModel allVm = buildDinopediaView(catalog);
+    pp::require(allVm.rows.size() == 2u, "dinopedia dedup: duplicate species collapsed");
+    pp::require(allVm.rows[0].id == "Raptor" &&
+                    allVm.rows[0].title == "Raptor" &&
+                    allVm.rows[0].subtitle == "First raptor entry" &&
+                    allVm.rows[0].value == "100-250 lbs",
+                "dinopedia dedup: first-wins Raptor row preserved");
+    pp::require(allVm.rows[1].id == "Triceratops" &&
+                    allVm.rows[1].subtitle == "First trike entry",
+                "dinopedia dedup: first-wins Triceratops row preserved");
+    pp::require(!allVm.summaryLines.empty() && allVm.summaryLines[0] == "Entries: 2",
+                "dinopedia dedup: summary count matches deduplicated rows");
+
+    const ScreenViewModel carnVm = buildDinopediaView(catalog, true);
+    pp::require(carnVm.rows.size() == 1u &&
+                    carnVm.rows[0].id == "Raptor" &&
+                    carnVm.rows[0].subtitle == "First raptor entry",
+                "dinopedia dedup: carnivore filter deduplicates trimmed species");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18644,6 +18689,7 @@ int main(int argc, char** argv) {
         testMenuControllerProfileSummaryTrimming();
         testMenuControllerTrophyViewModelTitleTrimming();
         testScreenModelsContractAndStoreDedup();
+        testScreenModelsDinopediaDedup();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
