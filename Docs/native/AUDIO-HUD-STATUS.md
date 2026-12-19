@@ -1863,3 +1863,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 100)
 - Build `2496` (`Run-AudioHud.ps1 -Action build -Num 2496`): built Release x64 targets cleanly (`Exit=0`, `6.03s`).
 - Full CTest `2497` (no filter, 82 tests): `82/82` passed (`100%`, `21.43 sec`, `Exit=0`).
+
+
+## Implemented (Turn 101)
+
+### 1. Shared Equipment/Weapon Query, Use Gate & Vtable[5] Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared equipment/weapon `vtable[2]` query dispatch (`0x00461156`, shared across `SDEBinoc`, `SDEDinoBait`, `SDEStasisMine`, +5 more):
+  - Added `kEquipMaxAmmoOffset = 0x16Cu`, `kEquipCurrentAmmoOffset = 0x170u`, `kEquipSolidBarFlagOffset = 0x174u`, `kEquipNumClipsOffset = 0x180u`, `kEquipClipTypeOffset = 0x184u`, `kEquipBarModeMaxAmmo = 10`.
+  - Added `EquipQueryState`, `EquipQueryResult`, and `dispatchEquipBaseQuery(state, query)` handling `"maxammo?"` (`0x005F3908`), `"solidbar?"` (`0x005F3914`), `"numclips?"` (`0x005F3920`), and `"cliptype?"` (`0x005F392C`).
+- Grounded shared equipment/weapon `vtable[13]` fire/use gate (`0x00461E14`, shared across `SDEBinoc`, `SDWFoam`, `SDWRail`, +6 more):
+  - Added `kEquipEnergyCostOffset = 0x12Cu`, `kEquipCurrentEnergyOffset = 0x138u`, `kEquipCooldownMinOffset = 0x13Cu`, `kEquipCooldownTimerOffset = 0x144u`, `kEquipProjectileSpecOffset = 0x18Cu`, `kEquipProjectileObjectBytes = 0x1F0u` (also used by `SDWShrink::vtable[15]` @ `0x00465B59`).
+  - Added `EquipUseGateOutcome` and `evaluateEquipUseGate(solidBar, cooldownTimer, cooldownMin, currentAmmo, currentEnergy, energyCost)` matching `0x00461E54..0x00461EF2`.
+- Grounded shared weapon `vtable[5]` (`0x0043F7C0`, shared across `SDWFoam`, `SDWRail`, `SDWRifle`, +5 more):
+  - Added `computeWeaponSharedVtable5()` returning `1` (contrasting with `SDECrosshair::vtable[5]` returning `0` at `0x00441860`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `dispatchEquipBaseQuery`, `evaluateEquipUseGate` (solid and energy modes), `computeWeaponSharedVtable5`, and all grounded offset/size constants.
+
+## Verification (Turn 101)
+- Build `2498` (`Run-AudioHud.ps1 -Action build -Num 2498`): built Release x64 targets cleanly (`Exit=0`, `6.01s`).
+- Full CTest `2499` (no filter, 82 tests): `82/82` passed (`100%`, `20.38 sec`, `Exit=0`).

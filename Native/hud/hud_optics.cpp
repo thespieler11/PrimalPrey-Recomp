@@ -443,6 +443,57 @@ LoopingWeaponSoundAction planShrinkLoopStop() noexcept {
     return action;
 }
 
+EquipQueryResult dispatchEquipBaseQuery(const EquipQueryState& state,
+                                        std::string_view query) noexcept {
+    // Mirrors shared equipment/weapon vtable[2] (0x00461156).
+    EquipQueryResult result;
+    const std::string q = toLowerAscii(query);
+    if (q == "maxammo?") {
+        result.handled = true;
+        result.returnValue = state.solidBar ? state.maxAmmo : kEquipBarModeMaxAmmo;
+        return result;
+    }
+    if (q == "solidbar?") {
+        result.handled = true;
+        result.returnValue = state.solidBar ? 1 : 0;
+        return result;
+    }
+    if (q == "numclips?") {
+        result.handled = true;
+        result.returnValue = state.numClips;
+        return result;
+    }
+    if (q == "cliptype?") {
+        result.handled = true;
+        result.returnValue = state.clipType;
+        return result;
+    }
+    return result;
+}
+
+EquipUseGateOutcome evaluateEquipUseGate(bool solidBar,
+                                         float cooldownTimer,
+                                         float cooldownMin,
+                                         int currentAmmo,
+                                         float currentEnergy,
+                                         float energyCost) noexcept {
+    // Mirrors shared equipment/weapon vtable[13] (0x00461E54..0x00461EF2).
+    if (cooldownTimer < cooldownMin) {
+        return EquipUseGateOutcome::BlockedCooldown;
+    }
+    if (solidBar) {
+        return currentAmmo <= 0 ? EquipUseGateOutcome::BlockedNoAmmo
+                                : EquipUseGateOutcome::ReadyToFire;
+    }
+    return currentEnergy < energyCost ? EquipUseGateOutcome::BlockedLowEnergy
+                                      : EquipUseGateOutcome::ReadyToFire;
+}
+
+int computeWeaponSharedVtable5() noexcept {
+    // Mirrors shared weapon vtable[5] (0x0043F7C0).
+    return 1;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

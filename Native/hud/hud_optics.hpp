@@ -410,6 +410,69 @@ LoopingWeaponSoundAction planRailLoopStop() noexcept;
 LoopingWeaponSoundAction planShrinkLoopStart() noexcept;
 LoopingWeaponSoundAction planShrinkLoopStop() noexcept;
 
+// Disassembly-grounded shared equipment/weapon vtable[2] query dispatch
+// (0x00461156, shared across SDEBinoc, SDEDinoBait, SDEStasisMine, +5 more):
+// - "maxammo?"  (0x005F3908): [this+0x174] == 1 ? [this+0x16C] : 0xA (10)
+// - "solidbar?" (0x005F3914): [this+0x174]
+// - "numclips?" (0x005F3920): [this+0x180]
+// - "cliptype?" (0x005F392C): [this+0x184]
+inline constexpr std::size_t kEquipMaxAmmoOffset = 0x16Cu;
+inline constexpr std::size_t kEquipCurrentAmmoOffset = 0x170u;
+inline constexpr std::size_t kEquipSolidBarFlagOffset = 0x174u;
+inline constexpr std::size_t kEquipNumClipsOffset = 0x180u;
+inline constexpr std::size_t kEquipClipTypeOffset = 0x184u;
+inline constexpr int kEquipBarModeMaxAmmo = 10;
+
+struct EquipQueryState {
+    bool solidBar = false;   // [this + 0x174] == 1
+    int maxAmmo = 0;         // [this + 0x16c]
+    int currentAmmo = 0;     // [this + 0x170]
+    int numClips = 0;        // [this + 0x180]
+    int clipType = 0;        // [this + 0x184]
+};
+
+struct EquipQueryResult {
+    bool handled = false;
+    int returnValue = 0;
+};
+
+EquipQueryResult dispatchEquipBaseQuery(const EquipQueryState& state,
+                                        std::string_view query) noexcept;
+
+// Disassembly-grounded shared equipment/weapon vtable[13] fire/use gate
+// (0x00461E14, shared across SDEBinoc, SDWFoam, SDWRail, +6 more):
+// - [this+0x174] == 1 (solid/discrete ammo):
+//     if float([this+0x144]) < float([this+0x13C]) -> return 1 (blocked)
+//     if int([this+0x170]) <= 0                    -> return 1 (blocked)
+// - [this+0x174] != 1 (energy/bar mode):
+//     if float([this+0x144]) < float([this+0x13C]) -> return 1 (blocked)
+//     if float([this+0x138]) < float([this+0x12C]) -> return 1 (blocked)
+// - On pass, spawns projectile objects of size 0x1F0 bytes (0x00461F30,
+//   also used by SDWShrink::vtable[15] @ 0x00465B59) from [this+0x18C].
+inline constexpr std::size_t kEquipEnergyCostOffset = 0x12Cu;
+inline constexpr std::size_t kEquipCurrentEnergyOffset = 0x138u;
+inline constexpr std::size_t kEquipCooldownMinOffset = 0x13Cu;
+inline constexpr std::size_t kEquipCooldownTimerOffset = 0x144u;
+inline constexpr std::size_t kEquipProjectileSpecOffset = 0x18Cu;
+inline constexpr std::size_t kEquipProjectileObjectBytes = 0x1F0u;
+
+enum class EquipUseGateOutcome {
+    ReadyToFire,
+    BlockedCooldown,
+    BlockedNoAmmo,
+    BlockedLowEnergy,
+};
+
+EquipUseGateOutcome evaluateEquipUseGate(bool solidBar,
+                                         float cooldownTimer,
+                                         float cooldownMin,
+                                         int currentAmmo,
+                                         float currentEnergy,
+                                         float energyCost) noexcept;
+
+// Shared weapon vtable[5] (0x0043F7C0, SDWFoam/SDWRail/SDWRifle +5 more): returns 1.
+int computeWeaponSharedVtable5() noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

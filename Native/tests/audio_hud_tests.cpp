@@ -2791,6 +2791,60 @@ void testHudOptics() {
               "SDWShrink::vtable[18] stops sound on [this+0x198] after base call");
     }
 
+    // Shared equipment/weapon vtable[2] query dispatch (0x00461156),
+    // vtable[13] fire/use gate (0x00461E14), and weapon vtable[5] (0x0043F7C0).
+    {
+        check(kEquipMaxAmmoOffset == 0x16Cu && kEquipCurrentAmmoOffset == 0x170u &&
+                  kEquipSolidBarFlagOffset == 0x174u && kEquipNumClipsOffset == 0x180u &&
+                  kEquipClipTypeOffset == 0x184u && kEquipBarModeMaxAmmo == 10,
+              "shared equip vtable[2] offsets and bar-mode maxammo match disasm");
+        check(kEquipEnergyCostOffset == 0x12Cu && kEquipCurrentEnergyOffset == 0x138u &&
+                  kEquipCooldownMinOffset == 0x13Cu && kEquipCooldownTimerOffset == 0x144u &&
+                  kEquipProjectileSpecOffset == 0x18Cu && kEquipProjectileObjectBytes == 0x1F0u,
+              "shared equip vtable[13] offsets and projectile size match disasm");
+
+        EquipQueryState qsDiscrete{true, 6, 3, 4, 2};
+        auto qMaxD = dispatchEquipBaseQuery(qsDiscrete, "maxammo?");
+        check(qMaxD.handled && qMaxD.returnValue == 6, "maxammo? returns [this+0x16C] when solidBar");
+        auto qSolidD = dispatchEquipBaseQuery(qsDiscrete, "SOLIDBAR?");
+        check(qSolidD.handled && qSolidD.returnValue == 1, "solidbar? returns 1 when solidBar");
+        auto qClips = dispatchEquipBaseQuery(qsDiscrete, "numclips?");
+        check(qClips.handled && qClips.returnValue == 4, "numclips? returns [this+0x180]");
+        auto qType = dispatchEquipBaseQuery(qsDiscrete, "cliptype?");
+        check(qType.handled && qType.returnValue == 2, "cliptype? returns [this+0x184]");
+        auto qUnknown = dispatchEquipBaseQuery(qsDiscrete, "unknown?");
+        check(!qUnknown.handled && qUnknown.returnValue == 0, "unknown query is not handled");
+
+        EquipQueryState qsBar{false, 6, 0, 0, 0};
+        auto qMaxB = dispatchEquipBaseQuery(qsBar, "maxammo?");
+        check(qMaxB.handled && qMaxB.returnValue == 10, "maxammo? returns 10 when bar mode");
+        auto qSolidB = dispatchEquipBaseQuery(qsBar, "solidbar?");
+        check(qSolidB.handled && qSolidB.returnValue == 0, "solidbar? returns 0 when bar mode");
+
+        check(evaluateEquipUseGate(true, 0.2f, 0.5f, 3, 0.0f, 0.0f) ==
+                  EquipUseGateOutcome::BlockedCooldown,
+              "vtable[13] solid mode blocks when cooldown < min");
+        check(evaluateEquipUseGate(true, 0.5f, 0.5f, 0, 0.0f, 0.0f) ==
+                  EquipUseGateOutcome::BlockedNoAmmo,
+              "vtable[13] solid mode blocks when ammo <= 0");
+        check(evaluateEquipUseGate(true, 0.5f, 0.5f, 1, 0.0f, 0.0f) ==
+                  EquipUseGateOutcome::ReadyToFire,
+              "vtable[13] solid mode fires when cooldown met and ammo > 0");
+
+        check(evaluateEquipUseGate(false, 0.1f, 0.5f, 0, 10.0f, 1.0f) ==
+                  EquipUseGateOutcome::BlockedCooldown,
+              "vtable[13] energy mode blocks when cooldown < min");
+        check(evaluateEquipUseGate(false, 0.5f, 0.5f, 0, 0.9f, 1.0f) ==
+                  EquipUseGateOutcome::BlockedLowEnergy,
+              "vtable[13] energy mode blocks when energy < cost");
+        check(evaluateEquipUseGate(false, 0.5f, 0.5f, 0, 1.0f, 1.0f) ==
+                  EquipUseGateOutcome::ReadyToFire,
+              "vtable[13] energy mode fires when cooldown met and energy >= cost");
+
+        check(computeWeaponSharedVtable5() == 1,
+              "shared weapon vtable[5] (0x0043F7C0) returns 1");
+    }
+
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
     check(optics.executeConsoleCommand("setbinoc yes") && optics.isBinocActive(),
           "setbinoc yes activates binoculars");
