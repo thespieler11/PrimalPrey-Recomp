@@ -120,13 +120,13 @@ void AudioBusController::setDuckLevel(float gain) noexcept {
 }
 
 void AudioBusController::setDuckRampTimes(float attackSec, float releaseSec) noexcept {
-    duckAttackSec_ = std::max(0.0f, attackSec);
-    duckReleaseSec_ = std::max(0.0f, releaseSec);
+    duckAttackSec_ = (std::isfinite(attackSec) && attackSec > 0.0f) ? attackSec : 0.0f;
+    duckReleaseSec_ = (std::isfinite(releaseSec) && releaseSec > 0.0f) ? releaseSec : 0.0f;
 }
 
 void AudioBusController::updateDuck(double dtSec) noexcept {
     const float target = duckActive_ ? duckLevel_ : 1.0f;
-    const float stepSec = dtSec > 0.0 ? static_cast<float>(dtSec) : 0.0f;
+    const float stepSec = (std::isfinite(dtSec) && dtSec > 0.0) ? static_cast<float>(dtSec) : 0.0f;
     if (stepSec <= 0.0f || currentDuckGain_ == target) {
         return;
     }

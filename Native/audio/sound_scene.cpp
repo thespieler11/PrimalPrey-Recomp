@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <utility>
 
 namespace pp::audio {
@@ -18,7 +19,7 @@ std::string toLowerAscii(std::string_view sv) {
 }
 
 float clamp01(float v) noexcept {
-    if (v < 0.0f) return 0.0f;
+    if (!(v > 0.0f)) return 0.0f;
     if (v > 1.0f) return 1.0f;
     return v;
 }
@@ -103,7 +104,7 @@ void ScheduledSoundQueue::schedule(std::string_view cueId,
                                    AudioCueCategory fallbackCategory,
                                    std::size_t fallbackVariantIndex) {
     ScheduledSoundEvent ev{};
-    ev.delayRemainingSec = (delaySec > 0.0) ? delaySec : 0.0;
+    ev.delayRemainingSec = (std::isfinite(delaySec) && delaySec > 0.0) ? delaySec : 0.0;
     ev.cueId.assign(cueId.data(), cueId.size());
     ev.fallbackCategory = fallbackCategory;
     ev.params = params;
@@ -132,7 +133,7 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(
     AudioCueTable& cues,
     const ListenerState& listener,
     const std::function<SpatialSoundParams(SpatialSoundParams)>& paramsTransform) {
-    const double step = (dtSec > 0.0) ? dtSec : 0.0;
+    const double step = (std::isfinite(dtSec) && dtSec > 0.0) ? dtSec : 0.0;
     std::vector<CuePlayResult> fired;
     std::vector<ScheduledSoundEvent> remaining;
     remaining.reserve(pending_.size());

@@ -1656,6 +1656,23 @@ object WeatherElementSnow:WeatherElement
         check(near(computeWeatherLoopGain(*rain, 240.0f), 1.0f, 1e-4f),
               "rain max gain == 1.0");
     }
+    {
+        constexpr const char* kBadWeather = R"(
+object WeatherElementBad:WeatherElement
+{
+    set LoopMinVolume 1e400
+    set MinElements -1e400
+    set MaxElements 1e30
+}
+)";
+        const auto badCfg = parseWeatherAudioConfig(pp::sss::parse(kBadWeather));
+        const auto* badElem = badCfg.findElement("WeatherElementBad");
+        check(badElem != nullptr &&
+                  badElem->loopMinVolumeMb == kMinMillibels &&
+                  badElem->minElements == 0 &&
+                  badElem->maxElements == 0,
+              "parseWeatherAudioConfig ignores non-finite and out-of-range double fields");
+    }
     if (snow) {
         check(snow->loopMinVolumeMb == -10000, "snow inherits LoopMinVolume=-10000");
         check(snow->loopSoundStem.empty() && !snow->hasThunder && !snow->isWet,
@@ -1888,6 +1905,9 @@ void testSoundScene() {
           "soundPct >100% clamped to 100%");
     check(near(applyAreaSoundLimitation(base, -10.0f).baseGain, 0.0f),
           "soundPct <0% clamped to 0%");
+    check(near(applyAreaSoundLimitation(base, std::numeric_limits<float>::quiet_NaN()).baseGain,
+               0.0f),
+          "soundPct NaN clamped to 0%");
 
     pp::hud::AreaLimitations limits{};
     limits.valid = false;
@@ -3532,6 +3552,16 @@ void testAudioBusController() {
     check(near(buses.currentDuckGain(), 0.6f, 1e-4f), "duck release ramps back up");
     buses.updateDuck(0.2);
     check(near(buses.currentDuckGain(), 1.0f, 1e-4f), "duck returns to unity");
+    buses.setDuckActive(true);
+    buses.updateDuck(std::numeric_limits<double>::quiet_NaN());
+    buses.updateDuck(std::numeric_limits<double>::infinity());
+    check(near(buses.currentDuckGain(), 1.0f, 1e-4f),
+          "duck ignores NaN and Inf dtSec");
+    buses.setDuckRampTimes(std::numeric_limits<float>::quiet_NaN(),
+                           std::numeric_limits<float>::infinity());
+    buses.updateDuck(0.05);
+    check(near(buses.currentDuckGain(), 0.2f, 1e-4f),
+          "non-finite duck ramp times fall back to instant transition");
 
     // SoundRuntime integration: ducking + ambient bus scaling + diagnostics + reset.
     SoftwareAudioMixer mixer(44100);

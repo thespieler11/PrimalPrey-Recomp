@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -62,16 +63,27 @@ std::optional<std::int64_t> fieldAsInt(const pp::sss::Field& f) {
         return *i;
     }
     if (const auto* d = std::get_if<double>(&f.value)) {
-        return static_cast<std::int64_t>(std::llround(*d));
+        if (!std::isfinite(*d)) {
+            return std::nullopt;
+        }
+        const double rounded = std::round(*d);
+        if (rounded < -9223372036854775808.0 || rounded >= 9223372036854775808.0) {
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(rounded);
     }
     if (const auto* b = std::get_if<bool>(&f.value)) {
         return *b ? 1 : 0;
     }
     if (const auto* s = std::get_if<std::string>(&f.value)) {
+        const std::string copy(trimAscii(*s));
+        if (copy.empty()) {
+            return std::nullopt;
+        }
         char* end = nullptr;
-        const std::string copy(*s);
+        errno = 0;
         const long long v = std::strtoll(copy.c_str(), &end, 10);
-        if (end != copy.c_str()) {
+        if (errno == 0 && end == copy.c_str() + copy.size()) {
             return static_cast<std::int64_t>(v);
         }
     }

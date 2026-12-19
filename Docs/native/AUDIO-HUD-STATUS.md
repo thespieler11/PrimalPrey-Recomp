@@ -2316,3 +2316,26 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2591` (`Run-AudioHud.ps1 -Action build -Num 2591`): failed to compile `audio_hud_tests.cpp` due to missing `pp::audio::` qualification on the new assertions.
 - Build `2592` (`Run-AudioHud.ps1 -Action build -Num 2592`): built Release x64 targets cleanly (`Exit=0`, `3.9s`).
 - Full CTest `2593` (no filter, 82 tests): `82/82` passed (`100%`, `20.91 sec`, `Exit=0`).
+
+## Implemented (Turn 130)
+- `Native/audio/audio_bus.cpp`:
+  - Guarded `AudioBusController::setDuckRampTimes()` and `AudioBusController::updateDuck()` against non-finite inputs (`std::isfinite`).
+- `Native/audio/sound_scene.cpp`:
+  - Made `clamp01()` NaN-safe (`if (!(v > 0.0f)) return 0.0f;`) so `applyAreaSoundLimitation(params, NaN)` silences `baseGain` instead of propagating `NaN`.
+  - Guarded `ScheduledSoundQueue::schedule()` and `ScheduledSoundQueue::tick()` against non-finite `delaySec`/`dtSec`.
+- `Native/audio/weather_audio.cpp`:
+  - Guarded `fieldAsInt()` against non-finite and out-of-range doubles (using `std::round` and exact `[-2^63, 2^63)` bounds instead of UB-prone `std::llround`).
+  - Tightened `fieldAsInt()` string-to-int fallback to trim input, check `errno == 0`, and require full-string consumption (`end == copy.c_str() + copy.size()`), preventing overflow strings like `"1e400"` from partially parsing as `1`.
+- `Native/audio/audio_hud_session.cpp`:
+  - Guarded `AudioHudSession::step()` timer update block with `std::isfinite(dtSec) && dtSec > 0.0`.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Added regression assertions for `parseWeatherAudioConfig` ignoring `"1e400"` / `"-1e400"` / `1e30` fields, `applyAreaSoundLimitation(base, NaN)`, `AudioBusController::updateDuck(NaN/Inf)`, and `setDuckRampTimes(NaN, Inf)`.
+
+## Verification (Turn 130)
+- Build `2594` (`Run-AudioHud.ps1 -Action build -Num 2594`): failed on `const` `pp::sss::Document::objects()` in the new test.
+- Build `2595` (`Run-AudioHud.ps1 -Action build -Num 2595`): built Release x64 targets cleanly (`Exit=0`, `3.84s`).
+- Full CTest `2596` (no filter, 82 tests): `81/82` passed (`audio_hud_synthetic` failed on `WeatherElementBad` syntax).
+- Build `2597` (`Run-AudioHud.ps1 -Action build -Num 2597`): built Release x64 targets cleanly (`Exit=0`, `3.95s`).
+- Full CTest `2598` (no filter, 82 tests): `81/82` passed (caught `"1e400"` partially parsing as `1` in `weather_audio.cpp` `fieldAsInt()`).
+- Build `2599` (`Run-AudioHud.ps1 -Action build -Num 2599`): built Release x64 targets cleanly (`Exit=0`, `1.89s`).
+- Full CTest `2600` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).

@@ -105,7 +105,7 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     AudioHudStepResult out{};
     ++stats_.stepCalls;
 
-    if (dtSec > 0.0) {
+    if (std::isfinite(dtSec) && dtSec > 0.0) {
         const float dtF = static_cast<float>(dtSec);
         if (playerHurtFlashRemainingSec_ > 0.0f) {
             playerHurtFlashRemainingSec_ =
