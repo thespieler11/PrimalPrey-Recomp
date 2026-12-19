@@ -14084,6 +14084,294 @@ void testSettingsResetDefaultsBindingIntegrityAndCliDisplayPrecedence() {
     std::filesystem::remove(iniPath, ec);
 }
 
+void testRawMouseFlagsAndWindowSizeCaptureInterleaving() {
+    using namespace pp::app;
+
+    // 1. Verify computeRawMouseFlags across all option combinations.
+    {
+        RawMouseRegistrationOptions opts{};
+        CHECK(computeRawMouseFlags(true, opts) == 0u);
+        CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+
+        opts.disableLegacyMouseMessages = true;
+        CHECK(computeRawMouseFlags(true, opts) == win32_raw_input::kFlagNoLegacy);
+        // enable == false always yields kFlagRemove regardless of option flags.
+        CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+
+        opts.captureMouse = true;
+        CHECK(computeRawMouseFlags(true, opts) ==
+              (win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagCaptureMouse));
+
+        opts.inputSink = true;
+        CHECK(computeRawMouseFlags(true, opts) ==
+              (win32_raw_input::kFlagNoLegacy |
+               win32_raw_input::kFlagCaptureMouse |
+               win32_raw_input::kFlagInputSink));
+        CHECK(computeRawMouseFlags(false, opts) == win32_raw_input::kFlagRemove);
+
+        RawMouseRegistrationOptions sinkOnly{};
+        sinkOnly.inputSink = true;
+        CHECK(computeRawMouseFlags(true, sinkOnly) == win32_raw_input::kFlagInputSink);
+
+        RawMouseRegistrationOptions capOnly{};
+        capOnly.captureMouse = true;
+        CHECK(computeRawMouseFlags(true, capOnly) == win32_raw_input::kFlagCaptureMouse);
+    }
+
+    // 2. Interleave WM_SIZE minimize / maximize / restore with WM_CAPTURECHANGED on Win32WindowPump.
+    {
+        auto packSize = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+            return static_cast<std::intptr_t>(
+                static_cast<std::uint32_t>(w) | (static_cast<std::uint32_t>(h) << 16));
+        };
+        auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(delta)) << 16);
+        };
+
+        Win32WindowPump pump;
+        CHECK(pump.isFocused());
+
+        // Hold W + Left mouse button + raw counts + sub-notch wheel remainder.
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(18, -9);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0);
+
+        // Minimize via SIZE_MINIMIZED (0x0).
+        const auto minRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, packSize(0, 0));
+        CHECK(minRes.handled && minRes.sizeChanged && minRes.minimized);
+        CHECK(minRes.width == 0 && minRes.height == 0);
+
+        // WM_CAPTURECHANGED during minimize clears mouse button, raw deltas, and wheel remainder
+        // while preserving focus and held keyboard keys.
+        const auto capRes = pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0);
+        CHECK(capRes.handled);
+        CHECK(pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+        const RawFrameInput afterMinCap = pump.consumeFrameInput();
+        CHECK(afterMinCap.hasKey(AppKey::W));
+        CHECK(!afterMinCap.hasMouse(AppMouseBtn::Left));
+        CHECK(approxEq(afterMinCap.mouseDeltaX, 0.0, 1e-4));
+        CHECK(approxEq(afterMinCap.mouseDeltaY, 0.0, 1e-4));
+
+        // Maximize to 2560x1440 via SIZE_MAXIMIZED.
+        const auto maxRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeMaximized, packSize(2560, 1440));
+        CHECK(maxRes.handled && maxRes.sizeChanged && !maxRes.minimized);
+        CHECK(maxRes.width == 2560 && maxRes.height == 1440);
+
+        // Right-click + raw counts then WM_CAPTURECHANGED again before restore.
+        pump.dispatchMessage(win32_msg::kRButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(-25, 11);
+        CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0).handled);
+        const RawFrameInput afterMaxCap = pump.consumeFrameInput();
+        CHECK(afterMaxCap.hasKey(AppKey::W));
+        CHECK(!afterMaxCap.hasMouse(AppMouseBtn::Right));
+        CHECK(approxEq(afterMaxCap.mouseDeltaX, 0.0, 1e-4));
+        CHECK(approxEq(afterMaxCap.mouseDeltaY, 0.0, 1e-4));
+
+        // Restore to 1280x720 via SIZE_RESTORED.
+        const auto restRes = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(1280, 720));
+        CHECK(restRes.handled && restRes.sizeChanged && !restRes.minimized);
+        CHECK(restRes.width == 1280 && restRes.height == 720);
+
+        // SIZE_RESTORED with 0x0 client area is treated as minimized.
+        const auto zeroRest = pump.dispatchMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packSize(0, 0));
+        CHECK(zeroRest.handled && zeroRest.sizeChanged && zeroRest.minimized);
+    }
+}
+
+void testTrophyCardOutcomesAndResetToMainMenuClearsSnapshots() {
+    using namespace pp::app;
+
+    // 1. Completed / Failed / Timed-out pp::HuntSummary formatting via buildTrophyCard & formatTrophyCardText.
+    {
+        pp::HuntSummary okSummary{};
+        okSummary.missionId = "m_win";
+        okSummary.missionName = "Canyon Stalk";
+        okSummary.mapName = "canyon.z";
+        okSummary.status = pp::MissionStatus::Succeeded;
+        okSummary.earnedReward = 1500;
+        okSummary.maxPossibleReward = 2000;
+        okSummary.elapsedSeconds = 125.0;
+        okSummary.timeLimitSeconds = 300.0;
+        okSummary.hasTimeLimit = true;
+        okSummary.completedRequiredObjectives = 1;
+        okSummary.requiredObjectives = 1;
+        okSummary.completedOptionalObjectives = 1;
+        okSummary.optionalObjectives = 2;
+        okSummary.heaviestTargetWeight = 412.5f;
+        pp::ObjectiveProgressSnapshot okObj{};
+        okObj.id = "obj_raptor";
+        okObj.label = "Tag Utahraptor";
+        okObj.role = pp::ObjectiveRole::Required;
+        okObj.status = pp::ObjectiveStatus::Completed;
+        okObj.currentCount = 1;
+        okObj.targetCount = 1;
+        okObj.earnedReward = 1500;
+        okSummary.objectives.push_back(okObj);
+        pp::SpeciesTally sp{};
+        sp.speciesTag = "Utahraptor";
+        sp.totalTaken = 1;
+        sp.defeatedCount = 0;
+        sp.sedatedCount = 1;
+        sp.heaviestWeight = 412.5f;
+        okSummary.speciesTallies.push_back(sp);
+
+        const TrophyCard okCard = buildTrophyCard(okSummary);
+        CHECK(okCard.succeeded());
+        CHECK(okCard.statusText == "Succeeded");
+        const std::string okText = formatTrophyCardText(okCard);
+        CHECK(okText.find("Mission: Canyon Stalk  Map: canyon.z") != std::string::npos);
+        CHECK(okText.find("Status: Succeeded") != std::string::npos);
+        CHECK(okText.find("Payout: $1500 / $2000") != std::string::npos);
+        CHECK(okText.find("Time: 2:05 / 5:00") != std::string::npos);
+        CHECK(okText.find("Objectives: 1/1 required, 1/2 optional") != std::string::npos);
+        CHECK(okText.find("Heaviest Target: 412.5 lb") != std::string::npos);
+        CHECK(okText.find("Species: Utahraptor (total=1, defeated=0, sedated=1, max=412.5 lb)") != std::string::npos);
+
+        // Failed (ProhibitedTarget).
+        pp::HuntSummary failSummary{};
+        failSummary.missionId = "m_fail";
+        failSummary.status = pp::MissionStatus::Failed;
+        failSummary.failureReason = pp::MissionFailureReason::ProhibitedTarget;
+        failSummary.failureDetail = "Shot protected species";
+        const TrophyCard failCard = buildTrophyCard(failSummary);
+        CHECK(!failCard.succeeded());
+        CHECK(failCard.missionName == "m_fail");
+        CHECK(failCard.failureReasonText == "Prohibited Target");
+        CHECK(formatTrophyCardText(failCard).find("Status: Failed (Prohibited Target)") != std::string::npos);
+
+        // Timed out (TimeExpired).
+        pp::HuntSummary timeoutSummary{};
+        timeoutSummary.missionId = "m_timeout";
+        timeoutSummary.missionName = "Dawn Patrol";
+        timeoutSummary.status = pp::MissionStatus::Failed;
+        timeoutSummary.failureReason = pp::MissionFailureReason::TimeExpired;
+        timeoutSummary.elapsedSeconds = 180.0;
+        timeoutSummary.timeLimitSeconds = 180.0;
+        timeoutSummary.hasTimeLimit = true;
+        const TrophyCard timeoutCard = buildTrophyCard(timeoutSummary);
+        CHECK(!timeoutCard.succeeded());
+        CHECK(timeoutCard.failureReasonText == "Time Expired");
+        const std::string timeoutText = formatTrophyCardText(timeoutCard);
+        CHECK(timeoutText.find("Status: Failed (Time Expired)") != std::string::npos);
+        CHECK(timeoutText.find("Time: 3:00 / 3:00") != std::string::npos);
+    }
+
+    // 2. ShellSessionDriver::resetToMainMenu() clears active trophy/pause/settings/loader snapshots.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry c{};
+        c.selection.contractId = "reset_snap";
+        c.selection.title = "Reset Snap";
+        c.selection.zoneFile = "flat.z";
+        driver.controller().setCatalog({c});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+        // Pause -> open settings -> dirty working copy -> resetToMainMenu().
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(95.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.resetToMainMenu());
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(!driver.loader().isActive());
+        CHECK(driver.controller().pauseSnapshot().contractId.empty());
+
+        // Enter TrophySummary with a real HuntSummary -> resetToMainMenu() clears trophyCard().
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        pp::HuntSummary summary{};
+        summary.missionId = "reset_snap";
+        summary.missionName = "Reset Snap";
+        summary.status = pp::MissionStatus::Succeeded;
+        summary.earnedReward = 500;
+        CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(driver.controller().trophyCard().missionId == "reset_snap");
+        CHECK(driver.resetToMainMenu());
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+        CHECK(driver.controller().trophyCard().missionId.empty());
+
+        // Terminal Exiting state is preserved by resetToMainMenu().
+        CHECK(driver.controller().shell().router().requestExit() == TransitionResult::Ok);
+        CHECK(!driver.resetToMainMenu());
+        CHECK(driver.controller().shell().router().isExiting());
+    }
+}
+
+void testDynamicRefreshSwitchInterpolationAlphaAndFrameLimiter() {
+    using namespace pp::app;
+
+    DisplayConfig disp{};
+    disp.width = 1920;
+    disp.height = 1080;
+    disp.vsync = false;
+
+    ClockConfig clkCfg{};
+    clkCfg.fixedStepSeconds = 1.0 / 60.0;
+    clkCfg.maxFrameDtSeconds = 0.1;
+    clkCfg.maxStepsPerFrame = 8;
+    SimulationClock clock(clkCfg);
+    FrameLimiter limiter;
+
+    // Switch dynamically across 60 -> 144 -> 240 Hz with FrameLimiter reconfiguration.
+    const int rates[] = {60, 144, 240};
+    std::uint64_t expectedTotalSteps = 0;
+    for (int hz : rates) {
+        disp.refreshHz = hz;
+        limiter.configureFromDisplay(disp);
+        CHECK(limiter.isActive());
+        CHECK(limiter.config().targetFps == hz);
+        const double dt = 1.0 / static_cast<double>(hz);
+        CHECK(approxEq(limiter.targetFrameSeconds(), dt, 1e-9));
+
+        const auto pace = limiter.evaluate(dt * 0.5);
+        CHECK(pace.active && !pace.overBudget);
+        CHECK(approxEq(pace.remainingSeconds, dt * 0.5, 1e-9));
+
+        const std::uint64_t stepsBefore = clock.totalFixedSteps();
+        for (int i = 0; i < hz; ++i) {
+            const auto res = clock.advance(dt);
+            CHECK(res.interpolationAlpha >= 0.0);
+            CHECK(res.interpolationAlpha < 1.0);
+            CHECK(!res.droppedTime);
+        }
+        const std::uint64_t stepsDelta = clock.totalFixedSteps() - stepsBefore;
+        // 1.0 second per refresh phase at 60 Hz fixed step yields ~60 ticks.
+        CHECK(stepsDelta >= 59 && stepsDelta <= 61);
+        expectedTotalSteps += stepsDelta;
+        CHECK(clock.totalFixedSteps() == expectedTotalSteps);
+
+        // Pause -> huge spikes produce zero steps, zero alpha, and discard residual cleanly.
+        clock.setPaused(true);
+        const double simBeforePause = clock.simTimeSeconds();
+        const auto p1 = clock.advance(1.5);
+        CHECK(p1.stepsToRun == 0 && p1.interpolationAlpha == 0.0);
+        CHECK(clock.simTimeSeconds() == simBeforePause);
+        CHECK(clock.totalFixedSteps() == expectedTotalSteps);
+        CHECK(clock.accumulatorSeconds() == 0.0);
+        clock.setPaused(false);
+        // After unpausing, residual accumulator starts clean at 0.0.
+        CHECK(clock.accumulatorSeconds() == 0.0);
+    }
+
+    // Reconfiguring FrameLimiter with vsync=true disables software cap unless overridden.
+    disp.vsync = true;
+    limiter.configureFromDisplay(disp);
+    CHECK(!limiter.isActive());
+    CHECK(limiter.config().targetFps == 0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -14226,6 +14514,9 @@ int main(int argc, char** argv) {
             testHudWeaponSlotBarAndPauseSettingsFooterAcrossFamilies();
             testContractCatalogFilteringAndShellHostPresetFpsCapInit();
             testSettingsResetDefaultsBindingIntegrityAndCliDisplayPrecedence();
+            testRawMouseFlagsAndWindowSizeCaptureInterleaving();
+            testTrophyCardOutcomesAndResetToMainMenuClearsSnapshots();
+            testDynamicRefreshSwitchInterpolationAlphaAndFrameLimiter();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

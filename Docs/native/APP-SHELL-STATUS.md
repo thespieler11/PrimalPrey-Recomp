@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5454` (`Run-AppShell.ps1 -Action build -Num 5454`): `Exit=0`, `9.75s` (prior: `5451` fixed `SettingsMenuModel` method names & `AppKey` enum values; `5452` built clean; `5453` fixed synthetic SSS object syntax).
-- Full CTest `5455` (`Run-AppShell.ps1 -Action test -Num 5455`): `Exit=0`, `81/81` tests passed (`100%`, `20.76s` elapsed / `20.70s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5459` (`Run-AppShell.ps1 -Action build -Num 5459`): `Exit=0`, `10.04s` (prior: `5456` fixed test type/method names; `5457` built clean; `5458` caught stale `pauseSnapshot_`/`trophyCard_` not cleared in `ShellController::syncAfterExternalTransition()`, fixed in `Native/app/shell_controller.hpp`).
+- Full CTest `5460` (`Run-AppShell.ps1 -Action test -Num 5460`): `Exit=0`, `81/81` tests passed (`100%`, `21.19s` elapsed / `21.12s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_raw_input_reg.hpp` + `win32_window_pump.hpp` test verifying `computeRawMouseFlags` option combinations (`noLegacy`, `captureMouse`, `inputSink`) and `WM_SIZE` minimize/maximize/restore transitions interleaved with `WM_CAPTURECHANGED`.
-2. Add a `trophy_card.hpp` + `shell_session_driver.hpp` test verifying `buildTrophyCard` / `formatTrophyCardText` formatting across completed, failed, and timed-out `pp::HuntSummary` outcomes and `resetToMainMenu()` clearing active trophy/pause snapshots.
-3. Add a `frame_limiter.hpp` + `display_timing.hpp` test verifying `SimulationClock` interpolation alpha across dynamic `refreshHz` switches (`60` -> `144` -> `240`) with `FrameLimiter` reconfiguration and pause zero-drift checks.
+1. Add a `win32_input.hpp` + `app_settings.hpp` test verifying `translateWin32VirtualKey` coverage for numpad/function/modifier keys and `serializeAppSettings` / `parseAppSettings` handling of unknown keys, comments, and `AppKey::None` bindings.
+2. Add a `field_session_bridge.hpp` + `shell_controller.hpp` test verifying `ShellController::advanceFrame` clears stale `pauseSnapshot_`/`trophyCard_` on external transition via `syncAfterExternalTransition()` during `LiveHunt` -> `ContractBriefing` / `Loading` / `MainMenu` cycles.
+3. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `formatShellAudioCueHistory` formatting across `LoadStage` progress transitions, `failLoad()` retries, and `HuntCompleted` -> `MainMenu` teardown.

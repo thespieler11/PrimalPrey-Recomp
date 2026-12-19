@@ -364,8 +364,13 @@ public:
         syncMenuForState(st);
         if (st == AppState::PauseMenu) {
             pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
-        } else if (st == AppState::TrophySummary && shell_.router().hasSummary()) {
+        } else {
+            pauseSnapshot_ = PauseSnapshot{};
+        }
+        if (st == AppState::TrophySummary && shell_.router().hasSummary()) {
             trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
+        } else {
+            trophyCard_ = TrophyCard{};
         }
     }
 
