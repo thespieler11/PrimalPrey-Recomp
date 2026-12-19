@@ -17035,6 +17035,232 @@ void testFieldSessionBridgeReleasedGatingAndZoomDeltaPause144And240Hz() {
     runAtRefresh(240);
 }
 
+void testAudioCueLoadFailedCatalogVsFinalizeBoundedRing3() {
+    using namespace pp::app;
+
+    auto runFailureStage = [](LoadStage failStage, const std::string& reason) {
+        ShellSessionDriver driver;
+        driver.setAutoBeginLoadOnEnter(true);
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "cue_fail_stage";
+        entry.selection.title = "Cue Fail Stage";
+        entry.selection.zoneFile = "ZoneFail.zon";
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(3);
+        tracker.reset(driver);
+        CHECK(tracker.maxHistory() == 3);
+
+        // Start hunt from ContractBriefing -> Loading (auto-begins ZoneGeometry).
+        ShellSessionStepReport startStep{};
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        startStep.controller.activatedItemId = "start_hunt";
+        startStep.controller.stateAfter = driver.controller().shell().router().state();
+        CHECK(startStep.controller.stateAfter == AppState::Loading);
+        CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+        tracker.collectAndRecord(driver, startStep);
+
+        // Advance to target failStage.
+        while (driver.loader().stage() != failStage) {
+            CHECK(driver.advanceLoadStage());
+            ShellSessionStepReport stageStep{};
+            stageStep.controller.stateAfter = driver.controller().shell().router().state();
+            tracker.collectAndRecord(driver, stageStep);
+        }
+        CHECK(driver.loader().stage() == failStage);
+
+        // Fail at failStage -> transitions back to ContractBriefing.
+        CHECK(driver.failLoad(reason));
+        CHECK(driver.loader().stage() == LoadStage::Failed);
+        CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+        ShellSessionStepReport failStep{};
+        failStep.controller.stateAfter = AppState::ContractBriefing;
+        failStep.loadStatus = driver.loader().status();
+        const auto failCues = tracker.collectAndRecord(driver, failStep);
+        bool sawEnterBriefing = false;
+        bool sawLoadFailed = false;
+        for (const auto& ev : failCues) {
+            if (ev.id == ShellAudioCueId::StateEnterBriefing) sawEnterBriefing = true;
+            if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == reason) sawLoadFailed = true;
+        }
+        CHECK(sawEnterBriefing);
+        CHECK(sawLoadFailed);
+        CHECK(tracker.history().size() <= 3);
+        CHECK(tracker.history().back().id == ShellAudioCueId::LoadFailed);
+        CHECK(tracker.history().back().detail == reason);
+
+        // Retry start_hunt -> Loading -> advance all stages -> LoadCompleted (LiveHunt).
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+        ShellSessionStepReport retryStep{};
+        retryStep.controller.activatedItemId = "start_hunt";
+        retryStep.controller.stateAfter = AppState::Loading;
+        tracker.collectAndRecord(driver, retryStep);
+
+        for (int i = 0; i < 4; ++i) {
+            CHECK(driver.advanceLoadStage());
+            ShellSessionStepReport advStep{};
+            advStep.controller.stateAfter = driver.controller().shell().router().state();
+            advStep.loadStatus = driver.loader().status();
+            tracker.collectAndRecord(driver, advStep);
+        }
+
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+        CHECK(driver.loader().stage() == LoadStage::Completed);
+        CHECK(tracker.history().size() == 3);
+        CHECK(tracker.history()[0].id == ShellAudioCueId::LoadStageAdvanced);
+        CHECK(tracker.history()[0].detail == "Finalize");
+        CHECK(tracker.history()[1].id == ShellAudioCueId::StateEnterLiveHunt);
+        CHECK(tracker.history()[2].id == ShellAudioCueId::LoadCompleted);
+    };
+
+    runFailureStage(LoadStage::CatalogAssets, "missing catalog asset");
+    runFailureStage(LoadStage::Finalize, "finalize check failed");
+}
+
+void testWin32DisplayExactResTieBreakMixedBppAndExtremeDpiClamp() {
+    using namespace pp::app;
+
+    // 1. Mixed 16/24/32 bpp and 60/120/144/240 Hz duplicates with an invalid <16 bpp mode.
+    const std::vector<DisplayModeDesc> rawModes = {
+        {1920, 1080, 60, 8},    // rejected (<16 bpp)
+        {1920, 1080, 60, 16},
+        {1920, 1080, 60, 24},
+        {1920, 1080, 60, 32},
+        {1920, 1080, 120, 16},
+        {1920, 1080, 120, 32},
+        {1920, 1080, 144, 24},
+        {1920, 1080, 144, 32},
+        {1920, 1080, 240, 16},
+        {1920, 1080, 240, 32},
+        {2560, 1440, 144, 32},
+    };
+
+    // dedupeDisplayModes drops <16 bpp and keeps highest bpp per (w, h, refreshHz).
+    const std::vector<DisplayModeDesc> deduped = dedupeDisplayModes(rawModes);
+    CHECK(deduped.size() == 5);
+    CHECK(deduped[0] == (DisplayModeDesc{1920, 1080, 60, 32}));
+    CHECK(deduped[1] == (DisplayModeDesc{1920, 1080, 120, 32}));
+    CHECK(deduped[2] == (DisplayModeDesc{1920, 1080, 144, 32}));
+    CHECK(deduped[3] == (DisplayModeDesc{1920, 1080, 240, 32}));
+    CHECK(deduped[4] == (DisplayModeDesc{2560, 1440, 144, 32}));
+
+    // Exact-resolution tie-breaking on raw list:
+    // - Target 1920x1080 @ 132Hz (equidistant from 120Hz and 144Hz) picks HIGHER Hz (144Hz) and HIGHEST bpp (32).
+    DisplayModeDesc best{};
+    CHECK(chooseClosestDisplayMode(rawModes, 1920, 1080, 132, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 144, 32}));
+
+    // - Target 1920x1080 @ 192Hz (equidistant from 144Hz and 240Hz) picks 240Hz @ 32bpp.
+    CHECK(chooseClosestDisplayMode(rawModes, 1920, 1080, 192, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 240, 32}));
+
+    // - Target 1920x1080 @ 60Hz picks 60Hz @ 32bpp (ignoring 8bpp, 16bpp, 24bpp).
+    CHECK(chooseClosestDisplayMode(rawModes, 1920, 1080, 60, best));
+    CHECK(best == (DisplayModeDesc{1920, 1080, 60, 32}));
+
+    // 2. WM_DPICHANGED extreme clamping via Win32WindowPump + dpiScaleFactor + scalePxForDpi.
+    Win32WindowPump pump;
+    const auto pumpDpi = [&](std::uint16_t dx, std::uint16_t dy) {
+        const std::uintptr_t wp = (static_cast<std::uintptr_t>(dy) << 16) | dx;
+        return pump.dispatchMessage(win32_window_msg::kDpiChanged, wp, 0);
+    };
+
+    const auto rZero = pumpDpi(0, 0);
+    CHECK(rZero.handled && rZero.dpiChanged && rZero.dpiX == 0 && rZero.dpiY == 0);
+    CHECK(approxEq(dpiScaleFactor(rZero.dpiX), 1.0f, 1e-6f));
+    CHECK(scalePxForDpi(100, rZero.dpiX) == 100);
+
+    const auto rLow = pumpDpi(24, 24);
+    CHECK(rLow.handled && rLow.dpiChanged && rLow.dpiX == 24);
+    CHECK(approxEq(dpiScaleFactor(rLow.dpiX), 0.5f, 1e-6f));
+    CHECK(scalePxForDpi(100, rLow.dpiX) == 50);
+
+    const auto rHigh = pumpDpi(960, 960);
+    CHECK(rHigh.handled && rHigh.dpiChanged && rHigh.dpiX == 960);
+    CHECK(approxEq(dpiScaleFactor(rHigh.dpiX), 4.0f, 1e-6f));
+    CHECK(scalePxForDpi(100, rHigh.dpiX) == 400);
+}
+
+void testShellSessionDriverHoverWrapAndRestartClearsDirtySettings() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hover_wrap_restart";
+    entry.selection.title = "Hover Wrap Restart";
+    entry.selection.zoneFile = "ZoneHover.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    // Return to MainMenu and verify disabled-item wrap-around + hover override.
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    auto& nav = driver.controller().menu();
+    CHECK(nav.itemCount() >= 3);
+    CHECK(nav.setItemEnabled(1, false)); // Disable middle "settings" item
+    CHECK(nav.selectIndex(0));
+    CHECK(nav.moveNext());
+    CHECK(nav.selectedIndex() == 2); // Skips disabled index 1
+    CHECK(nav.moveNext());
+    CHECK(nav.selectedIndex() == 0); // Wraps forward 2 -> 0
+    CHECK(nav.movePrev());
+    CHECK(nav.selectedIndex() == 2); // Wraps backward 0 -> 2
+
+    // Hovering disabled item 1 is ignored; hovering enabled item 2 overrides focus.
+    MenuNavInput hoverDisabled{};
+    hoverDisabled.hoveredIndex = 1;
+    (void)nav.step(hoverDisabled);
+    CHECK(nav.selectedIndex() == 2);
+    CHECK(nav.selectIndex(0));
+    MenuNavInput hoverEnabled{};
+    hoverEnabled.hoveredIndex = 2;
+    const auto hoverRes = nav.step(hoverEnabled);
+    CHECK(hoverRes.selectionChanged && hoverRes.action == MenuAction::HoverSelect);
+    CHECK(nav.selectedIndex() == 2);
+
+    // Restore item 1, enter LiveHunt -> PauseMenu, test hover focus override + dirty settings + restartHunt().
+    CHECK(nav.setItemEnabled(1, true));
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+
+    // PauseMenu disabled-item wrap-around + hover override via advanceFrame.
+    auto& pnav = driver.controller().menu();
+    CHECK(pnav.itemCount() >= 3);
+    CHECK(pnav.setItemEnabled(1, false));
+    CHECK(pnav.selectIndex(0));
+    CHECK(pnav.moveNext());
+    CHECK(pnav.selectedIndex() == 2);
+    RawFrameInput focused{};
+    focused.focused = true;
+    (void)driver.advanceFrame(1.0 / 60.0, focused, noopStep, 1.0f, 1.0f, 0, false);
+    CHECK(pnav.selectedIndex() == 0);
+
+    // Open settings overlay in PauseMenu and dirty working copy.
+    CHECK(driver.openSettings());
+    CHECK(driver.controller().isSettingsOpen());
+    const float committedFov = driver.controller().shell().display().verticalFovDegrees;
+    driver.settingsModel().setVerticalFovDegrees(committedFov + 12.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    // restartHunt() must close settings overlay, clear dirty edits, and enter Loading cleanly.
+    CHECK(driver.restartHunt("Restarting after dirty pause settings"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, committedFov, 1e-5f));
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(driver.loader().isActive());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -17210,6 +17436,9 @@ int main(int argc, char** argv) {
             testPauseFooterAndPendingDiffAspectClipDistinctBindings();
             testShellHostHeadlessAndContractPrecedenceStartupSummary();
             testFieldSessionBridgeReleasedGatingAndZoomDeltaPause144And240Hz();
+            testAudioCueLoadFailedCatalogVsFinalizeBoundedRing3();
+            testWin32DisplayExactResTieBreakMixedBppAndExtremeDpiClamp();
+            testShellSessionDriverHoverWrapAndRestartClearsDirtySettings();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

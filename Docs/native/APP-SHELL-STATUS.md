@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5526` (`Run-AppShell.ps1 -Action build -Num 5526`): `Exit=0`, `12.07s`.
-- Full CTest `5527` (`Run-AppShell.ps1 -Action test -Num 5527`): `Exit=0`, `81/81` tests passed (`100%`, `24.77s` elapsed / `24.69s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5528` (`Run-AppShell.ps1 -Action build -Num 5528`): `Exit=0`, `11.37s`.
+- Full CTest `5529` (`Run-AppShell.ps1 -Action test -Num 5529`): `Exit=0`, `81/81` tests passed (`100%`, `22.22s` elapsed / `22.15s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `shell_audio_cue_bridge.hpp` + `loading_coordinator.hpp` test verifying `LoadFailed` -> retry -> `LoadCompleted` cue sequencing when a failure occurs during `CatalogAssets` vs `Finalize` under a bounded ring (`maxHistory=3`).
-2. Add a `win32_display.hpp` + `win32_window_pump.hpp` test verifying `chooseClosestDisplayMode` exact-resolution tie-breaking with mixed `16/24/32 bpp` and `60/120/144/240 Hz` duplicates alongside `WM_DPICHANGED` extreme clamping.
-3. Add a `shell_session_driver.hpp` + `menu_nav.hpp` test verifying `MainMenu` / `PauseMenu` hover focus override, disabled-item wrap-around, and `restartHunt()` clearing dirty settings overlays cleanly.
+1. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `weaponSlotBarText` and `pauseSettingsFooterText` when all weapon slots `1..6` are unbound or rebound to conflicting keys across `KeyboardMouse` and `Gamepad`.
+2. Add a `settings_menu_model.hpp` + `app_settings.hpp` test verifying `rebindKeyWithReport` / `rebindPadWithReport` conflict clearing on `Pause`/`Cancel`/`Confirm` and full INI round-trip preservation.
+3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying `SimulationClock` alpha monotonicity, residual clearing on `PauseMenu`/focus-loss, and `setRefreshHz` transitions (`60 -> 144 -> 240 Hz`).
