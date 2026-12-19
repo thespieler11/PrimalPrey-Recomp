@@ -492,6 +492,49 @@ bool SoftwareAudioMixer::setVoicePlaybackRate(VoiceHandle handle, float rate) no
     return false;
 }
 
+bool SoftwareAudioMixer::setVoiceGain(VoiceHandle handle, float gain) noexcept {
+    if (handle == kInvalidVoice || !std::isfinite(gain)) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.baseGain = clampf(gain, 0.0f, 2.0f);
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+            return true;
+        }
+    }
+    return false;
+}
+
+float SoftwareAudioMixer::voiceGain(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return 0.0f;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.baseGain;
+        }
+    }
+    return 0.0f;
+}
+
+bool SoftwareAudioMixer::setVoiceLoop(VoiceHandle handle, bool loop) noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params.loop = loop;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SoftwareAudioMixer::isVoiceLooping(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            return v.params.loop;
+        }
+    }
+    return false;
+}
+
 bool SoftwareAudioMixer::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     if (handle == kInvalidVoice || !std::isfinite(seconds)) return false;
     for (auto& v : voices_) {

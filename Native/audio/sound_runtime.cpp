@@ -1034,6 +1034,8 @@ std::string SoundRuntime::formatSoundHelp() const {
        << " PAUSE <id> - Pauses a playing sound\n"
        << " RESUME <id> - Resumes a paused sound\n"
        << " RATE <id> <rate> - Sets playback rate [0.25..4.0] on a playing sound\n"
+       << " GAIN <id> <gain> - Sets base linear gain [0.0..2.0] on a playing sound\n"
+       << " LOOP <id> <on|off> - Enables or disables looping on a playing sound\n"
        << " SEEK <id> <sec> - Seeks a playing sound to a position in seconds\n"
        << " INFO <id> - Shows detailed playback state for a playing sound";
     return ss.str();
@@ -1874,6 +1876,54 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
                             ss << std::fixed << std::setprecision(2)
                                << "Sound rate: #" << idStr << " rate=" << clamped;
                             *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 4 && tokens[1] == "gain") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                float gain = 1.0f;
+                if (consumed == idStr.size() && parseFloatToken(tokens[3], gain)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoiceGain(handle, gain)) {
+                        if (outMessage) {
+                            std::ostringstream ss;
+                            ss << std::fixed << std::setprecision(2)
+                               << "Sound gain: #" << idStr << " gain=" << backend_.voiceGain(handle);
+                            *outMessage = ss.str();
+                        }
+                        return true;
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+            if (outMessage) {
+                *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(tokens[2]);
+            }
+            return false;
+        }
+        if (tokens.size() == 4 && tokens[1] == "loop") {
+            try {
+                std::size_t consumed = 0;
+                const std::string idStr(tokens[2]);
+                const unsigned long long parsed = std::stoull(idStr, &consumed);
+                bool loopFlag = false;
+                if (consumed == idStr.size() && parseBoolToken(tokens[3], loopFlag)) {
+                    const auto handle = static_cast<VoiceHandle>(parsed);
+                    if (backend_.setVoiceLoop(handle, loopFlag)) {
+                        if (outMessage) {
+                            *outMessage = "Sound loop: #" + idStr +
+                                          (loopFlag ? " loop=1" : " loop=0");
                         }
                         return true;
                     }

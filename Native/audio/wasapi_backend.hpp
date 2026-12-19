@@ -60,6 +60,10 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
+    float voiceGain(VoiceHandle handle) const noexcept override;
+    bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
+    bool isVoiceLooping(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;

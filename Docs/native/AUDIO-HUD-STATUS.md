@@ -1330,3 +1330,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 69)
 - Build `2410` (`Run-AudioHud.ps1 -Action build -Num 2410`): built Release x64 targets cleanly (`Exit=0`, `11.34s`).
 - Full CTest `2411` (no filter, 82 tests): `82/82` passed (`100%`, `21.60 sec`, `Exit=0`).
+
+## Implemented (Turn 70)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- Added virtual `IAudioBackend::setVoiceGain`, `voiceGain`, `setVoiceLoop`, and `isVoiceLooping` with default no-op implementations.
+- Implemented per-voice gain (`[0.0..2.0]` clamping, rejects non-finite values and `kInvalidVoice`, refreshes cached spatial gains immediately) and live loop toggling in `SoftwareAudioMixer`, and forwarded all four under `mixerMutex_` in `WasapiAudioBackend`.
+
+### 2. Diagnostics (`Native/audio/sound_runtime.cpp`)
+- Added `SOUND GAIN <id> <gain>` and `SOUND LOOP <id> <on|off>` console commands in `SoundRuntime::executeConsoleCommand()` and updated `formatSoundHelp()`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testVoiceGainAndLoop()` covering `NullAudioBackend` no-ops, `SoftwareAudioMixer` linear gain scaling, clamping, `NaN`/`kInvalidVoice` rejection, `VoiceSnapshot` updates, disabling/enabling loop on live voices, and `SoundRuntime` `sound gain` / `sound loop` commands and error handling.
+
+## Verification (Turn 70)
+- Build `2412` (`Run-AudioHud.ps1 -Action build -Num 2412`): built Release x64 targets cleanly (`Exit=0`, `11.73s`).
+- Full CTest `2413` (no filter, 82 tests): `82/82` passed (`100%`, `22.20 sec`, `Exit=0`).

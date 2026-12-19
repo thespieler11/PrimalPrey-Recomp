@@ -4815,6 +4815,118 @@ static void testVoiceSeekAndInfo() {
           "sound info rejects unknown voice handle");
 }
 
+static void testVoiceGainAndLoop() {
+    using namespace pp::audio;
+
+    AudioClip clip;
+    clip.stem = "gain-loop-test";
+    clip.basename = "gain-loop-test.wav";
+    clip.sampleRate = 1000;
+    clip.channels = 1;
+    clip.formatTag = pp::kWaveFormatPcm;
+    clip.pcm.assign(100, 16384); // 0.1s constant ~0.5 amplitude
+    clip.decodedFrames = clip.pcm.size();
+
+    // NullAudioBackend reports safe defaults / no-ops.
+    NullAudioBackend nullBackend;
+    check(!nullBackend.setVoiceGain(1, 0.5f), "NullAudioBackend::setVoiceGain returns false");
+    check(nullBackend.voiceGain(1) == 0.0f, "NullAudioBackend::voiceGain returns 0.0f");
+    check(!nullBackend.setVoiceLoop(1, true), "NullAudioBackend::setVoiceLoop returns false");
+    check(!nullBackend.isVoiceLooping(1), "NullAudioBackend::isVoiceLooping returns false");
+
+    // SoftwareAudioMixer gain control and clamping.
+    SoftwareAudioMixer mixer(1000);
+    SpatialSoundParams p{};
+    p.positional = false;
+    p.baseGain = 1.0f;
+    p.loop = true;
+    const VoiceHandle h = mixer.play(clip, p);
+    check(h != kInvalidVoice, "gain/loop test voice started");
+    check(near(mixer.voiceGain(h), 1.0f, 1e-4f), "initial voiceGain is 1.0f");
+    check(mixer.isVoiceLooping(h), "initial isVoiceLooping is true");
+
+    std::vector<float> bufFull;
+    mixer.mixFloat(8, bufFull);
+    check(!bufFull.empty() && bufFull[0] > 0.1f, "full gain produces audible sample");
+
+    check(mixer.setVoiceGain(h, 0.5f), "setVoiceGain(0.5f) succeeds");
+    check(near(mixer.voiceGain(h), 0.5f, 1e-4f), "voiceGain reflects 0.5f");
+    std::vector<float> bufHalf;
+    mixer.mixFloat(8, bufHalf);
+    check(near(bufHalf[0], bufFull[0] * 0.5f, 1e-3f),
+          "mixed sample scales linearly with setVoiceGain(0.5f)");
+
+    check(mixer.setVoiceGain(h, -1.0f), "setVoiceGain(-1.0f) clamps to 0.0f");
+    check(near(mixer.voiceGain(h), 0.0f, 1e-4f), "negative gain clamps to 0.0f");
+    check(mixer.setVoiceGain(h, 5.0f), "setVoiceGain(5.0f) clamps to 2.0f");
+    check(near(mixer.voiceGain(h), 2.0f, 1e-4f), "high gain clamps to 2.0f");
+    check(!mixer.setVoiceGain(h, std::numeric_limits<float>::quiet_NaN()),
+          "setVoiceGain rejects NaN");
+    check(!mixer.setVoiceGain(kInvalidVoice, 0.5f),
+          "setVoiceGain rejects kInvalidVoice");
+
+    auto snaps = mixer.activeVoiceSnapshots();
+    check(snaps.size() == 1 && near(snaps[0].baseGain, 2.0f, 1e-4f) && snaps[0].loop,
+          "VoiceSnapshot reflects updated baseGain and loop");
+
+    // Disabling loop lets voice finish and stop automatically.
+    check(mixer.setVoiceLoop(h, false), "setVoiceLoop(false) succeeds");
+    check(!mixer.isVoiceLooping(h), "isVoiceLooping reflects false");
+    check(!mixer.setVoiceLoop(kInvalidVoice, true), "setVoiceLoop rejects kInvalidVoice");
+    std::vector<float> drain;
+    mixer.mixFloat(200, drain);
+    check(!mixer.isPlaying(h), "non-looping voice stops after advancing past end");
+
+    // Enabling loop on a non-looping voice keeps it alive past end.
+    p.loop = false;
+    p.baseGain = 1.0f;
+    const VoiceHandle h2 = mixer.play(clip, p);
+    check(!mixer.isVoiceLooping(h2), "non-looping voice initially has loop=false");
+    check(mixer.setVoiceLoop(h2, true), "setVoiceLoop(true) succeeds on live voice");
+    mixer.mixFloat(250, drain);
+    check(mixer.isPlaying(h2), "voice kept alive after enabling loop");
+
+    // SoundRuntime console commands: sound gain / sound loop.
+    SoundRuntime runtime(mixer);
+    mixer.stopAll();
+    runtime.bank().addClip(clip);
+    runtime.cues().bind("gain-loop-cue", "gain-loop-test");
+    std::string msg;
+    check(runtime.executeConsoleCommand("sound play gain-loop-cue", &msg),
+          "sound play gain-loop-cue succeeds");
+    const auto activeSnaps = mixer.activeVoiceSnapshots();
+    check(activeSnaps.size() == 1, "gain-loop runtime play created one voice");
+    const std::string idStr = std::to_string(activeSnaps[0].handle);
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound gain " + idStr + " 0.4", &msg),
+          "sound gain command succeeds");
+    check(msg.find("gain=0.40") != std::string::npos, "sound gain formats gain=0.40");
+    check(near(mixer.voiceGain(activeSnaps[0].handle), 0.4f, 1e-4f),
+          "sound gain updated mixer voice gain");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound loop " + idStr + " on", &msg),
+          "sound loop on command succeeds");
+    check(msg.find("loop=1") != std::string::npos, "sound loop on formats loop=1");
+    check(mixer.isVoiceLooping(activeSnaps[0].handle), "sound loop on enabled looping");
+
+    msg.clear();
+    check(runtime.executeConsoleCommand("sound loop " + idStr + " off", &msg),
+          "sound loop off command succeeds");
+    check(msg.find("loop=0") != std::string::npos, "sound loop off formats loop=0");
+    check(!mixer.isVoiceLooping(activeSnaps[0].handle), "sound loop off disabled looping");
+
+    check(!runtime.executeConsoleCommand("sound gain 999999 0.5", &msg),
+          "sound gain rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound gain " + idStr + " nope", &msg),
+          "sound gain rejects invalid gain");
+    check(!runtime.executeConsoleCommand("sound loop 999999 on", &msg),
+          "sound loop rejects unknown voice handle");
+    check(!runtime.executeConsoleCommand("sound loop " + idStr + " maybe", &msg),
+          "sound loop rejects invalid flag");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -4845,6 +4957,7 @@ int main(int argc, char** argv) {
         testSoundRuntimeWeaponLoop();
         testVoicePauseAndPlaybackRate();
         testVoiceSeekAndInfo();
+        testVoiceGainAndLoop();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

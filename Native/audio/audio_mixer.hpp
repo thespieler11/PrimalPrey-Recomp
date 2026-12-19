@@ -236,6 +236,22 @@ public:
         return false;
     }
 
+    // Adjust a live voice's base linear gain [0.0..2.0].
+    virtual bool setVoiceGain(VoiceHandle /*handle*/, float /*gain*/) noexcept {
+        return false;
+    }
+    virtual float voiceGain(VoiceHandle /*handle*/) const noexcept {
+        return 0.0f;
+    }
+
+    // Toggle looping on a live voice.
+    virtual bool setVoiceLoop(VoiceHandle /*handle*/, bool /*loop*/) noexcept {
+        return false;
+    }
+    virtual bool isVoiceLooping(VoiceHandle /*handle*/) const noexcept {
+        return false;
+    }
+
     // Seek a live voice to a playback position in seconds (clamped for non-looping,
     // wrapped modulo clip length for looping).
     virtual bool setVoicePositionSec(VoiceHandle /*handle*/, double /*seconds*/) noexcept {
@@ -298,6 +314,10 @@ public:
     bool setVoicePaused(VoiceHandle handle, bool paused) noexcept override;
     bool isVoicePaused(VoiceHandle handle) const noexcept override;
     bool setVoicePlaybackRate(VoiceHandle handle, float rate) noexcept override;
+    bool setVoiceGain(VoiceHandle handle, float gain) noexcept override;
+    float voiceGain(VoiceHandle handle) const noexcept override;
+    bool setVoiceLoop(VoiceHandle handle, bool loop) noexcept override;
+    bool isVoiceLooping(VoiceHandle handle) const noexcept override;
     bool setVoicePositionSec(VoiceHandle handle, double seconds) noexcept override;
     double voicePositionSec(VoiceHandle handle) const noexcept override;
     double voiceDurationSec(VoiceHandle handle) const noexcept override;

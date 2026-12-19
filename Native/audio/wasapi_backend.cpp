@@ -360,6 +360,26 @@ bool WasapiAudioBackend::setVoicePlaybackRate(VoiceHandle handle, float rate) no
     return mixer_.setVoicePlaybackRate(handle, rate);
 }
 
+bool WasapiAudioBackend::setVoiceGain(VoiceHandle handle, float gain) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoiceGain(handle, gain);
+}
+
+float WasapiAudioBackend::voiceGain(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.voiceGain(handle);
+}
+
+bool WasapiAudioBackend::setVoiceLoop(VoiceHandle handle, bool loop) noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.setVoiceLoop(handle, loop);
+}
+
+bool WasapiAudioBackend::isVoiceLooping(VoiceHandle handle) const noexcept {
+    std::lock_guard<std::mutex> lock(mixerMutex_);
+    return mixer_.isVoiceLooping(handle);
+}
+
 bool WasapiAudioBackend::setVoicePositionSec(VoiceHandle handle, double seconds) noexcept {
     std::lock_guard<std::mutex> lock(mixerMutex_);
     return mixer_.setVoicePositionSec(handle, seconds);
