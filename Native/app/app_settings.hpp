@@ -491,7 +491,13 @@ inline AppSettingsParseResult parseAppSettings(std::string_view text, AppSetting
 }
 
 inline bool saveAppSettingsFile(const std::filesystem::path& path, const AppSettings& settings) {
+    if (path.empty()) {
+        return false;
+    }
     std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) {
+        return false;
+    }
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path(), ec);
     }
@@ -501,6 +507,7 @@ inline bool saveAppSettingsFile(const std::filesystem::path& path, const AppSett
     }
     const std::string text = serializeAppSettings(settings);
     out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.flush();
     return out.good();
 }
 

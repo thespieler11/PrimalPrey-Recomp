@@ -27158,6 +27158,165 @@ void testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni() {
     }
 }
 
+void testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload() {
+    using namespace pp::app;
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    auto makeEntry = [](const char* id, const char* title, const char* zone) {
+        ContractCatalogEntry e{};
+        e.selection.contractId = id;
+        e.selection.title = title;
+        e.selection.zoneFile = zone;
+        e.selection.missionKey = id;
+        return e;
+    };
+
+    // 1. PauseMenu settings overlay exit via keyboard cancel vs mouse click.
+    {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog({makeEntry("pause_ovl", "Pause Overlay", "pause.zon")});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+
+        // Enter PauseMenu cleanly.
+        RawFrameInput escDown{};
+        escDown.focused = true;
+        escDown.setKey(AppKey::Escape, true);
+        const auto paused = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(paused.controller.stateAfter == AppState::PauseMenu);
+        const auto idle = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        CHECK(idle.controller.stateAfter == AppState::PauseMenu);
+
+        // Select 'main_menu' (index 2), open settings overlay, dirty FOV.
+        CHECK(driver.controller().menu().selectIndex(2));
+        CHECK(driver.openSettings());
+        CHECK(driver.controller().isSettingsOpen());
+        driver.settingsModel().setVerticalFovDegrees(95.0f);
+        CHECK(driver.settingsModel().isDirty());
+
+        // Exit via keyboard Cancel (shared Escape binding): preserves selected index,
+        // closes overlay, reverts dirty edits, and does NOT unpause when held next frame.
+        const auto cancelStep = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(cancelStep.controller.cancelled);
+        CHECK(cancelStep.controller.pauseToggleSuppressed);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(cancelStep.controller.stateAfter == AppState::PauseMenu);
+        CHECK(driver.controller().menu().selectedIndex() == 2);
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(cancelStep.settingsSynced);
+
+        const auto heldNext = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+        CHECK(heldNext.controller.stateAfter == AppState::PauseMenu);
+        driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+
+        // Re-open settings overlay, dirty FOV again, and exit via mouse click on 'resume' (index 0).
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(99.0f);
+        CHECK(driver.settingsModel().isDirty());
+        const auto clickResume = driver.advanceFrame(
+            1.0 / 60.0, RawFrameInput{}, noop, 1.0f, 1.0f, /*hoveredMenuIndex=*/0, /*menuConfirmClick=*/true);
+        CHECK(clickResume.controller.activatedItemId == "resume");
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(clickResume.controller.stateAfter == AppState::LiveHunt);
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 60.0f, 1e-4));
+    }
+
+    // 2. app_settings.hpp case-insensitivity, duplicate keys, invalid duplicate preserving prior value,
+    //    and trailing extra comma in [bindings] rejected cleanly.
+    {
+        const char* ini =
+            "[DISPLAY]\n"
+            "WIDTH = 1280\n"
+            "WiDtH = 1920\n"
+            "Width = not_a_number\n"
+            "HEIGHT = 720\n"
+            "height = 1080\n"
+            "MODE = BORDERLESS_FULLSCREEN\n"
+            "VSYNC = OFF\n"
+            "CL_FOV = 82.5\n"
+            "\n"
+            "[SeNsItIvItY]\n"
+            "MouseYawDegPerCount = 0.25\n"
+            "mouseyawdegpercount = 0.35\n"
+            "mouseyawdegpercount = nan\n"
+            "INVERTMOUSEY = YES\n"
+            "GAME_AUTORELOAD = 0\n"
+            "\n"
+            "[BiNdInGs]\n"
+            "moveforward = E,Up,None,None\n"
+            "MoveForward = Q,Down,None,None,EXTRA\n"
+            "RELOAD = F,None,None,West\n";
+
+        AppSettings parsed{};
+        const auto res = parseAppSettings(ini, parsed);
+        CHECK(res.ok);
+        CHECK(res.malformedLines == 0);
+        CHECK(res.ignoredKeys == 3); // invalid width, nan yaw, extra-comma MoveForward
+        CHECK(parsed.display.width == 1920);
+        CHECK(parsed.display.height == 1080);
+        CHECK(parsed.display.mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!parsed.display.vsync);
+        CHECK(approxEq(parsed.display.verticalFovDegrees, 82.5f, 1e-4));
+        CHECK(approxEq(parsed.sensitivity.mouseYawDegPerCount, 0.35f, 1e-4));
+        CHECK(parsed.sensitivity.invertMouseY);
+        CHECK(!parsed.sensitivity.autoReload);
+        CHECK(parsed.bindings[static_cast<std::size_t>(AppAction::MoveForward)].primaryKey == AppKey::E);
+        CHECK(parsed.bindings[static_cast<std::size_t>(AppAction::MoveForward)].secondaryKey == AppKey::Up);
+        CHECK(parsed.bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::F);
+        CHECK(parsed.bindings[static_cast<std::size_t>(AppAction::Reload)].pad == AppPadBtn::West);
+
+        // saveAppSettingsFile rejects empty and directory paths.
+        CHECK(!saveAppSettingsFile(std::filesystem::path{}, parsed));
+        CHECK(!saveAppSettingsFile(std::filesystem::temp_directory_path(), parsed));
+    }
+
+    // 3. AppShellWin32Host::shutdown(true) saving INI to a path with spaces and reloading cleanly.
+    {
+        std::error_code ec;
+        const auto dir = std::filesystem::temp_directory_path() / "pp app shell save reload dir";
+        std::filesystem::remove_all(dir, ec);
+        const auto iniPath = dir / "saved settings file.ini";
+        const std::string iniArg = iniPath.string();
+
+        {
+            const char* argv[] = {"app_shell_test", "--settings", iniArg.c_str(), "--headless"};
+            AppShellWin32Host host;
+            const auto start = host.startup(4, argv);
+            CHECK(start.ok && !start.exitEarly);
+            CHECK(!start.loadedSettings);
+
+            host.driver().settingsModel().syncFromShell(host.driver().controller().shell());
+            host.driver().settingsModel().setResolution(2560, 1440);
+            host.driver().settingsModel().setVerticalFovDegrees(86.0f);
+            host.driver().settingsModel().setInvertMouseY(true);
+            CHECK(host.driver().applySettings(&host.frameLimiter(), start.effectiveFpsCap));
+            CHECK(host.shutdown(true));
+            CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+            CHECK(std::filesystem::exists(iniPath));
+        }
+
+        {
+            const char* argv[] = {"app_shell_test", "--settings", iniArg.c_str(), "--headless"};
+            AppShellWin32Host host2;
+            const auto start2 = host2.startup(4, argv);
+            CHECK(start2.ok && !start2.exitEarly);
+            CHECK(start2.loadedSettings);
+            CHECK(start2.settingsMalformedLines == 0);
+            CHECK(start2.settingsIgnoredKeys == 0);
+            const DisplayConfig& d = host2.driver().controller().shell().display();
+            CHECK(d.width == 2560);
+            CHECK(d.height == 1440);
+            CHECK(approxEq(d.verticalFovDegrees, 86.0f, 1e-4));
+            CHECK(host2.driver().controller().shell().controls().settings().invertMouseY);
+            CHECK(host2.shutdown(false));
+        }
+
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -27459,6 +27618,7 @@ int main(int argc, char** argv) {
             testCatalogBriefingAndWin32DpiCursorAudit();
             testCatalogFindCaseInsensitiveAndWin32DisplayEdgeCases();
             testDynamicCatalogOverlayManualLoadRetryAndBomSpacesIni();
+            testPauseOverlayExitAppSettingsCaseDupAndSpacesSaveReload();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
