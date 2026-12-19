@@ -7520,6 +7520,56 @@ void testPlayerMessageAttachmentAndEquipFrame() {
     const auto oob = stepPlayerEquipAnimationFrame(0, true, 4, 4);
     check(!oob.valid && oob.nextFrame == 4 && !oob.wrapped,
           "out-of-range equip frame does not advance");
+
+    // AudioHudSession wiring for message routing, attachment pose, and equip frame stepping.
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    check(session.routePlayerMessage(1, true) == PlayerMessageRoute::HandledPrimary &&
+              session.routePlayerMessage(3, true) == PlayerMessageRoute::HandledTertiary &&
+              session.routePlayerMessage(2, false) == PlayerMessageRoute::FallbackBase &&
+              session.stats().playerMessagesRouted == 3,
+          "session routes alive player messages and counts playerMessagesRouted");
+
+    const PlayerAttachmentPose sPose = session.updatePlayerAttachmentPose(
+        Vec3{10.0f, 20.0f, 30.0f},
+        Vec3{5.0f, 15.0f, -10.0f},
+        Vec3{1.5f, -0.5f, 2.25f},
+        Vec3{0.0f, kHalfPi, -kHalfPi},
+        2.0f,
+        1.5f);
+    check(std::fabs(sPose.worldPosition.y - 22.5f) < 1e-4f &&
+              std::fabs(session.lastAttachmentPose().rotationDeg.y - 105.0f) < 1e-3f,
+          "session caches computed player attachment pose");
+
+    const auto sInactive = session.stepPlayerEquipAnimation(-1, true, 2);
+    check(!sInactive.valid && session.playerEquipFrame() == 0 &&
+              session.stats().equipFrameSteps == 0,
+          "session ignores inactive equip frame step");
+    const auto sStep1 = session.stepPlayerEquipAnimation(0, true, 2);
+    const auto sStep2 = session.stepPlayerEquipAnimation(0, true, 2);
+    check(sStep1.valid && sStep1.nextFrame == 1 && !sStep1.wrapped &&
+              sStep2.valid && sStep2.nextFrame == 0 && sStep2.wrapped &&
+              session.playerEquipFrame() == 0 &&
+              session.stats().equipFrameSteps == 2,
+          "session advances and wraps active equipment animation frame");
+
+    // Kill player and verify message routing is blocked.
+    session.applyPlayerProjectileHit(0.1f, false, 1000.0f, 0, true, 0, 0);
+    check(session.routePlayerMessage(1, true) == PlayerMessageRoute::IgnoredDead &&
+              session.stats().playerMessagesRouted == 3,
+          "session ignores player messages after death");
+
+    const std::string stats = session.formatStats();
+    check(stats.find("msgs=3") != std::string::npos &&
+              stats.find("eqSteps=2") != std::string::npos,
+          "session formatStats includes msgs and eqSteps");
+
+    session.reset();
+    check(session.stats().playerMessagesRouted == 0 &&
+              session.stats().equipFrameSteps == 0 &&
+              session.playerEquipFrame() == 0 &&
+              std::fabs(session.lastAttachmentPose().worldPosition.y) < 1e-6f,
+          "session reset clears message/equip/attachment state");
 }
 
 int main(int argc, char** argv) {

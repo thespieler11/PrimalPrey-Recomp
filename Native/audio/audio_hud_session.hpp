@@ -18,6 +18,8 @@ struct AudioHudSessionStats {
     std::size_t dispatchedSoundEvents = 0;
     std::size_t playerDamageHits = 0;
     std::size_t collisionToastsShown = 0;
+    std::size_t playerMessagesRouted = 0;
+    std::size_t equipFrameSteps = 0;
     std::size_t consoleCommands = 0;
 };
 
@@ -81,6 +83,22 @@ public:
         bool terrainOutOfBounds,
         bool outOfBoundsActive) noexcept;
 
+    // SPlayer::vtable[8] (0x004B0A8F) message dispatch gated by current playerAnimState_.
+    PlayerMessageRoute routePlayerMessage(int msgKind, bool handlerHandled) noexcept;
+
+    // SPlayer::vtable[11]/[12] (0x004B5223/0x004B5345) camera/weapon attachment pose.
+    PlayerAttachmentPose updatePlayerAttachmentPose(const Vec3& basePosition,
+                                                    const Vec3& baseRotationDeg,
+                                                    const Vec3& attachOffset,
+                                                    const Vec3& attachRotationRad,
+                                                    float height,
+                                                    float scale) noexcept;
+
+    // SPlayer::vtable[34] (0x004B546C) active equipment animation frame step & wrap.
+    PlayerEquipFrameStep stepPlayerEquipAnimation(int activeEquipIndex,
+                                                  bool loopEnabled,
+                                                  int frameCount) noexcept;
+
     // Route a console command to session diagnostics, SoundRuntime, or HudRuntime.
     // Supported session commands:
     //   "session [status|stats|audit|help|?|reset]"
@@ -108,6 +126,10 @@ public:
     const pp::hud::PlayerCollisionToastPlan& lastCollisionToast() const noexcept {
         return lastCollisionToast_;
     }
+    const PlayerAttachmentPose& lastAttachmentPose() const noexcept {
+        return lastAttachmentPose_;
+    }
+    int playerEquipFrame() const noexcept { return playerEquipFrame_; }
 
 private:
     SoundRuntime sound_;
@@ -118,6 +140,8 @@ private:
     PlayerHurtFlashParams playerHurtFlash_{};
     float playerHurtFlashRemainingSec_ = 0.0f;
     pp::hud::PlayerCollisionToastPlan lastCollisionToast_{};
+    PlayerAttachmentPose lastAttachmentPose_{};
+    int playerEquipFrame_ = 0;
 };
 
 } // namespace pp::audio

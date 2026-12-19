@@ -2035,3 +2035,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2516` failed to compile `audio_hud_tests.cpp` (missing `using namespace pp::audio;` in the new test function); fixed and rebuilt.
 - Build `2518` (`Run-AudioHud.ps1 -Action build -Num 2518`): built Release x64 targets cleanly (`Exit=0`, `4s`).
 - Full CTest `2519` (no filter, 82 tests): `82/82` passed (`100%`, `21.57 sec`, `Exit=0`).
+
+## Implemented (Turn 110)
+
+### 1. Wire `SPlayer` Message Routing, Attachment Pose & Equip Frame into `AudioHudSession` (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `AudioHudSession::routePlayerMessage(msgKind, handlerHandled)` delegating to `pp::audio::routePlayerMessage(static_cast<int>(playerAnimState_), ...)` (`SPlayer::vtable[8]`, `0x004B0A8F`) and incrementing `stats_.playerMessagesRouted` when not `IgnoredDead`.
+- Added `AudioHudSession::updatePlayerAttachmentPose(...)` delegating to `computePlayerAttachmentPose(...)` (`SPlayer::vtable[11]/[12]`, `0x004B5223`/`0x004B5345`) and caching `lastAttachmentPose_`.
+- Added `AudioHudSession::stepPlayerEquipAnimation(activeEquipIndex, loopEnabled, frameCount)` delegating to `stepPlayerEquipAnimationFrame(...)` (`SPlayer::vtable[34]`, `0x004B546C`), advancing `playerEquipFrame_`, and incrementing `stats_.equipFrameSteps` on valid steps.
+- Exposed `lastAttachmentPose()` and `playerEquipFrame()`, appended `msgs=` and `eqSteps=` to `formatStats()`, and cleared all new state/counters in `reset()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testPlayerMessageAttachmentAndEquipFrame()` to verify `AudioHudSession` message routing (alive + dead block), cached attachment pose, inactive/advance/wrap equipment frame steps, `formatStats()`, and `reset()`.
+
+## Verification (Turn 110)
+- Build `2520` (`Run-AudioHud.ps1 -Action build -Num 2520`): built Release x64 targets cleanly (`Exit=0`, `4.54s`).
+- Full CTest `2521` (no filter, 82 tests): `82/82` passed (`100%`, `20.33 sec`, `Exit=0`).

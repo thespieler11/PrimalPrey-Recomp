@@ -207,6 +207,38 @@ pp::hud::PlayerCollisionToastPlan AudioHudSession::applyPlayerCollisionToast(
     return lastCollisionToast_;
 }
 
+PlayerMessageRoute AudioHudSession::routePlayerMessage(int msgKind, bool handlerHandled) noexcept {
+    const PlayerMessageRoute route =
+        pp::audio::routePlayerMessage(static_cast<int>(playerAnimState_), msgKind, handlerHandled);
+    if (route != PlayerMessageRoute::IgnoredDead) {
+        ++stats_.playerMessagesRouted;
+    }
+    return route;
+}
+
+PlayerAttachmentPose AudioHudSession::updatePlayerAttachmentPose(const Vec3& basePosition,
+                                                                 const Vec3& baseRotationDeg,
+                                                                 const Vec3& attachOffset,
+                                                                 const Vec3& attachRotationRad,
+                                                                 float height,
+                                                                 float scale) noexcept {
+    lastAttachmentPose_ = computePlayerAttachmentPose(
+        basePosition, baseRotationDeg, attachOffset, attachRotationRad, height, scale);
+    return lastAttachmentPose_;
+}
+
+PlayerEquipFrameStep AudioHudSession::stepPlayerEquipAnimation(int activeEquipIndex,
+                                                               bool loopEnabled,
+                                                               int frameCount) noexcept {
+    const PlayerEquipFrameStep step = stepPlayerEquipAnimationFrame(
+        activeEquipIndex, loopEnabled, playerEquipFrame_, frameCount);
+    if (step.valid) {
+        playerEquipFrame_ = step.nextFrame;
+        ++stats_.equipFrameSteps;
+    }
+    return step;
+}
+
 bool AudioHudSession::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = splitTokens(command);
     if (!tokens.empty() && toLowerAscii(tokens[0]) == "session") {
@@ -260,6 +292,8 @@ std::string AudioHudSession::formatStats() const {
         << " forwardedEquip=" << stats_.forwardedEquipmentEvents
         << " dmgHits=" << stats_.playerDamageHits
         << " toasts=" << stats_.collisionToastsShown
+        << " msgs=" << stats_.playerMessagesRouted
+        << " eqSteps=" << stats_.equipFrameSteps
         << " pstate=" << static_cast<int>(playerAnimState_)
         << " commands=" << stats_.consoleCommands
         << " hudUpdates=" << hud_.stats().updateCalls
@@ -309,6 +343,8 @@ void AudioHudSession::reset() noexcept {
     playerHurtFlash_ = PlayerHurtFlashParams{};
     playerHurtFlashRemainingSec_ = 0.0f;
     lastCollisionToast_ = pp::hud::PlayerCollisionToastPlan{};
+    lastAttachmentPose_ = PlayerAttachmentPose{};
+    playerEquipFrame_ = 0;
 }
 
 } // namespace pp::audio
