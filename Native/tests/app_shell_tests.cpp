@@ -1,3 +1,5 @@
+#include "app/live_app_host.hpp"
+#include "app/win32_window_adapter.hpp"
 #include "app/app_shell.hpp"
 #include "app/app_shell_win32_host.hpp"
 #include "app/app_settings.hpp"
@@ -3861,6 +3863,112 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(!filterContractsBySpecies(catalog, "  gastonia  ").empty());
 
         CHECK(host.shutdown(false));
+    }
+
+    // Corpus-backed LiveGameHost E2E integration: real Missions.sss + CareerSessionBridge
+    // HuntLaunchDescriptor + FieldRuntime + AudioHudSession + ShellAudioCueTracker +
+    // cursor-clip/optics release across Pause/Resume/FocusLoss/Post-Hunt/Shutdown.
+    if (!catalog.empty()) {
+        const auto& realContract = (m11 != nullptr) ? *m11 : catalog[0];
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.enableCursorClip = true;
+        cfg.targetRefreshHz = 144;
+        cfg.cliArgs = {
+            "app_shell",
+            "--sss=" + missionsPath.string(),
+            "--contract=" + realContract.selection.contractId,
+            "--preset=high_refresh_competitive",
+            "--headless",
+        };
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+        CHECK(host.isInitialized());
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+        const auto launchDesc = host.buildActiveLaunchDescriptor("CorpusHunter");
+        CHECK(launchDesc.has_value());
+        CHECK(launchDesc->isValid());
+        CHECK(launchDesc->contractObjectName == realContract.selection.contractId);
+
+        CHECK(host.host().driver().activateMenuItemId("start_hunt"));
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        constexpr double dt = 1.0 / 60.0;
+        RawFrameInput idle{};
+        idle.focused = true;
+        // Consume the router's one-shot Loading -> LiveHunt input-release frame.
+        (void)host.stepFrame(dt, 0.002, &idle);
+
+        RawFrameInput moveFireAds{};
+        moveFireAds.focused = true;
+        moveFireAds.setKey(AppKey::W, true);
+        moveFireAds.setMouse(AppMouseBtn::Left, true);
+        moveFireAds.setMouse(AppMouseBtn::Right, true);
+        moveFireAds.mouseDeltaX = 14.0f;
+
+        const auto f1 = host.stepFrame(dt, 0.002, &moveFireAds);
+        CHECK(f1.stateAfter == AppState::LiveHunt);
+        CHECK(f1.fieldStepped);
+        CHECK(f1.cursorClipped);
+        CHECK(f1.opticsScopeActive);
+        CHECK(f1.shellHud.state == AppState::LiveHunt);
+
+        // Pause via Escape -> cursor clip and ADS scope MUST release cleanly,
+        // and ShellAudioCueTracker MUST record StateEnterPauseMenu.
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        const auto pauseStep = host.stepFrame(dt, 0.002, &pauseIn);
+        CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+        CHECK(!pauseStep.cursorClipped);
+        CHECK(!pauseStep.opticsScopeActive);
+        bool sawPauseCue = false;
+        for (const auto& cue : pauseStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                sawPauseCue = true;
+            }
+        }
+        CHECK(sawPauseCue);
+
+        // Open and close settings overlay from PauseMenu -> verify audio cues flow through.
+        CHECK(host.host().driver().activateMenuItemId("settings"));
+        const auto openSetStep = host.stepFrame(dt, 0.002, &idle);
+        bool sawSettingsOpened = false;
+        for (const auto& cue : openSetStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::SettingsOpened) {
+                sawSettingsOpened = true;
+            }
+        }
+        CHECK(sawSettingsOpened);
+
+        CHECK(host.host().driver().activateMenuItemId("settings"));
+        const auto closeSetStep = host.stepFrame(dt, 0.002, &idle);
+        bool sawSettingsClosed = false;
+        for (const auto& cue : closeSetStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::SettingsClosed) {
+                sawSettingsClosed = true;
+            }
+        }
+        CHECK(sawSettingsClosed);
+
+        CHECK(host.host().driver().activateMenuItemId("resume"));
+        const auto resumeStep = host.stepFrame(dt, 0.002, &idle);
+        CHECK(resumeStep.stateAfter == AppState::LiveHunt);
+        CHECK(resumeStep.cursorClipped);
+
+        const auto endStep = host.stepFrame(dt, 0.002, &idle, 0.0f, true, false);
+        CHECK(endStep.missionCompletedThisFrame);
+        CHECK(endStep.stateAfter == AppState::TrophySummary);
+        CHECK(!endStep.cursorClipped);
+
+        const LiveGameHostResult shut = host.shutdown(false);
+        CHECK(shut.started);
+        CHECK(shut.finalState == AppState::Exiting);
     }
 }
 
@@ -31628,6 +31736,579 @@ void testAppShellDiagnosticsLoadBeginAndHudAudioFallback() {
     }
 }
 
+void testLiveAppHostEndToEnd() {
+    using namespace pp::app;
+
+    // 1. Verify RunLiveGameHost(...) top-level entry point boots, runs, and exits cleanly.
+    {
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.maxFrames = 4;
+        cfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+        cfg.targetRefreshHz = 144;
+        cfg.attachDefaultFlatField = true;
+        cfg.persistSettingsOnShutdown = false;
+
+        const LiveGameHostResult runRes = RunLiveGameHost(cfg);
+        CHECK(runRes.exitCode == 0);
+        CHECK(runRes.started);
+        CHECK(!runRes.savedSettings);
+        CHECK(runRes.framesExecuted == 4);
+        CHECK(runRes.finalState == AppState::Exiting);
+        CHECK(runRes.error.empty());
+    }
+
+    // 2. Full interactive lifecycle:
+    //    Title -> ContractBriefing -> Loading -> LiveHunt (move/aim/fire/reload/optics/callbox)
+    //    -> Pause (cursor released) -> Resume (cursor restored) -> FocusLoss (cursor released)
+    //    -> Post-Hunt (TrophySummary) -> Clean Shutdown.
+    {
+        LiveGameHost host;
+        LiveGameHostConfig cfg{};
+        cfg.headless = true;
+        cfg.attachDefaultFlatField = true;
+        cfg.enableZoneVisuals = true;
+        cfg.todMinutesPerSecond = 60.0f;
+        cfg.displayModeOverride = DisplayMode::Windowed;
+        cfg.targetRefreshHz = 144;
+        cfg.enableCursorClip = true;
+        cfg.persistSettingsOnShutdown = false;
+
+        int audioCallbackCount = 0;
+        int renderCallbackCount = 0;
+        bool sawPauseCueInCallback = false;
+        bool sawNonNullVisualInCallback = false;
+        bool sawUnclippedPauseRender = false;
+        cfg.onAudioStep = [&](const pp::audio::AudioHudStepResult&,
+                              const std::vector<ShellAudioCueEvent>& cues) {
+            ++audioCallbackCount;
+            for (const auto& cue : cues) {
+                if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                    sawPauseCueInCallback = true;
+                }
+            }
+        };
+        cfg.onRenderFrame = [&](const LiveGameHostFrameResult& frame,
+                                const pp::visuals::VisualDrawSubmission* sub) {
+            ++renderCallbackCount;
+            if (sub != nullptr && frame.visualStepped && frame.visualSummary.totalItems > 0u) {
+                sawNonNullVisualInCallback = true;
+            }
+            if (frame.stateAfter == AppState::PauseMenu && !frame.cursorClipped &&
+                !frame.visualStepped) {
+                sawUnclippedPauseRender = true;
+            }
+        };
+
+        std::string startErr;
+        CHECK(host.startup(cfg, &startErr));
+        CHECK(startErr.empty());
+        CHECK(host.isInitialized());
+        CHECK(host.fieldRuntime() != nullptr);
+        CHECK(host.zoneWalk() != nullptr);
+        CHECK(host.hasZoneVisualSession());
+        CHECK(!host.lastVisualSubmission().has_value());
+        CHECK(!host.isCursorClipped());
+
+        // Populate a contract and verify CareerSessionBridge launch descriptor generation.
+        ContractCatalogEntry contract{};
+        contract.selection.contractId = "live_e2e_01";
+        contract.selection.title = "E2E Raptor Hunt";
+        contract.selection.zoneFile = "synthetic_flat.zon";
+        contract.timeOfDay = "12:00";
+        contract.winTimeSeconds = 600;
+        host.host().driver().controller().setCatalog({contract});
+        host.host().driver().controller().selectCatalogContractByIndex(0);
+        const auto launchDesc = host.buildActiveLaunchDescriptor("TestHunter");
+        CHECK(launchDesc.has_value());
+        CHECK(launchDesc->isValid());
+        CHECK(launchDesc->contractObjectName == "live_e2e_01");
+
+        // Title -> Briefing -> Loading (selectCatalogContractByIndex may already enter Briefing)
+        if (host.host().driver().controller().shell().router().state() == AppState::MainMenu) {
+            CHECK(host.host().driver().controller().shell().router().selectContract(
+                      contract.selection) == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        if (host.host().driver().controller().shell().router().state() == AppState::ContractBriefing) {
+            CHECK(host.host().driver().controller().shell().router().startLoad() == TransitionResult::Ok);
+            host.host().driver().controller().syncAfterExternalTransition();
+        }
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::Loading);
+
+        // Complete staged loading -> LiveHunt
+        host.host().driver().loader().begin(host.host().driver().controller(), "Loading zone");
+        host.host().driver().loader().setStageProgress(
+            host.host().driver().controller(), LoadStage::Finalize, 1.0, "Finalizing");
+        CHECK(host.host().driver().loader().complete(host.host().driver().controller()));
+        CHECK(host.host().driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        // Initial focus frame inside LiveHunt
+        constexpr double dt = 1.0 / 60.0;
+        const pp::ZoneWalkFrame initFrame = host.zoneWalk()->currentFrame();
+        const float startX = initFrame.footPosition.x;
+        const float startZ = initFrame.footPosition.z;
+        const float startYaw = host.zoneWalk()->controller().state().yaw;
+        const std::uint32_t startAmmo = host.fieldRuntime()->session().weaponState().ammoInMagazine;
+        CHECK(startAmmo > 0u);
+
+        // Move forward (W) + raw mouse look right + primary fire for several frames
+        RawFrameInput moveAimFire{};
+        moveAimFire.focused = true;
+        moveAimFire.setKey(AppKey::W, true);
+        moveAimFire.setMouse(AppMouseBtn::Left, true);
+        moveAimFire.mouseDeltaX = 12.0f;
+
+        LiveGameHostFrameResult last{};
+        bool sawTransientFx = false;
+        for (int i = 0; i < 6; ++i) {
+            moveAimFire.mouseDeltaX = (i == 1) ? 18.0f : 0.0f;
+            last = host.stepFrame(dt, 0.002, &moveAimFire);
+            CHECK(last.stateAfter == AppState::LiveHunt);
+            CHECK(last.fieldStepped);
+            CHECK(last.visualStepped);
+            CHECK(last.cursorClipped);
+            if (last.visualSnapshot.transientFxCount > 0u) {
+                sawTransientFx = true;
+            }
+        }
+        CHECK(host.lastVisualSubmission().has_value());
+        CHECK(last.visualSummary.totalItems > 0u);
+        CHECK(sawTransientFx);
+        CHECK(last.visualSnapshot.minuteOfDay > 720);
+
+        const pp::ZoneWalkFrame movedFrame = host.zoneWalk()->currentFrame();
+        const float dx = movedFrame.footPosition.x - startX;
+        const float dz = movedFrame.footPosition.z - startZ;
+        CHECK(std::sqrt(dx * dx + dz * dz) > 0.01f);
+        CHECK(std::fabs(host.zoneWalk()->controller().state().yaw - startYaw) > 1e-4f);
+        CHECK(host.fieldRuntime()->stats().shotsFired > 0u);
+        CHECK(host.fieldRuntime()->session().weaponState().ammoInMagazine < startAmmo);
+
+        // Toggle binoculars optics & trigger callbox -> forwarded into AudioHudSession
+        CHECK(host.toggleOpticsBinoculars());
+        CHECK(host.triggerCallBox());
+        RawFrameInput reloadInput{};
+        reloadInput.focused = true;
+        reloadInput.setKey(AppKey::R, true);
+        const auto opticCallStep = host.stepFrame(dt, 0.002, &reloadInput);
+        CHECK(opticCallStep.opticsBinocActive);
+        CHECK(opticCallStep.callBoxTriggered);
+        CHECK(opticCallStep.visualStepped);
+        CHECK(opticCallStep.audioHud.hudFrame.mergedSprites.size() > 0u);
+
+        // Inject XInput controller stick input (verify merge path works)
+        RawFrameInput pad{};
+        pad.padConnected = true;
+        pad.moveStickY = 0.85f;
+        host.setExternalControllerInput(pad);
+        RawFrameInput idleKb{};
+        idleKb.focused = true;
+        const auto padStep = host.stepFrame(dt, 0.002, &idleKb);
+        CHECK(padStep.controllerConnected);
+        CHECK(padStep.fieldStepped);
+        host.clearExternalControllerInput();
+
+        // Pause via Escape -> cursor clip MUST release cleanly and StateEnterPauseMenu cue fires.
+        RawFrameInput pauseIn{};
+        pauseIn.focused = true;
+        pauseIn.setKey(AppKey::Escape, true);
+        const auto pauseStep = host.stepFrame(dt, 0.002, &pauseIn);
+        CHECK(pauseStep.stateAfter == AppState::PauseMenu);
+        CHECK(!pauseStep.cursorClipped);
+        CHECK(!host.isCursorClipped());
+        CHECK(!pauseStep.opticsScopeActive);
+        CHECK(!pauseStep.visualStepped);
+        bool sawPauseCue = false;
+        for (const auto& cue : pauseStep.shellAudioCues) {
+            if (cue.id == ShellAudioCueId::StateEnterPauseMenu) {
+                sawPauseCue = true;
+            }
+        }
+        CHECK(sawPauseCue);
+
+        // Release Escape, then resume via menu action -> cursor clip restored
+        RawFrameInput releaseIn{};
+        releaseIn.focused = true;
+        host.stepFrame(dt, 0.002, &releaseIn);
+        CHECK(host.host().driver().activateMenuItemId("resume"));
+        const auto resumeStep = host.stepFrame(dt, 0.002, &releaseIn);
+        CHECK(resumeStep.stateAfter == AppState::LiveHunt);
+        CHECK(resumeStep.cursorClipped);
+
+        // Focus loss (Alt-Tab / WM_KILLFOCUS) -> cursor clip MUST release cleanly
+        RawFrameInput blurIn{};
+        blurIn.focused = false;
+        const auto blurStep = host.stepFrame(dt, 0.002, &blurIn);
+        CHECK(!blurStep.cursorClipped);
+        CHECK(!host.isCursorClipped());
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(!host.isCursorClipped());
+
+        CHECK(audioCallbackCount == static_cast<int>(host.framesExecuted()));
+        CHECK(renderCallbackCount == static_cast<int>(host.framesExecuted()));
+        CHECK(sawPauseCueInCallback);
+        CHECK(sawNonNullVisualInCallback);
+        CHECK(sawUnclippedPauseRender);
+
+        // Refocus + extract -> transition cleanly to TrophySummary (Post-Hunt)
+        RawFrameInput extractIn{};
+        extractIn.focused = true;
+        const auto endStep = host.stepFrame(dt, 0.002, &extractIn, 0.0f, true, false);
+        CHECK(endStep.missionCompletedThisFrame);
+        CHECK(endStep.stateAfter == AppState::TrophySummary);
+        CHECK(!endStep.cursorClipped);
+        CHECK(!host.audioCueTracker().history().empty());
+
+        // Clean shutdown
+        const LiveGameHostResult shut = host.shutdown(false);
+        CHECK(shut.started);
+        CHECK(!shut.savedSettings);
+        CHECK(shut.finalState == AppState::Exiting);
+        CHECK(!host.isInitialized());
+        CHECK(!host.hasZoneVisualSession());
+        CHECK(!host.lastVisualSubmission().has_value());
+        CHECK(!host.isCursorClipped());
+    }
+}
+
+void testWin32WindowAdapterHeadless() {
+    using namespace pp::app;
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.persistSettingsOnShutdown = false;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+    CHECK(err.empty());
+
+    Win32WindowAdapter adapter;
+    CHECK(!adapter.hasAttachedHost());
+    CHECK(!adapter.isDestroyed());
+
+    adapter.attachHost(host);
+    CHECK(adapter.hasAttachedHost());
+    CHECK(!adapter.isDestroyed());
+
+    // Display mode application + deduplication via syncDisplayIfChanged.
+    DisplayConfig borderless144{};
+    borderless144.mode = DisplayMode::BorderlessFullscreen;
+    borderless144.width = 1920;
+    borderless144.height = 1080;
+    borderless144.refreshHz = 144;
+    borderless144.vsync = false;
+
+    CHECK(adapter.syncDisplayIfChanged(borderless144, false));
+    CHECK(adapter.displayApplyCount() == 1);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.lastAppliedWidth() == 1920);
+    CHECK(adapter.lastAppliedHeight() == 1080);
+    CHECK(adapter.lastAppliedRefreshHz() == 144);
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 144);
+
+    // Repeating the same config is a no-op.
+    CHECK(!adapter.syncDisplayIfChanged(borderless144, false));
+    CHECK(adapter.displayApplyCount() == 1);
+
+    // Changing refresh rate to 240 Hz triggers a single re-apply and updates FrameLimiter.
+    DisplayConfig exclusive240 = borderless144;
+    exclusive240.mode = DisplayMode::ExclusiveFullscreen;
+    exclusive240.refreshHz = 240;
+    CHECK(adapter.syncDisplayIfChanged(exclusive240, false));
+    CHECK(adapter.displayApplyCount() == 2);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 240);
+
+    // Route portable window lifecycle messages through the adapter without any OS window.
+    auto packWH = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+    };
+
+    const auto sizeRes = adapter.routeMessage(
+        win32_window_msg::kSize, win32_window_msg::kSizeRestored, packWH(2560, 1440));
+    CHECK(sizeRes.handled && sizeRes.sizeChanged);
+    CHECK(sizeRes.width == 2560 && sizeRes.height == 1440);
+
+    const auto dpiRes = adapter.routeMessage(
+        win32_window_msg::kDpiChanged, packWH(144, 144), 0);
+    CHECK(dpiRes.handled && dpiRes.dpiChanged);
+    CHECK(adapter.lastDpi() == 144);
+
+    const auto dispRes = adapter.routeMessage(
+        win32_window_msg::kDisplayChange, 32, packWH(1920, 1080));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+
+    const auto blurRes = adapter.routeMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(blurRes.handled);
+    CHECK(!host.isCursorClipped());
+
+    const auto closeRes = adapter.routeMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.handled && closeRes.closeRequested);
+
+    const auto destroyRes = adapter.routeMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.handled && destroyRes.destroyReceived);
+    CHECK(adapter.isDestroyed());
+
+    adapter.destroy();
+    CHECK(!adapter.hasAttachedHost());
+    CHECK(adapter.isDestroyed());
+
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(!host.isInitialized());
+}
+
+void testRunLiveGameHostWithWindowHeadless() {
+    using namespace pp::app;
+
+    std::size_t audioCalls = 0;
+    std::size_t renderCalls = 0;
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.attachDefaultFlatField = true;
+    cfg.displayModeOverride = DisplayMode::BorderlessFullscreen;
+    cfg.targetRefreshHz = 144;
+    cfg.maxFrames = 5;
+    cfg.onAudioStep = [&](const pp::audio::AudioHudStepResult&,
+                          const std::vector<ShellAudioCueEvent>&) {
+        ++audioCalls;
+    };
+    cfg.onRenderFrame = [&](const LiveGameHostFrameResult&,
+                            const pp::visuals::VisualDrawSubmission*) {
+        ++renderCalls;
+    };
+
+    Win32WindowAdapterConfig winCfg{};
+    winCfg.title = L"Prey Native Headless Test";
+    winCfg.showWindow = false;
+    winCfg.enableDpiAwareness = false;
+
+    const LiveGameHostResult res = RunLiveGameHostWithWindow(cfg, winCfg);
+    CHECK(res.started);
+    CHECK(res.exitCode == 0);
+    CHECK(res.framesExecuted == 5);
+    CHECK(res.error.empty());
+    CHECK(audioCalls == 5);
+    CHECK(renderCalls == 5);
+    CHECK(!res.startupSummary.empty());
+    CHECK(!res.shutdownSummary.empty());
+}
+
+void testLiveSettingsDisplayChangeLoopHeadless() {
+    using namespace pp::app;
+
+    LiveGameHost host;
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.attachDefaultFlatField = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.enableCursorClip = true;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+    CHECK(err.empty());
+
+    auto& driver = host.host().driver();
+    ContractCatalogEntry contract{};
+    contract.selection.contractId = "live_settings_display";
+    contract.selection.title = "Live Settings Display";
+    contract.selection.zoneFile = "flat.zon";
+    driver.controller().setCatalog({contract});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+
+    // Initial sync records the starting display config.
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == 1);
+    const std::size_t initialApplyCount = adapter.displayApplyCount();
+
+    // Advance MainMenu -> Loading -> LiveHunt via multi-frame loop.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    const double dt = 1.0 / 60.0;
+    RawFrameInput focusedIdle{};
+    focusedIdle.focused = true;
+    for (int i = 0; i < 3; ++i) {
+        CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+        const auto step = host.stepFrame(dt, 0.002, &focusedIdle);
+        CHECK(step.stateAfter == AppState::LiveHunt);
+        CHECK(step.cursorClipped);
+    }
+    CHECK(adapter.displayApplyCount() == initialApplyCount);
+
+    // Pause -> open Settings overlay -> dirty edits must NOT apply to adapter until applied.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    auto& model = driver.settingsModel();
+    model.setResolution(2560, 1440);
+    model.setRefreshHz(240);
+    model.setDisplayMode(DisplayMode::BorderlessFullscreen);
+    model.setVsync(false);
+    CHECK(model.isDirty());
+
+    // While dirty and unapplied, syncDisplayIfChanged remains a no-op and cursor is unclipped.
+    CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    const auto pauseDirtyStep = host.stepFrame(dt, 0.002, &focusedIdle);
+    CHECK(pauseDirtyStep.stateAfter == AppState::PauseMenu);
+    CHECK(!pauseDirtyStep.cursorClipped);
+    CHECK(adapter.displayApplyCount() == initialApplyCount);
+
+    // Apply settings -> next frame syncDisplayIfChanged pushes mode/res/refresh/vsync live.
+    CHECK(driver.applySettings());
+    CHECK(!model.isDirty());
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 1);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::BorderlessFullscreen);
+    CHECK(adapter.lastAppliedWidth() == 2560);
+    CHECK(adapter.lastAppliedHeight() == 1440);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(!adapter.lastAppliedVsync());
+    CHECK(host.host().hostSession().frameLimiter.config().targetFps == 240);
+    CHECK(!host.host().hostSession().frameLimiter.config().vsyncEnabled);
+
+    // Subsequent frame with no changes is a no-op.
+    CHECK(!adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 1);
+
+    // Toggling vsync alone still triggers syncDisplayIfChanged and updates FrameLimiter.
+    model.setVsync(true);
+    CHECK(model.isDirty());
+    CHECK(driver.applySettings());
+    CHECK(adapter.syncDisplayIfChanged(driver.controller().shell().display(), false));
+    CHECK(adapter.displayApplyCount() == initialApplyCount + 2);
+    CHECK(adapter.lastAppliedVsync());
+    CHECK(host.host().hostSession().frameLimiter.config().vsyncEnabled);
+
+    // Close settings, resume LiveHunt, and confirm cursor clip and stepping resume cleanly.
+    // Stepping at 240 Hz (1/240 s) takes 4 frames to accumulate one 60 Hz fixed sim step.
+    driver.controller().closeSettings();
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    bool resumedFieldStepped = false;
+    for (int i = 0; i < 4; ++i) {
+        const auto resumed = host.stepFrame(1.0 / 240.0, 0.001, &focusedIdle);
+        CHECK(resumed.stateAfter == AppState::LiveHunt);
+        CHECK(resumed.cursorClipped);
+        resumedFieldStepped = resumedFieldStepped || resumed.fieldStepped;
+    }
+    CHECK(resumedFieldStepped);
+
+    adapter.destroy();
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(!host.isInitialized());
+}
+
+void testWin32WindowAdapterDisplayDpiCoalescingAndShutdown() {
+    using namespace pp::app;
+
+    auto packU16Pair = [](std::uint16_t lo, std::uint16_t hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
+    };
+
+    LiveGameHostConfig cfg{};
+    cfg.headless = true;
+    cfg.persistSettingsOnShutdown = false;
+    cfg.enableXInput = false;
+
+    LiveGameHost host;
+    std::string err;
+    CHECK(host.startup(cfg, &err));
+
+    Win32WindowAdapter adapter;
+    adapter.attachHost(host);
+    CHECK(adapter.hasAttachedHost());
+    CHECK(host.host().windowDpi() == kWin32DefaultDpi);
+
+    // Toggle display modes while coalescing multiple WM_DISPLAYCHANGE and WM_DPICHANGED
+    // messages before a single LiveGameHost::stepFrame().
+    DisplayConfig borderless = host.host().driver().controller().shell().display();
+    borderless.mode = DisplayMode::BorderlessFullscreen;
+    borderless.width = 1920;
+    borderless.height = 1080;
+    borderless.refreshHz = 144;
+    borderless.vsync = false;
+    CHECK(adapter.syncDisplayIfChanged(borderless, false));
+
+    // Coalesce WM_DISPLAYCHANGE: valid 3840x2160 -> zero 0x0 (must not wipe) -> 2560x1440.
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              static_cast<std::intptr_t>(packU16Pair(3840, 2160)))
+              .displayChanged);
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              0)
+              .displayChanged);
+    CHECK(adapter.routeMessage(
+              win32_window_msg::kDisplayChange,
+              32,
+              static_cast<std::intptr_t>(packU16Pair(2560, 1440)))
+              .displayChanged);
+
+    // Coalesce WM_DPICHANGED: 96 -> 120 -> 144 -> single-axis (dpiX=0, dpiY=168).
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(120, 120), 0).dpiChanged);
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(144, 144), 0).dpiChanged);
+    CHECK(adapter.routeMessage(win32_window_msg::kDpiChanged, packU16Pair(0, 168), 0).dpiChanged);
+    CHECK(adapter.lastDpi() == 168);
+    CHECK(host.host().windowDpi() == 168);
+
+    // Toggle to ExclusiveFullscreen @ 240 Hz before stepping.
+    DisplayConfig exclusive = borderless;
+    exclusive.mode = DisplayMode::ExclusiveFullscreen;
+    exclusive.width = 2560;
+    exclusive.height = 1440;
+    exclusive.refreshHz = 240;
+    exclusive.vsync = false;
+    CHECK(adapter.syncDisplayIfChanged(exclusive, false));
+    CHECK(adapter.displayApplyCount() == 2);
+    CHECK(adapter.lastDisplayMode() == DisplayMode::ExclusiveFullscreen);
+    CHECK(adapter.lastAppliedRefreshHz() == 240);
+    CHECK(!adapter.lastAppliedVsync());
+
+    RawFrameInput focusedIdle{};
+    focusedIdle.focused = true;
+    const auto rep1 = host.stepFrame(1.0 / 240.0, 0.002, &focusedIdle);
+    CHECK(rep1.hostReport.displayChanged);
+    CHECK(rep1.hostReport.displayChangeWidth == 2560);
+    CHECK(rep1.hostReport.displayChangeHeight == 1440);
+    CHECK(rep1.hostReport.dpiChanged);
+    CHECK(rep1.hostReport.prevDpi == kWin32DefaultDpi);
+    CHECK(rep1.hostReport.dpiX == 168);
+    CHECK(rep1.hostReport.dpiY == 168);
+    const std::string line1 = formatWin32HostFrameReport(rep1.hostReport);
+    CHECK(line1.find("displayChanged=1(2560x1440)") != std::string::npos);
+    CHECK(line1.find("dpi=168(from 96,scale=1.75)") != std::string::npos);
+
+    // Next frame clears single-frame coalesced flags while preserving DPI and recording budget.
+    const auto rep2 = host.stepFrame(1.0 / 240.0, 0.002, &focusedIdle);
+    CHECK(!rep2.hostReport.displayChanged);
+    CHECK(!rep2.hostReport.dpiChanged);
+    CHECK(adapter.lastDpi() == 168);
+    CHECK(host.host().windowDpi() == 168);
+    CHECK(host.host().budgetStats().pacedFrames == 2);
+
+    const std::string expectedSummary = host.host().formatShutdownSummary(false, false);
+    adapter.destroy();
+    const LiveGameHostResult shut = host.shutdown(false);
+    CHECK(shut.exitCode == 0);
+    CHECK(shut.shutdownSummary == expectedSummary);
+    CHECK(shut.shutdownSummary == host.host().lastShutdownSummary());
+    CHECK(shut.shutdownSummary.find("shutdown settings=skipped") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("budget=0/2(") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("2560x1440") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("240Hz") != std::string::npos);
+    CHECK(shut.shutdownSummary.find("ExclusiveFullscreen") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -31949,6 +32630,11 @@ int main(int argc, char** argv) {
             testDisplaySummaryAndFrameLimiterDynamicRefreshAudit();
             testInterpolateScalarNonFiniteAndHostIniCaptureDisplay();
             testAppShellDiagnosticsLoadBeginAndHudAudioFallback();
+            testLiveAppHostEndToEnd();
+            testWin32WindowAdapterHeadless();
+            testRunLiveGameHostWithWindowHeadless();
+            testLiveSettingsDisplayChangeLoopHeadless();
+            testWin32WindowAdapterDisplayDpiCoalescingAndShutdown();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

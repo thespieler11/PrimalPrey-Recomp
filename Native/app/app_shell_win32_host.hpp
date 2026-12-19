@@ -340,6 +340,35 @@ public:
 
     const Win32FrameBudgetStats& budgetStats() const noexcept { return budgetStats_; }
     void resetBudgetStats() noexcept { budgetStats_.reset(); }
+    void recordFrameBudget(const FramePaceDecision& pace, AppState state) noexcept {
+        budgetStats_.record(pace, state);
+    }
+
+    // Transfers coalesced resize/display/DPI transition flags into report and clears them.
+    void consumePendingWindowEvents(Win32HostFrameReport& report) noexcept {
+        report.displayResized = pendingResize_;
+        report.displayChanged = pendingDisplayChange_;
+        report.dpiChanged = pendingDpiChange_;
+        report.prevClientWidth = pendingPrevWidth_;
+        report.prevClientHeight = pendingPrevHeight_;
+        report.clientWidth = lastClientWidth_;
+        report.clientHeight = lastClientHeight_;
+        report.displayChangeWidth = pendingDisplayChangeWidth_;
+        report.displayChangeHeight = pendingDisplayChangeHeight_;
+        report.prevDpi = pendingPrevDpi_;
+        report.dpiX = pendingDpiX_;
+        report.dpiY = pendingDpiY_;
+        pendingResize_ = false;
+        pendingDisplayChange_ = false;
+        pendingDpiChange_ = false;
+        pendingPrevWidth_ = 0;
+        pendingPrevHeight_ = 0;
+        pendingDisplayChangeWidth_ = 0;
+        pendingDisplayChangeHeight_ = 0;
+        pendingPrevDpi_ = 0;
+        pendingDpiX_ = 0;
+        pendingDpiY_ = 0;
+    }
 
     std::int32_t windowDpi() const noexcept { return windowDpi_; }
     float windowDpiScale() const noexcept { return dpiScaleFactor(windowDpi_); }
@@ -570,28 +599,7 @@ public:
                                    int hoveredMenuIndex = -1,
                                    bool menuConfirmClick = false) {
         Win32HostFrameReport report{};
-        report.displayResized = pendingResize_;
-        report.displayChanged = pendingDisplayChange_;
-        report.dpiChanged = pendingDpiChange_;
-        report.prevClientWidth = pendingPrevWidth_;
-        report.prevClientHeight = pendingPrevHeight_;
-        report.clientWidth = lastClientWidth_;
-        report.clientHeight = lastClientHeight_;
-        report.displayChangeWidth = pendingDisplayChangeWidth_;
-        report.displayChangeHeight = pendingDisplayChangeHeight_;
-        report.prevDpi = pendingPrevDpi_;
-        report.dpiX = pendingDpiX_;
-        report.dpiY = pendingDpiY_;
-        pendingResize_ = false;
-        pendingDisplayChange_ = false;
-        pendingDpiChange_ = false;
-        pendingPrevWidth_ = 0;
-        pendingPrevHeight_ = 0;
-        pendingDisplayChangeWidth_ = 0;
-        pendingDisplayChangeHeight_ = 0;
-        pendingPrevDpi_ = 0;
-        pendingDpiX_ = 0;
-        pendingDpiY_ = 0;
+        consumePendingWindowEvents(report);
 
         const RawFrameInput rawInput = windowPump_.consumeFrameInput();
         report.session = driver_.advanceFrame(
