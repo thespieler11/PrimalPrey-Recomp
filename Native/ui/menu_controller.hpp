@@ -10,6 +10,8 @@
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
+#include <charconv>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -554,6 +556,45 @@ public:
         return TransitionResult::success();
     }
 
+    // Sets a verified integer config.cfg cvar and persists it inside the sandbox.
+    TransitionResult setSettingInt(std::string_view cvarKey, std::int32_t value) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(cvarKey)) {
+            return failAndTrace(cur, cur, "set_setting_int", cvarKey,
+                                "setting key must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_setting_int", cvarKey, ex.what());
+        }
+        SettingsSnapshot s = profile::toSettingsSnapshot(cfg);
+        if (cvarKey == "cl_huddepth") {
+            s.hudDepth = value;
+        } else if (cvarKey == "cl_scopeindex") {
+            s.scopeIndex = value;
+        } else if (cvarKey == "cl_fov") {
+            s.fov = value;
+        } else if (cvarKey == "snd_3dresolution") {
+            s.sound3DResolution = value;
+        } else if (cvarKey == "cfg_sysprofile") {
+            s.systemProfile = value;
+        } else {
+            return failAndTrace(cur, cur, "set_setting_int", cvarKey,
+                                "unknown or non-integer setting: " + std::string(cvarKey));
+        }
+        try {
+            profile::applySettingsSnapshot(cfg, s);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_setting_int", cvarKey, ex.what());
+        }
+        lastStatus_ = "Set " + std::string(cvarKey) + " to " + std::to_string(value);
+        recordTrace(cur, cur, "set_setting_int", cvarKey, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Resets SettingsSnapshot cvars in sandbox config.cfg back to defaults,
     // optionally preserving last_hunter and last_mission.
     TransitionResult resetSettingsToDefaults(bool preserveLastRefs = true) {
@@ -613,6 +654,43 @@ public:
             return res;
         };
 
+        if (cur == ScreenId::MainMenu) {
+            if (actionId == "toggle_setting") {
+                return toggleSetting(payload);
+            }
+            if (actionId == "set_setting_int") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<key>=<int>' payload for set_setting_int");
+                }
+                const std::string_view key = payload.substr(0, eq);
+                const std::string_view valStr = payload.substr(eq + 1);
+                if (!hasNonWhitespace(key) || valStr.empty()) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "expected '<key>=<int>' payload for set_setting_int");
+                }
+                std::int32_t parsed = 0;
+                const auto [ptr, ec] =
+                    std::from_chars(valStr.data(), valStr.data() + valStr.size(), parsed);
+                if (ec != std::errc{} || ptr != valStr.data() + valStr.size()) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "invalid integer value for setting: " +
+                                            std::string(valStr));
+                }
+                return setSettingInt(key, parsed);
+            }
+            if (actionId == "reset_settings") {
+                if (payload.empty() || payload == "keep_refs") {
+                    return resetSettingsToDefaults(true);
+                }
+                if (payload == "clear_refs") {
+                    return resetSettingsToDefaults(false);
+                }
+                return failAndTrace(cur, cur, actionId, payload,
+                                    "unknown reset_settings mode: " + std::string(payload));
+            }
+        }
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {
             return createHunter(payload, true);
         }

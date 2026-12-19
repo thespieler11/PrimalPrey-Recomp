@@ -7063,6 +7063,97 @@ void testMenuControllerControlsAndSettingsHelpers() {
                 "resetSettingsToDefaults(false) clears last_hunter and last_mission");
 }
 
+void testMenuControllerSetSettingIntAndSettingsDispatch() {
+    using namespace pp::ui;
+    using namespace pp::profile;
+
+    ScopedTempDir tmp("set_int_dispatch");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    // Seed last_hunter & last_mission plus a custom cvar to confirm preservation.
+    {
+        GameConfig cfg;
+        cfg.setLastHunter("IntHunter");
+        cfg.setLastMission("Mission12");
+        upsertSetRecord(cfg.script, "custom_keep", "preserve_me", true);
+        store.saveConfig(cfg);
+    }
+
+    // 1) All 5 integer cvars persist via setSettingInt.
+    pp::require(ctrl.setSettingInt("cl_huddepth", 2).ok, "setSettingInt cl_huddepth");
+    pp::require(ctrl.setSettingInt("cl_scopeindex", 3).ok, "setSettingInt cl_scopeindex");
+    pp::require(ctrl.setSettingInt("cl_fov", 105).ok, "setSettingInt cl_fov");
+    pp::require(ctrl.setSettingInt("snd_3dresolution", 1).ok, "setSettingInt snd_3dresolution");
+    pp::require(ctrl.setSettingInt("cfg_sysprofile", 4).ok, "setSettingInt cfg_sysprofile");
+
+    const SettingsSnapshot afterSet = ctrl.loadSettings();
+    pp::require(afterSet.hudDepth == 2 && afterSet.scopeIndex == 3 && afterSet.fov == 105 &&
+                    afterSet.sound3DResolution == 1 && afterSet.systemProfile == 4,
+                "setSettingInt persists all 5 integer cvars");
+    pp::require(afterSet.lastHunter == "IntHunter" && afterSet.lastMission == "Mission12",
+                "setSettingInt preserves last_hunter and last_mission");
+    pp::require(getLastSetValue(store.loadConfig().script, "custom_keep") == "preserve_me",
+                "setSettingInt preserves unrelated cvars");
+
+    // 2) setSettingInt error paths.
+    pp::require(!ctrl.setSettingInt("", 1).ok, "empty key rejected");
+    pp::require(!ctrl.setSettingInt("   ", 1).ok, "whitespace key rejected");
+    pp::require(!ctrl.setSettingInt("cl_hud", 1).ok, "boolean key rejected");
+    pp::require(!ctrl.setSettingInt("does_not_exist", 1).ok, "unknown key rejected");
+
+    // 3) dispatchAction shortcuts on MainMenu.
+    pp::require(ctrl.currentScreen() == ScreenId::MainMenu, "starts on MainMenu");
+    pp::require(ctrl.dispatchAction("toggle_setting", "cl_hud").ok,
+                "dispatchAction toggle_setting succeeds");
+    pp::require(!ctrl.loadSettings().hudEnabled, "dispatchAction toggled cl_hud off");
+
+    pp::require(ctrl.dispatchAction("set_setting_int", "cl_fov=75").ok,
+                "dispatchAction set_setting_int succeeds");
+    pp::require(ctrl.loadSettings().fov == 75, "dispatchAction set cl_fov to 75");
+
+    // Negative integer support.
+    pp::require(ctrl.dispatchAction("set_setting_int", "cl_huddepth=-1").ok,
+                "dispatchAction set_setting_int supports negative int");
+    pp::require(ctrl.loadSettings().hudDepth == -1, "dispatchAction set cl_huddepth to -1");
+
+    // 4) dispatchAction malformed payload / error paths.
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_fov").ok, "missing '=' rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "=75").ok, "empty key rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "   =75").ok, "whitespace key rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_fov=").ok, "empty value rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_fov=abc").ok, "non-numeric rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_fov=75x").ok, "trailing junk rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_fov=999999999999").ok,
+                "overflow int rejected");
+    pp::require(!ctrl.dispatchAction("set_setting_int", "cl_hud=1").ok,
+                "dispatchAction rejects boolean key for set_setting_int");
+    pp::require(!ctrl.dispatchAction("reset_settings", "bogus").ok,
+                "invalid reset_settings mode rejected");
+
+    // 5) reset_settings via dispatchAction (keep_refs default & clear_refs).
+    pp::require(ctrl.dispatchAction("reset_settings").ok,
+                "dispatchAction reset_settings (default keep_refs) succeeds");
+    const SettingsSnapshot kept = ctrl.loadSettings();
+    pp::require(kept.hudEnabled && kept.fov == 90 && kept.lastHunter == "IntHunter" &&
+                    kept.lastMission == "Mission12",
+                "reset_settings default keeps hunter/mission");
+
+    pp::require(ctrl.dispatchAction("reset_settings", "clear_refs").ok,
+                "dispatchAction reset_settings clear_refs succeeds");
+    const SettingsSnapshot cleared = ctrl.loadSettings();
+    pp::require(cleared.lastHunter.empty() && cleared.lastMission.empty() &&
+                    cleared.hudEnabled && cleared.fov == 90,
+                "reset_settings clear_refs clears hunter/mission");
+
+    pp::require(trace.entries().size() >= 15u, "trace recorded settings calls");
+    pp::require(trace.failureCount() == 13u, "trace recorded all 13 failed settings calls");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -7135,6 +7226,7 @@ int main(int argc, char** argv) {
         testLoaderBackgroundKeysAndControlBindingCommands();
         testControlsViewAndMenuConfigCvars();
         testMenuControllerControlsAndSettingsHelpers();
+        testMenuControllerSetSettingIntAndSettingsDispatch();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
