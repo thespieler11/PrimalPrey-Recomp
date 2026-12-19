@@ -131,21 +131,22 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
             dispPart += "displayChanged=1";
         }
     }
-    if (report.dpiChanged && report.dpiX > 0) {
+    if (report.dpiChanged && (report.dpiX > 0 || report.dpiY > 0)) {
+        const std::int32_t effDpi = (report.dpiX > 0) ? report.dpiX : report.dpiY;
         if (!dispPart.empty()) {
             dispPart.push_back(' ');
         }
-        const float scale = dpiScaleFactor(report.dpiX);
-        if (report.prevDpi > 0 && report.prevDpi != report.dpiX) {
+        const float scale = dpiScaleFactor(effDpi);
+        if (report.prevDpi > 0 && report.prevDpi != effDpi) {
             std::snprintf(
                 buf,
                 sizeof(buf),
                 "dpi=%d(from %d,scale=%.2f)",
-                report.dpiX,
+                effDpi,
                 report.prevDpi,
                 scale);
         } else {
-            std::snprintf(buf, sizeof(buf), "dpi=%d(scale=%.2f)", report.dpiX, scale);
+            std::snprintf(buf, sizeof(buf), "dpi=%d(scale=%.2f)", effDpi, scale);
         }
         dispPart += buf;
     }
@@ -362,9 +363,9 @@ public:
                 ? view.pauseSettingsFooterText
                 : formatPauseSettingsFooter(view);
             std::string out = appStateName(view.state);
-            const std::string headline = !view.pause.contractTitle.empty()
-                ? view.pause.contractTitle
-                : view.pause.elapsedText;
+            const std::string_view title = trimPromptAscii(view.pause.contractTitle);
+            const std::string_view elapsed = trimPromptAscii(view.pause.elapsedText);
+            const std::string_view headline = !title.empty() ? title : elapsed;
             if (!headline.empty()) {
                 out += " | ";
                 out += headline;

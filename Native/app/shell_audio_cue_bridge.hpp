@@ -111,10 +111,18 @@ struct ShellAudioCueTracker {
         const bool curSettingsOpen = driver.controller().isSettingsOpen();
         const int curSelectedIndex = driver.controller().menu().selectedIndex();
         const LoadStage curLoadStage = driver.loader().stage();
-        std::string curLoadError = !step.loadStatus.error.empty()
+        const auto isBlank = [](const std::string& s) noexcept {
+            for (const char ch : s) {
+                if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+                    return false;
+                }
+            }
+            return true;
+        };
+        std::string curLoadError = !isBlank(step.loadStatus.error)
             ? step.loadStatus.error
             : driver.loader().error();
-        if (curLoadError.empty() && curLoadStage == LoadStage::Failed) {
+        if (isBlank(curLoadError) && curLoadStage == LoadStage::Failed) {
             curLoadError = driver.controller().shell().router().lastError();
         }
 

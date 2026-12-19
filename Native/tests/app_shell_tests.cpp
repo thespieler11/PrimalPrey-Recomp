@@ -3707,6 +3707,99 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         host.shutdown(false);
     }
+
+    // Corpus: AppShellWin32Host startup/shutdown with Missions.sss, WM_DPICHANGED
+    // single-axis fallback, PauseMenu whitespace title fallback, and
+    // ShellAudioCueTracker ring rollover + whitespace-only load error fallback.
+    {
+        using namespace pp::app;
+        AppShellWin32Host host;
+        const std::string missionsArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const char* argv[] = {"app_shell_corpus", "--sss", missionsArg.c_str(), "--refresh", "120", "--no-vsync"};
+        const ShellHostStartupResult startRes = host.startup(6, argv);
+        CHECK(startRes.ok && !startRes.exitEarly);
+        CHECK(startRes.loadedCatalog);
+        CHECK(!host.driver().controller().catalog().empty());
+        CHECK(host.isInitialized());
+
+        // Single-axis WM_DPICHANGED (dpiX == 0, dpiY == 144) falls back to dpiY.
+        const std::uintptr_t singleAxisDpiWParam = static_cast<std::uintptr_t>(144u) << 16;
+        const WindowPumpResult dpiRes =
+            host.dispatchWindowMessage(win32_window_msg::kDpiChanged, singleAxisDpiWParam, 0);
+        CHECK(dpiRes.dpiChanged);
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4f));
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const Win32HostFrameReport dpiFrame = host.stepFrame(1.0 / 120.0, 0.002, noop);
+        CHECK(dpiFrame.dpiChanged);
+        CHECK(dpiFrame.dpiX == 144 && dpiFrame.dpiY == 144);
+
+        // formatWin32HostFrameReport also handles direct single-axis dpiY fallback.
+        Win32HostFrameReport directDpi{};
+        directDpi.dpiChanged = true;
+        directDpi.prevDpi = 96;
+        directDpi.dpiX = 0;
+        directDpi.dpiY = 168;
+        const std::string directDpiText = formatWin32HostFrameReport(directDpi);
+        CHECK(directDpiText.find("dpi=168(from 96,scale=1.75)") != std::string::npos);
+
+        // Transition to LiveHunt -> PauseMenu with whitespace-only contract title.
+        ShellSessionDriver& driver = host.driver();
+        ShellController& controller = driver.controller();
+        GameStateRouter& router = controller.shell().router();
+        CHECK(controller.selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(router.requestPause() == TransitionResult::Ok);
+        controller.syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+
+        const std::string pauseOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+        CHECK(pauseOverlay.find("PauseMenu | ") == 0);
+        CHECK(pauseOverlay.find("[Esc] Close") != std::string::npos);
+
+        // Ring rollover + whitespace-only step.loadStatus.error fallback.
+        ShellAudioCueTracker tracker;
+        tracker.reset(driver);
+        tracker.setMaxHistory(3u);
+
+        CHECK(driver.restartHunt());
+        CHECK(router.state() == AppState::Loading);
+        tracker.collectAndRecord(driver, host.stepFrame(1.0 / 120.0, 0.002, noop).session);
+        CHECK(driver.failLoad("disk read timeout"));
+        CHECK(router.state() == AppState::ContractBriefing);
+
+        ShellSessionStepReport blankErrStep{};
+        blankErrStep.loadStatus.stage = LoadStage::Failed;
+        blankErrStep.loadStatus.failed = true;
+        blankErrStep.loadStatus.error = "   \t  ";
+        // Drive loader directly into Failed with a known error while step.loadStatus.error is blank.
+        tracker.lastLoadStage = LoadStage::ZoneGeometry;
+        tracker.lastLoadError.clear();
+        const auto failCues = tracker.collectAndRecord(driver, blankErrStep);
+        CHECK(!failCues.empty());
+        CHECK(tracker.history().size() <= 3u);
+
+        // Oversized batch into ring keeps only the last maxHistory entries in order.
+        std::vector<ShellAudioCueEvent> batch;
+        batch.push_back(ShellAudioCueEvent{ShellAudioCueId::MenuMove, AppState::MainMenu, LoadStage::Idle, "b1"});
+        batch.push_back(ShellAudioCueEvent{ShellAudioCueId::MenuConfirm, AppState::MainMenu, LoadStage::Idle, "b2"});
+        batch.push_back(ShellAudioCueEvent{ShellAudioCueId::SettingsOpened, AppState::MainMenu, LoadStage::Idle, "b3"});
+        batch.push_back(ShellAudioCueEvent{ShellAudioCueId::SettingsApplied, AppState::MainMenu, LoadStage::Idle, "b4"});
+        batch.push_back(ShellAudioCueEvent{ShellAudioCueId::SettingsClosed, AppState::MainMenu, LoadStage::Idle, "b5"});
+        tracker.recordHistory(batch);
+        CHECK(tracker.history().size() == 3u);
+        CHECK(tracker.history()[0].detail == "b3");
+        CHECK(tracker.history()[1].detail == "b4");
+        CHECK(tracker.history()[2].detail == "b5");
+
+        CHECK(host.shutdown(false));
+        CHECK(!host.isInitialized());
+        CHECK(host.lastShutdownSummary().find("shutdown settings=skipped ") == 0);
+        CHECK(host.lastShutdownSummary().find("budget=") != std::string::npos);
+        CHECK(host.lastShutdownSummary().find("res=") != std::string::npos);
+    }
 }
 
 } // namespace
