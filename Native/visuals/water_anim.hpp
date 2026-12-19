@@ -1613,7 +1613,9 @@ struct DinoAnimMachine {
         const float safeDt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
         const float safeScale = (std::isfinite(speedScale) && speedScale >= 0.0f) ? speedScale : 0.0f;
         const float dtRaw = safeDt * safeScale;
-        const float dt = std::isfinite(dtRaw) ? dtRaw : 0.0f;
+        const float dt = std::isfinite(dtRaw)
+            ? dtRaw
+            : ((safeDt > 0.0f && safeScale > 0.0f) ? std::numeric_limits<float>::max() : 0.0f);
         if (std::isfinite(blendDurationSec) && blendDurationSec > 0.0f) {
             if (!std::isfinite(blendElapsedSec) || blendElapsedSec < 0.0f) {
                 blendElapsedSec = 0.0f;
@@ -1632,13 +1634,12 @@ struct DinoAnimMachine {
         const auto& spec = currentSpec(current);
         if (spec.looping) {
             if (std::isfinite(spec.durationSec) && spec.durationSec > 0.0f) {
-                const float nextTime = clipTimeSec + dt;
-                if (std::isfinite(nextTime)) {
-                    wrappedLoopThisStep = (nextTime >= spec.durationSec);
-                    clipTimeSec = std::fmod(nextTime, spec.durationSec);
-                } else {
-                    clipTimeSec = 0.0f;
-                }
+                const double period = static_cast<double>(spec.durationSec);
+                const double nextTime = static_cast<double>(clipTimeSec) + static_cast<double>(dt);
+                wrappedLoopThisStep = (nextTime >= period);
+                const double rem = std::fmod(nextTime, period);
+                const float wrapped = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+                clipTimeSec = (wrapped >= spec.durationSec) ? 0.0f : wrapped;
             } else {
                 clipTimeSec = 0.0f;
             }
@@ -1924,8 +1925,11 @@ struct WeaponAnimMachine {
         const float dur = (std::isfinite(rawDur) && rawDur > 0.0f) ? rawDur : 0.0f;
         if (current == WeaponAnimState::Idle) {
             if (dur > 0.0f) {
-                const float nextTime = clipTimeSec + dt;
-                clipTimeSec = std::isfinite(nextTime) ? std::fmod(nextTime, dur) : 0.0f;
+                const double period = static_cast<double>(dur);
+                const double nextTime = static_cast<double>(clipTimeSec) + static_cast<double>(dt);
+                const double rem = std::fmod(nextTime, period);
+                const float wrapped = std::isfinite(rem) ? static_cast<float>(rem) : 0.0f;
+                clipTimeSec = (wrapped >= dur) ? 0.0f : wrapped;
             } else {
                 clipTimeSec = 0.0f;
             }

@@ -11398,6 +11398,51 @@ void testShrinkArcAndAnimBridgeOverflowSynthetic() {
           "AnimPlaybackBridge::step recovers from NaN elapsedSec before advancing dt");
 }
 
+void testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic() {
+    using namespace pp::visuals;
+
+    // 1. DinoAnimMachine::step looping wraps accurately via double on FLT_MAX dt.
+    DinoAnimMachine dinoLoop{};
+    dinoLoop.reset(DinoAnimState::Walk);
+    dinoLoop.clipTimeSec = 0.5f;
+    dinoLoop.step(std::numeric_limits<float>::max(), 1.0f);
+    const float walkDur = dinoLoop.currentSpec(DinoAnimState::Walk).durationSec;
+    check(dinoLoop.wrappedLoopThisStep,
+          "DinoAnimMachine::step sets wrappedLoopThisStep on FLT_MAX looping dt");
+    check(std::isfinite(dinoLoop.clipTimeSec) && dinoLoop.clipTimeSec >= 0.0f &&
+              dinoLoop.clipTimeSec < walkDur,
+          "DinoAnimMachine::step wraps looping clipTimeSec into [0, dur) on FLT_MAX dt");
+
+    // 2. DinoAnimMachine::step saturates dt*speedScale overflow instead of dropping to 0.
+    DinoAnimMachine dinoOneShot{};
+    dinoOneShot.reset(DinoAnimState::Death);
+    dinoOneShot.step(std::numeric_limits<float>::max(), 2.0f);
+    check(dinoOneShot.finishedOneShot && dinoOneShot.completedEventThisStep,
+          "DinoAnimMachine::step saturates dt*speedScale overflow to complete one-shot");
+
+    // 3. WeaponAnimMachine::step Idle wraps accurately via double on FLT_MAX dt.
+    WeaponAnimMachine weapon{};
+    weapon.reset(WeaponAnimState::Idle);
+    weapon.clipTimeSec = 1.0f;
+    weapon.step(std::numeric_limits<float>::max());
+    const float idleDur = weapon.currentDurationSec(WeaponAnimState::Idle);
+    check(std::isfinite(weapon.clipTimeSec) && weapon.clipTimeSec >= 0.0f &&
+              weapon.clipTimeSec < idleDur,
+          "WeaponAnimMachine::step wraps Idle clipTimeSec into [0, dur) on FLT_MAX dt");
+
+    // 4. stepWeatherState resets negative/NaN elapsedSec before advancing dt.
+    WeatherSimulationState ws{};
+    ws.elapsedSec = -10.0f;
+    stepWeatherState(ws, nullptr, 0.25f);
+    check(approx(ws.elapsedSec, 0.25f),
+          "stepWeatherState resets negative elapsedSec before advancing dt");
+
+    ws.elapsedSec = std::numeric_limits<float>::quiet_NaN();
+    stepWeatherState(ws, nullptr, 0.5f);
+    check(approx(ws.elapsedSec, 0.5f),
+          "stepWeatherState recovers from NaN elapsedSec before advancing dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11539,6 +11584,7 @@ int main(int argc, char** argv) {
         testWaterSurfaceStepSanitizationSynthetic();
         testRangefinderWrapAndCallBoxOverflowSynthetic();
         testShrinkArcAndAnimBridgeOverflowSynthetic();
+        testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic();
     }
 
     if (g_failures != 0) {

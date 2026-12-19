@@ -604,7 +604,10 @@ inline void stepWeatherState(WeatherSimulationState& state,
                              const WeatherElementSpec* activeSpec,
                              float dtSec) noexcept {
     const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
-    const float nextElapsed = std::isfinite(state.elapsedSec) ? (state.elapsedSec + dt) : dt;
+    if (!std::isfinite(state.elapsedSec) || state.elapsedSec < 0.0f) {
+        state.elapsedSec = 0.0f;
+    }
+    const float nextElapsed = state.elapsedSec + dt;
     state.elapsedSec = std::isfinite(nextElapsed) ? nextElapsed : std::numeric_limits<float>::max();
     state.precipitation = std::isfinite(state.precipitation)
         ? std::clamp(state.precipitation, 0.0f, 1.0f)

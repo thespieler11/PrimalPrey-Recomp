@@ -71,12 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4619`: `Exit=0`, `Elapsed=7.11s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4620`: **81/81 passed (100%)** in `21.75s` (`Exit=0 Elapsed=21.81`).
-- Hardened `ShrinkArcVisualState::step` and `AnimPlaybackBridge::step`:
-  - `equip_visuals.hpp`: saturated `ShrinkArcVisualState::step` `arcElapsedSec` to `FLT_MAX` on float overflow instead of resetting to `0.0f`.
-  - `water_anim.hpp`: saturated `AnimPlaybackBridge::step` `elapsedSec` to `FLT_MAX` on float overflow and reset negative/non-finite `elapsedSec` to `0.0f` before advancing `dt`.
-  - `visual_parity_tests.cpp`: added `testShrinkArcAndAnimBridgeOverflowSynthetic()`.
+- Build `4621`: `Exit=0`, `Elapsed=6.96s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4622`: **81/81 passed (100%)** in `20.88s` (`Exit=0 Elapsed=20.94`).
+- Hardened `DinoAnimMachine::step`, `WeaponAnimMachine::step`, and `stepWeatherState`:
+  - `water_anim.hpp`: saturated `DinoAnimMachine::step` `dt * speedScale` overflow to `FLT_MAX` instead of dropping to `0.0f`; promoted looping wrap arithmetic in both `DinoAnimMachine::step` and `WeaponAnimMachine::step` (`Idle`) to `double` so large finite `dt` wraps cleanly into `[0, dur)` and preserves `wrappedLoopThisStep`.
+  - `weather_sky.hpp`: reset negative or non-finite `WeatherSimulationState::elapsedSec` to `0.0f` before advancing `dt` in `stepWeatherState`.
+  - `visual_parity_tests.cpp`: added `testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic()`.
+- Previous: Build `4619` / full CTest `4620` (**81/81 passed**, `21.75s`) — saturated `ShrinkArcVisualState::step` and `AnimPlaybackBridge::step` timers on float overflow.
 - Previous: Build `4615` / full CTest `4616` (**81/81 passed**, `20.70s`) — hardened rangefinder wrap-around and `CallBoxVisualState::step` `Stand` elapsed overflow.
 - Previous: Build `4611` / full CTest `4612` (**81/81 passed**, `20.44s`) — hardened `WaterSurfaceState::step`.
 - Previous: Build `4607` / full CTest `4608` (**81/81 passed**, `20.37s`) — sanitized TOD lighting weather inputs.
