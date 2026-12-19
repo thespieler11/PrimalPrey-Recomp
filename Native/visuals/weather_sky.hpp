@@ -918,7 +918,15 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
 
         WeatherParticleInstance inst{};
         inst.isSprite = desc.isSprite;
-        inst.headPos = {cameraPos[0] + relX, cameraPos[1] + relY, cameraPos[2] + relZ};
+        const auto safeAdd = [](float a, float b) noexcept {
+            const float sum = a + b;
+            return std::isfinite(sum) ? sum : a;
+        };
+        inst.headPos = {
+            safeAdd(cameraPos[0], relX),
+            safeAdd(cameraPos[1], relY),
+            safeAdd(cameraPos[2], relZ),
+        };
 
         const std::int32_t range = std::max(0, desc.intensityRange);
         const std::int32_t delta = (range > 0)
@@ -945,12 +953,15 @@ inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
             inst.lengthMeters = 0.0f;
             inst.spriteScale = spriteScale;
         } else {
-            inst.lengthMeters = minLen + (maxLen - minLen) * uLen;
+            const float rawLen = minLen + (maxLen - minLen) * uLen;
+            inst.lengthMeters = std::isfinite(rawLen) ? rawLen : minLen;
             inst.spriteScale = 0.0f;
+            const float dx = -slopeX * inst.lengthMeters;
+            const float dz = -slopeZ * inst.lengthMeters;
             inst.tailPos = {
-                inst.headPos[0] - slopeX * inst.lengthMeters,
-                inst.headPos[1] + inst.lengthMeters,
-                inst.headPos[2] - slopeZ * inst.lengthMeters,
+                std::isfinite(dx) ? safeAdd(inst.headPos[0], dx) : inst.headPos[0],
+                safeAdd(inst.headPos[1], inst.lengthMeters),
+                std::isfinite(dz) ? safeAdd(inst.headPos[2], dz) : inst.headPos[2],
             };
         }
         out.push_back(inst);

@@ -127,11 +127,12 @@ struct WaterSurfaceState {
             !std::isfinite(shorelineFoamWidthRaw) || shorelineFoamWidthRaw <= 0.0f) {
             return 0.0f;
         }
-        const float depth = elevationRaw - groundYRaw;
-        if (depth <= 0.0f) {
+        const double depthD = static_cast<double>(elevationRaw) - static_cast<double>(groundYRaw);
+        if (depthD <= 0.0) {
             return 0.0f;
         }
-        const float t = 1.0f - std::clamp(depth / shorelineFoamWidthRaw, 0.0f, 1.0f);
+        const double ratio = depthD / static_cast<double>(shorelineFoamWidthRaw);
+        const float t = 1.0f - static_cast<float>(std::clamp(ratio, 0.0, 1.0));
         const float safePhase = std::isfinite(ripplePhaseRad) ? ripplePhaseRad : 0.0f;
         const float wave = 0.75f + 0.25f * std::sin(safePhase);
         return std::clamp(t * wave, 0.0f, 1.0f);

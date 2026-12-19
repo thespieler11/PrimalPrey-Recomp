@@ -11532,6 +11532,50 @@ void testSessionAndFxWrapBoundsSynthetic() {
           "buildFootprintDecalFromStepEvent sanitizes overflowed yawRad to 0");
 }
 
+void testWeatherParticlesAndShorelineOverflowSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. generateWeatherParticleBox keeps headPos/tailPos finite under extreme cameraPos & slope.
+    WeatherRenderDesc desc{};
+    desc.active = true;
+    desc.isSprite = false;
+    desc.activeParticles = 8;
+    desc.boxSizeMeters = 20.0f;
+    desc.minLengthMeters = 10.0f;
+    desc.maxLengthMeters = 100.0f;
+    desc.streakSlopeXZ = {std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+    const float maxF = std::numeric_limits<float>::max();
+    const auto particles = generateWeatherParticleBox(desc, {maxF, -maxF, maxF}, 0x12345678u);
+    check(particles.size() == 8u,
+          "generateWeatherParticleBox emits requested count with extreme cameraPos/slope");
+    bool allFiniteEndpoints = true;
+    for (const auto& p : particles) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (!std::isfinite(p.headPos[i]) || !std::isfinite(p.tailPos[i])) {
+                allFiniteEndpoints = false;
+            }
+        }
+        if (!std::isfinite(p.lengthMeters)) {
+            allFiniteEndpoints = false;
+        }
+    }
+    check(allFiniteEndpoints,
+          "generateWeatherParticleBox keeps all headPos/tailPos/lengthMeters finite under overflow");
+
+    // 2. WaterSurfaceState::shorelineFoamFactor uses double depth math for extreme opposite elevations.
+    WaterSurfaceState water{};
+    water.elevationRaw = 1e38f;
+    water.shorelineFoamWidthRaw = 0.5f;
+    water.ripplePhaseRad = 0.0f;
+    const float deepFoam = water.shorelineFoamFactor(-1e38f);
+    check(std::isfinite(deepFoam) && deepFoam == 0.0f,
+          "shorelineFoamFactor returns 0.0f for extreme opposite-sign deep water");
+    water.elevationRaw = -1e38f;
+    const float dryFoam = water.shorelineFoamFactor(1e38f);
+    check(std::isfinite(dryFoam) && dryFoam == 0.0f,
+          "shorelineFoamFactor returns 0.0f for extreme opposite-sign dry ground");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11676,6 +11720,7 @@ int main(int argc, char** argv) {
         testAnimStepDoubleWrapAndWeatherElapsedRecoverySynthetic();
         testWrapBoundaryDoublePromotionSynthetic();
         testSessionAndFxWrapBoundsSynthetic();
+        testWeatherParticlesAndShorelineOverflowSynthetic();
     }
 
     if (g_failures != 0) {

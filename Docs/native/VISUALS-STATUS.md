@@ -71,13 +71,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4627`: `Exit=0`, `Elapsed=6.91s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4628`: **81/81 passed (100%)** in `20.74s` (`Exit=0 Elapsed=20.8`).
-- Hardened wrap bounds and yaw sanitization in `zone_visuals.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`:
-  - `zone_visuals.hpp`: added `exact >= period` guard in `sessionTimeOfDayExact` so tiny negative remainders stay strictly in `[0, 1440)`.
-  - `equip_visuals.hpp`: added `fRem < 0.0f || fRem >= period` guards in `CallBoxVisualState::step` and `StasisMineVisualState::step` so float casts never round up to the upper period bound.
-  - `impact_fx.hpp`: sanitized `combinedYaw` in `buildFootprintDecalFromStepEvent` so overflowed `yawRad` resets to `0.0f` for direct callers.
-  - `visual_parity_tests.cpp`: added `testSessionAndFxWrapBoundsSynthetic()`.
+- Build `4630`: `Exit=0`, `Elapsed=7.39s` (`PreyVisualParityTests` rebuilt cleanly; `4629` failed on missing `using namespace pp::visuals;` in the new test function).
+- Full CTest `4631`: **81/81 passed (100%)** in `20.52s` (`Exit=0 Elapsed=20.59`).
+- Hardened weather particle endpoint and shoreline foam depth overflow handling:
+  - `weather_sky.hpp`: guarded `generateWeatherParticleBox` `headPos`/`tailPos` and `lengthMeters` arithmetic against float overflow on extreme finite `cameraPos`/`streakSlopeXZ`.
+  - `water_anim.hpp`: promoted `WaterSurfaceState::shorelineFoamFactor` depth subtraction and division to `double` so extreme opposite-sign elevations do not overflow to `inf` (matching `evaluateFloatingWaterPlacement`).
+  - `visual_parity_tests.cpp`: added `testWeatherParticlesAndShorelineOverflowSynthetic()`.
+- Previous: Build `4627` / full CTest `4628` (**81/81 passed**, `20.74s`) — hardened wrap bounds and yaw sanitization in `zone_visuals.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`.
 - Previous: Build `4623` / full CTest `4624` (**81/81 passed**, `21.02s`) — hardened wrap-boundary math in `weather_sky.hpp` and `water_anim.hpp`.
 - Previous: Build `4621` / full CTest `4622` (**81/81 passed**, `20.88s`) — hardened `DinoAnimMachine::step`, `WeaponAnimMachine::step`, and `stepWeatherState`.
 - Previous: Build `4619` / full CTest `4620` (**81/81 passed**, `21.75s`) — saturated `ShrinkArcVisualState::step` and `AnimPlaybackBridge::step` timers on float overflow.
