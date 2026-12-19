@@ -30,6 +30,7 @@ struct ShellHostStartupResult {
     bool loadedCatalog = false;
     bool selectedInitialContract = false;
     std::size_t settingsMalformedLines = 0;
+    std::size_t settingsIgnoredKeys = 0;
     std::string settingsWarning;
     std::string message;
     std::string settingsPath;
@@ -96,10 +97,20 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
             result.loadedSettings = true;
             result.settingsMalformedLines = static_cast<std::size_t>(
                 parseRes.malformedLines > 0 ? parseRes.malformedLines : 0);
-            if (parseRes.malformedLines > 0) {
-                result.settingsWarning =
-                    "Settings file had " + std::to_string(parseRes.malformedLines) +
-                    " malformed line(s): " + session.cli.settingsPath;
+            result.settingsIgnoredKeys = static_cast<std::size_t>(
+                parseRes.ignoredKeys > 0 ? parseRes.ignoredKeys : 0);
+            if (parseRes.malformedLines > 0 || parseRes.ignoredKeys > 0) {
+                std::string warning;
+                if (parseRes.malformedLines > 0) {
+                    warning = "Settings file had " + std::to_string(parseRes.malformedLines) +
+                              " malformed line(s)";
+                }
+                if (parseRes.ignoredKeys > 0) {
+                    if (!warning.empty()) warning += " and ";
+                    else warning = "Settings file had ";
+                    warning += std::to_string(parseRes.ignoredKeys) + " ignored key(s)";
+                }
+                result.settingsWarning = warning + ": " + session.cli.settingsPath;
             }
         } else {
             result.settingsWarning = parseRes.error.empty()

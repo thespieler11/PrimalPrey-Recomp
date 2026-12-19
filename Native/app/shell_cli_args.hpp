@@ -69,6 +69,7 @@ inline bool parseFloatStrict(std::string_view sv, float& out) noexcept {
         return false;
     }
     std::string tmp(sv);
+    errno = 0;
     char* end = nullptr;
     const float val = std::strtof(tmp.c_str(), &end);
     if (end == tmp.c_str() || *end != '\0' || !std::isfinite(val)) {

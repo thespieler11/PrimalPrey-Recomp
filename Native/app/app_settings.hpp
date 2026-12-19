@@ -490,6 +490,12 @@ inline bool saveAppSettingsFile(const std::filesystem::path& path, const AppSett
 }
 
 inline AppSettingsParseResult loadAppSettingsFile(const std::filesystem::path& path, AppSettings& out) {
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) {
+        AppSettingsParseResult res{};
+        res.error = "Settings path is a directory";
+        return res;
+    }
     std::ifstream in(path, std::ios::in | std::ios::binary);
     if (!in.is_open()) {
         AppSettingsParseResult res{};

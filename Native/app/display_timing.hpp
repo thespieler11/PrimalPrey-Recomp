@@ -49,6 +49,8 @@ struct DisplayConfig {
 
     float aspectRatio() const noexcept {
         if (std::isfinite(aspectOverride) && aspectOverride > 0.0f) {
+            if (aspectOverride < 0.5f) return 0.5f;
+            if (aspectOverride > 6.0f) return 6.0f;
             return aspectOverride;
         }
         const int w = width > 0 ? width : 1280;
@@ -57,7 +59,12 @@ struct DisplayConfig {
     }
 
     float horizontalFovDegrees() const noexcept {
-        const double vFovRad = static_cast<double>(verticalFovDegrees) * (kPi / 180.0);
+        const float safeVFov = (std::isfinite(verticalFovDegrees) && verticalFovDegrees >= 10.0f && verticalFovDegrees <= 130.0f)
+            ? verticalFovDegrees
+            : (std::isfinite(verticalFovDegrees)
+                   ? (verticalFovDegrees < 10.0f ? 10.0f : 130.0f)
+                   : 60.0f);
+        const double vFovRad = static_cast<double>(safeVFov) * (kPi / 180.0);
         const double hFovRad = 2.0 * std::atan(std::tan(vFovRad * 0.5) * static_cast<double>(aspectRatio()));
         return static_cast<float>(hFovRad * (180.0 / kPi));
     }

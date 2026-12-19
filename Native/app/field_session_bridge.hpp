@@ -96,6 +96,9 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
         rawFrameDtSeconds,
         rawInput,
         [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
+            if (result.missionCompletedThisFrame || shell.router().state() != AppState::LiveHunt) {
+                return;
+            }
             FrameInputSnapshot stepSnap = snap;
             float stepZoomDelta = zoomDelta;
             if (consumedLook || !rawInput.focused || snap.released) {
@@ -171,6 +174,9 @@ inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
         rawFrameDtSeconds,
         rawInput,
         [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
+            if (result.missionCompletedThisFrame || shell.router().state() != AppState::LiveHunt) {
+                return;
+            }
             FrameInputSnapshot stepSnap = snap;
             float stepZoomDelta = zoomDelta;
             if (consumedLook || !rawInput.focused || snap.released) {

@@ -22655,6 +22655,138 @@ void testWin32PumpZeroDisplayChangeAndBatchedSizeTransitions() {
     CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
 }
 
+void testDisplayExtremeAspectAndNonFiniteFovClamping() {
+    using namespace pp::app;
+
+    // Extreme aspectOverride values clamp without needing sanitizeDisplayConfig first.
+    DisplayConfig d{};
+    d.width = 1280;
+    d.height = 720;
+    d.aspectOverride = 100.0f;
+    CHECK(approxEq(d.aspectRatio(), 6.0f, 1e-6));
+    d.aspectOverride = 0.01f;
+    CHECK(approxEq(d.aspectRatio(), 0.5f, 1e-6));
+    d.aspectOverride = std::numeric_limits<float>::quiet_NaN();
+    CHECK(approxEq(d.aspectRatio(), 1280.0f / 720.0f, 1e-5));
+    d.aspectOverride = std::numeric_limits<float>::infinity();
+    CHECK(approxEq(d.aspectRatio(), 1280.0f / 720.0f, 1e-5));
+
+    // Extreme and non-finite verticalFovDegrees stay finite and bounded in horizontalFovDegrees().
+    d.aspectOverride = 16.0f / 9.0f;
+    d.verticalFovDegrees = std::numeric_limits<float>::quiet_NaN();
+    const float hNan = d.horizontalFovDegrees();
+    CHECK(std::isfinite(hNan) && hNan > 90.0f && hNan < 93.0f);
+
+    d.verticalFovDegrees = std::numeric_limits<float>::infinity();
+    const float hInf = d.horizontalFovDegrees();
+    CHECK(std::isfinite(hInf) && hInf > 90.0f && hInf < 93.0f);
+
+    d.verticalFovDegrees = 180.0f;
+    const float hHigh = d.horizontalFovDegrees();
+    CHECK(std::isfinite(hHigh) && hHigh > 130.0f && hHigh < 180.0f);
+
+    d.verticalFovDegrees = 0.0f;
+    const float hLow = d.horizontalFovDegrees();
+    CHECK(std::isfinite(hLow) && hLow > 10.0f && hLow < 25.0f);
+}
+
+void testFieldBridgeStopsMultiStepAfterMissionCompletion() {
+    using namespace pp::app;
+
+    AppShell shell;
+    ContractSelection sel{};
+    sel.contractId = "bridge_stop_on_complete";
+    sel.title = "Bridge Stop";
+    sel.zoneFile = "flat.z";
+    CHECK(shell.router().selectContract(sel) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().state() == AppState::LiveHunt);
+
+    auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+        pp::GroundSample s{};
+        s.valid = true;
+        s.groundY = 0.0f;
+        s.hasNormal = true;
+        s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return s;
+    };
+
+    pp::GroundWalkState walkState{};
+    pp::GroundWalkConfig walkCfg{};
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_stop_on_complete";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "extract_obj";
+    obj.targetCount = 1u;
+    obj.reward = 100;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    // Request extraction on a 0.05s frame (3 fixed 60 Hz steps).
+    // Only step 1 should run; steps 2 & 3 must not walk or step session after TrophySummary.
+    RawFrameInput moveIn{};
+    moveIn.focused = true;
+    moveIn.setKey(AppKey::W, true);
+
+    const auto res = advanceAppShellWithFieldSession(
+        shell,
+        walkState,
+        session,
+        0.05,
+        moveIn,
+        flatSampler,
+        walkCfg,
+        /*requestExtract=*/false,
+        /*requestAbort=*/true);
+
+    CHECK(res.missionCompletedThisFrame);
+    CHECK(res.walkedThisFrame && res.steppedSessionThisFrame);
+    CHECK(shell.router().state() == AppState::TrophySummary);
+    CHECK(res.frame.stepsExecuted >= 2);
+    // Elapsed time in summary must be at most ~1 fixed step (1/60 s), not 3 steps (0.05 s).
+    CHECK(session.summary().elapsedSeconds < (1.5 / 60.0));
+}
+
+void testAppSettingsDirectoryLoadAndHostIgnoredKeyWarnings() {
+    using namespace pp::app;
+    namespace fs = std::filesystem;
+
+    std::error_code ec;
+    const fs::path tmpDir = fs::temp_directory_path(ec) / "pp_app_shell_dir_and_ignored_test";
+    fs::create_directories(tmpDir, ec);
+
+    // 1. Directory path fails loadAppSettingsFile cleanly.
+    AppSettings loaded{};
+    const auto dirRes = loadAppSettingsFile(tmpDir, loaded);
+    CHECK(!dirRes.ok);
+    CHECK(!dirRes.error.empty());
+
+    // 2. INI with both malformed line and ignored key populates both counters and warning.
+    const fs::path iniPath = tmpDir / "mixed_warnings.ini";
+    {
+        std::ofstream out(iniPath, std::ios::out | std::ios::trunc | std::ios::binary);
+        out << "[display]\n";
+        out << "width=1600\n";
+        out << "mode=totally_bogus\n";
+        out << "not_a_key_value_line\n";
+    }
+    const std::string iniArg = iniPath.string();
+    const char* argv[] = {"app_shell", "--settings", iniArg.c_str(), "--headless"};
+    ShellHostSession host{};
+    const auto startRes = initializeShellHost(host, 4, argv);
+    CHECK(startRes.ok && !startRes.exitEarly);
+    CHECK(startRes.loadedSettings);
+    CHECK(startRes.settingsMalformedLines == 1);
+    CHECK(startRes.settingsIgnoredKeys == 1);
+    CHECK(startRes.settingsWarning.find("malformed line(s)") != std::string::npos);
+    CHECK(startRes.settingsWarning.find("ignored key(s)") != std::string::npos);
+    CHECK(host.controller.shell().display().width == 1600);
+
+    fs::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -22902,6 +23034,9 @@ int main(int argc, char** argv) {
             testPromptBarEmptyAndDuplicateSuppressionAndLongHudTag();
             testLoadingRepeatedCancelRetryAndFailedRestartGuard();
             testWin32PumpZeroDisplayChangeAndBatchedSizeTransitions();
+            testDisplayExtremeAspectAndNonFiniteFovClamping();
+            testFieldBridgeStopsMultiStepAfterMissionCompletion();
+            testAppSettingsDirectoryLoadAndHostIgnoredKeyWarnings();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
