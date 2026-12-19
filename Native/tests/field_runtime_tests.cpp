@@ -4931,6 +4931,74 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(angles.z, -180.0f, 1e-3f);
     }
 
+    // 54. Opt-in 10 Hz dinosaur tick gate wiring, SDinosaur::vtable[8]/[40]/[41],
+    //     SPlayer::vtable[11] eye position, and SPlayer::vtable[24] state reset gate.
+    {
+        // SDinosaur::vtable[40]/[41] offsets.
+        FR_REQUIRE(pp::kDinosaurFieldOffset380 == 0x380u);
+        FR_REQUIRE(pp::kDinosaurFieldOffset384 == 0x384u);
+
+        // SDinosaur::vtable[8] command dispatch.
+        FR_REQUIRE(pp::classifyDinosaurCommand("kill") == pp::DinosaurCommandKind::Kill);
+        FR_REQUIRE(pp::classifyDinosaurCommand("KILL") == pp::DinosaurCommandKind::Kill);
+        FR_REQUIRE(pp::classifyDinosaurCommand("brandnewfunk") == pp::DinosaurCommandKind::ReloadSpecies);
+        FR_REQUIRE(pp::classifyDinosaurCommand("other") == pp::DinosaurCommandKind::Unknown);
+        FR_REQUIRE(pp::classifyDinosaurCommand(nullptr) == pp::DinosaurCommandKind::Unknown);
+
+        // Opt-in SDinosaur::vtable[24] tick gate wired into stepWildlifeAgent.
+        pp::WildlifeSpeciesTuning species{};
+        species.wanderSpeed = 5.0f;
+        species.fleeSpeed = 10.0f;
+        species.sightRange = 30.0f;
+        species.hearingRange = 20.0f;
+        pp::WildlifeMissionTuning mission{};
+        mission.enableDinosaurTickGate = true;
+        mission.nowTickMs = 1500u;
+        pp::WildlifeAgent agent{};
+        agent.id = 42u;
+        agent.behavior = pp::WildlifeBehaviorState::Wander;
+        agent.tickGate.accumulatorSeconds = 0.08f;
+        agent.tickGate.statusExpireTickMs = 1000u;
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = false;
+        const auto flatSampler = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return s;
+        };
+        const auto gated = pp::stepWildlifeAgent(agent, stim, 0.04f, species, mission, flatSampler);
+        FR_REQUIRE(gated.tickGated);
+        FR_REQUIRE(!gated.tickGate.shouldTick);
+        const auto ungated = pp::stepWildlifeAgent(agent, stim, 0.05f, species, mission, flatSampler);
+        FR_REQUIRE(!ungated.tickGated);
+        FR_REQUIRE(ungated.tickGate.shouldTick);
+        FR_REQUIRE(ungated.tickGate.expireStatus);
+
+        // FieldSession accessor toggle.
+        pp::FieldSessionConfig sCfg{};
+        pp::FieldSession session(sCfg);
+        FR_REQUIRE(!session.dinosaurTickGateEnabled());
+        session.setDinosaurTickGateEnabled(true);
+        FR_REQUIRE(session.dinosaurTickGateEnabled());
+
+        // SPlayer::vtable[11] eye position.
+        const pp::Point eye = pp::computePlayerEyePosition(
+            pp::Point{1.0f, 2.0f, 3.0f},
+            pp::Point{0.5f, 0.25f, -0.5f},
+            1.6f, 1.25f);
+        FR_REQUIRE_NEAR(eye.x, 1.5f, 1e-5f);
+        FR_REQUIRE_NEAR(eye.y, 4.25f, 1e-5f);
+        FR_REQUIRE_NEAR(eye.z, 2.5f, 1e-5f);
+
+        // SPlayer::vtable[24] alive & unhurt reset gate.
+        FR_REQUIRE(pp::shouldResetPlayerToAction1(pp::kPlayerStateUnhurt));
+        FR_REQUIRE(pp::shouldResetPlayerToAction1(pp::kPlayerStateAction1));
+        FR_REQUIRE(!pp::shouldResetPlayerToAction1(pp::kPlayerStateHurtLight));
+        FR_REQUIRE(!pp::shouldResetPlayerToAction1(pp::kPlayerStateDeathDefault));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

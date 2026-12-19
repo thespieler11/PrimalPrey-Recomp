@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire opt-in 10 Hz `SDinosaur::vtable[24]` tick gate; port `SDinosaur::vtable[8]/[40]/[41]` and `SPlayer::vtable[11]/[24]` rules)
+- **Added / Wired:**
+  - `Native/core/wildlife.hpp`:
+    - Wired `stepDinosaurTickGate` (`SDinosaur::vtable[24]`, `0x0044A9A7..0x0044AB2F`, `vt=0x005C1EA4`, `0.1f` interval) into `stepWildlifeAgent` behind opt-in `WildlifeMissionTuning::enableDinosaurTickGate` (default `false`) with `WildlifeMissionTuning::nowTickMs`, `WildlifeAgent::tickGate`, and `WildlifeStepResult::tickGated` / `tickGate`.
+    - `kDinosaurFieldOffset380 = 0x380u` (`SDinosaur::vtable[41]`, `0x0044ECE8`) and `kDinosaurFieldOffset384 = 0x384u` (`SDinosaur::vtable[40]`, `0x0044ECCD`).
+    - `kDinosaurCmdKill = "kill"` (`0x005F2C54`), `kDinosaurCmdReloadSpecies = "brandnewfunk"` (`0x005F2C5C`), `DinosaurCommandKind`, and `classifyDinosaurCommand` matching `SDinosaur::vtable[8]` (`0x0044DCA3..0x0044DDF6`, `vt=0x005C1EA4`).
+  - `Native/core/field_session.hpp`:
+    - `computePlayerEyePosition` matching `SPlayer::vtable[11]` (`0x004B5223..0x004B5342`, `vt=0x005C43A0`): `basePos + animOffset + {0, eyeHeight * modelScale, 0}`.
+    - `shouldResetPlayerToAction1` matching `SPlayer::vtable[24]` (`0x004B1F89..0x004B1FE5`, `vt=0x005C43A0`): `!playerStateIsDead(state) && !playerStateIsHurt(state)`.
+    - Added `FieldSession::setDinosaurTickGateEnabled(bool)` and `dinosaurTickGateEnabled()`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 54 covering `enableDinosaurTickGate` in `stepWildlifeAgent`, `FieldSession` toggle, `classifyDinosaurCommand`, `kDinosaurFieldOffset380`/`384`, `computePlayerEyePosition`, and `shouldResetPlayerToAction1`.
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - Initial `2915` (`x64 Release build`, `Exit=1`, `18.01s`): caught test field names (`walkSpeed`/`runSpeed`/`height` -> `wanderSpeed`/`fleeSpeed`/`groundY`).
+  - `2916` (`x64 Release build`, `Exit=0`, `9.26s`, `NOT_GAMING`, `idle=1321.67`, `ACQUIRED` -> `RELEASED`).
+  - `2917` (`x64 Release test`, `Exit=0`, `20.81s`, archive manifest verified, `NOT_GAMING`, `idle=1321.9`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `45/45`: `40/40` WARP D3D11 + `5/5` CPU).
+  - `2918` (`Win32 Release build`, `Exit=0`, `8.51s`, `NOT_GAMING`, `idle=1323.39`, `ACQUIRED` -> `RELEASED`).
+  - `2919` (`Win32 Release test`, `Exit=0`, `1s`, archive manifest verified, `NOT_GAMING`, `idle=1323.62`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** `SDEDinoBait::vtable[13]` tail past `0x00441BA1` (decrement placement & spawn physics), full `"usescope"` tail past `0x463F9B`/`0x465168`/`0x466DAB`, `SDinosaur::vtable[34]` species ID tail past `"Troodon"` (`0x004493EA`), recovering original `SRailTrail` beam width (`outerHalfWidth`/`coreHalfWidth` in `field_reticle.hpp`), confirming `0x79e0e4`/`0x79e0e8` in `0x0042B35D`/`0x0042B39F` (proximity speed clamp min/max imports), wiring `SClientPhysics` helpers into the player controller once `SPlayer` movement speeds/eye heights are recovered, `PlayerSounds` slot-to-name mapping (`0x005FAC64..0x005FAE1C`), `SSoundEmitter` / DirectSound3D attenuation constants (`SSound::Create3DBuffer` refs at `0x004C4AD2`/`0x004C4B02`/`0x004C5A0C`), `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings, hardware XAudio2 live audio endpoint verification, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port `SDinosaur::vtable[24]`/`[34]` tick gate & brain size and `SPlayer::vtable[8]`/`[12]` dispatch & angle conversion)
 - **Added:**
   - `Native/core/wildlife.hpp`:

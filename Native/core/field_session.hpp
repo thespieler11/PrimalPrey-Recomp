@@ -240,6 +240,25 @@ inline Point accumulatePlayerAnglesDeg(const Point& baseDeg,
     };
 }
 
+// PrimalPrey.exe SPlayer::vtable[11] (0x004B5223..0x004B5342, vt=0x005C43A0):
+//   out = basePos + animOffset (from vtable[34] / +0x88), with Y += eyeHeight (0x4a8470) * scale (0x408dd0).
+inline Point computePlayerEyePosition(const Point& basePos,
+                                      const Point& animOffset,
+                                      float eyeHeight,
+                                      float modelScale) noexcept {
+    return Point{
+        basePos.x + animOffset.x,
+        basePos.y + animOffset.y + eyeHeight * modelScale,
+        basePos.z + animOffset.z,
+    };
+}
+
+// PrimalPrey.exe SPlayer::vtable[24] (0x004B1F89..0x004B1FE5, vt=0x005C43A0):
+//   If neither dead (vtable[35]) nor hurt (vtable[36]), resets player state to kPlayerStateAction1 (vtable[38]).
+inline bool shouldResetPlayerToAction1(std::uint32_t state) noexcept {
+    return !playerStateIsDead(state) && !playerStateIsHurt(state);
+}
+
 // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask and
 // "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 
@@ -637,6 +656,14 @@ public:
         crosshairState_.barStyleFlagB8 = styleFlagB8;
         crosshairState_.barValueA4 = valueA4;
         crosshairState_.barValueBC = valueBC;
+    }
+
+    void setDinosaurTickGateEnabled(bool enabled) noexcept {
+        config_.wildlife.enableDinosaurTickGate = enabled;
+    }
+
+    bool dinosaurTickGateEnabled() const noexcept {
+        return config_.wildlife.enableDinosaurTickGate;
     }
 
     CrosshairBarFrames crosshairBarFrames() const noexcept {

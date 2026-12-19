@@ -223,6 +223,41 @@ inline DinosaurTickGateResult stepDinosaurTickGate(DinosaurTickGateState& state,
     return out;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[40] (0x0044ECCD) & vtable[41] (0x0044ECE8, vt=0x005C1EA4):
+//   simple DWORD field getters at [this+0x384] and [this+0x380].
+inline constexpr std::uint32_t kDinosaurFieldOffset380 = 0x380u;
+inline constexpr std::uint32_t kDinosaurFieldOffset384 = 0x384u;
+
+// PrimalPrey.exe SDinosaur::vtable[8] (0x0044DCA3..0x0044DDF6, vt=0x005C1EA4) command dispatch:
+//   - "kill" (0x005F2C54): clears focus target if self (0x40f160/0x40f16a), calls 0x4112e0(this, 1).
+//   - "brandnewfunk" (0x005F2C5C): reloads species data and calls vtable[34] ([eax+0x88]).
+inline constexpr const char* kDinosaurCmdKill = "kill";
+inline constexpr const char* kDinosaurCmdReloadSpecies = "brandnewfunk";
+
+enum class DinosaurCommandKind : std::uint8_t {
+    Unknown = 0,
+    Kill = 1,
+    ReloadSpecies = 2,
+};
+
+inline bool asciiEqualNoCase(const char* a, const char* b) noexcept {
+    if (!a || !b) return false;
+    while (*a != '\0' && *b != '\0') {
+        const unsigned char ca = static_cast<unsigned char>(*a++);
+        const unsigned char cb = static_cast<unsigned char>(*b++);
+        const unsigned char la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + 32u) : ca;
+        const unsigned char lb = (cb >= 'A' && cb <= 'Z') ? static_cast<unsigned char>(cb + 32u) : cb;
+        if (la != lb) return false;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+inline DinosaurCommandKind classifyDinosaurCommand(const char* cmd) noexcept {
+    if (asciiEqualNoCase(cmd, kDinosaurCmdKill)) return DinosaurCommandKind::Kill;
+    if (asciiEqualNoCase(cmd, kDinosaurCmdReloadSpecies)) return DinosaurCommandKind::ReloadSpecies;
+    return DinosaurCommandKind::Unknown;
+}
+
 // PrimalPrey.exe SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4) terrain pitch slew:
 //   - When active and not incapacitated: target = (baseOffset - terrainSlope) * 2.0f;
 //     otherwise target = 0.0f.
@@ -359,6 +394,9 @@ struct WildlifeMissionTuning {
     float sleepThresholdScale = 1.0f;
     bool allowFlee = true;
     bool allowCharge = true;
+    // Opt-in SDinosaur::vtable[24] (0x0044A9A7..0x0044AB2F) 10 Hz tick gate (0.1f accumulator).
+    bool enableDinosaurTickGate = false;
+    std::uint32_t nowTickMs = 0u;
     float maxDtSeconds = 0.1f;
     GroundWalkBounds worldBounds{};
 };
@@ -493,6 +531,7 @@ struct WildlifeAgent {
     bool currentAnimLooping = true;
     std::uint32_t targetAnimFlags = kDinosaurAnimFlagInterruptible;
     std::int32_t animStateId = 0;
+    DinosaurTickGateState tickGate{};
 };
 
 struct WildlifeStepResult {
@@ -519,6 +558,8 @@ struct WildlifeStepResult {
     float noiseSignal = 0.0f;
     float scentSignal = 0.0f;
     float terrainPitchDeg = 0.0f;
+    bool tickGated = false;
+    DinosaurTickGateResult tickGate{};
 };
 
 struct WildlifeShotImpact {
@@ -1268,6 +1309,19 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     const double rawDt = dw::sanitizeNonNegativeD(dtSeconds);
     const double dt = (maxDt > 0.0 && rawDt > maxDt) ? maxDt : rawDt;
     result.clampedDtSeconds = dw::safeNarrowF(dt);
+
+    // Optional SDinosaur::vtable[24] (0x0044A9A7..0x0044AB2F) 10 Hz update gate.
+    if (mission.enableDinosaurTickGate) {
+        if (agent.animStateId >= 0) {
+            agent.tickGate.stateCode = static_cast<std::uint32_t>(agent.animStateId);
+        }
+        result.tickGate = stepDinosaurTickGate(agent.tickGate, result.clampedDtSeconds, mission.nowTickMs);
+        if (!result.tickGate.shouldTick) {
+            result.tickGated = true;
+            result.newBehavior = agent.behavior;
+            return result;
+        }
+    }
 
     agent.yaw = dw::narrowYawF(dw::wrapYawD(agent.yaw));
     agent.awareness = dw::safeNarrowF(dw::clampD(dw::sanitizeFiniteD(agent.awareness), 0.0, 1.0));
