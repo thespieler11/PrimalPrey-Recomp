@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5840` (`Run-AppShell.ps1 -Action build -Num 5840`): `Exit=0`, `15.70s`.
-- Full CTest `5841` (`Run-AppShell.ps1 -Action test -Num 5841`): `Exit=0`, `81/81` tests passed (`100%`, `21.13s` elapsed / `21.06s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5846` (`Run-AppShell.ps1 -Action build -Num 5846`): `Exit=0`, `14.75s`.
+- Full CTest `5847` (`Run-AppShell.ps1 -Action test -Num 5847`): `Exit=0`, `81/81` tests passed (`100%`, `21.49s` elapsed / `21.43s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Audit `field_session_bridge.hpp`, `display_timing.hpp`, and `frame_limiter.hpp` for dynamic 60->144->240 Hz refresh changes during pause/focus-loss with non-finite `zoomFactor` and `zoomDelta`.
-2. Audit `shell_cli_args.hpp`, `shell_host_entry.hpp`, and `app_settings.hpp` for quoted/spaced paths combined with `--preset` overrides and partial malformed INI files.
-3. Add a focused corpus test exercising `AppShellWin32Host` + `advanceAppShellWithFieldSession` across a real `Missions.sss` contract with focus-loss, `WM_DPICHANGED`, and restart-from-pause recovery.
+1. Audit `game_state_router.hpp`, `menu_nav.hpp`, and `shell_controller.hpp` for repeated external transitions (`backToMenu`, `completeHunt`, `requestExit`) while `settingsOpen_` is true on `MainMenu` and `PauseMenu`.
+2. Audit `briefing_card.hpp`, `trophy_card.hpp`, and `pause_snapshot.hpp` for non-finite/extreme fields and formatting consistency with `contract_catalog.hpp`.
+3. Add a focused corpus test exercising `ShellController` + `BriefingCard` + `TrophyCard` + `PauseSnapshot` formatting across multiple `Missions.sss` contracts including a failed/aborted hunt summary.

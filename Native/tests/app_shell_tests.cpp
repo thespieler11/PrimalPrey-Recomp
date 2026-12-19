@@ -2155,6 +2155,137 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         std::filesystem::remove(tmpCueIni, ec);
     }
+
+    // Corpus AppShellWin32Host + advanceAppShellWithFieldSession test:
+    //   Missions.sss contract -> dynamic 60->144->240 Hz refresh changes during pause/focus-loss,
+    //   non-finite zoomDelta, WM_DPICHANGED, and restart-from-pause recovery.
+    if (!catalog.empty()) {
+        const auto& c0 = catalog[0];
+        const std::string sssPathStr = missionsPath.string();
+        const std::string contractIdStr = c0.selection.contractId;
+        const char* argv[] = {
+            "app_shell",
+            "--sss", sssPathStr.c_str(),
+            "--contract", contractIdStr.c_str(),
+            "--refresh", "60",
+            "--no-vsync",
+            "--headless",
+        };
+        AppShellWin32Host host;
+        const auto start = host.startup(
+            static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(start.ok && !start.exitEarly);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        pp::GroundWalkState walk{};
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = contractIdStr;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "corpus_dpi_obj";
+        obj.targetCount = 1u;
+        obj.reward = 500;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+        auto flatSampler = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            s.hasNormal = true;
+            s.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return s;
+        };
+        const pp::GroundWalkConfig walkCfg{};
+
+        // 1. LiveHunt at 60 Hz with non-finite zoomDelta -> sanitized cleanly, no NaN pose.
+        RawFrameInput moveInput{};
+        moveInput.focused = true;
+        moveInput.setKey(AppKey::W, true);
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float infVal = std::numeric_limits<float>::infinity();
+        const auto live60 = advanceAppShellWithFieldSession(
+            host.driver().controller().shell(),
+            walk,
+            session,
+            1.0 / 60.0,
+            moveInput,
+            flatSampler,
+            walkCfg,
+            false,
+            false,
+            nanVal);
+        CHECK(live60.steppedSessionThisFrame);
+        CHECK(std::isfinite(walk.x) && std::isfinite(walk.z));
+        CHECK(std::isfinite(live60.frame.effectiveVerticalFovDeg));
+        CHECK(approxEq(host.frameLimiter().evaluate(0.002).targetFrameSeconds, 1.0 / 60.0, 1e-6));
+
+        // 2. Pause + focus-loss + WM_DPICHANGED (144 DPI = 1.5x) + refresh 60 -> 144 Hz.
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        const auto dpiRes = host.dispatchWindowMessage(
+            win32_window_msg::kDpiChanged, static_cast<std::uintptr_t>((144u << 16) | 144u), 0);
+        CHECK(dpiRes.handled && dpiRes.dpiChanged && dpiRes.dpiX == 144 && dpiRes.dpiY == 144);
+        const auto kfRes = host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(kfRes.handled && !host.windowPump().isFocused());
+
+        DisplayConfig disp144 = host.driver().controller().shell().display();
+        disp144.refreshHz = 144;
+        host.driver().controller().shell().setDisplay(disp144);
+        host.syncFrameLimiterFromDisplay();
+        CHECK(approxEq(host.frameLimiter().evaluate(0.002).targetFrameSeconds, 1.0 / 144.0, 1e-6));
+
+        RawFrameInput unfocusedInput{};
+        unfocusedInput.focused = false;
+        const auto paused144 = advanceAppShellWithFieldSession(
+            host.driver().controller().shell(),
+            walk,
+            session,
+            1.0 / 144.0,
+            unfocusedInput,
+            flatSampler,
+            walkCfg,
+            false,
+            false,
+            infVal);
+        CHECK(!paused144.steppedSessionThisFrame);
+        CHECK(paused144.frame.stepsExecuted == 0);
+        CHECK(approxEq(host.driver().controller().shell().clock().accumulatorSeconds(), 0.0, 1e-12));
+
+        // 3. Switch to 240 Hz while paused, restore focus, then restart-from-pause recovery.
+        DisplayConfig disp240 = host.driver().controller().shell().display();
+        disp240.refreshHz = 240;
+        host.driver().controller().shell().setDisplay(disp240);
+        host.syncFrameLimiterFromDisplay();
+        CHECK(approxEq(host.frameLimiter().evaluate(0.001).targetFrameSeconds, 1.0 / 240.0, 1e-6));
+
+        const auto sfRes = host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(sfRes.handled && host.windowPump().isFocused());
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-4));
+
+        CHECK(host.driver().restartHunt("Restart after DPI & refresh change"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        const auto live240 = advanceAppShellWithFieldSession(
+            host.driver().controller().shell(),
+            walk,
+            session,
+            1.0 / 240.0,
+            moveInput,
+            flatSampler,
+            walkCfg,
+            false,
+            false,
+            nanVal);
+        CHECK(live240.frame.state == AppState::LiveHunt);
+        CHECK(live240.frame.interpolationAlpha >= 0.0 && live240.frame.interpolationAlpha < 1.0);
+        CHECK(host.shutdown(false));
+    }
 }
 
 } // namespace
@@ -28425,6 +28556,113 @@ void testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize() {
     }
 }
 
+void testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni() {
+    using namespace pp::app;
+
+    // 1. Dynamic 60->144->240 Hz refresh changes during pause/focus-loss with non-finite
+    //    zoomFactor and zoomDelta in display_timing, frame_limiter, and field_session_bridge.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const float infVal = std::numeric_limits<float>::infinity();
+        CHECK(std::isfinite(zoomedVerticalFovDegrees(60.0f, nanVal)));
+        CHECK(approxEq(zoomedVerticalFovDegrees(60.0f, nanVal), 60.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(60.0f, infVal), 60.0f, 1e-4));
+        CHECK(approxEq(zoomedVerticalFovDegrees(nanVal, 2.0f), zoomedVerticalFovDegrees(60.0f, 2.0f), 1e-4));
+
+        FrameInputSnapshot snap{};
+        snap.primaryFire = true;
+        snap.secondaryAim = true;
+        snap.reloadPressed = true;
+        snap.released = false;
+        const auto wNan = toFieldWeaponInput(snap, true, nanVal);
+        const auto wInf = toFieldWeaponInput(snap, true, infVal);
+        CHECK(wNan.focused && wNan.zoomDelta == 0.0f);
+        CHECK(wInf.focused && wInf.zoomDelta == 0.0f);
+        const auto wBlur = toFieldWeaponInput(snap, false, 1.5f);
+        CHECK(!wBlur.focused && !wBlur.fireHeld && !wBlur.aimHeld && !wBlur.reloadHeld && wBlur.zoomDelta == 0.0f);
+
+        DisplayConfig disp{};
+        disp.vsync = false;
+        disp.refreshHz = 60;
+        FrameLimiter limiter{};
+        limiter.configureFromDisplay(disp);
+        CHECK(limiter.isActive());
+        CHECK(approxEq(limiter.evaluate(0.002).targetFrameSeconds, 1.0 / 60.0, 1e-6));
+
+        disp.refreshHz = 144;
+        limiter.configureFromDisplay(disp);
+        CHECK(approxEq(limiter.evaluate(0.002).targetFrameSeconds, 1.0 / 144.0, 1e-6));
+
+        disp.refreshHz = 240;
+        limiter.configureFromDisplay(disp);
+        CHECK(approxEq(limiter.evaluate(0.001).targetFrameSeconds, 1.0 / 240.0, 1e-6));
+
+        // SimulationClock residual cleared on pause and focus-loss across refresh switches.
+        SimulationClock clock{};
+        const auto r1 = clock.advance(1.0 / 144.0);
+        CHECK(r1.interpolationAlpha > 0.0 && r1.interpolationAlpha < 1.0);
+        clock.setPaused(true);
+        CHECK(approxEq(clock.accumulatorSeconds(), 0.0, 1e-12));
+        clock.setPaused(false);
+        const auto r2 = clock.advance(1.0 / 240.0);
+        CHECK(r2.stepsToRun == 0 && r2.interpolationAlpha > 0.0);
+        clock.setFocused(false);
+        CHECK(approxEq(clock.accumulatorSeconds(), 0.0, 1e-12));
+        const auto r3 = clock.advance(1.0 / 60.0);
+        CHECK(r3.stepsToRun == 0 && approxEq(r3.interpolationAlpha, 0.0, 1e-12));
+    }
+
+    // 2. Spaced --settings / --sss paths combined with --preset overrides and partial malformed INI.
+    {
+        std::error_code ec;
+        const auto spacedDir = std::filesystem::temp_directory_path() / "pp app shell spaced dir";
+        std::filesystem::create_directories(spacedDir, ec);
+        const auto spacedIni = spacedDir / "user settings.ini";
+        {
+            std::ofstream out(spacedIni, std::ios::out | std::ios::trunc | std::ios::binary);
+            out << "[display]\n"
+                << "width=1600\n"
+                << "height=900\n"
+                << "cl_fov=NaN\n"
+                << "corrupt_line_without_equals\n"
+                << "unknown_display_key=123\n"
+                << "[]\n"
+                << "=empty_key\n"
+                << "[sensitivity]\n"
+                << "mouseYawDegPerCount=0.11\n";
+        }
+
+        const std::string iniArg = "  " + spacedIni.string() + "  ";
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniArg.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--fov", "88",
+            "--fps-cap", "144",
+        };
+        ShellHostSession host{};
+        const ShellHostStartupResult res = initializeShellHost(
+            host, static_cast<int>(sizeof(argv) / sizeof(argv[0])), argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(res.loadedSettings);
+        CHECK(host.cli.settingsPath == spacedIni.string());
+        CHECK(res.settingsMalformedLines == 3);
+        CHECK(res.settingsIgnoredKeys == 2);
+        CHECK(res.settingsWarning.find("malformed") != std::string::npos);
+        CHECK(res.settingsWarning.find("ignored") != std::string::npos);
+        // Preset applied over INI, explicit CLI --fov and --fps-cap override preset.
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(host.controller.shell().display().refreshHz == 240);
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 88.0f, 1e-4));
+        CHECK(res.effectiveFpsCap == 144);
+        CHECK(approxEq(host.frameLimiter.evaluate(0.001).targetFrameSeconds, 1.0 / 144.0, 1e-6));
+        CHECK(shutdownShellHost(host, false));
+
+        std::filesystem::remove_all(spacedDir, ec);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -28732,6 +28970,7 @@ int main(int argc, char** argv) {
             testBridgeMinimizeKillFocus240HzAndCliPathTrim();
             testPresetsDirtyRebindConflictsAndTrigger1Extremes();
             testHudAudioDistinctPauseCancelAndMultiMonitorDpiSize();
+            testDynamicRefreshZoomNonFiniteAndSpacedCliMalformedIni();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
