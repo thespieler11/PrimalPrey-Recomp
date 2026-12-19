@@ -11327,6 +11327,302 @@ void testZoneWalkFieldBridgeResumeDropsEdgesAndPreservesAlpha144Hz() {
     CHECK(rResume.frame.interpolationAlpha < 1.0);
 }
 
+void testShellHostShutdownPersistRefusesWhenDisabledOrEmptyPath() {
+    using namespace pp::app;
+
+    const std::filesystem::path tmpPath =
+        std::filesystem::temp_directory_path() / "pp_app_shell_shutdown_persist_guard.ini";
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    // Seed baseline INI file.
+    AppSettings baseline{};
+    baseline.display.width = 1280;
+    baseline.display.height = 720;
+    baseline.display.refreshHz = 60;
+    baseline.display.verticalFovDegrees = 60.0;
+    baseline.sensitivity.mouseYawDegPerCount = 0.05f;
+    CHECK(saveAppSettingsFile(tmpPath.string(), baseline));
+
+    const std::string iniStr = tmpPath.string();
+
+    // 1. persistSettings=false refuses to overwrite INI while still exiting cleanly.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--width", "2560",
+            "--height", "1440",
+            "--refresh", "240",
+            "--fps-cap", "165",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 13, argv);
+        CHECK(res.ok && !res.exitEarly && res.loadedSettings);
+        CHECK(host.startup.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(host.startup.effectiveFpsCap == 165);
+        CHECK(host.controller.shell().display().width == 2560);
+        CHECK(host.controller.shell().display().height == 1440);
+        CHECK(host.controller.shell().display().refreshHz == 240);
+
+        CHECK(shutdownShellHost(host, false));
+        CHECK(host.controller.shell().router().isExiting());
+
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(iniStr, reloaded).ok);
+        CHECK(reloaded.display.width == 1280);
+        CHECK(reloaded.display.height == 720);
+        CHECK(reloaded.display.refreshHz == 60);
+        CHECK(approxEq(reloaded.sensitivity.mouseYawDegPerCount, 0.05, 1e-5));
+    }
+
+    // 2. Empty settings path with persistSettings=true returns true without touching tmpPath.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "controller_couch",
+            "--fps-cap", "60",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 6, argv);
+        CHECK(res.ok && !res.exitEarly && !res.loadedSettings);
+        CHECK(host.startup.settingsPath.empty());
+        CHECK(host.startup.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(host.startup.effectiveFpsCap == 60);
+
+        CHECK(shutdownShellHost(host, true));
+        CHECK(host.controller.shell().router().isExiting());
+
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(iniStr, reloaded).ok);
+        CHECK(reloaded.display.width == 1280);
+        CHECK(reloaded.display.height == 720);
+    }
+
+    // 3. persistSettings=true with valid path persists CLI preset and display overrides.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--width", "2560",
+            "--height", "1440",
+            "--refresh", "240",
+            "--fps-cap", "165",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 13, argv);
+        CHECK(res.ok && !res.exitEarly && res.loadedSettings);
+
+        const float expectedYaw =
+            buildShellSettingsPreset(ShellSettingsPreset::HighRefreshCompetitive, baseline)
+                .sensitivity.mouseYawDegPerCount;
+
+        CHECK(shutdownShellHost(host, true));
+        CHECK(host.controller.shell().router().isExiting());
+
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(iniStr, reloaded).ok);
+        CHECK(reloaded.display.width == 2560);
+        CHECK(reloaded.display.height == 1440);
+        CHECK(reloaded.display.refreshHz == 240);
+        CHECK(approxEq(reloaded.sensitivity.mouseYawDegPerCount, expectedYaw, 1e-5));
+    }
+
+    std::filesystem::remove(tmpPath, ec);
+}
+
+void testAudioCueFullLifecycleOrderingWithIdleHolds() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_lifecycle_01";
+    entry.selection.title = "Cue Lifecycle Hunt";
+    entry.selection.zoneFile = "flat.z";
+    entry.selection.missionIndex = 0;
+    driver.controller().setCatalog({entry});
+
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(64);
+    tracker.reset(driver);
+
+    const auto noop = [](double, const FrameInputSnapshot&) {};
+    const auto holdIdle = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+            const auto cues = tracker.collectAndRecord(driver, step);
+            CHECK(cues.empty());
+        }
+    };
+
+    // MainMenu idle hold emits zero cues.
+    holdIdle(3);
+
+    // MainMenu -> ContractBriefing.
+    CHECK(driver.controller().selectCatalogContractById("cue_lifecycle_01"));
+    driver.controller().syncAfterExternalTransition();
+    {
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(cues.size() == 1);
+        CHECK(cues[0].id == ShellAudioCueId::StateEnterBriefing);
+    }
+    holdIdle(3);
+
+    // ContractBriefing -> Loading (auto-starts ZoneGeometry stage).
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    {
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(cues.size() == 2);
+        CHECK(cues[0].id == ShellAudioCueId::StateEnterLoading);
+        CHECK(cues[1].id == ShellAudioCueId::LoadStageAdvanced);
+    }
+    holdIdle(2);
+
+    // Loading -> LiveHunt.
+    CHECK(driver.completeLoad());
+    {
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(cues.size() == 2);
+        CHECK(cues[0].id == ShellAudioCueId::StateEnterLiveHunt);
+        CHECK(cues[1].id == ShellAudioCueId::LoadCompleted);
+    }
+    holdIdle(4);
+
+    // LiveHunt -> PauseMenu via Escape.
+    {
+        RawFrameInput esc{};
+        esc.focused = true;
+        esc.setKey(AppKey::Escape, true);
+        const auto step = driver.advanceFrame(1.0 / 60.0, esc, noop);
+        const auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(cues.size() == 1);
+        CHECK(cues[0].id == ShellAudioCueId::StateEnterPauseMenu);
+    }
+    holdIdle(3);
+
+    // PauseMenu -> TrophySummary.
+    pp::HuntSummary summary{};
+    summary.missionName = "Cue Lifecycle Hunt";
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    {
+        const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto cues = tracker.collectAndRecord(driver, step);
+        CHECK(cues.size() == 1);
+        CHECK(cues[0].id == ShellAudioCueId::StateEnterTrophySummary);
+    }
+    holdIdle(3);
+
+    CHECK(formatShellAudioCueHistory(tracker.history(), false) ==
+          "StateEnterBriefing -> StateEnterLoading -> LoadStageAdvanced -> "
+          "StateEnterLiveHunt -> LoadCompleted -> StateEnterPauseMenu -> "
+          "StateEnterTrophySummary");
+}
+
+void testSettingsRebindConflictClearingHudAndRevertLifecycle() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_rebind_01";
+    entry.selection.title = "HUD Rebind Test";
+    entry.selection.zoneFile = "flat.z";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractById("hud_rebind_01"));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    const auto findRow = [](const SettingsMenuModel& model, AppAction action) -> SettingsActionRow {
+        for (const auto& row : model.actionRows()) {
+            if (row.action == action) {
+                return row;
+            }
+        }
+        return SettingsActionRow{};
+    };
+
+    const ShellHudViewState liveBefore =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveBefore.weaponSlotBarText.find("1") != std::string::npos);
+    CHECK(liveBefore.weaponSlotBarText.find("2") != std::string::npos);
+    const std::string livePromptBefore = liveBefore.promptBarText;
+    const std::string liveSlotBarBefore = liveBefore.weaponSlotBarText;
+
+    // Enter PauseMenu and open settings overlay.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+
+    // 1. Rebind with conflict (key + mouse) updates working copy & HUD diff/footer immediately,
+    //    while committed promptBarText remains unchanged before apply().
+    const RebindResult keyConflict =
+        driver.settingsModel().rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2, false);
+    CHECK(keyConflict.ok);
+    CHECK(!keyConflict.conflicts.empty());
+    CHECK(keyConflict.conflicts[0].action == AppAction::Slot2);
+    CHECK(findRow(driver.settingsModel(), AppAction::Slot1).binding.primaryKey == AppKey::Digit2);
+    CHECK(findRow(driver.settingsModel(), AppAction::Slot2).binding.primaryKey == AppKey::None);
+
+    const RebindResult mouseConflict =
+        driver.settingsModel().rebindMouseWithReport(AppAction::SecondaryAim, AppMouseBtn::Left);
+    CHECK(mouseConflict.ok);
+    CHECK(!mouseConflict.conflicts.empty());
+    CHECK(mouseConflict.conflicts[0].action == AppAction::PrimaryFire);
+    CHECK(findRow(driver.settingsModel(), AppAction::SecondaryAim).binding.mouse == AppMouseBtn::Left);
+    CHECK(findRow(driver.settingsModel(), AppAction::PrimaryFire).binding.mouse == AppMouseBtn::None);
+
+    const ShellHudViewState pauseDirty =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(pauseDirty.settingsOpen);
+    CHECK(pauseDirty.settingsDirty);
+    CHECK(!pauseDirty.settingsDiffSummary.empty());
+    CHECK(pauseDirty.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+    // 2. Revert clears dirty state and restores both conflicting pairs cleanly.
+    driver.revertSettings();
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(findRow(driver.settingsModel(), AppAction::Slot1).binding.primaryKey == AppKey::Digit1);
+    CHECK(findRow(driver.settingsModel(), AppAction::Slot2).binding.primaryKey == AppKey::Digit2);
+    CHECK(findRow(driver.settingsModel(), AppAction::PrimaryFire).binding.mouse == AppMouseBtn::Left);
+    CHECK(findRow(driver.settingsModel(), AppAction::SecondaryAim).binding.mouse == AppMouseBtn::Right);
+
+    const ShellHudViewState pauseReverted =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(!pauseReverted.settingsDirty);
+    CHECK(pauseReverted.settingsDiffSummary.empty());
+
+    // 3. Rebind again, apply(), resume to LiveHunt, and confirm promptBarText and weaponSlotBarText update.
+    const RebindResult slotRebind =
+        driver.settingsModel().rebindKeyWithReport(AppAction::Slot1, AppKey::Digit2, false);
+    CHECK(slotRebind.ok);
+    const RebindResult reloadRebind =
+        driver.settingsModel().rebindKeyWithReport(AppAction::Reload, AppKey::F, false);
+    CHECK(reloadRebind.ok);
+    CHECK(driver.applySettings());
+    CHECK(!driver.settingsModel().isDirty());
+
+    driver.controller().closeSettings();
+    CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+
+    const ShellHudViewState liveAfter =
+        buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveAfter.state == AppState::LiveHunt);
+    CHECK(liveAfter.promptBarText != livePromptBefore);
+    CHECK(liveAfter.promptBarText.find("F") != std::string::npos);
+    CHECK(liveAfter.weaponSlotBarText != liveSlotBarBefore);
+    CHECK(liveAfter.weaponSlotBarText.find("2") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -11439,6 +11735,9 @@ int main(int argc, char** argv) {
             testShellHostMalformedAndOutOfRangeIniSanitizedBeforePresetAndCli();
             testWin32PumpHighDpiWheelWithSysKeyAltAcrossKillFocus();
             testZoneWalkFieldBridgeResumeDropsEdgesAndPreservesAlpha144Hz();
+            testShellHostShutdownPersistRefusesWhenDisabledOrEmptyPath();
+            testAudioCueFullLifecycleOrderingWithIdleHolds();
+            testSettingsRebindConflictClearingHudAndRevertLifecycle();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5403` (`Run-AppShell.ps1 -Action build -Num 5403`): `Exit=0`, `9.57s`.
-- Full CTest `5404` (`Run-AppShell.ps1 -Action test -Num 5404`): `Exit=0`, `81/81` tests passed (`100%`, `21.48s` elapsed / `21.42s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5408` (`Run-AppShell.ps1 -Action build -Num 5408`): `Exit=0`, `9.71s`.
+- Full CTest `5409` (`Run-AppShell.ps1 -Action test -Num 5409`): `Exit=0`, `81/81` tests passed (`100%`, `22.10s` elapsed / `22.03s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `ShellHostSession` test verifying `shutdownShellHost(session, true)` persists CLI `--preset` and `--fps-cap`/display changes while refusing to overwrite when `persistSettings=false` or path is empty.
-2. Add a `ShellAudioCueTracker` + `ShellSessionDriver` test verifying `MainMenu` -> `ContractBriefing` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `TrophySummary` emits exact cue ordering with zero duplicate cues during multi-frame idle holds.
-3. Add a `SettingsMenuModel` + `ShellHudViewState` test verifying `rebind*WithReport` conflict clearing updates `promptBarText` and `weaponSlotBarText` immediately before `apply()` and reverts cleanly on `revert()`.
+1. Add a `ShellHostSession` test verifying invalid `--contract` (missing `--sss` or unknown id) and invalid `--sss` path return `ok=false`, `exitEarly=true`, and still populate valid `startupSummary` diagnostics.
+2. Add a `Win32WindowPump` + `AppShellWin32Host` test verifying `WM_DPICHANGED` with extreme low/high DPI clamps `windowDpiScale()` cleanly within `[0.5, 4.0]` across `WM_SIZE` minimize/restore cycles.
+3. Add a `FieldSessionBridge` test verifying `toFieldWeaponInput` forwards `focused`, `zoomDelta`, and trigger gating accurately across `PauseMenu` focus loss and `LiveHunt` resume at `240 Hz`.
