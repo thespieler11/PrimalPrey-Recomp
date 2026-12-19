@@ -5,6 +5,7 @@
 #include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -112,6 +113,64 @@ inline std::string missionPreviewAssetKey(const ContractEntry& contract) {
 //   0x005F8614  "loading_screen:trophy_bg"
 inline std::string loadingBackgroundAssetKey(bool isTrophyHunt) {
     return isTrophyHunt ? std::string("loading_screen:trophy_bg") : std::string{};
+}
+
+// Authentic loader backdrop texture keys from _local_disasm/strings_gameplay.txt:
+//   0x005F5E8C  "loader:load_trophy"
+//   0x005F5F0C  "loader:load_day"
+//   0x005F5F1C  "loader:load_dawn"
+//   0x005F5F44  "loader:load_night"
+inline std::string_view loaderBackgroundAssetKey(std::string_view timeOfDay,
+                                                 bool isTrophyHunt) noexcept {
+    if (isTrophyHunt) {
+        return "loader:load_trophy";
+    }
+    if (!hasNonWhitespace(timeOfDay)) {
+        return "loader:load_day";
+    }
+    while (!timeOfDay.empty() &&
+           (timeOfDay.front() == ' ' || timeOfDay.front() == '\t')) {
+        timeOfDay.remove_prefix(1);
+    }
+    while (!timeOfDay.empty() &&
+           (timeOfDay.back() == ' ' || timeOfDay.back() == '\t')) {
+        timeOfDay.remove_suffix(1);
+    }
+    auto ieq = [&](std::string_view rhs) noexcept {
+        if (timeOfDay.size() != rhs.size()) return false;
+        for (std::size_t i = 0; i < timeOfDay.size(); ++i) {
+            unsigned char c = static_cast<unsigned char>(timeOfDay[i]);
+            if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+            if (static_cast<char>(c) != rhs[i]) return false;
+        }
+        return true;
+    };
+    if (ieq("day")) return "loader:load_day";
+    if (ieq("dawn") || ieq("dusk")) return "loader:load_dawn";
+    if (ieq("night")) return "loader:load_night";
+
+    // Handle zero-padded or 1-2 digit HH:MM time-of-day strings from CareerCatalog.
+    const std::size_t colon = timeOfDay.find(':');
+    if (colon != std::string_view::npos && colon >= 1u && colon <= 2u) {
+        int hour = 0;
+        for (std::size_t i = 0; i < colon; ++i) {
+            const char c = timeOfDay[i];
+            if (c < '0' || c > '9') return {};
+            hour = hour * 10 + (c - '0');
+        }
+        const std::string_view minPart = timeOfDay.substr(colon + 1u);
+        if (minPart.size() == 2u &&
+            minPart[0] >= '0' && minPart[0] <= '9' &&
+            minPart[1] >= '0' && minPart[1] <= '9') {
+            const int minute = (minPart[0] - '0') * 10 + (minPart[1] - '0');
+            if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+                if (hour <= 4 || hour >= 20) return "loader:load_night";
+                if (hour <= 7 || hour >= 18) return "loader:load_dawn";
+                return "loader:load_day";
+            }
+        }
+    }
+    return {};
 }
 
 // Authentic loading screen tip key format from _local_disasm/strings_gameplay.txt:
@@ -294,6 +353,55 @@ inline constexpr std::string_view kControlBinocularsLabel = "Binoculars";
 inline constexpr std::string_view kControlThermalOpticsLabel = "Thermal Optics";
 inline constexpr std::string_view kControlDinoBaitLabel = "Dino Bait";
 inline constexpr std::string_view kControlMissionRecapLabel = "Mission Re-Cap";
+
+// Authentic console/keybind command strings paired with the control labels above
+// from _local_disasm/strings_gameplay.txt:
+//   0x005FA1B0  "reload"
+//   0x005FA1F4  "crouch"
+//   0x005FA1FC  "set weapon TSU"        (also 0x005F749C)
+//   0x005FA20C  "set weapon callbox"    (also 0x005F74AC)
+//   0x005FA220  "set weapon StasisMine" (also 0x005F74C0)
+//   0x005FA238  "usebinoculars"
+//   0x005FA248  "usenightvision"
+//   0x005FA258  "usethermal"
+//   0x005FA264  "set weapon bait"       (also 0x005F7504)
+//   0x005FA274  "showmission"           (also 0x005F7514)
+inline constexpr std::string_view kControlReloadCmd = "reload";
+inline constexpr std::string_view kControlCrouchCmd = "crouch";
+inline constexpr std::string_view kControlCollectDinoCmd = "set weapon TSU";
+inline constexpr std::string_view kControlCallboxCmd = "set weapon callbox";
+inline constexpr std::string_view kControlStasisMineCmd = "set weapon StasisMine";
+inline constexpr std::string_view kControlBinocularsCmd = "usebinoculars";
+inline constexpr std::string_view kControlNightVisionCmd = "usenightvision";
+inline constexpr std::string_view kControlThermalOpticsCmd = "usethermal";
+inline constexpr std::string_view kControlDinoBaitCmd = "set weapon bait";
+inline constexpr std::string_view kControlMissionRecapCmd = "showmission";
+
+struct ControlBindingEntry {
+    std::string_view label;
+    std::string_view command;
+};
+
+inline constexpr std::array<ControlBindingEntry, 9> kDefaultControlBindings = {{
+    {kControlReloadWeaponLabel, kControlReloadCmd},
+    {kControlCrouchLabel, kControlCrouchCmd},
+    {kControlCollectDinoLabel, kControlCollectDinoCmd},
+    {kControlStasisMineLabel, kControlStasisMineCmd},
+    {kControlBinocularsLabel, kControlBinocularsCmd},
+    {kControlThermalOpticsLabel, kControlThermalOpticsCmd},
+    {kControlDinoBaitLabel, kControlDinoBaitCmd},
+    {kControlMissionRecapLabel, kControlMissionRecapCmd},
+    {"Night Vision Binoculars", kControlNightVisionCmd},
+}};
+
+inline constexpr std::string_view findControlCommand(std::string_view label) noexcept {
+    for (const auto& entry : kDefaultControlBindings) {
+        if (entry.label == label) {
+            return entry.command;
+        }
+    }
+    return {};
+}
 
 inline std::string_view contractRowTooltip(const ContractEntry& contract) noexcept {
     if (contract.isRandom) {

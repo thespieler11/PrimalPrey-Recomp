@@ -6678,6 +6678,90 @@ void testControlLabelsMissionLabelAndInspectSpeciesShortcut() {
                 "inspect_species: valid species traced exactly once");
 }
 
+void testLoaderBackgroundKeysAndControlBindingCommands() {
+    using namespace pp::ui;
+
+    // Trophy hunt always overrides time-of-day backdrop.
+    pp::require(loaderBackgroundAssetKey("day", true) == "loader:load_trophy",
+                "loader key: trophy hunt overrides day");
+    pp::require(loaderBackgroundAssetKey("night", true) == "loader:load_trophy",
+                "loader key: trophy hunt overrides night");
+    pp::require(loaderBackgroundAssetKey("", true) == "loader:load_trophy",
+                "loader key: trophy hunt overrides empty");
+
+    // Named time-of-day strings (case-insensitive + trimmed).
+    pp::require(loaderBackgroundAssetKey("", false) == "loader:load_day",
+                "loader key: empty defaults to day");
+    pp::require(loaderBackgroundAssetKey("   \t  ", false) == "loader:load_day",
+                "loader key: whitespace defaults to day");
+    pp::require(loaderBackgroundAssetKey("day", false) == "loader:load_day",
+                "loader key: day");
+    pp::require(loaderBackgroundAssetKey(" DAY ", false) == "loader:load_day",
+                "loader key: uppercase trimmed DAY");
+    pp::require(loaderBackgroundAssetKey("dawn", false) == "loader:load_dawn",
+                "loader key: dawn");
+    pp::require(loaderBackgroundAssetKey("Dusk", false) == "loader:load_dawn",
+                "loader key: dusk maps to dawn");
+    pp::require(loaderBackgroundAssetKey("NIGHT", false) == "loader:load_night",
+                "loader key: night");
+
+    // HH:MM time-of-day ranges from CareerCatalog.
+    pp::require(loaderBackgroundAssetKey("00:00", false) == "loader:load_night",
+                "loader key: 00:00 is night");
+    pp::require(loaderBackgroundAssetKey("04:59", false) == "loader:load_night",
+                "loader key: 04:59 is night");
+    pp::require(loaderBackgroundAssetKey("05:00", false) == "loader:load_dawn",
+                "loader key: 05:00 is dawn");
+    pp::require(loaderBackgroundAssetKey("7:59", false) == "loader:load_dawn",
+                "loader key: 7:59 is dawn");
+    pp::require(loaderBackgroundAssetKey("08:00", false) == "loader:load_day",
+                "loader key: 08:00 is day");
+    pp::require(loaderBackgroundAssetKey("17:59", false) == "loader:load_day",
+                "loader key: 17:59 is day");
+    pp::require(loaderBackgroundAssetKey("18:00", false) == "loader:load_dawn",
+                "loader key: 18:00 is dawn");
+    pp::require(loaderBackgroundAssetKey("19:59", false) == "loader:load_dawn",
+                "loader key: 19:59 is dawn");
+    pp::require(loaderBackgroundAssetKey("20:00", false) == "loader:load_night",
+                "loader key: 20:00 is night");
+    pp::require(loaderBackgroundAssetKey("23:59", false) == "loader:load_night",
+                "loader key: 23:59 is night");
+
+    // Invalid time-of-day strings return empty.
+    pp::require(loaderBackgroundAssetKey("24:00", false).empty(),
+                "loader key: invalid hour 24:00");
+    pp::require(loaderBackgroundAssetKey("12:60", false).empty(),
+                "loader key: invalid minute 12:60");
+    pp::require(loaderBackgroundAssetKey("noonish", false).empty(),
+                "loader key: unknown string");
+
+    // Authentic control/keybind console commands (0x005FA1B0-0x005FA274).
+    pp::require(kControlReloadCmd == "reload" &&
+                    kControlCrouchCmd == "crouch" &&
+                    kControlCollectDinoCmd == "set weapon TSU" &&
+                    kControlCallboxCmd == "set weapon callbox" &&
+                    kControlStasisMineCmd == "set weapon StasisMine" &&
+                    kControlBinocularsCmd == "usebinoculars" &&
+                    kControlNightVisionCmd == "usenightvision" &&
+                    kControlThermalOpticsCmd == "usethermal" &&
+                    kControlDinoBaitCmd == "set weapon bait" &&
+                    kControlMissionRecapCmd == "showmission",
+                "control cmds: exact authentic command strings");
+
+    pp::require(kDefaultControlBindings.size() == 9u,
+                "control bindings: expected 9 paired entries");
+    pp::require(findControlCommand(kControlReloadWeaponLabel) == "reload",
+                "control bindings: Reload Weapon -> reload");
+    pp::require(findControlCommand(kControlCollectDinoLabel) == "set weapon TSU",
+                "control bindings: Collect Dinosaur -> set weapon TSU");
+    pp::require(findControlCommand(kControlThermalOpticsLabel) == "usethermal",
+                "control bindings: Thermal Optics -> usethermal");
+    pp::require(findControlCommand(kControlMissionRecapLabel) == "showmission",
+                "control bindings: Mission Re-Cap -> showmission");
+    pp::require(findControlCommand("NonExistent").empty(),
+                "control bindings: missing label returns empty");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6747,6 +6831,7 @@ int main(int argc, char** argv) {
         testRowTooltipsStoreStatsAndLoadLastHunterShortcut();
         testAssetKeysSettingsTipsAndInspectTrophyShortcut();
         testControlLabelsMissionLabelAndInspectSpeciesShortcut();
+        testLoaderBackgroundKeysAndControlBindingCommands();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
