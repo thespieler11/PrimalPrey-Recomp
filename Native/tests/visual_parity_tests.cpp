@@ -8640,6 +8640,47 @@ void testValidateVisualSubmissionSynthetic() {
             check(!(computeSubmissionDigest(oneFlora) == computeSubmissionDigest(oneCel)),
                   "computeSubmissionDigest distinguishes floraInstances vs celestialDraws boundary");
         }
+
+        // Empty pass range with non-zero offset, fog enabled without stock fog,
+        // and culled flora with nonzero alpha or floatingOnWater flag.
+        {
+            VisualDrawSubmission badEmptyOffset = valid;
+            for (std::size_t p = 0; p < kVisualDrawPassCount; ++p) {
+                if (badEmptyOffset.passRanges[p].count == 0u) {
+                    badEmptyOffset.passRanges[p].offset = 1u;
+                    check(validateVisualSubmission(badEmptyOffset)
+                              .has(SubmissionInvariantIssue::PassRangeMismatch),
+                          "validator rejects empty pass range with non-zero offset");
+                    break;
+                }
+            }
+
+            VisualDrawSubmission badFogNoStock = valid;
+            badFogNoStock.uniforms.fog.enabled = true;
+            badFogNoStock.uniforms.fog.hasStockFog = false;
+            check(validateVisualSubmission(badFogNoStock)
+                      .has(SubmissionInvariantIssue::NonFiniteUniform),
+                  "validator rejects fog.enabled without fog.hasStockFog");
+
+            VisualDrawSubmission badCulledAlpha = valid;
+            EvaluatedFloraInstance culledAlpha{};
+            culledAlpha.visible = false;
+            culledAlpha.billboardAlpha = 0.5f;
+            badCulledAlpha.floraInstances.push_back(culledAlpha);
+            check(validateVisualSubmission(badCulledAlpha)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects culled flora with nonzero billboardAlpha");
+
+            VisualDrawSubmission badCulledFloat = valid;
+            EvaluatedFloraInstance culledFloat{};
+            culledFloat.visible = false;
+            culledFloat.billboardAlpha = 0.0f;
+            culledFloat.floatingOnWater = true;
+            badCulledFloat.floraInstances.push_back(culledFloat);
+            check(validateVisualSubmission(badCulledFloat)
+                      .has(SubmissionInvariantIssue::InvalidFloraInstance),
+                  "validator rejects culled flora with floatingOnWater=true");
+        }
     }
     // 12. stepZoneVisualSequence invariant aggregation
     {

@@ -1544,19 +1544,23 @@ struct SubmissionInvariantReport {
         if (r.count != submission.stats.passCounts[p]) {
             report.record(SubmissionInvariantIssue::PassCountMismatch, p);
         }
-        if (r.count > 0u) {
-            if (r.offset != cursor || r.offset > n || r.count > n - r.offset) {
-                report.record(SubmissionInvariantIssue::PassRangeMismatch, r.offset);
+        if (r.count == 0u) {
+            if (r.offset != 0u) {
+                report.record(SubmissionInvariantIssue::PassRangeMismatch, p);
+            }
+            continue;
+        }
+        if (r.offset != cursor || r.offset > n || r.count > n - r.offset) {
+            report.record(SubmissionInvariantIssue::PassRangeMismatch, r.offset);
+            break;
+        }
+        for (std::size_t i = r.offset; i < r.offset + r.count; ++i) {
+            if (static_cast<std::size_t>(submission.sortedItems[i].pass) != p) {
+                report.record(SubmissionInvariantIssue::PassRangeMismatch, i);
                 break;
             }
-            for (std::size_t i = r.offset; i < r.offset + r.count; ++i) {
-                if (static_cast<std::size_t>(submission.sortedItems[i].pass) != p) {
-                    report.record(SubmissionInvariantIssue::PassRangeMismatch, i);
-                    break;
-                }
-            }
-            cursor += r.count;
         }
+        cursor += r.count;
     }
     if (cursor != n) {
         report.record(SubmissionInvariantIssue::PassRangeMismatch, cursor);
@@ -1607,6 +1611,7 @@ struct SubmissionInvariantReport {
                std::isfinite(v[2]) && v[2] >= 0.0f && v[2] <= 1.0f;
     };
     if (u.fog.packedRgb > 0x00FFFFFFu ||
+        (u.fog.enabled && !u.fog.hasStockFog) ||
         !std::isfinite(u.fog.start) ||
         u.fog.start < 0.0f ||
         !std::isfinite(u.fog.end) ||
@@ -1675,6 +1680,7 @@ struct SubmissionInvariantReport {
             !std::isfinite(f.waveBobOffsetRaw) ||
             !std::isfinite(f.windSwayOffset) ||
             !std::isfinite(f.billboardAlpha) || f.billboardAlpha < 0.0f || f.billboardAlpha > 1.0f ||
+            (!f.visible && (f.billboardAlpha != 0.0f || f.floatingOnWater)) ||
             !std::isfinite(f.shorelineFoam) || f.shorelineFoam < 0.0f || f.shorelineFoam > 1.0f) {
             report.record(SubmissionInvariantIssue::InvalidFloraInstance, i);
         }
