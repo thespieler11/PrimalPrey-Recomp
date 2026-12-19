@@ -19155,6 +19155,13 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::HuntBriefing, "expected HuntBriefing screen");
+        const UiDrawList narrowBrief = live.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowBrief.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "HuntBriefing hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
     }
 
     pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
@@ -19298,6 +19305,13 @@ void testLiveMenuEndToEndPlayableLoop() {
     {
         const UiDrawList dl = live.buildDrawList(1280.0f, 720.0f);
         pp::require(dl.screenId == ScreenId::PostHuntSummary, "expected PostHuntSummary draw list");
+        const UiDrawList narrowSummary = live.buildDrawList(640.0f, 480.0f);
+        for (const auto& h : narrowSummary.hitRegions) {
+            pp::require(h.rect.x >= 0.0f && h.rect.y >= 0.0f &&
+                            h.rect.x + h.rect.w <= 640.0f &&
+                            h.rect.y + h.rect.h <= 423.0f,
+                        "PostHuntSummary hit regions must fit cleanly above tooltip/footer at 640x480");
+        }
         const auto* trophyRowHit = dl.findHitById("Allosaurus");
         pp::require(trophyRowHit != nullptr,
                     "PostHuntSummary must emit hit region for Allosaurus trophy row");
@@ -19546,6 +19560,8 @@ void testLiveMenuEndToEndPlayableLoop() {
             }
         }
         if (trophyDetail != nullptr) {
+            pp::require(trophyDetail->rect.y + trophyDetail->rect.h <= 384.0f,
+                        "TrophyRoom detail panel must fit above action buttons at 640x480");
             for (const auto& h : narrowTrophy.hitRegions) {
                 if (h.itemId.rfind("trophy", 0) == 0) {
                     pp::require(h.rect.x + h.rect.w <= trophyDetail->rect.x,
@@ -19573,6 +19589,8 @@ void testLiveMenuEndToEndPlayableLoop() {
             }
         }
         if (dinoDetail != nullptr) {
+            pp::require(dinoDetail->rect.y + dinoDetail->rect.h <= 384.0f,
+                        "Dinopedia detail panel must fit above action buttons at 640x480");
             for (const auto& h : narrowDino.hitRegions) {
                 if (h.rect.y < 360.0f) {
                     pp::require(h.rect.x + h.rect.w <= dinoDetail->rect.x,

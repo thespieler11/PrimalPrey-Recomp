@@ -1625,7 +1625,8 @@ void LiveMenuIntegration::emitHuntBriefingPrimitives(UiDrawList& dl) const {
     const float px = (dl.viewportW - pw) * 0.5f;
     const float py = 100.0f;
     const float estContentH = 62.0f + static_cast<float>(vm.summaryLines.size()) * 26.0f + 80.0f;
-    const float ph = std::max(380.0f, std::min(estContentH, dl.viewportH - py - 68.0f));
+    const float maxPh = std::max(180.0f, dl.viewportH - py - 68.0f);
+    const float ph = std::min(std::max(380.0f, estContentH), maxPh);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
     pushText(dl, {px + 24.0f, py + 20.0f, pw - 48.0f, 28.0f}, vm.title, kAccentGold, 20.0f);
 
@@ -1764,7 +1765,8 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
     const float py = 96.0f;
     const float estContentH = 24.0f + static_cast<float>(vm.summaryLines.size()) * 26.0f +
                               static_cast<float>(vm.rows.size()) * 46.0f + 78.0f;
-    const float ph = std::max(400.0f, std::min(estContentH, dl.viewportH - py - 68.0f));
+    const float maxPh = std::max(180.0f, dl.viewportH - py - 68.0f);
+    const float ph = std::min(std::max(400.0f, estContentH), maxPh);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
 
     float bx = px + 24.0f;
@@ -1879,10 +1881,10 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
 
     if (inspectedTrophy_.has_value()) {
         const float thumbH = inspectedTrophy_->signAssetKey.empty() ? 0.0f : 84.0f;
-        const float detailH = std::max(
-            240.0f,
-            std::min(dl.viewportH - startY - 112.0f,
-                     56.0f + thumbH + static_cast<float>(inspectedTrophy_->detailLines.size()) * 22.0f + 16.0f));
+        const float maxDetailH = std::max(160.0f, dl.viewportH - startY - 112.0f);
+        const float desiredDetailH =
+            std::max(240.0f, 56.0f + thumbH + static_cast<float>(inspectedTrophy_->detailLines.size()) * 22.0f + 16.0f);
+        const float detailH = std::min(desiredDetailH, maxDetailH);
         const UiRect detail{dl.viewportW - detailW - 40.0f, startY, detailW, detailH};
         pushRect(dl, detail, kPanelBg, kAccentGold, false, false, false, false, "trophy_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
@@ -1982,9 +1984,9 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     if (inspectedSpecies_.has_value()) {
         const std::string previewKey = dinopediaPreviewAssetKey(inspectedSpecies_->speciesName);
         const float thumbH = previewKey.empty() ? 0.0f : 84.0f;
-        const float detailH = std::max(
-            260.0f,
-            std::min(dl.viewportH - startY - 112.0f, 204.0f + thumbH));
+        const float maxDetailH = std::max(160.0f, dl.viewportH - startY - 112.0f);
+        const float desiredDetailH = std::max(260.0f, 204.0f + thumbH);
+        const float detailH = std::min(desiredDetailH, maxDetailH);
         const UiRect detail{dl.viewportW - detailW - 40.0f, startY, detailW, detailH};
         pushRect(dl, detail, kPanelBg, kAccentAmber, false, false, false, false, "dino_detail");
         pushText(dl, {detail.x + 16.0f, detail.y + 14.0f, detail.w - 32.0f, 24.0f},
@@ -1993,19 +1995,25 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                   inspectedSpecies_->isCarnivore ? "Carnivore" : "Herbivore",
                   UiColor{54, 46, 40, 240}, kAccentAmber, "dino_detail_diet");
         float dy = detail.y + 74.0f;
-        if (!previewKey.empty()) {
+        if (!previewKey.empty() && dy + 76.0f <= detail.y + detail.h - 10.0f) {
             pushImage(dl, {detail.x + 16.0f, dy, 76.0f, 76.0f}, previewKey, "dino_detail_image");
             dy += thumbH;
         }
-        if (!inspectedSpecies_->description.empty()) {
-            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 56.0f},
+        if (!inspectedSpecies_->description.empty() && dy + 18.0f <= detail.y + detail.h - 10.0f) {
+            const float descH = std::min(56.0f, std::max(18.0f, detail.y + detail.h - 10.0f - dy));
+            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, descH},
                      inspectedSpecies_->description, kTextPrimary, 12.0f);
-            dy += 62.0f;
+            dy += descH + 6.0f;
         }
-        pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
-                 "Legs: " + std::to_string(inspectedSpecies_->numLegs), kTextSecondary, 12.0f);
-        pushText(dl, {detail.x + 16.0f, dy + 22.0f, detail.w - 32.0f, 18.0f},
-                 "Run speed: " + std::to_string(inspectedSpecies_->runSpeed), kTextSecondary, 12.0f);
+        if (dy + 18.0f <= detail.y + detail.h - 10.0f) {
+            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
+                     "Legs: " + std::to_string(inspectedSpecies_->numLegs), kTextSecondary, 12.0f);
+            dy += 22.0f;
+        }
+        if (dy + 18.0f <= detail.y + detail.h - 10.0f) {
+            pushText(dl, {detail.x + 16.0f, dy, detail.w - 32.0f, 18.0f},
+                     "Run speed: " + std::to_string(inspectedSpecies_->runSpeed), kTextSecondary, 12.0f);
+        }
     }
 
     int navIdx = static_cast<int>(vm.rows.size());
