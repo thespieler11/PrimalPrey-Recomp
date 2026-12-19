@@ -479,6 +479,108 @@ object WeatherElementRain:WeatherElement
     const double nightLuma = measureAverageLuma();
     check(dayLuma > nightLuma + 20.0,
           "TOD fog/sky transition lowers rendered D3D11 luminance from day to night");
+
+    // -------------------------------------------------------------------------
+    // Transient FX & Celestial Billboard D3D11 WARP smoke verification
+    // -------------------------------------------------------------------------
+    {
+        TextureRef fxTex{};
+        fxTex.id = 3u;
+        fxTex.bound = true;
+        fxTex.name = "fx_white";
+        const std::array<float, 3> camPos{0.0f, 0.0f, 0.0f};
+        const std::array<float, 3> camRight{1.0f, 0.0f, 0.0f};
+        const std::array<float, 3> camUp{0.0f, 1.0f, 0.0f};
+
+        TransientVisualFx muzzle{};
+        muzzle.kind = TransientFxKind::MuzzleFlash;
+        muzzle.assetStem = "flash_rifle";
+        muzzle.position = {0.0f, 0.0f, 0.4f};
+        muzzle.scale = 0.6f;
+        muzzle.initialLifeSec = 0.08f;
+        muzzle.remainingLifeSec = 0.06f;
+
+        TransientVisualFx rail{};
+        rail.kind = TransientFxKind::RailTrail;
+        rail.assetStem = "rail_trail0000";
+        rail.position = {0.2f, 0.1f, 0.5f};
+        rail.scale = 0.4f;
+        rail.initialLifeSec = 1.1f;
+        rail.remainingLifeSec = 0.9f;
+
+        TransientVisualFx dust{};
+        dust.kind = TransientFxKind::ImpactParticle;
+        dust.assetStem = "Dirt";
+        dust.position = {-0.25f, -0.1f, 0.5f};
+        dust.scale = 0.35f;
+        dust.initialLifeSec = 0.5f;
+        dust.remainingLifeSec = 0.4f;
+
+        TransientVisualFx footprint{};
+        footprint.kind = TransientFxKind::FootprintDecal;
+        footprint.assetStem = "footprint_t_rex";
+        footprint.position = {0.0f, -0.3f, 0.5f};
+        footprint.yawRad = 0.3f;
+        footprint.scale = 0.5f;
+        footprint.initialLifeSec = 10.0f;
+        footprint.remainingLifeSec = 9.0f;
+
+        DrawBatch fxTestBatch{};
+        check(buildTransientFxBatch(muzzle, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "buildTransientFxBatch emitted muzzle flash quad");
+        check(isUnfoggedTransientFxKind(muzzle.kind) && isAdditiveTransientFxKind(muzzle.kind),
+              "muzzle flash is unfogged and additive");
+        check(buildTransientFxBatch(footprint, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "buildTransientFxBatch emitted horizontal footprint quad");
+        check(std::fabs(fxTestBatch.vertices[0].position.y - fxTestBatch.vertices[2].position.y) < 1e-5f,
+              "footprint decal lies horizontally on XZ plane");
+        check(!isUnfoggedTransientFxKind(footprint.kind) && !isAdditiveTransientFxKind(footprint.kind),
+              "footprint decal is fogged and standard-blended");
+
+        // Expired FX produces no batch
+        TransientVisualFx expired = muzzle;
+        expired.remainingLifeSec = 0.0f;
+        check(!buildTransientFxBatch(expired, identityMatrix(), camRight, camUp, fxTex, fxTestBatch),
+              "expired transient FX emits no batch");
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, muzzle, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame muzzle succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, rail, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame rail trail succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, dust, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame dust impact succeeded");
+        hr = submitTransientFxWithVisualFrame(
+            submitter, target, nightBind, footprint, identityMatrix(), camRight, camUp, fxTex, whiteSrv.get());
+        check(SUCCEEDED(hr), "submitTransientFxWithVisualFrame footprint succeeded");
+        const double fxLuma = measureAverageLuma();
+        check(fxLuma > 1.0, "transient FX WARP submission produced non-zero pixels");
+
+        CelestialObjectDrawDesc sunDesc{};
+        sunDesc.type = CelestialObjectType::Sun;
+        sunDesc.textureStem = "Sun";
+        sunDesc.direction = {0.0f, 0.0f, 1.0f};
+        sunDesc.elevationRad = 0.7f;
+        sunDesc.opacity = 1.0f;
+
+        DrawBatch sunBatch{};
+        check(buildCelestialBillboardBatch(
+                  sunDesc, camPos, camRight, camUp, identityMatrix(), fxTex, 0.5f, 0.25f, sunBatch),
+              "buildCelestialBillboardBatch emitted sun quad");
+
+        context->ClearRenderTargetView(rtv.get(), clearColor);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.f, 0u);
+        hr = submitCelestialWithVisualFrame(
+            submitter, target, nightBind, sunDesc, camPos, camRight, camUp, identityMatrix(),
+            fxTex, whiteSrv.get(), 0.5f, 0.25f);
+        check(SUCCEEDED(hr), "submitCelestialWithVisualFrame sun succeeded");
+        const double sunLuma = measureAverageLuma();
+        check(sunLuma > 1.0, "celestial sun billboard WARP submission produced non-zero pixels");
+    }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
         std::fflush(stderr);

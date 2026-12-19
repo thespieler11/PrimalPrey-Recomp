@@ -289,4 +289,225 @@ inline HRESULT submitWeatherParticlesWithVisualFrame(
     return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
 }
 
+// Returns true when a TransientFxKind stays crisp through storm fog (no_fog).
+[[nodiscard]] inline bool isUnfoggedTransientFxKind(TransientFxKind kind) noexcept {
+    switch (kind) {
+    case TransientFxKind::MuzzleFlash:
+    case TransientFxKind::RailTrail:
+    case TransientFxKind::SpecialArc:
+    case TransientFxKind::StasisField:
+    case TransientFxKind::LensFlare:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Returns true when a TransientFxKind uses additive (One/One) blending.
+[[nodiscard]] inline bool isAdditiveTransientFxKind(TransientFxKind kind) noexcept {
+    switch (kind) {
+    case TransientFxKind::MuzzleFlash:
+    case TransientFxKind::RailTrail:
+    case TransientFxKind::SpecialArc:
+    case TransientFxKind::StasisField:
+    case TransientFxKind::LensFlare:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Builds an indexed quad DrawBatch for a single TransientVisualFx entry.
+// Horizontal decals/footprints/ripples/shadows lie on the XZ plane; particles,
+// muzzle flashes, rail beams, arcs, and flares orient toward the camera basis.
+// Returns false if the FX is expired or has non-positive scale.
+[[nodiscard]] inline bool buildTransientFxBatch(
+    const TransientVisualFx& fx,
+    const pp::Matrix& viewProjection,
+    const std::array<float, 3>& cameraRight,
+    const std::array<float, 3>& cameraUp,
+    const pp::TextureRef& texture,
+    pp::DrawBatch& outBatch) {
+    outBatch = pp::DrawBatch{};
+    if (!fx.isAlive()) {
+        return false;
+    }
+    const float halfSize = (std::isfinite(fx.scale) && fx.scale > 0.0f) ? (fx.scale * 0.5f) : 0.0f;
+    if (halfSize <= 0.0001f) {
+        return false;
+    }
+    const float alphaF = std::clamp(fx.opacity(), 0.0f, 1.0f);
+    const auto alphaByte = static_cast<std::uint8_t>(std::lround(alphaF * 255.0f));
+    if (alphaByte == 0u) {
+        return false;
+    }
+
+    std::array<std::uint8_t, 3> rgb{255u, 255u, 255u};
+    switch (fx.kind) {
+    case TransientFxKind::MuzzleFlash:
+        rgb = {255u, 224u, 150u};
+        break;
+    case TransientFxKind::RailTrail:
+        rgb = {150u, 220u, 255u};
+        break;
+    case TransientFxKind::SpecialArc:
+    case TransientFxKind::StasisField:
+        rgb = {120u, 200u, 255u};
+        break;
+    case TransientFxKind::GroundShadow:
+        rgb = {24u, 24u, 28u};
+        break;
+    default:
+        break;
+    }
+
+    const bool horizontal =
+        fx.kind == TransientFxKind::FootprintDecal ||
+        fx.kind == TransientFxKind::WaterRipple ||
+        fx.kind == TransientFxKind::GroundShadow ||
+        fx.kind == TransientFxKind::ImpactDecal;
+
+    std::array<float, 3> axisU{};
+    std::array<float, 3> axisV{};
+    if (horizontal) {
+        const float cy = std::cos(fx.yawRad);
+        const float sy = std::sin(fx.yawRad);
+        axisU = {cy * halfSize, 0.0f, -sy * halfSize};
+        axisV = {sy * halfSize, 0.0f, cy * halfSize};
+    } else {
+        axisU = {cameraRight[0] * halfSize, cameraRight[1] * halfSize, cameraRight[2] * halfSize};
+        axisV = {cameraUp[0] * halfSize, cameraUp[1] * halfSize, cameraUp[2] * halfSize};
+    }
+
+    const auto& c = fx.position;
+    outBatch.source = pp::BatchSourceKind::Custom;
+    outBatch.texture = texture;
+    outBatch.world = pp::identityMatrix();
+    outBatch.viewProjection = viewProjection;
+    outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+    outBatch.state.depth = pp::DepthMode::ReadOnly;
+    outBatch.state.cull = pp::CullMode::None;
+    outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+    outBatch.vertices = {
+        pp::SceneVertex{{c[0] - axisU[0] - axisV[0], c[1] - axisU[1] - axisV[1], c[2] - axisU[2] - axisV[2]}, 0.0f, 1.0f, rgb, alphaByte},
+        pp::SceneVertex{{c[0] + axisU[0] - axisV[0], c[1] + axisU[1] - axisV[1], c[2] + axisU[2] - axisV[2]}, 1.0f, 1.0f, rgb, alphaByte},
+        pp::SceneVertex{{c[0] + axisU[0] + axisV[0], c[1] + axisU[1] + axisV[1], c[2] + axisU[2] + axisV[2]}, 1.0f, 0.0f, rgb, alphaByte},
+        pp::SceneVertex{{c[0] - axisU[0] + axisV[0], c[1] - axisU[1] + axisV[1], c[2] - axisU[2] + axisV[2]}, 0.0f, 0.0f, rgb, alphaByte},
+    };
+    outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return true;
+}
+
+// Submits a single TransientVisualFx through ProductionD3D11Submitter with
+// kind-appropriate fog bypass (no_fog for flashes/beams/arcs/flares) and blending.
+inline HRESULT submitTransientFxWithVisualFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const D3D11VisualFrameBinding& binding,
+    const TransientVisualFx& fx,
+    const pp::Matrix& viewProjection,
+    const std::array<float, 3>& cameraRight,
+    const std::array<float, 3>& cameraUp,
+    const pp::TextureRef& texture,
+    ID3D11ShaderResourceView* textureSrv) noexcept {
+    pp::DrawBatch batch{};
+    if (!buildTransientFxBatch(fx, viewProjection, cameraRight, cameraUp, texture, batch)) {
+        return S_OK;
+    }
+    const bool fogEnabled = !isUnfoggedTransientFxKind(fx.kind);
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, fogEnabled);
+    const pp::d3d11::BlendMode blendMode = isAdditiveTransientFxKind(fx.kind)
+                                               ? pp::d3d11::BlendMode::Additive
+                                               : pp::d3d11::BlendMode::Standard;
+    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    return submitter.submitBatch(clampedTarget, batch, textureSrv, blendMode);
+}
+
+// Builds a camera-facing billboard DrawBatch for a visible CelestialObjectDrawDesc
+// (sun or moon) placed at distanceMeters along desc.direction from cameraPos.
+// Returns false if opacity is zero.
+[[nodiscard]] inline bool buildCelestialBillboardBatch(
+    const CelestialObjectDrawDesc& desc,
+    const std::array<float, 3>& cameraPos,
+    const std::array<float, 3>& cameraRight,
+    const std::array<float, 3>& cameraUp,
+    const pp::Matrix& viewProjection,
+    const pp::TextureRef& texture,
+    float distanceMeters,
+    float halfSizeMeters,
+    pp::DrawBatch& outBatch) {
+    outBatch = pp::DrawBatch{};
+    const float opacity = std::clamp(desc.opacity, 0.0f, 1.0f);
+    const auto alphaByte = static_cast<std::uint8_t>(std::lround(opacity * 255.0f));
+    if (alphaByte == 0u || !std::isfinite(distanceMeters) || distanceMeters <= 0.0f ||
+        !std::isfinite(halfSizeMeters) || halfSizeMeters <= 0.0f) {
+        return false;
+    }
+
+    const std::array<float, 3> center{
+        cameraPos[0] + desc.direction[0] * distanceMeters,
+        cameraPos[1] + desc.direction[1] * distanceMeters,
+        cameraPos[2] + desc.direction[2] * distanceMeters,
+    };
+    const std::array<float, 3> axisU{
+        cameraRight[0] * halfSizeMeters,
+        cameraRight[1] * halfSizeMeters,
+        cameraRight[2] * halfSizeMeters,
+    };
+    const std::array<float, 3> axisV{
+        cameraUp[0] * halfSizeMeters,
+        cameraUp[1] * halfSizeMeters,
+        cameraUp[2] * halfSizeMeters,
+    };
+    const std::array<std::uint8_t, 3> rgb =
+        (desc.type == CelestialObjectType::Sun)
+            ? std::array<std::uint8_t, 3>{255u, 244u, 214u}
+            : std::array<std::uint8_t, 3>{205u, 220u, 255u};
+
+    outBatch.source = pp::BatchSourceKind::Custom;
+    outBatch.texture = texture;
+    outBatch.world = pp::identityMatrix();
+    outBatch.viewProjection = viewProjection;
+    outBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+    outBatch.state.depth = pp::DepthMode::ReadOnly;
+    outBatch.state.cull = pp::CullMode::None;
+    outBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+    outBatch.vertices = {
+        pp::SceneVertex{{center[0] - axisU[0] - axisV[0], center[1] - axisU[1] - axisV[1], center[2] - axisU[2] - axisV[2]}, 0.0f, 1.0f, rgb, alphaByte},
+        pp::SceneVertex{{center[0] + axisU[0] - axisV[0], center[1] + axisU[1] - axisV[1], center[2] + axisU[2] - axisV[2]}, 1.0f, 1.0f, rgb, alphaByte},
+        pp::SceneVertex{{center[0] + axisU[0] + axisV[0], center[1] + axisU[1] + axisV[1], center[2] + axisU[2] + axisV[2]}, 1.0f, 0.0f, rgb, alphaByte},
+        pp::SceneVertex{{center[0] - axisU[0] + axisV[0], center[1] - axisU[1] + axisV[1], center[2] - axisU[2] + axisV[2]}, 0.0f, 0.0f, rgb, alphaByte},
+    };
+    outBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return true;
+}
+
+// Submits a celestial sun/moon billboard through ProductionD3D11Submitter with no_fog
+// and additive blending so it stays legible against the sky dome.
+inline HRESULT submitCelestialWithVisualFrame(
+    pp::d3d11::ProductionD3D11Submitter& submitter,
+    const pp::d3d11::OffscreenPassTarget& target,
+    const D3D11VisualFrameBinding& binding,
+    const CelestialObjectDrawDesc& desc,
+    const std::array<float, 3>& cameraPos,
+    const std::array<float, 3>& cameraRight,
+    const std::array<float, 3>& cameraUp,
+    const pp::Matrix& viewProjection,
+    const pp::TextureRef& texture,
+    ID3D11ShaderResourceView* textureSrv,
+    float distanceMeters = 90.0f,
+    float halfSizeMeters = 6.0f) noexcept {
+    pp::DrawBatch batch{};
+    if (!buildCelestialBillboardBatch(
+            desc, cameraPos, cameraRight, cameraUp, viewProjection, texture,
+            distanceMeters, halfSizeMeters, batch)) {
+        return S_OK;
+    }
+    binding.applyFogToBatch(batch, /*respectMaterialFog=*/true, /*materialFogEnabled=*/false);
+    const pp::d3d11::OffscreenPassTarget clampedTarget = makeMandatoryFogTarget(target);
+    return submitter.submitBatch(clampedTarget, batch, textureSrv, pp::d3d11::BlendMode::Additive);
+}
+
 } // namespace pp::visuals::d3d11_adapter
