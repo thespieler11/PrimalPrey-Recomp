@@ -19079,8 +19079,16 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(!dl.hitRegions.empty(), "MainMenu must emit hit regions");
     }
 
-    // 2. ProfileSelect -> Create & Select hunter
+    // 2. ProfileSelect -> empty-state hint -> Create & Select hunter
     pp::require(live.openProfileSelect(), "openProfileSelect failed");
+    {
+        const UiDrawList emptyDl = live.buildDrawList(1280.0f, 720.0f);
+        bool sawEmptyHint = false;
+        for (const auto& p : emptyDl.primitives) {
+            if (p.itemId == "profiles_empty_hint") sawEmptyHint = true;
+        }
+        pp::require(sawEmptyHint, "empty ProfileSelect must emit profiles_empty_hint");
+    }
     pp::require(live.createAndSelectProfile("RaptorHunter"), "createAndSelectProfile failed");
     // Give starting credits and weapon so loadout purchase works cleanly
     {
@@ -19149,6 +19157,17 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(dl.screenId == ScreenId::HuntBriefing, "expected HuntBriefing screen");
     }
 
+    pp::require(live.beginHuntLoad(), "beginHuntLoad failed");
+    {
+        const UiDrawList loadDl = live.buildDrawList(1280.0f, 720.0f);
+        pp::require(loadDl.screenId == ScreenId::Loading, "expected Loading screen");
+        bool sawLoadSummary = false;
+        for (const auto& p : loadDl.primitives) {
+            if (p.itemId == "load_summary_line") sawLoadSummary = true;
+        }
+        pp::require(sawLoadSummary, "Loading draw list must emit load_summary_line primitives");
+    }
+
     // Build a default ZoneWalkSampler for FieldRuntime::create
     pp::ZoneWalkSampler sampler{};
 
@@ -19179,6 +19198,15 @@ void testLiveMenuEndToEndPlayableLoop() {
         pp::require(pauseDl.pauseMenuOpen, "PauseMenu draw list must set pauseMenuOpen");
         pp::require(pauseDl.findHitById("resume") != nullptr, "PauseMenu must have resume hit region");
         pp::require(pauseDl.findHitById("settings") != nullptr, "PauseMenu must have settings hit region");
+        pp::require(!pauseDl.activeTooltip.empty(),
+                    "PauseMenu draw list must populate activeTooltip for focused item");
+        bool sawPauseTip = false;
+        for (const auto& p : pauseDl.primitives) {
+            if (p.itemId == "active_tooltip_text" && !p.text.empty()) {
+                sawPauseTip = true;
+            }
+        }
+        pp::require(sawPauseTip, "PauseMenu must emit active_tooltip_text overlay primitive");
     }
 
     pp::require(live.activateItem("settings").handled, "open settings from PauseMenu failed");

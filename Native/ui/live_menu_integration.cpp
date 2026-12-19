@@ -1331,11 +1331,19 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
     const float w = dl.viewportW - 96.0f;
     pushRect(dl, {x, y - 12.0f, w, dl.viewportH - 150.0f}, kPanelBg, kPanelBorder);
 
-    int navIdx = 0;
-    for (const auto& row : vm.rows) {
+    const float rowH = 52.0f;
+    const float rowGap = 8.0f;
+    const float availH = std::max(rowH, dl.viewportH - 126.0f - y);
+    const std::size_t maxRows =
+        static_cast<std::size_t>(std::max(1, static_cast<int>((availH + rowGap) / (rowH + rowGap))));
+    const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
+
+    for (std::size_t i = win.first; i < win.first + win.count; ++i) {
+        const auto& row = vm.rows[i];
+        const int navIdx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
-        const UiRect r{x + 20.0f, y, w - 40.0f, 52.0f};
+        const UiRect r{x + 20.0f, y, w - 40.0f, rowH};
         pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
                  resolveItemBorder(focused, hovered, row.locked),
                  focused, hovered, row.selected, row.locked, row.id, navIdx);
@@ -1348,10 +1356,17 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
                       row.badge, UiColor{42, 62, 52, 240}, kAccentGold, row.id);
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
-        y += 60.0f;
-        ++navIdx;
+        if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
+        y += rowH + rowGap;
     }
 
+    if (vm.rows.empty()) {
+        pushText(dl, {x + 24.0f, y + 12.0f, w - 48.0f, 24.0f},
+                 "No hunter profiles yet. Create a new hunter to begin.",
+                 kTextSecondary, 14.0f, "profiles_empty_hint");
+    }
+
+    int navIdx = static_cast<int>(vm.rows.size());
     float bx = x + 20.0f;
     const float by = dl.viewportH - 110.0f;
     for (const auto& a : vm.actions) {
@@ -1364,6 +1379,7 @@ void LiveMenuIntegration::emitProfileSelectPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 12.0f, r.y + 9.0f, r.w - 24.0f, 20.0f},
                  a.label, a.enabled ? kTextPrimary : kTextMuted, 14.0f, a.id, navIdx);
         pushHitRegion(dl, r, a.id, navIdx, a.enabled);
+        if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         bx += 192.0f;
         ++navIdx;
     }
@@ -1539,12 +1555,22 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
     const ScreenViewModel vm = menu_.buildCurrentView();
     emitChrome(dl, vm.title, vm.backgroundAssetKey);
 
+    const std::size_t maxSummary = std::min<std::size_t>(vm.summaryLines.size(), 4u);
+    const float panelH = 140.0f + static_cast<float>(maxSummary) * 22.0f;
     const float pw = std::min(680.0f, dl.viewportW - 120.0f);
     const float px = (dl.viewportW - pw) * 0.5f;
-    const float py = dl.viewportH * 0.5f - 70.0f;
-    pushRect(dl, {px, py, pw, 140.0f}, kPanelBg, kPanelBorder);
+    const float py = (dl.viewportH - panelH) * 0.5f;
+    pushRect(dl, {px, py, pw, panelH}, kPanelBg, kPanelBorder);
     pushText(dl, {px + 24.0f, py + 22.0f, pw - 48.0f, 26.0f}, vm.title, kTextPrimary, 18.0f);
-    pushSlider(dl, {px + 24.0f, py + 70.0f, pw - 48.0f, 28.0f},
+
+    float ly = py + 54.0f;
+    for (std::size_t i = 0; i < maxSummary; ++i) {
+        pushText(dl, {px + 24.0f, ly, pw - 48.0f, 18.0f},
+                 vm.summaryLines[i], kTextSecondary, 13.0f, "load_summary_line");
+        ly += 22.0f;
+    }
+
+    pushSlider(dl, {px + 24.0f, py + panelH - 54.0f, pw - 48.0f, 28.0f},
                shell_->router().loadProgress(), kAccentGreen, "Loading Zone", false, false, "load_progress");
 }
 
@@ -1567,6 +1593,14 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
     pushText(dl, {px + 24.0f, py + 18.0f, pw - 48.0f, 30.0f}, "PAUSED", kAccentGold, 22.0f, "pause_title");
 
     const auto items = buildNavItemsForCurrentView();
+    auto pauseTooltip = [](std::string_view id) -> std::string_view {
+        if (id == "resume") return "Return to the active hunt.";
+        if (id == "settings") return "Adjust field of view, audio, and gameplay settings.";
+        if (id == "restart_hunt") return "Reload the current mission from the start.";
+        if (id == "main_menu") return "Leave the current hunt and return to the main menu.";
+        if (id == "exit") return "Quit Primal Prey.";
+        return {};
+    };
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
@@ -1578,6 +1612,10 @@ void LiveMenuIntegration::emitPauseMenuPrimitives(UiDrawList& dl) const {
         pushText(dl, {r.x + 14.0f, r.y + 10.0f, r.w - 28.0f, 20.0f},
                  items[i].label, kTextPrimary, 15.0f, items[i].id, idx);
         pushHitRegion(dl, r, items[i].id, idx, items[i].enabled);
+        if (focused) {
+            const std::string_view tip = pauseTooltip(items[i].id);
+            if (!tip.empty()) dl.activeTooltip = std::string(tip);
+        }
     }
 }
 
@@ -1677,6 +1715,11 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
+    if (vm.rows.empty()) {
+        pushText(dl, {startX, startY + 24.0f, gridW, 24.0f},
+                 "No trophies recorded yet.", kTextSecondary, 15.0f, "trophy_empty_hint");
+    }
+
     if (inspectedTrophy_.has_value()) {
         const UiRect detail{dl.viewportW - 332.0f, startY, 292.0f, 280.0f};
         pushRect(dl, detail, kPanelBg, kAccentGold, false, false, false, false, "trophy_detail");
@@ -1753,6 +1796,11 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
         }
         pushHitRegion(dl, r, row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
+    }
+
+    if (vm.rows.empty()) {
+        pushText(dl, {startX, startY + 24.0f, gridW, 24.0f},
+                 "No matching species found.", kTextSecondary, 15.0f, "dino_empty_hint");
     }
 
     if (inspectedSpecies_.has_value()) {
