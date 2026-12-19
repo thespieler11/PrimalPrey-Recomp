@@ -705,8 +705,12 @@ public:
         viewmodelAiming_ = aiming;
         hasViewmodel_ = true;
     }
+    void setAiming(bool aiming) noexcept {
+        viewmodelAiming_ = aiming;
+    }
     void clearViewmodelState() noexcept {
         hasViewmodel_ = false;
+        viewmodelAiming_ = false;
     }
     void setActiveWeaponDisplay(std::string label,
                                 pp::hud::HudAmmoIcon icon = pp::hud::HudAmmoIcon::Bullet) {
@@ -771,6 +775,7 @@ public:
                    : (1.0 / 60.0));
         in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
         in.ammoIcon = activeAmmoIcon_;
+        in.scopeActive = viewmodelAiming_;
         if (ctx.lastTick) {
             const std::vector<FieldActorSyncState> emptyActors;
             const auto& actors = ctx.field ? ctx.field->actors() : emptyActors;

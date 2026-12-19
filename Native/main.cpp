@@ -1477,21 +1477,30 @@ struct LiveGameApp {
                 focused,
                 static_cast<float>(std::clamp(rawDtSeconds, 0.0, config.maxFrameDtSeconds)),
                 nowMs);
-            tickInput.walk = sample.input;
-            tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
-            tickInput.weapon.aimHeld = sample.actions.aimHeld;
-            tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
-            tickInput.weapon.zoomDelta = static_cast<float>(sample.actions.mouseWheelNotches);
-            tickInput.weapon.focused = focused;
+            // Always drain raw mouse deltas above so returning from Menu/Pause
+            // does not snap the camera, but only apply gameplay input while Playing.
+            if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
+                tickInput.walk = sample.input;
+                tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
+                tickInput.weapon.aimHeld = sample.actions.aimHeld;
+                tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
+                tickInput.weapon.zoomDelta = static_cast<float>(sample.actions.mouseWheelNotches);
+                tickInput.weapon.focused = focused;
+            }
         }
 
         const bool has3dWeapon = !weaponViewmodelScene.batches.empty() && swapChain.dsv() != nullptr;
+        const bool aimingNow =
+            visualsHook.hasBinding() && visualsHook.lastOutput().viewmodel.aiming;
         if (has3dWeapon) {
             audioHudHook.clearViewmodelState();
+            audioHudHook.setAiming(aimingNow);
         } else if (visualsHook.hasBinding()) {
             audioHudHook.setViewmodelState(
                 visualsHook.lastBinding().viewmodelTransform,
-                visualsHook.lastOutput().viewmodel.aiming);
+                aimingNow);
+        } else {
+            audioHudHook.setAiming(false);
         }
 
         stepper.runFrame(
@@ -2055,17 +2064,27 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             app.activeWeaponSlot = 0u;
             app.activeWeaponId = "rifleproj";
             require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) failed");
+            app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
                     "weapon slot did not switch to shotgunproj");
             require(app.audioHudHook.activeWeaponLabel() == "[2/2] Shotgun" &&
                         app.audioHudHook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Shell,
                     "HUD weapon readout did not switch to [2/2] Shotgun");
+            require(app.audioHudHook.lastResult().snapshot.weapon.name == "[2/2] Shotgun" &&
+                        app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
+                            pp::hud::HudAmmoIcon::Shell,
+                    "HUD snapshot did not receive [2/2] Shotgun");
             require(app.cycleWeaponSlot(-1), "cycleWeaponSlot(-1) failed");
+            app.stepOneFrame(app.config.fixedDtSeconds);
             require(app.activeWeaponSlot == 0u && app.activeWeaponId == "rifleproj",
                     "weapon slot did not cycle back to rifleproj");
             require(app.audioHudHook.activeWeaponLabel() == "[1/2] Rifle" &&
                         app.audioHudHook.activeAmmoIcon() == pp::hud::HudAmmoIcon::Bullet,
                     "HUD weapon readout did not cycle back to [1/2] Rifle");
+            require(app.audioHudHook.lastResult().snapshot.weapon.name == "[1/2] Rifle" &&
+                        app.audioHudHook.lastResult().snapshot.weapon.ammoIcon ==
+                            pp::hud::HudAmmoIcon::Bullet,
+                    "HUD snapshot did not receive [1/2] Rifle");
 
             // Pause -> Resume -> Post-Hunt Summary -> Trophy Room
             app.stepper.setPaused(true);
