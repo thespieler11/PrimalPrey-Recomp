@@ -3240,3 +3240,16 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2798`: Release x64 succeeded cleanly (`Exit=0`, `9.72s`).
   - Full CTest `2799`: `82/82` passed (`100%`, `20.10 sec`, `Exit=0`).
+
+## Turn 195 — Reset Reused Voice Slots and Harden `buildGameInfoPanel` Layout
+- **Changed**:
+  - `Native/audio/audio_mixer.cpp`:
+    - Reset `v = Voice{};` inside `SoftwareAudioMixer::play()` before populating a claimed voice slot so reused slots can never retain stale fade, pause, or priority state.
+  - `Native/hud/hud_screens.cpp`:
+    - Hardened `buildGameInfoPanel()` to compute `panelW`, `panelH`, `panel.bounds`, `cursorY`, `textMaxW`, `maxBodyY`, and `stats`/`footer` Y positions in `double` and clamp via `clampToFloat()` so extreme `viewportW`/`viewportH` or `font.lineSpacing` (`FLT_MAX`) inputs stay finite.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions verifying `buildGameInfoPanel()` stays finite under `FLT_MAX` viewport and `lineSpacing` (with `showStats`, `bodyLines`, and `footerHint`).
+    - Added regression assertions verifying `SoftwareAudioMixer::play()` cleanly resets fade and pause state on a reused voice slot.
+- **Verification**:
+  - Build `2800`: Release x64 succeeded cleanly (`Exit=0`, `10.35s`).
+  - Full CTest `2801`: `82/82` passed (`100%`, `21.38 sec`, `Exit=0`).

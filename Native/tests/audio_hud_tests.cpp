@@ -11101,6 +11101,57 @@ object HexDino
                     }
                     check(compassRadarFinite,
                           "hud_compass_strip and radar_disc_bg stay finite under FLT_MAX viewport");
+
+                    // buildGameInfoPanel stays finite under FLT_MAX viewport and lineSpacing.
+                    pp::hud::HudDialogContent extPanelContent;
+                    extPanelContent.title = "EXT";
+                    extPanelContent.bodyLines = {"Line one", "Line two"};
+                    extPanelContent.showStats = true;
+                    extPanelContent.elapsedSeconds = maxF;
+                    extPanelContent.missionScore = 100;
+                    extPanelContent.trophyWeightKg = maxF;
+                    extPanelContent.footerHint = "Press Enter";
+                    extPanelContent.font.lineSpacing = maxF;
+                    const auto extPanel = pp::hud::buildGameInfoPanel(
+                        maxF, maxF, pp::hud::ScreenLayoutSlot::MissionCompleteDialog, extPanelContent);
+                    bool extPanelFinite = std::isfinite(extPanel.bounds.x) &&
+                                          std::isfinite(extPanel.bounds.y) &&
+                                          std::isfinite(extPanel.bounds.w) &&
+                                          std::isfinite(extPanel.bounds.h);
+                    for (const auto& s : extPanel.sprites) {
+                        extPanelFinite = extPanelFinite &&
+                                         std::isfinite(s.rect.x) &&
+                                         std::isfinite(s.rect.y) &&
+                                         std::isfinite(s.rect.w) &&
+                                         std::isfinite(s.rect.h);
+                    }
+                    for (const auto& t : extPanel.texts) {
+                        extPanelFinite = extPanelFinite &&
+                                         std::isfinite(t.x) &&
+                                         std::isfinite(t.y);
+                    }
+                    check(extPanelFinite,
+                          "buildGameInfoPanel stays finite under FLT_MAX viewport and lineSpacing");
+
+                    // SoftwareAudioMixer::play resets reused voice slots cleanly.
+                    pp::audio::SoftwareAudioMixer reuseMixer(44100);
+                    pp::audio::AudioClip reuseClip;
+                    reuseClip.stem = "reuse_test";
+                    reuseClip.sampleRate = 44100;
+                    reuseClip.pcm.assign(4410, 12000);
+                    pp::audio::SpatialSoundParams reuseParams;
+                    reuseParams.positional = false;
+                    reuseParams.loop = true;
+                    const auto v1 = reuseMixer.play(reuseClip, reuseParams);
+                    check(v1 != pp::audio::kInvalidVoice, "first voice allocated for reuse test");
+                    check(reuseMixer.fadeVoiceGain(v1, 0.0f, 1.0, true),
+                          "fade armed on first voice before stop");
+                    reuseMixer.stop(v1);
+                    const auto v2 = reuseMixer.play(reuseClip, reuseParams);
+                    check(v2 != pp::audio::kInvalidVoice &&
+                              !reuseMixer.isVoiceFading(v2) &&
+                              !reuseMixer.isVoicePaused(v2),
+                          "reused voice slot resets fade and pause state cleanly");
                 }
             }
         }

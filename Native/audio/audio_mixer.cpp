@@ -497,6 +497,7 @@ VoiceHandle SoftwareAudioMixer::play(const AudioClip& clip,
     if (slotIndex == kMaxVoices) return kInvalidVoice;
 
     Voice& v = voices_[slotIndex];
+    v = Voice{};
     v.active = true;
     v.paused = false;
     v.handle = nextHandle_++;

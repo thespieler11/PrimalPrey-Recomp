@@ -339,18 +339,22 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
     HudPanelLayout panel{};
     panel.slot = slot;
 
-    const float w = (std::isfinite(viewportW) && viewportW > 1.0f) ? viewportW : 1.0f;
-    const float h = (std::isfinite(viewportH) && viewportH > 1.0f) ? viewportH : 1.0f;
+    const double w = (std::isfinite(viewportW) && viewportW > 1.0f)
+                         ? static_cast<double>(viewportW)
+                         : 1.0;
+    const double h = (std::isfinite(viewportH) && viewportH > 1.0f)
+                         ? static_cast<double>(viewportH)
+                         : 1.0;
 
     // PLACEHOLDER: pending PrimalPrey.exe parity (screens.scr not extracted yet).
-    const float panelW = std::min(520.0f, w * 0.72f);
-    const float panelH = std::min(340.0f, h * 0.68f);
-    const float pad = 18.0f;
+    const double panelW = std::min(520.0, w * 0.72);
+    const double panelH = std::min(340.0, h * 0.68);
+    const double pad = 18.0;
     panel.bounds = {
-        (w - panelW) * 0.5f,
-        (h - panelH) * 0.5f,
-        panelW,
-        panelH,
+        clampToFloat((w - panelW) * 0.5),
+        clampToFloat((h - panelH) * 0.5),
+        clampToFloat(panelW),
+        clampToFloat(panelH),
     };
 
     // Backdrop panel + top header bar.
@@ -377,24 +381,28 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
         21,
     });
 
+    const double panelX = static_cast<double>(panel.bounds.x);
+    const double panelY = static_cast<double>(panel.bounds.y);
+    const double panelBottom = panelY + static_cast<double>(panel.bounds.h);
+
     const std::string title = content.title.empty() ? defaultTitleForSlot(slot) : content.title;
     panel.texts.push_back({
         "panel_title",
         title,
-        panel.bounds.x + pad,
-        panel.bounds.y + 9.0f,
+        clampToFloat(panelX + pad),
+        clampToFloat(panelY + 9.0),
         1.1f,
         {240, 248, 220, 255},
         22,
     });
 
-    float cursorY = panel.bounds.y + 48.0f;
-    const float textMaxW = std::max(40.0f, panel.bounds.w - pad * 2.0f);
-    const float maxBodyY = panel.bounds.bottom() - (content.showStats ? 72.0f : 40.0f);
-    const float lineSpacing =
+    double cursorY = panelY + 48.0;
+    const float textMaxW = clampToFloat(std::max(40.0, static_cast<double>(panel.bounds.w) - pad * 2.0));
+    const double maxBodyY = panelBottom - (content.showStats ? 72.0 : 40.0);
+    const double lineSpacing =
         (std::isfinite(content.font.lineSpacing) && content.font.lineSpacing > 0.0f)
-            ? content.font.lineSpacing
-            : 16.0f;
+            ? static_cast<double>(content.font.lineSpacing)
+            : 16.0;
     int lineIdx = 0;
 
     for (const auto& paragraph : content.bodyLines) {
@@ -406,8 +414,8 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
             panel.texts.push_back({
                 "panel_body_" + std::to_string(lineIdx++),
                 line,
-                panel.bounds.x + pad,
-                cursorY,
+                clampToFloat(panelX + pad),
+                clampToFloat(cursorY),
                 1.0f,
                 {220, 226, 214, 255},
                 22,
@@ -431,8 +439,8 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
         panel.texts.push_back({
             "panel_stats",
             statsBuf,
-            panel.bounds.x + pad,
-            panel.bounds.bottom() - 54.0f,
+            clampToFloat(panelX + pad),
+            clampToFloat(panelBottom - 54.0),
             1.0f,
             {196, 232, 168, 255},
             22,
@@ -443,8 +451,8 @@ HudPanelLayout buildGameInfoPanel(float viewportW,
         panel.texts.push_back({
             "panel_footer",
             content.footerHint,
-            panel.bounds.x + pad,
-            panel.bounds.bottom() - 28.0f,
+            clampToFloat(panelX + pad),
+            clampToFloat(panelBottom - 28.0),
             0.9f,
             {180, 190, 178, 255},
             22,
