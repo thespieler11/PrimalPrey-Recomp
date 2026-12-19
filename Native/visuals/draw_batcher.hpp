@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -576,7 +578,8 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     float windSpeedMps = 0.0f) {
     EvaluatedFloraInstance out{};
     out.meshId = desc.meshId;
-    out.renderYRaw = desc.groundYRaw;
+    const float safeGroundYRaw = std::isfinite(desc.groundYRaw) ? desc.groundYRaw : 0.0f;
+    out.renderYRaw = safeGroundYRaw;
 
     if (!isWithinVegetationLodDistance(desc.cameraDistanceRaw)) {
         out.visible = false;
@@ -591,17 +594,23 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     }
 
     // PLACEHOLDER: pending original binary parity (per-instance phase & wind sway gain).
+    constexpr double kTwoPi = 6.283185307179586476925286766559;
     const float safeRipplePhase =
         std::isfinite(frame.water.ripplePhaseRad) ? frame.water.ripplePhaseRad : 0.0f;
     const float safeRippleAmplitude =
         (std::isfinite(frame.water.rippleAmplitude) && frame.water.rippleAmplitude >= 0.0f)
             ? frame.water.rippleAmplitude
             : 0.0f;
-    const float instancePhase =
-        safeRipplePhase + static_cast<float>(desc.meshId) * 0.73f;
+    const double wrappedRipple = std::fmod(static_cast<double>(safeRipplePhase), kTwoPi);
+    const double wrappedMesh =
+        std::fmod(static_cast<double>(desc.meshId) * 0.73, kTwoPi);
+    const float instancePhase = static_cast<float>(wrappedRipple + wrappedMesh);
     const float clampedWind =
         (std::isfinite(windSpeedMps) && windSpeedMps > 0.0f) ? windSpeedMps : 0.0f;
     out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
+    if (!std::isfinite(out.windSwayOffset)) {
+        out.windSwayOffset = 0.0f;
+    }
 
     const std::string_view resolvedMaterialStem = [&]() -> std::string_view {
         if (!desc.materialStem.empty()) {
@@ -624,12 +633,15 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
         waterState.ripplePhaseRad = safeRipplePhase;
         waterState.rippleAmplitude = safeRippleAmplitude;
         const FloatingFloraPlacement placement = evaluateFloatingWaterPlacement(
-            waterState, desc.groundYRaw, desc.candidateWaterRaw, desc.surfaceCode);
+            waterState, safeGroundYRaw, desc.candidateWaterRaw, desc.surfaceCode);
         out.renderYRaw = placement.renderYRaw;
         out.shorelineFoam = placement.shorelineFoam;
         out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
         if (out.floatingOnWater) {
             out.waveBobOffsetRaw = std::sin(instancePhase) * safeRippleAmplitude;
+            if (!std::isfinite(out.waveBobOffsetRaw)) {
+                out.waveBobOffsetRaw = 0.0f;
+            }
             batcher.submit(VisualDrawPass::Water, cache, resolvedMaterialStem,
                            desc.meshId, desc.materialId, desc.cameraDistanceRaw);
             return out;
@@ -1068,11 +1080,19 @@ inline std::size_t submitTransientFx(
             continue;
         }
         float dist = fx.cameraDistance;
-        if (dist <= 0.0f) {
-            const float dx = fx.position[0] - cameraPos[0];
-            const float dy = fx.position[1] - cameraPos[1];
-            const float dz = fx.position[2] - cameraPos[2];
-            dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!std::isfinite(dist) || dist <= 0.0f) {
+            const double dx = static_cast<double>(fx.position[0]) - static_cast<double>(cameraPos[0]);
+            const double dy = static_cast<double>(fx.position[1]) - static_cast<double>(cameraPos[1]);
+            const double dz = static_cast<double>(fx.position[2]) - static_cast<double>(cameraPos[2]);
+            const double distSq = dx * dx + dy * dy + dz * dz;
+            if (std::isfinite(distSq) && distSq >= 0.0) {
+                const double distD = std::sqrt(distSq);
+                dist = (distD <= static_cast<double>(std::numeric_limits<float>::max()))
+                    ? static_cast<float>(distD)
+                    : std::numeric_limits<float>::max();
+            } else {
+                dist = 0.0f;
+            }
         }
         const std::uint16_t matId =
             static_cast<std::uint16_t>(400u + static_cast<std::uint16_t>(fx.kind));

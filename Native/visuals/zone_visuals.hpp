@@ -1192,6 +1192,9 @@ inline VisualDrawSubmission stepZoneVisualFrame(
     const float safeDinoSpeedScale =
         (std::isfinite(dinoSpeedScale) && dinoSpeedScale >= 0.0f) ? dinoSpeedScale : 0.0f;
 
+    if (!std::isfinite(session.todRemainderMinutes)) {
+        session.todRemainderMinutes = 0.0;
+    }
     if (safeDtSec > 0.0f && std::isfinite(minutesPerSecond) && minutesPerSecond != 0.0f) {
         const double nextRem = session.todRemainderMinutes +
             static_cast<double>(minutesPerSecond) * static_cast<double>(safeDtSec);
@@ -1207,6 +1210,8 @@ inline VisualDrawSubmission stepZoneVisualFrame(
             } else {
                 session.todRemainderMinutes = nextRem;
             }
+        } else {
+            session.todRemainderMinutes = 0.0;
         }
     }
 

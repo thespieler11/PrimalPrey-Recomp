@@ -10783,6 +10783,75 @@ void testWindCloudWaterAndAnimSanitizationSynthetic() {
           "AnimPlaybackBridge::step ignores non-finite dt");
 }
 
+void testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic() {
+    using namespace pp::visuals;
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float pinf = std::numeric_limits<float>::infinity();
+
+    // evaluateAndSubmitFloraInstance: extreme ripplePhaseRad/meshId & non-finite groundYRaw
+    VisualMaterialCache cache{};
+    cache.loadFromSss("branches", "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n}\n");
+    cache.loadFromSss("alpha", "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    VisualFrameState frame{};
+    frame.water.elevationRaw = 5.0f;
+    frame.water.ripplePhaseRad = 1e38f;
+    frame.water.rippleAmplitude = 0.05f;
+    frame.water.shorelineFoamWidthRaw = 0.5f;
+
+    FloraInstanceDesc desc{};
+    desc.modelStem = "Lilly_pad.SSM";
+    desc.meshId = 0xFFFFFFFFu;
+    desc.cameraDistanceRaw = 10.0f;
+    desc.groundYRaw = 2.0f;
+    desc.candidateWaterRaw = 5.0f;
+    desc.surfaceCode = pp::kVegetationSurfaceMaskWater;
+
+    RenderDrawBatcher batcher{};
+    const EvaluatedFloraInstance lilyEval =
+        evaluateAndSubmitFloraInstance(batcher, frame, cache, desc, 10.0f);
+    check(lilyEval.visible && lilyEval.floatingOnWater,
+          "flora sanitizer keeps extreme-phase lily visible and floating");
+    check(std::isfinite(lilyEval.windSwayOffset) && std::isfinite(lilyEval.waveBobOffsetRaw),
+          "flora sanitizer prevents Inf/NaN from extreme ripplePhaseRad and meshId");
+
+    FloraInstanceDesc dryDesc{};
+    dryDesc.modelStem = "conifer.SSM";
+    dryDesc.meshId = 7u;
+    dryDesc.cameraDistanceRaw = 10.0f;
+    dryDesc.groundYRaw = qnan;
+    const EvaluatedFloraInstance dryEval =
+        evaluateAndSubmitFloraInstance(batcher, frame, cache, dryDesc, 5.0f);
+    check(dryEval.visible && dryEval.renderYRaw == 0.0f && std::isfinite(dryEval.windSwayOffset),
+          "flora sanitizer replaces non-finite dry groundYRaw with 0");
+
+    // submitTransientFx: NaN cameraDistance falls back to position distance; huge coords avoid Inf
+    TransientFxQueue fx{8u};
+    fx.spawnGroundShadow({3.0f, 4.0f, 0.0f}, 1.0f, 1.0f, qnan);
+    fx.spawnGroundShadow({1e20f, 0.0f, 0.0f}, 1.0f, 1.0f, 0.0f);
+    RenderDrawBatcher fxBatch{};
+    std::uint32_t nextMeshId = 1u;
+    const std::size_t fxCount = submitTransientFx(fxBatch, cache, fx, nextMeshId, {0.0f, 0.0f, 0.0f});
+    check(fxCount == 2u && fxBatch.size() == 2u, "submitTransientFx submits both items");
+    check(approx(fxBatch.items[0].cameraDistance, 5.0f, 1e-3f),
+          "submitTransientFx recomputes cameraDistance when stored distance is NaN");
+    check(std::isfinite(fxBatch.items[1].cameraDistance) && fxBatch.items[1].cameraDistance > 0.0f,
+          "submitTransientFx avoids overflow to Inf for large finite coordinates");
+
+    // stepZoneVisualFrame recovers cleanly when todRemainderMinutes is poisoned
+    ZoneVisualSession session{};
+    session.currentMinuteOfDay = 720;
+    session.todRemainderMinutes = qnan;
+    (void)stepZoneVisualFrame(session, 0.5f, WindState{}, {}, {}, 1.0f, nullptr, 1.0f);
+    check(std::isfinite(session.todRemainderMinutes) &&
+              approx(static_cast<float>(session.todRemainderMinutes), 0.5f, 1e-4f),
+          "stepZoneVisualFrame recovers finite todRemainderMinutes from NaN");
+
+    session.todRemainderMinutes = pinf;
+    (void)stepZoneVisualFrame(session, 0.0f, WindState{}, {}, {}, 1.0f, nullptr, 0.0f);
+    check(std::isfinite(session.todRemainderMinutes) && session.todRemainderMinutes == 0.0,
+          "stepZoneVisualFrame clears non-finite todRemainderMinutes even on zero dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -10912,6 +10981,7 @@ int main(int argc, char** argv) {
         testScriptParserAndCommandSanitizationSynthetic();
         testWeatherRoundingAndDigestOverflowSynthetic();
         testWindCloudWaterAndAnimSanitizationSynthetic();
+        testFloraPhaseTransientFxDistAndTodRemainderSanitizationSynthetic();
     }
 
     if (g_failures != 0) {
