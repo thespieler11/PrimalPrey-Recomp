@@ -1067,6 +1067,34 @@ inline std::size_t countLayoutRecords(const SaveScript& script) {
     return listLayoutRecords(script).size();
 }
 
+inline bool hasLayoutTarget(const SaveScript& script, std::string_view target) {
+    return getLastLayoutRecord(script, target).has_value();
+}
+
+// Returns unique active layout targets whose last-wins record uses <mode>.
+inline std::vector<std::string> findLayoutTargetsForMode(const SaveScript& script,
+                                                         std::string_view mode) {
+    std::vector<std::string> result;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (rec.mode == mode) {
+            result.push_back(rec.target);
+        }
+    }
+    return result;
+}
+
+// Returns unique active layout targets whose last-wins record references <screenRef>.
+inline std::vector<std::string> findLayoutTargetsForScreenRef(const SaveScript& script,
+                                                              std::string_view screenRef) {
+    std::vector<std::string> result;
+    for (const auto& rec : listLayoutRecords(script)) {
+        if (rec.screenRef == screenRef) {
+            result.push_back(rec.target);
+        }
+    }
+    return result;
+}
+
 inline void upsertLayoutRecord(SaveScript& script,
                                std::string_view mode,
                                std::string_view target,
@@ -1129,6 +1157,45 @@ inline bool removeLayoutRecord(SaveScript& script, std::string_view target) {
                        }),
         script.entries.end());
     return script.entries.size() != before;
+}
+
+// Updates the mode of the last matching `layout` record for <target> while
+// preserving its screenRef and quoting style. Returns false if target not found.
+inline bool setLayoutMode(SaveScript& script,
+                          std::string_view target,
+                          std::string_view newMode) {
+    require(!target.empty(), "layout target must not be empty");
+    require(!newMode.empty(), "layout mode must not be empty");
+    for (char c : newMode) {
+        const unsigned char uc = static_cast<unsigned char>(c);
+        require(uc > 0x20u && uc < 0x7Fu && c != '"',
+                "layout mode must not contain whitespace or control characters");
+    }
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::layout && it->args.size() == 3u &&
+            it->args[1].text == target) {
+            it->args[0].text = std::string(newMode);
+            it->args[0].quoted = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Removes all `layout` records referencing <screenRef> while preserving other
+// layouts, `set`, `bind`, and comments.
+inline std::size_t removeLayoutsForScreenRef(SaveScript& script,
+                                             std::string_view screenRef) {
+    const std::size_t before = script.entries.size();
+    script.entries.erase(
+        std::remove_if(script.entries.begin(), script.entries.end(),
+                       [screenRef](const ScriptEntry& entry) {
+                           return entry.kind == ScriptKind::layout &&
+                                  entry.args.size() == 3u &&
+                                  entry.args[2].text == screenRef;
+                       }),
+        script.entries.end());
+    return before - script.entries.size();
 }
 
 // Removes all `layout` records while preserving `set`, `bind`, and comments.
@@ -1441,14 +1508,29 @@ struct GameConfig {
     std::size_t layoutCount() const {
         return countLayoutRecords(script);
     }
+    bool hasLayoutTarget(std::string_view target) const {
+        return pp::profile::hasLayoutTarget(script, target);
+    }
+    std::vector<std::string> targetsForLayoutMode(std::string_view mode) const {
+        return findLayoutTargetsForMode(script, mode);
+    }
+    std::vector<std::string> targetsForLayoutScreenRef(std::string_view screenRef) const {
+        return findLayoutTargetsForScreenRef(script, screenRef);
+    }
     void setLayout(std::string_view mode,
                    std::string_view target,
                    std::string_view screenRef,
                    bool quoted = false) {
         upsertLayoutRecord(script, mode, target, screenRef, quoted);
     }
+    bool setLayoutMode(std::string_view target, std::string_view newMode) {
+        return pp::profile::setLayoutMode(script, target, newMode);
+    }
     bool removeLayout(std::string_view target) {
         return removeLayoutRecord(script, target);
+    }
+    std::size_t removeLayoutsForScreenRef(std::string_view screenRef) {
+        return pp::profile::removeLayoutsForScreenRef(script, screenRef);
     }
     std::size_t clearLayouts() {
         return removeAllLayoutRecords(script);

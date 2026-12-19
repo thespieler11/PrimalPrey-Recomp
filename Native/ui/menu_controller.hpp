@@ -967,6 +967,96 @@ public:
         return TransitionResult::success();
     }
 
+    // Returns true if sandbox config.cfg contains a `layout` directive for <target>.
+    bool hasLayoutTarget(std::string_view target) const {
+        if (!hasNonWhitespace(target)) {
+            return false;
+        }
+        return layoutForTarget(target).has_value();
+    }
+
+    // Returns unique active layout targets whose last-wins directive uses <mode>.
+    std::vector<std::string> layoutTargetsForMode(std::string_view mode) const {
+        if (!hasNonWhitespace(mode)) {
+            return {};
+        }
+        try {
+            return store_.loadConfig().targetsForLayoutMode(mode);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Returns unique active layout targets whose last-wins directive uses <screenRef>.
+    std::vector<std::string> layoutTargetsForScreenRef(std::string_view screenRef) const {
+        if (!hasNonWhitespace(screenRef)) {
+            return {};
+        }
+        try {
+            return store_.loadConfig().targetsForLayoutScreenRef(screenRef);
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Updates the mode of an existing `layout` directive for <target> in sandbox
+    // config.cfg while preserving its screenRef and quoting style.
+    TransitionResult setLayoutMode(std::string_view target, std::string_view newMode) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(target)) {
+            return failAndTrace(cur, cur, "set_layout_mode", target,
+                                "layout target must not be empty");
+        }
+        if (!hasNonWhitespace(newMode)) {
+            return failAndTrace(cur, cur, "set_layout_mode", target,
+                                "layout mode must not be empty");
+        }
+        profile::GameConfig cfg;
+        try {
+            cfg = store_.loadConfig();
+            if (!cfg.setLayoutMode(target, newMode)) {
+                return failAndTrace(cur, cur, "set_layout_mode", target,
+                                    "layout not found for target: " + std::string(target));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "set_layout_mode", target, ex.what());
+        }
+        lastStatus_ = "Set layout mode for " + std::string(target) + " to " +
+                      std::string(newMode);
+        recordTrace(cur, cur, "set_layout_mode", target, true, lastStatus_);
+        return TransitionResult::success();
+    }
+
+    // Removes all `layout` directives referencing <screenRef> from sandbox config.cfg.
+    TransitionResult removeLayoutsForScreenRef(std::string_view screenRef) {
+        const ScreenId cur = flow_.currentScreen();
+        if (!hasNonWhitespace(screenRef)) {
+            return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
+                                "layout screenRef must not be empty");
+        }
+        profile::GameConfig cfg;
+        std::size_t removed = 0;
+        try {
+            cfg = store_.loadConfig();
+            removed = cfg.removeLayoutsForScreenRef(screenRef);
+            if (removed == 0) {
+                return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
+                                    "no layouts found for screenRef: " +
+                                        std::string(screenRef));
+            }
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "remove_layouts_for_screen", screenRef,
+                                ex.what());
+        }
+        lastStatus_ = "Removed " + std::to_string(removed) +
+                      " layout directive(s) for " + std::string(screenRef);
+        recordTrace(cur, cur, "remove_layouts_for_screen", screenRef, true,
+                    lastStatus_);
+        return TransitionResult::success();
+    }
+
     // Toggles a verified boolean config.cfg cvar and persists it inside the sandbox.
     TransitionResult toggleSetting(std::string_view cvarKey) {
         const ScreenId cur = flow_.currentScreen();
@@ -1319,6 +1409,25 @@ public:
             }
             if (actionId == "remove_layout") {
                 return removeLayoutDirective(payload);
+            }
+            if (actionId == "set_layout_mode") {
+                const std::size_t eq = payload.find('=');
+                if (eq == std::string_view::npos) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<target>=<mode>' payload for set_layout_mode");
+                }
+                const std::string_view target = payload.substr(0, eq);
+                const std::string_view newMode = payload.substr(eq + 1);
+                if (!hasNonWhitespace(target) || !hasNonWhitespace(newMode)) {
+                    return failAndTrace(
+                        cur, cur, actionId, payload,
+                        "expected '<target>=<mode>' payload for set_layout_mode");
+                }
+                return setLayoutMode(target, newMode);
+            }
+            if (actionId == "remove_layouts_for_screen") {
+                return removeLayoutsForScreenRef(payload);
             }
             if (actionId == "clear_layouts") {
                 return clearLayoutDirectives();
