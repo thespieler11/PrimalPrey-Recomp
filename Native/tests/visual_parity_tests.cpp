@@ -11766,6 +11766,59 @@ void testWaterAndDinoDoublePromotionSynthetic() {
           "computeDinoEffectiveSpeed preserves finite result in double when base*scale overflows float");
 }
 
+void testEquipSetWeaponOverlayClearSynthetic() {
+    using namespace pp::visuals;
+
+    EquipVisualRig rig{};
+    rig.scope.scopeLoaded = true;
+
+    // Activate binoculars, then select bait via "set weapon bait".
+    rig.handleCommand("usebinoculars");
+    rig.tsu.setActive(true);
+    rig.callBox.beginCall("TRex");
+    rig.scope.zoomed = true;
+    check(rig.binoc.isActive() && rig.tsu.active && rig.callBox.beamVisible && rig.scope.zoomed,
+          "precondition: all overlays active before set weapon bait");
+    const std::int32_t baitRc = rig.handleCommand(kStockDinoBaitSetWeaponCmd);
+    check(baitRc == 1 &&
+              !rig.binoc.isActive() &&
+              !rig.scope.zoomed &&
+              !rig.tsu.active &&
+              !rig.callBox.beamVisible &&
+              !rig.crosshair.isBinoculars &&
+              !rig.crosshair.isScope,
+          "set weapon bait clears active view overlays, syncs crosshair, and returns 1");
+    check(rig.dinoBait.remainingCount == kStockDinoBaitMaxSlots,
+          "set weapon bait does not consume bait count");
+
+    // "usebait" still deploys bait.
+    check(rig.handleCommand("usebait") == 1 &&
+              rig.dinoBait.remainingCount == kStockDinoBaitMaxSlots - 1,
+          "usebait still deploys bait after set weapon bait");
+
+    // Activate overlays again, then select stasis mine via "set weapon StasisMine".
+    rig.handleCommand("usenightvision");
+    rig.tsu.setActive(true);
+    rig.callBox.beginCall("Raptor");
+    rig.scope.zoomed = true;
+    const std::int32_t mineRc = rig.handleCommand(kStockSetWeaponStasisMineCmd);
+    check(mineRc == 1 &&
+              !rig.binoc.isActive() &&
+              !rig.scope.zoomed &&
+              !rig.tsu.active &&
+              !rig.callBox.beamVisible &&
+              !rig.crosshair.isBinoculars &&
+              !rig.crosshair.isScope,
+          "set weapon StasisMine clears active view overlays, syncs crosshair, and returns 1");
+    check(rig.stasisMine.remainingCount == kStockDinoBaitMaxSlots,
+          "set weapon StasisMine does not deploy a mine");
+
+    // "usestasismine" still deploys a mine.
+    check(rig.handleCommand("usestasismine") == 1 &&
+              rig.stasisMine.remainingCount == kStockDinoBaitMaxSlots - 1,
+          "usestasismine still deploys mine after set weapon StasisMine");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11915,6 +11968,7 @@ int main(int argc, char** argv) {
         testImpactFxOverflowAndWrapSynthetic();
         testWeatherDriftAndStreakDoublePromotionSynthetic();
         testWaterAndDinoDoublePromotionSynthetic();
+        testEquipSetWeaponOverlayClearSynthetic();
     }
 
     if (g_failures != 0) {

@@ -1686,12 +1686,31 @@ struct EquipVisualRig {
             return 1;
         }
 
-        if (low == "usebait" || low == detail::toLowerAscii("set weapon bait")) {
+        if (low == detail::toLowerAscii(kStockDinoBaitSetWeaponCmd)) {
+            binoc.activeOptic = OpticsOverlayKind::None;
+            scope.zoomed = false;
+            tsu.setActive(false);
+            callBox.stopCall();
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return 1;
+        }
+
+        if (low == "usebait") {
             return dinoBait.handleCommand(low);
         }
 
-        if (low == "usestasismine" ||
-            low == detail::toLowerAscii(kStockSetWeaponStasisMineCmd)) {
+        if (low == detail::toLowerAscii(kStockSetWeaponStasisMineCmd)) {
+            binoc.activeOptic = OpticsOverlayKind::None;
+            scope.zoomed = false;
+            tsu.setActive(false);
+            callBox.stopCall();
+            binoc.syncToCrosshair(crosshair);
+            scope.syncToCrosshair(crosshair);
+            return 1;
+        }
+
+        if (low == "usestasismine") {
             return stasisMine.handleCommand(low);
         }
 
