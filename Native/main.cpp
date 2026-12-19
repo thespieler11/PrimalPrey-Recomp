@@ -1777,7 +1777,8 @@ struct LiveGameApp {
             &submitter);
 
         if (!huntCompletionRouted &&
-            stepper.phase() == GameLoopPhase::Playing &&
+            (stepper.phase() == GameLoopPhase::Playing ||
+             stepper.phase() == GameLoopPhase::Summary) &&
             !stepper.isPaused() &&
             fieldRuntime.hasSession()) {
             const MissionStatus missionStatus = fieldRuntime.missionSnapshot().status;
