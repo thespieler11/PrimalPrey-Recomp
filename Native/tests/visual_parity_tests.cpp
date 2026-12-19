@@ -5841,16 +5841,73 @@ void testScopedWeaponsShrinkArcAndDinoScaleSynthetic() {
     check(!shrink.arcActive && shrink.weaponState == 0 && approx(shrink.arcElapsedSec, 0.0f),
           "ShrinkArc reset clears state and timer");
 
-    // computeDinoInstanceScale mirrors SDinosaur::vtable[39] (0x0044DBB6).
+    // computeDinoInstanceScale returns [this+0x2f4] (used by SDinosaur::vtable[38] 0x0044DB44).
+    // computeDinoField1d4 mirrors SDinosaur::vtable[39] (0x0044DBB6, [this+0x1d4]).
     DinoLocomotionSpeedInput din{};
     din.hasAnimData = true;
     din.runSpeed = 20.0f;
     din.baseSpeedFactor = 1.5f;
     din.instanceScale = 0.8f;
+    din.field1d4 = 1.25f;
     check(approx(computeDinoInstanceScale(din), 0.8f),
-          "computeDinoInstanceScale returns [this+0x1d4] instanceScale");
+          "computeDinoInstanceScale returns [this+0x2f4] instanceScale");
+    check(approx(computeDinoField1d4(din), 1.25f),
+          "computeDinoField1d4 returns distinct [this+0x1d4] field");
     check(approx(computeDinoMaxRunSpeed(din), 24.0f),
           "computeDinoMaxRunSpeed uses computeDinoInstanceScale");
+}
+
+void testClaimPortalAndDinoField1d4Synthetic() {
+    using namespace pp::visuals;
+
+    ClaimPortalVisualState portal{};
+    VisualMaterialCache cache{};
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"Yes\"\n}\n");
+    RenderDrawBatcher batcher{};
+
+    check(portal.phase == ClaimPortalPhase::WaitingToOpen && portal.isVisible(),
+          "ClaimPortal starts in WaitingToOpen and visible");
+    check(submitClaimPortal(batcher, cache, portal, 100u, 15.0f),
+          "ClaimPortal submits while WaitingToOpen");
+
+    // Step 1: starts opening animation (0, 1.0f, 0x10, 0, 0, 1) and enters Opening.
+    const ClaimPortalStepResult s1 = portal.step();
+    check(s1.playCommand.issued && !s1.shouldFinalizeClaim,
+          "ClaimPortal step 1 issues playAnim command");
+    check(s1.playCommand.animIndex == 0 && approx(s1.playCommand.speed, 1.0f) &&
+              s1.playCommand.flags == 0x10u && s1.playCommand.param6 == 1,
+          "ClaimPortal playAnim matches SClaimPortal::vtable[24] args");
+    check(portal.phase == ClaimPortalPhase::Opening && portal.animPlaying && portal.isVisible(),
+          "ClaimPortal enters Opening while animation plays");
+
+    // Step 2: while animPlaying, returns early with no command/finalize.
+    const ClaimPortalStepResult s2 = portal.step();
+    check(!s2.playCommand.issued && !s2.shouldFinalizeClaim &&
+              portal.phase == ClaimPortalPhase::Opening,
+          "ClaimPortal ignores step while animating");
+
+    // Step 3: anim finishes -> next step finalizes claim and hides portal.
+    portal.notifyAnimCompleted();
+    const ClaimPortalStepResult s3 = portal.step();
+    check(!s3.playCommand.issued && s3.shouldFinalizeClaim,
+          "ClaimPortal finalizes claim after opening animation completes");
+    check(portal.phase == ClaimPortalPhase::Claimed && !portal.isVisible(),
+          "ClaimPortal transitions to Claimed and hides");
+    check(!submitClaimPortal(batcher, cache, portal, 101u, 15.0f),
+          "ClaimPortal does not submit after Claimed");
+
+    // Step 4: subsequent steps are no-ops; reset restores initial state.
+    const ClaimPortalStepResult s4 = portal.step();
+    check(!s4.playCommand.issued && !s4.shouldFinalizeClaim,
+          "ClaimPortal ignores step after Claimed");
+    portal.reset();
+    check(portal.phase == ClaimPortalPhase::WaitingToOpen && !portal.animPlaying && portal.isVisible(),
+          "ClaimPortal reset restores WaitingToOpen");
+
+    // Verify draw batcher captured exactly 1 portal submission.
+    check(batcher.size() == 1u,
+          "ClaimPortal submitted exactly one draw item while visible");
 }
 
 int main(int argc, char** argv) {
@@ -5941,6 +5998,7 @@ int main(int argc, char** argv) {
         testCrosshairStateAndDinoSpeedSynthetic();
         testRailgunScopeAndDinoMaxRunSpeedSynthetic();
         testScopedWeaponsShrinkArcAndDinoScaleSynthetic();
+        testClaimPortalAndDinoField1d4Synthetic();
     }
 
     if (g_failures != 0) {

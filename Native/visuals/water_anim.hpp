@@ -915,7 +915,8 @@ struct DinoLocomotionSpeedInput {
     float walkSpeed = 0.0f;       // [animData+0x28]
     float runSpeed = 0.0f;        // [animData+0x24]
     float baseSpeedFactor = 1.0f; // return of 0x425a70
-    float instanceScale = 1.0f;   // [this+0x2f4]
+    float instanceScale = 1.0f;   // [this+0x2f4] (used by SDinosaur::vtable[38])
+    float field1d4 = 1.0f;        // [this+0x1d4] (returned by SDinosaur::vtable[39])
     float moveInputMag = 0.0f;    // [this+0x1dc]
     bool exemptFromWalkFallback = false;
 };
@@ -956,10 +957,16 @@ inline DinoLocomotionSpeedResult computeDinoLocomotionSpeed(
     return out;
 }
 
-// Mirrors SDinosaur::vtable[39] (0x0044DBB6, vt=0x005C1EA4):
-//   fld dword ptr [ecx + 0x1d4]
+// Returns [this+0x2f4] instanceScale used by SDinosaur::vtable[38] (0x0044DB44).
 inline float computeDinoInstanceScale(const DinoLocomotionSpeedInput& in) noexcept {
     return in.instanceScale;
+}
+
+// Mirrors SDinosaur::vtable[39] (0x0044DBB6, vt=0x005C1EA4):
+//   fld dword ptr [ecx + 0x1d4]
+// Distinct field from [this+0x2f4] used by vtable[38].
+inline float computeDinoField1d4(const DinoLocomotionSpeedInput& in) noexcept {
+    return in.field1d4;
 }
 
 // Mirrors SDinosaur::vtable[38] (0x0044DB44, vt=0x005C1EA4):

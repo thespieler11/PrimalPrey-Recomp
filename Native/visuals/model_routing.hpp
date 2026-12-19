@@ -254,4 +254,84 @@ inline bool submitModelByStem(RenderDrawBatcher& batcher,
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// SClaimPortal visual state machine (vt=0x005C15A8)
+// Grounded in SClaimPortal::vtable[24] (0x00425727):
+//   - Checks actor isAnimating() (0x518750); if non-zero, returns early.
+//   - If phase ([this+0x1b0]) == 0: calls playAnim(0, 1.0f, 0x10, 0, 0, 1)
+//     (0x517ed0) and sets [this+0x1b0] = 1.
+//   - Else ([this+0x1b0] != 0): notifies owner ([this+0x1ac]) to finalize
+//     claim and retires the portal actor.
+// ---------------------------------------------------------------------------
+
+enum class ClaimPortalPhase : std::uint8_t {
+    WaitingToOpen = 0, // [this+0x1b0] == 0
+    Opening = 1,       // [this+0x1b0] == 1, waiting for open anim completion
+    Claimed = 2,       // claim finalized, portal actor retired
+};
+
+struct ClaimPortalAnimCommand {
+    bool issued = false;
+    std::int32_t animIndex = 0;  // 0
+    float speed = 1.0f;          // 0x3f800000
+    std::uint32_t flags = 0x10u; // 0x10
+    std::int32_t param4 = 0;
+    std::int32_t param5 = 0;
+    std::int32_t param6 = 1;     // 1
+};
+
+struct ClaimPortalStepResult {
+    ClaimPortalAnimCommand playCommand{};
+    bool shouldFinalizeClaim = false;
+};
+
+struct ClaimPortalVisualState {
+    ClaimPortalPhase phase = ClaimPortalPhase::WaitingToOpen;
+    bool animPlaying = false;
+    std::string_view modelStem = "time portal";
+
+    ClaimPortalStepResult step() noexcept {
+        ClaimPortalStepResult out{};
+        if (phase == ClaimPortalPhase::Claimed || animPlaying) {
+            return out;
+        }
+        if (phase == ClaimPortalPhase::WaitingToOpen) {
+            out.playCommand.issued = true;
+            animPlaying = true;
+            phase = ClaimPortalPhase::Opening;
+            return out;
+        }
+        // phase == Opening && !animPlaying -> finalize claim & retire portal.
+        phase = ClaimPortalPhase::Claimed;
+        out.shouldFinalizeClaim = true;
+        return out;
+    }
+
+    void notifyAnimCompleted() noexcept {
+        animPlaying = false;
+    }
+
+    bool isVisible() const noexcept {
+        return phase != ClaimPortalPhase::Claimed;
+    }
+
+    void reset() noexcept {
+        phase = ClaimPortalPhase::WaitingToOpen;
+        animPlaying = false;
+    }
+};
+
+// Submits a claim portal model when still visible (not yet Claimed).
+inline bool submitClaimPortal(RenderDrawBatcher& batcher,
+                              const VisualMaterialCache& cache,
+                              const ClaimPortalVisualState& portal,
+                              std::uint32_t meshId,
+                              float cameraDistance,
+                              std::uint16_t materialId = 0) {
+    if (!portal.isVisible()) {
+        return false;
+    }
+    return submitModelByStem(batcher, cache, portal.modelStem, meshId, cameraDistance, materialId);
+}
+
 } // namespace pp::visuals
