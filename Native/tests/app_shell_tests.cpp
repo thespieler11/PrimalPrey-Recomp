@@ -20046,6 +20046,320 @@ void testAudioCueHuntRestartedFromDirtyPauseSettingsAndRingEviction() {
     CHECK(formatted.find("SettingsClosed -> StateEnterLoading(Loading) -> HuntRestarted(cue_restart_dirty)") != std::string::npos);
 }
 
+void testRawMouseFlagsScaleClampWheelCaptureAndSysKeyKillFocus() {
+    using namespace pp::app;
+
+    // 1. computeRawMouseFlags combinations.
+    {
+        RawMouseRegistrationOptions none{};
+        CHECK(computeRawMouseFlags(false, none) == win32_raw_input::kFlagRemove);
+        CHECK(computeRawMouseFlags(true, none) == 0u);
+
+        RawMouseRegistrationOptions all{};
+        all.disableLegacyMouseMessages = true;
+        all.captureMouse = true;
+        all.inputSink = true;
+        // enable == false always returns RIDEV_REMOVE regardless of option flags.
+        CHECK(computeRawMouseFlags(false, all) == win32_raw_input::kFlagRemove);
+        CHECK(computeRawMouseFlags(true, all) ==
+              (win32_raw_input::kFlagNoLegacy |
+               win32_raw_input::kFlagCaptureMouse |
+               win32_raw_input::kFlagInputSink));
+
+        RawMouseRegistrationOptions noLegacyOnly{};
+        noLegacyOnly.disableLegacyMouseMessages = true;
+        CHECK(computeRawMouseFlags(true, noLegacyOnly) == win32_raw_input::kFlagNoLegacy);
+
+        RawMouseRegistrationOptions sinkOnly{};
+        sinkOnly.inputSink = true;
+        CHECK(computeRawMouseFlags(true, sinkOnly) == win32_raw_input::kFlagInputSink);
+    }
+
+    // 2. Raw mouse scale clamping, non-finite rejection, and Win32 count sign flip.
+    {
+        Win32InputAccumulator acc;
+        CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+
+        acc.setRawMouseScale(0.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05, 1e-6));
+        acc.setRawMouseScale(-3.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 0.05, 1e-6));
+        acc.setRawMouseScale(50.0f);
+        CHECK(approxEq(acc.rawMouseScale(), 10.0, 1e-6));
+        acc.setRawMouseScale(std::numeric_limits<float>::quiet_NaN());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+        acc.setRawMouseScale(std::numeric_limits<float>::infinity());
+        CHECK(approxEq(acc.rawMouseScale(), 1.0, 1e-6));
+
+        acc.setRawMouseScale(2.5f);
+        acc.addRawMouseDelta(std::numeric_limits<float>::quiet_NaN(),
+                             std::numeric_limits<float>::infinity());
+        acc.addWin32RawMouseCounts(4, -6); // +X right, +Y up => (4, +6) * 2.5 = (10, 15)
+        const RawFrameInput out = acc.consumeFrameInput();
+        CHECK(approxEq(out.mouseDeltaX, 10.0, 1e-5));
+        CHECK(approxEq(out.mouseDeltaY, 15.0, 1e-5));
+    }
+
+    // 3. High-DPI WM_MOUSEWHEEL accumulation across WM_CAPTURECHANGED & WM_SYSKEY* on WM_KILLFOCUS.
+    {
+        auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+            return static_cast<std::uintptr_t>(
+                static_cast<std::uint32_t>(static_cast<std::uint16_t>(delta)) << 16);
+        };
+
+        Win32InputAccumulator acc;
+        CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+        CHECK(acc.isFocused());
+
+        // Hold Shift/Ctrl via WM_SYSKEYDOWN and W via WM_KEYDOWN, plus LButton.
+        CHECK(acc.handleMessage(win32_msg::kSysKeyDown, 0x10u, 0)); // VK_SHIFT
+        CHECK(acc.handleMessage(win32_msg::kSysKeyDown, 0x11u, 0)); // VK_CONTROL
+        CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+        CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0, 0));
+        acc.addWin32RawMouseCounts(10, -5);
+
+        // Two sub-notch ticks (50 + 50 = 100 < 120) accumulate without firing yet.
+        CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(50), 0));
+        CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(50), 0));
+        CHECK(acc.wheelDeltaRemainder() == 100);
+
+        // WM_CAPTURECHANGED clears pointer state (button, raw deltas, wheel remainder)
+        // while keeping focus and held keyboard/syskey modifiers intact.
+        CHECK(acc.handleMessage(win32_msg::kCaptureChanged, 0, 0));
+        CHECK(acc.isFocused());
+        CHECK(acc.wheelDeltaRemainder() == 0);
+        const RawFrameInput afterCap = acc.consumeFrameInput();
+        CHECK(afterCap.focused);
+        CHECK(afterCap.hasKey(AppKey::LeftShift));
+        CHECK(afterCap.hasKey(AppKey::LeftCtrl));
+        CHECK(afterCap.hasKey(AppKey::W));
+        CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+        CHECK(!afterCap.hasMouse(AppMouseBtn::WheelUp));
+        CHECK(approxEq(afterCap.mouseDeltaX, 0.0, 1e-5));
+        CHECK(approxEq(afterCap.mouseDeltaY, 0.0, 1e-5));
+
+        // Release Shift via WM_SYSKEYUP, verify Ctrl remains held, then clear all on WM_KILLFOCUS.
+        CHECK(acc.handleMessage(win32_msg::kSysKeyUp, 0x10u, 0));
+        const RawFrameInput mid = acc.consumeFrameInput();
+        CHECK(!mid.hasKey(AppKey::LeftShift));
+        CHECK(mid.hasKey(AppKey::LeftCtrl));
+        CHECK(mid.hasKey(AppKey::W));
+
+        CHECK(acc.handleMessage(win32_msg::kMouseWheel, packWheel(-45), 0));
+        CHECK(acc.wheelDeltaRemainder() == -45);
+        CHECK(acc.handleMessage(win32_msg::kKillFocus, 0, 0));
+        CHECK(!acc.isFocused());
+        CHECK(acc.wheelDeltaRemainder() == 0);
+        const RawFrameInput afterKill = acc.consumeFrameInput();
+        CHECK(!afterKill.focused);
+        CHECK(!afterKill.hasKey(AppKey::LeftCtrl));
+        CHECK(!afterKill.hasKey(AppKey::W));
+    }
+}
+
+void testHudPauseSettingsFooterAndWeaponSlotBarAcrossDevices() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_footer_devices";
+    entry.selection.title = "Footer Devices Hunt";
+    entry.selection.zoneFile = "footer.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    // 1. LiveHunt weaponSlotBarText across KeyboardMouse, Gamepad, and Auto.
+    {
+        auto& bindings = driver.controller().shell().controls().bindings();
+        auto all = bindings.all();
+        auto& slot1 = all[static_cast<std::size_t>(AppAction::Slot1)];
+        slot1.primaryKey = AppKey::Q;
+        slot1.secondaryKey = AppKey::None;
+        slot1.mouse = AppMouseBtn::None;
+        slot1.pad = AppPadBtn::DPadLeft;
+
+        auto& slot2 = all[static_cast<std::size_t>(AppAction::Slot2)];
+        slot2.primaryKey = AppKey::None;
+        slot2.secondaryKey = AppKey::None;
+        slot2.mouse = AppMouseBtn::None;
+        slot2.pad = AppPadBtn::DPadRight;
+        bindings.setAll(all);
+
+        const auto vKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(!vKb.weaponSlotBarText.empty());
+        CHECK(vKb.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+        CHECK(vKb.weaponSlotBarText.find("[Unbound] 2") != std::string::npos);
+
+        const auto vPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(vPad.weaponSlotBarText.find("[DPadLeft] 1") != std::string::npos);
+        CHECK(vPad.weaponSlotBarText.find("[DPadRight] 2") != std::string::npos);
+
+        const auto vAuto = buildShellHudViewState(driver, PromptDeviceFamily::Auto);
+        CHECK(vAuto.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+        CHECK(vAuto.weaponSlotBarText.find("[DPadRight] 2") != std::string::npos);
+    }
+
+    // 2. PauseMenu settings overlay footer across shared vs distinct Pause/Cancel and dirty state.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+
+    // Outside LiveHunt, weaponSlotBarText must be empty.
+    const auto vClosedPause = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(vClosedPause.weaponSlotBarText.empty());
+    CHECK(vClosedPause.hasActivePause);
+    CHECK(vClosedPause.settingsOpen);
+
+    // Distinct Pause/Cancel bindings (Esc / Start vs E / East).
+    {
+        auto& bindings = driver.controller().shell().controls().bindings();
+        auto all = bindings.all();
+        auto& pauseB = all[static_cast<std::size_t>(AppAction::Pause)];
+        pauseB.primaryKey = AppKey::Escape;
+        pauseB.pad = AppPadBtn::Start;
+
+        auto& cancelB = all[static_cast<std::size_t>(AppAction::Cancel)];
+        cancelB.primaryKey = AppKey::E;
+        cancelB.pad = AppPadBtn::East;
+        bindings.setAll(all);
+
+        CHECK(driver.controller().shouldSuppressPauseToggle());
+        CHECK(!driver.controller().pauseAndCancelShareBinding());
+
+        const auto vKbClean = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(vKbClean.pauseSettingsFooterText.find("[E] Close") != std::string::npos);
+        CHECK(vKbClean.pauseSettingsFooterText.find("[Esc] Pause (Suppressed)") != std::string::npos);
+        CHECK(vKbClean.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+        const auto vPadClean = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(vPadClean.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+        CHECK(vPadClean.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+
+        // Dirty working copy appends Apply / Revert + compact diff summary.
+        driver.settingsModel().setVerticalFovDegrees(85.0f);
+        CHECK(driver.settingsModel().isDirty());
+        const auto vAutoDirty = buildShellHudViewState(driver, PromptDeviceFamily::Auto);
+        CHECK(vAutoDirty.settingsDirty);
+        CHECK(vAutoDirty.pauseSettingsFooterText.find("[E] Close") != std::string::npos);
+        CHECK(vAutoDirty.pauseSettingsFooterText.find("Apply / Revert (") != std::string::npos);
+        CHECK(vAutoDirty.pauseSettingsFooterText.find("cl_fov") != std::string::npos);
+    }
+
+    // Shared Pause/Cancel binding (Escape / B) omits Pause (Suppressed).
+    {
+        auto& bindings = driver.controller().shell().controls().bindings();
+        auto all = bindings.all();
+        auto& pauseB = all[static_cast<std::size_t>(AppAction::Pause)];
+        pauseB.primaryKey = AppKey::Escape;
+        pauseB.pad = AppPadBtn::East;
+
+        auto& cancelB = all[static_cast<std::size_t>(AppAction::Cancel)];
+        cancelB.primaryKey = AppKey::Escape;
+        cancelB.pad = AppPadBtn::East;
+        bindings.setAll(all);
+
+        CHECK(driver.controller().shouldSuppressPauseToggle());
+        CHECK(driver.controller().pauseAndCancelShareBinding());
+
+        const auto vKbShared = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(vKbShared.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+        CHECK(vKbShared.pauseSettingsFooterText.find("Suppressed") == std::string::npos);
+        CHECK(vKbShared.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+
+        const auto vPadShared = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(vPadShared.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+        CHECK(vPadShared.pauseSettingsFooterText.find("Suppressed") == std::string::npos);
+    }
+}
+
+void testFrameLimiterBudgetStatsRollingWindowAndStateBreakdown() {
+    using namespace pp::app;
+
+    // 1. Mixed Loading / LiveHunt / PauseMenu spikes at 144 Hz and 240 Hz with rolling 64-frame wrap.
+    const int rates[] = {144, 240};
+    for (int hz : rates) {
+        FrameLimiter limiter(FrameLimiterConfig{hz, false, 0.0015});
+        const double target = limiter.targetFrameSeconds();
+        Win32FrameBudgetStats stats;
+
+        // Early spike in Loading that will be evicted once >64 newer frames arrive.
+        const double earlySpike = target * 4.0;
+        stats.record(limiter.evaluate(earlySpike), AppState::Loading);
+        stats.record(limiter.evaluate(target * 0.5), AppState::Loading);
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), earlySpike, 1e-9));
+
+        // Push 64 frames across LiveHunt (with one moderate spike) and PauseMenu (all fast).
+        const double liveSpike = target * 1.5;
+        for (int i = 0; i < 64; ++i) {
+            if (i == 10) {
+                stats.record(limiter.evaluate(liveSpike), AppState::LiveHunt);
+            } else if (i < 32) {
+                stats.record(limiter.evaluate(target * 0.6), AppState::LiveHunt);
+            } else {
+                stats.record(limiter.evaluate(target * 0.2), AppState::PauseMenu);
+            }
+        }
+
+        // Lifetime counters retain early Loading spike.
+        CHECK(stats.totalFrames == 66);
+        CHECK(stats.pacedFrames == 66);
+        CHECK(stats.overBudgetFrames == 2);
+        CHECK(approxEq(stats.maxElapsedSeconds, earlySpike, 1e-9));
+        CHECK(approxEq(stats.maxOverBudgetSeconds, earlySpike - target, 1e-9));
+
+        // Rolling 64-frame window evicted early Loading spike.
+        CHECK(stats.recentCount == Win32FrameBudgetStats::kRecentWindowSize);
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), liveSpike, 1e-9));
+        // 95th percentile of 31 frames at 0.6*t, 32 at 0.2*t, 1 at 1.5*t is 0.6*t.
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), target * 0.6, 1e-9));
+
+        // Per-state breakdown separates Loading, LiveHunt, and PauseMenu.
+        const auto loadingBucket = stats.stateStats(AppState::Loading);
+        const auto liveBucket = stats.stateStats(AppState::LiveHunt);
+        const auto pauseBucket = stats.stateStats(AppState::PauseMenu);
+        CHECK(loadingBucket.pacedFrames == 2 && loadingBucket.overBudgetFrames == 1);
+        CHECK(liveBucket.pacedFrames == 32 && liveBucket.overBudgetFrames == 1);
+        CHECK(pauseBucket.pacedFrames == 32 && pauseBucket.overBudgetFrames == 0);
+
+        const std::string breakdown = formatWin32StateBudgetBreakdown(stats);
+        CHECK(breakdown.find("Loading=1/2(") != std::string::npos);
+        CHECK(breakdown.find("LiveHunt=1/32(") != std::string::npos);
+        CHECK(breakdown.find("PauseMenu=0/32(") != std::string::npos);
+
+        const std::string summary = formatWin32FrameBudgetStats(stats);
+        CHECK(summary.find("budget=2/66(") != std::string::npos);
+        CHECK(summary.find("p95=") != std::string::npos);
+
+        stats.reset();
+        CHECK(stats.totalFrames == 0 && stats.recentCount == 0);
+        CHECK(stats.worstRecentElapsedSeconds() == 0.0);
+        CHECK(stats.recentPercentileElapsedSeconds(0.95) == 0.0);
+        CHECK(formatWin32StateBudgetBreakdown(stats) == "none");
+        CHECK(formatWin32FrameBudgetStats(stats) == "budget=off");
+    }
+
+    // 2. AppShellWin32Host::resetBudgetStats() clears live host stats.
+    {
+        AppShellWin32Host host;
+        DisplayConfig disp = host.driver().controller().shell().display();
+        disp.refreshHz = 240;
+        disp.vsync = false;
+        host.driver().controller().shell().setDisplay(disp);
+        host.frameLimiter().configureFromDisplay(disp, 240);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        host.stepFrame(1.0 / 240.0, 0.01, noop);
+        CHECK(host.budgetStats().pacedFrames == 1);
+        CHECK(host.budgetStats().overBudgetFrames == 1);
+        host.resetBudgetStats();
+        CHECK(host.budgetStats().pacedFrames == 0);
+        CHECK(host.formatBudgetSummary() == "budget=off");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -20254,6 +20568,9 @@ int main(int argc, char** argv) {
             testWin32SizeMaxMinRestoreInterleavedDisplayAndDpi();
             testSettingsPresetAspectClipResetRevertApplyIniRoundTrip();
             testAudioCueHuntRestartedFromDirtyPauseSettingsAndRingEviction();
+            testRawMouseFlagsScaleClampWheelCaptureAndSysKeyKillFocus();
+            testHudPauseSettingsFooterAndWeaponSlotBarAcrossDevices();
+            testFrameLimiterBudgetStatsRollingWindowAndStateBreakdown();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

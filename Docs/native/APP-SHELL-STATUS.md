@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5587` (`Run-AppShell.ps1 -Action build -Num 5587`): `Exit=0`, `11.53s`.
-- Full CTest `5588` (`Run-AppShell.ps1 -Action test -Num 5588`): `Exit=0`, `81/81` tests passed (`100%`, `20.32s` elapsed / `20.26s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5590` (`Run-AppShell.ps1 -Action build -Num 5590`): `Exit=0`, `11.36s`.
+- Full CTest `5591` (`Run-AppShell.ps1 -Action test -Num 5591`): `Exit=0`, `81/81` tests passed (`100%`, `20.81s` elapsed / `20.74s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a `win32_raw_input_reg.hpp` + `win32_input.hpp` test verifying `computeRawMouseFlags(...)` combinations with `WM_INPUT` delta clamping, `WM_MOUSEWHEEL` high-DPI accumulation across `WM_CAPTURECHANGED`, and `WM_SYSKEY*` modifier cleanup on `WM_KILLFOCUS`.
-2. Add a `shell_hud_bridge.hpp` + `shell_input_prompt_hints.hpp` test verifying `formatPauseSettingsFooter(...)` and `weaponSlotBarText` across `KeyboardMouse`, `Gamepad`, and `Auto` when `Pause`/`Cancel` share vs differ from default bindings and `settingsDirty` is toggled.
-3. Add a `frame_limiter.hpp` + `app_shell_win32_host.hpp` test verifying `budgetStats()` rolling 64-frame window wrap-around, `recentPercentileElapsedSeconds(0.95)`, and `formatWin32StateBudgetBreakdown(...)` across mixed `Loading` / `LiveHunt` / `PauseMenu` spikes at 144 Hz and 240 Hz.
+1. Add a `win32_window_pump.hpp` + `app_shell_win32_host.hpp` test verifying `WM_DISPLAYCHANGE` and `WM_DPICHANGED` coalesced within a single frame alongside `WM_SIZE` (`kSizeMinimized`/`kSizeRestored`) preserve `prevClientWidth`/`prevClientHeight`, `prevDpi`, and `formatFrameDiagnostics(...)` output.
+2. Add a `shell_cli_args.hpp` + `shell_host_entry.hpp` test verifying `--preset` + `--mode`/`--refresh`/`--fov` CLI precedence over malformed/partial INI files and confirming failed parses preserve loaded INI values and populate `startupSummary`.
+3. Add a `field_session_bridge.hpp` + `display_timing.hpp` test verifying single-consumption look/reload/`zoomDelta` edges and `released`-gated weapon forwarding across dynamic 60/144/240 Hz refresh switches with focus loss.
