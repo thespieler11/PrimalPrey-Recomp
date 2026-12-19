@@ -32500,6 +32500,126 @@ static void testAppShellGameLoopHooksGameplayAndPauseRelease() {
     CHECK(!hook.isCursorClipped());
 }
 
+static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
+    auto packXY = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(x) & 0xFFFFu) |
+            ((static_cast<std::uint32_t>(y) & 0xFFFFu) << 16));
+    };
+    auto packWheel = [](int delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::int16_t>(delta)) & 0xFFFFu) << 16);
+    };
+
+    AppShellGameLoopHooksConfig hookCfg{};
+    hookCfg.display.mode = DisplayMode::Windowed;
+    hookCfg.display.width = 1280;
+    hookCfg.display.height = 720;
+    hookCfg.display.refreshHz = 60;
+    hookCfg.display.vsync = false;
+    hookCfg.enableCursorClip = true;
+    hookCfg.applyFramePacing = false;
+    AppShellGameLoopHooks hook(hookCfg);
+
+    GameLoopStepper stepper;
+    stepper.hooks().appShell = &hook;
+
+    GameLoopConfig loopCfg{};
+    loopCfg.width = 1280;
+    loopCfg.height = 720;
+    loopCfg.startInPlaying = false; // MainMenu phase
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(stepper.phase() == GameLoopPhase::Menu);
+
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // --- Phase 1: MainMenu window keyboard / mouse / cursor input ---
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(320, 240));
+    CHECK(hook.hasCursorPos());
+    CHECK(hook.cursorX() == 320);
+    CHECK(hook.cursorY() == 240);
+
+    // Arrow/Enter/Escape/left-click reach the loop in MainMenu without clipping cursor or pausing.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().confirmPressed);
+    CHECK(hook.lastSnapshot().released); // Gameplay controls released in MainMenu.
+    CHECK(!hook.paused());
+    CHECK(!hook.isCursorClipped());
+
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x0Du, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonUp, 0, 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().cancelPressed);
+    CHECK(!hook.paused()); // Escape must NOT toggle pause in MainMenu.
+    CHECK(!hook.consumePauseToggle());
+    CHECK(stepper.phase() == GameLoopPhase::Menu);
+    hook.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+    // --- Phase 2: Hunt (Playing) window keyboard / mouse / raw-mouse input ---
+    stepper.setPhase(GameLoopPhase::Playing);
+    hook.windowPump().accumulator().setRawMousePreferred(true);
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(400, 300));
+    hook.routeWindowMessage(win32_msg::kMouseMove, 0, packXY(500, 250)); // Ignored as delta when raw mouse preferred.
+    CHECK(hook.cursorX() == 500);
+    CHECK(hook.cursorY() == 250);
+    hook.windowPump().accumulator().addWin32RawMouseCounts(20, -10); // +X right, +Y up.
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'D', 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 0x10u /* VK_SHIFT */, 0);
+    hook.routeWindowMessage(win32_msg::kKeyDown, 'R', 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_msg::kRButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, packWheel(120), 0);
+
+    const auto huntCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(huntCtx.phase == GameLoopPhase::Playing);
+    CHECK(hook.isCursorClipped());
+    CHECK(!hook.lastSnapshot().released);
+    CHECK(hook.lastSnapshot().moveForward > 0.5f);
+    CHECK(hook.lastSnapshot().moveRight > 0.5f);
+    CHECK(hook.lastSnapshot().sprint);
+    CHECK(hook.lastSnapshot().primaryFire);
+    CHECK(hook.lastSnapshot().secondaryAim);
+    CHECK(hook.lastSnapshot().reloadPressed);
+
+    // Raw mouse count of (20, -10) with default sensitivity should produce exact expected yaw/pitch
+    // without any contribution from the (400,300)->(500,250) WM_MOUSEMOVE jump.
+    const auto sens = hook.controls().settings();
+    const float expectedYaw = 20.0f * sens.mouseYawDegPerCount * (3.14159265358979323846f / 180.0f) * sens.scopeZoomSensMultiplier;
+    const float expectedPitch = 10.0f * sens.mousePitchDegPerCount * (3.14159265358979323846f / 180.0f) * sens.scopeZoomSensMultiplier;
+    CHECK(approxEq(hook.lastSnapshot().lookYawDeltaRad, expectedYaw, 1e-4f));
+    CHECK(approxEq(hook.lastSnapshot().lookPitchDeltaRad, expectedPitch, 1e-4f));
+
+    // WM_KILLFOCUS releases all input and drops cursor clip immediately.
+    hook.routeWindowMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+    CHECK(!hook.lastSnapshot().primaryFire);
+
+    // Regain focus, hold fire, minimize -> clears pointer state & cursor clip.
+    hook.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hook.isMinimized());
+    CHECK(!hook.isCursorClipped());
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.lastSnapshot().released);
+
+    // Restore window size cleanly.
+    hook.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packXY(1600, 900));
+    CHECK(!hook.isMinimized());
+    CHECK(hook.display().width == 1600);
+    CHECK(hook.display().height == 900);
+
+    stepper.shutdown();
+    CHECK(!hook.isCursorClipped());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -32829,6 +32949,7 @@ int main(int argc, char** argv) {
             testRawMouseSuppressesDuplicateMouseMoveDeltas();
             testWin32WindowAdapterFullscreenBorderlessToggle();
             testAppShellGameLoopHooksGameplayAndPauseRelease();
+            testAppShellGameLoopHooksWindowInputMenuAndHunt();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

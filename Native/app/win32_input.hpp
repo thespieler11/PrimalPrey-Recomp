@@ -308,6 +308,11 @@ public:
         return wheelDeltaAccum_;
     }
 
+    // Latest client-area cursor coordinates from WM_MOUSEMOVE (for menu hit-testing).
+    bool hasCursorPos() const noexcept { return hasLastCursor_; }
+    std::int32_t cursorX() const noexcept { return static_cast<std::int32_t>(lastCursorX_); }
+    std::int32_t cursorY() const noexcept { return static_cast<std::int32_t>(lastCursorY_); }
+
     // Returns the current frame's RawFrameInput snapshot and clears one-shot
     // per-frame mouse deltas and wheel pulses.
     RawFrameInput consumeFrameInput() noexcept {

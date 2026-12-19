@@ -124,6 +124,9 @@ public:
     bool isCursorClipped() const noexcept { return cursorClipped_; }
     std::int32_t dpi() const noexcept { return dpi_; }
     float dpiScale() const noexcept { return dpiScaleFactor(dpi_); }
+    bool hasCursorPos() const noexcept { return windowPump_.accumulator().hasCursorPos(); }
+    std::int32_t cursorX() const noexcept { return windowPump_.accumulator().cursorX(); }
+    std::int32_t cursorY() const noexcept { return windowPump_.accumulator().cursorY(); }
     const DisplayConfig& display() const noexcept { return display_; }
     const FrameLimiter& frameLimiter() const noexcept { return frameLimiter_; }
     const FramePaceDecision& lastPaceDecision() const noexcept { return lastPaceDecision_; }
