@@ -505,11 +505,17 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
     if (hasLast) {
         vm.summaryLines.push_back("Last hunter: " + std::string(lastTrimmed));
     }
+    std::vector<std::string_view> seenProfiles;
     for (const auto& name : profileNames) {
         const std::string_view nameTrimmed = trimAscii(name);
         if (nameTrimmed.empty()) {
             continue;
         }
+        if (std::find(seenProfiles.begin(), seenProfiles.end(), nameTrimmed) !=
+            seenProfiles.end()) {
+            continue;
+        }
+        seenProfiles.push_back(nameTrimmed);
         ScreenRow row;
         row.id.assign(nameTrimmed);
         row.title.assign(nameTrimmed);
@@ -745,7 +751,9 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
     if (!displayName.empty()) {
         vm.title = std::string(displayName);
     }
-    vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
+    if (!hunterName.empty()) {
+        vm.summaryLines.push_back("Hunter: " + std::string(hunterName));
+    }
     if (!mapName.empty()) {
         vm.summaryLines.push_back("Zone: " + std::string(mapName));
     }
@@ -766,19 +774,31 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
                        true,
                        false,
                        {}});
+    std::vector<std::string_view> seenWeapons;
+    if (!primaryWeapon.empty()) {
+        seenWeapons.push_back(primaryWeapon);
+    }
     for (const auto& w : b->equippedWeaponIds) {
         const std::string_view wTrimmed = trimAscii(w);
-        if (!wTrimmed.empty() && wTrimmed != primaryWeapon) {
-            const std::string ws(wTrimmed);
-            vm.rows.push_back({ws, ws, "Secondary Weapon", "Equipped", {}, false, true, false, {}});
+        if (wTrimmed.empty() ||
+            std::find(seenWeapons.begin(), seenWeapons.end(), wTrimmed) != seenWeapons.end()) {
+            continue;
         }
+        seenWeapons.push_back(wTrimmed);
+        const std::string ws(wTrimmed);
+        vm.rows.push_back({ws, ws, "Secondary Weapon", "Equipped", {}, false, true, false, {}});
     }
+    std::vector<std::string_view> seenEquipment;
     for (const auto& eq : b->equippedEquipmentIds) {
         const std::string_view eqTrimmed = trimAscii(eq);
-        if (!eqTrimmed.empty()) {
-            const std::string eqs(eqTrimmed);
-            vm.rows.push_back({eqs, eqs, "Equipment", "Equipped", {}, false, true, false, {}});
+        if (eqTrimmed.empty() ||
+            std::find(seenEquipment.begin(), seenEquipment.end(), eqTrimmed) !=
+                seenEquipment.end()) {
+            continue;
         }
+        seenEquipment.push_back(eqTrimmed);
+        const std::string eqs(eqTrimmed);
+        vm.rows.push_back({eqs, eqs, "Equipment", "Equipped", {}, false, true, false, {}});
     }
 
     vm.actions.push_back({"launch", "Launch Hunt", true, ScreenId::Loading, {},

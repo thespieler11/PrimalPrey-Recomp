@@ -17922,6 +17922,62 @@ void testTrophySignPreviewAssetKeys() {
                 "trophy-preview: post-hunt summary trophy row carries sign previewAssetKey");
 }
 
+void testScreenModelsProfileDedupAndBriefingParity() {
+    using namespace pp::ui;
+
+    // 1) buildProfileSelectView deduplicates trimmed profile names preserving first-seen order.
+    const auto profVm = buildProfileSelectView(
+        {"  Alice ", "Bob", "Alice", "   ", " Bob  ", "Cara"}, "Alice", "Bob");
+    pp::require(profVm.rows.size() == 3u &&
+                    profVm.rows[0].id == "Alice" && profVm.rows[0].badge == "Active" &&
+                    profVm.rows[1].id == "Bob" && profVm.rows[1].badge == "Last" &&
+                    profVm.rows[2].id == "Cara" && profVm.rows[2].badge.empty(),
+                "profile-dedup: duplicate trimmed profile names deduplicated in order");
+    pp::require(profVm.summaryLines.back() == "Profiles: 3",
+                "profile-dedup: summary count reflects deduplicated rows");
+
+    // 2) buildHuntBriefingView omits blank Hunter line and deduplicates weapons/equipment.
+    CareerCatalog catalog;
+    ContractEntry c;
+    c.objectName = "e1_m1";
+    c.displayName = "Briefing Parity";
+    c.mapName = "ZoneA";
+    c.rewardCredits = 250;
+    catalog.contracts.push_back(c);
+
+    CareerFlow flow;
+    HunterProfileState hunter;
+    hunter.name = "Sam";
+    hunter.ownedWeapons = {"rifle_1", "shotgun_1"};
+    hunter.ownedEquipment = {"call_1", "binoc_1"};
+    hunter.equippedWeaponId = "rifle_1";
+    hunter.equippedWeaponIds = {"rifle_1", "shotgun_1"};
+    hunter.equippedEquipmentIds = {"call_1", "binoc_1"};
+    pp::require(flow.selectProfile(hunter).ok, "briefing-parity: selectProfile");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "briefing-parity: ContractSelect");
+    pp::require(flow.selectContract(catalog, "e1_m1", false).ok, "briefing-parity: selectContract");
+    pp::require(flow.enterHuntBriefing().ok, "briefing-parity: enterHuntBriefing");
+
+    // Simulate blank hunter name and duplicate/whitespace loadout entries in the briefing snapshot.
+    auto& mutBriefing = const_cast<std::optional<HuntBriefingData>&>(flow.currentBriefing());
+    pp::require(mutBriefing.has_value(), "briefing-parity: has briefing");
+    mutBriefing->hunterName = "   ";
+    mutBriefing->equippedWeaponIds = {" rifle_1 ", "shotgun_1", "  shotgun_1 ", "   "};
+    mutBriefing->equippedEquipmentIds = {" call_1 ", "call_1", "binoc_1", "  "};
+
+    const auto briefVm = buildHuntBriefingView(flow);
+    for (const auto& line : briefVm.summaryLines) {
+        pp::require(line.rfind("Hunter:", 0) != 0,
+                    "briefing-parity: blank hunter name omitted from summaryLines");
+    }
+    pp::require(briefVm.rows.size() == 4u &&
+                    briefVm.rows[0].id == "weapon" && briefVm.rows[0].title == "rifle_1" &&
+                    briefVm.rows[1].id == "shotgun_1" && briefVm.rows[1].subtitle == "Secondary Weapon" &&
+                    briefVm.rows[2].id == "call_1" && briefVm.rows[2].subtitle == "Equipment" &&
+                    briefVm.rows[3].id == "binoc_1" && briefVm.rows[3].subtitle == "Equipment",
+                "briefing-parity: duplicate/blank weapon and equipment rows deduplicated");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -18089,6 +18145,7 @@ int main(int argc, char** argv) {
         testScreenModelsControlBindKeyDeduplication();
         testScreenModelsNoOpTrimmedDiffs();
         testTrophySignPreviewAssetKeys();
+        testScreenModelsProfileDedupAndBriefingParity();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
