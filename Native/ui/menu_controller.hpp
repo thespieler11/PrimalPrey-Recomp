@@ -102,6 +102,68 @@ public:
         return gallery.buildInfoCardByActor(actorName);
     }
 
+    // Loads a hunter profile from disk and returns the Trophy Room info card for
+    // the specified actor name, or std::nullopt if blank, missing, corrupt, or unmatched.
+    std::optional<TrophyRoomInfoCard> inspectHunterTrophyActor(std::string_view hunterName,
+                                                               std::string_view actorName) const {
+        if (!hasNonWhitespace(actorName)) {
+            return std::nullopt;
+        }
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        const auto gallery = TrophyRoomGallery::build(state->trophies);
+        return gallery.buildInfoCardByActor(actorName);
+    }
+
+    // Loads a profile backup snapshot from disk and returns the Trophy Room info
+    // card for the specified actor name, or std::nullopt if blank, missing, corrupt, or unmatched.
+    std::optional<TrophyRoomInfoCard> inspectProfileBackupTrophyActor(
+        std::string_view snapshotName,
+        std::string_view actorName) const {
+        if (!hasNonWhitespace(actorName)) {
+            return std::nullopt;
+        }
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        const auto gallery = TrophyRoomGallery::build(state->trophies);
+        return gallery.buildInfoCardByActor(actorName);
+    }
+
+    // Builds a Trophy Room view model for a persisted hunter profile without
+    // modifying the active in-memory profile. Returns std::nullopt if blank,
+    // missing, or corrupt.
+    std::optional<ScreenViewModel> buildHunterTrophyRoomViewModel(
+        std::string_view hunterName,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyRoomViewModelFor(*state, "profile_trophy_room", "Trophy Room",
+                                           "Hunter: ", state->name, sort, speciesFilter);
+    }
+
+    // Builds a Trophy Room view model for a persisted profile backup snapshot
+    // without modifying the active in-memory profile. Returns std::nullopt if
+    // blank, missing, or corrupt.
+    std::optional<ScreenViewModel> buildProfileBackupTrophyRoomViewModel(
+        std::string_view snapshotName,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return buildTrophyRoomViewModelFor(*state, "profile_backup_trophy_room",
+                                           "Backup Trophy Room", "Snapshot: ", snapshotName,
+                                           sort, speciesFilter);
+    }
+
     const DinopediaCard* inspectDinopediaSpecies(std::string_view speciesName) const noexcept {
         if (!dinopedia_ || !hasNonWhitespace(speciesName)) {
             return nullptr;
@@ -4730,6 +4792,23 @@ private:
         if (corruptCount > 0) {
             vm.summaryLines.push_back("Corrupt: " + std::to_string(corruptCount));
         }
+        return vm;
+    }
+
+    ScreenViewModel buildTrophyRoomViewModelFor(const HunterProfileState& state,
+                                                std::string_view screenKey,
+                                                std::string_view title,
+                                                std::string_view ownerLabel,
+                                                std::string_view ownerName,
+                                                TrophySortOrder sort,
+                                                std::string_view speciesFilter) const {
+        const auto gallery = TrophyRoomGallery::build(state.trophies);
+        ScreenViewModel vm = buildTrophyRoomView(gallery, sort, speciesFilter);
+        vm.screenKey = std::string(screenKey);
+        vm.title = std::string(title);
+        vm.creditsBadge = formatCreditsBadge(state.credits);
+        vm.summaryLines.insert(vm.summaryLines.begin(),
+                               std::string(ownerLabel) + std::string(ownerName));
         return vm;
     }
 

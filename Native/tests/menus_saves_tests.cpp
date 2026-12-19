@@ -11876,6 +11876,142 @@ void testProfileBackupEpisodeMarkerInspectionAndViewModel() {
                 "bepvm: corrupt backup DinoPrefs omits credits/unlocked but keeps marker rows");
 }
 
+void testHunterAndBackupTrophyRoomInspection() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::TrophyRecord;
+    using pp::ui::TrophySortOrder;
+
+    ScopedTempDir tmp("hunter_backup_trophy_room_vm");
+    const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+    const SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // Blank / whitespace / missing guards.
+    pp::require(!ctrl.inspectHunterTrophyActor("", "Trophy-0").has_value(),
+                "trvm: empty hunter actor returns nullopt");
+    pp::require(!ctrl.inspectHunterTrophyActor("   ", "Trophy-0").has_value(),
+                "trvm: whitespace hunter actor returns nullopt");
+    pp::require(!ctrl.inspectHunterTrophyActor("Ghost", "").has_value(),
+                "trvm: empty actor returns nullopt");
+    pp::require(!ctrl.inspectHunterTrophyActor("Ghost", "   ").has_value(),
+                "trvm: whitespace actor returns nullopt");
+    pp::require(!ctrl.inspectHunterTrophyActor("Missing", "Trophy-0").has_value(),
+                "trvm: missing hunter actor returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyRoomViewModel("").has_value(),
+                "trvm: empty hunter vm returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyRoomViewModel("   \t").has_value(),
+                "trvm: whitespace hunter vm returns nullopt");
+    pp::require(!ctrl.buildHunterTrophyRoomViewModel("Missing").has_value(),
+                "trvm: missing hunter vm returns nullopt");
+
+    pp::require(!ctrl.inspectProfileBackupTrophyActor("", "Trophy-0").has_value(),
+                "trvm: empty backup actor returns nullopt");
+    pp::require(!ctrl.inspectProfileBackupTrophyActor("Missing", "Trophy-0").has_value(),
+                "trvm: missing backup actor returns nullopt");
+    pp::require(!ctrl.inspectProfileBackupTrophyActor("snap1", "   ").has_value(),
+                "trvm: whitespace backup actor returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyRoomViewModel("").has_value(),
+                "trvm: empty backup vm returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyRoomViewModel("Missing").has_value(),
+                "trvm: missing backup vm returns nullopt");
+
+    // Persist a hunter with 3 trophies across 2 species.
+    HunterProfileState ranger;
+    ranger.name = "Ranger";
+    ranger.credits = 2450;
+    ranger.trophies.push_back(TrophyRecord{"Raptor", "male", 320, "MapA", "e1m1"});
+    ranger.trophies.push_back(TrophyRecord{"Rex", "female", 8500, "MapB", "e2m1"});
+    ranger.trophies.push_back(TrophyRecord{"Raptor", "female", 410, "MapA", "e1m2"});
+    pp::profile::saveProfileState(store, ranger);
+
+    // Select a different active hunter to prove inspection does not mutate active state.
+    HunterProfileState active;
+    active.name = "ActiveOne";
+    active.credits = 900;
+    pp::profile::saveProfileState(store, active);
+    pp::require(ctrl.selectHunter("ActiveOne").ok, "trvm: select ActiveOne");
+
+    const auto card = ctrl.inspectHunterTrophyActor("Ranger", "Trophy-Rex-1");
+    pp::require(card.has_value() && card->actorName == "Trophy-Rex-1",
+                "trvm: inspectHunterTrophyActor finds Trophy-Rex-1");
+    pp::require(!ctrl.inspectHunterTrophyActor("Ranger", "Trophy-Missing-99").has_value(),
+                "trvm: inspectHunterTrophyActor missing actor returns nullopt");
+
+    const auto rangerVm =
+        ctrl.buildHunterTrophyRoomViewModel("Ranger", TrophySortOrder::WeightDescending);
+    pp::require(rangerVm.has_value(), "trvm: ranger vm present");
+    pp::require(rangerVm->screenKey == "profile_trophy_room" &&
+                    rangerVm->title == "Trophy Room" &&
+                    rangerVm->creditsBadge == "CREDIT: $2450",
+                "trvm: ranger vm metadata");
+    pp::require(!rangerVm->summaryLines.empty() &&
+                    rangerVm->summaryLines[0] == "Hunter: Ranger",
+                "trvm: ranger vm owner summary line");
+    pp::require(rangerVm->rows.size() == 3u &&
+                    rangerVm->rows[0].title == "Rex" &&
+                    rangerVm->rows[0].badge == "Best" &&
+                    rangerVm->rows[1].title == "Raptor" &&
+                    rangerVm->rows[1].badge == "Best" &&
+                    rangerVm->rows[2].title == "Raptor" &&
+                    rangerVm->rows[2].badge == "Trophy",
+                "trvm: ranger vm sorted by weight desc with personal best badges");
+
+    const auto filteredVm =
+        ctrl.buildHunterTrophyRoomViewModel("Ranger", TrophySortOrder::SlotIndex, "raptor");
+    pp::require(filteredVm.has_value() && filteredVm->rows.size() == 2u,
+                "trvm: ranger vm species filter narrows to 2 raptors");
+
+    // Active profile must remain untouched.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "ActiveOne",
+                "trvm: active profile unchanged after inspection");
+
+    // Backup snapshot, then modify live Ranger trophies.
+    pp::require(store.backupProfile("Ranger", "snap_ranger"), "trvm: backup Ranger");
+    ranger.credits = 100;
+    ranger.trophies.clear();
+    pp::profile::saveProfileState(store, ranger);
+
+    const auto liveEmptyVm = ctrl.buildHunterTrophyRoomViewModel("Ranger");
+    pp::require(liveEmptyVm.has_value() && liveEmptyVm->rows.empty() &&
+                    liveEmptyVm->creditsBadge == "CREDIT: $100",
+                "trvm: live ranger vm reflects cleared trophies");
+
+    const auto backupCard = ctrl.inspectProfileBackupTrophyActor("snap_ranger", "Trophy-Raptor-2");
+    pp::require(backupCard.has_value() && backupCard->actorName == "Trophy-Raptor-2",
+                "trvm: backup actor inspection preserves Trophy-Raptor-2");
+
+    const auto backupVm = ctrl.buildProfileBackupTrophyRoomViewModel(
+        "snap_ranger", TrophySortOrder::WeightDescending, "Raptor");
+    pp::require(backupVm.has_value(), "trvm: backup vm present");
+    pp::require(backupVm->screenKey == "profile_backup_trophy_room" &&
+                    backupVm->title == "Backup Trophy Room" &&
+                    backupVm->creditsBadge == "CREDIT: $2450",
+                "trvm: backup vm metadata");
+    pp::require(!backupVm->summaryLines.empty() &&
+                    backupVm->summaryLines[0] == "Snapshot: snap_ranger",
+                "trvm: backup vm owner summary line");
+    pp::require(backupVm->rows.size() == 2u &&
+                    backupVm->rows[0].title == "Raptor" &&
+                    backupVm->rows[0].badge == "Best",
+                "trvm: backup vm filtered rows");
+
+    // Corrupt DinoPrefs.txt in backup -> returns nullopt cleanly.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_ranger",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.inspectProfileBackupTrophyActor("snap_ranger", "Trophy-0").has_value(),
+                "trvm: corrupt backup actor returns nullopt");
+    pp::require(!ctrl.buildProfileBackupTrophyRoomViewModel("snap_ranger").has_value(),
+                "trvm: corrupt backup vm returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -11982,6 +12118,7 @@ int main(int argc, char** argv) {
         testEpisodeMarkerSaveAndViewModel();
         testHunterEpisodeMarkerInspectionAndViewModel();
         testProfileBackupEpisodeMarkerInspectionAndViewModel();
+        testHunterAndBackupTrophyRoomInspection();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
