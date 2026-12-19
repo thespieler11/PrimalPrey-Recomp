@@ -159,8 +159,14 @@ public:
                  float viewportHeight,
                  const HudOverlayDrawList& drawList);
 
+    // When true, HudOverlayCategory::HudText quads without a cached texture SRV
+    // are skipped rather than drawn as solid white rectangles over the 3D scene.
+    void setSkipUntexturedTextQuads(bool skip) noexcept { skipUntexturedTextQuads_ = skip; }
+    bool skipUntexturedTextQuads() const noexcept { return skipUntexturedTextQuads_; }
+
     std::size_t lastSubmittedQuadCount() const noexcept { return lastSubmittedQuadCount_; }
     std::size_t lastTexturedQuadCount() const noexcept { return lastTexturedQuadCount_; }
+    std::size_t lastSkippedQuadCount() const noexcept { return lastSkippedQuadCount_; }
     std::size_t lastDrawCallCount() const noexcept { return lastDrawCallCount_; }
 
 private:
@@ -174,8 +180,10 @@ private:
     ID3D11Texture2D* whiteTexture_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     std::unordered_map<std::string, d3d11::ComRef<ID3D11ShaderResourceView>> textureCache_;
+    bool skipUntexturedTextQuads_ = false;
     std::size_t lastSubmittedQuadCount_ = 0u;
     std::size_t lastTexturedQuadCount_ = 0u;
+    std::size_t lastSkippedQuadCount_ = 0u;
     std::size_t lastDrawCallCount_ = 0u;
 };
 #endif

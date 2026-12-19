@@ -356,6 +356,7 @@ void HudD3D11Overlay::shutdown() noexcept {
     device_ = nullptr;
     lastSubmittedQuadCount_ = 0u;
     lastTexturedQuadCount_ = 0u;
+    lastSkippedQuadCount_ = 0u;
     lastDrawCallCount_ = 0u;
 }
 
@@ -484,6 +485,7 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
     }
     lastSubmittedQuadCount_ = 0u;
     lastTexturedQuadCount_ = 0u;
+    lastSkippedQuadCount_ = 0u;
     lastDrawCallCount_ = 0u;
     if (drawList.quads.empty()) {
         return S_OK;
@@ -538,15 +540,25 @@ HRESULT HudD3D11Overlay::drawImpl(Submitter& submitter,
                    : d3d11::BlendMode::Standard;
     };
 
-    bool firstTextured = false;
-    ID3D11ShaderResourceView* activeSrv = resolveSrv(drawList.quads.front().stem, firstTextured);
-    d3d11::BlendMode activeMode = toBlendMode(drawList.quads.front().blendMode);
+    bool hasActiveGroup = false;
+    ID3D11ShaderResourceView* activeSrv = nullptr;
+    d3d11::BlendMode activeMode = d3d11::BlendMode::Standard;
 
     for (const HudOverlayQuad& q : drawList.quads) {
         bool isTextured = false;
         ID3D11ShaderResourceView* srv = resolveSrv(q.stem, isTextured);
+        if (skipUntexturedTextQuads_ &&
+            !isTextured &&
+            q.category == HudOverlayCategory::HudText) {
+            ++lastSkippedQuadCount_;
+            continue;
+        }
         const d3d11::BlendMode mode = toBlendMode(q.blendMode);
-        if (srv != activeSrv || mode != activeMode) {
+        if (!hasActiveGroup) {
+            activeSrv = srv;
+            activeMode = mode;
+            hasActiveGroup = true;
+        } else if (srv != activeSrv || mode != activeMode) {
             const HRESULT hr = flushGroup(activeSrv, activeMode);
             if (FAILED(hr)) {
                 return hr;

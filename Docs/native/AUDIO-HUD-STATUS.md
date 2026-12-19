@@ -3402,3 +3402,14 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 206)
 - Build `2882` (`Run-AudioHud.ps1 -Action build -Num 2882`): Release x64 succeeded cleanly (`Exit=0`, `16.36s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
 - Full CTest `2890` (no filter, 88 tests): `88/88` passed (`100%`, `20.63 sec`, `Exit=0`, `audio_hud_synthetic` 2.65s).
+
+## Implemented (Turn 207 — Optional Untextured Text Quad Skipping in `HudD3D11Overlay`)
+- `Native/hud/hud_d3d11_overlay.hpp`, `Native/hud/hud_d3d11_overlay.cpp`:
+  - Added `setSkipUntexturedTextQuads(bool)` / `skipUntexturedTextQuads()` (default `false` for backward compatibility) and `lastSkippedQuadCount()` on `HudD3D11Overlay`.
+  - When enabled, `HudOverlayCategory::HudText` quads without a cached texture SRV are skipped instead of drawn as solid white 1x1 fallback rectangles over the live 3D frame; batch group initialization now defers until the first submitted quad so skipping leading text quads is safe.
+- `Native/tests/audio_hud_tests.cpp`:
+  - Extended `testHudD3D11OverlayWarp()` to verify default-off behavior, skipping untextured `HudText` quads when enabled (`lastSubmittedQuadCount() + lastSkippedQuadCount() == drawList.quads.size()`), and returning `S_OK` with zero draw calls when all quads are skipped.
+
+## Verification (Turn 207)
+- Build `2901` (`Run-AudioHud.ps1 -Action build -Num 2901`): Release x64 succeeded cleanly (`Exit=0`, `16.35s`), building `PreyAudioHud.lib` and `PreyAudioHudTests.exe`.
+- Full CTest `2902` (no filter, 88 tests): `88/88` passed (`100%`, `20.75 sec`, `Exit=0`, `audio_hud_synthetic` 2.76s).

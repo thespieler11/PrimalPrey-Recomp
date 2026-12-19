@@ -11962,6 +11962,43 @@ void testHudD3D11OverlayWarp() {
               "HudD3D11Overlay::draw ProductionD3D11Submitter RTV overload succeeded");
     }
 
+    // Verify optional skipping of untextured HudText quads so live frames do not
+    // render solid white placeholder rectangles over the 3D scene.
+    check(!overlay.skipUntexturedTextQuads(),
+          "HudD3D11Overlay skipUntexturedTextQuads defaults to false");
+    overlay.setSkipUntexturedTextQuads(true);
+    check(overlay.skipUntexturedTextQuads(),
+          "HudD3D11Overlay setSkipUntexturedTextQuads(true) persists");
+    context->ClearRenderTargetView(rtv.get(), clearBlack);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, drawList)) &&
+              overlay.lastSkippedQuadCount() == drawList.textQuadCount &&
+              overlay.lastSubmittedQuadCount() + overlay.lastSkippedQuadCount() == drawList.quads.size(),
+          "HudD3D11Overlay skips untextured HudText quads when enabled");
+
+    pp::hud::HudOverlayDrawList textOnly{};
+    textOnly.viewportWidth = 128.0f;
+    textOnly.viewportHeight = 128.0f;
+    pp::hud::HudOverlayQuad txtQuad{};
+    txtQuad.x = 8.0f;
+    txtQuad.y = 8.0f;
+    txtQuad.width = 40.0f;
+    txtQuad.height = 14.0f;
+    txtQuad.ndcMinX = -0.875f;
+    txtQuad.ndcMaxX = -0.25f;
+    txtQuad.ndcMinY = 0.65625f;
+    txtQuad.ndcMaxY = 0.875f;
+    txtQuad.category = pp::hud::HudOverlayCategory::HudText;
+    txtQuad.stem = "hud_time";
+    txtQuad.label = "02:05";
+    textOnly.textQuadCount = 1u;
+    textOnly.quads.push_back(txtQuad);
+    check(SUCCEEDED(overlay.draw(renderer, rtv.get(), 128.0f, 128.0f, textOnly)) &&
+              overlay.lastSubmittedQuadCount() == 0u &&
+              overlay.lastSkippedQuadCount() == 1u &&
+              overlay.lastDrawCallCount() == 0u,
+          "HudD3D11Overlay returns S_OK with zero draw calls when all text quads are skipped");
+    overlay.setSkipUntexturedTextQuads(false);
+
     overlay.clearTextureCache();
     check(overlay.loadedTextureCount() == 0u,
           "HudD3D11Overlay clearTextureCache empties cached SRVs");
