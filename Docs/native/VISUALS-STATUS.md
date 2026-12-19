@@ -71,11 +71,12 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4607`: `Exit=0`, `Elapsed=6.71s` (`PreyVisualParityTests` rebuilt cleanly; prior attempt `4605` caught unqualified `StockTodFogEvaluation` in the new test).
-- Full CTest `4608`: **81/81 passed (100%)** in `20.37s` (`Exit=0 Elapsed=20.43`).
-- Sanitized TOD lighting weather inputs:
-  - `weather_sky.hpp`: guarded `weather->precipitation` and `weather->lightningFlash` with `std::isfinite(...)` before `std::clamp(..., 0.0f, 1.0f)` in both `evaluateTimeOfDayLighting` and `evaluateTimeOfDayLightingFromStockFog` so `NaN`/`Inf` weather fields cannot poison `clearColor`, `sunColor`, or `ambientColor`.
-  - `visual_parity_tests.cpp`: added `testTimeOfDayLightingWeatherSanitizationSynthetic()`.
+- Build `4611`: `Exit=0`, `Elapsed=7.04s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4612`: **81/81 passed (100%)** in `20.44s` (`Exit=0 Elapsed=20.51`).
+- Hardened `WaterSurfaceState::step`:
+  - `water_anim.hpp`: guarded `windScrollScale`, `uvOffsetU`, `uvOffsetV`, and `ripplePhaseRad` with `std::isfinite(...)` before UV/phase advancement so non-finite `windScrollScale` does not clobber base scroll, and wrapped negative `ripplePhaseRad` into `[0, 2pi)`.
+  - `visual_parity_tests.cpp`: added `testWaterSurfaceStepSanitizationSynthetic()`.
+- Previous: Build `4607` / full CTest `4608` (**81/81 passed**, `20.37s`) — sanitized TOD lighting weather inputs.
 - Previous: Build `4603` / full CTest `4604` (**81/81 passed**, `20.95s`) — hardened deployable bait/mine state and dino vocal timer.
 - Prior: Build `4590` / full CTest `4591` (**81/81 passed**, `21.24s`) — sanitized weather simulation drift/wind, render descriptor output, thunder cue gating, and box wrap helpers.
 - Prior: Build `4586` / full CTest `4587` (**81/81 passed**, `20.45s`) — sanitized draw-batcher camera distances, flora billboard alpha, and dino effective speed.

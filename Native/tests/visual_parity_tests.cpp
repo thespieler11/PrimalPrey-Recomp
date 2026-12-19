@@ -11311,6 +11311,30 @@ void testTimeOfDayLightingWeatherSanitizationSynthetic() {
     }
 }
 
+void testWaterSurfaceStepSanitizationSynthetic() {
+    using namespace pp::visuals;
+
+    WaterSurfaceState water{};
+    water.uvOffsetU = std::numeric_limits<float>::quiet_NaN();
+    water.uvOffsetV = std::numeric_limits<float>::infinity();
+    water.windScrollScale = std::numeric_limits<float>::infinity();
+    water.ripplePhaseRad = -1.0f;
+
+    WindState zeroWind{};
+    water.step(zeroWind, std::numeric_limits<float>::quiet_NaN(), 1.0f);
+    check(std::isfinite(water.uvOffsetU) && approx(water.uvOffsetU, 0.02f),
+          "WaterSurfaceState::step recovers finite UV U with base scroll when uvOffsetU/windScrollScale are non-finite");
+    check(std::isfinite(water.uvOffsetV) && approx(water.uvOffsetV, 0.01f),
+          "WaterSurfaceState::step recovers finite UV V with base scroll when uvOffsetV/windScrollScale are non-finite");
+    check(std::isfinite(water.ripplePhaseRad) && water.ripplePhaseRad >= 0.0f && water.ripplePhaseRad < kTwoPiF,
+          "WaterSurfaceState::step wraps ripplePhaseRad into [0, 2pi)");
+
+    water.ripplePhaseRad = std::numeric_limits<float>::quiet_NaN();
+    water.step(zeroWind, 0.0f, 1.0f);
+    check(std::isfinite(water.ripplePhaseRad) && approx(water.ripplePhaseRad, 2.2f),
+          "WaterSurfaceState::step recovers from NaN ripplePhaseRad");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11449,6 +11473,7 @@ int main(int argc, char** argv) {
         testEquipDeployAndStepFrameCursorSanitizationSynthetic();
         testDinoBaitDeployAndVocalTimerSanitizationSynthetic();
         testTimeOfDayLightingWeatherSanitizationSynthetic();
+        testWaterSurfaceStepSanitizationSynthetic();
     }
 
     if (g_failures != 0) {

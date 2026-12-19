@@ -70,11 +70,14 @@ struct WaterSurfaceState {
 
     void step(const WindState& wind, float precipitation, float dtSec) noexcept {
         const float dt = (std::isfinite(dtSec) && dtSec > 0.0f) ? dtSec : 0.0f;
+        const float safeWindScroll = std::isfinite(windScrollScale) ? windScrollScale : 0.0f;
+        const float baseU = std::isfinite(uvOffsetU) ? uvOffsetU : 0.0f;
+        const float baseV = std::isfinite(uvOffsetV) ? uvOffsetV : 0.0f;
         const auto v = wind.velocityXZ();
         const float vx = std::isfinite(v[0]) ? v[0] : 0.0f;
         const float vz = std::isfinite(v[1]) ? v[1] : 0.0f;
-        const float nextU = uvOffsetU + (vx * windScrollScale + 0.02f) * dt;
-        const float nextV = uvOffsetV + (vz * windScrollScale + 0.01f) * dt;
+        const float nextU = baseU + (vx * safeWindScroll + 0.02f) * dt;
+        const float nextV = baseV + (vz * safeWindScroll + 0.01f) * dt;
         uvOffsetU = std::isfinite(nextU) ? std::fmod(nextU, 1.0f) : 0.0f;
         uvOffsetV = std::isfinite(nextV) ? std::fmod(nextV, 1.0f) : 0.0f;
         if (uvOffsetU < 0.0f) {
@@ -92,8 +95,12 @@ struct WaterSurfaceState {
             : 0.0f;
         const float windBoost = 1.0f + safeWindSpeed * 0.2f;
         const float rainBoost = 1.0f + safePrecip * 1.5f;
-        const float nextPhase = ripplePhaseRad + dt * 2.2f * windBoost * rainBoost;
+        const float basePhase = std::isfinite(ripplePhaseRad) ? ripplePhaseRad : 0.0f;
+        const float nextPhase = basePhase + dt * 2.2f * windBoost * rainBoost;
         ripplePhaseRad = std::isfinite(nextPhase) ? std::fmod(nextPhase, kTwoPiF) : 0.0f;
+        if (ripplePhaseRad < 0.0f) {
+            ripplePhaseRad += kTwoPiF;
+        }
     }
 
     // Shoreline foam intensity [0..1] based on water depth (waterY - groundY).
