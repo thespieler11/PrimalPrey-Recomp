@@ -100,6 +100,13 @@ public:
         return gallery.buildInfoCardByActor(actorName);
     }
 
+    const DinopediaCard* inspectDinopediaSpecies(std::string_view speciesName) const noexcept {
+        if (!dinopedia_ || !hasNonWhitespace(speciesName)) {
+            return nullptr;
+        }
+        return dinopedia_->find(speciesName);
+    }
+
     // Load last_hunter from config.cfg inside the sandbox, if present.
     bool loadLastHunter() {
         return loadLastHunterImpl(false).ok;
@@ -617,6 +624,23 @@ public:
             if (actionId == "clear_diet_filter") {
                 dinopediaDietFilter_.reset();
                 lastStatus_ = "Cleared Dinopedia diet filter";
+                return finish(TransitionResult::success());
+            }
+            if (actionId == "inspect_species") {
+                if (!hasNonWhitespace(payload)) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "species name must not be empty");
+                }
+                if (!dinopedia_) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "dinopedia catalog not available");
+                }
+                const DinopediaCard* card = inspectDinopediaSpecies(payload);
+                if (!card) {
+                    return failAndTrace(cur, cur, actionId, payload,
+                                        "species not found: " + std::string(payload));
+                }
+                lastStatus_ = "Inspected species: " + card->speciesName;
                 return finish(TransitionResult::success());
             }
         }

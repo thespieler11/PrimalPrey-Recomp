@@ -254,6 +254,47 @@ inline constexpr std::string_view kSetAmbientAnimalsOnTip =
 inline constexpr std::string_view kSetAmbientAnimalsOffTip =
     "Set ambient animals off.";
 
+// Authentic mission label format from _local_disasm/strings_gameplay.txt:
+//   0x005F91F8  "Mission %d"
+inline std::string formatMissionLabel(int missionNumber) {
+    if (missionNumber < 0) {
+        return {};
+    }
+    return "Mission " + std::to_string(missionNumber);
+}
+
+// Authentic control/keybind display labels from _local_disasm/strings_gameplay.txt:
+//   0x005FA0A8  "Fire Weapon"
+//   0x005FA0B4  "Reload Weapon"
+//   0x005FA0C4  "Next Weapon"
+//   0x005FA0D0  "Change Weapon Mode"
+//   0x005FA0E4  "Collect Dinosaur"
+//   0x005FA0F8  "Walk Forward"
+//   0x005FA108  "Walk Backwards"
+//   0x005FA118  "Walk Left"
+//   0x005FA124  "Walk Right"
+//   0x005FA130  "Crouch"
+//   0x005FA148  "Stasis Mine"
+//   0x005FA154  "Binoculars"
+//   0x005FA170  "Thermal Optics"
+//   0x005FA180  "Dino Bait"
+//   0x005FA18C  "Mission Re-Cap"
+inline constexpr std::string_view kControlFireWeaponLabel = "Fire Weapon";
+inline constexpr std::string_view kControlReloadWeaponLabel = "Reload Weapon";
+inline constexpr std::string_view kControlNextWeaponLabel = "Next Weapon";
+inline constexpr std::string_view kControlChangeWeaponModeLabel = "Change Weapon Mode";
+inline constexpr std::string_view kControlCollectDinoLabel = "Collect Dinosaur";
+inline constexpr std::string_view kControlWalkForwardLabel = "Walk Forward";
+inline constexpr std::string_view kControlWalkBackwardsLabel = "Walk Backwards";
+inline constexpr std::string_view kControlWalkLeftLabel = "Walk Left";
+inline constexpr std::string_view kControlWalkRightLabel = "Walk Right";
+inline constexpr std::string_view kControlCrouchLabel = "Crouch";
+inline constexpr std::string_view kControlStasisMineLabel = "Stasis Mine";
+inline constexpr std::string_view kControlBinocularsLabel = "Binoculars";
+inline constexpr std::string_view kControlThermalOpticsLabel = "Thermal Optics";
+inline constexpr std::string_view kControlDinoBaitLabel = "Dino Bait";
+inline constexpr std::string_view kControlMissionRecapLabel = "Mission Re-Cap";
+
 inline std::string_view contractRowTooltip(const ContractEntry& contract) noexcept {
     if (contract.isRandom) {
         return kRandomMissionTip;

@@ -6598,6 +6598,86 @@ void testAssetKeysSettingsTipsAndInspectTrophyShortcut() {
                 "inspect_trophy: valid actor traced exactly once");
 }
 
+void testControlLabelsMissionLabelAndInspectSpeciesShortcut() {
+    using namespace pp::ui;
+
+    // 1. formatMissionLabel (0x005F91F8 "Mission %d").
+    pp::require(formatMissionLabel(-1).empty(), "formatMissionLabel: negative returns empty");
+    pp::require(formatMissionLabel(1) == "Mission 1", "formatMissionLabel: 1");
+    pp::require(formatMissionLabel(12) == "Mission 12", "formatMissionLabel: 12");
+
+    // 2. Authentic control/keybind display labels (0x005FA0A8 - 0x005FA18C).
+    pp::require(kControlFireWeaponLabel == "Fire Weapon", "control Fire Weapon");
+    pp::require(kControlReloadWeaponLabel == "Reload Weapon", "control Reload Weapon");
+    pp::require(kControlNextWeaponLabel == "Next Weapon", "control Next Weapon");
+    pp::require(kControlChangeWeaponModeLabel == "Change Weapon Mode",
+                "control Change Weapon Mode");
+    pp::require(kControlCollectDinoLabel == "Collect Dinosaur", "control Collect Dinosaur");
+    pp::require(kControlWalkForwardLabel == "Walk Forward", "control Walk Forward");
+    pp::require(kControlWalkBackwardsLabel == "Walk Backwards", "control Walk Backwards");
+    pp::require(kControlWalkLeftLabel == "Walk Left", "control Walk Left");
+    pp::require(kControlWalkRightLabel == "Walk Right", "control Walk Right");
+    pp::require(kControlCrouchLabel == "Crouch", "control Crouch");
+    pp::require(kControlStasisMineLabel == "Stasis Mine", "control Stasis Mine");
+    pp::require(kControlBinocularsLabel == "Binoculars", "control Binoculars");
+    pp::require(kControlThermalOpticsLabel == "Thermal Optics", "control Thermal Optics");
+    pp::require(kControlDinoBaitLabel == "Dino Bait", "control Dino Bait");
+    pp::require(kControlMissionRecapLabel == "Mission Re-Cap", "control Mission Re-Cap");
+
+    // 3. MenuController::inspectDinopediaSpecies and dispatchAction("inspect_species").
+    ScopedTempDir tmp("inspect_species_shortcut");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+
+    // Null DinopediaCatalog path.
+    {
+        MenuController ctrl(store, catalog, nullptr, false);
+        pp::require(ctrl.inspectDinopediaSpecies("TRex") == nullptr,
+                    "inspectDinopediaSpecies: null catalog returns nullptr");
+        pp::require(ctrl.flow().transitionTo(ScreenId::Dinopedia).ok,
+                    "inspect_species(null): enter Dinopedia");
+        const auto emptyRes = ctrl.dispatchAction("inspect_species", "   ");
+        pp::require(!emptyRes.ok && emptyRes.error == "species name must not be empty",
+                    "inspect_species(null): whitespace rejected");
+        const auto noCatRes = ctrl.dispatchAction("inspect_species", "TRex");
+        pp::require(!noCatRes.ok && noCatRes.error == "dinopedia catalog not available",
+                    "inspect_species(null): missing catalog fails cleanly");
+    }
+
+    // Populated DinopediaCatalog path.
+    const std::string sss =
+        "object Carnivore {\n"
+        "}\n"
+        "object Utahraptor:Carnivore {\n"
+        "    set description \"Fast pack predator.\"\n"
+        "}\n";
+    const DinopediaCatalog dinoCat = DinopediaCatalog::buildFromSss(sss);
+    MenuController ctrl(store, catalog, &dinoCat, false);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.inspectDinopediaSpecies("   ") == nullptr,
+                "inspectDinopediaSpecies: whitespace returns nullptr");
+    pp::require(ctrl.inspectDinopediaSpecies("utahraptor") != nullptr,
+                "inspectDinopediaSpecies: case-insensitive lookup succeeds");
+    pp::require(ctrl.flow().transitionTo(ScreenId::Dinopedia).ok,
+                "inspect_species: enter Dinopedia");
+
+    const auto missRes = ctrl.dispatchAction("inspect_species", "Triceratops");
+    pp::require(!missRes.ok && missRes.error == "species not found: Triceratops",
+                "inspect_species: missing species fails cleanly");
+
+    const auto traceBeforeOk = trace.size();
+    const auto okRes = ctrl.dispatchAction("inspect_species", "utahraptor");
+    pp::require(okRes.ok && ctrl.lastStatusMessage() == "Inspected species: Utahraptor",
+                "inspect_species: valid species succeeds with canonical name in status");
+    pp::require(trace.size() == traceBeforeOk + 1u &&
+                    trace.entries().back().actionId == "inspect_species" &&
+                    trace.entries().back().payload == "utahraptor" &&
+                    trace.entries().back().ok,
+                "inspect_species: valid species traced exactly once");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6666,6 +6746,7 @@ int main(int argc, char** argv) {
         testAuthenticUiTooltipsAndLabels();
         testRowTooltipsStoreStatsAndLoadLastHunterShortcut();
         testAssetKeysSettingsTipsAndInspectTrophyShortcut();
+        testControlLabelsMissionLabelAndInspectSpeciesShortcut();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
