@@ -7528,6 +7528,129 @@ void testZoneSessionRuntimeHelpersSynthetic() {
           "snapshotSessionRuntime reflects cleared anim events");
 }
 
+void testZoneSessionEventAndSummaryHelpersSynthetic() {
+    using namespace pp::visuals;
+
+    VisualAssetPack pack{};
+    pack.projectiles = parseProjectilesVisualSss(R"(
+object ProjectileCollision
+{
+    set Particle00 "dirt:[MiscTextures-Particle_Dirt--24-0]"
+    set Particle01 "water:[MiscTextures-Particle_Water--24-0]"
+    set Overlay00 "dirt:[MiscTextures-Bullet_Hole_Ground--24-0]"
+    set Overlay01 "water:[]"
+}
+object ProjBullet:ProjectileCollision
+{
+}
+object Projectile
+{
+    set GroundSpan 30.0
+    set ActorSpan 10.0
+    set GroundHitClassID "Markings-bullet hole ground--24-0"
+    set ActorHitClassID "Markings-bullet_entry_wound--24-0"
+    set StaticHitClassID "Markings-bullet hole general--24-0"
+    set GroundHoleScale 0.5
+    set ActorHoleScale 1.0
+    set StaticHoleScale 1.0
+    set ParticleTexture "null"
+}
+object RifleProj:Projectile
+{
+}
+)");
+    pp::StockSkyboxFogData dayFog{};
+    dayFog.hasFog = true;
+    dayFog.colorRgb = {188u, 246u, 255u};
+    dayFog.rangeNearScaled = 250.0f;
+    dayFog.rangeFarScaled = 2000.0f;
+    pp::StockSkyboxFogData duskFog{};
+    duskFog.hasFog = true;
+    duskFog.colorRgb = {255u, 177u, 25u};
+    duskFog.rangeNearScaled = 500.0f;
+    duskFog.rangeFarScaled = 2000.0f;
+    pack.skyboxFogByStem.emplace_back("day", dayFog);
+    pack.skyboxFogByStem.emplace_back("dusk", duskFog);
+    std::vector<pp::StockTodSlotSpec> slots(2);
+    slots[0].slotIndex = 0u;
+    slots[0].skyboxStem = "day";
+    slots[0].startMinute = 360;
+    slots[0].endMinute = 1080;
+    slots[1].slotIndex = 1u;
+    slots[1].skyboxStem = "dusk";
+    slots[1].startMinute = 1080;
+    slots[1].endMinute = 1440;
+
+    ZoneVisualSession session = initializeZoneVisualSession(
+        pack, slots, ZoneWeatherFlags{}, "test_zone.zon", "", 1430, false, 32);
+
+    // 1. flushSessionStepEventsToFx consumes only StepFrame, preserving DeathDrop.
+    DinoTriggeredEvent stepEv{};
+    stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+    stepEv.scalePct = 100.0f;
+    DinoTriggeredEvent dropEv{};
+    dropEv.kind = DinoTriggeredEvent::Kind::DeathDrop;
+    session.rig.anim.dinoTriggeredEvents.push_back(stepEv);
+    session.rig.anim.dinoTriggeredEvents.push_back(dropEv);
+    session.rig.anim.dinoTriggeredEvents.push_back(stepEv);
+
+    const std::size_t spawned =
+        flushSessionStepEventsToFx(session, "TRex", {1.0f, 0.0f, 2.0f}, 0.0f, false);
+    check(spawned == 2u, "flushSessionStepEventsToFx spawns 2 footprint decals");
+    check(session.transientFx.size() == 2u, "flushSessionStepEventsToFx adds to transientFx");
+    check(session.rig.anim.dinoTriggeredEvents.size() == 1u &&
+              session.rig.anim.dinoTriggeredEvents[0].kind == DinoTriggeredEvent::Kind::DeathDrop,
+          "flushSessionStepEventsToFx preserves DeathDrop event");
+
+    // 2. consumeSessionDeathDropEvents extracts and removes DeathDrop events.
+    const auto drops = consumeSessionDeathDropEvents(session);
+    check(drops.size() == 1u && drops[0].kind == DinoTriggeredEvent::Kind::DeathDrop,
+          "consumeSessionDeathDropEvents returns pending DeathDrop");
+    check(session.rig.anim.dinoTriggeredEvents.empty(),
+          "consumeSessionDeathDropEvents leaves dinoTriggeredEvents empty");
+
+    // 3. resolveSessionProjectileImpactSpec is read-only and null-safe.
+    const auto specOpt = resolveSessionProjectileImpactSpec(
+        session, "RifleProj", ImpactSurfaceKind::Water);
+    check(specOpt.has_value() && specOpt->hasWaterSplash,
+          "resolveSessionProjectileImpactSpec resolves water splash");
+    check(session.transientFx.size() == 2u,
+          "resolveSessionProjectileImpactSpec does not mutate transientFx");
+    ZoneVisualSession noProjSession{};
+    check(!resolveSessionProjectileImpactSpec(
+               noProjSession, "RifleProj", ImpactSurfaceKind::Dirt)
+               .has_value(),
+          "resolveSessionProjectileImpactSpec returns nullopt without table");
+
+    // 4. advanceSessionTimeOfDay wraps across midnight cleanly.
+    const std::int32_t wrapped = advanceSessionTimeOfDay(session, 25);
+    check(wrapped == 15 && session.currentMinuteOfDay == 15,
+          "advanceSessionTimeOfDay wraps 1430 + 25 -> 15");
+    const std::int32_t back = advanceSessionTimeOfDay(session, -30);
+    check(back == 1425 && session.currentMinuteOfDay == 1425,
+          "advanceSessionTimeOfDay wraps negative delta 15 - 30 -> 1425");
+
+    // 5. summarizeSessionSubmission captures draw stats, flora, fog, and water.
+    setSessionWaterElevation(session, 4.25f);
+    std::vector<FloraInstanceDesc> flora(2);
+    flora[0].modelStem = "araucaria";
+    flora[0].cameraDistanceRaw = 10.0f;
+    flora[1].modelStem = "Lilly_pad";
+    flora[1].cameraDistanceRaw = 120.0f; // past 56.25 raw LOD cutoff
+    const VisualDrawSubmission sub =
+        stepZoneVisualFrame(session, 0.0f, WindState{}, {}, flora);
+    const SessionDrawSummary summary = summarizeSessionSubmission(sub);
+    check(summary.totalItems == sub.stats.totalItems && summary.totalItems > 0u,
+          "summarizeSessionSubmission reports totalItems");
+    check(summary.floraTotal == 2u && summary.floraVisible == 1u && summary.floraCulled == 1u,
+          "summarizeSessionSubmission counts visible and culled flora");
+    check(std::fabs(summary.waterElevationRaw - 4.25f) < 1e-5f,
+          "summarizeSessionSubmission captures waterElevationRaw");
+    check(summary.passChanges == sub.stats.passChanges &&
+              summary.materialChanges == sub.stats.materialChanges,
+          "summarizeSessionSubmission mirrors DrawBatchStats");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -7640,6 +7763,7 @@ int main(int argc, char** argv) {
         testZoneSessionMissionEquipPortalHelpersSynthetic();
         testZoneSessionAnimAndMaterialHelpersSynthetic();
         testZoneSessionRuntimeHelpersSynthetic();
+        testZoneSessionEventAndSummaryHelpersSynthetic();
     }
 
     if (g_failures != 0) {

@@ -798,6 +798,134 @@ struct SessionRuntimeSnapshot {
     return snap;
 }
 
+// Emits footprint decals or water ripples for every pending StepFrame event
+// via emitDinoStepFx and removes only the consumed StepFrame entries, leaving
+// DeathDrop events intact for audio/physics consumers.
+inline std::size_t flushSessionStepEventsToFx(
+    ZoneVisualSession& session,
+    std::string_view speciesKey,
+    const std::array<float, 3>& worldPos,
+    float actorYawRad = 0.0f,
+    bool inWater = false,
+    float waterY = 0.0f,
+    float orientationOffsetDeg = 0.0f) {
+    const std::size_t spawned = emitDinoStepFx(
+        session, speciesKey, worldPos, actorYawRad, inWater, waterY, orientationOffsetDeg);
+    auto& events = session.rig.anim.dinoTriggeredEvents;
+    events.erase(
+        std::remove_if(events.begin(), events.end(), [](const DinoTriggeredEvent& ev) {
+            return ev.kind == DinoTriggeredEvent::Kind::StepFrame;
+        }),
+        events.end());
+    return spawned;
+}
+
+// Extracts and removes all pending DeathDrop events from dinoTriggeredEvents
+// so callers can trigger death-drop cues exactly once.
+inline std::vector<DinoTriggeredEvent> consumeSessionDeathDropEvents(
+    ZoneVisualSession& session) {
+    std::vector<DinoTriggeredEvent> out;
+    auto& events = session.rig.anim.dinoTriggeredEvents;
+    auto writeIt = events.begin();
+    for (auto it = events.begin(); it != events.end(); ++it) {
+        if (it->kind == DinoTriggeredEvent::Kind::DeathDrop) {
+            out.push_back(*it);
+        } else {
+            *writeIt++ = *it;
+        }
+    }
+    events.erase(writeIt, events.end());
+    return out;
+}
+
+// Read-only projectile impact resolver forwarding through the session's bound
+// ProjectilesVisualTable (or overrideTable) without mutating transientFx.
+[[nodiscard]] inline std::optional<ImpactFxSpawnDesc> resolveSessionProjectileImpactSpec(
+    const ZoneVisualSession& session,
+    std::string_view projectileName,
+    ImpactSurfaceKind surface,
+    bool isStaticGeometry = false,
+    const ProjectilesVisualTable* overrideTable = nullptr) {
+    const ProjectilesVisualTable* table = overrideTable ? overrideTable : session.projectiles;
+    if (!table) {
+        return std::nullopt;
+    }
+    return resolveImpactFx(*table, projectileName, surface, isStaticGeometry);
+}
+
+// Advances session time-of-day by deltaMinutes (wrapped [0..1439]) and refreshes
+// active skybox stem and water fog RGB with zero dt.
+inline std::int32_t advanceSessionTimeOfDay(
+    ZoneVisualSession& session,
+    std::int32_t deltaMinutes,
+    const WindState& wind = WindState{}) {
+    setSessionTimeOfDay(session, session.currentMinuteOfDay + deltaMinutes);
+    const VisualFrameState& frame =
+        session.rig.step(session.currentMinuteOfDay, 0.0f, wind, 1.0f);
+    session.skyboxBaseName = detail::resolveSkyboxStemFromFrame(
+        session.rig.sky, frame.sky, session.skyboxBaseName);
+    return session.currentMinuteOfDay;
+}
+
+// Compact summary of a finalized VisualDrawSubmission for diagnostics and
+// regression/parity assertions.
+struct SessionDrawSummary {
+    std::size_t totalItems = 0;
+    std::array<std::size_t, kVisualDrawPassCount> passCounts{};
+    std::size_t passChanges = 0;
+    std::size_t materialChanges = 0;
+    std::size_t alphaStateChanges = 0;
+    std::size_t depthStateChanges = 0;
+    std::size_t cullStateChanges = 0;
+    std::size_t fogStateChanges = 0;
+    std::size_t floraTotal = 0;
+    std::size_t floraVisible = 0;
+    std::size_t floraCulled = 0;
+    std::size_t floraFloating = 0;
+    std::size_t celestialCount = 0;
+    std::int32_t activeWeatherParticles = 0;
+    bool lightningActive = false;
+    float fogStart = 0.0f;
+    float fogEnd = 0.0f;
+    float waterElevationRaw = 0.0f;
+};
+
+[[nodiscard]] inline SessionDrawSummary summarizeSessionSubmission(
+    const VisualDrawSubmission& submission) noexcept {
+    SessionDrawSummary s{};
+    s.totalItems = submission.stats.totalItems;
+    s.passCounts = submission.stats.passCounts;
+    s.passChanges = submission.stats.passChanges;
+    s.materialChanges = submission.stats.materialChanges;
+    s.alphaStateChanges = submission.stats.alphaStateChanges;
+    s.depthStateChanges = submission.stats.depthStateChanges;
+    s.cullStateChanges = submission.stats.cullStateChanges;
+    s.fogStateChanges = submission.stats.fogStateChanges;
+    s.floraTotal = submission.floraInstances.size();
+    for (const EvaluatedFloraInstance& f : submission.floraInstances) {
+        if (f.visible) {
+            ++s.floraVisible;
+            if (f.floatingOnWater) {
+                ++s.floraFloating;
+            }
+        } else {
+            ++s.floraCulled;
+        }
+    }
+    s.celestialCount = submission.celestialDraws.size();
+    if (submission.weatherRender.has_value()) {
+        s.activeWeatherParticles = submission.weatherRender->activeParticles;
+        s.lightningActive = submission.weatherRender->lightningActive;
+    } else {
+        s.activeWeatherParticles = submission.uniforms.weather.activeParticles;
+        s.lightningActive = submission.uniforms.weather.lightningActive;
+    }
+    s.fogStart = submission.uniforms.fog.start;
+    s.fogEnd = submission.uniforms.fog.end;
+    s.waterElevationRaw = submission.uniforms.water.elevationRaw;
+    return s;
+}
+
 // Clears transient FX, resets equipment visual controllers, and clears any
 // active claim portal state without discarding loaded assets or TOD slots.
 inline void resetZoneVisualRuntime(ZoneVisualSession& session) {
