@@ -297,6 +297,8 @@ float normalizeAngleDeg(float deg) noexcept {
     if (!std::isfinite(deg)) return 0.0f;
     float a = std::fmod(deg, 360.0f);
     if (a < 0.0f) a += 360.0f;
+    // Tiny negative values (e.g. -1e-8f) round up to 360.0f after adding 360.0f in float.
+    if (a >= 360.0f) a = 0.0f;
     return a;
 }
 
@@ -316,7 +318,11 @@ float computeBearingDegrees(float dx, float dz) noexcept {
 
 float computeRelativeBearingDegrees(float targetBearingDeg,
                                     float viewerYawDeg) noexcept {
-    float rel = normalizeAngleDeg(targetBearingDeg - viewerYawDeg);
+    if (!std::isfinite(targetBearingDeg) || !std::isfinite(viewerYawDeg)) {
+        return 0.0f;
+    }
+    float rel = normalizeAngleDeg(targetBearingDeg) - normalizeAngleDeg(viewerYawDeg);
+    rel = normalizeAngleDeg(rel);
     if (rel > 180.0f) rel -= 360.0f;
     return rel;
 }
@@ -366,12 +372,17 @@ ProjectedBlip projectRadarBlip(float viewerX,
     out.radarX = std::sin(relRad) * normDistF;
     out.radarY = -std::cos(relRad) * normDistF;
 
-    const float halfFov = ((std::isfinite(compassFovDeg) && compassFovDeg > 1.0f)
-                               ? compassFovDeg
-                               : 120.0f) *
-                          0.5f;
-    out.visibleOnCompassStrip = std::fabs(out.relativeBearingDeg) <= halfFov;
-    out.compassStripU = clampf(0.5f + out.relativeBearingDeg / (2.0f * halfFov), 0.0f, 1.0f);
+    const double safeFov =
+        (std::isfinite(compassFovDeg) && compassFovDeg > 1.0f)
+            ? static_cast<double>(compassFovDeg)
+            : 120.0;
+    const double halfFov = safeFov * 0.5;
+    out.visibleOnCompassStrip =
+        static_cast<double>(std::fabs(out.relativeBearingDeg)) <= halfFov;
+    out.compassStripU = clampf(
+        static_cast<float>(0.5 + static_cast<double>(out.relativeBearingDeg) / safeFov),
+        0.0f,
+        1.0f);
     return out;
 }
 

@@ -3194,3 +3194,15 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - **Verification**:
   - Build `2787`: Release x64 succeeded cleanly (`Exit=0`, `9.69s`).
   - Full CTest `2788`: `82/82` passed (`100%`, `20.54 sec`, `Exit=0`).
+
+## Turn 191 — Harden Angle Normalization and Bearing Projection Against Float Overflow
+- **Changed**:
+  - `Native/hud/hud_layout.cpp`:
+    - Clamped `normalizeAngleDeg()` so tiny negative floats (e.g. `-1e-8f`) that round up to `360.0f` after `a += 360.0f` wrap cleanly to `0.0f`, guaranteeing `[0.0f, 360.0f)`.
+    - Hardened `computeRelativeBearingDegrees()` to reject non-finite inputs and normalize both `targetBearingDeg` and `viewerYawDeg` before subtracting, preventing overflow to `+Inf` when opposite extreme floats (`FLT_MAX` vs `-FLT_MAX`) are passed.
+    - Hardened `projectRadarBlip()` to compute `halfFov` and `compassStripU` in `double` so `compassFovDeg = FLT_MAX` stays finite and clamped to `[0.0f, 1.0f]`.
+  - `Native/tests/audio_hud_tests.cpp`:
+    - Added regression assertions covering `normalizeAngleDeg(-1e-8f) == 0.0f`, `computeRelativeBearingDegrees` wrap-around and `FLT_MAX` / `-FLT_MAX` / `NaN` inputs, and `projectRadarBlip` under `compassFovDeg = FLT_MAX`.
+- **Verification**:
+  - Build `2789`: Release x64 succeeded cleanly (`Exit=0`, `8.76s`).
+  - Full CTest `2790`: `82/82` passed (`100%`, `21.12 sec`, `Exit=0`).

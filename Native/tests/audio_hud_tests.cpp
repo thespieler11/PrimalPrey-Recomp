@@ -10967,6 +10967,23 @@ object HexDino
                     }
                     check(hudLayoutFinite,
                           "computeHudLayout stays finite under FLT_MAX inputs");
+
+                    // Angle normalization and extreme-float bearing difference hardening
+                    const float tinyNegNorm = pp::hud::normalizeAngleDeg(-1e-8f);
+                    check(tinyNegNorm == 0.0f &&
+                              std::isfinite(pp::hud::computeRelativeBearingDegrees(maxF, -maxF)) &&
+                              near(pp::hud::computeRelativeBearingDegrees(10.0f, 350.0f), 20.0f, 1e-4f) &&
+                              near(pp::hud::computeRelativeBearingDegrees(350.0f, 10.0f), -20.0f, 1e-4f) &&
+                              pp::hud::computeRelativeBearingDegrees(
+                                  std::numeric_limits<float>::quiet_NaN(), 0.0f) == 0.0f,
+                          "normalizeAngleDeg keeps [0, 360) and computeRelativeBearingDegrees avoids overflow");
+                    const auto fovExtBlip =
+                        pp::hud::projectRadarBlip(0.0f, 0.0f, 0.0f, 200.0f, maxF, extremeBlip);
+                    check(std::isfinite(fovExtBlip.compassStripU) &&
+                              fovExtBlip.compassStripU >= 0.0f &&
+                              fovExtBlip.compassStripU <= 1.0f &&
+                              fovExtBlip.visibleOnCompassStrip,
+                          "projectRadarBlip stays finite under FLT_MAX compassFovDeg");
                 }
             }
         }
