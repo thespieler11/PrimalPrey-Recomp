@@ -473,6 +473,53 @@ EquipUseGateOutcome evaluateEquipUseGate(bool solidBar,
 // Shared weapon vtable[5] (0x0043F7C0, SDWFoam/SDWRail/SDWRifle +5 more): returns 1.
 int computeWeaponSharedVtable5() noexcept;
 
+// Disassembly-grounded shared equipment name getter & stub vtable slots:
+// - Shared vtable[3] (0x0043BE90, SDEBinoc/SDECrosshair/SDEDinoBait +10 more):
+//     copies the equipment name string at [this + 0x7C].
+// - Shared vtable[7] (0x0043BEE0, SDEBinoc/SDEDinoBait/SDEMap +9 more): no-op (ret 4).
+// - Shared vtable[9] (0x0043BF20, SDEBinoc/SDEDinoBait/SDEMap +9 more): no-op (ret 4).
+// - SDECrosshair::vtable[12] (0x00441840, vt=0x005C1B30): no-op (ret).
+inline constexpr std::size_t kEquipNameOffset = 0x7Cu;
+std::string dispatchEquipName(std::string_view name);
+bool isEquipSharedVtable7NoOp() noexcept;
+bool isEquipSharedVtable9NoOp() noexcept;
+bool isCrosshairVtable12NoOp() noexcept;
+
+// Disassembly-grounded SDECrosshair::vtable[2] (0x00441116, vt=0x005C1B30) offsets:
+// - [this + 0xB0]: scope active flag (showweapon returns 0 when 1)
+// - [this + 0xB4]: binoc active flag (showweapon returns 0 when 1; setbinoc "yes" -> 1)
+// - [this + 0xC8]: raw integer scope FOV parsed via atoi on "setscopefov"
+inline constexpr std::size_t kCrosshairScopeActiveOffset = 0xB0u;
+inline constexpr std::size_t kCrosshairBinocActiveOffset = 0xB4u;
+inline constexpr std::size_t kCrosshairScopeFovIntOffset = 0xC8u;
+
+// Disassembly-grounded SDWShrink::vtable[15] (0x00465B1F, vt=0x005C2350) projectile spawn:
+// - Allocates 0x1F0-byte projectile (matching kEquipProjectileObjectBytes).
+// - Copies owner [this + 0x84] -> [projectile + 0x1B4].
+// - Resolves model triple ("ModelFiles" @ 0x005F4374, [spec + 0x14], [spec + 0x10])
+//   and invokes projectile->vtable[7] (+0x1C).
+inline constexpr std::size_t kEquipOwnerOffset = 0x84u;
+inline constexpr std::size_t kProjectileOwnerOffset = 0x1B4u;
+inline constexpr std::size_t kProjectileSpecModelNameOffset = 0x10u;
+inline constexpr std::size_t kProjectileSpecModelClassOffset = 0x14u;
+inline constexpr const char* kShrinkProjectileModelSource = "ModelFiles";
+
+struct ShrinkProjectileSpawnPlan {
+    bool allocated = false;
+    std::size_t allocatedBytes = 0;
+    bool copyOwner = false;
+    std::size_t srcOwnerOffset = 0;
+    std::size_t dstOwnerOffset = 0;
+    bool invokeModelInitVtable7 = false;
+    const char* modelSource = nullptr;
+    std::string_view modelClass{};
+    std::string_view modelName{};
+};
+
+ShrinkProjectileSpawnPlan planShrinkProjectileSpawn(bool allocOk,
+                                                    std::string_view modelClass,
+                                                    std::string_view modelName) noexcept;
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"       (0x005F1DA8)

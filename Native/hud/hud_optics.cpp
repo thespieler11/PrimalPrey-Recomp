@@ -494,6 +494,46 @@ int computeWeaponSharedVtable5() noexcept {
     return 1;
 }
 
+std::string dispatchEquipName(std::string_view name) {
+    // Mirrors shared equipment vtable[3] (0x0043BE90): copy [this + 0x7C].
+    return std::string(name);
+}
+
+bool isEquipSharedVtable7NoOp() noexcept {
+    // Mirrors shared equipment vtable[7] (0x0043BEE0).
+    return true;
+}
+
+bool isEquipSharedVtable9NoOp() noexcept {
+    // Mirrors shared equipment vtable[9] (0x0043BF20).
+    return true;
+}
+
+bool isCrosshairVtable12NoOp() noexcept {
+    // Mirrors SDECrosshair::vtable[12] (0x00441840).
+    return true;
+}
+
+ShrinkProjectileSpawnPlan planShrinkProjectileSpawn(bool allocOk,
+                                                    std::string_view modelClass,
+                                                    std::string_view modelName) noexcept {
+    // Mirrors SDWShrink::vtable[15] (0x00465B1F..0x00465C7B).
+    ShrinkProjectileSpawnPlan plan;
+    if (!allocOk) {
+        return plan;
+    }
+    plan.allocated = true;
+    plan.allocatedBytes = kEquipProjectileObjectBytes;
+    plan.copyOwner = true;
+    plan.srcOwnerOffset = kEquipOwnerOffset;
+    plan.dstOwnerOffset = kProjectileOwnerOffset;
+    plan.invokeModelInitVtable7 = true;
+    plan.modelSource = kShrinkProjectileModelSource;
+    plan.modelClass = modelClass;
+    plan.modelName = modelName;
+    return plan;
+}
+
 bool CrosshairRangefinderThrottle::shouldSample(std::uint32_t nowMs) noexcept {
     // Mirrors SDECrosshair::vtable[14] (0x00441443..0x00441452):
     //   ecx = [0x0070ECC0] + 0xFA (250 ms)

@@ -1883,3 +1883,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 101)
 - Build `2498` (`Run-AudioHud.ps1 -Action build -Num 2498`): built Release x64 targets cleanly (`Exit=0`, `6.01s`).
 - Full CTest `2499` (no filter, 82 tests): `82/82` passed (`100%`, `20.38 sec`, `Exit=0`).
+
+
+## Implemented (Turn 102)
+
+### 1. Shared Equipment Vtable[3]/[7]/[9], Crosshair Offsets & Shrink Projectile Spawn (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded shared equipment name getter & stub vtable slots:
+  - Shared `vtable[3]` (`0x0043BE90`, across `SDEBinoc`, `SDECrosshair`, `SDEDinoBait`, +10 more): added `kEquipNameOffset = 0x7Cu` and `dispatchEquipName(name)`.
+  - Shared `vtable[7]` (`0x0043BEE0`) / `vtable[9]` (`0x0043BF20`, across `SDEBinoc`, `SDEDinoBait`, `SDEMap`, +9 more) no-op stubs: added `isEquipSharedVtable7NoOp()` / `isEquipSharedVtable9NoOp()`.
+  - `SDECrosshair::vtable[12]` (`0x00441840`, `vt=0x005C1B30`) no-op stub: added `isCrosshairVtable12NoOp()`.
+- Grounded `SDECrosshair::vtable[2]` (`0x00441116`, `vt=0x005C1B30`) field offsets: `kCrosshairScopeActiveOffset = 0xB0u`, `kCrosshairBinocActiveOffset = 0xB4u`, `kCrosshairScopeFovIntOffset = 0xC8u`.
+- Grounded `SDWShrink::vtable[15]` (`0x00465B1F`, `vt=0x005C2350`) projectile spawn plan: added `kEquipOwnerOffset = 0x84u`, `kProjectileOwnerOffset = 0x1B4u`, `kProjectileSpecModelNameOffset = 0x10u`, `kProjectileSpecModelClassOffset = 0x14u`, `kShrinkProjectileModelSource = "ModelFiles"` (`0x005F4374`), `ShrinkProjectileSpawnPlan`, and `planShrinkProjectileSpawn(...)`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `dispatchEquipName`, `isEquipSharedVtable7NoOp`/`isEquipSharedVtable9NoOp`, `isCrosshairVtable12NoOp`, `SDECrosshair::vtable[2]` field offsets, and `planShrinkProjectileSpawn` (alloc fail and `0x1F0` success paths).
+
+## Verification (Turn 102)
+- Build `2501` (`Run-AudioHud.ps1 -Action build -Num 2501`): built Release x64 targets cleanly (`Exit=0`, `6.41s`).
+- Full CTest `2502` (no filter, 82 tests): `82/82` passed (`100%`, `21.39 sec`, `Exit=0`).

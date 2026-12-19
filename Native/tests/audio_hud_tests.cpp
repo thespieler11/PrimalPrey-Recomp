@@ -2843,6 +2843,40 @@ void testHudOptics() {
 
         check(computeWeaponSharedVtable5() == 1,
               "shared weapon vtable[5] (0x0043F7C0) returns 1");
+
+        // Shared equipment vtable[3]/[7]/[9], SDECrosshair::vtable[12],
+        // SDECrosshair::vtable[2] offsets, and SDWShrink::vtable[15] spawn plan.
+        check(kEquipNameOffset == 0x7Cu, "shared equipment vtable[3] name offset is 0x7C");
+        check(dispatchEquipName("Binoculars") == "Binoculars",
+              "shared equipment vtable[3] copies name at [this+0x7C]");
+        check(isEquipSharedVtable7NoOp() && isEquipSharedVtable9NoOp(),
+              "shared equipment vtable[7]/[9] are no-op stubs (0x0043BEE0/0x0043BF20)");
+        check(isCrosshairVtable12NoOp(),
+              "SDECrosshair::vtable[12] is a no-op stub (0x00441840)");
+
+        check(kCrosshairScopeActiveOffset == 0xB0u &&
+                  kCrosshairBinocActiveOffset == 0xB4u &&
+                  kCrosshairScopeFovIntOffset == 0xC8u,
+              "SDECrosshair::vtable[2] field offsets match 0x00441116");
+
+        check(kEquipOwnerOffset == 0x84u &&
+                  kProjectileOwnerOffset == 0x1B4u &&
+                  kProjectileSpecModelNameOffset == 0x10u &&
+                  kProjectileSpecModelClassOffset == 0x14u &&
+                  std::string(kShrinkProjectileModelSource) == "ModelFiles",
+              "SDWShrink::vtable[15] offsets and model source match 0x00465B1F");
+        const auto shrinkFail = planShrinkProjectileSpawn(false, "Projectiles", "shrink_bolt");
+        check(!shrinkFail.allocated && !shrinkFail.copyOwner && !shrinkFail.invokeModelInitVtable7,
+              "SDWShrink::vtable[15] returns empty plan when alloc fails");
+        const auto shrinkOk = planShrinkProjectileSpawn(true, "Projectiles", "shrink_bolt");
+        check(shrinkOk.allocated && shrinkOk.allocatedBytes == 0x1F0u &&
+                  shrinkOk.copyOwner && shrinkOk.srcOwnerOffset == 0x84u &&
+                  shrinkOk.dstOwnerOffset == 0x1B4u &&
+                  shrinkOk.invokeModelInitVtable7 &&
+                  std::string(shrinkOk.modelSource) == "ModelFiles" &&
+                  shrinkOk.modelClass == "Projectiles" &&
+                  shrinkOk.modelName == "shrink_bolt",
+              "SDWShrink::vtable[15] populates 0x1F0 alloc, owner copy, and model init");
     }
 
     // SDECrosshair::vtable[2] (0x0044125C, VA 0x005F1DB4) "yes"/"no" parsing.
