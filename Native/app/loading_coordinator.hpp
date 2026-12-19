@@ -134,7 +134,14 @@ public:
 
         status_.stage = stage;
         status_.progress = total;
-        if (!message.empty()) {
+        bool hasNonSpace = false;
+        for (const char ch : message) {
+            if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+                hasNonSpace = true;
+                break;
+            }
+        }
+        if (hasNonSpace) {
             status_.statusMessage = std::string(message);
         }
         router.setLoadProgress(total);

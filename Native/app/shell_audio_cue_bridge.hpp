@@ -111,9 +111,12 @@ struct ShellAudioCueTracker {
         const bool curSettingsOpen = driver.controller().isSettingsOpen();
         const int curSelectedIndex = driver.controller().menu().selectedIndex();
         const LoadStage curLoadStage = driver.loader().stage();
-        const std::string curLoadError = !step.loadStatus.error.empty()
+        std::string curLoadError = !step.loadStatus.error.empty()
             ? step.loadStatus.error
             : driver.loader().error();
+        if (curLoadError.empty() && curLoadStage == LoadStage::Failed) {
+            curLoadError = driver.controller().shell().router().lastError();
+        }
 
         // Menu navigation edges.
         if (curState == lastState &&
@@ -273,10 +276,13 @@ struct ShellAudioCueTracker {
                             events.end());
             return;
         }
+        if (history_.size() + events.size() > maxHistory_) {
+            const std::size_t drop = history_.size() + events.size() - maxHistory_;
+            history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));
+        }
         for (const auto& ev : events) {
             history_.push_back(ev);
         }
-        trimHistory();
     }
 
     std::vector<ShellAudioCueEvent> collectAndRecord(const ShellSessionDriver& driver,

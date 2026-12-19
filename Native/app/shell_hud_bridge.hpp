@@ -63,9 +63,9 @@ inline std::string formatPauseSettingsFooter(
             out += separator;
         }
         out += "Apply / Revert";
-        if (!view.settingsDiffSummary.empty()) {
+        if (!isBlankAscii(view.settingsDiffSummary)) {
             out += " (";
-            out += view.settingsDiffSummary;
+            out += trimPromptAscii(view.settingsDiffSummary);
             out.push_back(')');
         }
     }
@@ -161,9 +161,9 @@ inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
         huntSeconds);
     out += buf;
     out += formatDisplaySummaryLine(view.display);
-    if (!view.settingsDiffSummary.empty()) {
+    if (!isBlankAscii(view.settingsDiffSummary)) {
         out += " pending=[";
-        out += view.settingsDiffSummary;
+        out += trimPromptAscii(view.settingsDiffSummary);
         out.push_back(']');
     }
     return out;
@@ -173,36 +173,40 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
     std::string out = appStateName(view.state);
 
     if (view.hasActiveBriefing) {
-        const std::string headline = !view.briefing.title.empty()
-            ? view.briefing.title
-            : view.briefing.contractId;
+        const std::string_view title = trimPromptAscii(view.briefing.title);
+        const std::string_view cid = trimPromptAscii(view.briefing.contractId);
+        const std::string_view headline = !title.empty() ? title : cid;
         if (!headline.empty()) {
             out += " | ";
             out += headline;
         }
-        if (!view.lastError.empty()) {
+        const std::string_view routerErr = trimPromptAscii(view.lastError);
+        const std::string_view loadErr = trimPromptAscii(view.loadStatus.error);
+        if (!routerErr.empty()) {
             out += " | error: ";
-            out += view.lastError;
-        } else if (view.loadStatus.failed && !view.loadStatus.error.empty()) {
+            out += routerErr;
+        } else if (view.loadStatus.failed && !loadErr.empty()) {
             out += " | error: ";
-            out += view.loadStatus.error;
+            out += loadErr;
         }
     } else if (view.hasActivePause) {
-        const std::string headline = !view.pause.contractTitle.empty()
-            ? view.pause.contractTitle
-            : view.pause.elapsedText;
+        const std::string_view title = trimPromptAscii(view.pause.contractTitle);
+        const std::string_view elapsed = trimPromptAscii(view.pause.elapsedText);
+        const std::string_view headline = !title.empty() ? title : elapsed;
         if (!headline.empty()) {
             out += " | ";
             out += headline;
         }
     } else if (view.hasActiveTrophy) {
-        if (!view.trophy.missionName.empty()) {
+        const std::string_view missionName = trimPromptAscii(view.trophy.missionName);
+        if (!missionName.empty()) {
             out += " | ";
-            out += view.trophy.missionName;
+            out += missionName;
         }
-        if (!view.trophy.statusText.empty()) {
+        const std::string_view statusText = trimPromptAscii(view.trophy.statusText);
+        if (!statusText.empty()) {
             out += " (";
-            out += view.trophy.statusText;
+            out += statusText;
             out += ")";
         }
     } else if (view.state == AppState::Loading) {
@@ -221,9 +225,10 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
             " | %.0f%%",
             loadProgress * 100.0);
         out += buf;
-        if (!view.loadStatus.statusMessage.empty()) {
+        const std::string_view statusMsg = trimPromptAscii(view.loadStatus.statusMessage);
+        if (!statusMsg.empty()) {
             out += " ";
-            out += view.loadStatus.statusMessage;
+            out += statusMsg;
         }
     } else if (view.state == AppState::LiveHunt) {
         out += " | ";
@@ -238,9 +243,9 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
         out += " | ";
         out += view.weaponSlotBarText;
     }
-    if (!view.settingsDiffSummary.empty()) {
+    if (!isBlankAscii(view.settingsDiffSummary)) {
         out += " | pending: ";
-        out += view.settingsDiffSummary;
+        out += trimPromptAscii(view.settingsDiffSummary);
     }
     return out;
 }

@@ -2955,6 +2955,84 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         }
         std::remove(iniPath.c_str());
     }
+
+    // Corpus flow: AppShellWin32Host + ShellAudioCueTracker across Loading failure ->
+    // retry -> LiveHunt -> WM_KILLFOCUS -> PauseMenu -> TrophySummary with bounded cue ring.
+    {
+        AppShellWin32Host host;
+        const std::string sssFile = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const std::string sssArg = "--sss=" + sssFile;
+        const char* argv[] = {
+            "app",
+            sssArg.c_str(),
+            "--headless",
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+        CHECK(host.startup(argc, const_cast<char**>(argv)).ok);
+        CHECK(!host.driver().controller().catalog().empty());
+
+        ShellAudioCueTracker cueTracker;
+        cueTracker.setMaxHistory(4);
+        cueTracker.reset(host.driver());
+
+        auto noopSim = [](double, const FrameInputSnapshot&) {};
+        auto stepAndCollect = [&]() {
+            Win32HostFrameReport rep = host.stepFrame(1.0 / 60.0, 0.002, noopSim);
+            cueTracker.collectAndRecord(host.driver(), rep.session);
+            CHECK(cueTracker.history().size() <= 4u);
+            return rep;
+        };
+
+        // MainMenu -> ContractBriefing -> Loading.
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        stepAndCollect();
+
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        stepAndCollect();
+
+        // Fail load with custom reason, verify HUD overlay & bounded cue ring.
+        CHECK(host.driver().loader().fail(host.driver().controller(), "corpus load err 1"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        stepAndCollect();
+        const ShellHudViewState failHud = buildShellHudViewState(host.driver());
+        CHECK(formatShellHudOverlaySummary(failHud).find("corpus load err 1") != std::string::npos);
+
+        // Retry -> Loading -> complete -> LiveHunt.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        stepAndCollect();
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+        stepAndCollect();
+
+        // WM_KILLFOCUS during LiveHunt, then PauseMenu.
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        stepAndCollect();
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        stepAndCollect();
+        CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+
+        // Complete hunt -> TrophySummary and inspect bounded ring.
+        pp::HuntSummary summary{};
+        summary.missionId = host.driver().controller().shell().router().selectedContract().contractId;
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        stepAndCollect();
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(cueTracker.history().size() <= 4u);
+        bool sawTrophyCue = false;
+        for (const auto& ev : cueTracker.history()) {
+            if (ev.id == ShellAudioCueId::StateEnterTrophySummary) {
+                sawTrophyCue = true;
+            }
+        }
+        CHECK(sawTrophyCue);
+        host.shutdown(false);
+    }
 }
 
 } // namespace
@@ -30131,6 +30209,108 @@ void testCatalogTrophyWhitespaceFovAndRefreshToggle() {
     }
 }
 
+void testPromptHudWhitespaceAudioRetryAndRing() {
+    using namespace pp::app;
+
+    // 1. shell_input_prompt_hints: whitespace-only labelOverride falls back to default,
+    //    and formatPromptBarText trims + deduplicates padded labels.
+    {
+        ActionBindingTable bindings;
+        const ActionPromptHint hint = buildActionPromptHint(
+            bindings, AppAction::Reload, "   \t  ", PromptDeviceFamily::KeyboardMouse);
+        CHECK(hint.label == "Reload");
+
+        std::vector<ActionPromptHint> padded;
+        padded.push_back(ActionPromptHint{AppAction::Cancel, "  Close\t", "  Esc ", "", "  Esc "});
+        padded.push_back(ActionPromptHint{AppAction::Cancel, "Close", "Esc", "", "Esc"});
+        padded.push_back(ActionPromptHint{AppAction::Confirm, "   ", "   ", "", "   "});
+        CHECK(formatPromptBarText(padded) == "[Esc] Close");
+    }
+
+    // 2. shell_hud_bridge: whitespace-only settingsDiffSummary / lastError / headline omitted cleanly.
+    {
+        ShellHudViewState view{};
+        view.state = AppState::ContractBriefing;
+        view.hasActiveBriefing = true;
+        view.briefing.title = "   ";
+        view.briefing.contractId = "  m_fallback ";
+        view.lastError = "   ";
+        view.loadStatus.failed = true;
+        view.loadStatus.error = "  real load error  ";
+        view.settingsDiffSummary = "   \t ";
+        const std::string statusLine = formatShellHudStatusLine(view);
+        CHECK(statusLine.find("pending=[") == std::string::npos);
+        const std::string overlay = formatShellHudOverlaySummary(view);
+        CHECK(overlay.find("m_fallback") != std::string::npos);
+        CHECK(overlay.find("error: real load error") != std::string::npos);
+        CHECK(overlay.find("pending:") == std::string::npos);
+
+        view.hasActiveBriefing = false;
+        view.hasActivePause = true;
+        view.settingsOpen = true;
+        view.settingsDirty = true;
+        view.promptBarText = "[Esc] Close";
+        const std::string footer = formatPauseSettingsFooter(view);
+        CHECK(footer == "[Esc] Close  |  Apply / Revert");
+    }
+
+    // 3. loading_coordinator: whitespace-only message does not erase existing statusMessage.
+    {
+        ShellController ctrl;
+        ContractSelection c{};
+        c.contractId = "m_ws";
+        c.title = "Whitespace Test";
+        c.zoneFile = "z.zon";
+        CHECK(ctrl.shell().router().selectContract(c) == TransitionResult::Ok);
+        CHECK(ctrl.shell().router().startLoad() == TransitionResult::Ok);
+        LoadingCoordinator loader;
+        CHECK(loader.begin(ctrl, "Initial geometry"));
+        CHECK(loader.setStageProgress(ctrl, LoadStage::CatalogAssets, 0.5f, "   \t "));
+        CHECK(loader.status().statusMessage == "Initial geometry");
+    }
+
+    // 4. shell_audio_cue_bridge: router.lastError fallback + repeated failure retries + ring shrinking.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "m_retry";
+        entry.selection.title = "Retry Hunt";
+        entry.selection.zoneFile = "z.zon";
+        driver.controller().setCatalog({entry});
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(3);
+        tracker.reset(driver);
+
+        CHECK(driver.controller().activateMenuItemId("select_contract"));
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        ShellSessionStepReport step{};
+        CHECK(driver.loader().fail(driver.controller(), "err A"));
+        auto ev1 = tracker.collectAndRecord(driver, step);
+        CHECK(tracker.history().size() <= 3u);
+        bool sawErrA = false;
+        for (const auto& ev : ev1) {
+            if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "err A") sawErrA = true;
+        }
+        CHECK(sawErrA);
+
+        // Retry with error B and shrink maxHistory to 2.
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        tracker.collectAndRecord(driver, step);
+        CHECK(driver.loader().fail(driver.controller(), "err B"));
+        auto ev2 = tracker.collectAndRecord(driver, step);
+        bool sawErrB = false;
+        for (const auto& ev : ev2) {
+            if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "err B") sawErrB = true;
+        }
+        CHECK(sawErrB);
+        tracker.setMaxHistory(2);
+        CHECK(tracker.history().size() == 2u);
+        tracker.setMaxHistory(0);
+        CHECK(tracker.history().empty());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -30446,6 +30626,7 @@ int main(int argc, char** argv) {
             testBridgeResumeHeldInputAndPromptDeviceAudit();
             testCliPresetAliasesEmptySettingsAndMinimizePointerClear();
             testCatalogTrophyWhitespaceFovAndRefreshToggle();
+            testPromptHudWhitespaceAudioRetryAndRing();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

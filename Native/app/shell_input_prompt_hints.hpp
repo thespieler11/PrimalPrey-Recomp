@@ -6,6 +6,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace pp::app {
@@ -119,17 +120,47 @@ inline std::string defaultPromptActionLabel(AppAction action) {
     return appActionName(action);
 }
 
+inline bool isBlankAscii(std::string_view s) noexcept {
+    for (const char ch : s) {
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::string_view trimPromptAscii(std::string_view s) noexcept {
+    std::size_t begin = 0;
+    while (begin < s.size()) {
+        const char ch = s[begin];
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+            break;
+        }
+        ++begin;
+    }
+    std::size_t end = s.size();
+    while (end > begin) {
+        const char ch = s[end - 1];
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+            break;
+        }
+        --end;
+    }
+    return s.substr(begin, end - begin);
+}
+
 inline ActionPromptHint buildActionPromptHint(
     const ActionBindingTable& bindings,
     AppAction action,
     std::string_view labelOverride = {},
     PromptDeviceFamily family = PromptDeviceFamily::KeyboardMouse) {
     const ActionBinding& binding = bindings.get(action);
+    const std::string_view trimmedOverride = trimPromptAscii(labelOverride);
     ActionPromptHint hint{};
     hint.action = action;
-    hint.label = labelOverride.empty()
+    hint.label = trimmedOverride.empty()
         ? defaultPromptActionLabel(action)
-        : std::string(labelOverride);
+        : std::string(trimmedOverride);
     hint.keyboardLabel = formatKeyboardMouseBinding(binding);
     hint.gamepadLabel = formatGamepadBinding(binding);
 
@@ -260,35 +291,21 @@ inline std::vector<ActionPromptHint> buildWeaponSlotPromptHints(
     return hints;
 }
 
-inline bool isBlankAscii(std::string_view s) noexcept {
-    for (const char ch : s) {
-        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
-            return false;
-        }
-    }
-    return true;
-}
-
 inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hints,
                                        std::string_view separator = "  |  ") {
     std::string out;
-    std::vector<std::size_t> emittedIndices;
-    emittedIndices.reserve(hints.size());
+    std::vector<std::pair<std::string_view, std::string_view>> emitted;
+    emitted.reserve(hints.size());
     for (std::size_t i = 0; i < hints.size(); ++i) {
         const ActionPromptHint& hint = hints[i];
-        const bool prefBlank = isBlankAscii(hint.preferredLabel);
-        const bool labelBlank = isBlankAscii(hint.label);
-        if (prefBlank && labelBlank) {
+        const std::string_view pref = trimPromptAscii(hint.preferredLabel);
+        const std::string_view label = trimPromptAscii(hint.label);
+        if (pref.empty() && label.empty()) {
             continue;
         }
         bool duplicate = false;
-        for (const std::size_t prevIdx : emittedIndices) {
-            const ActionPromptHint& prev = hints[prevIdx];
-            const bool samePref = (isBlankAscii(prev.preferredLabel) && prefBlank) ||
-                                  (prev.preferredLabel == hint.preferredLabel);
-            const bool sameLabel = (isBlankAscii(prev.label) && labelBlank) ||
-                                   (prev.label == hint.label);
-            if (samePref && sameLabel) {
+        for (const auto& prev : emitted) {
+            if (prev.first == pref && prev.second == label) {
                 duplicate = true;
                 break;
             }
@@ -296,20 +313,20 @@ inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hint
         if (duplicate) {
             continue;
         }
-        if (!emittedIndices.empty()) {
+        if (!emitted.empty()) {
             out += separator;
         }
-        emittedIndices.push_back(i);
-        if (!prefBlank) {
+        emitted.emplace_back(pref, label);
+        if (!pref.empty()) {
             out += '[';
-            out += hint.preferredLabel;
+            out += pref;
             out += ']';
-            if (!labelBlank) {
+            if (!label.empty()) {
                 out.push_back(' ');
-                out += hint.label;
+                out += label;
             }
         } else {
-            out += hint.label;
+            out += label;
         }
     }
     return out;
