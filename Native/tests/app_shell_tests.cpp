@@ -23209,6 +23209,199 @@ void testFieldSessionBridgePauseResumeWithHeldZoomAndReload() {
     CHECK(rReload.frame.input.reloadPressed);
 }
 
+void testSessionDriverManualLoadResetAfterFailure() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    driver.setAutoBeginLoadOnEnter(false);
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "manual_load_retry";
+    entry.selection.title = "Manual Load Retry";
+    entry.selection.zoneFile = "retry.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+
+    ShellAudioCueTracker cues;
+    cues.reset(driver);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // Start load manually, fail with "missing zone".
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::Idle);
+    CHECK(driver.beginLoad("Manual start"));
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(driver.failLoad("missing zone"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().stage() == LoadStage::Failed);
+    CHECK(driver.loader().error() == "missing zone");
+
+    RawFrameInput idle{};
+    idle.focused = true;
+    const auto failStep = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    const auto failCues = cues.collect(driver, failStep);
+    bool sawFail1 = false;
+    for (const auto& ev : failCues) {
+        if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "missing zone") sawFail1 = true;
+    }
+    CHECK(sawFail1);
+
+    // Re-enter Loading via activateMenuItemId("start_hunt") with autoBeginLoadOnEnter == false.
+    // Loader MUST reset to Idle and clear stale error immediately.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::Idle);
+    CHECK(driver.loader().error().empty());
+    CHECK(!driver.loader().isFailed());
+
+    const auto retryEnterStep = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    CHECK(retryEnterStep.loadStatus.stage == LoadStage::Idle);
+    CHECK(retryEnterStep.loadStatus.error.empty());
+    (void)cues.collect(driver, retryEnterStep);
+
+    // Fail a second time with the EXACT SAME error string -> LoadFailed cue MUST fire again.
+    CHECK(driver.beginLoad("Manual retry"));
+    CHECK(driver.failLoad("missing zone"));
+    const auto failStep2 = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    const auto failCues2 = cues.collect(driver, failStep2);
+    bool sawFail2 = false;
+    for (const auto& ev : failCues2) {
+        if (ev.id == ShellAudioCueId::LoadFailed && ev.detail == "missing zone") sawFail2 = true;
+    }
+    CHECK(sawFail2);
+
+    // Calling restartHunt() while in ContractBriefing with autoBeginLoadOnEnter == false
+    // also leaves loader in Idle with empty error.
+    CHECK(driver.restartHunt());
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().stage() == LoadStage::Idle);
+    CHECK(driver.loader().error().empty());
+
+    // Verify HuntRestarted cue reports LoadStage::Idle (not hardcoded ZoneGeometry).
+    const auto restartStep = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    const auto restartCues = cues.collect(driver, restartStep);
+    bool sawRestartIdle = false;
+    for (const auto& ev : restartCues) {
+        if (ev.id == ShellAudioCueId::HuntRestarted && ev.loadStage == LoadStage::Idle) {
+            sawRestartIdle = true;
+        }
+    }
+    CHECK(sawRestartIdle);
+
+    // Re-enter Loading via advanceFrame Enter confirm with autoBeginLoadOnEnter == false
+    // after a failure also clears stale Failed status.
+    CHECK(driver.beginLoad("Manual start 3"));
+    CHECK(driver.failLoad("timeout"));
+    (void)cues.collect(driver, driver.advanceFrame(1.0 / 60.0, idle, noop));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().stage() == LoadStage::Failed);
+
+    RawFrameInput confirm{};
+    confirm.focused = true;
+    confirm.setKey(AppKey::Enter, true);
+    const auto confirmStep = driver.advanceFrame(1.0 / 60.0, confirm, noop);
+    CHECK(confirmStep.controller.stateAfter == AppState::Loading);
+    CHECK(!confirmStep.loadAutoStarted);
+    CHECK(confirmStep.loadStatus.stage == LoadStage::Idle);
+    CHECK(confirmStep.loadStatus.error.empty());
+}
+
+void testAudioCuePauseSettingsRestartOrdering() {
+    using namespace pp::app;
+
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_restart_order";
+    entry.selection.title = "Cue Restart Order";
+    entry.selection.zoneFile = "order.zon";
+    driver.controller().setCatalog({entry});
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+    RawFrameInput idle{};
+    idle.focused = true;
+
+    // Pause and open settings overlay with a dirty edit.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(85.0f);
+    CHECK(driver.settingsModel().isDirty());
+
+    ShellAudioCueTracker cues;
+    cues.reset(driver);
+
+    // Calling restartHunt() closes settings, resets loader, transitions PauseMenu -> Loading.
+    CHECK(driver.restartHunt());
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+    const auto step = driver.advanceFrame(1.0 / 60.0, idle, noop);
+    const auto events = cues.collect(driver, step);
+    const std::string formatted = formatShellAudioCueHistory(events, false);
+    CHECK(formatted.find("SettingsClosed") != std::string::npos);
+    CHECK(formatted.find("StateEnterLoading") != std::string::npos);
+    CHECK(formatted.find("HuntRestarted") != std::string::npos);
+    CHECK(formatted.find("SettingsClosed") < formatted.find("StateEnterLoading"));
+    CHECK(formatted.find("StateEnterLoading") < formatted.find("HuntRestarted"));
+    bool sawZoneGeom = false;
+    for (const auto& ev : events) {
+        if (ev.id == ShellAudioCueId::HuntRestarted) {
+            CHECK(ev.loadStage == LoadStage::ZoneGeometry);
+            sawZoneGeom = true;
+        }
+    }
+    CHECK(sawZoneGeom);
+}
+
+void testWin32PumpHighDpiWheelAndCaptureChanged() {
+    using namespace pp::app;
+
+    auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(static_cast<std::uint16_t>(delta)) << 16;
+    };
+
+    Win32WindowPump pump;
+    CHECK(pump.dispatchMessage(win32_msg::kSetFocus, 0, 0).handled);
+    CHECK(pump.isFocused());
+
+    // Hold W and Left Mouse, accumulate fractional wheel (+90), then +60 -> WheelUp + remainder 30.
+    CHECK(pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0).handled);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(90), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 90);
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 30);
+
+    // Direction flip (-40) resets positive remainder (30) before accumulating -40.
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-40), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == -40);
+
+    // WM_CAPTURECHANGED clears mouse buttons, wheel pulse, wheel remainder, and cursor anchor,
+    // while keeping focus and held keyboard key W intact.
+    CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0).handled);
+    CHECK(pump.isFocused());
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+    const RawFrameInput afterCap = pump.consumeFrameInput();
+    CHECK(afterCap.focused);
+    CHECK(afterCap.hasKey(AppKey::W));
+    CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+    CHECK(!afterCap.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(!afterCap.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(approxEq(afterCap.mouseDeltaX, 0.0f, 1e-6f));
+    CHECK(approxEq(afterCap.mouseDeltaY, 0.0f, 1e-6f));
+
+    // A fresh full wheel tick after capture change works cleanly from zero remainder.
+    CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-120), 0).handled);
+    CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+    const RawFrameInput wheelDown = pump.consumeFrameInput();
+    CHECK(wheelDown.hasMouse(AppMouseBtn::WheelDown));
+    CHECK(!wheelDown.hasMouse(AppMouseBtn::WheelUp));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -23468,6 +23661,9 @@ int main(int argc, char** argv) {
             testShellHostCliPrecedenceAndMissingContractError();
             testPresetDefaultResetsCustomAspectAndClipPlanes();
             testFieldSessionBridgePauseResumeWithHeldZoomAndReload();
+            testSessionDriverManualLoadResetAfterFailure();
+            testAudioCuePauseSettingsRestartOrdering();
+            testWin32PumpHighDpiWheelAndCaptureChanged();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

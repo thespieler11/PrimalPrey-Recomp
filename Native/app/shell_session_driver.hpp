@@ -78,11 +78,11 @@ public:
             settingsModel_.revert();
         }
         const AppState stateAfter = controller_.shell().router().state();
-        if (ok &&
-            autoBeginLoadOnEnter_ &&
-            stateAfter == AppState::Loading &&
-            stateBefore != AppState::Loading) {
-            loader_.begin(controller_);
+        if (ok && stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
+            loader_.reset();
+            if (autoBeginLoadOnEnter_) {
+                loader_.begin(controller_);
+            }
         }
         return ok;
     }
@@ -220,8 +220,8 @@ public:
                 (out.controller.activatedItemId == "restart" ||
                  out.controller.activatedItemId == "restart_hunt" ||
                  out.controller.activatedItemId == "replay");
+            loader_.reset();
             if (isRestartActivation) {
-                loader_.reset();
                 controller_.closeSettings();
                 settingsModel_.syncFromShell(controller_.shell());
                 out.settingsSynced = true;

@@ -172,9 +172,11 @@ struct ShellAudioCueTracker {
             if (curState == AppState::Loading) {
                 const auto& history = driver.controller().shell().router().history();
                 if (!history.empty() && history.back().event == RouterEventKind::RestartHunt) {
-                    events.push_back(makeHuntRestartedCue(
+                    ShellAudioCueEvent restartCue = makeHuntRestartedCue(
                         curState,
-                        driver.controller().shell().router().selectedContract().contractId));
+                        driver.controller().shell().router().selectedContract().contractId);
+                    restartCue.loadStage = curLoadStage;
+                    events.push_back(std::move(restartCue));
                 }
             }
         }
