@@ -21,6 +21,7 @@
 #include "core/camera.hpp"
 #include "core/field_weapon.hpp"
 #include "core/scene.hpp"
+#include "renderer/blood_drop_decals.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_reticle.hpp"
 #include "renderer/fly_window.hpp"
@@ -11948,6 +11949,144 @@ void testNightVisionSceneTintWarp(WarpHarness& harness) {
                pxRestored[2] == pxNormal[2]);
 }
 
+void testBloodDropDecalBatchBuilder() {
+    pp::DrawBatch batch{};
+    pp::BloodDropDecalBatchOptions opts{};
+    opts.texture = pp::TextureRef{7u, true, "synthetic_blood_drop"};
+    opts.baseHalfExtent = 0.5f;
+    opts.yOffset = 0.03f;
+
+    // Empty input returns false and clears output.
+    std::vector<pp::FieldBloodDropEvent> emptyDrops;
+    BR_REQUIRE(!pp::buildBloodDropDecalBatch(emptyDrops, opts, batch));
+    BR_REQUIRE(batch.vertices.empty() && batch.indices.empty());
+
+    // Invalid (non-finite / non-positive scale) drops are skipped; valid drop emits 1 quad.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<pp::FieldBloodDropEvent> drops;
+    drops.push_back(pp::FieldBloodDropEvent{1u, 0u, pp::Point{nan, 0.f, 0.f}, 1.0f});
+    drops.push_back(pp::FieldBloodDropEvent{2u, 0u, pp::Point{0.f, 0.f, 0.f}, 0.0f});
+    drops.push_back(pp::FieldBloodDropEvent{3u, 0u, pp::Point{0.f, 0.f, 0.f}, -0.5f});
+    drops.push_back(pp::FieldBloodDropEvent{4u, 1u, pp::Point{2.f, 1.f, -3.f}, 0.6f});
+
+    BR_REQUIRE(pp::buildBloodDropDecalBatch(drops, opts, batch));
+    BR_REQUIRE(batch.vertices.size() == 4u);
+    BR_REQUIRE(batch.indices.size() == 6u);
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::ReadOnly);
+    BR_REQUIRE(batch.state.alpha == pp::AlphaMode::AlphaBlend);
+    BR_REQUIRE(batch.state.vertexColor == pp::VertexColorMode::ModulateRgba);
+    BR_REQUIRE(batch.texture.id == 7u && batch.texture.bound);
+
+    // half = 0.5 * 0.6 = 0.3, y = 1.0 + 0.03 = 1.03.
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.x - 1.7f) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.y - 1.03f) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[0].position.z - (-3.3f)) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[2].position.x - 2.3f) < 1e-5f);
+    BR_REQUIRE(std::fabs(batch.vertices[2].position.z - (-2.7f)) < 1e-5f);
+    BR_REQUIRE(batch.vertices[0].u == 0.f && batch.vertices[0].v == 0.f);
+    BR_REQUIRE(batch.vertices[2].u == 1.f && batch.vertices[2].v == 1.f);
+
+    // Disabled depth test propagates to DepthMode::Disabled.
+    opts.enableDepthTest = false;
+    BR_REQUIRE(pp::buildBloodDropDecalBatch(drops, opts, batch));
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
+}
+
+void testBloodDropDecalBatchWarp(WarpHarness& harness) {
+    // SDinosaur::vtable[42] (0x0044F08A..0x0044F148) -> decal spawn 0x004500F7.
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    const SyntheticSolidTexture whiteTex = createSolidRgba8Texture(
+        harness.device(), Rgb8{{255u, 255u, 255u}}, "CreateTexture2D/SRV(blood drop white)");
+    const SyntheticSolidTexture groundTex = createSolidRgba8Texture(
+        harness.device(), Rgb8{{40u, 140u, 40u}}, "CreateTexture2D/SRV(blood drop ground)");
+
+    // Top-down row-vector projection: x'=x, y'=z, z'=-0.25*y + 0.5, w'=1.
+    const pp::Matrix topDownVp{{
+        {1.f, 0.f, 0.f, 0.f},
+        {0.f, 0.f, -0.25f, 0.f},
+        {0.f, 1.f, 0.f, 0.f},
+        {0.f, 0.f, 0.5f, 1.f},
+    }};
+
+    pp::DrawBatch ground{};
+    ground.texture = pp::TextureRef{1u, true, "synthetic_ground"};
+    ground.world = pp::identityMatrix();
+    ground.viewProjection = topDownVp;
+    ground.state.depth = pp::DepthMode::ReadWrite;
+    ground.state.cull = pp::CullMode::None;
+    ground.state.alpha = pp::AlphaMode::Opaque;
+    ground.state.vertexColor = pp::VertexColorMode::Ignore;
+    ground.vertices = {
+        {{-1.f, 0.f, -1.f}, 0.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f, 0.f, -1.f}, 1.f, 0.f, {255u, 255u, 255u}, 255u},
+        {{ 1.f, 0.f,  1.f}, 1.f, 1.f, {255u, 255u, 255u}, 255u},
+        {{-1.f, 0.f,  1.f}, 0.f, 1.f, {255u, 255u, 255u}, 255u},
+    };
+    ground.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+    auto countRedDecalPixels = [](const FrameReadback& frame, std::size_t& outCorner) {
+        std::size_t count = 0u;
+        outCorner = 0u;
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8 px = frame.pixel(x, y);
+                if (px[0] > px[1] + 40 && px[0] > px[2] + 40) {
+                    ++count;
+                    if (x < 16u && y < 16u) ++outCorner;
+                }
+            }
+        }
+        return count;
+    };
+
+    pp::BloodDropDecalBatchOptions opts{};
+    opts.texture = pp::TextureRef{2u, true, "synthetic_blood_drop"};
+    opts.viewProjection = topDownVp;
+    opts.baseHalfExtent = 0.4f;
+    opts.yOffset = 0.03f;
+    opts.color = {200u, 16u, 16u};
+    opts.alpha = 230u;
+    opts.enableDepthTest = true;
+
+    // 1. Small decal (scale = 0.5) renders crimson pixels on ground, leaving corner green.
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch smallBatch{};
+    const std::vector<pp::FieldBloodDropEvent> smallDrops{
+        pp::FieldBloodDropEvent{100u, 0u, pp::Point{0.f, 0.f, 0.f}, 0.5f}};
+    BR_REQUIRE(pp::buildBloodDropDecalBatch(smallDrops, opts, smallBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, smallBatch, whiteTex.srv.get())));
+    std::size_t cornerSmall = 0u;
+    const std::size_t redSmall = countRedDecalPixels(harness.readback(), cornerSmall);
+    BR_REQUIRE(redSmall >= 500u);
+    BR_REQUIRE(cornerSmall == 0u);
+
+    // 2. Larger decal (scale = 1.0) covers strictly more pixels than scale = 0.5.
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch largeBatch{};
+    const std::vector<pp::FieldBloodDropEvent> largeDrops{
+        pp::FieldBloodDropEvent{100u, 0u, pp::Point{0.f, 0.f, 0.f}, 1.0f}};
+    BR_REQUIRE(pp::buildBloodDropDecalBatch(largeDrops, opts, largeBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, largeBatch, whiteTex.srv.get())));
+    std::size_t cornerLarge = 0u;
+    const std::size_t redLarge = countRedDecalPixels(harness.readback(), cornerLarge);
+    BR_REQUIRE(redLarge > redSmall * 3u);
+    BR_REQUIRE(cornerLarge == 0u);
+
+    // 3. Decal beneath the ground (y = -0.5) is rejected by ReadOnly depth test.
+    harness.clear();
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, ground, groundTex.srv.get())));
+    pp::DrawBatch hiddenBatch{};
+    const std::vector<pp::FieldBloodDropEvent> hiddenDrops{
+        pp::FieldBloodDropEvent{100u, 0u, pp::Point{0.f, -0.5f, 0.f}, 1.0f}};
+    BR_REQUIRE(pp::buildBloodDropDecalBatch(hiddenDrops, opts, hiddenBatch));
+    BR_REQUIRE(SUCCEEDED(harness.renderer().submitBatch(target, hiddenBatch, whiteTex.srv.get())));
+    std::size_t cornerHidden = 0u;
+    const std::size_t redHidden = countRedDecalPixels(harness.readback(), cornerHidden);
+    BR_REQUIRE(redHidden == 0u);
+}
+
 } // namespace
 
 int main() {
@@ -12024,6 +12163,7 @@ int main() {
         {"testFieldRailTrailWarp", &testFieldRailTrailWarp},
         {"testFieldNightVisionOverlayWarp", &testFieldNightVisionOverlayWarp},
         {"testNightVisionSceneTintWarp", &testNightVisionSceneTintWarp},
+        {"testBloodDropDecalBatchWarp", &testBloodDropDecalBatchWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
@@ -12031,6 +12171,7 @@ int main() {
         {"testFieldOutOfBoundsBannerBatchAndTimer", &testFieldOutOfBoundsBannerBatchAndTimer},
         {"testFieldHudTextBatchAndGlyphs", &testFieldHudTextBatchAndGlyphs},
         {"testFieldRailTrailBatch", &testFieldRailTrailBatch},
+        {"testBloodDropDecalBatchBuilder", &testBloodDropDecalBatchBuilder},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);

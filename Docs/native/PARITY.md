@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-19 (Add blood-drop decal `DrawBatch` builder and WARP D3D11 draw test)
+- **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
+  - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) computes `dropScale = actorScale * bloodSize * rng(0.8, 1.2)` and invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).
+- **Changed:**
+  - `Native/renderer/blood_drop_decals.hpp` (new portable header):
+    - Added `pp::BloodDropDecalBatchOptions` (ground lift `yOffset`, `baseHalfExtent`, `color`, `alpha`, `texture`, `viewProjection`, `fog`, `enableDepthTest`; decal geometry/tint/alpha marked `PLACEHOLDER` pending `0x004500F7`).
+    - Added `pp::buildBloodDropDecalBatch(decals, options, out)` emitting one horizontal `ReadOnly`-depth (or `Disabled`), `AlphaBlend`, `ModulateRgba` quad per valid finite positive-scale `FieldBloodDropEvent`, skipping invalid entries and returning `false` when empty.
+  - `Native/renderer/field_runtime.hpp`: included `renderer/blood_drop_decals.hpp` and added `FieldRuntime::buildBloodDropDecalBatch(options, out) const` delegating to `pp::buildBloodDropDecalBatch`.
+  - `Native/tests/boundary_render_tests.cpp`:
+    - Added CPU test `testBloodDropDecalBatchBuilder` (empty input, invalid skip, quad geometry/UVs, `DepthMode` propagation).
+    - Added WARP D3D11 GPU test `testBloodDropDecalBatchWarp` (submits opaque green ground + blood-drop decals via `D3D11Renderer::submitBatch`, verifies crimson coverage scales with `drop.scale`, corner stays green, and decals beneath ground are rejected by `ReadOnly` depth test).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `3141` (`x64 Release build`): `Exit=0`, `25.21s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3142` (`x64 Release test`): `Exit=0`, `20.88s` (`20.81s` test time), archive manifest verified, **79/79 (100%)** excl. `installed_assets` (`boundary_render_synthetic` `49/49`: `43/43` WARP D3D11 + `6/6` CPU), `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3143` (`Win32 Release build`): `Exit=0`, `9.19s`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+  - `3144` (`Win32 Release test`): `Exit=0`, `0.99s` (`0.91s` test time), archive manifest verified, **77/77 (100%)** excl. `installed_assets`, `NOT_GAMING`, `ACQUIRED` -> `RELEASED`.
+- **Not verified:** Real-map `zone_capture` submission of `FieldRuntime::buildBloodDropDecalBatch` with stock blood texture; `0x004500F7` exact decal pool cap, lift offset, quad radius, and texture/tint (body not in `_local_disasm/`); footprint decals; exact exe blood-drop timer activator VA and `SPlayer::vtable[34]` angle-wrapping body; `SDW*` per-weapon constructors; `SClientPhysics` gravity/slope/water limits; `special == 4` pay-by-the-pound reward formula and `winweight`/`wintime` runtime semantics.
+
 ## 2026-12-19 (Consume `FieldSessionStepResult::bloodDrops` in `FieldRuntime`)
 - **Original binary & game-data evidence (`_local_disasm/disasm_gameplay.txt`):**
   - `SDinosaur::vtable[42]` (`0x0044F08A..0x0044F148`, `vt=0x005C1EA4`) invokes decal spawn helper `0x004500F7` (body outside `_local_disasm/`).

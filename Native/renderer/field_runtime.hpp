@@ -20,6 +20,7 @@
 #include "core/zone_walk.hpp"
 #include "input/input.hpp"
 #include "input/walk_input.hpp"
+#include "renderer/blood_drop_decals.hpp"
 #include "renderer/walk_runtime.hpp"
 
 #ifdef DrawState
@@ -1557,6 +1558,9 @@ public:
     const std::vector<FieldActorSyncState>& actors() const noexcept { return actors_; }
     const std::vector<FieldBloodDropEvent>& bloodDropDecals() const noexcept { return bloodDropDecals_; }
     void clearBloodDropDecals() noexcept { bloodDropDecals_.clear(); }
+    bool buildBloodDropDecalBatch(const BloodDropDecalBatchOptions& options, DrawBatch& out) const {
+        return pp::buildBloodDropDecalBatch(bloodDropDecals_, options, out);
+    }
     const std::vector<std::string>& missionAdapterWarnings() const noexcept { return adapterWarnings_; }
     HuntSummary summary() const { return session_.has_value() ? session_->summary() : HuntSummary{}; }
 
