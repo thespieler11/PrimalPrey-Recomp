@@ -647,8 +647,14 @@ struct ShrinkArcVisualState {
             if (!std::isfinite(arcElapsedSec) || arcElapsedSec < 0.0f) {
                 arcElapsedSec = 0.0f;
             }
-            const float next = arcElapsedSec + dtSec;
-            arcElapsedSec = std::isfinite(next) ? next : std::numeric_limits<float>::max();
+            const double next =
+                static_cast<double>(arcElapsedSec) + static_cast<double>(dtSec);
+            constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+            if (!std::isfinite(next) || next >= kMaxFloat) {
+                arcElapsedSec = std::numeric_limits<float>::max();
+            } else {
+                arcElapsedSec = static_cast<float>(next);
+            }
         }
     }
 
@@ -811,10 +817,14 @@ inline void stepEquipCooldownTimers(EquipCooldownTimers& timers, float dtSec) no
         return;
     }
     constexpr float kStockTimerMax = std::numeric_limits<float>::max(); // 0x7f7fffff
+    constexpr double kMaxFloat = static_cast<double>(kStockTimerMax);
     for (std::size_t i = 0; i < timers.elapsed.size(); ++i) {
-        if (timers.elapsed[i] <= timers.limits[i]) {
-            const float next = timers.elapsed[i] + dtSec;
-            timers.elapsed[i] = std::isfinite(next) ? next : kStockTimerMax;
+        if (std::isfinite(timers.elapsed[i]) && std::isfinite(timers.limits[i]) &&
+            timers.elapsed[i] <= timers.limits[i]) {
+            const double next =
+                static_cast<double>(timers.elapsed[i]) + static_cast<double>(dtSec);
+            timers.elapsed[i] =
+                (std::isfinite(next) && next < kMaxFloat) ? static_cast<float>(next) : kStockTimerMax;
         } else {
             timers.elapsed[i] = kStockTimerMax;
         }
@@ -1584,9 +1594,13 @@ struct CoverScentVisualState {
             active = false;
             return;
         }
-        remainingDurationSec = std::max(0.0f, remainingDurationSec - dtSec);
-        if (remainingDurationSec <= 0.0f) {
+        const double next =
+            static_cast<double>(remainingDurationSec) - static_cast<double>(dtSec);
+        if (!std::isfinite(next) || next <= 0.0) {
+            remainingDurationSec = 0.0f;
             active = false;
+        } else {
+            remainingDurationSec = static_cast<float>(next);
         }
     }
 

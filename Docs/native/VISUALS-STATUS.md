@@ -71,12 +71,14 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4645`: `Exit=0`, `Elapsed=7.49s` (`PreyVisualParityTests` rebuilt cleanly).
-- Full CTest `4646`: **81/81 passed (100%)** in `20.69s` (`Exit=0 Elapsed=20.75`).
-- Fixed `EquipVisualRig::handleCommand` overlay clearing parity in `equip_visuals.hpp`:
-  - `"set weapon bait"` (`kStockDinoBaitSetWeaponCmd`) and `"set weapon StasisMine"` (`kStockSetWeaponStasisMineCmd`) now clear mutually exclusive active view overlays (`binoc`, `scope`, `tsu`, `callBox`), sync crosshair, and return `1`, matching `"set weapon TSU"` and `"set weapon callbox"`.
-  - `"usebait"` and `"usestasismine"` continue delegating directly to `dinoBait.handleCommand` and `stasisMine.handleCommand`.
-  - `visual_parity_tests.cpp`: added `testEquipSetWeaponOverlayClearSynthetic()`.
+- Build `4647`: `Exit=0`, `Elapsed=6.92s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4648`: **81/81 passed (100%)** in `20.41s` (`Exit=0 Elapsed=20.47`).
+- Promoted remaining float timer math to `double` and hardened overflow/NaN guards in `equip_visuals.hpp`:
+  - `ShrinkArcVisualState::step`: promotes elapsed accumulation to `double`, saturating at `FLT_MAX`.
+  - `stepEquipCooldownTimers`: promotes addition to `double`, guards non-finite `elapsed`/`limit`, and saturates at `FLT_MAX`.
+  - `CoverScentVisualState::step`: promotes countdown subtraction to `double` and deactivates cleanly on non-positive or non-finite result.
+  - `visual_parity_tests.cpp`: added `testEquipTimerDoublePromotionSynthetic()`.
+- Previous: Build `4645` / full CTest `4646` (**81/81 passed**, `20.69s`) — fixed `EquipVisualRig::handleCommand` overlay clearing on `"set weapon bait"` and `"set weapon StasisMine"`.
 - Previous: Build `4643` / full CTest `4644` (**81/81 passed**, `21.07s`) — promoted water reflection, clip timing, and dino speed math to double in `water_anim.hpp`.
 - Previous: Build `4641` / full CTest `4642` (**81/81 passed**, `21.12s`) — hardened `weather_sky.hpp` step decay, drift, and streak slope math to double.
 - Previous: Build `4637` / full CTest `4638` (**81/81 passed**, `21.67s`) — hardened `impact_fx.hpp` life ratios, scale saturation, and footprint yaw wrap.

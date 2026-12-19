@@ -11819,6 +11819,61 @@ void testEquipSetWeaponOverlayClearSynthetic() {
           "usestasismine still deploys mine after set weapon StasisMine");
 }
 
+void testEquipTimerDoublePromotionSynthetic() {
+    using namespace pp::visuals;
+
+    // ShrinkArcVisualState::step promotes accumulation to double, recovers invalid elapsed, and saturates at FLT_MAX.
+    ShrinkArcVisualState shrink{};
+    shrink.weaponState = 2;
+    shrink.inputFlags = 1u;
+    shrink.arcElapsedSec = 10.0f;
+    shrink.step(0.25f);
+    check(shrink.arcActive && approx(shrink.arcElapsedSec, 10.25f),
+          "ShrinkArcVisualState::step advances elapsed cleanly via double");
+    shrink.arcElapsedSec = std::numeric_limits<float>::quiet_NaN();
+    shrink.step(0.5f);
+    check(approx(shrink.arcElapsedSec, 0.5f),
+          "ShrinkArcVisualState::step recovers NaN elapsed to dt");
+    shrink.arcElapsedSec = std::numeric_limits<float>::max();
+    shrink.step(1.0e30f);
+    check(shrink.arcElapsedSec == std::numeric_limits<float>::max(),
+          "ShrinkArcVisualState::step saturates overflow at FLT_MAX");
+
+    // stepEquipCooldownTimers promotes addition to double and handles non-finite inputs.
+    EquipCooldownTimers timers{};
+    timers.active = true;
+    timers.elapsed = {1.0f, 5.0f, std::numeric_limits<float>::quiet_NaN(), 0.0f,
+                      std::numeric_limits<float>::max()};
+    timers.limits = {2.0f, 4.0f, 10.0f, std::numeric_limits<float>::quiet_NaN(),
+                     std::numeric_limits<float>::max()};
+    stepEquipCooldownTimers(timers, 0.25f);
+    check(approx(timers.elapsed[0], 1.25f),
+          "stepEquipCooldownTimers advances active timer via double");
+    check(timers.elapsed[1] == std::numeric_limits<float>::max(),
+          "stepEquipCooldownTimers snaps expired timer to FLT_MAX");
+    check(timers.elapsed[2] == std::numeric_limits<float>::max(),
+          "stepEquipCooldownTimers snaps NaN elapsed to FLT_MAX");
+    check(timers.elapsed[3] == std::numeric_limits<float>::max(),
+          "stepEquipCooldownTimers snaps NaN limit to FLT_MAX");
+    check(timers.elapsed[4] == std::numeric_limits<float>::max(),
+          "stepEquipCooldownTimers saturates FLT_MAX + dt to FLT_MAX");
+
+    // CoverScentVisualState::step promotes countdown subtraction to double and deactivates cleanly.
+    CoverScentVisualState scent{};
+    scent.activate(10.0f);
+    scent.step(0.25f);
+    check(scent.active && approx(scent.remainingDurationSec, 9.75f),
+          "CoverScentVisualState::step decrements duration cleanly via double");
+    scent.step(10.0f);
+    check(!scent.active && scent.remainingDurationSec == 0.0f,
+          "CoverScentVisualState::step deactivates cleanly at zero");
+    scent.activate(10.0f);
+    scent.step(-5.0f);
+    scent.step(std::numeric_limits<float>::quiet_NaN());
+    check(scent.active && approx(scent.remainingDurationSec, 10.0f),
+          "CoverScentVisualState::step ignores negative and NaN dt");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -11969,6 +12024,7 @@ int main(int argc, char** argv) {
         testWeatherDriftAndStreakDoublePromotionSynthetic();
         testWaterAndDinoDoublePromotionSynthetic();
         testEquipSetWeaponOverlayClearSynthetic();
+        testEquipTimerDoublePromotionSynthetic();
     }
 
     if (g_failures != 0) {
