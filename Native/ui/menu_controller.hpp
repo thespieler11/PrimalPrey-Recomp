@@ -164,6 +164,46 @@ public:
                                            sort, speciesFilter);
     }
 
+    // Exports formatted Trophy Room info text (screens.scr:trophyroominfo / 0x005FAFB4)
+    // for the active in-memory profile, or std::nullopt if no active profile is loaded.
+    std::optional<std::string> exportActiveTrophyRoomInfoText(
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(flow_.activeProfile()->trophies)
+            .exportInfoText(sort, speciesFilter);
+    }
+
+    // Loads a persisted hunter profile from disk without mutating active in-memory
+    // state and exports its formatted Trophy Room info text. Returns std::nullopt if
+    // blank, missing, or corrupt.
+    std::optional<std::string> exportHunterTrophyRoomInfoText(
+        std::string_view hunterName,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        const auto state = loadProfileState(hunterName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies).exportInfoText(sort, speciesFilter);
+    }
+
+    // Loads a persisted profile backup snapshot from disk without mutating active
+    // in-memory state and exports its formatted Trophy Room info text. Returns
+    // std::nullopt if blank, missing, or corrupt.
+    std::optional<std::string> exportProfileBackupTrophyRoomInfoText(
+        std::string_view snapshotName,
+        TrophySortOrder sort = TrophySortOrder::SlotIndex,
+        std::string_view speciesFilter = {}) const {
+        const auto state = loadProfileBackupState(snapshotName);
+        if (!state.has_value()) {
+            return std::nullopt;
+        }
+        return TrophyRoomGallery::build(state->trophies).exportInfoText(sort, speciesFilter);
+    }
+
     const DinopediaCard* inspectDinopediaSpecies(std::string_view speciesName) const noexcept {
         if (!dinopedia_ || !hasNonWhitespace(speciesName)) {
             return nullptr;

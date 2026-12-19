@@ -12012,6 +12012,126 @@ void testHunterAndBackupTrophyRoomInspection() {
                 "trvm: corrupt backup vm returns nullopt");
 }
 
+void testTrophyRoomInfoTextExport() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("menus_saves_trophy_info_export");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    CareerCatalog catalog;
+    MenuController ctrl(store, catalog);
+
+    // No active profile -> nullopt.
+    pp::require(!ctrl.exportActiveTrophyRoomInfoText().has_value(),
+                "trexp: inactive export returns nullopt");
+
+    // Blank / whitespace / missing guards.
+    pp::require(!ctrl.exportHunterTrophyRoomInfoText("").has_value(),
+                "trexp: empty hunter name returns nullopt");
+    pp::require(!ctrl.exportHunterTrophyRoomInfoText("   ").has_value(),
+                "trexp: whitespace hunter name returns nullopt");
+    pp::require(!ctrl.exportHunterTrophyRoomInfoText("Missing").has_value(),
+                "trexp: missing hunter returns nullopt");
+    pp::require(!ctrl.exportProfileBackupTrophyRoomInfoText("").has_value(),
+                "trexp: empty snapshot name returns nullopt");
+    pp::require(!ctrl.exportProfileBackupTrophyRoomInfoText("   ").has_value(),
+                "trexp: whitespace snapshot name returns nullopt");
+    pp::require(!ctrl.exportProfileBackupTrophyRoomInfoText("MissingSnap").has_value(),
+                "trexp: missing snapshot returns nullopt");
+
+    // Create active empty profile -> returns empty string (not nullopt).
+    pp::require(ctrl.createHunter("ActiveEmpty").ok, "trexp: create ActiveEmpty");
+    const auto emptyActiveText = ctrl.exportActiveTrophyRoomInfoText();
+    pp::require(emptyActiveText.has_value() && emptyActiveText->empty(),
+                "trexp: active empty trophy room exports empty string");
+
+    // Persist a separate hunter profile with trophies.
+    HunterProfileState ranger;
+    ranger.name = "Ranger";
+    ranger.credits = 1800;
+    TrophyRecord t0;
+    t0.species = "Raptor";
+    t0.weight = 310;
+    t0.sex = "female";
+    t0.missionName = "M1";
+    t0.mapName = "ZoneA";
+    TrophyRecord t1;
+    t1.species = "Rex";
+    t1.weight = 9200;
+    t1.sex = "male";
+    t1.missionName = "M2";
+    t1.mapName = "ZoneB";
+    TrophyRecord t2;
+    t2.species = "Raptor";
+    t2.weight = 480;
+    t2.sex = "male";
+    t2.missionName = "M3";
+    t2.mapName = "ZoneC";
+    ranger.trophies = {t0, t1, t2};
+    pp::profile::saveProfileState(store, ranger);
+
+    // Export named hunter sorted by weight desc without mutating active profile.
+    const auto rangerText =
+        ctrl.exportHunterTrophyRoomInfoText("Ranger", TrophySortOrder::WeightDescending);
+    pp::require(rangerText.has_value(), "trexp: ranger export present");
+    const auto posRex = rangerText->find("Rex (Personal Best)");
+    const auto posRaptorBest = rangerText->find("Raptor (Personal Best)");
+    const auto posRaptorLow = rangerText->find("310 lbs");
+    pp::require(posRex != std::string::npos && posRaptorBest != std::string::npos &&
+                    posRaptorLow != std::string::npos &&
+                    posRex < posRaptorBest && posRaptorBest < posRaptorLow,
+                "trexp: ranger export sorted by weight desc with personal best titles");
+    pp::require(rangerText->find("Actor: Trophy-Rex-1") != std::string::npos &&
+                    rangerText->find("Zone: ZoneB") != std::string::npos,
+                "trexp: ranger export includes actor and zone lines");
+
+    // Species filter narrows export to Raptors only.
+    const auto rangerRaptorText = ctrl.exportHunterTrophyRoomInfoText(
+        "Ranger", TrophySortOrder::WeightDescending, "raptor");
+    pp::require(rangerRaptorText.has_value() &&
+                    rangerRaptorText->find("Rex") == std::string::npos &&
+                    rangerRaptorText->find("480 lbs") != std::string::npos &&
+                    rangerRaptorText->find("310 lbs") != std::string::npos,
+                "trexp: ranger export respects case-insensitive species filter");
+
+    // Active profile remains untouched.
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "ActiveEmpty",
+                "trexp: active profile unchanged after named export");
+
+    // Select Ranger and verify exportActiveTrophyRoomInfoText matches.
+    pp::require(ctrl.selectHunter("Ranger").ok, "trexp: select Ranger");
+    const auto activeRangerText =
+        ctrl.exportActiveTrophyRoomInfoText(TrophySortOrder::WeightDescending, "raptor");
+    pp::require(activeRangerText.has_value() && *activeRangerText == *rangerRaptorText,
+                "trexp: active export matches named hunter export");
+
+    // Backup snapshot, then clear live Ranger trophies.
+    pp::require(store.backupProfile("Ranger", "snap_export"), "trexp: backup Ranger");
+    ranger.trophies.clear();
+    pp::profile::saveProfileState(store, ranger);
+
+    const auto clearedLiveText = ctrl.exportHunterTrophyRoomInfoText("Ranger");
+    pp::require(clearedLiveText.has_value() && clearedLiveText->empty(),
+                "trexp: cleared live ranger exports empty string");
+
+    const auto backupText = ctrl.exportProfileBackupTrophyRoomInfoText(
+        "snap_export", TrophySortOrder::WeightDescending, "Rex");
+    pp::require(backupText.has_value() &&
+                    backupText->find("Rex (Personal Best)") != std::string::npos &&
+                    backupText->find("9200 lbs") != std::string::npos &&
+                    backupText->find("Raptor") == std::string::npos,
+                "trexp: backup export preserves Rex trophy and filters out Raptors");
+
+    // Corrupt DinoPrefs.txt in backup -> nullopt.
+    root.writeTextFileAtomic(
+        root.resolveNested({pp::profile::kProfileBackupsDirName, "snap_export",
+                            pp::profile::kDinoPrefsFileName}),
+        "set hunter_name \"unterminated\r\n");
+    pp::require(!ctrl.exportProfileBackupTrophyRoomInfoText("snap_export").has_value(),
+                "trexp: corrupt backup export returns nullopt");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -12119,6 +12239,7 @@ int main(int argc, char** argv) {
         testHunterEpisodeMarkerInspectionAndViewModel();
         testProfileBackupEpisodeMarkerInspectionAndViewModel();
         testHunterAndBackupTrophyRoomInspection();
+        testTrophyRoomInfoTextExport();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
