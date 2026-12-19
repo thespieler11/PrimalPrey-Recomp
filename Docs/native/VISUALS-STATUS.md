@@ -71,13 +71,12 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 8. NightVision green tint/gain curve (`{64, 255, 96}`) and ThermalOptics tint/ramp weighting (`{255, 160, 64}`) in `buildOpticsOverlayDraw`.
 
 ## Verification
-- Build `4714`: `Exit=0`, `Elapsed=7.12s` (`PreyVisualParityTests` rebuilt cleanly; earlier build `4711` / test `4712` caught a test expectation mismatch where `parseWeatherSss` preserves both base `WeatherElement` and derived `WeatherElementRain`, fixed before `4714`).
-- Full CTest `4715`: **81/81 passed (100%)** in `20.97s` (`Exit=0 Elapsed=21.03`).
-- Added `detail::valueToFloat` overflow/non-finite guard and promoted `.sss` float parsing/clamping across `weather_sky.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`:
-  - `weather_sky.hpp`: added `detail::valueToFloat` (checks `std::isfinite(d) && std::abs(d) <= FLT_MAX` before narrowing); wired into `applyWeatherField` (7 float fields) and `parseMaterialTagsSss` (`repeatU`, `repeatV`); clamped `parseThunderCue` `minD`/`maxD` in `double` before narrowing; promoted `weatherHashUnitFloat` unit fraction division to `double`.
-  - `equip_visuals.hpp`: wired `detail::valueToFloat` into `parseEquipVisualSss` (`ssmScale`, `range`, `stun`, `ammo`).
-  - `impact_fx.hpp`: wired `detail::valueToFloat` into `parseProjectilesVisualSss` (11 float fields).
-  - `visual_parity_tests.cpp`: added `testSssValueToFloatOverflowFallbackSynthetic()`.
+- Build `4721`: `Exit=0`, `Elapsed=6.77s` (`PreyVisualParityTests` rebuilt cleanly).
+- Full CTest `4722`: **81/81 passed (100%)** in `20.98s` (`Exit=0 Elapsed=21.05`).
+- Replaced `try/catch` + `std::stoi`/`std::stof` in `water_anim.hpp` with exception-free strict parsing and `detail::valueToFloat` overflow guards:
+  - `water_anim.hpp`: added `detail::parseStrictFiniteFloat` (`std::strtod` + full consumption + `errno != ERANGE` + finite + `<= FLT_MAX`) and `detail::parseStrictFrameIndex` (`std::strtoll` + full consumption + `errno != ERANGE` + `[0, UINT32_MAX]` saturation/clamp) for `detail::parseStepFrameString`; switched `detail::applyDinoProfileFields` (`walkspeed`, `runspeed`, `deathdropsounddelay`) to `detail::valueToFloat`.
+  - `visual_parity_tests.cpp`: added `testDinoProfileAndStepFrameStrictParsingSynthetic()`.
+- Previous: Build `4714` / full CTest `4715` (**81/81 passed**, `20.97s`) — added `detail::valueToFloat` overflow/non-finite guard across `weather_sky.hpp`, `equip_visuals.hpp`, and `impact_fx.hpp`.
 - Previous: Build `4674` / full CTest `4675` (**81/81 passed**, `21.81s`) — promoted `evaluateDinoAnimEvents`, `computeDinoHitDamage`, and `computeDinoLocomotionSpeed` math to `double`.
 - Previous: Build `4670` / full CTest `4671` (**81/81 passed**, `20.97s`) — promoted `DinoAnimMachine::step`, weather `dragScale`, and `CoverScentVisualState::effectiveScentPct` math to `double`.
 - Previous: Build `4664` / full CTest `4665` (**81/81 passed**, `20.53s`) — promoted `weather_sky.hpp` particle box generation and `impact_fx.hpp` FX lifetime stepping math to `double`.

@@ -12515,6 +12515,71 @@ static void testSssValueToFloatOverflowFallbackSynthetic() {
           "weatherHashUnitFloat stays finite in [0, 1) via double division");
 }
 
+static void testDinoProfileAndStepFrameStrictParsingSynthetic() {
+    using namespace pp::visuals;
+
+    // Valid StepFrame parses cleanly including optional extra param.
+    DinoStepFrameEvent ev{};
+    check(detail::parseStepFrameString("stepframe00", "walk:7:1.25:-15.5:0.75", ev) &&
+              ev.slotKey == "stepframe00" &&
+              ev.animName == "walk" &&
+              ev.frameIndex == 7u &&
+              approx(ev.scalePct, 1.25f) &&
+              approx(ev.orientationOffsetDeg, -15.5f) &&
+              approx(ev.extraParam, 0.75f),
+          "parseStepFrameString parses valid 5-field descriptor");
+
+    // Negative frame index clamps to 0.
+    check(detail::parseStepFrameString("stepframe01", "run:-3:1.0:0.0", ev) &&
+              ev.frameIndex == 0u,
+          "parseStepFrameString clamps negative frame index to 0");
+
+    // Huge frame index saturates to UINT32_MAX without throwing.
+    check(detail::parseStepFrameString("stepframe02", "run:999999999999:1.0:0.0", ev) &&
+              ev.frameIndex == std::numeric_limits<std::uint32_t>::max(),
+          "parseStepFrameString saturates large frame index to UINT32_MAX");
+
+    // Trailing garbage, float overflow, and non-finite tokens are rejected without throwing.
+    check(!detail::parseStepFrameString("stepframe03", "walk:7abc:1.0:0.0", ev),
+          "parseStepFrameString rejects trailing garbage in frameIndex");
+    check(!detail::parseStepFrameString("stepframe04", "walk:7:1.0abc:0.0", ev),
+          "parseStepFrameString rejects trailing garbage in scalePct");
+    check(!detail::parseStepFrameString("stepframe05", "walk:7:1e40:0.0", ev),
+          "parseStepFrameString rejects float overflow in scalePct");
+    check(!detail::parseStepFrameString("stepframe06", "walk:7:1.0:nan", ev),
+          "parseStepFrameString rejects NaN orientationOffsetDeg");
+    check(!detail::parseStepFrameString("stepframe07", "walk:7:1.0:0.0:-1e40", ev),
+          "parseStepFrameString rejects float overflow in extraParam");
+    check(!detail::parseStepFrameString("stepframe08", "walk:9999999999999999999999999:1.0", ev),
+          "parseStepFrameString rejects ERANGE frame index overflow");
+
+    // Dinosaurs.sss profile fields fall back on overflow instead of producing inf/throwing.
+    const auto profiles = parseDinosaursAnimProfilesSss(
+        "object Dinosaur\n"
+        "{\n"
+        "  set WalkSpeed 2.5\n"
+        "  set RunSpeed 6.0\n"
+        "  set DeathDropSoundDelay 1.2\n"
+        "}\n"
+        "object TestDino:Dinosaur\n"
+        "{\n"
+        "  set WalkSpeed 1e40\n"
+        "  set RunSpeed -1e40\n"
+        "  set DeathDropSoundDelay 1e40\n"
+        "  set StepFrame00 \"walk:4:1.1:0.0\"\n"
+        "  set StepFrame01 \"walk:4bad:1.1:0.0\"\n"
+        "  set StepFrame02 \"walk:5:1e40:0.0\"\n"
+        "}\n");
+    const DinoAnimProfile* td = findDinoAnimProfile(profiles, "TestDino");
+    check(td != nullptr &&
+              approx(td->walkSpeed, 2.5f) &&
+              approx(td->runSpeed, 6.0f) &&
+              approx(td->deathDropSoundDelaySec, 1.2f) &&
+              td->stepFrames.size() == 1u &&
+              td->stepFrames[0].frameIndex == 4u,
+          "parseDinosaursAnimProfilesSss preserves inherited defaults and skips malformed StepFrame entries");
+}
+
 int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
@@ -12675,6 +12740,7 @@ int main(int argc, char** argv) {
         testDinoEventsDamageAndLocomotionDoublePromotionSynthetic();
         testDinoBlendNormalizedAndVocalDoublePromotionSynthetic();
         testSssValueToFloatOverflowFallbackSynthetic();
+        testDinoProfileAndStepFrameStrictParsingSynthetic();
     }
 
     if (g_failures != 0) {

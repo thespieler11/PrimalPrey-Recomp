@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <optional>
 #include <string>
@@ -572,6 +574,49 @@ struct DinoAnimProfile {
 
 namespace detail {
 
+inline bool parseStrictFiniteFloat(std::string_view token, float& out) noexcept {
+    if (token.empty()) {
+        return false;
+    }
+    const std::string buf(token);
+    errno = 0;
+    char* end = nullptr;
+    const double parsed = std::strtod(buf.c_str(), &end);
+    if (!end || end == buf.c_str() || *end != '\0' || errno == ERANGE || !std::isfinite(parsed)) {
+        return false;
+    }
+    constexpr double kMaxFloat = static_cast<double>(std::numeric_limits<float>::max());
+    if (std::abs(parsed) > kMaxFloat) {
+        return false;
+    }
+    const float f = static_cast<float>(parsed);
+    if (!std::isfinite(f)) {
+        return false;
+    }
+    out = f;
+    return true;
+}
+
+inline bool parseStrictFrameIndex(std::string_view token, std::uint32_t& out) noexcept {
+    if (token.empty()) {
+        return false;
+    }
+    const std::string buf(token);
+    errno = 0;
+    char* end = nullptr;
+    const long long parsed = std::strtoll(buf.c_str(), &end, 10);
+    if (!end || end == buf.c_str() || *end != '\0' || errno == ERANGE) {
+        return false;
+    }
+    if (parsed <= 0) {
+        out = 0;
+        return true;
+    }
+    constexpr long long kMaxU32 = static_cast<long long>(std::numeric_limits<std::uint32_t>::max());
+    out = static_cast<std::uint32_t>(std::min(parsed, kMaxU32));
+    return true;
+}
+
 inline bool parseStepFrameString(std::string_view slotKey,
                                  std::string_view raw,
                                  DinoStepFrameEvent& out) {
@@ -594,30 +639,17 @@ inline bool parseStepFrameString(std::string_view slotKey,
     out = DinoStepFrameEvent{};
     out.slotKey = toLowerAscii(slotKey);
     out.animName = toLowerAscii(parts[0]);
-    try {
-        out.frameIndex = static_cast<std::uint32_t>(std::max(0, std::stoi(std::string(parts[1]))));
-        if (count >= 3 && !parts[2].empty()) {
-            const float parsed = std::stof(std::string(parts[2]));
-            if (!std::isfinite(parsed)) {
-                return false;
-            }
-            out.scalePct = parsed;
-        }
-        if (count >= 4 && !parts[3].empty()) {
-            const float parsed = std::stof(std::string(parts[3]));
-            if (!std::isfinite(parsed)) {
-                return false;
-            }
-            out.orientationOffsetDeg = parsed;
-        }
-        if (count >= 5 && !parts[4].empty()) {
-            const float parsed = std::stof(std::string(parts[4]));
-            if (!std::isfinite(parsed)) {
-                return false;
-            }
-            out.extraParam = parsed;
-        }
-    } catch (...) {
+    if (!parseStrictFrameIndex(parts[1], out.frameIndex)) {
+        return false;
+    }
+    if (count >= 3 && !parts[2].empty() && !parseStrictFiniteFloat(parts[2], out.scalePct)) {
+        return false;
+    }
+    if (count >= 4 && !parts[3].empty() &&
+        !parseStrictFiniteFloat(parts[3], out.orientationOffsetDeg)) {
+        return false;
+    }
+    if (count >= 5 && !parts[4].empty() && !parseStrictFiniteFloat(parts[4], out.extraParam)) {
         return false;
     }
     return true;
@@ -642,26 +674,12 @@ inline void applyDinoProfileFields(const std::vector<sss::Field>& fields, DinoAn
         const std::string lowVal = toLowerAscii(val);
 
         if (key == "walkspeed") {
-            try {
-                const float parsed = std::stof(val);
-                if (std::isfinite(parsed)) {
-                    profile.walkSpeed = parsed;
-                }
-            } catch (...) {}
+            profile.walkSpeed = detail::valueToFloat(field.value, profile.walkSpeed);
         } else if (key == "runspeed") {
-            try {
-                const float parsed = std::stof(val);
-                if (std::isfinite(parsed)) {
-                    profile.runSpeed = parsed;
-                }
-            } catch (...) {}
+            profile.runSpeed = detail::valueToFloat(field.value, profile.runSpeed);
         } else if (key == "deathdropsounddelay") {
-            try {
-                const float parsed = std::stof(val);
-                if (std::isfinite(parsed)) {
-                    profile.deathDropSoundDelaySec = std::max(0.0f, parsed);
-                }
-            } catch (...) {}
+            profile.deathDropSoundDelaySec =
+                std::max(0.0f, detail::valueToFloat(field.value, profile.deathDropSoundDelaySec));
         } else if (key == "carnivore") {
             profile.carnivore = (lowVal == "true" || lowVal == "1" || lowVal == "yes");
         } else if (key == "animstand") {
