@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "impact_fx.hpp"
+#include "surface_flora.hpp"
 #include "water_anim.hpp"
 #include "weather_sky.hpp"
 
@@ -478,7 +479,21 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     const float clampedWind = std::max(0.0f, windSpeedMps);
     out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
 
-    if (isFloatingWaterPlantStem(desc.modelStem)) {
+    const std::string_view resolvedMaterialStem = [&]() -> std::string_view {
+        if (!desc.materialStem.empty()) {
+            return desc.materialStem;
+        }
+        if (const FloraAssetRule* rule = resolveFloraAssetRule(desc.modelStem)) {
+            return floraMaterialTagStem(rule->renderClass);
+        }
+        return "branches";
+    }();
+
+    const FloraAssetRule* floraRule = resolveFloraAssetRule(desc.modelStem);
+    const bool treatAsFloating =
+        isFloatingWaterPlantStem(desc.modelStem) || (floraRule && floraRule->isFloating);
+
+    if (treatAsFloating) {
         WaterSurfaceState waterState{};
         waterState.elevationRaw = frame.water.elevationRaw;
         waterState.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
@@ -491,14 +506,85 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
         out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
         if (out.floatingOnWater) {
             out.waveBobOffsetRaw = std::sin(instancePhase) * frame.water.rippleAmplitude;
-            batcher.submit(VisualDrawPass::Water, cache, desc.materialStem,
+            batcher.submit(VisualDrawPass::Water, cache, resolvedMaterialStem,
                            desc.meshId, desc.materialId, desc.cameraDistanceRaw);
             return out;
         }
     }
 
-    batcher.submitAuto(cache, desc.materialStem, desc.meshId, desc.materialId, desc.cameraDistanceRaw);
+    batcher.submitAuto(cache, resolvedMaterialStem, desc.meshId, desc.materialId, desc.cameraDistanceRaw);
     return out;
+}
+
+// Submits a corpus flora/aquatic stem by resolving its stock FloraAssetRule
+// (bark/branches/todite/alpha material tag and floating flag). Floating water
+// plants are routed to VisualDrawPass::Water; all other flora uses submitAuto.
+// Returns the matched FloraAssetRule, or nullptr if stemOrPath fell back to "branches".
+inline const FloraAssetRule* submitFloraByAssetRule(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrPath,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 0.0f) {
+    const FloraAssetRule* rule = resolveFloraAssetRule(stemOrPath);
+    if (!rule) {
+        batcher.submitAuto(cache, "branches", meshId, materialId, cameraDistance);
+        return nullptr;
+    }
+    const std::string_view matStem = floraMaterialTagStem(rule->renderClass);
+    if (rule->isFloating) {
+        batcher.submit(VisualDrawPass::Water, cache, matStem, meshId, materialId, cameraDistance);
+    } else {
+        batcher.submitAuto(cache, matStem, meshId, materialId, cameraDistance);
+    }
+    return rule;
+}
+
+// Submits a water surface texture stem ("water" / "swamp_water", including archive
+// prefixes like "0096-water.stx") into VisualDrawPass::Water using "alpha".
+// Returns WaterSurfaceKind::None without submitting if the stem is not a water surface.
+inline WaterSurfaceKind submitWaterSurfaceByStem(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view stemOrPath,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 0.0f) {
+    const WaterSurfaceKind kind = classifyWaterSurfaceStem(stemOrPath);
+    if (kind != WaterSurfaceKind::None) {
+        batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId, materialId, cameraDistance);
+    }
+    return kind;
+}
+
+// Submits a stock particle sprite by stem or alias (e.g. "Rain01", "shock",
+// "railgun", "splash", "0047-Blood.stx") using resolveParticleTextureStem.
+// Energy particles (Electron/Rail/Shrink/Sonic) use "no_fog" in WorldAlphaBlend;
+// Water uses "alpha" in Water; other particles use "alpha" in WorldAlphaBlend.
+// Returns the resolved particle texture stem (empty if nothing was submitted).
+inline std::string_view submitParticleByKey(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    std::string_view key,
+    std::uint32_t meshId,
+    std::uint16_t materialId = 0,
+    float cameraDistance = 0.0f) {
+    const std::string_view resolved = resolveParticleTextureStem(key);
+    if (resolved.empty()) {
+        return {};
+    }
+    if (resolved == "Water") {
+        batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId, materialId, cameraDistance);
+    } else if (resolved == "Electron" || resolved == "Rail" ||
+               resolved == "Shrink" || resolved == "Sonic") {
+        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                       meshId, materialId, cameraDistance);
+    } else {
+        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
+                       meshId, materialId, cameraDistance);
+    }
+    return resolved;
 }
 
 struct VisualDrawSubmission {

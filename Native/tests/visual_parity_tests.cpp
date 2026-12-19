@@ -4818,6 +4818,169 @@ void testCorpusSurfaceFlora(const std::filesystem::path& textureRoot,
     }
 }
 
+void testDrawBatcherSurfaceFloraHooksSynthetic() {
+    using namespace pp::visuals;
+
+    VisualMaterialCache cache{};
+    cache.loadFromSss("bark",
+                      "Object Tags\n{\n"
+                      "    set TXT-RSCull \"Back\"\n"
+                      "    set TXT-RSFog \"Yes\"\n"
+                      "}\n");
+    cache.loadFromSss("branches",
+                      "Object Tags\n{\n"
+                      "    set TXT-RSAlphaTest \"Yes\"\n"
+                      "    set TXT-RSAlphaRef \"128\"\n"
+                      "    set TXT-RSCull \"None\"\n"
+                      "    set TXT-RSFog \"Yes\"\n"
+                      "}\n");
+    cache.loadFromSss("todite",
+                      "Object Tags\n{\n"
+                      "    set TXT-RSAlphaTest \"Yes\"\n"
+                      "    set TXT-RSAlphaRef \"128\"\n"
+                      "    set TXT-RSCull \"None\"\n"
+                      "    set TXT-RSFog \"Yes\"\n"
+                      "}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n"
+                      "    set TXT-SortType \"Alpha\"\n"
+                      "    set TXT-RSAlphaBlend \"Yes\"\n"
+                      "    set TXT-RSSrcBlend \"SrcAlpha\"\n"
+                      "    set TXT-RSDstBlend \"InvSrcAlpha\"\n"
+                      "    set TXT-RSFog \"Yes\"\n"
+                      "}\n");
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n"
+                      "    set TXT-SortType \"Alpha\"\n"
+                      "    set TXT-RSAlphaBlend \"Yes\"\n"
+                      "    set TXT-RSSrcBlend \"SrcAlpha\"\n"
+                      "    set TXT-RSDstBlend \"InvSrcAlpha\"\n"
+                      "    set TXT-RSFog \"No\"\n"
+                      "}\n");
+
+    RenderDrawBatcher batcher;
+
+    // 1. submitFloraByAssetRule routes corpus stems using stock material tags & floating flag
+    const FloraAssetRule* barkRule = submitFloraByAssetRule(batcher, cache, "0194-araucaria_bark.stx", 10u, 1u, 15.0f);
+    check(barkRule != nullptr && barkRule->renderClass == FloraRenderClass::Bark,
+          "submitFloraByAssetRule resolves araucaria_bark");
+    check(batcher.items.back().pass == VisualDrawPass::WorldOpaque &&
+              batcher.items.back().materialStem == "bark",
+          "araucaria_bark routes to WorldOpaque with bark tag");
+
+    const FloraAssetRule* branchRule = submitFloraByAssetRule(batcher, cache, "conifer.ssm", 11u, 2u, 20.0f);
+    check(branchRule != nullptr && branchRule->renderClass == FloraRenderClass::Branches,
+          "submitFloraByAssetRule resolves conifer");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              batcher.items.back().materialStem == "branches",
+          "conifer routes to WorldAlphaTest with branches tag");
+
+    const FloraAssetRule* toditeRule = submitFloraByAssetRule(batcher, cache, "0211-todite.stx", 12u, 3u, 12.0f);
+    check(toditeRule != nullptr && toditeRule->renderClass == FloraRenderClass::Todite,
+          "submitFloraByAssetRule resolves todite");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaTest &&
+              batcher.items.back().materialStem == "todite",
+          "todite routes to WorldAlphaTest with todite tag");
+
+    const FloraAssetRule* lilyRule = submitFloraByAssetRule(batcher, cache, "0205-Lilly_pad.stx", 13u, 4u, 8.0f);
+    check(lilyRule != nullptr && lilyRule->isFloating,
+          "submitFloraByAssetRule resolves Lilly_pad as floating");
+    check(batcher.items.back().pass == VisualDrawPass::Water &&
+              batcher.items.back().materialStem == "alpha",
+          "Lilly_pad routes to Water with alpha tag");
+
+    const FloraAssetRule* coralRule = submitFloraByAssetRule(batcher, cache, "0198-coral_cluster.stx", 14u, 5u, 18.0f);
+    check(coralRule != nullptr && coralRule->isUnderwater,
+          "submitFloraByAssetRule resolves coral_cluster as underwater");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
+              batcher.items.back().materialStem == "alpha",
+          "coral_cluster routes to WorldAlphaBlend with alpha tag");
+
+    const FloraAssetRule* unknownRule = submitFloraByAssetRule(batcher, cache, "mystery_bush.ssm", 15u, 6u, 25.0f);
+    check(unknownRule == nullptr && batcher.items.back().materialStem == "branches",
+          "unknown flora falls back to branches tag");
+
+    // 2. submitWaterSurfaceByStem routes water & swamp_water into Water pass
+    const std::size_t beforeWater = batcher.size();
+    check(submitWaterSurfaceByStem(batcher, cache, "0096-water.stx", 20u, 10u, 30.0f) ==
+              WaterSurfaceKind::OpenWater,
+          "submitWaterSurfaceByStem recognizes OpenWater");
+    check(batcher.items.back().pass == VisualDrawPass::Water &&
+              batcher.items.back().materialStem == "alpha",
+          "OpenWater routes to Water pass with alpha");
+    check(submitWaterSurfaceByStem(batcher, cache, "0095-swamp_water.stx", 21u, 11u, 32.0f) ==
+              WaterSurfaceKind::SwampWater,
+          "submitWaterSurfaceByStem recognizes SwampWater");
+    check(submitWaterSurfaceByStem(batcher, cache, "0010-forest.stx", 22u, 12u, 35.0f) ==
+              WaterSurfaceKind::None && batcher.size() == beforeWater + 2,
+          "non-water stem is ignored by submitWaterSurfaceByStem");
+
+    // 3. submitParticleByKey routes energy particles with no_fog, Water into Water pass, others alpha
+    const std::size_t beforeParticles = batcher.size();
+    check(submitParticleByKey(batcher, cache, "shock", 30u, 20u, 10.0f) == "Electron",
+          "submitParticleByKey maps shock -> Electron");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
+              batcher.items.back().materialStem == "no_fog" &&
+              !batcher.items.back().fogEnabled,
+          "Electron particle routes to WorldAlphaBlend with no_fog");
+
+    check(submitParticleByKey(batcher, cache, "railgun", 31u, 21u, 12.0f) == "Rail",
+          "submitParticleByKey maps railgun -> Rail");
+    check(batcher.items.back().materialStem == "no_fog",
+          "Rail particle uses no_fog");
+
+    check(submitParticleByKey(batcher, cache, "splash", 32u, 22u, 14.0f) == "Water",
+          "submitParticleByKey maps splash -> Water");
+    check(batcher.items.back().pass == VisualDrawPass::Water &&
+              batcher.items.back().materialStem == "alpha",
+          "Water particle routes to Water pass");
+
+    check(submitParticleByKey(batcher, cache, "DinoBloodSpray", 33u, 23u, 9.0f) == "Blood",
+          "submitParticleByKey maps DinoBloodSpray -> Blood");
+    check(batcher.items.back().pass == VisualDrawPass::WorldAlphaBlend &&
+              batcher.items.back().materialStem == "alpha" &&
+              batcher.items.back().fogEnabled,
+          "Blood particle routes to WorldAlphaBlend with alpha");
+
+    check(submitParticleByKey(batcher, cache, "nonexistent_particle", 34u, 24u, 5.0f).empty() &&
+              batcher.size() == beforeParticles + 4,
+          "unknown particle key submits nothing");
+
+    // 4. evaluateAndSubmitFloraInstance auto-resolves materialStem when left empty
+    VisualFrameState frame{};
+    frame.water.elevationRaw = 8.0f;
+    frame.water.ripplePhaseRad = 0.5f;
+    frame.water.rippleAmplitude = 0.04f;
+    frame.water.shorelineFoamWidthRaw = 0.5f;
+
+    RenderDrawBatcher autoBatcher;
+    FloraInstanceDesc autoBark{};
+    autoBark.modelStem = "0196-conifer_bark.stx";
+    autoBark.materialStem = "";
+    autoBark.meshId = 40u;
+    autoBark.cameraDistanceRaw = 10.0f;
+    const EvaluatedFloraInstance evBark =
+        evaluateAndSubmitFloraInstance(autoBatcher, frame, cache, autoBark, 2.0f);
+    check(evBark.visible && autoBatcher.items.back().pass == VisualDrawPass::WorldOpaque &&
+              autoBatcher.items.back().materialStem == "bark",
+          "evaluateAndSubmitFloraInstance auto-resolves empty materialStem for conifer_bark");
+
+    FloraInstanceDesc autoLily{};
+    autoLily.modelStem = "0204-Lilly_Blossom.stx";
+    autoLily.materialStem = "";
+    autoLily.meshId = 41u;
+    autoLily.cameraDistanceRaw = 10.0f;
+    autoLily.groundYRaw = 7.6f;
+    autoLily.candidateWaterRaw = 8.1f;
+    autoLily.surfaceCode = pp::kVegetationSurfaceMaskWater;
+    const EvaluatedFloraInstance evLily =
+        evaluateAndSubmitFloraInstance(autoBatcher, frame, cache, autoLily, 2.0f);
+    check(evLily.visible && evLily.floatingOnWater &&
+              autoBatcher.items.back().pass == VisualDrawPass::Water &&
+              autoBatcher.items.back().materialStem == "alpha",
+          "evaluateAndSubmitFloraInstance auto-resolves Lilly_Blossom as floating Water alpha");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4895,6 +5058,7 @@ int main(int argc, char** argv) {
         testEquipVisualsSynthetic();
         testSpecialWeaponFxSynthetic();
         testSurfaceFloraSynthetic();
+        testDrawBatcherSurfaceFloraHooksSynthetic();
     }
 
     if (g_failures != 0) {
