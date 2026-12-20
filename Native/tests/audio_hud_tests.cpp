@@ -15643,6 +15643,154 @@ void testAudioHudGameLoopHook() {
                                               compassBlipDiff > 10u && radarBlipDiff > 10u,
                                           "authentic tsu_blip markers render on both compass dial and radar disc at 640x480");
                                 }
+
+                                // 640x480 pixel check: hud_time timer ticks inside screens.scr:hudtime,
+                                // tsu_beam additive sweep rotates inside the TSU radar disc, and
+                                // reticle_primary shifts RGB channels between crosshair_green and crosshair_red.
+                                {
+                                    pp::hud::HudConfig rtCfg{};
+                                    rtCfg.viewportWidth = 640.0f;
+                                    rtCfg.viewportHeight = 480.0f;
+                                    rtCfg.clHud = true;
+                                    rtCfg.showRadarDisc = true;
+                                    rtCfg.clShowWind = true;
+
+                                    pp::hud::HudSnapshot snapA{};
+                                    snapA.viewerYawDeg = 0.0f;
+                                    snapA.reticleMode = pp::hud::ReticleMode::Default;
+                                    snapA.reticleColor = pp::hud::ReticleColor::Green;
+                                    snapA.showHudTime = true;
+                                    snapA.missionTimeSeconds = 125.0f; // 02:05, beam = 90 deg
+                                    snapA.vitals.health = 100.0f;
+                                    snapA.vitals.maxHealth = 100.0f;
+                                    snapA.vitals.stamina = 100.0f;
+                                    snapA.vitals.maxStamina = 100.0f;
+
+                                    pp::hud::HudSnapshot snapB = snapA;
+                                    snapB.reticleColor = pp::hud::ReticleColor::Red;
+                                    snapB.missionTimeSeconds = 126.0f; // 02:06, beam = 180 deg
+
+                                    const pp::hud::HudLayout layA = pp::hud::computeHudLayout(rtCfg, snapA);
+                                    const pp::hud::HudLayout layB = pp::hud::computeHudLayout(rtCfg, snapB);
+
+                                    bool foundTime = false;
+                                    bool foundBeam = false;
+                                    bool foundReticle = false;
+                                    pp::hud::HudRect beamRect{};
+                                    pp::hud::HudRect reticleRect{};
+                                    for (const auto& sp : layA.sprites) {
+                                        if (sp.id == "radar_disc_beam") {
+                                            foundBeam = true;
+                                            beamRect = sp.rect;
+                                        } else if (sp.id == "reticle_primary") {
+                                            foundReticle = true;
+                                            reticleRect = sp.rect;
+                                        }
+                                    }
+                                    for (const auto& tx : layA.texts) {
+                                        if (tx.id == "hud_time" && tx.text == "02:05") {
+                                            foundTime = true;
+                                        }
+                                    }
+                                    const pp::hud::HudRect timeRect = layA.anchors.hudTime;
+                                    const bool timeClearOfRadar =
+                                        (timeRect.x + timeRect.w <= beamRect.x) ||
+                                        (timeRect.x >= beamRect.x + beamRect.w) ||
+                                        (timeRect.y + timeRect.h <= beamRect.y) ||
+                                        (timeRect.y >= beamRect.y + beamRect.h);
+
+                                    pp::hud::HudFrameOutput fA{};
+                                    fA.baseLayout = layA;
+                                    fA.mergedSprites = layA.sprites;
+                                    fA.mergedTexts = layA.texts;
+                                    const pp::hud::HudOverlayDrawList dlA =
+                                        pp::hud::buildHudOverlayDrawList(fA, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput fB{};
+                                    fB.baseLayout = layB;
+                                    fB.mergedSprites = layB.sprites;
+                                    fB.mergedTexts = layB.texts;
+                                    const pp::hud::HudOverlayDrawList dlB =
+                                        pp::hud::buildHudOverlayDrawList(fB, 640.0f, 480.0f);
+
+                                    auto captureRtRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                             std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufA, bufB;
+                                    const HRESULT hrA = captureRtRgba(dlA, bufA);
+                                    const HRESULT hrB = captureRtRgba(dlB, bufB);
+
+                                    auto rectDiff = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (bufA.empty() || bufB.empty()) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (bufA[idx + 0u] != bufB[idx + 0u] ||
+                                                    bufA[idx + 1u] != bufB[idx + 1u] ||
+                                                    bufA[idx + 2u] != bufB[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+
+                                    long long sumRedDelta = 0;
+                                    long long sumGreenDelta = 0;
+                                    if (!bufA.empty() && !bufB.empty() && foundReticle) {
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, reticleRect.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, reticleRect.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(reticleRect.x + reticleRect.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(reticleRect.y + reticleRect.h)));
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                sumRedDelta += static_cast<int>(bufB[idx + 0u]) - static_cast<int>(bufA[idx + 0u]);
+                                                sumGreenDelta += static_cast<int>(bufB[idx + 1u]) - static_cast<int>(bufA[idx + 1u]);
+                                            }
+                                        }
+                                    }
+
+                                    const std::uint32_t timeDiff = rectDiff(timeRect);
+                                    const std::uint32_t beamDiff = rectDiff(beamRect);
+                                    const std::uint32_t reticleDiff = rectDiff(reticleRect);
+
+                                    std::cout << "TIME_BEAM_RETICLE_640_PIXEL_CHECK timeDiff=" << timeDiff
+                                              << " timeClearOfRadar=" << (timeClearOfRadar ? 1 : 0)
+                                              << " beamDiff=" << beamDiff
+                                              << " reticleDiff=" << reticleDiff
+                                              << " dR=" << sumRedDelta
+                                              << " dG=" << sumGreenDelta << "\n";
+                                    check(SUCCEEDED(hrA) && SUCCEEDED(hrB) && foundTime && timeClearOfRadar && timeDiff > 10u,
+                                          "hud_time renders authentic glyphs inside screens.scr:hudtime and updates with mission time at 640x480");
+                                    check(foundBeam && beamDiff > 50u,
+                                          "tsu_beam additive sweep rotates inside TSU radar disc with mission time at 640x480");
+                                    check(foundReticle && reticleDiff > 50u && sumRedDelta > 0 && sumGreenDelta < 0,
+                                          "reticle_primary switches pixels from crosshair_green to crosshair_red at 640x480");
+                                }
                             }
                         }
                     }
