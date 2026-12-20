@@ -33329,9 +33329,13 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     // AppShell::advanceFrame must clamp stick-look dt to maxFrameDtSeconds on hitches.
     {
         AppShell shell;
-        shell.router().selectContract(ContractSelection{"c1", "Contract", "z1.zon", 1});
-        shell.router().beginLoading();
-        shell.router().setLoadProgress(1.0);
+        ContractSelection c{};
+        c.contractId = "c1";
+        c.title = "Contract";
+        c.zoneFile = "z1.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
         CHECK(shell.router().state() == AppState::LiveHunt);
         RawFrameInput stick{};
         stick.focused = true;
