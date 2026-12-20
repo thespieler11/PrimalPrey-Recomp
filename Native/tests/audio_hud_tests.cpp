@@ -14472,12 +14472,33 @@ void testAudioHudGameLoopHook() {
                                         lay640.anchors.hudTime.y,
                                         lay640.anchors.hudTime.w,
                                         lay640.anchors.hudTime.h);
+                                    const std::size_t radarChanged =
+                                        countChangedInRect(16.0f, 16.0f, 106.0f, 106.0f);
+                                    const std::size_t compassChanged =
+                                        countChangedInRect(286.0f, 16.0f, 68.0f, 68.0f);
+                                    const std::size_t reticleChanged =
+                                        countChangedInRect(304.0f, 224.0f, 32.0f, 32.0f);
+                                    const std::size_t vitalsChanged =
+                                        countChangedInRect(16.0f, 360.0f, 160.0f, 32.0f);
+                                    const std::size_t callboxChanged = countChangedInRect(
+                                        lay640.anchors.hudCallbox.x,
+                                        lay640.anchors.hudCallbox.y,
+                                        lay640.anchors.hudCallbox.w,
+                                        lay640.anchors.hudCallbox.h);
+                                    const std::size_t ammoChanged =
+                                        countChangedInRect(560.0f, 440.0f, 64.0f, 24.0f);
                                     warpContext->Unmap(stage640.get(), 0u);
 
                                     std::cout << "HUD_640X480_PIXEL_CHECK windLine0=" << windLine0Changed
                                               << " windLine1=" << windLine1Changed
                                               << " binoc=" << binocChanged
                                               << " time=" << timeChanged
+                                              << " radar=" << radarChanged
+                                              << " compass=" << compassChanged
+                                              << " reticle=" << reticleChanged
+                                              << " vitals=" << vitalsChanged
+                                              << " callbox=" << callboxChanged
+                                              << " ammo=" << ammoChanged
                                               << " skipped=" << cleanHook.overlay().lastSkippedQuadCount()
                                               << "\n";
                                     check(windLine0Changed > 20u && windLine1Changed > 20u,
@@ -14486,6 +14507,18 @@ void testAudioHudGameLoopHook() {
                                           "Binoculars/scope info box renders visible pixels beneath compass at 640x480");
                                     check(timeChanged > 20u,
                                           "Mission timer renders visible pixels in screens.scr:hudtime slot at 640x480");
+                                    check(radarChanged > 500u,
+                                          "TSU radar disc renders visible pixels at top-left on 640x480");
+                                    check(compassChanged > 200u,
+                                          "Top-center circular hud_compass dial renders visible pixels on 640x480");
+                                    check(reticleChanged > 50u,
+                                          "Center crosshair reticle renders visible pixels on 640x480");
+                                    check(vitalsChanged > 500u,
+                                          "Bottom-left health/stamina bars render visible pixels on 640x480");
+                                    check(callboxChanged > 200u,
+                                          "Callbox renders visible pixels in screens.scr:hudcallbox slot on 640x480");
+                                    check(ammoChanged > 100u,
+                                          "Right-aligned ammo digits and icon render visible pixels on 640x480");
                                 }
                             }
                         }
