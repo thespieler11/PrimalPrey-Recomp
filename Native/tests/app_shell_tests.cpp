@@ -33835,6 +33835,25 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     CHECK(!hooks.lastMenuInput().mouseLeftPressed);
     CHECK(!hooks.isCursorHidden());
 
+    // Minimizing in Menu phase clears lastMenuInput edges immediately.
+    hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+    hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+    {
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        CHECK(hooks.lastMenuInput().downPressed);
+    }
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+    CHECK(hooks.isMinimized());
+    CHECK(!hooks.lastMenuInput().downPressed);
+    CHECK(!hooks.lastMenuInput().confirmPressed);
+    CHECK(!hooks.lastMenuInput().cancelPressed);
+    CHECK(!hooks.isCursorHidden());
+    hooks.routeWindowMessage(win32_msg::kKeyUp, 0x28u, 0);
+    hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packClientPos(1280, 720));
+    CHECK(!hooks.isMinimized());
+
     // onInit() clears any stale lastMenuInput edge state.
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
     hooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
@@ -33914,17 +33933,61 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
     CHECK(s20.rgba[4 + 3] == 255u); // doubled (0,0) black outline pixel
     CHECK(s20.rgba[8 + 3] == 0u);   // doubled (1,0) transparent pixel
 
-    // 5. Same click flow at 1280x960 (2.0x scale, no pillarbox).
+    // 5. Same full click flow at 1280x960 (2.0x scale, no pillarbox).
     hooks.onResize(1280u, 960u);
     CHECK(approxEq(hooks.canvasViewport().scale, 2.0f, 1e-4));
     CHECK(!hooks.canvasViewport().isPillarboxed());
     hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
-    const CanvasPoint hunt960 = vp960.virtualToClient(320.0f, 206.0f);
-    hooks.routeWindowMessage(win32_msg::kMouseMove, 0,
-                             packClientPos(static_cast<std::int32_t>(hunt960.x),
-                                           static_cast<std::int32_t>(hunt960.y)));
-    const auto* hit960 = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
-    CHECK(hit960 != nullptr && hit960->id == 500 && hit960->name == "hunt");
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 960u;
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.setPaused(false);
+    auto click960 = [&](AuthenticScreen screen, float vx, float vy, std::int32_t expectedId) {
+        const CanvasPoint cp = vp960.virtualToClient(vx, vy);
+        const std::int32_t cx = static_cast<std::int32_t>(std::lround(cp.x));
+        const std::int32_t cy = static_cast<std::int32_t>(std::lround(cp.y));
+        hooks.routeWindowMessage(win32_msg::kMouseMove, 0, packClientPos(cx, cy));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx, cy));
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const MenuInputSnapshot& mi = hooks.lastMenuInput();
+        CHECK(mi.hasCursorPos && mi.cursorInsideCanvas);
+        CHECK(mi.mouseLeftPressed && mi.mouseLeftDown);
+        CHECK(approxEq(mi.virtualCursorX, vx, 1.0f));
+        CHECK(approxEq(mi.virtualCursorY, vy, 1.0f));
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->id == expectedId);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx, cy));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().mouseLeftDown && hooks.lastMenuInput().mouseLeftReleased);
+        return hit;
+    };
+    const auto* hunt960 = click960(AuthenticScreen::MainMenu, 320.0f, 206.0f, 500);
+    CHECK(hunt960 != nullptr && hunt960->name == "hunt");
+    CHECK(click960(AuthenticScreen::MainMenu, 312.0f, 251.0f, 501) != nullptr);
+    CHECK(click960(AuthenticScreen::CreateHunter, 566.0f, 435.0f, 185) != nullptr);
+    CHECK(click960(AuthenticScreen::ChooseMission, 566.0f, 435.0f, 150) != nullptr);
+    CHECK(click960(AuthenticScreen::ChooseEquipment, 566.0f, 435.0f, 175) != nullptr);
+    ctx.phase = GameLoopPhase::Playing;
+    {
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused && hooks.paused());
+        CHECK(hooks.consumePauseToggle());
+        CHECK(!hooks.isCursorClipped() && !hooks.isCursorHidden());
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    }
+    ctx.phase = GameLoopPhase::Menu;
+    ctx.paused = false;
+    hooks.setPaused(false);
 
     // 6. resolveAuthenticMenuCursorPath supports both <root>/2d art/Interface/cursors/c_menu.bmp
     //    and <root>/Interface/cursors/c_menu.bmp, and loadAuthenticCursor auto-rescales on onResize.

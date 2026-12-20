@@ -137,6 +137,7 @@ public:
             if (res.minimized || res.width <= 0 || res.height <= 0) {
                 minimized_ = true;
                 controls_.releaseAll();
+                resetMenuInputState();
                 clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
