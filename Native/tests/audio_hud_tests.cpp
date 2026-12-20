@@ -12517,8 +12517,12 @@ void testHudD3D11OverlayWarp() {
             check(overlay.loadedTextureWidth("scope") > 4u &&
                       overlay.loadedTextureHeight("scope") > 4u &&
                       overlay.loadedTextureWidth("binoculars") > 4u &&
-                      overlay.loadedTextureHeight("binoculars") > 4u,
-                  "Authentic scope/binoculars JPEGs replace 4x4 placeholder STX stubs");
+                      overlay.loadedTextureHeight("binoculars") > 4u &&
+                      overlay.loadedTextureWidth("cover_scent") > 4u &&
+                      overlay.loadedTextureHeight("cover_scent") > 4u &&
+                      overlay.loadedTextureWidth("call_box") > 4u &&
+                      overlay.loadedTextureHeight("call_box") > 4u,
+                  "Authentic scope/binoculars/cover_scent/call_box JPEGs replace 4x4 placeholder STX stubs");
 
             std::cout << "HUD_PIXEL_CHECK font=" << overlay.loadedFontName()
                       << " hudChanged=" << hudChanged
@@ -12529,7 +12533,11 @@ void testHudD3D11OverlayWarp() {
                       << " scopeChanged=" << sChanged
                       << " binocDim=" << overlay.loadedTextureWidth("binoculars")
                       << "x" << overlay.loadedTextureHeight("binoculars")
-                      << " binocChanged=" << bChanged << "\n";
+                      << " binocChanged=" << bChanged
+                      << " coverScentDim=" << overlay.loadedTextureWidth("cover_scent")
+                      << "x" << overlay.loadedTextureHeight("cover_scent")
+                      << " callBoxDim=" << overlay.loadedTextureWidth("call_box")
+                      << "x" << overlay.loadedTextureHeight("call_box") << "\n";
         }
     } else {
         // Without authentic fonts on disk, labelled quads skip cleanly (no invented font).

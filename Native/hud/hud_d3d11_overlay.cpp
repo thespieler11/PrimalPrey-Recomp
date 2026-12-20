@@ -1018,7 +1018,8 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
     // 5. Authentic equipment/radar JPEGs. Rely on preserveHigherRes=true inside
     // registerImageFile rather than skipping on hasTexture(stem): several
     // equipment .stx files (scope.stx, binoculars.stx, night_vision.stx,
-    // thermal_optics.stx) are 4x4 placeholder stubs whose real art lives in the
+    // thermal_optics.stx, cover_scent.stx, call_box.stx, dino_bait.stx,
+    // stasis_mine.stx) are 4x4 placeholder stubs whose real art lives in the
     // sibling .jpg, while full-res .stx / Topaz .png assets are preserved.
     static constexpr const char* kEquipmentImages[] = {
         "tsu_blip_player.jpg",
@@ -1031,6 +1032,10 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
         "binoculars.jpg",
         "night_vision.jpg",
         "thermal_optics.jpg",
+        "cover_scent.jpg",
+        "call_box.jpg",
+        "dino_bait.jpg",
+        "stasis_mine.jpg",
     };
     if (!equipmentDir.empty() && std::filesystem::is_directory(equipmentDir, ec)) {
         for (const char* name : kEquipmentImages) {
