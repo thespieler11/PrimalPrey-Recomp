@@ -4752,9 +4752,10 @@ object WeatherElementRain:WeatherElement
         cTarget.boundaryFog = &policy;
         cTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
-        const std::array<const char*, 5> corpusWeapons{
+        const std::array<const char*, 9> corpusWeapons{
             "rifle.SSM", "shotgun.SSM", "railgun.SSM",
-            "tranquilizer_rifle.SSM", "tranquilizer_pistol.SSM"};
+            "tranquilizer_rifle.SSM", "tranquilizer_pistol.SSM",
+            "shock_rod.SSM", "shrink_ray.SSM", "sonic_gun.SSM", "stasis_gun.SSM"};
         for (const char* wName : corpusWeapons) {
             std::filesystem::path wPath;
             for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
