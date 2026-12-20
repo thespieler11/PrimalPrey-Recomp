@@ -146,8 +146,11 @@ public:
                 clearCarriedInput();
                 updateCursorClip(false, false);
             } else {
+                const bool wasMinimized = minimized_;
                 minimized_ = false;
-                effectiveFocused_ = windowPump_.accumulator().isFocused();
+                if (wasMinimized) {
+                    effectiveFocused_ = windowPump_.accumulator().isFocused();
+                }
                 const bool isMaximized =
                     (msg == win32_window_msg::kSize && wParam == win32_window_msg::kSizeMaximized);
                 const bool isRestored =
@@ -313,6 +316,8 @@ public:
     void detachWindow() noexcept {
         updateCursorClip(false, false);
         destroyWin32Cursor(authenticCursor_);
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
         if (hwnd_ != nullptr) {
             windowPump_.detachRawMouse();
             hwnd_ = nullptr;
@@ -327,8 +332,9 @@ public:
         destroyWin32Cursor(authenticCursor_);
         authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
         authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-        if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-            !cursorHidden_ && effectiveFocused_) {
+        if (authenticCursor_ == nullptr) {
+            authenticCursorHomeRoot_.clear();
+        } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_) {
             SetCursor(authenticCursor_);
         }
         return authenticCursor_ != nullptr;
@@ -375,8 +381,7 @@ public:
         minimized_ = false;
         maximized_ = false;
         effectiveFocused_ = ctx.focused && windowPump_.accumulator().isFocused();
-        cursorClipped_ = false;
-        cursorHidden_ = false;
+        updateCursorClip(false, false);
         pendingZoomDelta_ = 0.0f;
         resetMenuInputState();
         clearCarriedInput();
@@ -633,6 +638,7 @@ public:
 
     void onShutdown() override {
         hasFrameStart_ = false;
+        effectiveFocused_ = false;
         controls_.releaseAll();
         resetMenuInputState();
         clearCarriedInput();
@@ -763,8 +769,9 @@ private:
                 destroyWin32Cursor(authenticCursor_);
                 authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
                 authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
-                if (authenticCursor_ != nullptr && hwnd_ != nullptr &&
-                    !cursorHidden_ && effectiveFocused_) {
+                if (authenticCursor_ == nullptr) {
+                    authenticCursorHomeRoot_.clear();
+                } else if (hwnd_ != nullptr && !cursorHidden_ && effectiveFocused_) {
                     SetCursor(authenticCursor_);
                 }
             }

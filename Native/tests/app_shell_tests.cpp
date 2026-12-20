@@ -34223,7 +34223,8 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(hooks.handleSetCursor());
 
         // Host-driven focus loss (ctx.focused == false without WM_KILLFOCUS) and
-        // minimize also yield WM_SETCURSOR to DefWindowProcW.
+        // minimize also yield WM_SETCURSOR to DefWindowProcW, and a non-minimized
+        // WM_SIZE while host-unfocused must not re-enable custom cursor handling.
         ctx.focused = false;
         {
             FieldTickInput ti{};
@@ -34231,6 +34232,10 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
             CHECK(!hooks.isCursorHidden());
             CHECK(!hooks.handleSetCursor());
         }
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                 packClientPos(800, 600));
+        CHECK(!hooks.handleSetCursor());
+        hooks.onResize(640u, 480u);
         ctx.focused = true;
         {
             FieldTickInput ti{};
@@ -34242,6 +34247,49 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
                                  packClientPos(640, 480));
         CHECK(hooks.handleSetCursor());
+        // onShutdown() yields WM_SETCURSOR and resets cursor scale/handle cleanly.
+        {
+            AppShellGameLoopHooksConfig sdCfg{};
+            sdCfg.applyFramePacing = false;
+            sdCfg.enableXInput = false;
+            AppShellGameLoopHooks sdHooks(sdCfg);
+            sdHooks.onResize(1280u, 960u);
+            CHECK(sdHooks.loadAuthenticCursor(tmpRoot));
+            CHECK(approxEq(sdHooks.authenticCursorScale(), 2.0f, 1e-4));
+            sdHooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+            CHECK(sdHooks.handleSetCursor());
+            sdHooks.onShutdown();
+            CHECK(!sdHooks.hasAuthenticCursor());
+            CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
+            CHECK(!sdHooks.handleSetCursor());
+            // Resizing after shutdown must not resurrect a cursor handle.
+            sdHooks.onResize(1280u, 960u);
+            CHECK(!sdHooks.hasAuthenticCursor());
+            CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
+
+            // Missing asset load fails cleanly and clears scale/home root.
+            CHECK(!sdHooks.loadAuthenticCursor(tmpRoot / "does_not_exist"));
+            CHECK(!sdHooks.hasAuthenticCursor());
+            CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
+            sdHooks.onResize(1280u, 960u);
+            CHECK(!sdHooks.hasAuthenticCursor());
+            CHECK(approxEq(sdHooks.authenticCursorScale(), 1.0f, 1e-4));
+
+            // onInit() while gameplay cursor is hidden/clipped resets both cleanly.
+            GameLoopFrameContext reinitCtx{};
+            reinitCtx.phase = GameLoopPhase::Playing;
+            reinitCtx.focused = true;
+            reinitCtx.viewportWidth = 640u;
+            reinitCtx.viewportHeight = 480u;
+            sdHooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+            FieldTickInput reinitTi{};
+            sdHooks.onBeforeStep(reinitCtx, reinitTi);
+            CHECK(sdHooks.isCursorHidden());
+            reinitCtx.phase = GameLoopPhase::Menu;
+            CHECK(sdHooks.onInit(reinitCtx));
+            CHECK(!sdHooks.isCursorHidden());
+            CHECK(!sdHooks.isCursorClipped());
+        }
 #endif
         std::filesystem::remove_all(tmpRoot, ec);
     }
@@ -34984,6 +35032,48 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
         hooks.onBeforeStep(ctx, ti);
         hooks.onAfterStep(ctx);
+    }
+
+    // 19. Authentic cursor BGRA premultiplication and 1bpp AND mask:
+    //     magenta colorkey pixels must zero RGB (preventing halos/boxes under
+    //     Windows cursor compositors) and set AND mask bit = 1, while opaque
+    //     black outline / white pixels keep RGB intact and set AND mask bit = 0.
+    {
+        RgbaBitmap bmp{};
+        bmp.width = 11; // matches Interface\cursors\c_menu.bmp width
+        bmp.height = 1;
+        bmp.rgba.assign(11u * 4u, 0u);
+        // Pixel 0: keyed magenta (255, 0, 255, 0)
+        bmp.rgba[0] = 255u; bmp.rgba[1] = 0u; bmp.rgba[2] = 255u; bmp.rgba[3] = 0u;
+        // Pixel 1: opaque black outline (0, 0, 0, 255)
+        bmp.rgba[4] = 0u; bmp.rgba[5] = 0u; bmp.rgba[6] = 0u; bmp.rgba[7] = 255u;
+        // Pixel 2: semi-transparent pixel (200, 100, 50, 128)
+        bmp.rgba[8] = 200u; bmp.rgba[9] = 100u; bmp.rgba[10] = 50u; bmp.rgba[11] = 128u;
+        // Pixel 8: opaque white body (255, 255, 255, 255)
+        bmp.rgba[32] = 255u; bmp.rgba[33] = 255u; bmp.rgba[34] = 255u; bmp.rgba[35] = 255u;
+        // Remaining pixels (3..7, 9..10): keyed magenta (a=0)
+
+        std::vector<std::uint8_t> bgra(11u * 4u, 0xAAu);
+        std::vector<std::uint8_t> mask;
+        authentic_cursor_detail::toPremultipliedBgraAndMask(bmp, bgra.data(), mask);
+
+        // 11px width -> 2-byte WORD-aligned AND mask stride
+        CHECK(mask.size() == 2u);
+        // Pixel 0: BGRA = (0,0,0,0), mask bit 0 (MSB of byte 0) = 1
+        CHECK(bgra[0] == 0u && bgra[1] == 0u && bgra[2] == 0u && bgra[3] == 0u);
+        CHECK((mask[0] & 0x80u) != 0u);
+        // Pixel 1: opaque black BGRA = (0,0,0,255), mask bit 1 = 0
+        CHECK(bgra[4] == 0u && bgra[5] == 0u && bgra[6] == 0u && bgra[7] == 255u);
+        CHECK((mask[0] & 0x40u) == 0u);
+        // Pixel 2: premultiplied BGRA, mask bit 2 = 0
+        CHECK(bgra[8] == 25u && bgra[9] == 50u && bgra[10] == 100u && bgra[11] == 128u);
+        CHECK((mask[0] & 0x20u) == 0u);
+        // Pixel 8: opaque white BGRA = (255,255,255,255), mask bit 0 of byte 1 = 0
+        CHECK(bgra[32] == 255u && bgra[33] == 255u && bgra[34] == 255u && bgra[35] == 255u);
+        CHECK((mask[1] & 0x80u) == 0u);
+        // Pixel 9 & 10: transparent, mask bits 1 & 2 of byte 1 = 1
+        CHECK((mask[1] & 0x40u) != 0u);
+        CHECK((mask[1] & 0x20u) != 0u);
     }
 
     hooks.onShutdown();
