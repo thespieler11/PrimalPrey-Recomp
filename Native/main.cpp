@@ -725,6 +725,9 @@ struct LiveGameApp {
         walkRuntime = WalkRuntime::create(*zoneMap, walkCfg);
 
         FieldRuntimeConfig fieldCfg{};
+        fieldCfg.session.player.emitFootstepAudioCues = true;
+        fieldCfg.speciesTuning.emitFootstepAudioCues = true;
+        fieldCfg.session.emitWildlifeFootstepAudioCues = true;
         fieldRuntime = FieldRuntime::create(walkRuntime, nullptr, nullptr, nullptr, fieldCfg);
 
         terrainScene = buildLiveTerrainScene(*zoneMap, visibleTerrainFaces);
@@ -949,6 +952,9 @@ struct LiveGameApp {
                             // mission completion/post-hunt routing are live.
                             try {
                                 FieldRuntimeConfig liveFieldCfg{};
+                                liveFieldCfg.session.player.emitFootstepAudioCues = true;
+                                liveFieldCfg.speciesTuning.emitFootstepAudioCues = true;
+                                liveFieldCfg.session.emitWildlifeFootstepAudioCues = true;
                                 fieldRuntime = FieldRuntime::create(
                                     walkRuntime,
                                     &huntSpawnResult,
