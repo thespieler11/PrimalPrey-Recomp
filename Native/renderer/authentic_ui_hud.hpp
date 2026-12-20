@@ -1310,6 +1310,19 @@ public:
                     drawImg(previewKey, 315.0f, 178.0f, 260.0f, 140.0f);
                 }
 
+                // Helper: case-insensitive check against active profile's completedMissions.
+                const auto& activeProfile = menu.flow().activeProfile();
+                auto isMissionCompleted = [&](std::string_view objName) -> bool {
+                    if (!activeProfile.has_value() || objName.empty()) return false;
+                    const std::string needle = detail::toLowerAscii(objName);
+                    for (const std::string& done : activeProfile->completedMissions) {
+                        if (detail::toLowerAscii(done) == needle) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+
                 // Authentic big/small star badges and active contract summary text.
                 if (activeContract) {
                     const std::string label = activeContract->displayName.substr(0u, 32u);
@@ -1322,9 +1335,14 @@ public:
                         payLine += "  T: " + std::to_string(activeContract->winTime) + "s";
                     }
                     drawText(fSmall, payLine, 315.0f, 344.0f, false);
-                    if (hasKey("choose_mission:big_star_lo")) {
-                        drawImg("choose_mission:big_star_lo", 315.0f, 368.0f);
-                        drawImg("choose_mission:big_star_lo", 345.0f, 368.0f);
+                    const bool activeDone = isMissionCompleted(activeContract->objectName);
+                    const std::string_view bigStarKey =
+                        (activeDone && hasKey("choose_mission:big_star_hi"))
+                            ? "choose_mission:big_star_hi"
+                            : "choose_mission:big_star_lo";
+                    if (hasKey(bigStarKey)) {
+                        drawImg(bigStarKey, 315.0f, 368.0f);
+                        drawImg(bigStarKey, 345.0f, 368.0f);
                     }
                 }
 
@@ -1336,8 +1354,20 @@ public:
                         if (p.focused || p.selected || p.hovered) {
                             drawImg("choose_mission:mission_select", 39.0f, ry);
                         }
-                        if (hasKey("choose_mission:small_star_lo")) {
-                            drawImg("choose_mission:small_star_lo", 248.0f, ry + 6.0f);
+                        const pp::ui::ContractEntry* rowContract = nullptr;
+                        if (catalog && !p.itemId.empty()) {
+                            rowContract = catalog->findContract(p.itemId);
+                        }
+                        if (!rowContract && catalog && static_cast<std::size_t>(p.itemIndex) < catalog->contracts.size()) {
+                            rowContract = &catalog->contracts[static_cast<std::size_t>(p.itemIndex)];
+                        }
+                        const bool rowDone = rowContract && isMissionCompleted(rowContract->objectName);
+                        const std::string_view smallStarKey =
+                            (rowDone && hasKey("choose_mission:small_star_hi"))
+                                ? "choose_mission:small_star_hi"
+                                : "choose_mission:small_star_lo";
+                        if (hasKey(smallStarKey)) {
+                            drawImg(smallStarKey, 248.0f, ry + 6.0f);
                         }
                         drawText(fSmall, p.text.substr(0u, 24u), 44.0f, ry + 6.0f, false);
                         ++row;
