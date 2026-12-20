@@ -312,6 +312,7 @@ private:
     bool opticsBinocActive_ = false;
     bool opticsScopeActive_ = false;
     bool pendingCallBoxTrigger_ = false;
+    float carriedZoomDelta_ = 0.0f;
     bool cursorClipped_ = false;
     bool initialized_ = false;
     std::uint64_t framesExecuted_ = 0;

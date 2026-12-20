@@ -33291,6 +33291,22 @@ static void testLiveGameHostScopeResetOnPauseAndResume() {
     CHECK(unscopedWheel.stateAfter == AppState::LiveHunt);
     CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
 
+    // High-refresh (240 Hz) 0-substep frame holding RMB + wheel zoom should carry
+    // the zoom delta cleanly without cycling weapons until the next fixed substep.
+    constexpr double dt240 = 1.0 / 240.0;
+    const auto hiRef0 = host.stepFrame(dt240, 0.001, &aimWheelUp);
+    CHECK(hiRef0.stateAfter == AppState::LiveHunt);
+    CHECK(!hiRef0.fieldStepped);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+    // Advance until fixed substep fires and consumes the carried zoom delta.
+    bool consumedStep = false;
+    for (int i = 0; i < 6 && !consumedStep; ++i) {
+        const auto next = host.stepFrame(dt240, 0.001, &aimDown);
+        consumedStep = next.fieldStepped;
+    }
+    CHECK(consumedStep);
+    CHECK(host.host().driver().controller().shell().controls().activeWeaponSlot() == 2);
+
     host.shutdown(false);
 }
 

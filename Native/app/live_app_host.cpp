@@ -235,6 +235,7 @@ bool LiveGameHost::startup(const LiveGameHostConfig& config, std::string* outErr
     prevSecondaryAim_ = false;
     prevToggleEquip_ = false;
     prevToggleRadar_ = false;
+    carriedZoomDelta_ = 0.0f;
     hasPrevToggleState_ = false;
     opticsBinocActive_ = false;
     opticsScopeActive_ = false;
@@ -430,10 +431,14 @@ WindowPumpResult LiveGameHost::dispatchWindowMessage(std::uint32_t msg,
                                                      std::intptr_t lParam) noexcept {
     const WindowPumpResult res = host_.dispatchWindowMessage(msg, wParam, lParam);
     if (msg == win32_msg::kKillFocus || !host_.windowPump().accumulator().isFocused()) {
+        carriedZoomDelta_ = 0.0f;
         updateCursorClipState(false);
     }
     if (res.minimized || res.closeRequested || res.destroyReceived ||
         res.modalLoopEntered || res.sizeChanged || res.displayChanged) {
+        if (res.minimized || res.closeRequested || res.destroyReceived || res.modalLoopEntered) {
+            carriedZoomDelta_ = 0.0f;
+        }
         updateCursorClipState(false);
     }
     return res;
@@ -623,21 +628,32 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
 
     // While holding SecondaryAim (RMB scope/aim) during active LiveHunt gameplay,
     // route mouse-wheel notches to scope zoom instead of accidentally cycling weapons.
-    float effectiveZoomDelta = std::isfinite(zoomDelta) ? zoomDelta : 0.0f;
+    // Accumulate into carriedZoomDelta_ so high-refresh frames with 0 fixed-timestep
+    // substeps do not drop scope zoom wheel notches.
+    float frameZoomDelta = std::isfinite(zoomDelta) ? zoomDelta : 0.0f;
     auto& controls = host_.driver().controller().shell().controls();
     if (combinedInput.focused &&
         out.stateBefore == AppState::LiveHunt &&
         !host_.driver().controller().isSettingsOpen() &&
         controls.actionHeld(combinedInput, AppAction::SecondaryAim)) {
         if (combinedInput.hasMouse(AppMouseBtn::WheelUp)) {
-            effectiveZoomDelta += 1.0f;
+            frameZoomDelta += 1.0f;
             combinedInput.setMouse(AppMouseBtn::WheelUp, false);
         }
         if (combinedInput.hasMouse(AppMouseBtn::WheelDown)) {
-            effectiveZoomDelta -= 1.0f;
+            frameZoomDelta -= 1.0f;
             combinedInput.setMouse(AppMouseBtn::WheelDown, false);
         }
     }
+    if (combinedInput.focused &&
+        out.stateBefore == AppState::LiveHunt &&
+        !host_.driver().controller().isSettingsOpen()) {
+        const float nextCarryZoom = carriedZoomDelta_ + frameZoomDelta;
+        carriedZoomDelta_ = std::isfinite(nextCarryZoom) ? nextCarryZoom : 0.0f;
+    } else {
+        carriedZoomDelta_ = 0.0f;
+    }
+    const float effectiveZoomDelta = carriedZoomDelta_;
 
     const bool canDriveField = fieldRuntime_ != nullptr && fieldRuntime_->hasSession() && zoneWalk_ != nullptr;
     float zoomFactor = 1.0f;
@@ -669,6 +685,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
             stepZoomDelta = 0.0f;
         }
         consumedLook = true;
+        carriedZoomDelta_ = 0.0f;
 
         // Scope/optics toggle on rising edge of secondaryAim while LiveHunt is active.
         if (combinedInput.focused && !snap.released) {
@@ -767,6 +784,7 @@ LiveGameHostFrameResult LiveGameHost::stepFrame(double rawFrameDtSeconds,
         host_.driver().controller().isSettingsOpen()) {
         prevSecondaryAim_ = false;
         hasPrevToggleState_ = false;
+        carriedZoomDelta_ = 0.0f;
         if (opticsScopeActive_) {
             opticsScopeActive_ = false;
             applyOpticsToHud(opticsBinocActive_, false);
@@ -852,6 +870,7 @@ LiveGameHostResult LiveGameHost::shutdown(bool persistSettings) {
     res.warnings = warnings_;
 
     updateCursorClipState(false);
+    carriedZoomDelta_ = 0.0f;
 #ifdef _WIN32
     unbindWin32Window();
 #endif
