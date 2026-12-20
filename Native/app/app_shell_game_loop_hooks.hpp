@@ -216,7 +216,15 @@ public:
             controls_.releaseAll();
             clearCarriedInput();
             if (paused_) {
+                if (lastSeenPhase_ == GameLoopPhase::Playing && lastMenuInput_.mouseLeftDown) {
+                    suppressMenuMouseRelease_ = true;
+                }
                 updateCursorClip(false, false);
+            } else {
+                suppressMenuMouseRelease_ = false;
+                if (lastMenuInput_.mouseLeftDown) {
+                    suppressFireUntilRelease_ = true;
+                }
             }
         }
     }
@@ -442,6 +450,7 @@ public:
             !hasRawInputOverride_ && windowPump_.accumulator().lastConsumedLeftRelease();
         const std::uint64_t sameFrameKeyPressMask =
             !hasRawInputOverride_ ? windowPump_.accumulator().lastConsumedKeyPressMask() : 0ULL;
+        const bool wasMenuMouseLeftHeld = prevMenuMouseLeft_;
         updateMenuInputSnapshot(raw, effectiveFocused, sameFrameLeftPress,
                                 sameFrameLeftRelease, sameFrameKeyPressMask);
 
@@ -455,6 +464,27 @@ public:
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            } else if (prevPhase == GameLoopPhase::Paused && wasMenuMouseLeftHeld) {
+                if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    // Returning Paused -> Menu while releasing a held pause-dialog click
+                    // (e.g. QuickQuitDialog "yes" overlaps MainMenu "trophy_room") must
+                    // not leak the trailing mouseLeftReleased edge into MainMenu.
+                    lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
+                } else if (lastMenuInput_.mouseLeftDown) {
+                    suppressMenuMouseRelease_ = true;
+                } else {
+                    suppressMenuMouseRelease_ = false;
+                }
+            } else if (suppressMenuMouseRelease_) {
+                if (lastMenuInput_.mouseLeftPressed ||
+                    (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    suppressMenuMouseRelease_ = false;
+                } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
+                }
             }
             suppressFireUntilRelease_ = false;
             if (paused_ || pauseTogglePending_) {
@@ -473,6 +503,21 @@ public:
             controls_.syncHeldFromRaw(raw);
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            }
+        } else if (ctx.phase == GameLoopPhase::Paused ||
+                   (ctx.phase == GameLoopPhase::Playing && ctx.paused)) {
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+                suppressMenuMouseRelease_ = lastMenuInput_.mouseLeftDown;
+            } else if (suppressMenuMouseRelease_) {
+                if (lastMenuInput_.mouseLeftPressed ||
+                    (sameFrameLeftPress && sameFrameLeftRelease)) {
+                    suppressMenuMouseRelease_ = false;
+                } else if (!lastMenuInput_.mouseLeftDown && !lastMenuInput_.mouseLeftPressed) {
+                    lastMenuInput_.mouseLeftReleased = false;
+                    suppressMenuMouseRelease_ = false;
+                }
             }
         } else if (ctx.phase == GameLoopPhase::Playing && !ctx.paused &&
                    (paused_ || prevPhase != GameLoopPhase::Playing)) {
@@ -480,12 +525,13 @@ public:
             const bool wasPaused = paused_;
             paused_ = false;
             pauseTogglePending_ = false;
+            suppressMenuMouseRelease_ = false;
             controls_.releaseAll();
             RawFrameInput latchRaw = raw;
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
             }
-            if (!wasPaused && !sameFrameLeftPress &&
+            if (!sameFrameLeftPress &&
                 controls_.actionHeld(raw, AppAction::PrimaryFire)) {
                 suppressFireUntilRelease_ = true;
             }
@@ -568,6 +614,8 @@ public:
                 ctx.phase = GameLoopPhase::Playing;
             }
             controls_.releaseAll();
+            suppressFireUntilRelease_ =
+                !paused_ && controls_.actionHeld(raw, AppAction::PrimaryFire);
             controls_.syncHeldFromRaw(raw);
             // Suppress menu navigation/cancel/confirm/mouse-click edges on the exact
             // pause-toggle frame so PauseMenu does not immediately consume the same
@@ -575,6 +623,7 @@ public:
             // release that coincided with opening it.
             // Keep prevMenu* latched so held keys do not re-fire next frame.
             suppressMenuEdgesForFrame();
+            suppressMenuMouseRelease_ = paused_ && lastMenuInput_.mouseLeftDown;
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
@@ -817,6 +866,7 @@ private:
         prevMenuConfirm_ = false;
         prevMenuCancel_ = false;
         prevMenuMouseLeft_ = false;
+        suppressMenuMouseRelease_ = false;
         lastMenuInput_ = MenuInputSnapshot{};
     }
 
@@ -849,6 +899,7 @@ private:
             prevMenuConfirm_ = false;
             prevMenuCancel_ = false;
             prevMenuMouseLeft_ = false;
+            suppressMenuMouseRelease_ = false;
             lastMenuInput_ = out;
             return;
         }
@@ -938,6 +989,7 @@ private:
     bool prevMenuConfirm_ = false;
     bool prevMenuCancel_ = false;
     bool prevMenuMouseLeft_ = false;
+    bool suppressMenuMouseRelease_ = false;
     float authenticCursorScale_ = 1.0f;
     RawFrameInput rawInputOverride_{};
     bool hasRawInputOverride_ = false;
