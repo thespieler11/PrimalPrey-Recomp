@@ -286,7 +286,8 @@ void emitScrollIndicatorBadge(UiDrawList& dl, const RowWindow& win, std::size_t 
     const std::size_t lastHuman = win.first + win.count;
     const std::string label =
         std::to_string(firstHuman) + "-" + std::to_string(lastHuman) + " of " + std::to_string(total);
-    pushBadge(dl, {dl.viewportW - 156.0f, 62.0f, 116.0f, 20.0f},
+    const ScreenTransform640 t = computeScreenTransform640(dl.viewportW, dl.viewportH);
+    pushBadge(dl, {t.toScreenX(490.0f), t.toScreenY(82.0f), t.toScreenW(114.0f), t.toScreenH(18.0f)},
               label, UiColor{28, 36, 40, 235}, kTextSecondary, "scroll_indicator");
 }
 
