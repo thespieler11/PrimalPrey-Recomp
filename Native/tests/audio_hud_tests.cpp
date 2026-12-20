@@ -1172,6 +1172,42 @@ void runCorpusTests(int argc, char** argv) {
 
                 SpatialSoundParams dp{};
                 dp.position = {12.0f, 0.0f, 8.0f};
+                auto toLowerStem = [](std::string_view s) {
+                    std::string out;
+                    out.reserve(s.size());
+                    for (unsigned char c : s) {
+                        out.push_back(static_cast<char>(std::tolower(c)));
+                    }
+                    return out;
+                };
+                const auto triPain = runtime.playDinoCueAt("Triceratops", DinoCueKind::Pain, dp);
+                const auto triDeath = runtime.playDinoCueAt("Triceratops", DinoCueKind::Death, dp);
+                const auto triVocal = runtime.playDinoCueAt("Triceratops", DinoCueKind::Vocal, dp);
+                const auto trexPain = runtime.playDinoCueAt("T-Rex", DinoCueKind::Pain, dp);
+                const auto trexVocal = runtime.playDinoCueAt("T-Rex", DinoCueKind::Vocal, dp);
+                check(triPain.ok() && toLowerStem(triPain.stem) == "as-triceratops-pain",
+                      "corpus Triceratops pain resolves to species WAV");
+                check(triDeath.ok() && toLowerStem(triDeath.stem) == "as-triceratops-pain",
+                      "corpus Triceratops death resolves to species pain WAV before death-drop");
+                check(triVocal.ok() &&
+                          toLowerStem(triVocal.stem).rfind("as-triceratops-roar", 0) == 0,
+                      "corpus Triceratops vocal resolves to species roar WAV");
+                check(trexPain.ok() && toLowerStem(trexPain.stem) == "as-trex-pain",
+                      "corpus T-Rex pain normalizes to as-trex-pain");
+                check(trexVocal.ok() &&
+                          toLowerStem(trexVocal.stem).rfind("as-trex-roar", 0) == 0,
+                      "corpus T-Rex vocal normalizes to as-trex-roar*");
+                bool qSkippedOld = true;
+                for (std::size_t v = 0u; v < 6u; ++v) {
+                    const auto qv = runtime.playDinoCueAt("Quetzalcoatlus", DinoCueKind::Vocal, dp, v);
+                    const std::string qStem = toLowerStem(qv.stem);
+                    if (!qv.ok() || qStem.rfind("as-quetzalcoatlus-roar", 0) != 0 ||
+                        (qStem.size() >= 3u && qStem.compare(qStem.size() - 3u, 3u, "old") == 0)) {
+                        qSkippedOld = false;
+                        break;
+                    }
+                }
+                check(qSkippedOld, "corpus Quetzalcoatlus vocal uses species roars and skips roar3old");
                 runtime.scheduleDinoDeathDrop("TRex", dp);
                 auto afterDeath = runtime.update(s1, 10.0);
                 check(!afterDeath.empty() && afterDeath[0].ok() &&
@@ -2549,6 +2585,42 @@ void testSoundScene() {
     check(speciesDrop.size() == 1 && speciesDrop[0].ok() &&
               speciesDrop[0].stem == "raptor-body-thud",
           "ScheduledSoundQueue prefers per-species :deathdrop override");
+
+    // playDinoCue matches normalized As-<species>-roar*/pain WAVs in the bank
+    // before falling back to a generic category, and skips *old variants.
+    AudioBank spBank;
+    AudioCueTable spCues;
+    auto addStem = [&](std::string stem, AudioCueCategory cat) {
+        AudioClip c;
+        c.stem = std::move(stem);
+        c.category = cat;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(64, 2000);
+        spBank.addClip(std::move(c));
+    };
+    addStem("As-Gastonia-pain", AudioCueCategory::DinoPain);
+    addStem("As-Utahraptor-pain", AudioCueCategory::DinoPain);
+    addStem("As-Utahraptor-roar", AudioCueCategory::DinoVocal);
+    addStem("As-Utahraptor-roar2", AudioCueCategory::DinoVocal);
+    addStem("As-Utahraptor-roar3old", AudioCueCategory::DinoVocal);
+    addStem("dyno-death-drop", AudioCueCategory::DinoDeath);
+    const auto rPain = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Pain, listener, p);
+    const auto rDeath = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Death, listener, p);
+    const auto rVoc0 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 0);
+    const auto rVoc1 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 1);
+    const auto rVoc2 = playDinoCue(mixer, spBank, spCues, "Utah Raptor", DinoCueKind::Vocal, listener, p, 2);
+    const auto rUnknownDeath = playDinoCue(mixer, spBank, spCues, "UnknownSpecies", DinoCueKind::Death, listener, p);
+    check(rPain.ok() && rPain.stem == "as-utahraptor-pain",
+          "playDinoCue matches normalized species pain WAV");
+    check(rDeath.ok() && rDeath.stem == "as-utahraptor-pain",
+          "playDinoCue uses species pain WAV for death before generic DinoDeath");
+    check(rVoc0.ok() && rVoc0.stem == "as-utahraptor-roar" &&
+              rVoc1.ok() && rVoc1.stem == "as-utahraptor-roar2" &&
+              rVoc2.ok() && rVoc2.stem == "as-utahraptor-roar",
+          "playDinoCue cycles species roar variants and skips *old");
+    check(rUnknownDeath.ok() && rUnknownDeath.stem == "dyno-death-drop",
+          "playDinoCue falls back to DinoDeath category when species WAV is absent");
 }
 
 void testSoundRuntimeAndWindConstants() {

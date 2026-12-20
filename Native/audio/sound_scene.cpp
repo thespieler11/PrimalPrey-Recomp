@@ -21,6 +21,65 @@ std::string toLowerAscii(std::string_view sv) {
     return out;
 }
 
+std::string normalizeSpeciesToken(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        if (std::isalnum(c)) {
+            out.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    return out;
+}
+
+const AudioClip* findSpeciesDinoClip(const AudioBank& bank,
+                                     std::string_view dinoName,
+                                     DinoCueKind kind,
+                                     std::size_t variantIndex) {
+    if (dinoName.empty() ||
+        (kind != DinoCueKind::Vocal &&
+         kind != DinoCueKind::Pain &&
+         kind != DinoCueKind::Death)) {
+        return nullptr;
+    }
+    const std::string species = normalizeSpeciesToken(dinoName);
+    if (species.empty()) {
+        return nullptr;
+    }
+
+    auto collectMatches = [&](std::string_view token) {
+        std::vector<const AudioClip*> matches;
+        const std::string prefix = "as-" + species + "-" + std::string(token);
+        for (const AudioClip& clip : bank.clips()) {
+            const std::string stem = toLowerAscii(clip.stem);
+            if (stem.rfind(prefix, 0) != 0) {
+                continue;
+            }
+            if (stem.size() >= 3u && stem.compare(stem.size() - 3u, 3u, "old") == 0) {
+                continue;
+            }
+            matches.push_back(&clip);
+        }
+        return matches;
+    };
+
+    std::vector<const AudioClip*> matches;
+    if (kind == DinoCueKind::Vocal) {
+        matches = collectMatches("roar");
+    } else if (kind == DinoCueKind::Pain) {
+        matches = collectMatches("pain");
+    } else if (kind == DinoCueKind::Death) {
+        matches = collectMatches("death");
+        if (matches.empty()) {
+            matches = collectMatches("pain");
+        }
+    }
+    if (matches.empty()) {
+        return nullptr;
+    }
+    return matches[variantIndex % matches.size()];
+}
+
 float clamp01(float v) noexcept {
     if (!(v > 0.0f)) return 0.0f;
     if (v > 1.0f) return 1.0f;
@@ -97,6 +156,16 @@ CuePlayResult playDinoCue(IAudioBackend& backend,
     CuePlayResult res = playCueAt(backend, bank, cues, cueId, listener, params);
     if (res.ok()) {
         return res;
+    }
+    if (const AudioClip* clip = findSpeciesDinoClip(bank, dinoName, kind, fallbackVariantIndex)) {
+        const SpatialSoundParams safe = sanitizeSpatialParams(params);
+        res.stem = clip->stem;
+        res.gains = computeSpatialGains(listener, safe);
+        backend.setListener(listener);
+        res.handle = backend.play(*clip, safe);
+        if (res.ok()) {
+            return res;
+        }
     }
     return playCategoryAt(backend,
                           bank,
