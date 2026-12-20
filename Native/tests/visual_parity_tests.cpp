@@ -22353,6 +22353,25 @@ static void testUprezTextureResolverSynthetic() {
                   useThermalKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes usethermal to 512x512 OpticsOverlay Topaz PNG");
 
+        {
+            LiveVisualsFrameInput binocIn{};
+            binocIn.dtSec = 1.0f / 60.0f;
+            binocIn.weaponKey = "Binoculars";
+            const LiveVisualsFrameOutput binocOut = pipeline.stepFrame(binocIn);
+            check(binocOut.viewmodel.uprezTextureTier == UprezTextureTier::TopazEmbeddedPng &&
+                      binocOut.viewmodel.uprezTextureDimensions.width == 512u &&
+                      binocOut.viewmodel.uprezTextureDimensions.height == 512u &&
+                      binocOut.viewmodel.uprezTexturePath.find("binoculars") != std::string::npos,
+                  "LiveVisualsPipeline keeps Binoculars Equipment uprez texture without v_rifle shadowing");
+
+            LiveVisualsFrameInput filePrefixedIn{};
+            filePrefixedIn.dtSec = 1.0f / 60.0f;
+            filePrefixedIn.weaponKey = "file;Models/Weapons/v_shotgun.ssm";
+            const LiveVisualsFrameOutput filePrefixedOut = pipeline.stepFrame(filePrefixedIn);
+            check(filePrefixedOut.viewmodel.modelStem == "v_shotgun",
+                  "resolveViewmodelStem strips file; prefix, path, and .ssm");
+        }
+
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
         check(hook.uprezIndex() == &pipeIdx && hook.pipeline().uprezIndex() == &pipeIdx,
