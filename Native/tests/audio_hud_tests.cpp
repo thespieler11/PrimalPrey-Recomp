@@ -16901,6 +16901,666 @@ void testAudioHudGameLoopHook() {
                                           "Radar disc tsu_beam rotates pixels when beamAngleDeg changes from 0 to 90 at 640x480");
                                     check(SUCCEEDED(hrHfLow) && SUCCEEDED(hrHfHigh) && hfHighR > hfLowR + 40u,
                                           "HurtFlash red intensity scales monotonically with alpha (0.60 > 0.20) at 640x480");
+
+                                    // Check health/stamina bar fill cropping, cover scent text indicator,
+                                    // and wind text direction update pixels at 640x480.
+                                    pp::hud::HudSnapshot fullVitalsSnap = compassNorth;
+                                    fullVitalsSnap.showHudTime = false;
+                                    fullVitalsSnap.vitals.health = 100.0f;
+                                    fullVitalsSnap.vitals.maxHealth = 100.0f;
+                                    fullVitalsSnap.vitals.stamina = 100.0f;
+                                    fullVitalsSnap.vitals.maxStamina = 100.0f;
+                                    fullVitalsSnap.vitals.coverScentActive = false;
+                                    fullVitalsSnap.vitals.windDirDeg = 0.0f;
+                                    fullVitalsSnap.vitals.windSpeedMps = 4.0f;
+
+                                    pp::hud::HudSnapshot lowHealthSnap = fullVitalsSnap;
+                                    lowHealthSnap.vitals.health = 25.0f;
+                                    pp::hud::HudSnapshot lowStaminaSnap = fullVitalsSnap;
+                                    lowStaminaSnap.vitals.stamina = 25.0f;
+                                    pp::hud::HudSnapshot scentOnSnap = fullVitalsSnap;
+                                    scentOnSnap.vitals.coverScentActive = true;
+                                    scentOnSnap.vitals.coverScentRemaining = 0.75f;
+                                    pp::hud::HudSnapshot wind180Snap = fullVitalsSnap;
+                                    wind180Snap.vitals.windDirDeg = 180.0f;
+                                    wind180Snap.vitals.windSpeedMps = 9.5f;
+
+                                    pp::hud::HudConfig windOnCfg = full640Cfg;
+                                    windOnCfg.clShowWind = true;
+
+                                    std::vector<std::uint8_t> fvBuf, lhBuf, lsBuf, scBuf, w0Buf, w180Buf;
+                                    const HRESULT hrFv = renderAndRead640Ex(full640Cfg, fullVitalsSnap, false, 0.0f, fvBuf);
+                                    const HRESULT hrLh = renderAndRead640Ex(full640Cfg, lowHealthSnap, false, 0.0f, lhBuf);
+                                    const HRESULT hrLs = renderAndRead640Ex(full640Cfg, lowStaminaSnap, false, 0.0f, lsBuf);
+                                    const HRESULT hrSc = renderAndRead640Ex(full640Cfg, scentOnSnap, false, 0.0f, scBuf);
+                                    const HRESULT hrW0 = renderAndRead640Ex(windOnCfg, fullVitalsSnap, false, 0.0f, w0Buf);
+                                    const HRESULT hrW180 = renderAndRead640Ex(windOnCfg, wind180Snap, false, 0.0f, w180Buf);
+
+                                    const auto fvLay = pp::hud::computeHudLayout(full640Cfg, fullVitalsSnap);
+                                    pp::hud::HudRect hpRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    pp::hud::HudRect stamRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : fvLay.sprites) {
+                                        if (sp.id == "hud_health_bar_bg") hpRect = sp.rect;
+                                        if (sp.id == "hud_stamina_bar_bg") stamRect = sp.rect;
+                                    }
+                                    const auto scLay = pp::hud::computeHudLayout(full640Cfg, scentOnSnap);
+                                    pp::hud::HudRect scentRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : scLay.sprites) {
+                                        if (sp.id == "hud_cover_scent") {
+                                            scentRect = {sp.rect.x, sp.rect.y, 160.0f, 24.0f};
+                                            break;
+                                        }
+                                    }
+                                    const auto w0Lay = pp::hud::computeHudLayout(windOnCfg, fullVitalsSnap);
+                                    pp::hud::HudRect windRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& tx : w0Lay.texts) {
+                                        if (tx.id == "hud_wind") {
+                                            windRect = {tx.x, tx.y, 200.0f, 40.0f};
+                                            break;
+                                        }
+                                    }
+
+                                    const std::uint32_t hpDelta = (fvBuf.size() >= 640u * 480u * 4u && lhBuf.size() >= 640u * 480u * 4u && hpRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, lhBuf, hpRect) : 0u;
+                                    const std::uint32_t stamDelta = (fvBuf.size() >= 640u * 480u * 4u && lsBuf.size() >= 640u * 480u * 4u && stamRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, lsBuf, stamRect) : 0u;
+                                    const std::uint32_t scentDelta = (fvBuf.size() >= 640u * 480u * 4u && scBuf.size() >= 640u * 480u * 4u && scentRect.w > 0.0f)
+                                        ? rectXorDiff640(fvBuf, scBuf, scentRect) : 0u;
+                                    const std::uint32_t windDelta = (w0Buf.size() >= 640u * 480u * 4u && w180Buf.size() >= 640u * 480u * 4u && windRect.w > 0.0f)
+                                        ? rectXorDiff640(w0Buf, w180Buf, windRect) : 0u;
+
+                                    std::cout << "VITALS_SCENT_WIND_640_PIXEL_CHECK hpDelta=" << hpDelta
+                                              << " stamDelta=" << stamDelta
+                                              << " scentDelta=" << scentDelta
+                                              << " windDelta=" << windDelta << "\n";
+                                    check(SUCCEEDED(hrFv) && SUCCEEDED(hrLh) && hpDelta > 50u,
+                                          "Health bar fill visibly crops pixels when health drops from 100% to 25% at 640x480");
+                                    check(SUCCEEDED(hrFv) && SUCCEEDED(hrLs) && stamDelta > 50u,
+                                          "Stamina bar fill visibly crops pixels when stamina drops from 100% to 25% at 640x480");
+                                    check(SUCCEEDED(hrSc) && scentDelta > 20u,
+                                          "Cover scent indicator renders readable TGA text pixels when active at 640x480");
+                                    check(SUCCEEDED(hrW0) && SUCCEEDED(hrW180) && windDelta > 20u,
+                                          "Wind text visibly updates pixels when wind direction/speed changes at 640x480");
+
+                                    // Check ammo digits (cl_ammostring=false), SDECrosshair 10-segment bar,
+                                    // binocTarget telemetry, and showWeapon=false hiding under Scope at 640x480.
+                                    pp::hud::HudConfig noAmmoStrCfg = full640Cfg;
+                                    noAmmoStrCfg.clAmmoString = false;
+
+                                    pp::hud::HudSnapshot ammo12Snap = fullVitalsSnap;
+                                    ammo12Snap.weapon.ammoInMag = 12;
+                                    ammo12Snap.weapon.ammoReserve = 48;
+
+                                    pp::hud::HudSnapshot ammo5Snap = ammo12Snap;
+                                    ammo5Snap.weapon.ammoInMag = 5;
+
+                                    pp::hud::HudSnapshot barEmptySnap = ammo12Snap;
+                                    barEmptySnap.crosshairBarValue = 0.0f;
+                                    pp::hud::HudSnapshot barFullSnap = ammo12Snap;
+                                    barFullSnap.crosshairBarValue = 1.0f;
+
+                                    pp::hud::HudSnapshot binocTargetSnap = ammo12Snap;
+                                    binocTargetSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    binocTargetSnap.binocTarget.active = true;
+                                    binocTargetSnap.binocTarget.targetName = "VELOCIRAPTOR";
+                                    binocTargetSnap.binocTarget.distanceMeters = 42.0f;
+                                    binocTargetSnap.binocTarget.bearingDeg = 15.0f;
+                                    binocTargetSnap.binocTarget.zoomFactor = 4.0f;
+
+                                    pp::hud::HudSnapshot scopeHideWepSnap = ammo12Snap;
+                                    scopeHideWepSnap.reticleMode = pp::hud::ReticleMode::Scope;
+
+                                    std::vector<std::uint8_t> a12Buf, a5Buf, b0Buf, b1Buf, binBuf, scopeWepBuf;
+                                    const HRESULT hrA12 = renderAndRead640Ex(noAmmoStrCfg, ammo12Snap, false, 0.0f, a12Buf);
+                                    const HRESULT hrA5 = renderAndRead640Ex(noAmmoStrCfg, ammo5Snap, false, 0.0f, a5Buf);
+                                    const HRESULT hrB0 = renderAndRead640Ex(noAmmoStrCfg, barEmptySnap, false, 0.0f, b0Buf);
+                                    const HRESULT hrB1 = renderAndRead640Ex(noAmmoStrCfg, barFullSnap, false, 0.0f, b1Buf);
+                                    const HRESULT hrBin = renderAndRead640Ex(noAmmoStrCfg, binocTargetSnap, false, 0.0f, binBuf);
+                                    const HRESULT hrScopeWep = renderAndRead640Ex(noAmmoStrCfg, scopeHideWepSnap, false, 0.0f, scopeWepBuf);
+
+                                    const pp::hud::HudRect ammoDigitRect{540.0f, 430.0f, 90.0f, 40.0f};
+                                    const pp::hud::HudRect xhairBarRect{340.0f, 225.0f, 80.0f, 30.0f};
+                                    const auto binLay = pp::hud::computeHudLayout(noAmmoStrCfg, binocTargetSnap);
+                                    const pp::hud::HudRect binocRect = binLay.anchors.binocInfo;
+
+                                    const std::uint32_t ammoDigitDelta = (a12Buf.size() >= 640u * 480u * 4u && a5Buf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(a12Buf, a5Buf, ammoDigitRect) : 0u;
+                                    const std::uint32_t xhairBarDelta = (b0Buf.size() >= 640u * 480u * 4u && b1Buf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(b0Buf, b1Buf, xhairBarRect) : 0u;
+                                    const std::uint32_t binocDelta = (a12Buf.size() >= 640u * 480u * 4u && binBuf.size() >= 640u * 480u * 4u && binocRect.w > 0.0f)
+                                        ? rectXorDiff640(a12Buf, binBuf, binocRect) : 0u;
+                                    const std::uint32_t scopeHideWepDelta = (a12Buf.size() >= 640u * 480u * 4u && scopeWepBuf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(a12Buf, scopeWepBuf, ammoDigitRect) : 0u;
+
+                                    std::cout << "AMMO_XHAIRBAR_BINOC_640_PIXEL_CHECK ammoDigitDelta=" << ammoDigitDelta
+                                              << " xhairBarDelta=" << xhairBarDelta
+                                              << " binocDelta=" << binocDelta
+                                              << " scopeHideWepDelta=" << scopeHideWepDelta << "\n";
+                                    check(SUCCEEDED(hrA12) && SUCCEEDED(hrA5) && ammoDigitDelta > 50u,
+                                          "Ammo digit sprites visibly update pixels when ammoInMag changes from 12 to 5 at 640x480");
+                                    check(SUCCEEDED(hrB0) && SUCCEEDED(hrB1) && xhairBarDelta > 50u,
+                                          "SDECrosshair 10-segment bar visibly updates pixels from 0.0 to 1.0 at 640x480");
+                                    check(SUCCEEDED(hrBin) && binocDelta > 200u,
+                                          "Binoculars target telemetry visibly changes pixels below compass dial at 640x480");
+                                    check(SUCCEEDED(hrScopeWep) && scopeHideWepDelta > 50u,
+                                          "Scope reticle mode hides weapon ammo digits pixels (showweapon rule) at 640x480");
+
+                                    // Check thermal_optics reticle substitution (corners keep background, center changes),
+                                    // Goal/Item radar disc blips, and simultaneous NightVision + HurtFlash wash at 640x480.
+                                    pp::hud::HudOverlayDrawList thermalList{};
+                                    pp::hud::HudOverlayQuad thermalQ{};
+                                    thermalQ.category = pp::hud::HudOverlayCategory::Optics;
+                                    thermalQ.stem = "thermal_optics";
+                                    thermalQ.ndcMinX = -1.0f;
+                                    thermalQ.ndcMinY = -1.0f;
+                                    thermalQ.ndcMaxX = 1.0f;
+                                    thermalQ.ndcMaxY = 1.0f;
+                                    thermalQ.uvMinX = 0.0f;
+                                    thermalQ.uvMinY = 0.0f;
+                                    thermalQ.uvMaxX = 1.0f;
+                                    thermalQ.uvMaxY = 1.0f;
+                                    thermalQ.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                    thermalList.quads.push_back(thermalQ);
+
+                                    std::vector<std::uint8_t> thermalBuf;
+                                    HRESULT hrThermal = E_FAIL;
+                                    {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        hrThermal = cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, thermalList);
+                                        if (SUCCEEDED(hrThermal)) {
+                                            warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                            D3D11_MAPPED_SUBRESOURCE mapTh{};
+                                            if (SUCCEEDED(warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &mapTh))) {
+                                                thermalBuf.resize(static_cast<std::size_t>(640u) * 480u * 4u);
+                                                const auto* srcBytes = static_cast<const std::uint8_t*>(mapTh.pData);
+                                                for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                                    std::memcpy(thermalBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                                srcBytes + static_cast<std::size_t>(y) * mapTh.RowPitch,
+                                                                640u * 4u);
+                                                }
+                                                warpContext->Unmap(stageCb.get(), 0u);
+                                            }
+                                        }
+                                    }
+                                    const std::size_t thCornerIdx = (10u * 640u + 10u) * 4u;
+                                    const bool thCornerIntact = (thermalBuf.size() > thCornerIdx + 2u) &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 0]) - 32) <= 2 &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 1]) - 64) <= 2 &&
+                                        std::abs(static_cast<int>(thermalBuf[thCornerIdx + 2]) - 96) <= 2;
+                                    std::uint32_t thCenterChanged = 0u;
+                                    if (thermalBuf.size() >= 640u * 480u * 4u) {
+                                        for (std::uint32_t y = 160u; y < 320u; ++y) {
+                                            for (std::uint32_t x = 240u; x < 400u; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (std::abs(static_cast<int>(thermalBuf[idx + 0]) - 32) > 4 ||
+                                                    std::abs(static_cast<int>(thermalBuf[idx + 1]) - 64) > 4 ||
+                                                    std::abs(static_cast<int>(thermalBuf[idx + 2]) - 96) > 4) {
+                                                    ++thCenterChanged;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    pp::hud::HudSnapshot noBlipsSnap = compassNorth;
+                                    noBlipsSnap.showHudTime = false;
+                                    noBlipsSnap.blips.clear();
+                                    pp::hud::HudSnapshot goalItemSnap = noBlipsSnap;
+                                    goalItemSnap.blips = {
+                                        {"g1", pp::hud::CompassBlipKind::Goal, 30.0f, 35.0f},
+                                        {"i1", pp::hud::CompassBlipKind::Item, -30.0f, 35.0f}
+                                    };
+                                    std::vector<std::uint8_t> noBlipBuf, goalItemBuf, comboWashBuf;
+                                    const HRESULT hrNoBlip = renderAndRead640Ex(full640Cfg, noBlipsSnap, false, 0.0f, noBlipBuf);
+                                    const HRESULT hrGoalItem = renderAndRead640Ex(full640Cfg, goalItemSnap, false, 0.0f, goalItemBuf);
+                                    const std::uint32_t goalItemDelta =
+                                        (noBlipBuf.size() >= 640u * 480u * 4u && goalItemBuf.size() >= 640u * 480u * 4u && radarRect.w > 0.0f)
+                                            ? rectXorDiff640(noBlipBuf, goalItemBuf, radarRect) : 0u;
+
+                                    const HRESULT hrComboWash = renderAndRead640Ex(reticleOnlyCfg, fxSnap, true, 0.50f, comboWashBuf);
+                                    const unsigned cwR = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 0] : 0u;
+                                    const unsigned cwG = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 1] : 0u;
+                                    const unsigned cwB = (comboWashBuf.size() > thCornerIdx + 2u) ? comboWashBuf[thCornerIdx + 2] : 0u;
+
+                                    std::cout << "THERMAL_BLIPS_COMBO_640_PIXEL_CHECK thCornerIntact=" << (thCornerIntact ? 1 : 0)
+                                              << " thCenterChanged=" << thCenterChanged
+                                              << " goalItemDelta=" << goalItemDelta
+                                              << " comboWashRGB=(" << cwR << "," << cwG << "," << cwB << ")\n";
+                                    check(SUCCEEDED(hrThermal) && thCornerIntact && thCenterChanged > 100u,
+                                          "thermal_optics substitutes crosshair_green reticle keeping viewport corners intact at 640x480");
+                                    check(SUCCEEDED(hrNoBlip) && SUCCEEDED(hrGoalItem) && goalItemDelta > 20u,
+                                          "Goal and Item radar disc blips visibly update pixels inside radarRect at 640x480");
+                                    // HurtFlash (0.50 alpha) composites over NightVision (33,100,89) -> ~(144,56,51),
+                                    // noticeably greener than HurtFlash alone (144,38,54).
+                                    check(SUCCEEDED(hrComboWash) && cwR > 120u && cwG > 48u && cwB < 64u,
+                                          "Simultaneous NightVision + HurtFlash composites both washes cleanly at 640x480");
+
+                                    // Verify full authentic HUD composition pixels at 1024x768 and 1280x720
+                                    // (widescreen), including square compass dial, radar disc, vitals bars,
+                                    // ammo digits, screens.scr anchors (hudtime/hudcallbox), wind text, and
+                                    // binocHighRes telemetry beneath the compass dial without overlap.
+                                    struct ResCase {
+                                        std::uint32_t w;
+                                        std::uint32_t h;
+                                    };
+                                    const ResCase resCases[] = {{1024u, 768u}, {1280u, 720u}};
+                                    for (const ResCase& rc : resCases) {
+                                        D3D11_TEXTURE2D_DESC rtDescR{};
+                                        rtDescR.Width = rc.w;
+                                        rtDescR.Height = rc.h;
+                                        rtDescR.MipLevels = 1u;
+                                        rtDescR.ArraySize = 1u;
+                                        rtDescR.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                        rtDescR.SampleDesc.Count = 1u;
+                                        rtDescR.Usage = D3D11_USAGE_DEFAULT;
+                                        rtDescR.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                                        D3D11_TEXTURE2D_DESC stDescR = rtDescR;
+                                        stDescR.Usage = D3D11_USAGE_STAGING;
+                                        stDescR.BindFlags = 0u;
+                                        stDescR.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                                        pp::d3d11::ComRef<ID3D11Texture2D> rtR, stR;
+                                        pp::d3d11::ComRef<ID3D11RenderTargetView> rtvR;
+                                        const bool rtOk =
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&rtDescR, nullptr, rtR.put())) &&
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&stDescR, nullptr, stR.put())) &&
+                                            SUCCEEDED(warpDevice->CreateRenderTargetView(rtR.get(), nullptr, rtvR.put()));
+                                        check(rtOk, "Create WARP render target for multi-resolution HUD check");
+                                        if (!rtOk) {
+                                            continue;
+                                        }
+
+                                        pp::hud::HudConfig resCfg{};
+                                        resCfg.viewportWidth = static_cast<float>(rc.w);
+                                        resCfg.viewportHeight = static_cast<float>(rc.h);
+                                        resCfg.clHud = true;
+                                        resCfg.clAmmoString = true;
+                                        resCfg.clShowWind = true;
+                                        resCfg.showRadarDisc = true;
+                                        resCfg.clLgunImage = true;
+
+                                        pp::hud::HudSnapshot resSnap = compassNorth;
+                                        resSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                        resSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                        resSnap.vitals.health = 75.0f;
+                                        resSnap.vitals.maxHealth = 100.0f;
+                                        resSnap.vitals.stamina = 60.0f;
+                                        resSnap.vitals.maxStamina = 100.0f;
+                                        resSnap.vitals.coverScentActive = true;
+                                        resSnap.vitals.coverScentRemaining = 0.7f;
+                                        resSnap.vitals.windDirDeg = 45.0f;
+                                        resSnap.vitals.windSpeedMps = 4.2f;
+                                        resSnap.weapon.name = "RIFLE";
+                                        resSnap.weapon.ammoInMag = 12;
+                                        resSnap.weapon.ammoReserve = 36;
+                                        resSnap.callboxActive = true;
+                                        resSnap.callboxText = "CALL ACTIVE";
+                                        resSnap.showHudTime = true;
+                                        resSnap.missionTimeSeconds = 125.0f;
+                                        resSnap.blips = {
+                                            {"d1", pp::hud::CompassBlipKind::Dino, 20.0f, 35.0f},
+                                            {"g1", pp::hud::CompassBlipKind::Goal, -25.0f, 40.0f}
+                                        };
+
+                                        const pp::hud::HudLayout resLayout = pp::hud::computeHudLayout(resCfg, resSnap);
+                                        pp::hud::HudFrameOutput resFrame{};
+                                        resFrame.baseLayout = resLayout;
+                                        resFrame.mergedSprites = resLayout.sprites;
+                                        resFrame.mergedTexts = resLayout.texts;
+
+                                        const pp::hud::HudOverlayDrawList resDraw =
+                                            pp::hud::buildHudOverlayDrawList(resFrame, resCfg.viewportWidth, resCfg.viewportHeight, false, 0.0f);
+
+                                        warpContext->ClearRenderTargetView(rtvR.get(), cbBgColor);
+                                        const HRESULT hrRes = cleanHook.overlay().draw(
+                                            submitter, rtvR.get(), resCfg.viewportWidth, resCfg.viewportHeight, resDraw);
+
+                                        std::vector<std::uint8_t> resBuf;
+                                        if (SUCCEEDED(hrRes)) {
+                                            warpContext->CopyResource(stR.get(), rtR.get());
+                                            D3D11_MAPPED_SUBRESOURCE mapR{};
+                                            if (SUCCEEDED(warpContext->Map(stR.get(), 0u, D3D11_MAP_READ, 0u, &mapR))) {
+                                                resBuf.resize(static_cast<std::size_t>(rc.w) * rc.h * 4u);
+                                                const auto* srcBytes = static_cast<const std::uint8_t*>(mapR.pData);
+                                                for (std::uint32_t y = 0u; y < rc.h; ++y) {
+                                                    std::memcpy(resBuf.data() + static_cast<std::size_t>(y) * rc.w * 4u,
+                                                                srcBytes + static_cast<std::size_t>(y) * mapR.RowPitch,
+                                                                static_cast<std::size_t>(rc.w) * 4u);
+                                                }
+                                                warpContext->Unmap(stR.get(), 0u);
+                                            }
+                                        }
+
+                                        auto countChangedInRect = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                            if (resBuf.size() < static_cast<std::size_t>(rc.w) * rc.h * 4u || r.w <= 0.0f || r.h <= 0.0f) {
+                                                return 0u;
+                                            }
+                                            const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.x)));
+                                            const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.y)));
+                                            const std::uint32_t x1 = std::min(rc.w, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                            const std::uint32_t y1 = std::min(rc.h, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                            std::uint32_t diff = 0u;
+                                            for (std::uint32_t y = y0; y < y1; ++y) {
+                                                for (std::uint32_t x = x0; x < x1; ++x) {
+                                                    const std::size_t idx = (static_cast<std::size_t>(y) * rc.w + x) * 4u;
+                                                    if (std::abs(static_cast<int>(resBuf[idx + 0]) - 32) > 4 ||
+                                                        std::abs(static_cast<int>(resBuf[idx + 1]) - 64) > 4 ||
+                                                        std::abs(static_cast<int>(resBuf[idx + 2]) - 96) > 4) {
+                                                        ++diff;
+                                                    }
+                                                }
+                                            }
+                                            return diff;
+                                        };
+
+                                        auto findSpriteRectR = [&](const std::string& id) -> pp::hud::HudRect {
+                                            for (const auto& s : resLayout.sprites) {
+                                                if (s.id == id) return s.rect;
+                                            }
+                                            return {};
+                                        };
+
+                                        const pp::hud::HudRect rRadar = findSpriteRectR("radar_disc_bg");
+                                        const pp::hud::HudRect rCompass = findSpriteRectR("hud_compass_strip");
+                                        const pp::hud::HudRect rHealth = findSpriteRectR("hud_health_bar_fill");
+                                        const pp::hud::HudRect rAmmo = findSpriteRectR("hud_ammo_icon");
+                                        const pp::hud::HudRect rMidBg{
+                                            static_cast<float>(rc.w) * 0.70f,
+                                            static_cast<float>(rc.h) * 0.35f,
+                                            40.0f,
+                                            40.0f
+                                        };
+
+                                        const std::uint32_t radarChg = countChangedInRect(rRadar);
+                                        const std::uint32_t compassChg = countChangedInRect(rCompass);
+                                        const std::uint32_t healthChg = countChangedInRect(rHealth);
+                                        const std::uint32_t ammoChg = countChangedInRect(rAmmo);
+                                        const std::uint32_t callboxChg = countChangedInRect(resLayout.anchors.hudCallbox);
+                                        const std::uint32_t timeChg = countChangedInRect(resLayout.anchors.hudTime);
+                                        const std::uint32_t midBgChg = countChangedInRect(rMidBg);
+                                        const bool compassSquare = (rCompass.w > 0.0f) && (std::fabs(rCompass.w - rCompass.h) < 0.5f);
+
+                                        std::cout << "MULTIRES_" << rc.w << "x" << rc.h << "_PIXEL_CHECK"
+                                                  << " radar=" << radarChg
+                                                  << " compass=" << compassChg
+                                                  << " compassSq=" << (compassSquare ? 1 : 0)
+                                                  << " health=" << healthChg
+                                                  << " ammo=" << ammoChg
+                                                  << " callbox=" << callboxChg
+                                                  << " time=" << timeChg
+                                                  << " midBgChg=" << midBgChg
+                                                  << " binocHiRes=" << (resLayout.anchors.binocHighRes ? 1 : 0)
+                                                  << "\n";
+
+                                        check(SUCCEEDED(hrRes) && radarChg > 1000u,
+                                              "Multi-res WARP HUD renders radar disc pixels");
+                                        check(compassSquare && compassChg > 300u,
+                                              "Multi-res WARP HUD renders square compass dial pixels");
+                                        check(healthChg > 50u && ammoChg > 50u,
+                                              "Multi-res WARP HUD renders health bar and ammo icon pixels");
+                                        check(callboxChg > 20u && timeChg > 20u,
+                                              "Multi-res WARP HUD renders screens.scr callbox and hudtime anchor pixels");
+                                        check(midBgChg == 0u,
+                                              "Multi-res WARP HUD preserves unobstructed mid-screen background");
+                                        check(resLayout.anchors.binocHighRes,
+                                              "Multi-res layout enables binocHighRes for w >= 800");
+                                    }
+
+                                    // Verify authentic Topaz/STX resolution floors, hud_icon_health /
+                                    // cover_scent sprite pixels, and weapon reload text pixel delta
+                                    // ("RIFLE RELOAD 50%" vs "RIFLE 12/36") at 1024x768.
+                                    {
+                                        const std::uint32_t tsuW = cleanHook.overlay().loadedTextureWidth("tsu");
+                                        const std::uint32_t tsuMapW = cleanHook.overlay().loadedTextureWidth("tsu_map");
+                                        const std::uint32_t tsuBeamW = cleanHook.overlay().loadedTextureWidth("tsu_beam");
+                                        const std::uint32_t compassW = cleanHook.overlay().loadedTextureWidth("hud_compass");
+                                        const std::uint32_t barFullW = cleanHook.overlay().loadedTextureWidth("hud_bar_full");
+                                        const std::uint32_t xhairW = cleanHook.overlay().loadedTextureWidth("crosshair_green");
+                                        const std::uint32_t healthIconW = cleanHook.overlay().loadedTextureWidth("hud_icon_health");
+                                        const std::uint32_t scentTexW = cleanHook.overlay().loadedTextureWidth("cover_scent");
+                                        std::cout << "AUTH_HUD_RES_CHECK tsu=" << tsuW
+                                                  << " tsu_map=" << tsuMapW
+                                                  << " tsu_beam=" << tsuBeamW
+                                                  << " hud_compass=" << compassW
+                                                  << " hud_bar_full=" << barFullW
+                                                  << " crosshair_green=" << xhairW
+                                                  << " hud_icon_health=" << healthIconW
+                                                  << " cover_scent=" << scentTexW << "\n";
+                                        check(tsuW >= 1024u && tsuMapW >= 1024u && tsuBeamW >= 1024u &&
+                                                  compassW >= 1024u && barFullW >= 1024u && xhairW >= 512u &&
+                                                  healthIconW > 4u && scentTexW > 4u,
+                                              "Authentic HUD textures loaded at full Topaz/STX resolution (no 4x4 stubs)");
+
+                                        D3D11_TEXTURE2D_DESC rtDescS{};
+                                        rtDescS.Width = 1024u;
+                                        rtDescS.Height = 768u;
+                                        rtDescS.MipLevels = 1u;
+                                        rtDescS.ArraySize = 1u;
+                                        rtDescS.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                        rtDescS.SampleDesc.Count = 1u;
+                                        rtDescS.Usage = D3D11_USAGE_DEFAULT;
+                                        rtDescS.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                                        D3D11_TEXTURE2D_DESC stDescS = rtDescS;
+                                        stDescS.Usage = D3D11_USAGE_STAGING;
+                                        stDescS.BindFlags = 0u;
+                                        stDescS.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                                        pp::d3d11::ComRef<ID3D11Texture2D> rtS, stS;
+                                        pp::d3d11::ComRef<ID3D11RenderTargetView> rtvS;
+                                        const bool rtSOk =
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&rtDescS, nullptr, rtS.put())) &&
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&stDescS, nullptr, stS.put())) &&
+                                            SUCCEEDED(warpDevice->CreateRenderTargetView(rtS.get(), nullptr, rtvS.put()));
+                                        check(rtSOk, "Create 1024x768 WARP RT for health icon, cover scent, and reload text check");
+                                        if (rtSOk) {
+                                            pp::hud::HudConfig sCfg{};
+                                            sCfg.viewportWidth = 1024.0f;
+                                            sCfg.viewportHeight = 768.0f;
+                                            sCfg.clHud = true;
+                                            sCfg.clAmmoString = true;
+                                            sCfg.showRadarDisc = true;
+                                            sCfg.clLgunImage = true;
+
+                                            auto render1024 = [&](const pp::hud::HudSnapshot& sn,
+                                                                  pp::hud::HudLayout& outLayout,
+                                                                  std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                                outLayout = pp::hud::computeHudLayout(sCfg, sn);
+                                                pp::hud::HudFrameOutput fo{};
+                                                fo.baseLayout = outLayout;
+                                                fo.mergedSprites = outLayout.sprites;
+                                                fo.mergedTexts = outLayout.texts;
+                                                const pp::hud::HudOverlayDrawList dl =
+                                                    pp::hud::buildHudOverlayDrawList(fo, 1024.0f, 768.0f, false, 0.0f);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, dl);
+                                                outBuf.clear();
+                                                if (SUCCEEDED(hr)) {
+                                                    warpContext->CopyResource(stS.get(), rtS.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapS{};
+                                                    if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapS))) {
+                                                        outBuf.resize(1024u * 768u * 4u);
+                                                        const auto* srcBytes = static_cast<const std::uint8_t*>(mapS.pData);
+                                                        for (std::uint32_t y = 0u; y < 768u; ++y) {
+                                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 1024u * 4u,
+                                                                        srcBytes + static_cast<std::size_t>(y) * mapS.RowPitch,
+                                                                        1024u * 4u);
+                                                        }
+                                                        warpContext->Unmap(stS.get(), 0u);
+                                                    }
+                                                }
+                                                return hr;
+                                            };
+
+                                            auto countBgChanged = [](const std::vector<std::uint8_t>& buf,
+                                                                     const pp::hud::HudRect& r) -> std::uint32_t {
+                                                if (buf.size() < 1024u * 768u * 4u || r.w <= 0.0f || r.h <= 0.0f) return 0u;
+                                                const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.x)));
+                                                const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.y)));
+                                                const std::uint32_t x1 = std::min(1024u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                                const std::uint32_t y1 = std::min(768u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                                std::uint32_t diff = 0u;
+                                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                                        const std::size_t idx = (static_cast<std::size_t>(y) * 1024u + x) * 4u;
+                                                        if (std::abs(static_cast<int>(buf[idx + 0]) - 32) > 4 ||
+                                                            std::abs(static_cast<int>(buf[idx + 1]) - 64) > 4 ||
+                                                            std::abs(static_cast<int>(buf[idx + 2]) - 96) > 4) {
+                                                            ++diff;
+                                                        }
+                                                    }
+                                                }
+                                                return diff;
+                                            };
+
+                                            pp::hud::HudSnapshot readySnap = compassNorth;
+                                            readySnap.vitals.health = 80.0f;
+                                            readySnap.vitals.maxHealth = 100.0f;
+                                            readySnap.vitals.stamina = 80.0f;
+                                            readySnap.vitals.maxStamina = 100.0f;
+                                            readySnap.vitals.coverScentActive = true;
+                                            readySnap.vitals.coverScentRemaining = 0.8f;
+                                            readySnap.weapon.name = "RIFLE";
+                                            readySnap.weapon.ammoInMag = 12;
+                                            readySnap.weapon.ammoReserve = 36;
+                                            readySnap.weapon.reloading = false;
+
+                                            pp::hud::HudSnapshot reloadSnap = readySnap;
+                                            reloadSnap.weapon.reloading = true;
+                                            reloadSnap.weapon.reloadProgress = 0.5f;
+
+                                            pp::hud::HudLayout readyLayout{}, reloadLayout{};
+                                            std::vector<std::uint8_t> readyBuf, reloadBuf;
+                                            const HRESULT hrReady = render1024(readySnap, readyLayout, readyBuf);
+                                            const HRESULT hrReload = render1024(reloadSnap, reloadLayout, reloadBuf);
+
+                                            pp::hud::HudRect rHealthIcon{}, rScent{};
+                                            for (const auto& s : readyLayout.sprites) {
+                                                if (s.id == "hud_health_icon") rHealthIcon = s.rect;
+                                                if (s.id == "hud_cover_scent") rScent = s.rect;
+                                            }
+                                            const std::uint32_t healthIconChg = countBgChanged(readyBuf, rHealthIcon);
+                                            const std::uint32_t scentChg = countBgChanged(readyBuf, rScent);
+
+                                            std::uint32_t ammoTextDelta = 0u;
+                                            if (readyBuf.size() >= 1024u * 768u * 4u && reloadBuf.size() >= 1024u * 768u * 4u) {
+                                                for (std::uint32_t y = 690u; y < 740u; ++y) {
+                                                    for (std::uint32_t x = 760u; x < 1016u; ++x) {
+                                                        const std::size_t idx = (static_cast<std::size_t>(y) * 1024u + x) * 4u;
+                                                        if (std::abs(static_cast<int>(readyBuf[idx + 0]) - static_cast<int>(reloadBuf[idx + 0])) > 4 ||
+                                                            std::abs(static_cast<int>(readyBuf[idx + 1]) - static_cast<int>(reloadBuf[idx + 1])) > 4 ||
+                                                            std::abs(static_cast<int>(readyBuf[idx + 2]) - static_cast<int>(reloadBuf[idx + 2])) > 4) {
+                                                            ++ammoTextDelta;
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            std::cout << "ICONS_RELOAD_1024_PIXEL_CHECK healthIcon=" << healthIconChg
+                                                      << " coverScent=" << scentChg
+                                                      << " reloadTextDelta=" << ammoTextDelta << "\n";
+                                            check(SUCCEEDED(hrReady) && healthIconChg > 20u && scentChg > 50u,
+                                                  "hud_health_icon and cover_scent render authentic pixels at 1024x768");
+                                            check(SUCCEEDED(hrReload) && ammoTextDelta > 40u,
+                                                  "Weapon reload state visibly changes hud_ammo_text pixels at 1024x768");
+
+                                            // Verify remaining Topaz/equipment/ammo-icon textures are full-res (no 4x4 stubs).
+                                            const std::uint32_t barEmptyW = cleanHook.overlay().loadedTextureWidth("hud_bar_empty");
+                                            const std::uint32_t barUnavailW = cleanHook.overlay().loadedTextureWidth("hud_bar_unavailable");
+                                            const std::uint32_t barSolidFullW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_full");
+                                            const std::uint32_t barSolidEmptyW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_empty");
+                                            const std::uint32_t barSolidUnavailW = cleanHook.overlay().loadedTextureWidth("hud_bar_solid_unavailable");
+                                            const std::uint32_t xhairRedW = cleanHook.overlay().loadedTextureWidth("crosshair_red");
+                                            const std::uint32_t scopeW = cleanHook.overlay().loadedTextureWidth("scope");
+                                            const std::uint32_t binocW = cleanHook.overlay().loadedTextureWidth("binoculars");
+                                            const std::uint32_t nvgW = cleanHook.overlay().loadedTextureWidth("night_vision");
+                                            const std::uint32_t thermalW = cleanHook.overlay().loadedTextureWidth("thermal_optics");
+                                            const std::uint32_t blipPlayerW = cleanHook.overlay().loadedTextureWidth("tsu_blip_player");
+                                            const std::uint32_t blipDinoW = cleanHook.overlay().loadedTextureWidth("tsu_blip_dino");
+                                            const std::uint32_t blipGoalW = cleanHook.overlay().loadedTextureWidth("tsu_blip_goal");
+                                            const std::uint32_t blipItemW = cleanHook.overlay().loadedTextureWidth("tsu_blip_item");
+                                            const std::uint32_t iconBulletW = cleanHook.overlay().loadedTextureWidth("hud_icon_bullet");
+                                            const std::uint32_t iconShellW = cleanHook.overlay().loadedTextureWidth("hud_icon_shell");
+                                            const std::uint32_t iconTranqW = cleanHook.overlay().loadedTextureWidth("hud_icon_tranq");
+                                            const std::uint32_t iconBatW = cleanHook.overlay().loadedTextureWidth("hud_icon_battery");
+                                            std::cout << "AUTH_HUD_RES_CHECK_EXTRA barEmpty=" << barEmptyW
+                                                      << " barUnavail=" << barUnavailW
+                                                      << " barSolidFull=" << barSolidFullW
+                                                      << " barSolidEmpty=" << barSolidEmptyW
+                                                      << " barSolidUnavail=" << barSolidUnavailW
+                                                      << " xhairRed=" << xhairRedW
+                                                      << " scope=" << scopeW
+                                                      << " binoc=" << binocW
+                                                      << " nvg=" << nvgW
+                                                      << " thermal=" << thermalW
+                                                      << " blips=(" << blipPlayerW << "," << blipDinoW << "," << blipGoalW << "," << blipItemW << ")"
+                                                      << " ammoIcons=(" << iconBulletW << "," << iconShellW << "," << iconTranqW << "," << iconBatW << ")\n";
+                                            check(barEmptyW >= 1024u && barUnavailW >= 1024u &&
+                                                      barSolidFullW >= 1024u && barSolidEmptyW >= 1024u &&
+                                                      barSolidUnavailW >= 1024u && xhairRedW >= 512u &&
+                                                      scopeW > 4u && binocW > 4u && nvgW > 4u && thermalW > 4u &&
+                                                      blipPlayerW > 4u && blipDinoW > 4u && blipGoalW > 4u && blipItemW > 4u &&
+                                                      iconBulletW > 4u && iconShellW > 4u && iconTranqW > 4u && iconBatW > 4u,
+                                                  "All remaining Topaz, optics, blip, and ammo icon textures loaded above 4x4 stub size");
+
+                                            // Verify hud_time tick delta, hud_area_limits, and equipment text pixels at 1024x768.
+                                            pp::hud::HudSnapshot t1Snap = readySnap;
+                                            t1Snap.showHudTime = true;
+                                            t1Snap.missionTimeSeconds = 125.0f; // 02:05
+                                            t1Snap.areaLimitations.valid = true;
+                                            t1Snap.areaLimitations.visionPct = 80.0f;
+                                            t1Snap.areaLimitations.scentPct = 60.0f;
+                                            t1Snap.areaLimitations.soundPct = 40.0f;
+                                            t1Snap.equipment.clear();
+                                            t1Snap.equipment.push_back({1, "CALL", true, true, 1.0f});
+
+                                            pp::hud::HudSnapshot t2Snap = t1Snap;
+                                            t2Snap.missionTimeSeconds = 197.0f; // 03:17
+
+                                            pp::hud::HudLayout t1Lay{}, t2Lay{};
+                                            std::vector<std::uint8_t> t1Buf, t2Buf;
+                                            const HRESULT hrT1 = render1024(t1Snap, t1Lay, t1Buf);
+                                            const HRESULT hrT2 = render1024(t2Snap, t2Lay, t2Buf);
+
+                                            pp::hud::HudRect rTime = t1Lay.anchors.hudTime;
+                                            pp::hud::HudRect rArea{}, rEquip{};
+                                            for (const auto& tx : t1Lay.texts) {
+                                                const float tw = sCfg.font.measureTextWidth(tx.text);
+                                                const float th = sCfg.font.glyphHeight;
+                                                if (tx.id == "hud_area_limits") {
+                                                    rArea = {tx.x, tx.y, tw, th};
+                                                } else if (tx.id.find("hud_equip_") == 0u) {
+                                                    rEquip = {tx.x, tx.y, tw, th};
+                                                }
+                                            }
+                                            const std::uint32_t areaChg = countBgChanged(t1Buf, rArea);
+                                            const std::uint32_t equipChg = countBgChanged(t1Buf, rEquip);
+                                            std::uint32_t timeTickDelta = 0u;
+                                            if (t1Buf.size() >= 1024u * 768u * 4u && t2Buf.size() >= 1024u * 768u * 4u &&
+                                                rTime.w > 0.0f && rTime.h > 0.0f) {
+                                                const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(rTime.x)));
+                                                const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(rTime.y)));
+                                                const std::uint32_t x1 = std::min(1024u, static_cast<std::uint32_t>(std::ceil(rTime.x + rTime.w)));
+                                                const std::uint32_t y1 = std::min(768u, static_cast<std::uint32_t>(std::ceil(rTime.y + rTime.h)));
+                                                for (std::uint32_t y = y0; y < y1; ++y) {
+                                                    for (std::uint32_t x = x0; x < x1; ++x) {
+                                                        const std::size_t idx = (static_cast<std::size_t>(y) * 1024u + x) * 4u;
+                                                        if (std::abs(static_cast<int>(t1Buf[idx + 0]) - static_cast<int>(t2Buf[idx + 0])) > 4 ||
+                                                            std::abs(static_cast<int>(t1Buf[idx + 1]) - static_cast<int>(t2Buf[idx + 1])) > 4 ||
+                                                            std::abs(static_cast<int>(t1Buf[idx + 2]) - static_cast<int>(t2Buf[idx + 2])) > 4) {
+                                                            ++timeTickDelta;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            std::cout << "TIME_AREA_EQUIP_1024_PIXEL_CHECK timeTickDelta=" << timeTickDelta
+                                                      << " areaLimits=" << areaChg
+                                                      << " equip=" << equipChg << "\n";
+                                            check(SUCCEEDED(hrT1) && SUCCEEDED(hrT2) &&
+                                                      timeTickDelta > 20u && areaChg > 40u && equipChg > 15u,
+                                                  "hud_time tick, hud_area_limits, and equipment text render authentic pixels at 1024x768");
+                                        }
+                                    }
                                 }
                             }
                         }
