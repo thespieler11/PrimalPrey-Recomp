@@ -620,11 +620,18 @@ public:
             canonicalEquipStem = "stasis_mine";
         } else if (unprefixed == "coverscent") {
             canonicalEquipStem = "cover_scent";
-        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs") {
+        } else if (unprefixed == "nightvision" || unprefixed == "nightvisionbinocs" ||
+                   unprefixed == "sdenightvision" || unprefixed == "usenightvision") {
             canonicalEquipStem = "night_vision";
         } else if (unprefixed == "thermaloptics" || unprefixed == "thermal" ||
-                   unprefixed == "themal_optics") {
+                   unprefixed == "themal_optics" || unprefixed == "usethermal") {
             canonicalEquipStem = "thermal_optics";
+        } else if (unprefixed == "weaponscope" || unprefixed == "normal_scope" ||
+                   unprefixed == "usescope") {
+            canonicalEquipStem = "scope";
+        } else if (unprefixed == "binoc" || unprefixed == "sdebinoc" ||
+                   unprefixed == "usebinoculars") {
+            canonicalEquipStem = "binoculars";
         } else if (unprefixed == "mappingdevice") {
             canonicalEquipStem = "tsu";
         }

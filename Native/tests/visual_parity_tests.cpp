@@ -22019,6 +22019,9 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Equipment/call_box.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/dino_bait.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Equipment/stasis_mine.png", 1024u, 1024u);
+        writeFakePng(pipeTopaz / "Models/Equipment/scope.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/binoculars.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/night_vision.png", 512u, 512u);
         writeFakePng(pipeTopaz / "2D Art/Overlays/0140-thermal.png", 512u, 512u);
         touch(pipeHome / "2D Art/Overlays/0140-thermal.stx");
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
@@ -22300,6 +22303,55 @@ static void testUprezTextureResolverSynthetic() {
                   themalPathKey->dimensions.width == 512u &&
                   themalPathKey->dimensions.height == 512u,
               "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 512x512 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* weaponScopeKey =
+            pipeline.resolveWeaponOrViewmodel("WeaponScope");
+        check(weaponScopeKey != nullptr &&
+                  weaponScopeKey->category == TextureVisualCategory::Equipment &&
+                  weaponScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  weaponScopeKey->dimensions.valid &&
+                  weaponScopeKey->dimensions.width == 512u &&
+                  weaponScopeKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes WeaponScope to 512x512 Equipment scope Topaz PNG");
+        const UprezTextureEntry* useScopeKey =
+            pipeline.resolveWeaponOrViewmodel("usescope");
+        check(useScopeKey != nullptr &&
+                  useScopeKey->category == TextureVisualCategory::Equipment &&
+                  useScopeKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useScopeKey->dimensions.width == 512u &&
+                  useScopeKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes usescope to 512x512 Equipment scope Topaz PNG");
+        const UprezTextureEntry* binocAliasKey =
+            pipeline.resolveWeaponOrViewmodel("sdebinoc");
+        check(binocAliasKey != nullptr &&
+                  binocAliasKey->category == TextureVisualCategory::Equipment &&
+                  binocAliasKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  binocAliasKey->dimensions.width == 512u &&
+                  binocAliasKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes sdebinoc to 512x512 Equipment binoculars Topaz PNG");
+        const UprezTextureEntry* useBinocKey =
+            pipeline.resolveWeaponOrViewmodel("usebinoculars");
+        check(useBinocKey != nullptr &&
+                  useBinocKey->category == TextureVisualCategory::Equipment &&
+                  useBinocKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useBinocKey->dimensions.width == 512u &&
+                  useBinocKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes usebinoculars to 512x512 Equipment binoculars Topaz PNG");
+        const UprezTextureEntry* nvAliasKey =
+            pipeline.resolveWeaponOrViewmodel("sdenightvision");
+        check(nvAliasKey != nullptr &&
+                  nvAliasKey->category == TextureVisualCategory::Equipment &&
+                  nvAliasKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  nvAliasKey->dimensions.width == 512u &&
+                  nvAliasKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes sdenightvision to 512x512 Equipment night_vision Topaz PNG");
+        const UprezTextureEntry* useThermalKey =
+            pipeline.resolveWeaponOrViewmodel("usethermal");
+        check(useThermalKey != nullptr &&
+                  useThermalKey->category == TextureVisualCategory::OpticsOverlay &&
+                  useThermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  useThermalKey->dimensions.width == 512u &&
+                  useThermalKey->dimensions.height == 512u,
+              "resolveWeaponOrViewmodel routes usethermal to 512x512 OpticsOverlay Topaz PNG");
 
         LiveVisualsHook hook{};
         hook.attachUprezIndex(&pipeIdx);
