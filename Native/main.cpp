@@ -2461,7 +2461,8 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     if (app->menusSavesHook.hitTestAuthenticMenu(mx, my, vw, vh, hitId, hitIdx) &&
                         hitIdx >= 0 && hitIdx != menu->focusedIndex() &&
                         hitId != "episode" && hitId != "tab_weapons" && hitId != "tab_equip" &&
-                        hitId != "delete_hunter") {
+                        hitId != "delete_hunter" && hitId != "confirm_delete_yes" &&
+                        hitId != "confirm_delete_no") {
                         const int cur = menu->focusedIndex();
                         const int delta = hitIdx - cur;
                         const int steps = std::min(12, delta < 0 ? -delta : delta);
@@ -2533,7 +2534,13 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         } else if (hitId == "tab_equip") {
                             app->menusSavesHook.setLoadoutTab(1);
                         } else if (hitId == "delete_hunter") {
-                            // Ignore direct click until confirmdeletehunter dialog is wired.
+                            if (menu->flow().activeProfile().has_value()) {
+                                app->menusSavesHook.setConfirmDeleteHunterOpen(true);
+                            }
+                        } else if (hitId == "confirm_delete_yes") {
+                            (void)app->menusSavesHook.confirmDeleteActiveHunter();
+                        } else if (hitId == "confirm_delete_no") {
+                            app->menusSavesHook.setConfirmDeleteHunterOpen(false);
                         } else if (hitIdx >= 0) {
                             const int cur = menu->focusedIndex();
                             const int delta = hitIdx - cur;
@@ -2608,6 +2615,10 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     return 0;
                 }
                 if (isDown && (app->stepper.phase() != GameLoopPhase::Playing || app->stepper.isPaused())) {
+                    if (wParam == VK_ESCAPE && app->menusSavesHook.isConfirmDeleteHunterOpen()) {
+                        app->menusSavesHook.setConfirmDeleteHunterOpen(false);
+                        return 0;
+                    }
                     if (auto* menu = app->menusSavesHook.menu()) {
                         pp::ui::LiveMenuInputEvent mev{};
                         if (wParam == VK_UP || wParam == 'W') mev.moveUp = true;
@@ -2735,6 +2746,21 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                             160.0f + 138.0f * 1.5f, 164.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx) &&
                             hitId == "tab_equip" && hitIdx == 1,
                         "screens.scr LoadoutStore equip tab hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ProfileSelect, false, false,
+                            160.0f + 500.0f * 1.5f, 408.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, false) &&
+                            hitId == "delete_hunter",
+                        "screens.scr ProfileSelect delete_hunter hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ProfileSelect, false, false,
+                            160.0f + 258.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, true) &&
+                            hitId == "confirm_delete_yes" && hitIdx == 0,
+                        "screens.scr confirmdeletehunter Yes hit-test mismatch");
+                require(pp::authentic::AuthenticUiRenderer::hitTestButton(
+                            pp::ui::ScreenId::ProfileSelect, false, false,
+                            160.0f + 383.0f * 1.5f, 284.0f * 1.5f, 1280.0f, 720.0f, hitId, hitIdx, true) &&
+                            hitId == "confirm_delete_no" && hitIdx == 1,
+                        "screens.scr confirmdeletehunter No hit-test mismatch");
             }
 
             // Profile -> Contract -> Loadout -> Briefing -> Load -> Live Hunt

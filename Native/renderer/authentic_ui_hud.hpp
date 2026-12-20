@@ -960,10 +960,17 @@ public:
 
     int loadoutTab() const noexcept { return activeLoadoutTab_; }
 
+    void setConfirmDeleteHunterOpen(bool open) noexcept {
+        confirmDeleteHunterOpen_ = open;
+    }
+
+    bool isConfirmDeleteHunterOpen() const noexcept { return confirmDeleteHunterOpen_; }
+
     // Exact screens.scr 640x480 button rectangles mapped to uniform-scaled viewport pixels.
     static std::vector<ButtonRect> buttonRectsForScreen(pp::ui::ScreenId screen,
                                                         bool pauseOpen,
-                                                        bool settingsOpen) {
+                                                        bool settingsOpen,
+                                                        bool confirmDeleteHunterOpen = false) {
         std::vector<ButtonRect> out;
         if (pauseOpen && !settingsOpen) {
             out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "resume", 0});
@@ -973,6 +980,12 @@ public:
         if (settingsOpen) {
             out.push_back({33.0f, 425.0f, 79.0f, 23.0f, "back", -1});
             out.push_back({527.0f, 425.0f, 79.0f, 23.0f, "apply", -1});
+            return out;
+        }
+        if (confirmDeleteHunterOpen && screen == pp::ui::ScreenId::ProfileSelect) {
+            // Exact screens.scr:confirmdeletehunter coordinates.
+            out.push_back({320.0f - 100.0f, 240.0f + 32.0f, 76.0f, 24.0f, "confirm_delete_yes", 0});
+            out.push_back({320.0f + 25.0f, 240.0f + 32.0f, 76.0f, 24.0f, "confirm_delete_no", 1});
             return out;
         }
         switch (screen) {
@@ -1031,13 +1044,14 @@ public:
                               float vw,
                               float vh,
                               std::string& outId,
-                              int& outIndex) {
+                              int& outIndex,
+                              bool confirmDeleteHunterOpen = false) {
         outId.clear();
         outIndex = -1;
         const detail::VirtualScreenTransform vt = detail::VirtualScreenTransform::compute(vw, vh);
         const float vx = vt.toVirtualX(px);
         const float vy = vt.toVirtualY(py);
-        const auto rects = buttonRectsForScreen(screen, pauseOpen, settingsOpen);
+        const auto rects = buttonRectsForScreen(screen, pauseOpen, settingsOpen, confirmDeleteHunterOpen);
         for (const auto& br : rects) {
             if (vx >= br.x && vx <= br.x + br.w && vy >= br.y && vy <= br.y + br.h) {
                 outId = br.itemId;
@@ -1430,6 +1444,21 @@ public:
                 }
                 drawImg("create_hunter:delete_hunter_up", 453.0f, 396.0f);
                 drawBasicTextButton("OK", 527.0f, 425.0f, true);
+                if (confirmDeleteHunterOpen_) {
+                    // Exact screens.scr:confirmdeletehunter modal overlay.
+                    drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+                    drawImg("in_game:dialog_bg", 320.0f - 121.0f, 240.0f - 57.0f);
+                    drawText(fDlg, "Delete hunter Confirmation", 320.0f + 2.0f, 240.0f - 55.0f, true);
+                    drawText(fDlg, "Delete Current Hunter?", 320.0f, 240.0f - 12.0f, true);
+                    const bool hiYes = (focused == 0);
+                    drawImg(hiYes ? "in_game:button_down" : "in_game:button_up",
+                            320.0f - 100.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "Yes", 320.0f - 62.0f, 240.0f + 35.0f, true);
+                    drawImg(!hiYes ? "in_game:button_down" : "in_game:button_up",
+                            320.0f + 25.0f, 240.0f + 32.0f);
+                    drawText(fDlg, "No", 320.0f + 63.0f, 240.0f + 35.0f, true);
+                }
                 break;
             }
             case pp::ui::ScreenId::Loading: {
@@ -1549,6 +1578,7 @@ private:
     float mouseY_ = 0.0f;
     bool hasMousePos_ = false;
     int activeLoadoutTab_ = 0;
+    bool confirmDeleteHunterOpen_ = false;
     std::unordered_map<std::string, TexEntry> textures_;
     AuthenticBitmapFont font25_;
     AuthenticBitmapFont font16_;

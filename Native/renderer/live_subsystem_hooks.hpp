@@ -564,6 +564,10 @@ public:
             auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
             auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
             if (authenticUi_.isReady()) {
+                if (menu_->currentScreen() != pp::ui::ScreenId::ProfileSelect &&
+                    authenticUi_.isConfirmDeleteHunterOpen()) {
+                    authenticUi_.setConfirmDeleteHunterOpen(false);
+                }
                 // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
                 if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_, &catalog_))) {
                     ++menuDrawsSubmitted_;
@@ -665,13 +669,45 @@ public:
         return 0;
 #endif
     }
+    void setConfirmDeleteHunterOpen(bool open) noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.setConfirmDeleteHunterOpen(open);
+#else
+        (void)open;
+#endif
+    }
+    bool isConfirmDeleteHunterOpen() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isConfirmDeleteHunterOpen();
+#else
+        return false;
+#endif
+    }
+    bool confirmDeleteActiveHunter() {
+        setConfirmDeleteHunterOpen(false);
+        if (!store_ || !menu_) return false;
+        const auto& active = menu_->flow().activeProfile();
+        if (!active.has_value() || active->name.empty()) return false;
+        const std::string targetName = active->name;
+        bool deleted = false;
+        try {
+            deleted = store_->deleteProfile(targetName);
+        } catch (...) {
+            deleted = false;
+        }
+        menu_ = std::make_unique<pp::ui::LiveMenuIntegration>(
+            *store_, catalog_, nullptr, nullptr, nullptr, false);
+        (void)menu_->openProfileSelect();
+        menu_->syncNavigation();
+        return deleted;
+    }
     bool hitTestAuthenticMenu(float px, float py, float vw, float vh,
                               std::string& outId, int& outIndex) const {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
         if (!menu_ || !authenticUi_.isReady()) return false;
         return pp::authentic::AuthenticUiRenderer::hitTestButton(
             menu_->currentScreen(), menu_->isPauseMenuOpen(), menu_->isSettingsOpen(),
-            px, py, vw, vh, outId, outIndex);
+            px, py, vw, vh, outId, outIndex, authenticUi_.isConfirmDeleteHunterOpen());
 #else
         (void)px;
         (void)py;
