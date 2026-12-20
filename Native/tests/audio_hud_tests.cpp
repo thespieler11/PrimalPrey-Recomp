@@ -19075,6 +19075,56 @@ void testAudioHudGameLoopHook() {
                                                     check(dlgResizeChg > 0u,
                                                           "Recentered dialogPanel changes center pixels at 1280x720");
                                                     callboxHook.mutableFrameInputs().hudInputs.showGameInfoDialog = false;
+
+                                                    // Verify tsuKeyLegend is preserved on resize when cl_hud=1 and cleared when cl_hud=0.
+                                                    callboxHook.integration().session().hud().config().clHud = true;
+                                                    callboxHook.mutableFrameInputs().hudInputs.showTsuKeyLegend = true;
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    callboxHook.onAfterStep(callboxCtx);
+                                                    check(!callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.sprites.empty(),
+                                                          "tsuKeyLegend present at 1024x768 when cl_hud=1");
+                                                    callboxHook.onResize(1280u, 720u);
+                                                    const auto& tsuBounds = callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.bounds;
+                                                    check(!callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.sprites.empty() &&
+                                                              tsuBounds.w > 0.0f && tsuBounds.h > 0.0f,
+                                                          "tsuKeyLegend preserved across onResize(1280, 720) when cl_hud=1");
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(implicitResizeCtx);
+                                                    std::uint32_t tsuResizeChg = 0u;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapTsu{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &mapTsu))) {
+                                                        const auto* srcTsu = static_cast<const std::uint8_t*>(mapTsu.pData);
+                                                        const std::uint32_t yEnd = std::min<std::uint32_t>(720u, static_cast<std::uint32_t>(std::ceil(tsuBounds.y + tsuBounds.h)) + 4u);
+                                                        const std::uint32_t xEnd = std::min<std::uint32_t>(1280u, static_cast<std::uint32_t>(std::ceil(tsuBounds.x + tsuBounds.w)) + 4u);
+                                                        for (std::uint32_t y = static_cast<std::uint32_t>(std::max(0.0f, tsuBounds.y)); y < yEnd; ++y) {
+                                                            const std::uint8_t* row = srcTsu + static_cast<std::size_t>(y) * mapTsu.RowPitch;
+                                                            for (std::uint32_t x = static_cast<std::uint32_t>(std::max(0.0f, tsuBounds.x)); x < xEnd; ++x) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++tsuResizeChg;
+                                                                }
+                                                            }
+                                                        }
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "TSU_LEGEND_RESIZE_PIXEL_CHECK"
+                                                              << " changedPixels=" << tsuResizeChg
+                                                              << " bounds=" << tsuBounds.x << "," << tsuBounds.y
+                                                              << "," << tsuBounds.w << "x" << tsuBounds.h << "\n";
+                                                    check(tsuResizeChg > 0u,
+                                                          "tsuKeyLegend changes pixels in its bounds after onResize(1280, 720)");
+
+                                                    // Now disable cl_hud and resize: stale tsuKeyLegend must be cleared.
+                                                    callboxHook.integration().session().hud().config().clHud = false;
+                                                    callboxHook.onResize(1024u, 768u);
+                                                    check(callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.sprites.empty() &&
+                                                              callboxHook.lastFrameResult().sessionStep.hudFrame.tsuKeyLegend.texts.empty(),
+                                                          "onResize clears stale tsuKeyLegend when cl_hud=0");
+                                                    callboxHook.integration().session().hud().config().clHud = true;
+                                                    callboxHook.mutableFrameInputs().hudInputs.showTsuKeyLegend = false;
                                                 }
                                                 callboxHook.onShutdown();
                                             }

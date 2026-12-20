@@ -252,10 +252,13 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
             resizedFrame.callBoxLayout = {};
         }
 
-        if (!resizedFrame.tsuKeyLegend.sprites.empty() ||
-            !resizedFrame.tsuKeyLegend.texts.empty()) {
+        if (hud.config().clHud &&
+            (!resizedFrame.tsuKeyLegend.sprites.empty() ||
+             !resizedFrame.tsuKeyLegend.texts.empty())) {
             appendSprites(resizedFrame.mergedSprites, resizedFrame.tsuKeyLegend.sprites);
             appendTexts(resizedFrame.mergedTexts, resizedFrame.tsuKeyLegend.texts);
+        } else {
+            resizedFrame.tsuKeyLegend = {};
         }
 
         if (resizedFrame.hasDialogPanel) {
