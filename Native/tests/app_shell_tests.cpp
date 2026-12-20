@@ -35076,6 +35076,110 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK((mask[1] & 0x20u) != 0u);
     }
 
+    // 20. Win32WindowAdapter cursor policy (WM_SETCURSOR / c_menu.bmp lifecycle):
+    //     detached -> UseOsDefault; focused menu/pause -> ShowAuthenticMenu;
+    //     focused LiveHunt (even with enableCursorClip=false) -> HideCursor;
+    //     WM_KILLFOCUS / minimize -> UseOsDefault; WM_SIZE rescales c_menu.bmp.
+    {
+        Win32WindowAdapter adapter;
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        CHECK(!adapter.handleSetCursor());
+#endif
+
+        LiveGameHostConfig hostCfg{};
+        hostCfg.headless = true;
+        hostCfg.enableCursorClip = false; // HideCursor must not depend on ClipCursor
+        LiveGameHost liveHost;
+        std::string err;
+        CHECK(liveHost.startup(hostCfg, &err));
+        adapter.attachHost(liveHost);
+
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packClientPos(1280, 720));
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+
+        // Load a minimal valid 11x19 24-bit BMP with magenta background and verify scaling.
+        std::error_code ec;
+        const std::filesystem::path tmpRoot =
+            std::filesystem::temp_directory_path(ec) / "pp_adapter_cursor_test";
+        std::filesystem::remove_all(tmpRoot, ec);
+        const std::filesystem::path curDir = tmpRoot / "2d art" / "Interface" / "cursors";
+        std::filesystem::create_directories(curDir, ec);
+        CHECK(!ec);
+        const std::size_t rowStride = ((11u * 3u) + 3u) & ~static_cast<std::size_t>(3u);
+        const std::size_t fileSize = 54u + rowStride * 19u;
+        std::vector<std::uint8_t> bmp(fileSize, 0u);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        bmp[2] = static_cast<std::uint8_t>(fileSize & 0xFFu);
+        bmp[3] = static_cast<std::uint8_t>((fileSize >> 8) & 0xFFu);
+        bmp[10] = 54u; bmp[14] = 40u; bmp[18] = 11u; bmp[22] = 19u; bmp[26] = 1u; bmp[28] = 24u;
+        const std::filesystem::path curPath = curDir / "c_menu.bmp";
+        {
+            std::ofstream out(curPath, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out.write(reinterpret_cast<const char*>(bmp.data()),
+                      static_cast<std::streamsize>(bmp.size()));
+        }
+#ifdef _WIN32
+        CHECK(adapter.loadAuthenticCursor(tmpRoot));
+        CHECK(adapter.hasAuthenticCursor());
+        CHECK(approxEq(adapter.authenticCursorScale(), 1.5f, 1e-4));
+        CHECK(adapter.handleSetCursor()); // MainMenu: authentic cursor
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                             packClientPos(1280, 960));
+        CHECK(approxEq(adapter.authenticCursorScale(), 2.0f, 1e-4));
+#endif
+
+        // Force router into LiveHunt: cursor must hide even when enableCursorClip is false.
+        auto& router = liveHost.host().driver().controller().shell().router();
+        ContractSelection c{};
+        c.contractId = "m_cursor";
+        c.title = "Cursor Test";
+        c.zoneFile = "test.zon";
+        CHECK(router.selectContract(c) == TransitionResult::Ok);
+        CHECK(router.startLoad() == TransitionResult::Ok);
+        CHECK(router.completeLoad() == TransitionResult::Ok);
+        CHECK(router.state() == AppState::LiveHunt);
+        CHECK(!liveHost.isCursorClipped());
+        CHECK(adapter.cursorAction() == WindowCursorAction::HideCursor);
+#ifdef _WIN32
+        CHECK(adapter.handleSetCursor());
+#endif
+
+        // Pause restores authentic menu cursor; focus loss / minimize yield to OS cursor.
+        CHECK(router.requestPause() == TransitionResult::Ok);
+        CHECK(router.state() == AppState::PauseMenu);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+#ifdef _WIN32
+        CHECK(adapter.handleSetCursor());
+#endif
+
+        adapter.routeMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        CHECK(!adapter.handleSetCursor());
+#endif
+
+        adapter.routeMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::ShowAuthenticMenu);
+        adapter.routeMessage(win32_window_msg::kSize, win32_window_msg::kSizeMinimized, 0);
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        CHECK(!adapter.handleSetCursor());
+#endif
+
+        adapter.destroy();
+        CHECK(adapter.cursorAction() == WindowCursorAction::UseOsDefault);
+#ifdef _WIN32
+        CHECK(!adapter.hasAuthenticCursor());
+        CHECK(!adapter.handleSetCursor());
+#endif
+        liveHost.shutdown();
+        std::filesystem::remove_all(tmpRoot, ec);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

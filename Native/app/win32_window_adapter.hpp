@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/authentic_ui_layout.hpp"
 #include "app/live_app_host.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_window_pump.hpp"
@@ -30,6 +31,12 @@ namespace pp::app {
 // Safe to construct and exercise headlessly: attachHost(...) + routeMessage(...)
 // + syncDisplayIfChanged(...) operate purely on LiveGameHost without creating
 // or showing an OS window.
+
+enum class WindowCursorAction : std::uint8_t {
+    UseOsDefault = 0,
+    HideCursor = 1,
+    ShowAuthenticMenu = 2,
+};
 
 struct Win32WindowAdapterConfig {
     std::wstring className = L"PreyNativeHostWindowClass";
@@ -132,6 +139,7 @@ public:
                     savedWindowedHeight_ = res.height;
                 }
             }
+            refreshAuthenticCursorScale();
         }
         if (res.displayChanged && res.width > 0 && res.height > 0 &&
             lastDisplayMode_ != DisplayMode::Windowed) {
@@ -203,6 +211,7 @@ public:
                 attachedHost_->host().driver().controller().shell().setDisplay(clean);
                 attachedHost_->host().syncFrameLimiterFromDisplay();
             }
+            refreshAuthenticCursorScale();
         }
         return ok;
     }
@@ -343,10 +352,67 @@ public:
     }
 
     HWND hwnd() const noexcept { return hwnd_; }
+
+    // Loads Interface\cursors\c_menu.bmp scaled to the uniform 640x480 viewport scale.
+    bool loadAuthenticCursor(const std::filesystem::path& homeRoot) noexcept {
+        authenticCursorHomeRoot_ = homeRoot;
+        const float targetScale = std::clamp(
+            computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
+            1.0f, 8.0f);
+        destroyWin32Cursor(authenticCursor_);
+        authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
+        authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+        if (authenticCursor_ == nullptr) {
+            authenticCursorHomeRoot_.clear();
+        } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+            SetCursor(authenticCursor_);
+        }
+        return authenticCursor_ != nullptr;
+    }
+
+    bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
+
+    // Handles WM_SETCURSOR (HTCLIENT) using cursorAction():
+    //   HideCursor        -> SetCursor(nullptr) and return true
+    //   ShowAuthenticMenu -> SetCursor(authenticCursor_) if loaded, else false
+    //   UseOsDefault      -> return false so DefWindowProcW restores the OS cursor
+    bool handleSetCursor() const noexcept {
+        const WindowCursorAction action = cursorAction();
+        if (action == WindowCursorAction::HideCursor) {
+            SetCursor(nullptr);
+            return true;
+        }
+        if (action == WindowCursorAction::ShowAuthenticMenu && authenticCursor_ != nullptr) {
+            SetCursor(authenticCursor_);
+            return true;
+        }
+        return false;
+    }
 #endif
+
+    // Computes cursor policy from the attached LiveGameHost focus, minimize, and
+    // state/settings flags (independent of enableCursorClip so LiveHunt still hides
+    // the OS cursor even when clip is disabled).
+    WindowCursorAction cursorAction() const noexcept {
+        if (attachedHost_ == nullptr || attachedHost_->host().isMinimized() ||
+            !attachedHost_->host().windowPump().accumulator().isFocused()) {
+            return WindowCursorAction::UseOsDefault;
+        }
+        const auto& controller = attachedHost_->host().driver().controller();
+        const AppState state = controller.shell().router().state();
+        if (state == AppState::LiveHunt && !controller.isSettingsOpen()) {
+            return WindowCursorAction::HideCursor;
+        }
+        return WindowCursorAction::ShowAuthenticMenu;
+    }
+
+    float authenticCursorScale() const noexcept { return authenticCursorScale_; }
 
     void destroy() noexcept {
 #ifdef _WIN32
+        destroyWin32Cursor(authenticCursor_);
+        authenticCursorScale_ = 1.0f;
+        authenticCursorHomeRoot_.clear();
         if (attachedHost_ != nullptr) {
             attachedHost_->unbindWin32Window();
         }
@@ -412,9 +478,7 @@ private:
                 static_cast<std::uintptr_t>(wParam),
                 static_cast<std::intptr_t>(lParam));
             if (msg == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT &&
-                self->attachedHost_ != nullptr &&
-                self->attachedHost_->isCursorClipped()) {
-                SetCursor(nullptr);
+                self->handleSetCursor()) {
                 return TRUE;
             }
             if (msg == WM_SYSKEYDOWN && wParam == VK_RETURN &&
@@ -463,12 +527,35 @@ private:
 
     HWND hwnd_ = nullptr;
     HINSTANCE hInstance_ = nullptr;
+    HCURSOR authenticCursor_ = nullptr;
+    std::filesystem::path authenticCursorHomeRoot_{};
     std::wstring className_;
     bool classRegistered_ = false;
 #endif
 
+    void refreshAuthenticCursorScale() noexcept {
+#ifdef _WIN32
+        if (!authenticCursorHomeRoot_.empty()) {
+            const float targetScale = std::clamp(
+                computeCanvasViewport640x480(lastAppliedWidth_, lastAppliedHeight_).scale,
+                1.0f, 8.0f);
+            if (std::fabs(targetScale - authenticCursorScale_) > 0.01f) {
+                destroyWin32Cursor(authenticCursor_);
+                authenticCursor_ = loadAuthenticMenuCursor(authenticCursorHomeRoot_, targetScale);
+                authenticCursorScale_ = (authenticCursor_ != nullptr) ? targetScale : 1.0f;
+                if (authenticCursor_ == nullptr) {
+                    authenticCursorHomeRoot_.clear();
+                } else if (hwnd_ != nullptr && cursorAction() == WindowCursorAction::ShowAuthenticMenu) {
+                    SetCursor(authenticCursor_);
+                }
+            }
+        }
+#endif
+    }
+
     std::wstring title_ = L"Primal Prey";
     LiveGameHost* attachedHost_ = nullptr;
+    float authenticCursorScale_ = 1.0f;
     DisplayMode lastDisplayMode_ = DisplayMode::Windowed;
     std::int32_t lastAppliedWidth_ = 1280;
     std::int32_t lastAppliedHeight_ = 720;
