@@ -20935,6 +20935,95 @@ void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenusSavesHookDirectPlayAndSyncPhase() {
+    using pp::require;
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_hook_direct_play_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot);
+
+    pp::profile::SandboxRoot sandbox = pp::profile::SandboxRoot::fromPath(tempRoot);
+    pp::profile::SandboxProfileStore store(sandbox);
+
+    pp::MissionScript missions{};
+    pp::MissionSpec m1{};
+    m1.objectName = "E1M1";
+    m1.displayName = "First Hunt";
+    m1.mapName = "cretaceous13.zon";
+    m1.missionRank = 1;
+    m1.resolvedFields["episode"] = "1";
+    m1.resolvedFields["pay"] = "400";
+    missions.missions.push_back(std::move(m1));
+    pp::ProjectileScript projectiles{};
+    pp::EquipmentScript equipment{};
+    auto catalog = pp::ui::CareerCatalog::build(missions, projectiles, equipment, nullptr);
+    {
+        pp::ui::StoreItem rifle;
+        rifle.kind = pp::ui::StoreItem::Kind::Weapon;
+        rifle.id = "Rifle";
+        rifle.displayName = "Starter Rifle";
+        rifle.price = 0;
+        catalog.weapons.push_back(std::move(rifle));
+    }
+
+    pp::ui::LiveMenuIntegration integration(store, catalog);
+    pp::ui::MenusSavesGameLoopHook hook(integration);
+    hook.setAutoRenderD3D11(false);
+    hook.setSuppressMenuWhenDirectPlay(true);
+
+    require(hook.menu() == &integration, "hook.menu() returns integration pointer");
+    require(hook.currentScreen() == pp::ui::ScreenId::MainMenu, "initial screen is MainMenu");
+    require(hook.suppressMenuWhenDirectPlay(), "direct-play suppression enabled");
+
+    pp::GameLoopFrameContext ctx{};
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    ctx.phase = pp::GameLoopPhase::Playing;
+    require(hook.onInit(ctx), "hook.onInit succeeded");
+
+    pp::FieldTickInput input{};
+    input.focused = true;
+    input.requestExtract = true;
+    hook.onBeforeStep(ctx, input);
+    require(ctx.phase == pp::GameLoopPhase::Playing,
+            "direct-play suppression keeps phase Playing");
+    require(!ctx.paused, "direct-play suppression keeps ctx.paused false");
+    require(input.focused && input.requestExtract,
+            "direct-play suppression preserves live FieldTickInput");
+
+    hook.onRenderOverlay(ctx);
+    require(!hook.hasDrawList(), "direct-play suppression skips menu draw list");
+
+    // Once the player enters a real menu hunt, syncPhaseToMenu pauses/resumes cleanly.
+    require(integration.createAndSelectProfile("Alex"), "create profile");
+    require(integration.openContractSelect(), "open contracts");
+    require(integration.selectContract("E1M1"), "select contract");
+    require(integration.openLoadoutStore(), "open loadout");
+    require(integration.activateItem("Rifle").handled, "buy/equip starter rifle");
+    require(integration.openHuntBriefing(), "open briefing");
+    require(integration.beginHuntLoad(), "begin load");
+    hook.markHuntStarted();
+    require(hook.currentScreen() == pp::ui::ScreenId::InHunt, "hunt started");
+
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Paused);
+    require(integration.isPauseMenuOpen(), "syncPhaseToMenu(Paused) opens pause menu");
+    require(hook.desiredPhase() == pp::GameLoopPhase::Paused, "desiredPhase is Paused");
+
+    hook.syncPhaseToMenu(pp::GameLoopPhase::Playing);
+    require(!integration.isPauseMenuOpen(), "syncPhaseToMenu(Playing) resumes hunt");
+    require(hook.desiredPhase() == pp::GameLoopPhase::Playing, "desiredPhase is Playing");
+
+    // Returning to MainMenu renders overlay normally even with suppression enabled.
+    require(integration.returnToMainMenu(), "return to main menu");
+    ctx.phase = pp::GameLoopPhase::Menu;
+    hook.onRenderOverlay(ctx);
+    require(hook.hasDrawList(), "menu draw list built after returning to MainMenu");
+
+    hook.onShutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -21123,6 +21212,7 @@ int main(int argc, char** argv) {
         testMenuD3D11RasterizerAndNavigationPixels();
         testBriefingWordWrapAndContractThumbnailsAndNoFlicker();
         testLoadoutHuntSettingsAndPersistenceRoundTrip();
+        testMenusSavesHookDirectPlayAndSyncPhase();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

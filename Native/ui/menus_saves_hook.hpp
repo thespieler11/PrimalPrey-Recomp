@@ -49,6 +49,36 @@ public:
 
     LiveMenuIntegration& integration() noexcept { return integration_; }
     const LiveMenuIntegration& integration() const noexcept { return integration_; }
+    // Convenience aliases matching the host contract in Native/main.cpp.
+    LiveMenuIntegration* menu() noexcept { return &integration_; }
+    const LiveMenuIntegration* menu() const noexcept { return &integration_; }
+    ScreenId currentScreen() const noexcept { return integration_.currentScreen(); }
+
+    // When true (e.g. bare --headless-frames starting directly in Playing),
+    // do not force Menu phase or draw un-entered menu chrome over an active Playing frame.
+    void setSuppressMenuWhenDirectPlay(bool suppress) noexcept {
+        suppressMenuWhenDirectPlay_ = suppress;
+    }
+    bool suppressMenuWhenDirectPlay() const noexcept { return suppressMenuWhenDirectPlay_; }
+
+    // Explicit host-driven phase sync (e.g. XInput Start or Escape pause/resume).
+    void syncPhaseToMenu(pp::GameLoopPhase phase) {
+        if (integration_.isSettingsOpen()) {
+            return;
+        }
+        if (phase == pp::GameLoopPhase::Paused) {
+            if (!integration_.isPauseMenuOpen() &&
+                integration_.currentScreen() == ScreenId::InHunt) {
+                (void)integration_.openPauseMenu();
+            }
+        } else if (phase == pp::GameLoopPhase::Playing) {
+            if (integration_.isPauseMenuOpen()) {
+                (void)integration_.resumeHunt();
+            }
+        }
+        desiredPhase_ = computeDesiredPhase();
+        lastEmittedPhase_ = desiredPhase_;
+    }
 
     // Input queueing (called by W5/Win32 host before runFrame).
     void enqueueInput(const LiveMenuInputEvent& ev) { pendingInputs_.push_back(ev); }
@@ -377,6 +407,13 @@ public:
         }
 
         desiredPhase_ = computeDesiredPhase();
+        if (isDirectPlaySuppressed(incomingPhase)) {
+            ctx.phase = incomingPhase;
+            ctx.paused = false;
+            lastEmittedPhase_ = incomingPhase;
+            lastObservedScreen_ = integration_.currentScreen();
+            return;
+        }
         ctx.phase = desiredPhase_;
         lastEmittedPhase_ = desiredPhase_;
 
@@ -417,7 +454,7 @@ public:
             viewportHeight_ = ctx.viewportHeight;
         }
 
-        if (!integration_.isInLiveHunt()) {
+        if (!integration_.isInLiveHunt() && !isDirectPlaySuppressed(ctx.phase)) {
             lastDrawList_ = integration_.buildDrawList(
                 static_cast<float>(viewportWidth_), static_cast<float>(viewportHeight_));
             hasDrawList_ = true;
@@ -483,6 +520,15 @@ public:
     }
 
 private:
+    bool isDirectPlaySuppressed(pp::GameLoopPhase phase) const noexcept {
+        return suppressMenuWhenDirectPlay_ &&
+               phase == pp::GameLoopPhase::Playing &&
+               !huntLaunchRequested_ &&
+               !integration_.isPauseMenuOpen() &&
+               !integration_.isSettingsOpen() &&
+               integration_.currentScreen() != ScreenId::InHunt;
+    }
+
     pp::GameLoopPhase computeDesiredPhase() const noexcept {
         if (integration_.router().isExiting()) {
             return pp::GameLoopPhase::Exiting;
@@ -566,6 +612,7 @@ private:
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
     std::uint64_t lastSettingsApplyCount_ = 0u;
+    bool suppressMenuWhenDirectPlay_ = false;
     bool autoRenderD3D11_ = true;
     bool rasterizerInitAttempted_ = false;
     std::size_t lastRasterDrawCallCount_ = 0u;
