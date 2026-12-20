@@ -737,6 +737,7 @@ struct LiveGameApp {
     int lastPlayMouseX = 0;
     int lastPlayMouseY = 0;
     std::uint64_t rawMouseEventsThisFrame = 0u;
+    std::uint32_t huntInputLogCount = 0u;
     Clock::time_point lastTime = Clock::now();
     HWND hwnd = nullptr;
 
@@ -1022,14 +1023,32 @@ struct LiveGameApp {
                             std::string reqAscii(requestedMission.begin(), requestedMission.end());
                             chosenMission = missions.findMission(reqAscii);
                         }
-                        if (!chosenMission) {
+                        if (!chosenMission || chosenMission->triggers.empty()) {
                             const std::string lowerZone = toLowerAscii(activeZoneName);
+                            const MissionSpec* zoneFallback = nullptr;
+                            const MissionSpec* zoneAnyWithTriggers = nullptr;
                             for (const MissionSpec& m : missions.missions) {
                                 const std::string lowerMap =
                                     toLowerAscii(fs::path(m.mapName).filename().string());
-                                if (!lowerMap.empty() && lowerMap == lowerZone) {
+                                if (lowerMap.empty() || lowerMap != lowerZone) {
+                                    continue;
+                                }
+                                if (!m.isRandom && !m.triggers.empty()) {
                                     chosenMission = &m;
                                     break;
+                                }
+                                if (!zoneAnyWithTriggers && !m.triggers.empty()) {
+                                    zoneAnyWithTriggers = &m;
+                                }
+                                if (!zoneFallback && !m.isRandom) {
+                                    zoneFallback = &m;
+                                }
+                            }
+                            if (!chosenMission || chosenMission->triggers.empty()) {
+                                if (zoneAnyWithTriggers) {
+                                    chosenMission = zoneAnyWithTriggers;
+                                } else if (!chosenMission && zoneFallback) {
+                                    chosenMission = zoneFallback;
                                 }
                             }
                         }
@@ -1993,6 +2012,45 @@ struct LiveGameApp {
         return entries;
     }
 
+    void appendHuntInputDiag(const char* eventName,
+                             float forward = 0.0f,
+                             float right = 0.0f,
+                             float lookDx = 0.0f,
+                             float lookDy = 0.0f,
+                             bool fireHeld = false) const {
+        if (headless || huntInputLogCount >= 24u) {
+            return;
+        }
+        const ZoneWalkFrame wf = walkRuntime.currentFrame();
+        const std::uint32_t curAmmo =
+            fieldRuntime.hasSession() ? fieldRuntime.session().weaponState().ammoInMagazine : 0u;
+        std::string line = "[hunt_input] ev=" + std::string(eventName ? eventName : "?") +
+            " phase=" + std::to_string(static_cast<int>(stepper.phase())) +
+            " focused=" + std::to_string(focused ? 1 : 0) +
+            " kbFocus=" + std::to_string(walkDevice.keyboard().hasFocus ? 1 : 0) +
+            " engaged=" + std::to_string(walkDevice.keyboard().engaged ? 1 : 0) +
+            " fwd=" + std::to_string(forward) +
+            " right=" + std::to_string(right) +
+            " ldx=" + std::to_string(lookDx) +
+            " ldy=" + std::to_string(lookDy) +
+            " fire=" + std::to_string(fireHeld ? 1 : 0) +
+            " ammo=" + std::to_string(curAmmo) +
+            " eye=(" + std::to_string(wf.cameraPose.eye.x) + "," +
+            std::to_string(wf.cameraPose.eye.y) + "," +
+            std::to_string(wf.cameraPose.eye.z) + ")" +
+            " yaw=" + std::to_string(wf.flyPose.yaw) +
+            " pitch=" + std::to_string(wf.flyPose.pitch) + "\n";
+        std::error_code logEc;
+        const fs::path logDir = std::filesystem::temp_directory_path(logEc);
+        if (!logEc && !logDir.empty()) {
+            std::ofstream out(logDir / "pp_native_uprez_bindings.log",
+                              std::ios::binary | std::ios::app);
+            if (out) {
+                out << line;
+            }
+        }
+    }
+
     void appendUprezBindingLog(const char* stage, bool truncate) const {
         const std::vector<std::string> weaponExternal =
             collectExternalTextureEntries(weaponViewmodelScene, weaponViewmodelGpuCache);
@@ -2098,6 +2156,22 @@ struct LiveGameApp {
                 tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
                 tickInput.weapon.aimHeld = sample.actions.aimHeld;
                 tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
+                const bool anyMoveOrLook =
+                    std::fabs(sample.input.forward) > 1e-4f ||
+                    std::fabs(sample.input.right) > 1e-4f ||
+                    std::fabs(sample.input.lookYawDeltaRad) > 1e-4f ||
+                    std::fabs(sample.input.lookPitchDeltaRad) > 1e-4f ||
+                    sample.actions.effectiveFireHeld();
+                if (anyMoveOrLook && huntInputLogCount < 24u) {
+                    appendHuntInputDiag(
+                        "tick",
+                        sample.input.forward,
+                        sample.input.right,
+                        sample.input.lookYawDeltaRad,
+                        sample.input.lookPitchDeltaRad,
+                        sample.actions.effectiveFireHeld());
+                    ++huntInputLogCount;
+                }
                 // Mouse wheel switches weapon slots when RMB is not held and multiple
                 // weapons are equipped; only forward wheel notches as zoom otherwise.
                 const bool wheelAdjustsZoom =
@@ -2459,7 +2533,9 @@ struct LiveGameApp {
             huntCompletionRouted ||
             (fieldRuntime.hasSession() &&
              fieldRuntime.missionSnapshot().status != MissionStatus::Active);
-        if (!forceReload && !zoneChanged && !missionChanged && !huntFinished) {
+        const bool needsSpawnRefresh =
+            huntSpawnResult.spawns.empty() && !homePath.empty() && fs::is_directory(homePath);
+        if (!forceReload && !zoneChanged && !missionChanged && !huntFinished && !needsSpawnRefresh) {
             if (weaponChanged) {
                 buildWeaponViewmodel(targetWeaponLower);
                 uploadWeaponViewmodelTextures();
@@ -2482,6 +2558,7 @@ struct LiveGameApp {
             return;
         }
         huntCompletionRouted = false;
+        huntInputLogCount = 0u;
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
@@ -3113,6 +3190,9 @@ LRESULT CALLBACK liveWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                                     app->stepper.phase() == GameLoopPhase::Playing &&
                                     !app->stepper.isPaused();
                 app->walkDevice.setCursorEngaged(engage);
+                if (app->stepper.phase() == GameLoopPhase::Playing) {
+                    app->appendHuntInputDiag(app->focused ? "wm_activate_in" : "wm_activate_out");
+                }
             }
             return 0;
         }
