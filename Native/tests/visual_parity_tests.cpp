@@ -1801,6 +1801,358 @@ object WeatherElementRain:WeatherElement
                         }
                     }
                 }
+
+                // Live submitLiveVisualsFrame cloud plane pixels: visible overhead and
+                // brighter cool blue-white during a lightning flash at night.
+                {
+                    pp::CameraPose cloudPose{};
+                    cloudPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+                    cloudPose.lookDirection = pp::Point{0.0f, 0.65f, 0.76f};
+                    cloudPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                    pp::PerspectiveParams cloudPersp{};
+                    cloudPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                    cloudPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                    cloudPersp.nearPlane = 0.1f;
+                    cloudPersp.farPlane = 300.0f;
+                    const pp::CameraMatrices cloudCam = pp::buildCameraMatrices(cloudPose, cloudPersp);
+
+                    auto measureCloudBlue = [&](float daylight, float flash,
+                                                double& outMeanB, std::size_t& outCount) {
+                        outMeanB = 0.0;
+                        outCount = 0u;
+                        LiveVisualsFrameOutput cloudFrame = snowFrame;
+                        cloudFrame.celestial.daylightFactor = daylight;
+                        cloudFrame.submission.uniforms.weather.lightningFlash = flash;
+                        cloudFrame.weatherParticles.clear();
+                        cloudFrame.submission.celestialDraws.clear();
+                        cloudFrame.viewmodel.opticsOverlay.reset();
+
+                        LiveVisualsFramePassInput cloudIn{};
+                        cloudIn.frame = &cloudFrame;
+                        cloudIn.materials = &windPipe.session().rig.materials;
+                        cloudIn.viewProjection = cloudCam.viewProjection;
+                        cloudIn.cameraPos = {0.0f, 0.0f, 0.0f};
+                        cloudIn.submitCloudPlane = true;
+                        cloudIn.cloudSrv = whiteSrv.get();
+                        cloudIn.cloudAltitudeMeters = 40.0f;
+                        cloudIn.cloudHalfExtentMeters = 120.0f;
+                        cloudIn.cloudUvTileScale = 4.0f;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult res =
+                            submitLiveVisualsFrame(submitter, target, cloudIn);
+                        if (!res.succeeded() || !res.cloudSubmitted) {
+                            return;
+                        }
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE cm{};
+                        if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &cm)) ||
+                            cm.pData == nullptr) {
+                            return;
+                        }
+                        double sumB = 0.0;
+                        std::size_t count = 0u;
+                        const auto* bytes = static_cast<const std::uint8_t*>(cm.pData);
+                        for (UINT y = 0u; y < kH / 2u; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * cm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 0u) {
+                                    sumB += static_cast<double>(b);
+                                    ++count;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outCount = count;
+                        if (count > 0u) {
+                            outMeanB = sumB / static_cast<double>(count);
+                        }
+                    };
+
+                    double nightCloudB = 0.0, flashCloudB = 0.0;
+                    std::size_t nightCloudN = 0u, flashCloudN = 0u;
+                    measureCloudBlue(0.0f, 0.0f, nightCloudB, nightCloudN);
+                    measureCloudBlue(0.0f, 1.0f, flashCloudB, flashCloudN);
+                    const bool cloudPxOk = nightCloudN > 0u && flashCloudN > 0u &&
+                                           flashCloudB > nightCloudB + 20.0;
+                    if (!cloudPxOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] cloud night=(n=%zu b=%.2f) flash=(n=%zu b=%.2f)\n",
+                                     nightCloudN, nightCloudB, flashCloudN, flashCloudB);
+                    }
+                    check(cloudPxOk,
+                          "submitLiveVisualsFrame renders cloud plane pixels and brightens on lightning flash");
+                }
+
+                // Live submitLiveVisualsFrame water fallback pixels (sceneDepthSrv == nullptr):
+                // visible in daytime and darkened by TOD lighting at night.
+                {
+                    pp::DrawBatch waterBatch =
+                        makeQuadBatch(0.0f, 0.0f, 0.0f, AlphaMode::AlphaBlend, DepthMode::ReadOnly);
+                    waterBatch.state.cull = CullMode::None;
+                    waterBatch.state.vertexColor = VertexColorMode::ModulateRgba;
+                    for (pp::SceneVertex& v : waterBatch.vertices) {
+                        v.color = {60u, 150u, 220u};
+                        v.alpha = 200u;
+                    }
+                    waterBatch.vertices[0].position = {-0.8f, -0.8f, 0.0f};
+                    waterBatch.vertices[1].position = {0.8f, -0.8f, 0.0f};
+                    waterBatch.vertices[2].position = {0.8f, -0.1f, 0.0f};
+                    waterBatch.vertices[3].position = {-0.8f, -0.1f, 0.0f};
+                    waterBatch.world = pp::identityMatrix();
+                    waterBatch.viewProjection = pp::identityMatrix();
+
+                    auto measureWaterBlue = [&](float daylight, double& outMeanB, std::size_t& outCount) {
+                        outMeanB = 0.0;
+                        outCount = 0u;
+                        LiveVisualsFrameOutput waterFrame = snowFrame;
+                        waterFrame.celestial.daylightFactor = daylight;
+                        waterFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                        waterFrame.weatherParticles.clear();
+                        waterFrame.submission.celestialDraws.clear();
+                        waterFrame.viewmodel.opticsOverlay.reset();
+
+                        LiveVisualsFramePassInput waterIn{};
+                        waterIn.frame = &waterFrame;
+                        waterIn.materials = &windPipe.session().rig.materials;
+                        waterIn.viewProjection = pp::identityMatrix();
+                        waterIn.waterBatch = &waterBatch;
+                        waterIn.waterSrv = whiteSrv.get();
+                        waterIn.sceneDepthSrv = nullptr;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult res =
+                            submitLiveVisualsFrame(submitter, target, waterIn);
+                        if (!res.succeeded() || !res.waterSubmitted) {
+                            return;
+                        }
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE wm{};
+                        if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &wm)) ||
+                            wm.pData == nullptr) {
+                            return;
+                        }
+                        double sumB = 0.0;
+                        std::size_t count = 0u;
+                        const auto* bytes = static_cast<const std::uint8_t*>(wm.pData);
+                        for (UINT y = kH / 2u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * wm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > r + 10u) {
+                                    sumB += static_cast<double>(b);
+                                    ++count;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outCount = count;
+                        if (count > 0u) {
+                            outMeanB = sumB / static_cast<double>(count);
+                        }
+                    };
+
+                    double dayWaterB = 0.0, nightWaterB = 0.0;
+                    std::size_t dayWaterN = 0u, nightWaterN = 0u;
+                    measureWaterBlue(1.0f, dayWaterB, dayWaterN);
+                    measureWaterBlue(0.0f, nightWaterB, nightWaterN);
+                    const bool waterPxOk = dayWaterN > 0u && nightWaterN > 0u &&
+                                           nightWaterB < dayWaterB - 30.0;
+                    if (!waterPxOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] water day=(n=%zu b=%.2f) night=(n=%zu b=%.2f)\n",
+                                     dayWaterN, dayWaterB, nightWaterN, nightWaterB);
+                    }
+                    check(waterPxOk,
+                          "submitLiveVisualsFrame renders water surface pixels and darkens at night");
+                }
+
+                // Live submitLiveVisualsFrame weather particles (rain streaks & snow sprites)
+                // render visible pixels when submitted through the live frame path.
+                {
+                    auto countWeatherPixels = [&](bool isSprite, std::size_t& outCount) {
+                        outCount = 0u;
+                        LiveVisualsFrameOutput wxFrame = snowFrame;
+                        wxFrame.celestial.daylightFactor = 1.0f;
+                        wxFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                        wxFrame.submission.celestialDraws.clear();
+                        wxFrame.viewmodel.opticsOverlay.reset();
+                        wxFrame.weatherParticles.clear();
+                        WeatherParticleInstance p{};
+                        p.isSprite = isSprite;
+                        p.spriteScale = 8.0f;
+                        p.headPos = {0.0f, 0.35f, 0.0f};
+                        p.tailPos = {0.0f, -0.35f, 0.0f};
+                        p.headRgba = {240u, 245u, 255u, 240u};
+                        p.tailRgba = {200u, 215u, 240u, 180u};
+                        wxFrame.weatherParticles.push_back(p);
+
+                        LiveVisualsFramePassInput wxIn{};
+                        wxIn.frame = &wxFrame;
+                        wxIn.materials = &windPipe.session().rig.materials;
+                        wxIn.viewProjection = pp::identityMatrix();
+                        wxIn.cameraRight = {1.0f, 0.0f, 0.0f};
+                        wxIn.cameraUp = {0.0f, 1.0f, 0.0f};
+                        wxIn.weatherSrv = whiteSrv.get();
+                        wxIn.weatherRibbonHalfWidth = 0.05f;
+                        wxIn.maxWeatherParticles = 16u;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult res =
+                            submitLiveVisualsFrame(submitter, target, wxIn);
+                        if (!res.succeeded() || !res.weatherSubmitted) {
+                            return;
+                        }
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE pm{};
+                        if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &pm)) ||
+                            pm.pData == nullptr) {
+                            return;
+                        }
+                        std::size_t count = 0u;
+                        const auto* bytes = static_cast<const std::uint8_t*>(pm.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * pm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (b > 120u) {
+                                    ++count;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outCount = count;
+                    };
+
+                    std::size_t rainN = 0u, snowN = 0u;
+                    countWeatherPixels(/*isSprite=*/false, rainN);
+                    countWeatherPixels(/*isSprite=*/true, snowN);
+                    check(rainN > 0u && snowN > 0u,
+                          "submitLiveVisualsFrame renders visible rain streak and snow sprite pixels");
+                }
+
+                // Live submitLiveVisualsFrame flora wind sway pixels: canopy shifts
+                // horizontally under wind while base trunk remains pinned.
+                {
+                    pp::DrawBatch floraBatch =
+                        makeQuadBatch(0.0f, 0.0f, 0.0f, AlphaMode::Opaque, DepthMode::ReadWrite);
+                    floraBatch.state.cull = CullMode::None;
+                    floraBatch.state.vertexColor = VertexColorMode::ModulateRgb;
+                    for (pp::SceneVertex& v : floraBatch.vertices) {
+                        v.color = {40u, 220u, 60u};
+                    }
+                    floraBatch.vertices[0].position = {-0.15f, -0.60f, 0.0f};
+                    floraBatch.vertices[1].position = {0.15f, -0.60f, 0.0f};
+                    floraBatch.vertices[2].position = {0.15f, 0.60f, 0.0f};
+                    floraBatch.vertices[3].position = {-0.15f, 0.60f, 0.0f};
+                    floraBatch.world = pp::identityMatrix();
+                    floraBatch.viewProjection = pp::identityMatrix();
+
+                    auto measureFloraCentroid = [&](float windSpeedMps, float timeSec,
+                                                    double& outTopX, double& outBaseX,
+                                                    std::size_t& outTopN, std::size_t& outBaseN) {
+                        outTopX = 0.0;
+                        outBaseX = 0.0;
+                        outTopN = 0u;
+                        outBaseN = 0u;
+                        LiveVisualsFrameOutput floraFrame = snowFrame;
+                        floraFrame.celestial.daylightFactor = 1.0f;
+                        floraFrame.submission.uniforms.weather.lightningFlash = 0.0f;
+                        floraFrame.weatherParticles.clear();
+                        floraFrame.submission.celestialDraws.clear();
+                        floraFrame.viewmodel.opticsOverlay.reset();
+                        floraFrame.wind.setFromMps(90.0f, windSpeedMps);
+                        floraFrame.windTimeSec = timeSec;
+
+                        LiveSceneBatchEntry entry{};
+                        entry.batch = &floraBatch;
+                        entry.textureSrv = whiteSrv.get();
+                        entry.item.materialStem = "bark";
+                        entry.isFlora = true;
+                        entry.floraHeightThresholdY = 0.05f;
+                        entry.floraSwayGain = 0.02f;
+                        const std::vector<LiveSceneBatchEntry> entries{entry};
+
+                        LiveVisualsFramePassInput floraIn{};
+                        floraIn.frame = &floraFrame;
+                        floraIn.materials = &windPipe.session().rig.materials;
+                        floraIn.viewProjection = pp::identityMatrix();
+                        floraIn.sceneBatches = &entries;
+                        floraIn.wind = floraFrame.wind;
+                        floraIn.windTimeSec = timeSec;
+
+                        const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBlack);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult res =
+                            submitLiveVisualsFrame(submitter, target, floraIn);
+                        if (!res.succeeded() || res.floraSubmitted != 1u) {
+                            return;
+                        }
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        if (FAILED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)) ||
+                            fm.pData == nullptr) {
+                            return;
+                        }
+                        double topSumX = 0.0, baseSumX = 0.0;
+                        std::size_t topN = 0u, baseN = 0u;
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const std::uint8_t r = row[x * 4u + 0u];
+                                const std::uint8_t g = row[x * 4u + 1u];
+                                const std::uint8_t b = row[x * 4u + 2u];
+                                if (g > 100u && g > r + 40u && g > b + 40u) {
+                                    if (y < kH / 3u) {
+                                        topSumX += static_cast<double>(x);
+                                        ++topN;
+                                    } else if (y > (kH * 2u) / 3u) {
+                                        baseSumX += static_cast<double>(x);
+                                        ++baseN;
+                                    }
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        outTopN = topN;
+                        outBaseN = baseN;
+                        if (topN > 0u) {
+                            outTopX = topSumX / static_cast<double>(topN);
+                        }
+                        if (baseN > 0u) {
+                            outBaseX = baseSumX / static_cast<double>(baseN);
+                        }
+                    };
+
+                    double stillTopX = 0.0, stillBaseX = 0.0;
+                    double windyTopX = 0.0, windyBaseX = 0.0;
+                    std::size_t stillTopN = 0u, stillBaseN = 0u;
+                    std::size_t windyTopN = 0u, windyBaseN = 0u;
+                    measureFloraCentroid(0.0f, 0.0f, stillTopX, stillBaseX, stillTopN, stillBaseN);
+                    measureFloraCentroid(25.0f, 0.7854f, windyTopX, windyBaseX, windyTopN, windyBaseN);
+                    const double topShift = std::fabs(windyTopX - stillTopX);
+                    const double baseShift = std::fabs(windyBaseX - stillBaseX);
+                    const bool floraSwayOk = stillTopN > 0u && stillBaseN > 0u &&
+                                             windyTopN > 0u && windyBaseN > 0u &&
+                                             topShift > 2.0 && baseShift <= 1.0;
+                    if (!floraSwayOk) {
+                        std::fprintf(stderr,
+                                     "  [diag] flora still=(topX=%.2f baseX=%.2f) windy=(topX=%.2f baseX=%.2f) shift=(top=%.2f base=%.2f)\n",
+                                     stillTopX, stillBaseX, windyTopX, windyBaseX, topShift, baseShift);
+                    }
+                    check(floraSwayOk,
+                          "submitLiveVisualsFrame sways flora canopy pixels while keeping trunk base pinned");
+                }
             }
 
             // Time-of-day vertex lighting scales night RGB down to moonlight floor, promotes
