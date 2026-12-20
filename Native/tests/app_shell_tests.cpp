@@ -41522,6 +41522,158 @@ void testMenuNavAllKeysBoundariesOptionsAnd24BitCursorLifecycle() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenuPostResizeDirectClickAnd32BitTopDownCursor() {
+    using namespace pp::app;
+
+    auto packPos = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint16_t>(x));
+    };
+
+    // 1. Synthetic 32-bit top-down 11x19 c_menu.bmp with magenta colorkey (255,0,255),
+    //    opaque black outline (0,0,0), and semi-transparent edge pixel (200,100,50,128).
+    const std::int32_t w = kAuthenticCursorWidth;
+    const std::int32_t h = kAuthenticCursorHeight;
+    const std::size_t rowBytes = static_cast<std::size_t>(w) * 4u;
+    const std::size_t pixelBytes = rowBytes * static_cast<std::size_t>(h);
+    const std::size_t fileSize = 54u + pixelBytes;
+    std::vector<std::uint8_t> bmp(fileSize, 0u);
+    auto writeU16 = [&](std::size_t off, std::uint16_t v) {
+        bmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto writeU32 = [&](std::size_t off, std::uint32_t v) {
+        bmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmp[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmp[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    writeU32(2, static_cast<std::uint32_t>(fileSize));
+    writeU32(10, 54u);
+    writeU32(14, 40u);
+    writeU32(18, static_cast<std::uint32_t>(w));
+    writeU32(22, static_cast<std::uint32_t>(-h)); // top-down
+    writeU16(26, 1u);
+    writeU16(28, 32u);
+    writeU32(30, 0u);
+    writeU32(34, static_cast<std::uint32_t>(pixelBytes));
+
+    for (std::int32_t y = 0; y < h; ++y) {
+        std::uint8_t* row = bmp.data() + 54u + static_cast<std::size_t>(y) * rowBytes;
+        for (std::int32_t x = 0; x < w; ++x) {
+            std::uint8_t r = 255, g = 0, b = 255, a = 255; // magenta colorkey
+            if (x == 0 && y == 0) {
+                r = 0; g = 0; b = 0; a = 255; // opaque black tip
+            } else if (x == 2 && y == 1) {
+                r = 200; g = 100; b = 50; a = 128; // semi-transparent edge
+            }
+            row[x * 4 + 0] = b;
+            row[x * 4 + 1] = g;
+            row[x * 4 + 2] = r;
+            row[x * 4 + 3] = a;
+        }
+    }
+
+    RgbaBitmap parsed{};
+    CHECK(parseUncompressedBmpToRgba(bmp.data(), bmp.size(), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.valid() && parsed.width == 11 && parsed.height == 19);
+    CHECK(parsed.rgba[(0 * w + 0) * 4 + 3] == 255u); // black outline stays opaque
+    CHECK(parsed.rgba[(0 * w + 1) * 4 + 3] == 0u);   // magenta background keyed out
+    CHECK(parsed.rgba[(1 * w + 2) * 4 + 3] == 128u); // alpha preserved
+
+    // Verify premultiplied BGRA zeroed keyed RGB and 1bpp AND mask marks only alpha==0 transparent.
+    std::vector<std::uint8_t> premul(static_cast<std::size_t>(w * h * 4), 0xFFu);
+    std::vector<std::uint8_t> mask;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(parsed, premul.data(), mask);
+    const std::size_t maskStride = ((static_cast<std::size_t>(w) + 15u) / 16u) * 2u;
+    CHECK(premul[(0 * w + 1) * 4 + 0] == 0u && premul[(0 * w + 1) * 4 + 2] == 0u &&
+          premul[(0 * w + 1) * 4 + 3] == 0u);
+    CHECK((mask[0 * maskStride + 0] & 0x80u) == 0u); // (0,0) opaque
+    CHECK((mask[0 * maskStride + 0] & 0x40u) != 0u); // (1,0) magenta transparent
+    CHECK((mask[1 * maskStride + 0] & 0x20u) == 0u); // (2,1) semi-transparent stays non-masked
+    CHECK(premul[(1 * w + 2) * 4 + 3] == 128u);
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_app_shell_cursor_32bit_topdown_test";
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::create_directories(cursorDir, ec);
+    {
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmp.data()), static_cast<std::streamsize>(bmp.size()));
+    }
+
+    // 2. Start at 1280x720 (1.5x, pillarboxed offsetX=160), load cursor, resize 1.5x -> 2.0x -> 1.5x.
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 720;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.enableCursorClip = false;
+    cfg.applyFramePacing = false;
+    AppShellGameLoopHooks appShell(cfg);
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 720u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.maxFrameDtSeconds = 0.1;
+    loopCfg.startInPlaying = false;
+    auto noop = [](const pp::GameLoopFrameContext&) {};
+
+    CHECK(stepper.initialize(loopCfg));
+    CHECK(appShell.loadAuthenticCursor(tempRoot));
+    CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+
+    // Resize 1280x720 -> 1280x960 (2.0x) clears cursor anchor.
+    appShell.onResize(1280u, 960u);
+    CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
+    CHECK(!appShell.hasCursorPos());
+
+    // Direct WM_LBUTTONDOWN without prior WM_MOUSEMOVE hits MainMenu:hunt at 1280x960.
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(400, 400));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().hasCursorPos);
+    CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+    CHECK(appShell.lastMenuInput().mouseLeftPressed);
+    const ScreenButtonRect* hit960 = appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hit960 != nullptr && hit960->name == "hunt");
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(400, 400));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+
+    // Resize 1280x960 -> 1280x720 (1.5x, pillarbox offsetX=160) clears cursor anchor again.
+    appShell.onResize(1280u, 720u);
+    CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+    CHECK(!appShell.hasCursorPos());
+
+    // Direct click inside left pillarbox (x=100 < offsetX=160) must miss all buttons.
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(100, 360));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().cursorInsideCanvas);
+    CHECK(appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu) == nullptr);
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(100, 360));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+
+    // Direct click on MainMenu:options at 1280x720 (virt (320,340) -> client (640,510)).
+    appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u, packPos(640, 510));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+    const ScreenButtonRect* hit720 = appShell.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+    CHECK(hit720 != nullptr && hit720->name == "options");
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(640, 510));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+
+    stepper.shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -41879,6 +42031,7 @@ int main(int argc, char** argv) {
             testMenuPlayingResizeCursorScaleAndEscapeFocusRecovery();
             testMenuScreensBoundaryScaleAndCursorMask17x29();
             testMenuNavAllKeysBoundariesOptionsAnd24BitCursorLifecycle();
+            testMenuPostResizeDirectClickAnd32BitTopDownCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
