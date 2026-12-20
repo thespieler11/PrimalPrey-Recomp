@@ -42265,6 +42265,221 @@ static void testMenuFlowEnterMenuLoopUnclippedCursorAndQuitRelease() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
+    using namespace pp::app;
+
+    auto packPos = [](int x, int y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(x))) |
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16));
+    };
+    auto noop = [](const GameLoopFrameContext&) {};
+
+    // Synthetic 24-bit 11x19 c_menu.bmp with magenta background (255,0,255),
+    // opaque black outline at (0,0)/(1,0)/(0,1), and white fill at (1,1).
+    const std::int32_t w = kAuthenticCursorWidth;
+    const std::int32_t h = kAuthenticCursorHeight;
+    const std::size_t rowBytes = static_cast<std::size_t>(w) * 3u;
+    const std::size_t stride = (rowBytes + 3u) & ~static_cast<std::size_t>(3u);
+    const std::size_t pixelBytes = stride * static_cast<std::size_t>(h);
+    const std::size_t fileSize = 54u + pixelBytes;
+    std::vector<std::uint8_t> bmpBytes(fileSize, 0u);
+    auto writeU16 = [&](std::size_t off, std::uint16_t v) {
+        bmpBytes[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmpBytes[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    };
+    auto writeU32 = [&](std::size_t off, std::uint32_t v) {
+        bmpBytes[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+        bmpBytes[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        bmpBytes[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+        bmpBytes[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    };
+    bmpBytes[0] = 'B';
+    bmpBytes[1] = 'M';
+    writeU32(2, static_cast<std::uint32_t>(fileSize));
+    writeU32(10, 54u);
+    writeU32(14, 40u);
+    writeU32(18, static_cast<std::uint32_t>(w));
+    writeU32(22, static_cast<std::uint32_t>(-h));
+    writeU16(26, 1u);
+    writeU16(28, 24u);
+    writeU32(34, static_cast<std::uint32_t>(pixelBytes));
+    for (std::int32_t y = 0; y < h; ++y) {
+        std::uint8_t* row = bmpBytes.data() + 54u + static_cast<std::size_t>(y) * stride;
+        for (std::int32_t x = 0; x < w; ++x) {
+            const bool isOutline = (x == 0 && y == 0) || (x == 1 && y == 0) || (x == 0 && y == 1);
+            const bool isFill = (x == 1 && y == 1);
+            if (isOutline) {
+                row[x * 3 + 0] = 0u;
+                row[x * 3 + 1] = 0u;
+                row[x * 3 + 2] = 0u;
+            } else if (isFill) {
+                row[x * 3 + 0] = 255u;
+                row[x * 3 + 1] = 255u;
+                row[x * 3 + 2] = 255u;
+            } else {
+                row[x * 3 + 0] = 255u; // B
+                row[x * 3 + 1] = 0u;   // G
+                row[x * 3 + 2] = 255u; // R (magenta colorkey)
+            }
+        }
+    }
+
+    RgbaBitmap parsed{};
+    CHECK(parseUncompressedBmpToRgba(bmpBytes.data(), bmpBytes.size(), parsed, BmpColorKey::Magenta));
+    CHECK(parsed.valid() && parsed.width == 11 && parsed.height == 19);
+    // (0,0) opaque black outline, (1,1) opaque white fill, (2,0) keyed-out magenta.
+    CHECK(parsed.rgba[(0 * 11 + 0) * 4 + 3] == 255u);
+    CHECK(parsed.rgba[(1 * 11 + 1) * 4 + 3] == 255u);
+    CHECK(parsed.rgba[(0 * 11 + 2) * 4 + 3] == 0u);
+
+    const RgbaBitmap scaled15 = scaleRgbaBitmapNearest(parsed, 1.5f);
+    CHECK(scaled15.width == 17 && scaled15.height == 29);
+    CHECK(scaled15.rgba[(0 * 17 + 0) * 4 + 3] == 255u);
+    CHECK(scaled15.rgba[(0 * 17 + 16) * 4 + 3] == 0u);
+
+    const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(parsed, 2.0f);
+    CHECK(scaled20.width == 22 && scaled20.height == 38);
+    std::vector<std::uint8_t> premul(static_cast<std::size_t>(scaled20.width) *
+                                         static_cast<std::size_t>(scaled20.height) * 4u,
+                                     0xCCu);
+    std::vector<std::uint8_t> mask;
+    authentic_cursor_detail::toPremultipliedBgraAndMask(scaled20, premul.data(), mask);
+    // Opaque black tip at (0,0): alpha=255, mask bit=0.
+    CHECK(premul[3] == 255u);
+    CHECK((mask[0] & 0x80u) == 0u);
+    // Keyed-out magenta pixel at (21,0): RGB zeroed, alpha=0, mask bit=1.
+    const std::size_t bgIdx = 21u * 4u;
+    CHECK(premul[bgIdx + 0] == 0u && premul[bgIdx + 1] == 0u &&
+          premul[bgIdx + 2] == 0u && premul[bgIdx + 3] == 0u);
+    CHECK((mask[21u >> 3] & static_cast<std::uint8_t>(0x80u >> (21u & 7u))) != 0u);
+
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_app_shell_syskey_held_lmb_test";
+    const std::filesystem::path cursorDir = tempRoot / "2d art" / "Interface" / "cursors";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(cursorDir, ec);
+    {
+        std::ofstream out(cursorDir / "c_menu.bmp", std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bmpBytes.data()),
+                  static_cast<std::streamsize>(bmpBytes.size()));
+    }
+
+    AppShellGameLoopHooksConfig cfg{};
+    cfg.applyFramePacing = false;
+    cfg.enableRawMouse = false;
+    cfg.enableXInput = false;
+    cfg.display.mode = DisplayMode::Windowed;
+    cfg.display.width = 1280;
+    cfg.display.height = 960;
+
+    AppShellGameLoopHooks appShell(cfg);
+    pp::GameLoopStepper stepper;
+    stepper.hooks().appShell = &appShell;
+
+    pp::GameLoopConfig loopCfg{};
+    loopCfg.width = 1280u;
+    loopCfg.height = 960u;
+    loopCfg.fixedDtSeconds = 1.0 / 60.0;
+    loopCfg.maxFrameDtSeconds = 0.1;
+    loopCfg.startInPlaying = false;
+    CHECK(stepper.initialize(loopCfg));
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(appShell.loadAuthenticCursor(tempRoot));
+    CHECK(std::fabs(appShell.authenticCursorScale() - 2.0f) < 0.01f);
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+
+    // System Alt chords in Menu must not leak Confirm or Cancel edges.
+    const std::intptr_t altBit = static_cast<std::intptr_t>(1) << 29;
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u /* VK_TAB */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u /* VK_SPACE */, altBit).handled);
+    CHECK(!appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu /* VK_ESCAPE */, altBit).handled);
+    CHECK(appShell.routeWindowMessage(win32_msg::kSysKeyDown, 0x0Du /* VK_RETURN */, altBit).handled);
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(appShell.display().mode == DisplayMode::BorderlessFullscreen);
+    appShell.toggleFullscreenBorderless();
+    CHECK(appShell.consumeFullscreenToggle());
+    CHECK(appShell.display().mode == DisplayMode::Windowed);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastMenuInput().confirmPressed);
+    CHECK(!appShell.lastMenuInput().cancelPressed);
+
+    // Resize to 1280x720 (1.5x, pillarbox offsetX = 160), verify flow and held LMB
+    // across ChooseEquipment:hunt -> Playing suppresses frame-1 primaryFire.
+    appShell.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored, packPos(1280, 720));
+    CHECK(std::fabs(appShell.authenticCursorScale() - 1.5f) < 0.01f);
+    const CanvasViewport640x480 vp720 = computeCanvasViewport640x480(1280, 720);
+    CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 159, 206) == nullptr);
+    CHECK(appShell.hitTestScreenPoint(AuthenticScreen::MainMenu, 1120, 206) == nullptr);
+
+    auto clickBtn = [&](AuthenticScreen screen, std::string_view expectedName, float vx, float vy, bool release) {
+        const CanvasPoint c = vp720.virtualToClient(vx, vy);
+        appShell.routeWindowMessage(win32_msg::kMouseMove, 0u,
+                                    packPos(static_cast<int>(c.x), static_cast<int>(c.y)));
+        appShell.routeWindowMessage(win32_msg::kLButtonDown, 1u,
+                                    packPos(static_cast<int>(c.x), static_cast<int>(c.y)));
+        (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+        CHECK(appShell.lastMenuInput().cursorInsideCanvas);
+        CHECK(appShell.lastMenuInput().mouseLeftPressed);
+        const ScreenButtonRect* hit = appShell.hitTestCursorOnScreen(screen);
+        CHECK(hit != nullptr && hit->name == expectedName);
+        if (release) {
+            appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u,
+                                        packPos(static_cast<int>(c.x), static_cast<int>(c.y)));
+            (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+            CHECK(appShell.lastMenuInput().mouseLeftReleased);
+        }
+    };
+    clickBtn(AuthenticScreen::MainMenu, "hunt", 320.0f, 206.0f, true);
+    clickBtn(AuthenticScreen::CreateHunter, "ok", 566.0f, 435.0f, true);
+    clickBtn(AuthenticScreen::ChooseMission, "next", 566.0f, 435.0f, true);
+    clickBtn(AuthenticScreen::ChooseEquipment, "hunt", 566.0f, 435.0f, false);
+
+    // Transition to Playing while LMB is still held down -> suppress gunfire until release.
+    stepper.setPhase(pp::GameLoopPhase::Playing);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.isCursorHidden());
+    CHECK(!appShell.lastSnapshot().primaryFire);
+    appShell.routeWindowMessage(win32_msg::kLButtonUp, 0u, packPos(640, 360));
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(!appShell.lastSnapshot().primaryFire);
+
+    // Escape opens Pause (unhides c_menu.bmp), focus loss restores OS cursor,
+    // refocus restores c_menu.bmp while paused, Escape resumes and re-hides cursor.
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(appShell.paused());
+    stepper.setPaused(appShell.paused());
+    CHECK(!appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+    appShell.routeWindowMessage(win32_msg::kKillFocus, 0u, 0);
+#ifdef _WIN32
+    CHECK(!appShell.handleSetCursor());
+#endif
+    appShell.routeWindowMessage(win32_msg::kSetFocus, 0u, 0);
+    CHECK(!appShell.isCursorHidden());
+#ifdef _WIN32
+    CHECK(appShell.handleSetCursor());
+#endif
+    appShell.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+    appShell.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+    (void)stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(appShell.consumePauseToggle());
+    CHECK(!appShell.paused());
+    stepper.setPaused(appShell.paused());
+    CHECK(appShell.isCursorHidden());
+
+    stepper.shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -42627,6 +42842,7 @@ int main(int argc, char** argv) {
             testMidHuntFullscreenDisplayChangeKeepsCursorHidden();
             testMidHuntModalDragMaximizeAltEnterAndFocusCursor();
             testMenuFlowEnterMenuLoopUnclippedCursorAndQuitRelease();
+            testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
