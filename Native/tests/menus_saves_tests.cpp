@@ -21029,6 +21029,80 @@ void testMenusSavesHookDirectPlayAndSyncPhase() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testMenusSavesHookOwningMode() {
+    using pp::require;
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "pp_menus_saves_hook_owning_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+
+    pp::MissionScript missions;
+    pp::MissionSpec m;
+    m.objectName = "E1M1";
+    m.displayName = "Owning Hook Hunt";
+    m.mapName = "zone1.zon";
+    m.missionRank = 1;
+    m.resolvedFields["episode"] = "1";
+    m.resolvedFields["pay"] = "2500";
+    missions.missions.push_back(m);
+
+    pp::ProjectileScript projectiles;
+    pp::EquipmentScript equipment;
+    auto catalog = pp::ui::CareerCatalog::build(missions, projectiles, equipment, nullptr);
+
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        hook.setSandboxDirectory(tempRoot);
+        hook.setCatalog(catalog);
+        require(hook.menu() == nullptr, "owning hook menu() is null before onInit");
+        require(hook.currentScreen() == pp::ui::ScreenId::MainMenu,
+                "owning hook defaults to MainMenu before onInit");
+
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "owning hook onInit with explicit sandbox succeeded");
+        require(hook.isInitialized() && hook.menu() != nullptr,
+                "owning hook initialized with valid menu()");
+        require(hook.menu()->createAndSelectProfile("OwningTester"),
+                "owning hook creates profile inside explicit sandbox");
+        require(hook.menu()->openContractSelect(), "owning hook opens contract select");
+        require(hook.menu()->selectContract("E1M1"),
+                "owning hook received caller catalog");
+        require(hook.menu()->returnToMainMenu(), "owning hook returns to MainMenu");
+
+        hook.onRenderOverlay(ctx);
+        require(hook.hasDrawList() && hook.lastPrimitiveCount() > 0u,
+                "owning hook builds non-empty MainMenu draw list");
+
+        hook.onShutdown();
+        require(!hook.isInitialized() && hook.menu() == nullptr,
+                "owning hook onShutdown clears owned state");
+        require(std::filesystem::exists(tempRoot),
+                "explicit sandbox directory is preserved on shutdown");
+    }
+
+    // Also verify default temp sandbox creation works without setSandboxDirectory().
+    {
+        pp::ui::MenusSavesGameLoopHook hook;
+        hook.setAutoRenderD3D11(false);
+        pp::GameLoopFrameContext ctx{};
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        ctx.phase = pp::GameLoopPhase::Menu;
+        require(hook.onInit(ctx), "owning hook onInit with auto temp sandbox succeeded");
+        require(hook.menu() != nullptr, "auto temp sandbox hook has valid menu()");
+        hook.onRenderOverlay(ctx);
+        require(hook.lastPrimitiveCount() > 0u,
+                "auto temp sandbox hook builds non-empty draw list");
+        hook.onShutdown();
+    }
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -21218,6 +21292,7 @@ int main(int argc, char** argv) {
         testBriefingWordWrapAndContractThumbnailsAndNoFlicker();
         testLoadoutHuntSettingsAndPersistenceRoundTrip();
         testMenusSavesHookDirectPlayAndSyncPhase();
+        testMenusSavesHookOwningMode();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
