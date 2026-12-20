@@ -33042,6 +33042,31 @@ static void testLiveGameHostEquipmentAndCallBoxEdges() {
     host.shutdown(false);
 }
 
+static void testWin32SetFocusClearsStaleUnfocusedInput() {
+    Win32InputAccumulator acc;
+    acc.handleMessage(win32_msg::kKillFocus, 0, 0);
+    CHECK(!acc.isFocused());
+
+    // Stray input arriving while unfocused (e.g. click-to-focus, wheel routed
+    // under cursor on Windows 10/11, or relative WM_MOUSEMOVE).
+    acc.handleMessage(win32_msg::kKeyDown, 'W', 0);
+    acc.handleMessage(win32_msg::kLButtonDown, 0, 0);
+    acc.handleMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(120u << 16), 0);
+    acc.handleMessage(win32_msg::kMouseMove, 0, (100 << 16) | 100);
+    acc.handleMessage(win32_msg::kMouseMove, 0, (140 << 16) | 130);
+
+    // Regaining focus must discard stale unfocused keys/buttons/wheel/deltas
+    // so the first focused frame has no phantom shot, weapon swap, or flick.
+    acc.handleMessage(win32_msg::kSetFocus, 0, 0);
+    const RawFrameInput afterFocus = acc.consumeFrameInput();
+    CHECK(afterFocus.focused);
+    CHECK(afterFocus.keyMask == 0u);
+    CHECK(afterFocus.mouseMask == 0u);
+    CHECK(afterFocus.mouseDeltaX == 0.0f);
+    CHECK(afterFocus.mouseDeltaY == 0.0f);
+    CHECK(acc.wheelDeltaRemainder() == 0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -33375,6 +33400,7 @@ int main(int argc, char** argv) {
             testAppShellGameLoopHooksActivateAndAltEnter();
             testAppShellGameLoopHooksHighRefreshCarry();
             testLiveGameHostEquipmentAndCallBoxEdges();
+            testWin32SetFocusClearsStaleUnfocusedInput();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

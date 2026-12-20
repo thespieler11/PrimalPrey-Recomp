@@ -110,8 +110,8 @@ public:
                        std::intptr_t lParam) noexcept {
         switch (msg) {
         case win32_msg::kSetFocus:
+            clearTransientState();
             state_.focused = true;
-            hasLastCursor_ = false;
             return true;
 
         case win32_msg::kKillFocus:
