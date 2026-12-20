@@ -560,7 +560,9 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
         const auto filtered = filterLoadoutRows(vm.rows);
         items.reserve(filtered.size() + vm.actions.size());
         for (const auto& r : filtered) {
-            items.push_back({r.id, r.title, r.selectable && !r.locked});
+            // Keep locked weapons/equipment focusable so Up/Down walks every row
+            // and the INFORMATION panel updates for unaffordable/at-cap items.
+            items.push_back({r.id, r.title, r.selectable});
         }
     } else {
         items.reserve(vm.rows.size() + vm.actions.size());
@@ -1282,6 +1284,24 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
         out.message = lastStatus_;
         return out;
     }
+    if (screen == ScreenId::LoadoutStore &&
+        (itemId == "hunt" || itemId == "briefing" ||
+         itemId == "launch_hunt" || itemId == "start_hunt")) {
+        // screens.scr:chooseequipment HUNT (textbutton 175) launches the hunt directly
+        // after refreshing the briefing with the latest equipped loadout.
+        const auto prep = menu_.flow().enterHuntBriefing();
+        if (!prep.ok) {
+            lastStatus_ = prep.error;
+            out.handled = false;
+            out.message = lastStatus_;
+            return out;
+        }
+        out.handled = beginHuntLoad();
+        out.stateChanged = out.handled;
+        out.launchedHunt = out.handled;
+        out.message = lastStatus_;
+        return out;
+    }
     if (screen == ScreenId::HuntBriefing &&
         (itemId == "start_hunt" || itemId == "begin_loading" || itemId == "launch")) {
         out.handled = beginHuntLoad();
@@ -1391,7 +1411,7 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
                     }
                 }
                 if (matched) {
-                    out.handled = tr.ok;
+                    out.handled = true;
                     out.stateChanged = tr.ok;
                     out.message = tr.ok ? menu_.lastStatusMessage() : tr.error;
                     lastStatus_ = out.message;
@@ -1703,6 +1723,11 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
     }
     if (navRes.selectionChanged) {
         out.handled = true;
+        if (menu_.currentScreen() == ScreenId::TrophyRoom) {
+            inspectedTrophy_.reset();
+        } else if (menu_.currentScreen() == ScreenId::Dinopedia) {
+            inspectedSpecies_.reset();
+        }
         if (const auto* item = nav_.selectedItem()) {
             out.message = item->label;
         }
@@ -1874,6 +1899,15 @@ void pushAuthTextButton(UiDrawList& dl,
     pushHitRegion(dl, rect640(t, x, y, w, h), itemId, itemIndex, enabled);
 }
 
+std::string_view compactBottomRailLabel(std::string_view actionId,
+                                        std::string_view fullLabel) noexcept {
+    if (actionId == "sort_slot") return "Slot";
+    if (actionId == "sort_weight") return "Weight";
+    if (actionId == "sort_species") return "Species";
+    if (actionId == "clear_filter") return "Clear";
+    return fullLabel;
+}
+
 void emitAuthBottomRail(UiDrawList& dl,
                         const ScreenTransform640& t,
                         const std::vector<ScreenAction>& actions,
@@ -1890,22 +1924,39 @@ void emitAuthBottomRail(UiDrawList& dl,
     const std::size_t n = actions.size();
     const float gap = (n > 6u) ? 4.0f : 8.0f;
     const float totalGap = gap * static_cast<float>(n > 1u ? n - 1u : 0u);
-    const float maxBtnW = (railWidth - totalGap) / static_cast<float>(n);
-    const float btnW = std::min(78.0f, std::max(44.0f, maxBtnW));
-    const float stepX = (n > 1u && btnW * static_cast<float>(n) + totalGap > railWidth)
-        ? (railWidth - btnW) / static_cast<float>(n - 1u)
-        : (btnW + gap);
+    const float availWidth = std::max(1.0f, railWidth - totalGap);
 
+    std::vector<std::string_view> labels;
+    std::vector<float> widths;
+    labels.reserve(n);
+    widths.reserve(n);
+    float totalDesired = 0.0f;
+    for (const auto& a : actions) {
+        const std::string_view label = compactBottomRailLabel(a.id, a.label);
+        labels.push_back(label);
+        const float desired =
+            std::max(54.0f, std::min(148.0f, static_cast<float>(label.size()) * 7.2f + 16.0f));
+        widths.push_back(desired);
+        totalDesired += desired;
+    }
+    if (totalDesired > availWidth && totalDesired > 0.0f) {
+        const float scale = availWidth / totalDesired;
+        for (float& w : widths) {
+            w = std::max(40.0f, w * scale);
+        }
+    }
+
+    float bx = railLeft;
     for (std::size_t i = 0; i < n; ++i) {
         const auto& a = actions[i];
         const int navIdx = startNavIdx + static_cast<int>(i);
         const bool focused = (selectedIndex == navIdx);
         const bool hovered = (hoveredIndex == navIdx);
-        const float bx = railLeft + static_cast<float>(i) * stepX;
-        pushAuthTextButton(dl, t, bx, y, btnW, h, a.label, a.id, navIdx, focused, hovered, a.enabled);
+        pushAuthTextButton(dl, t, bx, y, widths[i], h, labels[i], a.id, navIdx, focused, hovered, a.enabled);
         if (focused && !a.tooltip.empty()) {
             dl.activeTooltip = a.tooltip;
         }
+        bx += widths[i] + gap;
     }
 }
 
@@ -1994,7 +2045,7 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
     // Exact screens.scr:main layout
     emitAuthShell640(dl, t, "main_menu:pp_screen_02", "Welcome To Primal Prey", 152.0f, 296.0f);
 
-    std::size_t extraIdx = 0u;
+    float extraX = 33.0f;
     for (std::size_t i = 0; i < vm.actions.size(); ++i) {
         const auto& a = vm.actions[i];
         const int idx = static_cast<int>(i);
@@ -2005,14 +2056,20 @@ void LiveMenuIntegration::emitMainMenuPrimitives(UiDrawList& dl) const {
         const std::string tex = mainMenuButtonTexture(a.id, focused, hovered, bx, by);
         if (!tex.empty()) {
             pushAuthImage(dl, t, bx, by, 263.0f, 32.0f, tex, a.id, idx);
+            if (!a.enabled) {
+                auto& img = dl.primitives.back();
+                img.color = UiColor{135, 135, 135, 220};
+                img.disabled = true;
+            }
             pushHitRegion(dl, rect640(t, bx, by, 263.0f, 32.0f), a.id, idx, a.enabled);
         } else {
             // Secondary actions (e.g. Dinopedia, Credits, Loadout) placed along the bottom rail
-            // using authentic dialogs:button_bg_* art (78x21).
-            const float ex = 33.0f + static_cast<float>(extraIdx) * 86.0f;
+            // using authentic dialogs:button_bg_* art.
+            const float btnW = std::max(78.0f, std::min(148.0f,
+                static_cast<float>(a.label.size()) * 7.2f + 16.0f));
             const float ey = 425.0f;
-            pushAuthTextButton(dl, t, ex, ey, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
-            ++extraIdx;
+            pushAuthTextButton(dl, t, extraX, ey, btnW, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) {
             dl.activeTooltip = a.tooltip;
@@ -2123,7 +2180,7 @@ void LiveMenuIntegration::emitContractSelectPrimitives(UiDrawList& dl) const {
         if (row.selected) {
             selectedPreview = &row;
         }
-        pushAuthText(dl, t, 46.0f, ry + 3.0f, 138.0f, 22.0f,
+        pushAuthText(dl, t, 46.0f, ry + 3.0f, row.starAssetKey.empty() ? 138.0f : 128.0f, 22.0f,
                      row.title, "font:f_12",
                      row.locked ? UiColor{150, 145, 140, 255}
                                 : (focused || row.selected ? UiColor{255, 240, 175, 255}
@@ -2207,6 +2264,7 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
     emitScrollIndicatorBadge(dl, win, visibleRows.size());
 
     const ScreenRow* focusedRow = nullptr;
+    const ScreenRow* selectedRow = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = visibleRows[i];
         const int navIdx = static_cast<int>(i);
@@ -2214,19 +2272,23 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         const float ry = 180.0f + static_cast<float>(slot) * 24.0f;
-        const std::string_view barTex = focused ? "choose_equipment:equip_focused"
+        const std::string_view barTex = (focused || hovered) ? "choose_equipment:equip_focused"
             : (row.selected ? "choose_equipment:equip_select" : "choose_equipment:equip_bars_bg");
         pushAuthImage(dl, t, 33.0f, ry, 219.0f, 22.0f, barTex, row.id, navIdx);
         pushAuthText(dl, t, 42.0f, ry + 1.0f, 202.0f, 20.0f,
                      row.title, "font:f_12",
                      row.locked ? UiColor{150, 145, 140, 255}
-                                : (focused || row.selected ? UiColor{255, 240, 175, 255}
-                                                           : UiColor{230, 232, 220, 255}),
+                                : (focused || hovered || row.selected ? UiColor{255, 240, 175, 255}
+                                                                      : UiColor{230, 232, 220, 255}),
                      false, true, row.id, navIdx, 11.0f);
-        if (focused || row.selected) {
+        if (focused) {
             focusedRow = &row;
         }
-        pushHitRegion(dl, rect640(t, 33.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
+        if (!selectedRow && row.selected) {
+            selectedRow = &row;
+        }
+        // Keep row hit regions enabled so clicking a locked item focuses it for inspection.
+        pushHitRegion(dl, rect640(t, 33.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
@@ -2237,26 +2299,80 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
                      false, true, "loadout_empty_hint", -1, 11.0f);
     }
 
-    if (!focusedRow && !visibleRows.empty()) {
-        focusedRow = &visibleRows[win.first];
+    if (!focusedRow) {
+        focusedRow = selectedRow ? selectedRow : (!visibleRows.empty() ? &visibleRows[win.first] : nullptr);
     }
     if (focusedRow) {
-        pushAuthText(dl, t, 268.0f, 308.0f, 320.0f, 20.0f,
+        const StoreItem* storeItem = nullptr;
+        for (const auto& w : catalog_.weapons) {
+            if (pp::detail::hunt::iequalsAscii(w.id, focusedRow->id)) {
+                storeItem = &w;
+                break;
+            }
+        }
+        if (!storeItem) {
+            for (const auto& eq : catalog_.equipment) {
+                if (pp::detail::hunt::iequalsAscii(eq.id, focusedRow->id)) {
+                    storeItem = &eq;
+                    break;
+                }
+            }
+        }
+
+        pushAuthText(dl, t, 268.0f, 304.0f, 320.0f, 18.0f,
                      focusedRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "equip_detail_title", -1, 13.0f);
-        pushAuthText(dl, t, 268.0f, 330.0f, 320.0f, 38.0f,
-                     focusedRow->subtitle, "font:f_12",
-                     UiColor{225, 225, 215, 255}, false, false, "equip_detail_sub", -1, 11.0f);
-        if (!focusedRow->badge.empty()) {
-            pushAuthText(dl, t, 268.0f, 368.0f, 230.0f, 18.0f,
-                         focusedRow->badge, "font:f_12",
-                         UiColor{195, 220, 170, 255}, false, true, "equip_detail_badge", -1, 11.0f);
+
+        const std::string detailBody =
+            (storeItem && hasNonWhitespace(storeItem->description))
+                ? storeItem->description
+                : focusedRow->subtitle;
+        const auto wrappedBody = wrapTextToWidth(detailBody, 316.0f, 8.0f);
+        float bodyY = 324.0f;
+        for (std::size_t li = 0; li < wrappedBody.size() && li < 3u; ++li) {
+            pushAuthText(dl, t, 268.0f, bodyY, 320.0f, 14.0f,
+                         wrappedBody[li], "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true,
+                         "equip_detail_sub", -1, 11.0f);
+            bodyY += 13.0f;
         }
-        // Authentic green stat bar (green_bar_bg 132x10 + green_bar 124x10).
+
+        std::string statusLine = focusedRow->badge;
+        if (focusedRow->locked && !focusedRow->lockReason.empty()) {
+            statusLine = statusLine.empty()
+                ? focusedRow->lockReason
+                : (statusLine + "  -  " + focusedRow->lockReason);
+        } else if (!focusedRow->value.empty() && focusedRow->value != focusedRow->badge) {
+            statusLine = statusLine.empty()
+                ? focusedRow->value
+                : (statusLine + "  -  " + focusedRow->value);
+        }
+        if (!statusLine.empty()) {
+            pushAuthText(dl, t, 268.0f, 368.0f, 320.0f, 16.0f,
+                         statusLine, "font:f_12",
+                         focusedRow->locked ? UiColor{235, 180, 140, 255}
+                                            : UiColor{195, 220, 170, 255},
+                         false, true, "equip_detail_badge", -1, 11.0f);
+        }
+
+        // Authentic green stat bar(s) (green_bar_bg 132x10 + green_bar 124x10).
+        auto normBar = [](std::int64_t raw) -> float {
+            if (raw <= 0) return 0.0f;
+            if (raw <= 10) return static_cast<float>(raw) / 10.0f;
+            return std::min(1.0f, static_cast<float>(raw) / 100.0f);
+        };
+        float barFill = focusedRow->selected ? 1.0f : 0.65f;
+        if (storeItem &&
+            (storeItem->uiRangeBar > 0 || storeItem->uiStunBar > 0 || storeItem->uiAmmoBar > 0)) {
+            const float r = normBar(storeItem->uiRangeBar);
+            const float s = normBar(storeItem->uiStunBar);
+            const float a = normBar(storeItem->uiAmmoBar);
+            barFill = std::max(r, std::max(s, a));
+        }
         pushAuthImage(dl, t, 268.0f, 392.0f, 132.0f, 10.0f,
                       "choose_equipment:green_bar_bg", "equip_bar_bg");
-        pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * (focusedRow->selected ? 1.0f : 0.65f), 10.0f,
-                             focusedRow->selected ? 1.0f : 0.65f, 1.0f,
+        pushAuthImageCropped(dl, t, 272.0f, 392.0f, 124.0f * barFill, 10.0f,
+                             barFill, 1.0f,
                              "choose_equipment:green_bar", "equip_bar_fill");
     }
 
@@ -2272,8 +2388,10 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         } else if (a.id == "buy" || a.id == "buy_weapon" || a.id == "buy_equipment") {
             pushAuthTextButton(dl, t, 508.0f, 387.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, extraX, 425.0f, 78.0f, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
-            extraX += 86.0f;
+            const float btnW = std::max(78.0f, std::min(148.0f,
+                static_cast<float>(a.label.size()) * 7.2f + 16.0f));
+            pushAuthTextButton(dl, t, extraX, 425.0f, btnW, 21.0f, a.label, a.id, navIdx, focused, hovered, a.enabled);
+            extraX += btnW + 8.0f;
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
         ++navIdx;
@@ -2360,7 +2478,8 @@ void LiveMenuIntegration::emitLoadingPrimitives(UiDrawList& dl) const {
         if (a.id == "cancel" || a.id == "back") {
             pushAuthTextButton(dl, t, 33.0f, 425.0f, 78.0f, 21.0f, "BACK", a.id, idx, focused, hovered, a.enabled);
         } else {
-            pushAuthTextButton(dl, t, 527.0f, 425.0f, 78.0f, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
+            const float btnW = std::max(78.0f, std::min(148.0f, static_cast<float>(a.label.size()) * 7.2f + 16.0f));
+            pushAuthTextButton(dl, t, 605.0f - btnW, 425.0f, btnW, 21.0f, a.label, a.id, idx, focused, hovered, a.enabled);
         }
         if (focused && !a.tooltip.empty()) dl.activeTooltip = a.tooltip;
     }
@@ -2426,7 +2545,7 @@ void LiveMenuIntegration::emitPostHuntSummaryPrimitives(UiDrawList& dl) const {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         if (focused || hovered || row.selected) {
-            pushAuthImage(dl, t, 44.0f, ly, 219.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
+            pushAuthImage(dl, t, 44.0f, ly, 520.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
         }
         const std::string rowLabel = row.subtitle.empty() ? row.title : (row.title + " - " + row.subtitle);
         pushAuthText(dl, t, 50.0f, ly + 1.0f, 520.0f, 20.0f, rowLabel, "font:f_12",
@@ -2450,6 +2569,7 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
     const RowWindow win = computeRowWindow(vm.rows.size(), nav_.selectedIndex(), maxRows);
     emitScrollIndicatorBadge(dl, win, vm.rows.size());
 
+    const ScreenRow* previewRow = nullptr;
     for (std::size_t i = win.first; i < win.first + win.count; ++i) {
         const auto& row = vm.rows[i];
         const int navIdx = static_cast<int>(i);
@@ -2459,31 +2579,63 @@ void LiveMenuIntegration::emitTrophyRoomPrimitives(UiDrawList& dl) const {
         const float ry = 180.0f + static_cast<float>(slot) * 28.0f;
         if (focused || hovered || row.selected) {
             pushAuthImage(dl, t, 39.0f, ry, 219.0f, 22.0f, "choose_equipment:equip_focused", row.id, navIdx);
+            previewRow = &row;
         }
-        pushAuthText(dl, t, 46.0f, ry + 1.0f, 240.0f, 20.0f,
+        pushAuthText(dl, t, 46.0f, ry + 1.0f, 210.0f, 20.0f,
                      row.title, "font:f_12",
                      focused ? UiColor{255, 240, 175, 255} : UiColor{232, 232, 220, 255},
                      false, true, row.id, navIdx, 11.0f);
-        pushHitRegion(dl, rect640(t, 39.0f, ry, 240.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
+        pushHitRegion(dl, rect640(t, 39.0f, ry, 219.0f, 22.0f), row.id, navIdx, row.selectable && !row.locked);
         if (focused && !row.tooltip.empty()) dl.activeTooltip = row.tooltip;
     }
 
     if (vm.rows.empty()) {
-        pushAuthText(dl, t, 46.0f, 210.0f, 250.0f, 24.0f,
+        pushAuthText(dl, t, 46.0f, 210.0f, 220.0f, 24.0f,
                      "No trophies recorded yet.", "font:f_12",
                      UiColor{225, 225, 215, 255}, false, true, "trophy_empty_hint", -1, 11.0f);
     }
 
+    if (!previewRow && !vm.rows.empty()) {
+        previewRow = &vm.rows[win.first];
+    }
     if (inspectedTrophy_.has_value()) {
-        pushAuthText(dl, t, 305.0f, 180.0f, 285.0f, 20.0f,
+        float dy = 180.0f;
+        if (!inspectedTrophy_->signAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 110.0f,
+                          inspectedTrophy_->signAssetKey, "trophy_detail_image");
+            dy = 294.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      inspectedTrophy_->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "trophy_detail_title", -1, 13.0f);
-        float dy = 204.0f;
+        dy += 24.0f;
         for (const auto& line : inspectedTrophy_->detailLines) {
-            if (dy + 18.0f > 410.0f) break;
-            pushAuthText(dl, t, 305.0f, dy, 285.0f, 18.0f,
+            if (dy + 16.0f > 416.0f) break;
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
                          line, "font:f_12", UiColor{230, 230, 218, 255}, false, true, {}, -1, 11.0f);
+            dy += 16.0f;
+        }
+    } else if (previewRow) {
+        float dy = 180.0f;
+        if (!previewRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 110.0f,
+                          previewRow->previewAssetKey, "trophy_preview_image");
+            dy = 294.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
+                     previewRow->title, "font:f_info_14",
+                     UiColor{255, 235, 170, 255}, false, true, "trophy_preview_title", -1, 13.0f);
+        dy += 24.0f;
+        if (!previewRow->subtitle.empty()) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 18.0f,
+                         previewRow->subtitle, "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true, "trophy_preview_sub", -1, 11.0f);
             dy += 18.0f;
+        }
+        if (!previewRow->value.empty() && dy + 16.0f <= 416.0f) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
+                         previewRow->value, "font:f_12",
+                         UiColor{195, 220, 170, 255}, false, true, "trophy_preview_val", -1, 11.0f);
         }
     }
 
@@ -2526,14 +2678,16 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
     }
     if (inspectedSpecies_.has_value()) {
         const std::string previewKey = dinopediaPreviewAssetKey(inspectedSpecies_->speciesName);
+        float dy = 180.0f;
         if (!previewKey.empty()) {
             pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
                           previewKey, "dino_detail_image");
+            dy = 322.0f;
         }
-        pushAuthText(dl, t, 290.0f, 322.0f, 291.0f, 20.0f,
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      inspectedSpecies_->speciesName, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "dino_detail_title", -1, 13.0f);
-        float dy = 344.0f;
+        dy += 22.0f;
         pushAuthText(dl, t, 290.0f, dy, 291.0f, 16.0f,
                      inspectedSpecies_->isCarnivore ? "Diet: Carnivore" : "Diet: Herbivore",
                      "font:f_11", UiColor{228, 228, 216, 255}, false, true, "dino_detail_diet", -1, 10.0f);
@@ -2554,15 +2708,22 @@ void LiveMenuIntegration::emitDinopediaPrimitives(UiDrawList& dl) const {
                              "  Run: " + std::to_string(static_cast<int>(inspectedSpecies_->runSpeed)),
                          "font:f_11", UiColor{200, 220, 180, 255}, false, true, {}, -1, 10.0f);
         }
-    } else if (previewRow && !previewRow->previewAssetKey.empty()) {
-        pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
-                      previewRow->previewAssetKey, "dino_preview_image");
-        pushAuthText(dl, t, 290.0f, 322.0f, 291.0f, 20.0f,
+    } else if (previewRow) {
+        float dy = 180.0f;
+        if (!previewRow->previewAssetKey.empty()) {
+            pushAuthImage(dl, t, 290.0f, 178.0f, 291.0f, 138.0f,
+                          previewRow->previewAssetKey, "dino_preview_image");
+            dy = 322.0f;
+        }
+        pushAuthText(dl, t, 290.0f, dy, 291.0f, 20.0f,
                      previewRow->title, "font:f_info_14",
                      UiColor{255, 235, 170, 255}, false, true, "dino_preview_title", -1, 13.0f);
-        pushAuthText(dl, t, 290.0f, 344.0f, 291.0f, 18.0f,
-                     previewRow->subtitle, "font:f_12",
-                     UiColor{225, 225, 215, 255}, false, true, "dino_preview_sub", -1, 11.0f);
+        dy += 22.0f;
+        if (!previewRow->subtitle.empty()) {
+            pushAuthText(dl, t, 290.0f, dy, 291.0f, 18.0f,
+                         previewRow->subtitle, "font:f_12",
+                         UiColor{225, 225, 215, 255}, false, true, "dino_preview_sub", -1, 11.0f);
+        }
     }
 
     emitAuthBottomRail(dl, t, vm.actions, static_cast<int>(vm.rows.size()),
@@ -2600,7 +2761,8 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
         } else {
             const float ry = 178.0f + static_cast<float>(visualRow++) * rowStep;
             if (focused || hovered) {
-                pushAuthImage(dl, t, 48.0f, ry + 3.0f, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
+                const float barY = ry + std::max(0.0f, (rowStep - 11.0f) * 0.5f);
+                pushAuthImage(dl, t, 48.0f, barY, 245.0f, 11.0f, "options_screen:Keys_focused", items[i].id, idx);
             }
             pushAuthText(dl, t, 52.0f, ry, isSlider ? 260.0f : 520.0f, rowStep,
                          buildSettingsRowText(items[i].id), "font:f_11",

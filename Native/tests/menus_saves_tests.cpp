@@ -21541,6 +21541,78 @@ void testBriefingLoadoutTabsAndContractSelection() {
         const auto rightRes = live.handleInput(rightEv, 1280.0f, 720.0f);
         pp::require(rightRes.handled && live.loadoutTab() == LiveMenuIntegration::LoadoutTab::Equipment,
                     "moveRight on LoadoutStore Weapons tab must switch to Equipment tab");
+
+        // Switch back to Weapons, verify Down arrow moves highlight across weapon rows
+        // (including unaffordable/locked rows) and updates the INFORMATION panel.
+        LiveMenuInputEvent backToWep{};
+        backToWep.moveLeft = true;
+        (void)live.handleInput(backToWep, 1280.0f, 720.0f);
+        pp::require(live.loadoutTab() == LiveMenuIntegration::LoadoutTab::Weapons,
+                    "moveLeft should return to Weapons tab");
+        const auto& wepNav = live.navigator().items();
+        pp::require(wepNav.size() >= 2u && wepNav[0].id == "TrankProj" &&
+                        wepNav[1].id == "HeavyRifle" && wepNav[1].enabled,
+                    "LoadoutStore must keep unaffordable/locked weapon rows focusable");
+
+        LiveMenuInputEvent downEv{};
+        downEv.moveDown = true;
+        const auto downRes = live.handleInput(downEv, 1280.0f, 720.0f);
+        pp::require(downRes.handled && live.navigator().selectedItem() != nullptr &&
+                        live.navigator().selectedItem()->id == "HeavyRifle",
+                    "Down arrow must move LoadoutStore highlight to HeavyRifle");
+
+        const UiDrawList infoDl = live.buildDrawList(1280.0f, 720.0f);
+        bool sawHeavyTitle = false;
+        bool sawHeavySub = false;
+        bool sawHeavyBadge = false;
+        for (const auto& p : infoDl.primitives) {
+            if (p.itemId == "equip_detail_title" && p.text.find("Heavy") != std::string::npos) {
+                sawHeavyTitle = true;
+            }
+            if (p.itemId == "equip_detail_sub" && !p.text.empty()) {
+                sawHeavySub = true;
+            }
+            if (p.itemId == "equip_detail_badge" && !p.text.empty()) {
+                sawHeavyBadge = true;
+            }
+        }
+        pp::require(sawHeavyTitle && sawHeavySub && sawHeavyBadge,
+                    "LoadoutStore INFORMATION panel must update to the focused weapon");
+
+        // Clicking a locked weapon row keeps the user on LoadoutStore (never jumps away).
+        const UiHitRegion* heavyHit = infoDl.findHitById("HeavyRifle");
+        pp::require(heavyHit != nullptr && heavyHit->enabled,
+                    "HeavyRifle hit region must be enabled for inspection");
+        LiveMenuInputEvent heavyClick{};
+        heavyClick.hasMousePos = true;
+        heavyClick.mouseX = heavyHit->rect.x + heavyHit->rect.w * 0.5f;
+        heavyClick.mouseY = heavyHit->rect.y + heavyHit->rect.h * 0.5f;
+        heavyClick.mouseClick = true;
+        const auto heavyClickRes = live.handleInput(heavyClick, 1280.0f, 720.0f);
+        pp::require(heavyClickRes.handled && live.currentScreen() == ScreenId::LoadoutStore,
+                    "clicking a locked weapon row must stay on LoadoutStore");
+
+        // Clicking HUNT on LoadoutStore launches directly into Loading (not back to HuntBriefing).
+        const UiDrawList huntDl = live.buildDrawList(1280.0f, 720.0f);
+        const UiHitRegion* huntBtn = huntDl.findHitById("briefing");
+        pp::require(huntBtn != nullptr && huntBtn->enabled,
+                    "LoadoutStore HUNT button hit region must exist and be enabled");
+        LiveMenuInputEvent huntClick{};
+        huntClick.hasMousePos = true;
+        huntClick.mouseX = huntBtn->rect.x + huntBtn->rect.w * 0.5f;
+        huntClick.mouseY = huntBtn->rect.y + huntBtn->rect.h * 0.5f;
+        huntClick.mouseClick = true;
+        const auto huntRes = live.handleInput(huntClick, 1280.0f, 720.0f);
+        pp::require(huntRes.handled && huntRes.launchedHunt &&
+                        live.currentScreen() == ScreenId::Loading,
+                    "clicking HUNT on LoadoutStore must launch directly into Loading");
+
+        // Cancel back to ContractSelect so the following HuntBriefing checks start cleanly.
+        LiveMenuInputEvent cancelEv{};
+        cancelEv.cancel = true;
+        const auto cancelRes = live.handleInput(cancelEv, 1280.0f, 720.0f);
+        pp::require(cancelRes.handled && live.currentScreen() == ScreenId::ContractSelect,
+                    "canceling from Loading must return to ContractSelect");
     }
 
     // 3. HuntBriefing: HUNT / Change Loadout / BACK are separate clickable items
