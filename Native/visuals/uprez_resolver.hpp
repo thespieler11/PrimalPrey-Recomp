@@ -267,7 +267,8 @@ inline std::string normalizeBaseTextureStem(std::string_view relPath) {
 // Infers a TextureVisualCategory hint from the relative directory path so
 // duplicate stems (Blood, Dirt, Water) resolve to the matching folder.
 inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelStem,
-                                                      std::string_view normBaseStem) noexcept {
+                                                      std::string_view normBaseStem,
+                                                      std::string_view rawFileStem = {}) noexcept {
     if (normRelStem.find("2d art/particles/") != std::string_view::npos) {
         return TextureVisualCategory::Particle;
     }
@@ -319,6 +320,12 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
     }
     if (normRelStem.find("models/world models/time portal/") != std::string_view::npos) {
         return TextureVisualCategory::WorldProp;
+    }
+    if (!rawFileStem.empty()) {
+        const TextureVisualCategory rawRouted = resolveTextureVisualRoute(rawFileStem).category;
+        if (rawRouted != TextureVisualCategory::Unknown) {
+            return rawRouted;
+        }
     }
     const TextureVisualCategory routed = resolveTextureVisualRoute(normBaseStem).category;
     if (routed != TextureVisualCategory::Unknown) {
@@ -465,10 +472,16 @@ public:
         }
         const std::string relStem = detail::normalizeRelativeTextureStem(stxOrRelPath);
         const std::string baseStem = detail::normalizeBaseTextureStem(stxOrRelPath);
+        const std::string rawNorm = detail::normalizeSlashesLower(stxOrRelPath);
+        const std::size_t rawSlash = rawNorm.find_last_of('/');
+        const std::string rawFileStem =
+            detail::stripExtensionLower((rawSlash == std::string::npos)
+                                            ? std::string_view(rawNorm)
+                                            : std::string_view(rawNorm).substr(rawSlash + 1u));
         const TextureVisualCategory catHint =
             (preferredCategory != TextureVisualCategory::Unknown)
                 ? preferredCategory
-                : detail::inferCategoryFromRelPath(relStem, baseStem);
+                : detail::inferCategoryFromRelPath(relStem, baseStem, rawFileStem);
 
         auto pickBest = [this](const std::vector<std::size_t>& indices,
                                TextureVisualCategory preferredCat) -> const UprezTextureEntry* {
@@ -611,7 +624,13 @@ private:
             entry.normalizedBaseStem = normBaseStem;
             entry.extension = ext;
             entry.tier = tier;
-            entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem);
+            const std::string rawNorm = detail::normalizeSlashesLower(relStr);
+            const std::size_t rawSlash = rawNorm.find_last_of('/');
+            const std::string rawFileStem =
+                detail::stripExtensionLower((rawSlash == std::string::npos)
+                                                ? std::string_view(rawNorm)
+                                                : std::string_view(rawNorm).substr(rawSlash + 1u));
+            entry.category = detail::inferCategoryFromRelPath(normRelStem, normBaseStem, rawFileStem);
             if (entry.isUprez()) {
                 entry.dimensions = readUprezImageDimensions(entry.path);
             }

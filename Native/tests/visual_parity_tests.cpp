@@ -15081,6 +15081,59 @@ static void testUprezTextureResolverSynthetic() {
                   vRiflePathPick->dimensions.valid && vRiflePathPick->dimensions.width == 512u &&
                   vRiflePathPick->dimensions.height == 512u,
               "uprez models/weapons/v_rifle.stx enforces Weapon category and ignores Particle rifle.png");
+
+        // Flat Topaz embedded directory preserves 4-digit archive prefix disambiguation
+        // for duplicate stems (Blood decal vs particle, Dirt terrain vs particle, Water
+        // particle vs surface) so particles never shadow terrain/decals/water surfaces.
+        const fs::path flatHome = tempRoot / "flat_home";
+        const fs::path flatTopaz = tempRoot / "flat_topaz";
+        writeFakePng(flatTopaz / "0030-Blood.png", 512u, 512u);   // ImpactDecal
+        writeFakePng(flatTopaz / "0047-Blood.png", 2048u, 2048u); // Particle
+        writeFakePng(flatTopaz / "0007-Dirt.png", 512u, 512u);    // Terrain
+        writeFakePng(flatTopaz / "0048-Dirt.png", 2048u, 2048u);  // Particle
+        writeFakePng(flatTopaz / "0054-Water.png", 2048u, 2048u); // Particle
+        writeFakePng(flatTopaz / "0096-water.png", 1024u, 1024u); // WaterSurface
+        UprezTextureIndex flatIdx;
+        flatIdx.buildFromDirectories(flatHome, flatTopaz);
+
+        const UprezTextureEntry* bloodDecalPick = flatIdx.resolve("0030-Blood.stx");
+        check(bloodDecalPick != nullptr &&
+                  bloodDecalPick->category == TextureVisualCategory::ImpactDecal &&
+                  bloodDecalPick->dimensions.width == 512u &&
+                  bloodDecalPick->dimensions.height == 512u,
+              "uprez flat Topaz preserves 0030-Blood as ImpactDecal over larger 0047-Blood Particle");
+        const UprezTextureEntry* bloodParticlePick = flatIdx.resolve("0047-Blood.stx");
+        check(bloodParticlePick != nullptr &&
+                  bloodParticlePick->category == TextureVisualCategory::Particle &&
+                  bloodParticlePick->dimensions.width == 2048u &&
+                  bloodParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0047-Blood as Particle");
+
+        const UprezTextureEntry* dirtTerrainPick = flatIdx.resolve("0007-Dirt.stx");
+        check(dirtTerrainPick != nullptr &&
+                  dirtTerrainPick->category == TextureVisualCategory::Terrain &&
+                  dirtTerrainPick->dimensions.width == 512u &&
+                  dirtTerrainPick->dimensions.height == 512u,
+              "uprez flat Topaz preserves 0007-Dirt as Terrain over larger 0048-Dirt Particle");
+        const UprezTextureEntry* dirtParticlePick = flatIdx.resolve("0048-Dirt.stx");
+        check(dirtParticlePick != nullptr &&
+                  dirtParticlePick->category == TextureVisualCategory::Particle &&
+                  dirtParticlePick->dimensions.width == 2048u &&
+                  dirtParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0048-Dirt as Particle");
+
+        const UprezTextureEntry* waterSurfacePick = flatIdx.resolve("0096-water.stx");
+        check(waterSurfacePick != nullptr &&
+                  waterSurfacePick->category == TextureVisualCategory::WaterSurface &&
+                  waterSurfacePick->dimensions.width == 1024u &&
+                  waterSurfacePick->dimensions.height == 1024u,
+              "uprez flat Topaz preserves 0096-water as WaterSurface over larger 0054-Water Particle");
+        const UprezTextureEntry* waterParticlePick = flatIdx.resolve("0054-Water.stx");
+        check(waterParticlePick != nullptr &&
+                  waterParticlePick->category == TextureVisualCategory::Particle &&
+                  waterParticlePick->dimensions.width == 2048u &&
+                  waterParticlePick->dimensions.height == 2048u,
+              "uprez flat Topaz preserves 0054-Water as Particle");
     }
 
     fs::remove_all(tempRoot, ec);
