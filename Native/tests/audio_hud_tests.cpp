@@ -12796,6 +12796,173 @@ void testHudD3D11OverlayWarp() {
                 "night_vision_overlay", pp::hud::HudOverlayCategory::NightVision,
                 pp::hud::CrosshairBlendMode::Additive, {0.15f, 0.90f, 0.25f, 0.28f}, 1);
 
+            // Merge 7 root-cause guard: ProductionD3D11Submitter must reject unbound DrawBatches
+            // (validateDrawBatch requireBoundTexture=true), even when a valid SRV is supplied,
+            // and accept the exact same batch once batch.texture.bound = true.
+            {
+                D3D11_TEXTURE2D_DESC wDesc{};
+                wDesc.Width = 1u;
+                wDesc.Height = 1u;
+                wDesc.MipLevels = 1u;
+                wDesc.ArraySize = 1u;
+                wDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                wDesc.SampleDesc.Count = 1u;
+                wDesc.Usage = D3D11_USAGE_IMMUTABLE;
+                wDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                const std::uint32_t kWhite = 0xFFFFFFFFu;
+                D3D11_SUBRESOURCE_DATA wData{};
+                wData.pSysMem = &kWhite;
+                wData.SysMemPitch = 4u;
+                pp::d3d11::ComRef<ID3D11Texture2D> wTex;
+                pp::d3d11::ComRef<ID3D11ShaderResourceView> wSrv;
+                const HRESULT wTexHr = device->CreateTexture2D(&wDesc, &wData, wTex.put());
+                const HRESULT wSrvHr = SUCCEEDED(wTexHr)
+                                           ? device->CreateShaderResourceView(wTex.get(), nullptr, wSrv.put())
+                                           : wTexHr;
+                check(SUCCEEDED(wSrvHr) && wSrv.get() != nullptr,
+                      "Create 1x1 SRV for unbound DrawBatch regression check");
+
+                pp::DrawBatch testBatch{};
+                testBatch.source = pp::BatchSourceKind::Custom;
+                testBatch.texture.bound = false;
+                testBatch.world = pp::identityMatrix();
+                testBatch.viewProjection = pp::identityMatrix();
+                testBatch.fog.enabled = false;
+                testBatch.state.depth = pp::DepthMode::Disabled;
+                testBatch.state.cull = pp::CullMode::None;
+                testBatch.state.alpha = pp::AlphaMode::AlphaBlend;
+                testBatch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+                pp::SceneVertex v0{}, v1{}, v2{};
+                v0.position = {-0.2f, -0.2f, 0.0f};
+                v1.position = {0.2f, -0.2f, 0.0f};
+                v2.position = {0.0f, 0.2f, 0.0f};
+                testBatch.vertices = {v0, v1, v2};
+                testBatch.indices = {0u, 1u, 2u};
+                pp::d3d11::OffscreenPassTarget testTarget{};
+                testTarget.colorTarget = rtv640.get();
+                testTarget.viewport.width = static_cast<float>(kW);
+                testTarget.viewport.height = static_cast<float>(kH);
+                testTarget.viewport.minDepth = 0.0f;
+                testTarget.viewport.maxDepth = 1.0f;
+
+                const HRESULT unboundHr = prodSubmitter.submitBatch(
+                    testTarget, testBatch, wSrv.get(), pp::d3d11::BlendMode::Standard);
+                check(unboundHr == E_INVALIDARG,
+                      "ProductionD3D11Submitter rejects DrawBatch with texture.bound=false");
+
+                testBatch.texture.bound = true;
+                const HRESULT boundHr = prodSubmitter.submitBatch(
+                    testTarget, testBatch, wSrv.get(), pp::d3d11::BlendMode::Standard);
+                check(SUCCEEDED(boundHr),
+                      "ProductionD3D11Submitter accepts identical DrawBatch once texture.bound=true");
+            }
+
+            // Verify authentic f_info_14.tga text renders WITHOUT an opaque dark pill backdrop
+            // (both ink pixels changed and untouched (32,64,96) background pixels remain inside box).
+            std::size_t textBoxUnchangedBg = 0u;
+            std::size_t textBoxInkChanged = 0u;
+            {
+                pp::hud::HudOverlayDrawList tdl{};
+                tdl.viewportWidth = static_cast<float>(kW);
+                tdl.viewportHeight = static_cast<float>(kH);
+                pp::hud::HudOverlayQuad tq{};
+                tq.x = 20.0f;
+                tq.y = 430.0f;
+                tq.width = 60.0f;
+                tq.height = 18.0f;
+                tq.ndcMinX = tq.x * (2.0f / static_cast<float>(kW)) - 1.0f;
+                tq.ndcMaxX = (tq.x + tq.width) * (2.0f / static_cast<float>(kW)) - 1.0f;
+                tq.ndcMaxY = 1.0f - tq.y * (2.0f / static_cast<float>(kH));
+                tq.ndcMinY = 1.0f - (tq.y + tq.height) * (2.0f / static_cast<float>(kH));
+                tq.layer = 10;
+                tq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+                tq.category = pp::hud::HudOverlayCategory::HudText;
+                tq.color = {0.95f, 0.98f, 0.90f, 1.0f};
+                tq.spriteTint = tq.color;
+                tq.stem = "hud_time";
+                tq.label = "04:20";
+                tdl.quads.push_back(tq);
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT tHr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), tdl);
+                check(SUCCEEDED(tHr) && overlay.lastTextGlyphQuadCount() > 0u,
+                      "f_info_14.tga hud_time renders glyph quads without dark pill");
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                context->CopyResource(stage640.get(), rt640.get());
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 430u; y < 448u; ++y) {
+                        const std::uint8_t* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+                        for (UINT x = 20u; x < 80u; ++x) {
+                            const std::uint8_t* p = row + static_cast<std::size_t>(x) * 4u;
+                            if (p[0] == kBgU8[0] && p[1] == kBgU8[1] && p[2] == kBgU8[2]) {
+                                ++textBoxUnchangedBg;
+                            } else {
+                                ++textBoxInkChanged;
+                            }
+                        }
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                }
+                check(textBoxInkChanged > 20u && textBoxUnchangedBg > 100u,
+                      "hud_time TGA text leaves background transparent (no dark pill box)");
+            }
+
+            // Verify screens.scr anchor regions (hudcallbox: 0,yb-80,200,yb-60 and
+            // hudtime: 0,yb-50,200,yb-25) visibly render authentic sprites & TGA text on 640x480.
+            std::size_t callboxAnchorChanged = 0u;
+            std::size_t hudtimeAnchorChanged = 0u;
+            {
+                pp::hud::HudConfig scCfg{};
+                scCfg.viewportWidth = static_cast<float>(kW);
+                scCfg.viewportHeight = static_cast<float>(kH);
+                pp::hud::HudSnapshot scSnap{};
+                scSnap.callboxActive = true;
+                scSnap.callboxText = "RADIO CHECK";
+                scSnap.showHudTime = true;
+                scSnap.missionTimeSeconds = 125.0f;
+                const pp::hud::HudLayout scLayout = pp::hud::computeHudLayout(scCfg, scSnap);
+                pp::hud::HudFrameOutput scFrame{};
+                scFrame.baseLayout = scLayout;
+                scFrame.mergedSprites = scLayout.sprites;
+                scFrame.mergedTexts = scLayout.texts;
+                const pp::hud::HudOverlayDrawList scDl = pp::hud::buildHudOverlayDrawList(
+                    scFrame, static_cast<float>(kW), static_cast<float>(kH));
+                context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+                const HRESULT scHr = overlay.draw(
+                    prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), scDl);
+                check(SUCCEEDED(scHr) && overlay.lastSubmittedQuadCount() > 0u,
+                      "screens.scr anchor layout accepted by ProductionD3D11Submitter");
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                context->CopyResource(stage640.get(), rt640.get());
+                if (SUCCEEDED(context->Map(stage640.get(), 0u, D3D11_MAP_READ, 0u, &mapped))) {
+                    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                    for (UINT y = 400u; y < 420u; ++y) { // yb-80..yb-60
+                        const std::uint8_t* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+                        for (UINT x = 0u; x < 200u; ++x) {
+                            const std::uint8_t* p = row + static_cast<std::size_t>(x) * 4u;
+                            if (p[0] != kBgU8[0] || p[1] != kBgU8[1] || p[2] != kBgU8[2]) {
+                                ++callboxAnchorChanged;
+                            }
+                        }
+                    }
+                    for (UINT y = 430u; y < 455u; ++y) { // yb-50..yb-25
+                        const std::uint8_t* row = base + static_cast<std::size_t>(y) * mapped.RowPitch;
+                        for (UINT x = 0u; x < 200u; ++x) {
+                            const std::uint8_t* p = row + static_cast<std::size_t>(x) * 4u;
+                            if (p[0] != kBgU8[0] || p[1] != kBgU8[1] || p[2] != kBgU8[2]) {
+                                ++hudtimeAnchorChanged;
+                            }
+                        }
+                    }
+                    context->Unmap(stage640.get(), 0u);
+                }
+                check(callboxAnchorChanged > 100u,
+                      "screens.scr hudcallbox anchor (0,yb-80,200,yb-60) visibly changed pixels");
+                check(hudtimeAnchorChanged > 20u,
+                      "screens.scr hudtime anchor (0,yb-50,200,yb-25) visibly changed pixels");
+            }
+
             // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
                       overlay.loadedTextureHeight("tsu") > 256u &&
@@ -12878,6 +13045,10 @@ void testHudD3D11OverlayWarp() {
                       << " fontsLoaded=" << overlay.loadedFontCount()
                       << " hurtFlashChanged=" << hurtFlashChanged
                       << " nvgWashChanged=" << nvgWashChanged
+                      << " textBoxInkChanged=" << textBoxInkChanged
+                      << " textBoxUnchangedBg=" << textBoxUnchangedBg
+                      << " callboxAnchorChanged=" << callboxAnchorChanged
+                      << " hudtimeAnchorChanged=" << hudtimeAnchorChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
