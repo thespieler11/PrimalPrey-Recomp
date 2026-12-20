@@ -728,6 +728,7 @@ struct LiveGameApp {
     std::string activeZoneName;
     std::unique_ptr<ZoneMap> zoneMap;
     std::optional<BoundaryFogPolicy> boundaryFog;
+    double zoneInradius = 1.0;
     std::optional<std::vector<std::uint32_t>> visibleTerrainFaces;
     bool realBoundaryLoop = false;
     SceneBatchList terrainScene{};
@@ -815,6 +816,25 @@ struct LiveGameApp {
             realBoundaryLoop = true;
         } else {
             poly = buildMapBoundaryPolygon(*zoneMap);
+        }
+
+        zoneInradius = 1.0;
+        if (poly.size() >= 3u) {
+            double minX = static_cast<double>(poly[0].x);
+            double maxX = static_cast<double>(poly[0].x);
+            double minY = static_cast<double>(poly[0].y);
+            double maxY = static_cast<double>(poly[0].y);
+            for (const auto& pt : poly) {
+                const double px = static_cast<double>(pt.x);
+                const double py = static_cast<double>(pt.y);
+                minX = (std::min)(minX, px);
+                maxX = (std::max)(maxX, px);
+                minY = (std::min)(minY, py);
+                maxY = (std::max)(maxY, py);
+            }
+            const double halfSpanX = 0.5 * (maxX - minX);
+            const double halfSpanY = 0.5 * (maxY - minY);
+            zoneInradius = (std::max)(1.0, (std::min)(halfSpanX, halfSpanY));
         }
 
         boundaryFog.emplace(BoundaryZonePolygon(poly), makeDefaultBoundaryFogConfig(), 20.0f);
@@ -2905,7 +2925,7 @@ struct LiveGameApp {
                     swapChain.width(),
                     swapChain.height(),
                     baseFovDeg,
-                    1.0);
+                    zoneInradius);
                 for (DrawBatch& batch : terrainScene.batches) {
                     batch.viewProjection = view.matrices.viewProjection;
                     if (visualsHook.hasBinding()) {
