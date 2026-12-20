@@ -2387,6 +2387,36 @@ struct GameConfig {
     void setGameProjectilesEnabled(bool enabled) {
         upsertSetInt(script, "game_projectiles", enabled ? 1 : 0, false);
     }
+    std::optional<std::int32_t> resolutionWidth() const {
+        return getLastSetInt(script, "res_width");
+    }
+    void setResolutionWidth(std::int32_t width) {
+        upsertSetInt(script, "res_width", width, false);
+    }
+    std::optional<std::int32_t> resolutionHeight() const {
+        return getLastSetInt(script, "res_height");
+    }
+    void setResolutionHeight(std::int32_t height) {
+        upsertSetInt(script, "res_height", height, false);
+    }
+    std::optional<std::int32_t> masterVolume() const {
+        return getLastSetInt(script, "snd_volume");
+    }
+    void setMasterVolume(std::int32_t volumePercent) {
+        upsertSetInt(script, "snd_volume", volumePercent, false);
+    }
+    std::optional<std::int32_t> mouseSensitivity() const {
+        return getLastSetInt(script, "inp_sensitivity");
+    }
+    void setMouseSensitivity(std::int32_t sensitivityPercent) {
+        upsertSetInt(script, "inp_sensitivity", sensitivityPercent, false);
+    }
+    std::optional<std::int32_t> invertMouseY() const {
+        return getLastSetInt(script, "inp_inverty");
+    }
+    void setInvertMouseY(bool invert) {
+        upsertSetInt(script, "inp_inverty", invert ? 1 : 0, false);
+    }
     std::vector<SetRecord> settings() const {
         return listSetRecords(script);
     }

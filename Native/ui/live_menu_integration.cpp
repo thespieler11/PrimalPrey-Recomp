@@ -499,6 +499,7 @@ LiveMenuIntegration::LiveMenuIntegration(const pp::profile::SandboxProfileStore&
         shell_ = ownedShell_.get();
     }
     workingSettings_ = menu_.loadSettings();
+    applySettingsToShell(workingSettings_);
     syncNavigation();
 }
 
@@ -515,7 +516,11 @@ std::vector<pp::app::MenuNavItem> LiveMenuIntegration::buildNavItemsForCurrentVi
 
     if (settingsOpen_) {
         return {
+            {"resolution", "Resolution", true},
             {"fov_slider", "Field of View", true},
+            {"volume_slider", "Master Volume", true},
+            {"sensitivity_slider", "Mouse Sensitivity", true},
+            {"toggle_inverty", "Invert Mouse Y", true},
             {"toggle_autoreload", "Auto Reload", true},
             {"toggle_hud", "Show HUD", true},
             {"toggle_sound3d", "3D Sound", true},
@@ -832,13 +837,65 @@ bool LiveMenuIntegration::closeSettings(bool applyChanges) {
     return true;
 }
 
+namespace {
+struct ResolutionPreset {
+    int width;
+    int height;
+};
+
+constexpr std::array<ResolutionPreset, 5> kResolutionPresets{{
+    {640, 480},
+    {1280, 720},
+    {1600, 900},
+    {1920, 1080},
+    {2560, 1440},
+}};
+} // namespace
+
 bool LiveMenuIntegration::adjustFov(int deltaDegrees) {
     workingSettings_.fov = clampInt(workingSettings_.fov + deltaDegrees, 60, 120);
     lastStatus_ = "FOV: " + std::to_string(workingSettings_.fov);
     return true;
 }
 
+bool LiveMenuIntegration::cycleResolution(int delta) {
+    int currentIdx = 1; // default 1280x720
+    for (std::size_t i = 0; i < kResolutionPresets.size(); ++i) {
+        if (kResolutionPresets[i].width == workingSettings_.resolutionWidth &&
+            kResolutionPresets[i].height == workingSettings_.resolutionHeight) {
+            currentIdx = static_cast<int>(i);
+            break;
+        }
+    }
+    const int n = static_cast<int>(kResolutionPresets.size());
+    const int nextIdx = ((currentIdx + delta) % n + n) % n;
+    workingSettings_.resolutionWidth = kResolutionPresets[static_cast<std::size_t>(nextIdx)].width;
+    workingSettings_.resolutionHeight = kResolutionPresets[static_cast<std::size_t>(nextIdx)].height;
+    lastStatus_ = "Resolution: " + std::to_string(workingSettings_.resolutionWidth) + "x" +
+                  std::to_string(workingSettings_.resolutionHeight);
+    return true;
+}
+
+bool LiveMenuIntegration::adjustVolume(int deltaPercent) {
+    workingSettings_.masterVolume = clampInt(workingSettings_.masterVolume + deltaPercent, 0, 100);
+    lastStatus_ = "Master Volume: " + std::to_string(workingSettings_.masterVolume) + "%";
+    return true;
+}
+
+bool LiveMenuIntegration::adjustSensitivity(int deltaPercent) {
+    workingSettings_.mouseSensitivity =
+        clampInt(workingSettings_.mouseSensitivity + deltaPercent, 20, 300);
+    lastStatus_ = "Mouse Sensitivity: " + std::to_string(workingSettings_.mouseSensitivity) + "%";
+    return true;
+}
+
 bool LiveMenuIntegration::toggleSetting(std::string_view settingKey) {
+    if (settingKey == "toggle_inverty") {
+        workingSettings_.invertMouseY = !workingSettings_.invertMouseY;
+        lastStatus_ = std::string("Invert Mouse Y: ") +
+                      (workingSettings_.invertMouseY ? "ON" : "OFF");
+        return true;
+    }
     if (settingKey == "toggle_autoreload") {
         workingSettings_.autoReloadEnabled = !workingSettings_.autoReloadEnabled;
         lastStatus_ = std::string("Auto Reload: ") + (workingSettings_.autoReloadEnabled ? "ON" : "OFF");
@@ -880,13 +937,36 @@ bool LiveMenuIntegration::toggleSetting(std::string_view settingKey) {
     return false;
 }
 
+void LiveMenuIntegration::applySettingsToShell(const SettingsSnapshot& s) noexcept {
+    if (shell_ == nullptr) return;
+    auto disp = shell_->display();
+    disp.verticalFovDegrees = static_cast<float>(clampInt(s.fov, 60, 120));
+    if (s.resolutionWidth >= 320 && s.resolutionHeight >= 200) {
+        disp.width = clampInt(s.resolutionWidth, 320, 16384);
+        disp.height = clampInt(s.resolutionHeight, 200, 16384);
+    }
+    shell_->setDisplay(disp);
+
+    const pp::app::SensitivitySettings defaults{};
+    auto sens = shell_->controls().settings();
+    const float scale = static_cast<float>(clampInt(s.mouseSensitivity, 20, 300)) / 100.0f;
+    sens.mouseYawDegPerCount = defaults.mouseYawDegPerCount * scale;
+    sens.mousePitchDegPerCount = defaults.mousePitchDegPerCount * scale;
+    sens.invertMouseY = s.invertMouseY;
+    sens.invertStickY = s.invertMouseY;
+    shell_->controls().setSettings(sens);
+}
+
 bool LiveMenuIntegration::applyWorkingSettings() {
     workingSettings_.fov = clampInt(workingSettings_.fov, 60, 120);
+    workingSettings_.masterVolume = clampInt(workingSettings_.masterVolume, 0, 100);
+    workingSettings_.mouseSensitivity = clampInt(workingSettings_.mouseSensitivity, 20, 300);
+    workingSettings_.resolutionWidth = clampInt(workingSettings_.resolutionWidth, 320, 16384);
+    workingSettings_.resolutionHeight = clampInt(workingSettings_.resolutionHeight, 200, 16384);
     try {
         menu_.saveSettings(workingSettings_);
-        auto disp = shell_->display();
-        disp.verticalFovDegrees = static_cast<float>(workingSettings_.fov);
-        shell_->setDisplay(disp);
+        applySettingsToShell(workingSettings_);
+        ++settingsApplyCount_;
         lastStatus_ = "Settings saved";
         return true;
     } catch (const std::exception& ex) {
@@ -1003,9 +1083,9 @@ pp::FieldRuntime LiveMenuIntegration::startFieldRuntimeHunt(
     pp::FieldRuntimeConfig cfg = cfgOpt.has_value() ? *cfgOpt : pp::FieldRuntimeConfig{};
     lastFieldConfig_ = cfg;
     if (auto desc = menu_.buildLaunchDescriptor()) {
-        auto disp = shell_->display();
-        disp.verticalFovDegrees = static_cast<float>(clampInt(desc->fov, 60, 120));
-        shell_->setDisplay(disp);
+        SettingsSnapshot effective = workingSettings_;
+        effective.fov = desc->fov;
+        applySettingsToShell(effective);
     }
     setLoadProgress(1.0f);
     pp::FieldRuntime runtime = pp::FieldRuntime::create(
@@ -1102,8 +1182,23 @@ LiveMenuStepResult LiveMenuIntegration::activateItem(std::string_view itemId) {
 
     // Settings overlay
     if (settingsOpen_) {
+        if (itemId == "resolution") {
+            out.handled = cycleResolution(1);
+            out.message = lastStatus_;
+            return out;
+        }
         if (itemId == "fov_slider") {
             out.handled = adjustFov(5);
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "volume_slider") {
+            out.handled = adjustVolume(5);
+            out.message = lastStatus_;
+            return out;
+        }
+        if (itemId == "sensitivity_slider") {
+            out.handled = adjustSensitivity(10);
             out.message = lastStatus_;
             return out;
         }
@@ -1425,9 +1520,21 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         return out;
     }
 
-    // Settings slider left/right adjustment.
+    // Settings slider/preset left/right adjustment.
     if (settingsOpen_) {
         const auto* sel = nav_.selectedItem();
+        if (sel != nullptr && sel->id == "resolution") {
+            if (ev.moveLeft) {
+                out.handled = cycleResolution(-1);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (ev.moveRight) {
+                out.handled = cycleResolution(1);
+                out.message = lastStatus_;
+                return out;
+            }
+        }
         if (sel != nullptr && sel->id == "fov_slider") {
             if (ev.moveLeft) {
                 out.handled = adjustFov(-5);
@@ -1441,6 +1548,41 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
             }
             if (std::fabs(ev.sliderDelta) > 1e-4f) {
                 out.handled = adjustFov(static_cast<int>(std::lround(ev.sliderDelta * 60.0f)));
+                out.message = lastStatus_;
+                return out;
+            }
+        }
+        if (sel != nullptr && sel->id == "volume_slider") {
+            if (ev.moveLeft) {
+                out.handled = adjustVolume(-5);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (ev.moveRight) {
+                out.handled = adjustVolume(5);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (std::fabs(ev.sliderDelta) > 1e-4f) {
+                out.handled = adjustVolume(static_cast<int>(std::lround(ev.sliderDelta * 100.0f)));
+                out.message = lastStatus_;
+                return out;
+            }
+        }
+        if (sel != nullptr && sel->id == "sensitivity_slider") {
+            if (ev.moveLeft) {
+                out.handled = adjustSensitivity(-10);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (ev.moveRight) {
+                out.handled = adjustSensitivity(10);
+                out.message = lastStatus_;
+                return out;
+            }
+            if (std::fabs(ev.sliderDelta) > 1e-4f) {
+                out.handled =
+                    adjustSensitivity(static_cast<int>(std::lround(ev.sliderDelta * 280.0f)));
                 out.message = lastStatus_;
                 return out;
             }
@@ -1459,16 +1601,37 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
         if (hit != nullptr && hit->enabled && hit->itemIndex >= 0) {
             hoveredIndex_ = hit->itemIndex;
             navIn.hoveredIndex = hit->itemIndex;
-            if (ev.mouseClick && settingsOpen_ && hit->isSlider && hit->itemId == "fov_slider") {
+            if (ev.mouseClick && settingsOpen_ && hit->isSlider) {
                 nav_.selectIndex(hit->itemIndex);
                 const float t = clampFloat((ev.mouseX - hit->rect.x) /
                                                std::max(hit->rect.w, 1.0f),
                                            0.0f, 1.0f);
-                workingSettings_.fov = clampInt(static_cast<int>(std::lround(60.0f + t * 60.0f)), 60, 120);
-                out.handled = true;
-                out.message = "FOV: " + std::to_string(workingSettings_.fov);
-                lastStatus_ = out.message;
-                return out;
+                if (hit->itemId == "fov_slider") {
+                    workingSettings_.fov =
+                        clampInt(static_cast<int>(std::lround(60.0f + t * 60.0f)), 60, 120);
+                    out.handled = true;
+                    out.message = "FOV: " + std::to_string(workingSettings_.fov);
+                    lastStatus_ = out.message;
+                    return out;
+                }
+                if (hit->itemId == "volume_slider") {
+                    workingSettings_.masterVolume =
+                        clampInt(static_cast<int>(std::lround(t * 100.0f)), 0, 100);
+                    out.handled = true;
+                    out.message = "Master Volume: " +
+                                  std::to_string(workingSettings_.masterVolume) + "%";
+                    lastStatus_ = out.message;
+                    return out;
+                }
+                if (hit->itemId == "sensitivity_slider") {
+                    workingSettings_.mouseSensitivity =
+                        clampInt(static_cast<int>(std::lround(20.0f + t * 280.0f)), 20, 300);
+                    out.handled = true;
+                    out.message = "Mouse Sensitivity: " +
+                                  std::to_string(workingSettings_.mouseSensitivity) + "%";
+                    lastStatus_ = out.message;
+                    return out;
+                }
             }
         } else {
             hoveredIndex_ = -1;
@@ -1492,7 +1655,20 @@ LiveMenuStepResult LiveMenuIntegration::handleInput(const LiveMenuInputEvent& ev
 }
 
 std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const {
+    if (id == "resolution") {
+        return "Resolution: " + std::to_string(workingSettings_.resolutionWidth) + "x" +
+               std::to_string(workingSettings_.resolutionHeight);
+    }
     if (id == "fov_slider") return "Field of View: " + std::to_string(workingSettings_.fov) + " deg";
+    if (id == "volume_slider") {
+        return "Master Volume: " + std::to_string(workingSettings_.masterVolume) + "%";
+    }
+    if (id == "sensitivity_slider") {
+        return "Mouse Sensitivity: " + std::to_string(workingSettings_.mouseSensitivity) + "%";
+    }
+    if (id == "toggle_inverty") {
+        return std::string("Invert Mouse Y: ") + (workingSettings_.invertMouseY ? "ON" : "OFF");
+    }
     if (id == "toggle_autoreload") return std::string("Auto Reload: ") + (workingSettings_.autoReloadEnabled ? "ON" : "OFF");
     if (id == "toggle_hud") return std::string("Show HUD: ") + (workingSettings_.hudEnabled ? "ON" : "OFF");
     if (id == "toggle_sound3d") return std::string("3D Sound: ") + (workingSettings_.sound3DEnabled ? "ON" : "OFF");
@@ -1506,7 +1682,15 @@ std::string LiveMenuIntegration::buildSettingsRowText(std::string_view id) const
 }
 
 std::string LiveMenuIntegration::buildSettingsRowTooltip(std::string_view id) const {
+    if (id == "resolution") return "Cycle display resolution preset (Left/Right or click).";
     if (id == "fov_slider") return "Adjust vertical field of view (60-120 deg).";
+    if (id == "volume_slider") return "Adjust master audio volume (0-100%).";
+    if (id == "sensitivity_slider") return "Adjust mouse look sensitivity (20-300%).";
+    if (id == "toggle_inverty") {
+        return workingSettings_.invertMouseY
+            ? "Vertical mouse/stick look inverted."
+            : "Vertical mouse/stick look normal.";
+    }
     if (id == "toggle_autoreload") {
         return workingSettings_.autoReloadEnabled
             ? "Auto-reload enabled."
@@ -1805,12 +1989,28 @@ void LiveMenuIntegration::emitLoadoutStorePrimitives(UiDrawList& dl) const {
         const bool focused = (nav_.selectedIndex() == navIdx);
         const bool hovered = (hoveredIndex_ == navIdx);
         const UiRect r{40.0f, y, rowW, rowH};
+        bool isWeaponRow = false;
+        for (const auto& w : catalog_.weapons) {
+            if (pp::detail::hunt::iequalsAscii(w.id, row.id)) {
+                isWeaponRow = true;
+                break;
+            }
+        }
+        const UiColor stripColor = isWeaponRow
+            ? (row.selected ? UiColor{216, 178, 92, 255} : UiColor{156, 118, 60, 235})
+            : (row.selected ? UiColor{96, 198, 134, 255} : UiColor{68, 128, 118, 235});
         pushRect(dl, r, resolveItemFill(focused, hovered, row.selected, row.locked),
                  resolveItemBorder(focused, hovered, row.locked),
                  focused, hovered, row.selected, row.locked, row.id, navIdx);
-        pushText(dl, {r.x + 14.0f, r.y + 6.0f, r.w - 240.0f, 18.0f},
+        // Category strip + compact tag badge so Weapon vs Equipment rows scan instantly.
+        pushRect(dl, {r.x + 2.0f, r.y + 2.0f, 6.0f, r.h - 4.0f}, stripColor, stripColor);
+        pushBadge(dl, {r.x + 14.0f, r.y + 11.0f, 48.0f, 24.0f},
+                  isWeaponRow ? "WPN" : "EQP",
+                  isWeaponRow ? UiColor{74, 58, 32, 240} : UiColor{34, 62, 58, 240},
+                  stripColor, row.id);
+        pushText(dl, {r.x + 70.0f, r.y + 6.0f, r.w - 270.0f, 18.0f},
                  row.title, row.locked ? kTextMuted : kTextPrimary, 15.0f, row.id, navIdx);
-        pushText(dl, {r.x + 14.0f, r.y + 26.0f, r.w - 240.0f, 16.0f},
+        pushText(dl, {r.x + 70.0f, r.y + 26.0f, r.w - 270.0f, 16.0f},
                  row.subtitle, kTextSecondary, 12.0f, row.id, navIdx);
         if (!row.badge.empty()) {
             pushBadge(dl, {r.x + r.w - 190.0f, r.y + 11.0f, 174.0f, 26.0f},
@@ -2304,7 +2504,7 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
     pushRect(dl, {0.0f, 0.0f, w, h}, kBgOverlay, kBgOverlay);
 
     const float pw = std::min(560.0f, std::max(280.0f, w - 48.0f));
-    const float ph = std::min(520.0f, std::max(260.0f, h - 76.0f));
+    const float ph = std::min(620.0f, std::max(260.0f, h - 76.0f));
     const float px = (w - pw) * 0.5f;
     const float py = std::max(12.0f, (h - 58.0f - ph) * 0.5f);
     pushRect(dl, {px, py, pw, ph}, kPanelBg, kAccentGold);
@@ -2312,9 +2512,9 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
 
     const auto items = buildNavItemsForCurrentView();
     const float rowStep = items.empty()
-        ? 42.0f
-        : std::min(42.0f, (ph - 72.0f) / static_cast<float>(items.size()));
-    const float rowH = std::max(22.0f, rowStep - 6.0f);
+        ? 40.0f
+        : std::min(40.0f, (ph - 72.0f) / static_cast<float>(items.size()));
+    const float rowH = std::max(20.0f, rowStep - 5.0f);
     for (std::size_t i = 0; i < items.size(); ++i) {
         const int idx = static_cast<int>(i);
         const bool focused = (nav_.selectedIndex() == idx);
@@ -2323,6 +2523,16 @@ void LiveMenuIntegration::emitSettingsPrimitives(UiDrawList& dl) const {
         if (items[i].id == "fov_slider") {
             const float fovNorm = clampFloat(static_cast<float>(workingSettings_.fov - 60) / 60.0f, 0.0f, 1.0f);
             pushSlider(dl, r, fovNorm, kAccentGreen, buildSettingsRowText(items[i].id),
+                       focused, hovered, items[i].id, idx);
+            pushHitRegion(dl, r, items[i].id, idx, true, true);
+        } else if (items[i].id == "volume_slider") {
+            const float volNorm = clampFloat(static_cast<float>(workingSettings_.masterVolume) / 100.0f, 0.0f, 1.0f);
+            pushSlider(dl, r, volNorm, kAccentGold, buildSettingsRowText(items[i].id),
+                       focused, hovered, items[i].id, idx);
+            pushHitRegion(dl, r, items[i].id, idx, true, true);
+        } else if (items[i].id == "sensitivity_slider") {
+            const float sensNorm = clampFloat(static_cast<float>(workingSettings_.mouseSensitivity - 20) / 280.0f, 0.0f, 1.0f);
+            pushSlider(dl, r, sensNorm, kAccentGreen, buildSettingsRowText(items[i].id),
                        focused, hovered, items[i].id, idx);
             pushHitRegion(dl, r, items[i].id, idx, true, true);
         } else {

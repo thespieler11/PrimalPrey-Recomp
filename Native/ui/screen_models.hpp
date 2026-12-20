@@ -1169,6 +1169,12 @@ struct SettingsSnapshot {
     bool leftGunImage = false;
     std::int32_t systemProfile = 0;
     bool gameProjectilesEnabled = true;
+    // Live loop / host settings persisted in sandbox config.cfg.
+    std::int32_t resolutionWidth = 1280;
+    std::int32_t resolutionHeight = 720;
+    std::int32_t masterVolume = 100;     // [0..100] percent
+    std::int32_t mouseSensitivity = 100; // [20..300] percent
+    bool invertMouseY = false;
 };
 
 inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {

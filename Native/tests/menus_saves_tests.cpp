@@ -20715,6 +20715,226 @@ void testBriefingWordWrapAndContractThumbnailsAndNoFlicker() {
     std::filesystem::remove_all(tempRoot, ec);
 }
 
+void testLoadoutHuntSettingsAndPersistenceRoundTrip() {
+    using namespace pp::ui;
+    using pp::require;
+
+    const auto tempRoot =
+        std::filesystem::temp_directory_path() / "pp_loadout_settings_roundtrip_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot, ec);
+
+    const pp::profile::SandboxRoot sandbox = pp::profile::SandboxRoot::fromPath(tempRoot);
+    pp::profile::SandboxProfileStore store(sandbox);
+
+    const pp::MissionScript missions = pp::parseMissionScript(
+        "object Mission\n{\n}\n"
+        "object E1M1:Mission\n{\n"
+        "  set name \"Valley Hunt\"\n"
+        "  set map \"zone1\"\n"
+        "  set episode 1\n"
+        "  set timeofday 10:00\n"
+        "  set pay 450\n"
+        "}\n"
+        "object E1M2:Mission\n{\n"
+        "  set name \"Ridge Hunt\"\n"
+        "  set map \"zone2\"\n"
+        "  set episode 1\n"
+        "  set timeofday 14:00\n"
+        "  set pay 650\n"
+        "}\n");
+    CareerCatalog catalog = CareerCatalog::build(
+        missions, pp::parseProjectileScript(""), pp::parseEquipmentScript(""));
+    {
+        StoreItem rifle;
+        rifle.kind = StoreItem::Kind::Weapon;
+        rifle.id = "Rifle";
+        rifle.displayName = "Starter Rifle";
+        rifle.price = 0;
+        catalog.weapons.push_back(rifle);
+
+        StoreItem shotgun;
+        shotgun.kind = StoreItem::Kind::Weapon;
+        shotgun.id = "Shotgun";
+        shotgun.displayName = "Heavy Shotgun";
+        shotgun.price = 200;
+        catalog.weapons.push_back(shotgun);
+
+        StoreItem binocs;
+        binocs.kind = StoreItem::Kind::Equipment;
+        binocs.id = "Binoculars";
+        binocs.displayName = "Field Binoculars";
+        binocs.price = 100;
+        catalog.equipment.push_back(binocs);
+    }
+
+    LiveMenuIntegration integration(store, catalog);
+    MenusSavesGameLoopHook hook(integration);
+    hook.setAutoRenderD3D11(false);
+
+    pp::GameLoopFrameContext ctx{};
+    ctx.viewportWidth = 1280u;
+    ctx.viewportHeight = 720u;
+    require(hook.onInit(ctx), "hook.onInit succeeded");
+
+    bool settingsCallbackFired = false;
+    SettingsSnapshot callbackSettings{};
+    hook.setSettingsAppliedCallback(
+        [&](const SettingsSnapshot& s, const pp::GameLoopFrameContext&) {
+            settingsCallbackFired = true;
+            callbackSettings = s;
+        });
+
+    // 1. Settings live apply & persistence (resolution, FOV, volume, sensitivity, invert Y)
+    require(integration.openSettings(), "openSettings succeeded");
+    const UiDrawList settingsDl = integration.buildDrawList(1280.0f, 720.0f);
+    require(settingsDl.findHitById("resolution") != nullptr, "resolution hit region exists");
+    require(settingsDl.findHitById("volume_slider") != nullptr, "volume_slider hit region exists");
+    require(settingsDl.findHitById("sensitivity_slider") != nullptr,
+            "sensitivity_slider hit region exists");
+    require(settingsDl.findHitById("toggle_inverty") != nullptr, "toggle_inverty hit region exists");
+
+    require(integration.activateItem("resolution").handled, "cycle resolution");
+    require(integration.workingSettings().resolutionWidth == 1600 &&
+                integration.workingSettings().resolutionHeight == 900,
+            "resolution cycled from 1280x720 to 1600x900");
+    require(integration.adjustVolume(-35), "adjustVolume(-35)");
+    require(integration.workingSettings().masterVolume == 65, "volume is 65");
+    require(integration.adjustSensitivity(50), "adjustSensitivity(+50)");
+    require(integration.workingSettings().mouseSensitivity == 150, "sensitivity is 150");
+    require(integration.activateItem("toggle_inverty").handled, "toggle_inverty");
+    require(integration.workingSettings().invertMouseY, "invertMouseY is true");
+    require(integration.adjustFov(10), "adjustFov(+10)");
+    require(integration.workingSettings().fov == 100, "fov is 100");
+    require(integration.activateItem("apply_settings").settingsApplied, "apply_settings applied");
+
+    pp::FieldTickInput dummyInput{};
+    hook.onBeforeStep(ctx, dummyInput);
+    require(settingsCallbackFired, "onSettingsApplied callback fired");
+    require(callbackSettings.resolutionWidth == 1600 && callbackSettings.resolutionHeight == 900,
+            "callback resolution matched");
+    require(callbackSettings.masterVolume == 65, "callback volume matched");
+    require(callbackSettings.mouseSensitivity == 150, "callback sensitivity matched");
+    require(callbackSettings.invertMouseY, "callback invertMouseY matched");
+    require(integration.shell().display().width == 1600 &&
+                integration.shell().display().height == 900,
+            "AppShell display resolution updated live");
+    require(std::fabs(integration.shell().display().verticalFovDegrees - 100.0f) < 0.01f,
+            "AppShell vertical FOV updated live");
+    require(integration.shell().controls().settings().invertMouseY,
+            "AppShell controls invertMouseY updated live");
+    const pp::app::SensitivitySettings defaultSens{};
+    require(std::fabs(integration.shell().controls().settings().mouseYawDegPerCount -
+                      defaultSens.mouseYawDegPerCount * 1.5f) < 1e-5f,
+            "AppShell mouse sensitivity scaled by 1.5x");
+
+    // 2. Loadout/Store purchase + equip -> WPN/EQP badges -> weapon carries into hunt
+    require(integration.createAndSelectProfile("Tex"), "createAndSelectProfile Tex");
+    auto p = integration.flow().activeProfile().value();
+    p.credits = 500;
+    p.ownedWeapons.insert("Rifle");
+    p.equippedWeaponId = "Rifle";
+    p.equippedWeaponIds = {"Rifle"};
+    pp::profile::saveProfileState(store, p, true);
+    require(integration.selectProfile("Tex"), "reload Tex with starting credits");
+
+    require(integration.openContractSelect(), "openContractSelect");
+    require(integration.selectContract("E1M1"), "selectContract E1M1");
+    require(integration.openLoadoutStore(), "openLoadoutStore");
+
+    const UiDrawList storeDl = integration.buildDrawList(1280.0f, 720.0f);
+    bool foundWpnBadge = false;
+    bool foundEqpBadge = false;
+    for (const auto& prim : storeDl.primitives) {
+        if (prim.kind == UiPrimitiveKind::Badge) {
+            if (prim.text == "WPN") foundWpnBadge = true;
+            if (prim.text == "EQP") foundEqpBadge = true;
+        }
+    }
+    require(foundWpnBadge && foundEqpBadge, "LoadoutStore renders WPN and EQP category badges");
+
+    require(integration.activateItem("Shotgun").handled, "purchase and auto-equip Shotgun");
+    require(hook.activeWeaponId() == "Shotgun",
+            "newly purchased Shotgun auto-equips as active weapon");
+    require(integration.activateItem("Rifle").handled, "equip owned Rifle into second slot");
+    require(integration.activateItem("Binoculars").handled, "purchase and auto-equip Binoculars");
+    const auto weps = hook.equippedWeaponIds();
+    const auto eqs = hook.equippedEquipmentIds();
+    require(weps.size() == 2u, "two equipped weapons carried");
+    require(eqs.size() == 1u && eqs[0] == "Binoculars", "equipped binoculars carried");
+
+    require(integration.openHuntBriefing(), "openHuntBriefing");
+    require(integration.beginHuntLoad(), "beginHuntLoad");
+    hook.onBeforeStep(ctx, dummyInput);
+    require(hook.hasPendingHuntLaunch(), "pending hunt launch captured");
+    const auto launch = hook.consumePendingHuntLaunch();
+    require(launch.has_value(), "consumePendingHuntLaunch returned descriptor");
+    require(launch->first.equippedWeaponIds.size() == 2u,
+            "HuntLaunchDescriptor carries both equipped weapons");
+    require(launch->first.equippedEquipmentIds.size() == 1u &&
+                launch->first.equippedEquipmentIds[0] == "Binoculars",
+            "HuntLaunchDescriptor carries equipped binoculars");
+    require(launch->first.fov == 100, "HuntLaunchDescriptor carries updated FOV");
+
+    // 3. Complete hunt -> PostHuntSummary -> TrophyRoom -> Credits -> fresh reload persistence
+    hook.markHuntStarted();
+    require(integration.isInLiveHunt(), "entered live hunt before completing");
+    TrophyRecord trophy;
+    trophy.species = "Velociraptor";
+    trophy.sex = "Male";
+    trophy.weight = 42;
+    trophy.missionName = "E1M1";
+    trophy.mapName = "zone1";
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "E1M1";
+    outcome.prizeMoney = 450;
+    outcome.elapsedSeconds = 95;
+    outcome.trophy = trophy;
+    const auto finishRes = integration.menu().completeHuntAndSave(outcome, true, "ABCDE");
+    require(finishRes.ok, "completeHuntAndSave succeeded");
+    require(integration.currentScreen() == ScreenId::PostHuntSummary,
+            "routed to PostHuntSummary");
+    require(integration.openTrophyRoom(), "openTrophyRoom succeeded");
+    require(integration.returnToMainMenu(), "returnToMainMenu before Credits");
+    require(integration.openCredits(), "openCredits succeeded");
+
+    // Abandon a second hunt via PauseMenu -> Main Menu and verify state stays clean.
+    require(integration.returnToMainMenu(), "returnToMainMenu");
+    require(integration.openContractSelect(), "openContractSelect again");
+    require(integration.selectContract("E1M1"), "select E1M1 again");
+    require(integration.openHuntBriefing(), "openHuntBriefing again");
+    require(integration.beginHuntLoad(), "beginHuntLoad again");
+    hook.markHuntStarted();
+    require(integration.isInLiveHunt(), "in live hunt");
+    require(integration.openPauseMenu(), "openPauseMenu");
+    require(integration.activateItem("main_menu").returnedToMenu, "abandon hunt to Main Menu");
+    require(integration.currentScreen() == ScreenId::MainMenu, "back on MainMenu");
+
+    // Reload strictly from a fresh SandboxProfileStore instance.
+    pp::profile::SandboxProfileStore freshStore(sandbox);
+    const auto reloadedSettings = pp::profile::toSettingsSnapshot(freshStore.loadConfig());
+    require(reloadedSettings.resolutionWidth == 1600 && reloadedSettings.resolutionHeight == 900,
+            "persisted resolution reloaded");
+    require(reloadedSettings.masterVolume == 65, "persisted masterVolume reloaded");
+    require(reloadedSettings.mouseSensitivity == 150, "persisted mouseSensitivity reloaded");
+    require(reloadedSettings.invertMouseY, "persisted invertMouseY reloaded");
+    require(reloadedSettings.fov == 100, "persisted fov reloaded");
+
+    const auto reloadedProfile = pp::profile::loadProfileState(freshStore, "Tex");
+    require(reloadedProfile.has_value(), "reloaded Tex profile exists");
+    require(reloadedProfile->credits == 500 - 200 - 100 + 450,
+            "credits persisted accurately after purchase + completed hunt + abandoned hunt");
+    require(reloadedProfile->trophies.size() == 1u &&
+                reloadedProfile->trophies[0].species == "Velociraptor",
+            "trophy persisted accurately");
+    require(reloadedProfile->equippedWeaponIds.size() == 2u,
+            "equipped weapons persisted accurately");
+
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -20902,6 +21122,7 @@ int main(int argc, char** argv) {
         testMenusSavesGameLoopHook();
         testMenuD3D11RasterizerAndNavigationPixels();
         testBriefingWordWrapAndContractThumbnailsAndNoFlicker();
+        testLoadoutHuntSettingsAndPersistenceRoundTrip();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

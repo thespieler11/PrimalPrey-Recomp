@@ -217,8 +217,13 @@ public:
     bool openSettings();
     bool closeSettings(bool applyChanges);
     bool adjustFov(int deltaDegrees);
+    bool cycleResolution(int delta);
+    bool adjustVolume(int deltaPercent);
+    bool adjustSensitivity(int deltaPercent);
     bool toggleSetting(std::string_view settingKey);
     bool applyWorkingSettings();
+    void applySettingsToShell(const SettingsSnapshot& s) noexcept;
+    std::uint64_t settingsApplyCount() const noexcept { return settingsApplyCount_; }
     bool openTrophyRoom();
     bool openDinopedia();
     bool openCredits();
@@ -308,6 +313,7 @@ private:
     std::optional<pp::FieldRuntimeConfig> lastFieldConfig_;
     std::optional<TrophyRoomInfoCard> inspectedTrophy_;
     std::optional<DinopediaCard> inspectedSpecies_;
+    std::uint64_t settingsApplyCount_ = 0u;
     std::string lastStatus_;
 };
 

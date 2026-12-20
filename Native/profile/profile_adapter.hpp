@@ -1073,6 +1073,15 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (auto v = cfg.leftGunImage()) s.leftGunImage = (*v != 0);
     if (auto v = cfg.systemProfile()) s.systemProfile = *v;
     if (auto v = cfg.gameProjectilesEnabled()) s.gameProjectilesEnabled = (*v != 0);
+    if (auto v = cfg.resolutionWidth(); v.has_value() && *v >= 320 && *v <= 16384) s.resolutionWidth = *v;
+    if (auto v = cfg.resolutionHeight(); v.has_value() && *v >= 200 && *v <= 16384) s.resolutionHeight = *v;
+    if (auto v = cfg.masterVolume(); v.has_value()) {
+        s.masterVolume = (*v < 0) ? 0 : ((*v > 100) ? 100 : *v);
+    }
+    if (auto v = cfg.mouseSensitivity(); v.has_value()) {
+        s.mouseSensitivity = (*v < 20) ? 20 : ((*v > 300) ? 300 : *v);
+    }
+    if (auto v = cfg.invertMouseY()) s.invertMouseY = (*v != 0);
     return s;
 }
 
@@ -1105,6 +1114,11 @@ inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s
     cfg.setLeftGunImage(s.leftGunImage);
     cfg.setSystemProfile(s.systemProfile);
     cfg.setGameProjectilesEnabled(s.gameProjectilesEnabled);
+    cfg.setResolutionWidth((s.resolutionWidth < 320) ? 320 : ((s.resolutionWidth > 16384) ? 16384 : s.resolutionWidth));
+    cfg.setResolutionHeight((s.resolutionHeight < 200) ? 200 : ((s.resolutionHeight > 16384) ? 16384 : s.resolutionHeight));
+    cfg.setMasterVolume((s.masterVolume < 0) ? 0 : ((s.masterVolume > 100) ? 100 : s.masterVolume));
+    cfg.setMouseSensitivity((s.mouseSensitivity < 20) ? 20 : ((s.mouseSensitivity > 300) ? 300 : s.mouseSensitivity));
+    cfg.setInvertMouseY(s.invertMouseY);
 }
 
 // Result of safely importing an external hunter profile into a sandboxed store.

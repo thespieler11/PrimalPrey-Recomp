@@ -41,6 +41,8 @@ public:
         std::function<void(const HuntLaunchDescriptor&, const pp::FieldRuntimeConfig&)>;
     using HuntCompleteCallback =
         std::function<void(const LiveMenuStepResult&, const pp::GameLoopFrameContext&)>;
+    using SettingsAppliedCallback =
+        std::function<void(const SettingsSnapshot&, const pp::GameLoopFrameContext&)>;
 
     explicit MenusSavesGameLoopHook(LiveMenuIntegration& integration) noexcept
         : integration_(integration) {}
@@ -112,6 +114,7 @@ public:
     void setDrawListCallback(DrawListCallback cb) { onDrawList_ = std::move(cb); }
     void setHuntLaunchCallback(HuntLaunchCallback cb) { onHuntLaunch_ = std::move(cb); }
     void setHuntCompleteCallback(HuntCompleteCallback cb) { onHuntComplete_ = std::move(cb); }
+    void setSettingsAppliedCallback(SettingsAppliedCallback cb) { onSettingsApplied_ = std::move(cb); }
     void setAutoRenderD3D11(bool enabled) noexcept { autoRenderD3D11_ = enabled; }
     bool autoRenderD3D11() const noexcept { return autoRenderD3D11_; }
     bool isRasterizerInitialized() const noexcept {
@@ -128,6 +131,46 @@ public:
     MenuD3D11Rasterizer& menuRasterizer() noexcept { return menuRasterizer_; }
     const MenuD3D11Rasterizer& menuRasterizer() const noexcept { return menuRasterizer_; }
 #endif
+
+    // Active loadout helpers for W1 (Native/main.cpp) so the chosen weapon carries
+    // straight into the live FieldRuntime / weapon model / HUD.
+    std::string activeWeaponId() const {
+        if (pendingLaunchDescriptor_.has_value() && !pendingLaunchDescriptor_->weaponId.empty()) {
+            return pendingLaunchDescriptor_->weaponId;
+        }
+        if (const auto& p = integration_.flow().activeProfile(); p.has_value()) {
+            if (!p->equippedWeaponId.empty()) {
+                return p->equippedWeaponId;
+            }
+            if (!p->equippedWeaponIds.empty()) {
+                return p->equippedWeaponIds.front();
+            }
+        }
+        return {};
+    }
+
+    std::vector<std::string> equippedWeaponIds() const {
+        if (pendingLaunchDescriptor_.has_value() &&
+            !pendingLaunchDescriptor_->equippedWeaponIds.empty()) {
+            return pendingLaunchDescriptor_->equippedWeaponIds;
+        }
+        if (const auto& p = integration_.flow().activeProfile(); p.has_value()) {
+            return p->equippedWeaponIds;
+        }
+        return {};
+    }
+
+    std::vector<std::string> equippedEquipmentIds() const {
+        if (pendingLaunchDescriptor_.has_value() &&
+            !pendingLaunchDescriptor_->equippedEquipmentIds.empty()) {
+            return pendingLaunchDescriptor_->equippedEquipmentIds;
+        }
+        if (const auto& p = integration_.flow().activeProfile(); p.has_value()) {
+            return std::vector<std::string>(p->equippedEquipmentIds.begin(),
+                                            p->equippedEquipmentIds.end());
+        }
+        return {};
+    }
 
     // Launch handoff helpers for W1 (Native/main.cpp).
     bool hasPendingHuntLaunch() const noexcept { return huntLaunchRequested_; }
@@ -207,6 +250,7 @@ public:
         lastRasterDrawCallCount_ = 0u;
         rasterFramesSubmitted_ = 0u;
         lastRasterError_.clear();
+        lastSettingsApplyCount_ = integration_.settingsApplyCount();
 #if defined(_WIN32) && defined(_WIN64)
         if (autoRenderD3D11_ && ctx.d3dDevice != nullptr) {
             rasterizerInitAttempted_ = true;
@@ -321,6 +365,14 @@ public:
                        !integration_.isSettingsOpen() &&
                        !pauseOpenedByInput_) {
                 (void)integration_.resumeHunt();
+            }
+        }
+
+        // Catch Settings applications (queued input or direct applyWorkingSettings()).
+        if (integration_.settingsApplyCount() != lastSettingsApplyCount_) {
+            lastSettingsApplyCount_ = integration_.settingsApplyCount();
+            if (onSettingsApplied_) {
+                onSettingsApplied_(integration_.workingSettings(), ctx);
             }
         }
 
@@ -513,6 +565,7 @@ private:
     bool pauseOpenedByInput_ = false;
     std::uint64_t overlayBuildCount_ = 0u;
     std::uint64_t inputEventsProcessed_ = 0u;
+    std::uint64_t lastSettingsApplyCount_ = 0u;
     bool autoRenderD3D11_ = true;
     bool rasterizerInitAttempted_ = false;
     std::size_t lastRasterDrawCallCount_ = 0u;
@@ -524,6 +577,7 @@ private:
     DrawListCallback onDrawList_;
     HuntLaunchCallback onHuntLaunch_;
     HuntCompleteCallback onHuntComplete_;
+    SettingsAppliedCallback onSettingsApplied_;
 };
 
 } // namespace pp::ui
