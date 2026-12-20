@@ -3027,12 +3027,17 @@ static bool activateLoadoutRowById(LiveGameApp& app,
         menu.currentScreen() != pp::ui::ScreenId::LoadoutStore) {
         return false;
     }
-    auto findFocusedId = [&]() -> std::string {
+    auto findItemIdAtIndex = [&](int navIdx) -> std::string {
         const auto dl = menu.buildDrawList(vw, vh);
         for (const auto& p : dl.primitives) {
             if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                p.focused && p.itemIndex >= 0 && !p.itemId.empty()) {
+                p.itemIndex == navIdx && !p.itemId.empty()) {
                 return p.itemId;
+            }
+        }
+        for (const auto& hr : dl.hitRegions) {
+            if (hr.itemIndex == navIdx && !hr.itemId.empty()) {
+                return hr.itemId;
             }
         }
         return {};
@@ -3062,7 +3067,7 @@ static bool activateLoadoutRowById(LiveGameApp& app,
     }
     // Verify we are strictly on targetItemId before sending confirm so an
     // equip_row click can NEVER activate "back" or "briefing".
-    if (menu.focusedIndex() != targetNavIdx || findFocusedId() != targetItemId) {
+    if (menu.focusedIndex() != targetNavIdx || findItemIdAtIndex(targetNavIdx) != targetItemId) {
         return false;
     }
     const auto profBefore = menu.flow().activeProfile();
@@ -3355,8 +3360,10 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
                 const auto dl = menu->buildDrawList(vw, vh);
                 std::string focusedId;
                 bool focusedIsAction = false;
+                const int focusedIdx = menu->focusedIndex();
                 for (const auto& p : dl.primitives) {
-                    if (p.focused && p.itemIndex >= 0 && !p.itemId.empty()) {
+                    if ((p.focused || (focusedIdx >= 0 && p.itemIndex == focusedIdx)) &&
+                        p.itemIndex >= 0 && !p.itemId.empty()) {
                         focusedId = p.itemId;
                         focusedIsAction =
                             pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId) ||
@@ -3442,9 +3449,11 @@ static bool dispatchMenuKeyDown(LiveGameApp& app, WPARAM wParam) {
             if (mev.confirm && menu->currentScreen() == pp::ui::ScreenId::HuntBriefing) {
                 const auto dl = menu->buildDrawList(vw, vh);
                 std::string focusedBtn;
+                const int focusedIdx = menu->focusedIndex();
                 for (const auto& p : dl.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
-                        p.focused && p.itemIndex >= 0 &&
+                        (p.focused || (focusedIdx >= 0 && p.itemIndex == focusedIdx)) &&
+                        p.itemIndex >= 0 &&
                         pp::authentic::AuthenticUiRenderer::isNavButtonItemId(p.itemId)) {
                         focusedBtn = p.itemId;
                         break;
@@ -4123,6 +4132,41 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                     clickVirt(120.0f, 191.0f);
                     require(menu->currentScreen() == pp::ui::ScreenId::LoadoutStore,
                             "LoadoutStore equip_row 0 click unexpectedly left LoadoutStore");
+                    // Regression check: clicking an unowned affordable weapon row must
+                    // actually reach LiveMenuIntegration::handleInput (not silently fail
+                    // when pushAuthText leaves UiDrawPrimitive::focused == false).
+                    if (const auto profBefore = menu->flow().activeProfile();
+                        profBefore.has_value()) {
+                        const auto& cat = app.menusSavesHook.catalog();
+                        int targetRow = -1;
+                        int visIdx = 0;
+                        int targetPrice = 0;
+                        for (const auto& p : dl.primitives) {
+                            if (p.kind == pp::ui::UiPrimitiveKind::Text &&
+                                p.itemIndex >= 0 && !p.text.empty() &&
+                                pp::authentic::AuthenticUiRenderer::matchesLoadoutTab(
+                                    &cat, p.itemId, 0)) {
+                                if (const auto* w = cat.findWeapon(p.itemId)) {
+                                    const bool owned = (profBefore->ownedWeapons.count(w->id) > 0u);
+                                    if (!owned && w->price > 0 && w->price <= profBefore->credits &&
+                                        profBefore->unlockedEpisode.meets(w->baseEpisode, w->subEpisode)) {
+                                        targetRow = visIdx;
+                                        targetPrice = w->price;
+                                        break;
+                                    }
+                                }
+                                ++visIdx;
+                            }
+                        }
+                        if (targetRow >= 0 && targetRow < 10) {
+                            const int creditsBefore = profBefore->credits;
+                            clickVirt(120.0f, 180.0f + static_cast<float>(targetRow) * 24.0f + 11.0f);
+                            const auto profAfter = menu->flow().activeProfile();
+                            require(profAfter.has_value() &&
+                                        profAfter->credits == creditsBefore - targetPrice,
+                                    "LoadoutStore equip_row click did not purchase/charge credits");
+                        }
+                    }
                 }
             }
             app.stepOneFrame(app.config.fixedDtSeconds);
