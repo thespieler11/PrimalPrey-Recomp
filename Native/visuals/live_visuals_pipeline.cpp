@@ -300,13 +300,17 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         auto& inst = dinoAnims_[actor.actorId];
         inst.transitionedThisFrame = false;
         const bool isNew = (inst.actorId == kInvalidActorId);
+        const bool isDead = (actor.defeated || actor.vitalStatus == ActorVitalStatus::Defeated);
+        const bool wasDead = (inst.lastVitalStatus == ActorVitalStatus::Defeated);
         if (isNew) {
             inst.actorId = actor.actorId;
             inst.speciesKey = actor.speciesName;
             inst.modelStem = resolveDinoModelStem(actor.speciesName);
             inst.modelRoute = resolveModelVisualRoute(inst.modelStem);
             inst.skinStem = resolveSessionDinoSkinStem(
-                sess, actor.speciesName, DinoSkinVariant::Male, DinoSkinPart::Primary);
+                sess, actor.speciesName,
+                isDead ? DinoSkinVariant::Corpse : DinoSkinVariant::Male,
+                DinoSkinPart::Primary);
             if (!inst.skinStem.empty()) {
                 inst.skinRoute = resolveTextureVisualRoute(inst.skinStem);
                 applyUprezToDino(inst, uprezIndex_);
@@ -319,6 +323,16 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
                     inst.hasCustomClipTable = true;
                     inst.machine.setClipTable(&inst.clipTable);
                 }
+            }
+        } else if (isDead != wasDead) {
+            std::string nextSkin = resolveSessionDinoSkinStem(
+                sess, actor.speciesName,
+                isDead ? DinoSkinVariant::Corpse : DinoSkinVariant::Male,
+                DinoSkinPart::Primary);
+            if (!nextSkin.empty() && nextSkin != inst.skinStem) {
+                inst.skinStem = std::move(nextSkin);
+                inst.skinRoute = resolveTextureVisualRoute(inst.skinStem);
+                applyUprezToDino(inst, uprezIndex_);
             }
         }
 
@@ -336,7 +350,7 @@ std::size_t LiveVisualsPipeline::syncFieldActors(
         inst.machine.step(dtSec, animSpeed);
 
         inst.lastBehavior = actor.behavior;
-        inst.lastVitalStatus = actor.vitalStatus;
+        inst.lastVitalStatus = isDead ? ActorVitalStatus::Defeated : actor.vitalStatus;
         inst.lastWorldPos = {actor.position.x, actor.position.y, actor.position.z};
         inst.lastYawRad = actor.yawRadians;
         inst.lastSpeedMps = speed;

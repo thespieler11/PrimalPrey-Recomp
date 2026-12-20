@@ -18445,11 +18445,15 @@ static void testUprezTextureResolverSynthetic() {
         const fs::path pipeHome = tempRoot / "pipe_home";
         const fs::path pipeTopaz = tempRoot / "pipe_topaz";
         touch(pipeHome / "Models/Animals/trex_m_body.stx");
+        touch(pipeHome / "Models/Animals/uta_m_body.stx");
+        touch(pipeHome / "Models/Animals/uta_c_body.stx");
         touch(pipeHome / "Models/Weapons/0273-rifle.stx");
         touch(pipeHome / "Models/Weapons/0276-shotgun.stx");
         touch(pipeHome / "2D Art/Ground Textures/0007-Dirt.stx");
 
         writeFakePng(pipeTopaz / "Models/Animals/trex_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Animals/uta_m_body.png", 2048u, 2048u);
+        writeFakePng(pipeTopaz / "Models/Animals/uta_c_body.png", 1024u, 1024u);
         writeFakePng(pipeTopaz / "Models/Weapons/rifle.png", 1024u, 1024u);
         writeFakeBmp(pipeHome / "Models/Weapons/shotgun.bmp", 1024u, 1024u);
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
@@ -18530,6 +18534,33 @@ static void testUprezTextureResolverSynthetic() {
                   dinoIt->second.uprezSkinDimensions.width == 2048u &&
                   dinoIt->second.uprezSkinDimensions.height == 2048u,
               "LiveVisualsPipeline resolves live T-Rex skin to 2048x2048 Topaz PNG");
+
+        // Utahraptor transitions from male skin (2048x2048) to corpse skin (1024x1024) on death.
+        pp::FieldActorSyncState raptor{};
+        raptor.actorId = 8u;
+        raptor.speciesName = "Utahraptor";
+        raptor.vitalStatus = pp::ActorVitalStatus::Awake;
+        std::vector<pp::FieldActorSyncState> raptorActors{trex, raptor};
+        (void)pipeline.stepFrame(fin, nullptr, &raptorActors);
+        const auto raptorAliveIt = pipeline.dinoAnims().find(8u);
+        check(raptorAliveIt != pipeline.dinoAnims().end() &&
+                  raptorAliveIt->second.skinStem == "uta_m_body" &&
+                  raptorAliveIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  raptorAliveIt->second.uprezSkinDimensions.valid &&
+                  raptorAliveIt->second.uprezSkinDimensions.width == 2048u &&
+                  raptorAliveIt->second.uprezSkinDimensions.height == 2048u,
+              "LiveVisualsPipeline resolves alive Utahraptor to 2048x2048 Topaz male skin");
+        raptorActors[1].vitalStatus = pp::ActorVitalStatus::Defeated;
+        raptorActors[1].defeated = true;
+        (void)pipeline.stepFrame(fin, nullptr, &raptorActors);
+        const auto raptorDeadIt = pipeline.dinoAnims().find(8u);
+        check(raptorDeadIt != pipeline.dinoAnims().end() &&
+                  raptorDeadIt->second.skinStem == "uta_c_body" &&
+                  raptorDeadIt->second.uprezSkinTier == UprezTextureTier::TopazEmbeddedPng &&
+                  raptorDeadIt->second.uprezSkinDimensions.valid &&
+                  raptorDeadIt->second.uprezSkinDimensions.width == 1024u &&
+                  raptorDeadIt->second.uprezSkinDimensions.height == 1024u,
+              "LiveVisualsPipeline refreshes Utahraptor skinStem and uprez to 1024x1024 corpse PNG on death");
 
         fin.weaponKey = "Shotgun";
         const LiveVisualsFrameOutput outShotgun = pipeline.stepFrame(fin, nullptr, &actors);
