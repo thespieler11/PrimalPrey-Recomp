@@ -17664,6 +17664,95 @@ void testAudioHudGameLoopHook() {
                                                       bseChg > 500u && bsePre > 1000u &&
                                                       bsuChg > 500u && bsuPre > 1000u,
                                                   "All 12 Topaz HUD sprites render ink AND alpha-masked sprites preserve transparent background pixels at 1024x768");
+
+                                            // Verify tsu_beam with its actual Additive blend mode preserves dark background pixels
+                                            // while illuminating beam ink, and verify authentic hud_icon_* STX sprites render ink
+                                            // AND preserve transparent background pixels at 1024x768.
+                                            auto checkSpriteAlphaMode = [&](const char* stem,
+                                                                            pp::hud::CrosshairBlendMode mode,
+                                                                            std::uint32_t& outChanged,
+                                                                            std::uint32_t& outPreserved) -> HRESULT {
+                                                outChanged = 0u;
+                                                outPreserved = 0u;
+                                                pp::hud::HudOverlayDrawList singleDl{};
+                                                pp::hud::HudOverlayQuad q{};
+                                                q.category = pp::hud::HudOverlayCategory::Reticle;
+                                                q.stem = stem;
+                                                q.ndcMinX = -0.25f;
+                                                q.ndcMaxX = 0.25f;
+                                                q.ndcMinY = -0.25f;
+                                                q.ndcMaxY = 0.25f;
+                                                q.uvMinX = 0.0f;
+                                                q.uvMinY = 0.0f;
+                                                q.uvMaxX = 1.0f;
+                                                q.uvMaxY = 1.0f;
+                                                q.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.color = {1.0f, 1.0f, 1.0f, 1.0f};
+                                                q.blendMode = mode;
+                                                singleDl.quads.push_back(q);
+                                                warpContext->ClearRenderTargetView(rtvS.get(), cbBgColor);
+                                                const HRESULT hr = cleanHook.overlay().draw(submitter, rtvS.get(), 1024.0f, 768.0f, singleDl);
+                                                if (FAILED(hr)) {
+                                                    return hr;
+                                                }
+                                                warpContext->CopyResource(stS.get(), rtS.get());
+                                                D3D11_MAPPED_SUBRESOURCE mapA{};
+                                                if (SUCCEEDED(warpContext->Map(stS.get(), 0u, D3D11_MAP_READ, 0u, &mapA))) {
+                                                    const auto* srcBytes = static_cast<const std::uint8_t*>(mapA.pData);
+                                                    for (std::uint32_t y = 288u; y < 480u; ++y) {
+                                                        const std::uint8_t* row = srcBytes + static_cast<std::size_t>(y) * mapA.RowPitch;
+                                                        for (std::uint32_t x = 384u; x < 640u; ++x) {
+                                                            const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                            if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                ++outChanged;
+                                                            } else {
+                                                                ++outPreserved;
+                                                            }
+                                                        }
+                                                    }
+                                                    warpContext->Unmap(stS.get(), 0u);
+                                                }
+                                                return S_OK;
+                                            };
+
+                                            std::uint32_t beamAddChg = 0u, beamAddPre = 0u;
+                                            const HRESULT hrBeamAdd = checkSpriteAlphaMode(
+                                                "tsu_beam", pp::hud::CrosshairBlendMode::Additive, beamAddChg, beamAddPre);
+
+                                            const char* kHudIcons[] = {
+                                                "hud_icon_0", "hud_icon_1", "hud_icon_2", "hud_icon_3", "hud_icon_4",
+                                                "hud_icon_5", "hud_icon_6", "hud_icon_7", "hud_icon_8", "hud_icon_9",
+                                                "hud_icon_back", "hud_icon_battery", "hud_icon_bullet",
+                                                "hud_icon_health", "hud_icon_shell", "hud_icon_tranq"
+                                            };
+                                            bool allIconsOk = true;
+                                            std::uint32_t minIconChg = 0xFFFFFFFFu;
+                                            std::uint32_t minIconPre = 0xFFFFFFFFu;
+                                            std::cout << "HUD_ICON_AND_BEAM_ALPHA_1024_PIXEL_CHECK tsuBeamAdd=("
+                                                      << beamAddChg << "," << beamAddPre << ")";
+                                            for (const char* iconStem : kHudIcons) {
+                                                std::uint32_t iChg = 0u, iPre = 0u;
+                                                const HRESULT hrI = checkSpriteAlphaMode(
+                                                    iconStem, pp::hud::CrosshairBlendMode::AlphaBlend, iChg, iPre);
+                                                std::cout << " " << iconStem << "=(" << iChg << "," << iPre << ")";
+                                                const bool isSolidBackdrop = (std::string_view(iconStem) == "hud_icon_back");
+                                                if (isSolidBackdrop) {
+                                                    if (FAILED(hrI) || iChg < 1000u) {
+                                                        allIconsOk = false;
+                                                    }
+                                                } else {
+                                                    minIconChg = std::min(minIconChg, iChg);
+                                                    minIconPre = std::min(minIconPre, iPre);
+                                                    if (FAILED(hrI) || iChg < 100u || iPre < 1000u) {
+                                                        allIconsOk = false;
+                                                    }
+                                                }
+                                            }
+                                            std::cout << "\n";
+                                            check(SUCCEEDED(hrBeamAdd) && beamAddChg > 100u && beamAddPre > 1000u && allIconsOk,
+                                                  "tsu_beam (Additive) preserves dark background, hud_icon_back draws solid backdrop, and 15 hud_icon_* STX sprites render ink + preserve transparent background at 1024x768");
                                         }
                                     }
                                 }
