@@ -7159,6 +7159,265 @@ object WeatherElementRain:WeatherElement
                       "FootprintDecal renders lifted horizontal pixels over ground quad");
             }
         }
+
+        // 18. End-to-end WARP pixel test for:
+        //     - submitLiveVisualsFrame dinoAnims lookup by actorId (Idle vs Attack lunge vs Death slump)
+        //     - resolveFxSrv callback routing (real custom SRV bypasses white-fallback semantic tint)
+        //     - Full-screen NightVision optics overlay submission inside submitLiveVisualsFrame
+        {
+            const float clearBlack[4]{0.0f, 0.0f, 0.0f, 1.0f};
+            VisualMaterialCache m18{};
+            pp::TextureRef t18{};
+            t18.id = 18u;
+            t18.bound = true;
+
+            auto readback18 = [&]() -> std::vector<std::uint8_t> {
+                context->CopyResource(sTex.get(), cTex.get());
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                check(SUCCEEDED(context->Map(sTex.get(), 0u, D3D11_MAP_READ, 0u, &mapped)),
+                      "section 18 WARP staging readback map succeeded");
+                std::vector<std::uint8_t> out(static_cast<std::size_t>(kCW) * kCH * 4u, 0u);
+                const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+                for (UINT y = 0u; y < kCH; ++y) {
+                    std::memcpy(out.data() + static_cast<std::size_t>(y) * kCW * 4u,
+                                base + y * mapped.RowPitch,
+                                static_cast<std::size_t>(kCW) * 4u);
+                }
+                context->Unmap(sTex.get(), 0u);
+                return out;
+            };
+
+            // Create a 2x2 solid green SRV to verify resolveFxSrv and NightVision optics overlay.
+            d3d11::ComRef<ID3D11Texture2D> gTex;
+            d3d11::ComRef<ID3D11ShaderResourceView> gSrv;
+            {
+                const std::uint8_t gPx[16]{
+                    0u, 220u, 40u, 255u,  0u, 220u, 40u, 255u,
+                    0u, 220u, 40u, 255u,  0u, 220u, 40u, 255u,
+                };
+                D3D11_TEXTURE2D_DESC td{};
+                td.Width = 2u;
+                td.Height = 2u;
+                td.MipLevels = 1u;
+                td.ArraySize = 1u;
+                td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                td.SampleDesc.Count = 1u;
+                td.Usage = D3D11_USAGE_IMMUTABLE;
+                td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                D3D11_SUBRESOURCE_DATA sd{};
+                sd.pSysMem = gPx;
+                sd.SysMemPitch = 8u;
+                check(SUCCEEDED(device->CreateTexture2D(&td, &sd, gTex.put())) &&
+                          SUCCEEDED(device->CreateShaderResourceView(gTex.get(), nullptr, gSrv.put())),
+                      "section 18 green SRV creation succeeded");
+            }
+
+            // (a) dinoAnims lookup by actorId (no direct animInstance pointer).
+            {
+                pp::CameraPose dPose{};
+                dPose.eye = pp::Point{0.0f, 1.0f, -4.0f};
+                dPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                dPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams dPersp{};
+                dPersp.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+                dPersp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                dPersp.nearPlane = 0.1f;
+                dPersp.farPlane = 50.0f;
+                const pp::CameraMatrices dCam = pp::buildCameraMatrices(dPose, dPersp);
+
+                pp::DrawBatch dinoBatch{};
+                dinoBatch.source = pp::BatchSourceKind::Custom;
+                dinoBatch.texture = t18;
+                dinoBatch.world = pp::identityMatrix();
+                dinoBatch.viewProjection = dCam.viewProjection;
+                dinoBatch.state.alpha = pp::AlphaMode::Opaque;
+                dinoBatch.state.depth = pp::DepthMode::ReadWrite;
+                dinoBatch.state.cull = pp::CullMode::None;
+                dinoBatch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+                dinoBatch.fog.enabled = false;
+                dinoBatch.vertices = {
+                    pp::SceneVertex{{-0.6f, 0.0f, 0.0f}, 0.0f, 1.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{ 0.6f, 0.0f, 0.0f}, 1.0f, 1.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{ 0.6f, 1.8f, 0.0f}, 1.0f, 0.0f, {230u, 150u, 80u}, 255u},
+                    pp::SceneVertex{{-0.6f, 1.8f, 0.0f}, 0.0f, 0.0f, {230u, 150u, 80u}, 255u},
+                };
+                dinoBatch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+
+                auto renderDinoState = [&](DinoAnimState state, float elapsedSec,
+                                           double& outMeanY, std::size_t& outCount) {
+                    std::unordered_map<std::uint32_t, LiveDinoAnimInstance> animMap;
+                    LiveDinoAnimInstance inst{};
+                    inst.actorId = 42u;
+                    inst.machine.transitionTo(state);
+                    inst.machine.step(elapsedSec, 1.0f);
+                    animMap[42u] = inst;
+
+                    LiveDinoBatchEntry entry{};
+                    entry.batch = &dinoBatch;
+                    entry.textureSrv = whiteSrv.get();
+                    entry.actorId = 42u;
+                    entry.animInstance = nullptr; // force lookup through input.dinoAnims
+                    entry.materialStem = "bark";
+                    std::vector<LiveDinoBatchEntry> entries{entry};
+
+                    LiveVisualsFrameOutput ff{};
+                    ff.celestial.daylightFactor = 1.0f;
+                    ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                    ff.fog.fogStart = 20.0f;
+                    ff.fog.fogEnd = 40.0f;
+                    ff.fog.farClip = 45.0f;
+
+                    LiveVisualsFramePassInput pass{};
+                    pass.frame = &ff;
+                    pass.materials = &m18;
+                    pass.viewProjection = dCam.viewProjection;
+                    pass.dinoBatches = &entries;
+                    pass.dinoAnims = &animMap;
+                    pass.submitCloudPlane = false;
+                    pass.submitOpticsOverlay = false;
+
+                    context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                    context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                    const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                    check(res.succeeded() && res.dinoSubmitted == 1u,
+                          "dinoAnims lookup WARP pass succeeded");
+
+                    const std::vector<std::uint8_t> rgba = readback18();
+                    double sumY = 0.0;
+                    outCount = 0u;
+                    for (UINT y = 0u; y < kCH; ++y) {
+                        for (UINT x = 0u; x < kCW; ++x) {
+                            const std::size_t o = (static_cast<std::size_t>(y) * kCW + x) * 4u;
+                            if (rgba[o + 0u] > 120u &&
+                                static_cast<int>(rgba[o + 0u]) - static_cast<int>(rgba[o + 2u]) > 60) {
+                                sumY += static_cast<double>(y);
+                                ++outCount;
+                            }
+                        }
+                    }
+                    outMeanY = (outCount > 0u) ? (sumY / static_cast<double>(outCount)) : 0.0;
+                };
+
+                double idleY = 0.0, deathY = 0.0;
+                std::size_t idleN = 0u, deathN = 0u;
+                renderDinoState(DinoAnimState::Idle, 0.25f, idleY, idleN);
+                renderDinoState(DinoAnimState::Death, 2.5f, deathY, deathN);
+                check(idleN > 50u && deathN > 50u,
+                      "dinoAnims lookup renders visible idle and death dino pixels");
+                check(deathY > idleY + 2.0,
+                      "dinoAnims Death slump visibly drops dino centroid downward relative to Idle");
+            }
+
+            // (b) resolveFxSrv callback overrides fallback-white semantic tinting.
+            {
+                pp::CameraPose fPose{};
+                fPose.eye = pp::Point{0.0f, 0.0f, -3.0f};
+                fPose.lookDirection = pp::Point{0.0f, 0.0f, 1.0f};
+                fPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                pp::PerspectiveParams fPersp{};
+                fPersp.verticalFovRadians = 50.0f * (3.14159265358979323846f / 180.0f);
+                fPersp.aspectRatio = static_cast<float>(kCW) / static_cast<float>(kCH);
+                fPersp.nearPlane = 0.1f;
+                fPersp.farPlane = 50.0f;
+                const pp::CameraMatrices fCam = pp::buildCameraMatrices(fPose, fPersp);
+
+                TransientVisualFx bloodPart{};
+                bloodPart.kind = TransientFxKind::ImpactParticle;
+                bloodPart.assetStem = "0047-Blood";
+                bloodPart.position = {0.0f, 0.0f, 0.0f};
+                bloodPart.scale = 1.4f;
+                bloodPart.remainingLifeSec = 1.0f;
+                bloodPart.initialLifeSec = 1.0f;
+                std::vector<TransientVisualFx> fxList{bloodPart};
+
+                auto resolveCustomSrv = [](const TransientVisualFx&, void* ctx) noexcept -> ID3D11ShaderResourceView* {
+                    return static_cast<ID3D11ShaderResourceView*>(ctx);
+                };
+
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 1.0f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m18;
+                pass.viewProjection = fCam.viewProjection;
+                pass.cameraRight = {1.0f, 0.0f, 0.0f};
+                pass.cameraUp = {0.0f, 1.0f, 0.0f};
+                pass.transientFx = &fxList;
+                pass.fxSrv = whiteSrv.get();
+                pass.fxSrvIsFallbackWhite = true;
+                pass.fxTexture = t18;
+                pass.resolveFxSrv = resolveCustomSrv;
+                pass.resolveFxSrvContext = gSrv.get();
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = false;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.fxSubmitted == 1u,
+                      "resolveFxSrv custom SRV WARP pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback18();
+                std::size_t greenN = 0u, redN = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 1u] > 100u && rgba[o + 1u] > rgba[o + 0u] + 50u) {
+                        ++greenN;
+                    }
+                    if (rgba[o + 0u] > 100u && rgba[o + 0u] > rgba[o + 1u] + 50u) {
+                        ++redN;
+                    }
+                }
+                check(greenN > 20u && redN == 0u,
+                      "resolveFxSrv real SRV bypasses white-fallback semantic red tint");
+            }
+
+            // (c) Full-screen NightVision optics overlay inside submitLiveVisualsFrame.
+            {
+                LiveVisualsFrameOutput ff{};
+                ff.celestial.daylightFactor = 0.2f;
+                ff.lighting.clearColor = {0.0f, 0.0f, 0.0f};
+                ff.fog.fogStart = 20.0f;
+                ff.fog.fogEnd = 40.0f;
+                ff.fog.farClip = 45.0f;
+                OpticsOverlayDrawDesc nv{};
+                nv.active = true;
+                nv.kind = OpticsOverlayKind::NightVision;
+                nv.opacity01 = 0.65f;
+                ff.viewmodel.opticsOverlay = nv;
+
+                LiveVisualsFramePassInput pass{};
+                pass.frame = &ff;
+                pass.materials = &m18;
+                pass.submitCloudPlane = false;
+                pass.submitOpticsOverlay = true;
+                pass.opticsOverlaySrv = gSrv.get();
+                pass.opticsOverlayTexture = t18;
+                pass.opticsOverlayBlendMode = pp::d3d11::BlendMode::Standard;
+
+                context->ClearRenderTargetView(cRtv.get(), clearBlack);
+                context->ClearDepthStencilView(dDsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0u);
+                const LiveVisualsFramePassResult res = submitLiveVisualsFrame(submitter, cTarget, pass);
+                check(res.succeeded() && res.opticsOverlaySubmitted,
+                      "submitLiveVisualsFrame NightVision optics overlay pass succeeded");
+
+                const std::vector<std::uint8_t> rgba = readback18();
+                std::size_t nvGreen = 0u;
+                for (UINT i = 0u; i < kCW * kCH; ++i) {
+                    const std::size_t o = static_cast<std::size_t>(i) * 4u;
+                    if (rgba[o + 1u] > 80u && rgba[o + 1u] > rgba[o + 0u] + 30u) {
+                        ++nvGreen;
+                    }
+                }
+                check(nvGreen > static_cast<std::size_t>(kCW) * kCH / 2u,
+                      "NightVision optics overlay tints majority of frame green");
+            }
+        }
     }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "EXCEPTION: %s\n", e.what());
