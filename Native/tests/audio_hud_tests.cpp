@@ -15495,6 +15495,154 @@ void testAudioHudGameLoopHook() {
                                               ammoIconChanged > 20u && dgGapX1 > dgGapX0 && digitIconGapChanged == 0u,
                                           "3-digit hud_ammo_digit renders cleanly left of hud_ammo_icon at 640x480");
                                 }
+
+                                // 640x480 pixel check: 10-segment SDECrosshair bar (hud_crosshair_bar_right_*)
+                                // renders cleanly right of reticle_primary with value-driven pixel differences,
+                                // and authentic tsu_blip_* markers render on both radar disc and compass dial.
+                                {
+                                    pp::hud::HudConfig cbCfg{};
+                                    cbCfg.viewportWidth = 640.0f;
+                                    cbCfg.viewportHeight = 480.0f;
+                                    cbCfg.clHud = true;
+                                    cbCfg.showRadarDisc = true;
+                                    cbCfg.clShowWind = true;
+                                    cbCfg.radarRange = 200.0f;
+                                    cbCfg.compassFovDeg = 90.0f;
+
+                                    pp::hud::HudSnapshot snapLow{};
+                                    snapLow.viewerYawDeg = 0.0f;
+                                    snapLow.reticleMode = pp::hud::ReticleMode::Default;
+                                    snapLow.crosshairBarValue = 0.3f;
+                                    snapLow.vitals.health = 100.0f;
+                                    snapLow.vitals.maxHealth = 100.0f;
+                                    snapLow.vitals.stamina = 100.0f;
+                                    snapLow.vitals.maxStamina = 100.0f;
+
+                                    pp::hud::HudSnapshot snapFull = snapLow;
+                                    snapFull.crosshairBarValue = 1.0f;
+                                    pp::hud::RadarBlipInput dinoBlip{};
+                                    dinoBlip.id = "raptor_1";
+                                    dinoBlip.kind = pp::hud::CompassBlipKind::Dino;
+                                    dinoBlip.worldX = 0.0f;
+                                    dinoBlip.worldZ = 100.0f;
+                                    snapFull.blips.push_back(dinoBlip);
+                                    pp::hud::RadarBlipInput goalBlip{};
+                                    goalBlip.id = "evac_1";
+                                    goalBlip.kind = pp::hud::CompassBlipKind::Goal;
+                                    goalBlip.worldX = 80.0f;
+                                    goalBlip.worldZ = 80.0f;
+                                    snapFull.blips.push_back(goalBlip);
+
+                                    const pp::hud::HudLayout layLow = pp::hud::computeHudLayout(cbCfg, snapLow);
+                                    const pp::hud::HudLayout layFull = pp::hud::computeHudLayout(cbCfg, snapFull);
+
+                                    pp::hud::HudRect barRect{1000.0f, 1000.0f, 0.0f, 0.0f};
+                                    float barRight = 0.0f;
+                                    float barBottom = 0.0f;
+                                    std::uint32_t barSegCount = 0u;
+                                    bool foundReticle = false;
+                                    float reticleRight = 0.0f;
+                                    std::uint32_t compassBlipCount = 0u;
+                                    std::uint32_t radarBlipCount = 0u;
+                                    pp::hud::HudRect compassBlipRect{};
+                                    pp::hud::HudRect radarBlipRect{};
+                                    for (const auto& sp : layFull.sprites) {
+                                        if (sp.id == "reticle_primary") {
+                                            foundReticle = true;
+                                            reticleRight = sp.rect.x + sp.rect.w;
+                                        } else if (sp.id.rfind("hud_crosshair_", 0) == 0) {
+                                            ++barSegCount;
+                                            barRect.x = std::min(barRect.x, sp.rect.x);
+                                            barRect.y = std::min(barRect.y, sp.rect.y);
+                                            barRight = std::max(barRight, sp.rect.x + sp.rect.w);
+                                            barBottom = std::max(barBottom, sp.rect.y + sp.rect.h);
+                                        } else if (sp.id == "compass_blip_raptor_1") {
+                                            ++compassBlipCount;
+                                            compassBlipRect = sp.rect;
+                                        } else if (sp.id == "radar_blip_raptor_1") {
+                                            ++radarBlipCount;
+                                            radarBlipRect = sp.rect;
+                                        }
+                                    }
+                                    barRect.w = (barRight > barRect.x) ? (barRight - barRect.x) : 0.0f;
+                                    barRect.h = (barBottom > barRect.y) ? (barBottom - barRect.y) : 0.0f;
+
+                                    pp::hud::HudFrameOutput fLow{};
+                                    fLow.baseLayout = layLow;
+                                    fLow.mergedSprites = layLow.sprites;
+                                    fLow.mergedTexts = layLow.texts;
+                                    const pp::hud::HudOverlayDrawList dlLow =
+                                        pp::hud::buildHudOverlayDrawList(fLow, 640.0f, 480.0f);
+
+                                    pp::hud::HudFrameOutput fFull{};
+                                    fFull.baseLayout = layFull;
+                                    fFull.mergedSprites = layFull.sprites;
+                                    fFull.mergedTexts = layFull.texts;
+                                    const pp::hud::HudOverlayDrawList dlFull =
+                                        pp::hud::buildHudOverlayDrawList(fFull, 640.0f, 480.0f);
+
+                                    auto captureBarRgba = [&](const pp::hud::HudOverlayDrawList& dl,
+                                                              std::vector<std::uint8_t>& outBuf) -> HRESULT {
+                                        warpContext->ClearRenderTargetView(rtvCb.get(), cbBgColor);
+                                        const HRESULT hr =
+                                            cleanHook.overlay().draw(submitter, rtvCb.get(), 640.0f, 480.0f, dl);
+                                        if (FAILED(hr)) return hr;
+                                        warpContext->CopyResource(stageCb.get(), rtCb.get());
+                                        D3D11_MAPPED_SUBRESOURCE m{};
+                                        const HRESULT mhr = warpContext->Map(stageCb.get(), 0u, D3D11_MAP_READ, 0u, &m);
+                                        if (FAILED(mhr)) return mhr;
+                                        outBuf.resize(640u * 480u * 4u);
+                                        for (std::uint32_t y = 0u; y < 480u; ++y) {
+                                            const auto* src = static_cast<const std::uint8_t*>(m.pData) +
+                                                              static_cast<std::size_t>(y) * m.RowPitch;
+                                            std::memcpy(outBuf.data() + static_cast<std::size_t>(y) * 640u * 4u,
+                                                        src, 640u * 4u);
+                                        }
+                                        warpContext->Unmap(stageCb.get(), 0u);
+                                        return S_OK;
+                                    };
+
+                                    std::vector<std::uint8_t> bufLow, bufFull;
+                                    const HRESULT hrLow = captureBarRgba(dlLow, bufLow);
+                                    const HRESULT hrFull = captureBarRgba(dlFull, bufFull);
+
+                                    auto rectDiffCount = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                        if (bufLow.empty() || bufFull.empty()) return 0u;
+                                        const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, r.x));
+                                        const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, r.y));
+                                        const std::uint32_t x1 = std::min(640u, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                        const std::uint32_t y1 = std::min(480u, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                        std::uint32_t diffs = 0u;
+                                        for (std::uint32_t y = y0; y < y1; ++y) {
+                                            for (std::uint32_t x = x0; x < x1; ++x) {
+                                                const std::size_t idx = (static_cast<std::size_t>(y) * 640u + x) * 4u;
+                                                if (bufLow[idx + 0u] != bufFull[idx + 0u] ||
+                                                    bufLow[idx + 1u] != bufFull[idx + 1u] ||
+                                                    bufLow[idx + 2u] != bufFull[idx + 2u]) {
+                                                    ++diffs;
+                                                }
+                                            }
+                                        }
+                                        return diffs;
+                                    };
+
+                                    const std::uint32_t barDiff = rectDiffCount(barRect);
+                                    const std::uint32_t compassBlipDiff = rectDiffCount(compassBlipRect);
+                                    const std::uint32_t radarBlipDiff = rectDiffCount(radarBlipRect);
+                                    const bool barClearOfReticle = foundReticle && (barRect.x > reticleRight + 1.0f);
+
+                                    std::cout << "CROSSHAIR_BAR_BLIPS_640_PIXEL_CHECK segs=" << barSegCount
+                                              << " barDiff=" << barDiff
+                                              << " clearOfReticle=" << (barClearOfReticle ? 1 : 0)
+                                              << " compassBlipDiff=" << compassBlipDiff
+                                              << " radarBlipDiff=" << radarBlipDiff << "\n";
+                                    check(SUCCEEDED(hrLow) && SUCCEEDED(hrFull) && barSegCount == 10u &&
+                                              barClearOfReticle && barDiff > 40u,
+                                          "10-segment hud_crosshair bar renders clear of reticle and updates pixels with value at 640x480");
+                                    check(compassBlipCount == 1u && radarBlipCount == 1u &&
+                                              compassBlipDiff > 10u && radarBlipDiff > 10u,
+                                          "authentic tsu_blip markers render on both compass dial and radar disc at 640x480");
+                                }
                             }
                         }
                     }
