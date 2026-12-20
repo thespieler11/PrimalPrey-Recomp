@@ -12577,7 +12577,37 @@ void testHudD3D11OverlayWarp() {
             check(cChanged > 100u,
                   "Authentic hud_compass strip changed pixels over 640x480 background");
 
-            // Authentic Topaz uprez HUD textures must remain loaded at full resolution (>256px).
+            // Authentic Topaz bar sprite pixel check on 640x480 target.
+            pp::hud::HudOverlayDrawList barOnly{};
+            barOnly.viewportWidth = static_cast<float>(kW);
+            barOnly.viewportHeight = static_cast<float>(kH);
+            pp::hud::HudOverlayQuad bq{};
+            bq.x = 24.0f;
+            bq.y = 400.0f;
+            bq.width = 160.0f;
+            bq.height = 20.0f;
+            bq.ndcMinX = -1.0f + (24.0f / static_cast<float>(kW)) * 2.0f;
+            bq.ndcMaxX = -1.0f + (184.0f / static_cast<float>(kW)) * 2.0f;
+            bq.ndcMinY = 1.0f - (420.0f / static_cast<float>(kH)) * 2.0f;
+            bq.ndcMaxY = 1.0f - (400.0f / static_cast<float>(kH)) * 2.0f;
+            bq.layer = 2;
+            bq.blendMode = pp::hud::CrosshairBlendMode::AlphaBlend;
+            bq.category = pp::hud::HudOverlayCategory::Other;
+            bq.stem = "hud_bar_solid_full";
+            bq.spriteTint = {1.0f, 1.0f, 1.0f, 1.0f};
+            bq.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            barOnly.quads.push_back(bq);
+            context->ClearRenderTargetView(rtv640.get(), kBgFloat);
+            const HRESULT barHr = overlay.draw(
+                prodSubmitter, rtv640.get(), static_cast<float>(kW), static_cast<float>(kH), barOnly);
+            check(SUCCEEDED(barHr) && prodSubmitter.lastError().empty() &&
+                      overlay.lastTexturedQuadCount() == 1u,
+                  "ProductionD3D11Submitter accepted authentic hud_bar_solid_full sprite quad");
+            const std::size_t barChanged = countChangedPixels(kBgU8);
+            check(barChanged > 100u,
+                  "Authentic hud_bar_solid_full sprite changed pixels over 640x480 background");
+
+            // Authentic Topaz uprez HUD textures (all 12) must remain loaded at full resolution (>256px).
             check(overlay.loadedTextureWidth("tsu") > 256u &&
                       overlay.loadedTextureHeight("tsu") > 256u &&
                       overlay.loadedTextureWidth("tsu_beam") > 256u &&
@@ -12587,9 +12617,13 @@ void testHudD3D11OverlayWarp() {
                       overlay.loadedTextureWidth("hud_compass") > 256u &&
                       overlay.loadedTextureWidth("crosshair_green") > 256u &&
                       overlay.loadedTextureWidth("crosshair_red") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_empty") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_full") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_unavailable") > 256u &&
                       overlay.loadedTextureWidth("hud_bar_solid_full") > 256u &&
-                      overlay.loadedTextureWidth("hud_bar_solid_empty") > 256u,
-                  "Authentic Topaz HUD/TSU/compass/crosshair/bar PNGs loaded at full resolution");
+                      overlay.loadedTextureWidth("hud_bar_solid_empty") > 256u &&
+                      overlay.loadedTextureWidth("hud_bar_solid_unavailable") > 256u,
+                  "All 12 authentic Topaz HUD/TSU/compass/crosshair/bar PNGs loaded at full resolution");
 
             check(overlay.loadedTextureWidth("scope") > 4u &&
                       overlay.loadedTextureHeight("scope") > 4u &&
@@ -12619,6 +12653,7 @@ void testHudD3D11OverlayWarp() {
                       << " textChanged=" << tChanged
                       << " radarChanged=" << rChanged
                       << " compassChanged=" << cChanged
+                      << " barChanged=" << barChanged
                       << " tsuDim=" << overlay.loadedTextureWidth("tsu")
                       << "x" << overlay.loadedTextureHeight("tsu")
                       << " tsuMapDim=" << overlay.loadedTextureWidth("tsu_map")
@@ -12627,8 +12662,16 @@ void testHudD3D11OverlayWarp() {
                       << "x" << overlay.loadedTextureHeight("hud_compass")
                       << " crosshairGreenDim=" << overlay.loadedTextureWidth("crosshair_green")
                       << "x" << overlay.loadedTextureHeight("crosshair_green")
+                      << " barEmptyDim=" << overlay.loadedTextureWidth("hud_bar_empty")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_empty")
+                      << " barFullDim=" << overlay.loadedTextureWidth("hud_bar_full")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_full")
+                      << " barUnavailDim=" << overlay.loadedTextureWidth("hud_bar_unavailable")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_unavailable")
                       << " barSolidFullDim=" << overlay.loadedTextureWidth("hud_bar_solid_full")
                       << "x" << overlay.loadedTextureHeight("hud_bar_solid_full")
+                      << " barSolidUnavailDim=" << overlay.loadedTextureWidth("hud_bar_solid_unavailable")
+                      << "x" << overlay.loadedTextureHeight("hud_bar_solid_unavailable")
                       << " scopeDim=" << overlay.loadedTextureWidth("scope")
                       << "x" << overlay.loadedTextureHeight("scope")
                       << " scopeChanged=" << sChanged
