@@ -485,7 +485,7 @@ public:
             if (!wasPaused && sameFrameKeyPressMask != 0ULL) {
                 latchRaw.keyMask &= ~sameFrameKeyPressMask;
             }
-            if (!wasPaused && !sameFrameLeftPress &&
+            if (!sameFrameLeftPress &&
                 controls_.actionHeld(raw, AppAction::PrimaryFire)) {
                 suppressFireUntilRelease_ = true;
             }
@@ -568,6 +568,8 @@ public:
                 ctx.phase = GameLoopPhase::Playing;
             }
             controls_.releaseAll();
+            suppressFireUntilRelease_ =
+                !paused_ && controls_.actionHeld(raw, AppAction::PrimaryFire);
             controls_.syncHeldFromRaw(raw);
             // Suppress menu navigation/cancel/confirm/mouse-click edges on the exact
             // pause-toggle frame so PauseMenu does not immediately consume the same

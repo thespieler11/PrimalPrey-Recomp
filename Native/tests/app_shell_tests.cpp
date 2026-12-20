@@ -35423,6 +35423,78 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_window_msg::kActivate, 1u /* WA_ACTIVE */, 0);
     }
 
+    // 22. Resuming Paused -> Playing while holding LMB (either from clicking
+    //     a pause button like QuickQuitDialog "no" or via Escape) must suppress
+    //     frame-1 gunfire until LMB is released, then allow fresh clicks to fire.
+    {
+        ctx.phase = GameLoopPhase::Paused;
+        ctx.paused = true;
+        ctx.focused = true;
+        hooks.setPaused(true);
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+
+        const CanvasPoint noBtn = vp720.virtualToClient(383.0f, 282.0f);
+        const std::int32_t nx = static_cast<std::int32_t>(std::lround(noBtn.x));
+        const std::int32_t ny = static_cast<std::int32_t>(std::lround(noBtn.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const ScreenButtonRect* noHit = hooks.hitTestCursorOnScreen(AuthenticScreen::QuickQuitDialog);
+        CHECK(noHit != nullptr && noHit->name == "no");
+        CHECK(hooks.lastMenuInput().mouseLeftPressed && hooks.lastMenuInput().mouseLeftDown);
+
+        // External resume Paused -> Playing while LMB is still held.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+        CHECK(!ti.weapon.fireHeld);
+        CHECK(!hooks.lastSnapshot().primaryFire);
+
+        // Releasing and clicking fresh fires normally.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        CHECK(hooks.lastSnapshot().primaryFire);
+
+        // Pause via Escape, then resume via Escape while LMB is held.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(nx, ny));
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.paused() && ctx.phase == GameLoopPhase::Paused);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.paused() && ctx.phase == GameLoopPhase::Playing);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!ti.weapon.fireHeld);
+        CHECK(!hooks.lastSnapshot().primaryFire);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(nx, ny));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ti.weapon.fireHeld);
+        CHECK(hooks.lastSnapshot().primaryFire);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(nx, ny));
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
