@@ -419,9 +419,14 @@ public:
 
         // If external caller changed phase directly, keep paused_ and held-input
         // latches in sync so entering Playing from Menu/Loading/Paused never
-        // leaks a held HUNT click or Escape press into frame-1 gunfire/pause.
+        // leaks a held HUNT click or Escape press into frame-1 gunfire/pause,
+        // and leaving Playing for Menu/Paused never leaks gameplay key edges or
+        // an LMB release into the first frame of the destination screen.
         const GameLoopPhase prevPhase = lastSeenPhase_;
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+            }
             if (paused_ || pauseTogglePending_) {
                 paused_ = false;
                 pauseTogglePending_ = false;
@@ -430,6 +435,10 @@ public:
         } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
             paused_ = true;
             controls_.releaseAll();
+            controls_.syncHeldFromRaw(raw);
+            if (prevPhase == GameLoopPhase::Playing) {
+                suppressMenuEdgesForFrame();
+            }
         } else if (ctx.phase == GameLoopPhase::Playing &&
                    (paused_ || prevPhase != GameLoopPhase::Playing) &&
                    !pauseTogglePending_) {
@@ -518,14 +527,7 @@ public:
             // Escape press, a gameplay WASD/arrow movement key, or a gameplay LMB
             // release that coincided with opening it.
             // Keep prevMenu* latched so held keys do not re-fire next frame.
-            lastMenuInput_.upPressed = false;
-            lastMenuInput_.downPressed = false;
-            lastMenuInput_.leftPressed = false;
-            lastMenuInput_.rightPressed = false;
-            lastMenuInput_.cancelPressed = false;
-            lastMenuInput_.confirmPressed = false;
-            lastMenuInput_.mouseLeftPressed = false;
-            lastMenuInput_.mouseLeftReleased = false;
+            suppressMenuEdgesForFrame();
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
@@ -744,6 +746,17 @@ private:
             }
         }
 #endif
+    }
+
+    void suppressMenuEdgesForFrame() noexcept {
+        lastMenuInput_.upPressed = false;
+        lastMenuInput_.downPressed = false;
+        lastMenuInput_.leftPressed = false;
+        lastMenuInput_.rightPressed = false;
+        lastMenuInput_.cancelPressed = false;
+        lastMenuInput_.confirmPressed = false;
+        lastMenuInput_.mouseLeftPressed = false;
+        lastMenuInput_.mouseLeftReleased = false;
     }
 
     void resetMenuInputState() noexcept {

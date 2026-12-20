@@ -34596,6 +34596,64 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         checkWasd('D', false, false, false, true);
     }
 
+    // 12. External Playing -> Menu and Playing -> Paused phase transitions must
+    //     suppress stale gameplay key edges and LMB release on the transition frame
+    //     while keeping held keys latched for the following frame.
+    {
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(640, 360));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+
+        // Transition externally to Menu while releasing LMB and pressing W/Enter.
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(640, 360));
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+        ctx.phase = GameLoopPhase::Menu;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.isCursorClipped() && !hooks.isCursorHidden());
+        CHECK(!hooks.lastMenuInput().upPressed);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftPressed);
+        CHECK(!hooks.lastMenuInput().mouseLeftReleased);
+        // Held W/Enter remain latched on the next Menu frame.
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().upPressed);
+        CHECK(!hooks.lastMenuInput().confirmPressed);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 'W', 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x0Du /* VK_RETURN */, 0);
+
+        // Repeat for external Playing -> Paused transition.
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 'S', 0);
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        ctx.phase = GameLoopPhase::Paused;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.paused());
+        CHECK(!hooks.isCursorClipped() && !hooks.isCursorHidden());
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(!hooks.lastMenuInput().downPressed);
+        CHECK(!hooks.lastMenuInput().cancelPressed);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 'S', 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
