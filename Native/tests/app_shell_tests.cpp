@@ -34677,6 +34677,43 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
     }
 
+    // 13. External Playing -> Paused and Paused -> Playing transitions with a
+    //     fast same-frame Escape tap must not immediately bounce back.
+    {
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.consumePauseToggle();
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+
+        // External Playing -> Paused with same-frame Escape tap stays Paused.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        ctx.phase = GameLoopPhase::Paused;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Paused);
+        CHECK(hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        CHECK(!hooks.isCursorClipped() && !hooks.isCursorHidden());
+
+        // External Paused -> Playing with same-frame Escape tap stays Playing.
+        hooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        hooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+        ctx.phase = GameLoopPhase::Playing;
+        ctx.paused = false;
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(ctx.phase == GameLoopPhase::Playing);
+        CHECK(!hooks.paused());
+        CHECK(!hooks.consumePauseToggle());
+        CHECK(hooks.isCursorClipped() && hooks.isCursorHidden());
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());

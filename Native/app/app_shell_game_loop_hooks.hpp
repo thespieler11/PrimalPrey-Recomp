@@ -424,6 +424,7 @@ public:
         // and leaving Playing for Menu/Paused never leaks gameplay key edges or
         // an LMB release into the first frame of the destination screen.
         const GameLoopPhase prevPhase = lastSeenPhase_;
+        bool externalPhaseSync = false;
         if (ctx.phase != GameLoopPhase::Playing && ctx.phase != GameLoopPhase::Paused) {
             if (prevPhase == GameLoopPhase::Playing) {
                 suppressMenuEdgesForFrame();
@@ -434,6 +435,7 @@ public:
                 controls_.releaseAll();
             }
         } else if (ctx.phase == GameLoopPhase::Paused && !paused_) {
+            externalPhaseSync = true;
             paused_ = true;
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
@@ -443,6 +445,7 @@ public:
         } else if (ctx.phase == GameLoopPhase::Playing &&
                    (paused_ || prevPhase != GameLoopPhase::Playing) &&
                    !pauseTogglePending_) {
+            externalPhaseSync = true;
             const bool wasPaused = paused_;
             paused_ = false;
             controls_.releaseAll();
@@ -505,6 +508,7 @@ public:
                    (sameFrameKeyPressMask & (1ULL << static_cast<std::uint64_t>(k))) != 0ULL;
         };
         const bool sameFramePauseTap =
+            !externalPhaseSync &&
             (prevPhase == GameLoopPhase::Playing || prevPhase == GameLoopPhase::Paused) &&
             (sameFrameKeyPressMask != 0ULL) &&
             !controls_.actionHeld(raw, AppAction::Pause) &&
