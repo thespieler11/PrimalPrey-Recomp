@@ -2340,11 +2340,6 @@ struct LiveGameApp {
             binocularsActive = false;
             nightVisionActive = false;
             muzzleFlashTimer = 0.0f;
-        } else if (muzzleFlashTimer > 0.0f) {
-            const float decayDt = std::isfinite(rawDtSeconds) && rawDtSeconds > 0.0
-                ? static_cast<float>(std::min(rawDtSeconds, config.maxFrameDtSeconds))
-                : 0.0f;
-            muzzleFlashTimer = std::max(0.0f, muzzleFlashTimer - decayDt);
         }
         auto* activeMenu = menusSavesHook.menu();
         const bool menuOverlayActive =
@@ -2611,6 +2606,15 @@ struct LiveGameApp {
             visualsHook.lastOutput().weaponFiredThisFrame) {
             muzzleFlashTimer = kMuzzleFlashDurationSec;
             audioHudHook.setMuzzleFlashActive(1.0f);
+        } else if (muzzleFlashTimer > 0.0f) {
+            const float decayDt = std::isfinite(rawDtSeconds) && rawDtSeconds > 0.0
+                ? static_cast<float>(std::min(rawDtSeconds, config.maxFrameDtSeconds))
+                : 0.0f;
+            muzzleFlashTimer = std::max(0.0f, muzzleFlashTimer - decayDt);
+            audioHudHook.setMuzzleFlashActive(
+                kMuzzleFlashDurationSec > 0.0f
+                    ? std::clamp(muzzleFlashTimer / kMuzzleFlashDurationSec, 0.0f, 1.0f)
+                    : 0.0f);
         }
 
         if (!huntCompletionRouted &&
