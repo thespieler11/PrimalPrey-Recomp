@@ -15134,6 +15134,36 @@ static void testUprezTextureResolverSynthetic() {
                   waterParticlePick->dimensions.width == 2048u &&
                   waterParticlePick->dimensions.height == 2048u,
               "uprez flat Topaz preserves 0054-Water as Particle");
+
+        // When a flat Topaz directory contains ONLY a Particle PNG (no matching
+        // decal/terrain/water counterpart), flat relStem matching must NOT
+        // cross-match it to a different category.
+        const fs::path flatMissingHome = tempRoot / "flat_missing_home";
+        const fs::path flatMissingTopaz = tempRoot / "flat_missing_topaz";
+        writeFakePng(flatMissingTopaz / "0047-Blood.png", 2048u, 2048u); // Particle only
+        writeFakePng(flatMissingTopaz / "0048-Dirt.png", 2048u, 2048u);  // Particle only
+        writeFakePng(flatMissingTopaz / "0054-Water.png", 2048u, 2048u); // Particle only
+        touch(flatMissingHome / "0030-Blood.stx");
+        touch(flatMissingHome / "0007-Dirt.stx");
+        touch(flatMissingHome / "0096-water.stx");
+        UprezTextureIndex flatMissingIdx;
+        flatMissingIdx.buildFromDirectories(flatMissingHome, flatMissingTopaz);
+
+        const UprezTextureEntry* bloodNoCross = flatMissingIdx.resolve("0030-Blood.stx");
+        check(bloodNoCross != nullptr &&
+                  bloodNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  bloodNoCross->category == TextureVisualCategory::ImpactDecal,
+              "uprez flat Topaz does not cross-match 0047-Blood Particle to 0030-Blood ImpactDecal");
+        const UprezTextureEntry* dirtNoCross = flatMissingIdx.resolve("0007-Dirt.stx");
+        check(dirtNoCross != nullptr &&
+                  dirtNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  dirtNoCross->category == TextureVisualCategory::Terrain,
+              "uprez flat Topaz does not cross-match 0048-Dirt Particle to 0007-Dirt Terrain");
+        const UprezTextureEntry* waterNoCross = flatMissingIdx.resolve("0096-water.stx");
+        check(waterNoCross != nullptr &&
+                  waterNoCross->tier == UprezTextureTier::EmbeddedStxFallback &&
+                  waterNoCross->category == TextureVisualCategory::WaterSurface,
+              "uprez flat Topaz does not cross-match 0054-Water Particle to 0096-water WaterSurface");
     }
 
     fs::remove_all(tempRoot, ec);
