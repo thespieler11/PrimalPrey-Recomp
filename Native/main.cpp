@@ -2709,11 +2709,13 @@ static bool dispatchMenuClick(LiveGameApp& app, float mx, float my) {
             } else if (hitId == "hunt_now" &&
                        (menu->currentScreen() == pp::ui::ScreenId::HuntBriefing ||
                         menu->currentScreen() == pp::ui::ScreenId::LoadoutStore)) {
+                const bool wasLoadoutStore =
+                    (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore);
                 res.launchedHunt = launchHuntFromMenu(*menu);
                 res.handled = res.launchedHunt;
                 res.stateChanged = res.launchedHunt;
                 res.activatedId = "hunt_now";
-                if (menu->currentScreen() == pp::ui::ScreenId::LoadoutStore) {
+                if (wasLoadoutStore) {
                     std::cerr << "[menu] LoadoutStore hunt_now launched="
                               << (res.launchedHunt ? 1 : 0) << "\n";
                 }
