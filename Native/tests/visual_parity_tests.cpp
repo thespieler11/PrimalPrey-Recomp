@@ -3419,6 +3419,191 @@ object WeatherElementRain:WeatherElement
                         check(binocLuma > 100.0 && scopeLuma > 100.0,
                               "submitLiveVisualsFrame Binoculars and WeaponScope overlays render bright pixels");
                     }
+
+                    // 7) Multi-material viewmodelBatches (-X barrel) submitted through
+                    //    submitLiveVisualsFrame points forward/upward toward crosshair (not sideways).
+                    {
+                        auto makeBoxTri = [](float x0, float x1, float halfY, float halfZ,
+                                             std::array<std::uint8_t, 3> rgb) {
+                            pp::DrawBatch b{};
+                            b.source = pp::BatchSourceKind::Custom;
+                            b.texture.bound = true;
+                            b.world = pp::identityMatrix();
+                            b.viewProjection = pp::identityMatrix();
+                            b.state.alpha = AlphaMode::Opaque;
+                            b.state.depth = DepthMode::ReadWrite;
+                            b.state.cull = CullMode::None;
+                            b.state.vertexColor = VertexColorMode::ModulateRgb;
+                            b.vertices = {
+                                pp::SceneVertex{{x0, -halfY, -halfZ}, 0.0f, 0.0f, rgb, 255u},
+                                pp::SceneVertex{{x1, -halfY, -halfZ}, 1.0f, 0.0f, rgb, 255u},
+                                pp::SceneVertex{{x1,  halfY,  halfZ}, 1.0f, 1.0f, rgb, 255u},
+                                pp::SceneVertex{{x0,  halfY,  halfZ}, 0.0f, 1.0f, rgb, 255u},
+                            };
+                            b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+                            return b;
+                        };
+                        // Wide receiver/stock at +X (green), narrow barrel at -X (blue).
+                        pp::DrawBatch stockBatch = makeBoxTri(0.0f, 0.60f, 0.14f, 0.10f, {30u, 220u, 40u});
+                        pp::DrawBatch barrelBatch = makeBoxTri(-0.60f, 0.0f, 0.03f, 0.03f, {40u, 80u, 240u});
+
+                        const ViewmodelBarrelOrientation orient =
+                            inferViewmodelBarrelOrientation({&stockBatch, &barrelBatch}, 0.58f);
+                        check(orient.valid && orient.axis == 0 && orient.sign == -1,
+                              "multi-material shotgun infers -X barrel axis and sign");
+
+                        ViewmodelCameraSpaceParams vp{};
+                        vp.boundsCenter = orient.center;
+                        vp.scale = orient.normScale;
+                        vp.barrelAxis = orient.axis;
+                        vp.barrelSign = orient.sign;
+                        vp.barrelHalfLength = orient.barrelHalfLength;
+                        vp.aiming = false;
+                        vp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        const pp::Matrix vmMvp = buildViewmodelCameraSpaceMvp(vp);
+                        stockBatch.viewProjection = vmMvp;
+                        barrelBatch.viewProjection = vmMvp;
+
+                        std::vector<LiveViewmodelBatchEntry> vmEntries;
+                        LiveViewmodelBatchEntry eStock{};
+                        eStock.batch = &stockBatch;
+                        eStock.textureSrv = whiteSrv.get();
+                        eStock.applyFog = false;
+                        eStock.applyTransform = false;
+                        vmEntries.push_back(eStock);
+                        LiveViewmodelBatchEntry eBarrel{};
+                        eBarrel.batch = &barrelBatch;
+                        eBarrel.textureSrv = whiteSrv.get();
+                        eBarrel.applyFog = false;
+                        eBarrel.applyTransform = false;
+                        vmEntries.push_back(eBarrel);
+
+                        LiveVisualsFrameOutput vf = snowFrame;
+                        vf.submission.celestialDraws.clear();
+                        vf.weatherParticles.clear();
+                        vf.viewmodel.opticsOverlay.reset();
+                        vf.celestial.daylightFactor = 1.0f;
+                        vf.submission.uniforms.weather.lightningFlash = 0.0f;
+
+                        LiveVisualsFramePassInput vi{};
+                        vi.frame = &vf;
+                        vi.materials = &windPipe.session().rig.materials;
+                        vi.viewProjection = vmMvp;
+                        vi.viewmodelBatches = &vmEntries;
+                        vi.viewmodelDepthClearContext = context.get();
+
+                        const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                        context->ClearRenderTargetView(rtv.get(), clearBg);
+                        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                        const LiveVisualsFramePassResult pr =
+                            submitLiveVisualsFrame(submitter, target, vi);
+                        check(pr.succeeded() && pr.viewmodelSubmitted && pr.viewmodelBatchCount == 2u,
+                              "submitLiveVisualsFrame submitted both multi-material viewmodelBatches");
+
+                        context->CopyResource(stagingTex.get(), colorTex.get());
+                        D3D11_MAPPED_SUBRESOURCE fm{};
+                        check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                              "map multi-material viewmodel readback succeeded");
+                        const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                        double stockX = 0.0, stockY = 0.0, stockN = 0.0;
+                        double barrelX = 0.0, barrelY = 0.0, barrelN = 0.0;
+                        for (UINT y = 0u; y < kH; ++y) {
+                            const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                            for (UINT x = 0u; x < kW; ++x) {
+                                const int r = row[x * 4u + 0u];
+                                const int g = row[x * 4u + 1u];
+                                const int b = row[x * 4u + 2u];
+                                if (g > r + 60 && g > b + 60) {
+                                    stockX += static_cast<double>(x);
+                                    stockY += static_cast<double>(y);
+                                    stockN += 1.0;
+                                } else if (b > r + 60 && b > g + 60) {
+                                    barrelX += static_cast<double>(x);
+                                    barrelY += static_cast<double>(y);
+                                    barrelN += 1.0;
+                                }
+                            }
+                        }
+                        context->Unmap(stagingTex.get(), 0u);
+                        const double cx = static_cast<double>(kW) * 0.5;
+                        const double cy = static_cast<double>(kH) * 0.5;
+                        const double sX = stockX / std::max(1.0, stockN);
+                        const double sY = stockY / std::max(1.0, stockN);
+                        const double bX = barrelX / std::max(1.0, barrelN);
+                        const double bY = barrelY / std::max(1.0, barrelN);
+                        const double stockDist = std::hypot(sX - cx, sY - cy);
+                        const double barrelDist = std::hypot(bX - cx, bY - cy);
+                        check(stockN >= 10.0 && barrelN >= 10.0 &&
+                                  bY < sY && barrelDist < stockDist,
+                              "submitLiveVisualsFrame multi-material barrel projects upward/forward toward crosshair");
+                    }
+
+                    // 8) Night lightning flash brightens both water and cloud plane pixels.
+                    {
+                        pp::CameraPose lookUp{};
+                        lookUp.eye = pp::Point{0.0f, 2.0f, 0.0f};
+                        lookUp.lookDirection = pp::Point{0.0f, 0.35f, 1.0f};
+                        lookUp.up = pp::Point{0.0f, 1.0f, 0.0f};
+                        pp::PerspectiveParams pPersp{};
+                        pPersp.verticalFovRadians = 60.0f * (3.14159265358979323846f / 180.0f);
+                        pPersp.aspectRatio = static_cast<float>(kW) / static_cast<float>(kH);
+                        pPersp.nearPlane = 0.25f;
+                        pPersp.farPlane = 200.0f;
+                        const pp::CameraMatrices cloudCam = pp::buildCameraMatrices(lookUp, pPersp);
+
+                        auto measureCloudLuma = [&](float flash) {
+                            LiveVisualsFrameOutput cf = snowFrame;
+                            cf.submission.celestialDraws.clear();
+                            cf.weatherParticles.clear();
+                            cf.viewmodel.opticsOverlay.reset();
+                            cf.celestial.daylightFactor = 0.0f;
+                            cf.submission.uniforms.weather.lightningFlash = flash;
+                            cf.fog.fogStart = 500.0f;
+                            cf.fog.fogEnd = 1000.0f;
+                            cf.fog.farClip = 1000.0f;
+
+                            LiveVisualsFramePassInput ci{};
+                            ci.frame = &cf;
+                            ci.materials = &windPipe.session().rig.materials;
+                            ci.viewProjection = cloudCam.viewProjection;
+                            ci.cameraPos = {0.0f, 2.0f, 0.0f};
+                            ci.submitCloudPlane = true;
+                            ci.cloudSrv = whiteSrv.get();
+                            ci.cloudAltitudeMeters = 20.0f;
+                            ci.cloudHalfExtentMeters = 80.0f;
+
+                            const float clearBg[4]{0.0f, 0.0f, 0.0f, 1.0f};
+                            context->ClearRenderTargetView(rtv.get(), clearBg);
+                            context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+                            const LiveVisualsFramePassResult pr =
+                                submitLiveVisualsFrame(submitter, target, ci);
+                            check(pr.succeeded() && pr.cloudSubmitted,
+                                  "submitLiveVisualsFrame cloud lightning check succeeded");
+
+                            context->CopyResource(stagingTex.get(), colorTex.get());
+                            D3D11_MAPPED_SUBRESOURCE fm{};
+                            check(SUCCEEDED(context->Map(stagingTex.get(), 0u, D3D11_MAP_READ, 0u, &fm)),
+                                  "map cloud lightning readback succeeded");
+                            const auto* bytes = static_cast<const std::uint8_t*>(fm.pData);
+                            double lumaSum = 0.0;
+                            std::size_t n = 0u;
+                            for (UINT y = 4u; y < kH / 2u; ++y) {
+                                const auto* row = bytes + static_cast<std::size_t>(y) * fm.RowPitch;
+                                for (UINT x = kW / 4u; x < (kW * 3u) / 4u; ++x) {
+                                    lumaSum += (static_cast<double>(row[x * 4u + 0u]) +
+                                                static_cast<double>(row[x * 4u + 1u]) +
+                                                static_cast<double>(row[x * 4u + 2u])) / 3.0;
+                                    ++n;
+                                }
+                            }
+                            context->Unmap(stagingTex.get(), 0u);
+                            return lumaSum / static_cast<double>(std::max<std::size_t>(1u, n));
+                        };
+                        const double nightCloud = measureCloudLuma(0.0f);
+                        const double flashCloud = measureCloudLuma(1.0f);
+                        check(flashCloud > nightCloud + 25.0,
+                              "submitLiveVisualsFrame lightning flash brightens night cloud plane pixels");
+                    }
                 }
             }
 
