@@ -1018,6 +1018,8 @@ std::size_t HudD3D11Overlay::loadAuthenticHudAssets(const std::filesystem::path&
     if (!uprezEmbeddedDir.empty()) {
         loadUprezSubdir(uprezEmbeddedDir / "models" / "weapons" / "crosshair", crosshairDir);
         loadUprezSubdir(uprezEmbeddedDir / "models" / "equipment", equipmentDir);
+        // Also scan the root in case callers point directly at a flat Topaz PNG drop.
+        loadUprezSubdir(uprezEmbeddedDir, crosshairDir);
     }
 
     // 4. Load remaining authentic .stx HUD/equipment textures (without overwriting higher-res PNGs).

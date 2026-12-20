@@ -206,7 +206,96 @@ void AudioHudGameLoopHook::onResize(std::uint32_t width, std::uint32_t height) {
     if (width == 0u || height == 0u) {
         return;
     }
-    integration_.setViewportSize(static_cast<float>(width), static_cast<float>(height));
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    integration_.setViewportSize(w, h);
+
+    // Rebuild the cached HUD overlay immediately so paused or sub-step frames
+    // do not stretch the previous viewport's layout onto the resized back
+    // buffer, without replaying one-shot audio cues or stepping timers.
+    if (hasLastFrame_ && integration_.config().emitOverlayDrawList &&
+        (std::fabs(lastFrame_.overlay.viewportWidth - w) > 0.5f ||
+         std::fabs(lastFrame_.overlay.viewportHeight - h) > 0.5f)) {
+        auto& hud = integration_.session().hud();
+        pp::hud::HudFrameOutput resizedFrame = lastFrame_.sessionStep.hudFrame;
+        resizedFrame.mergedSprites.clear();
+        resizedFrame.mergedTexts.clear();
+
+        auto appendSprites = [](std::vector<pp::hud::HudSpriteCommand>& dst,
+                                const std::vector<pp::hud::HudSpriteCommand>& src) {
+            dst.insert(dst.end(), src.begin(), src.end());
+        };
+        auto appendTexts = [](std::vector<pp::hud::HudTextCommand>& dst,
+                              const std::vector<pp::hud::HudTextCommand>& src) {
+            dst.insert(dst.end(), src.begin(), src.end());
+        };
+
+        resizedFrame.baseLayout = pp::hud::computeHudLayout(hud.config(), lastFrame_.snapshot);
+        appendSprites(resizedFrame.mergedSprites, resizedFrame.baseLayout.sprites);
+        appendTexts(resizedFrame.mergedTexts, resizedFrame.baseLayout.texts);
+
+        if (hud.optics().mode() != pp::hud::OpticsMode::None) {
+            resizedFrame.opticsLayout = hud.optics().buildOverlayLayout(
+                w, h, hud.smallFont().fallbackMetrics());
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.opticsLayout.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.opticsLayout.texts);
+        } else {
+            resizedFrame.opticsLayout = {};
+        }
+
+        if (hud.callBox().isEquipped()) {
+            resizedFrame.callBoxLayout = hud.callBox().buildLayout(
+                hud.config(), resizedFrame.baseLayout.anchors);
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.callBoxLayout.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.callBoxLayout.texts);
+        } else {
+            resizedFrame.callBoxLayout = {};
+        }
+
+        if (!resizedFrame.tsuKeyLegend.sprites.empty() ||
+            !resizedFrame.tsuKeyLegend.texts.empty()) {
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.tsuKeyLegend.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.tsuKeyLegend.texts);
+        }
+
+        if (resizedFrame.hasDialogPanel) {
+            const float newPanelX = (w - resizedFrame.dialogPanel.bounds.w) * 0.5f;
+            const float newPanelY = (h - resizedFrame.dialogPanel.bounds.h) * 0.5f;
+            const float dx = newPanelX - resizedFrame.dialogPanel.bounds.x;
+            const float dy = newPanelY - resizedFrame.dialogPanel.bounds.y;
+            if (std::fabs(dx) > 0.5f || std::fabs(dy) > 0.5f) {
+                resizedFrame.dialogPanel.bounds.x = newPanelX;
+                resizedFrame.dialogPanel.bounds.y = newPanelY;
+                for (auto& spr : resizedFrame.dialogPanel.sprites) {
+                    spr.rect.x += dx;
+                    spr.rect.y += dy;
+                }
+                for (auto& txt : resizedFrame.dialogPanel.texts) {
+                    txt.x += dx;
+                    txt.y += dy;
+                }
+            }
+            appendSprites(resizedFrame.mergedSprites, resizedFrame.dialogPanel.sprites);
+            appendTexts(resizedFrame.mergedTexts, resizedFrame.dialogPanel.texts);
+        }
+
+        pp::hud::sortHudSpritesByLayer(resizedFrame.mergedSprites);
+
+        const float hurtAlpha = lastFrame_.hurtFlashActive
+                                    ? lastFrame_.sessionStep.hurtFlashAlpha
+                                    : 0.0f;
+        lastFrame_.sessionStep.hudFrame = resizedFrame;
+        lastFrame_.overlay = pp::hud::buildHudOverlayDrawList(
+            resizedFrame,
+            w,
+            h,
+            lastFrame_.nightVisionActive,
+            hurtAlpha,
+            lastFrame_.sessionStep.hasHurtFlashOverlay
+                ? &lastFrame_.sessionStep.hurtFlashOverlay
+                : nullptr,
+            integration_.config().overlayOptions);
+    }
 }
 
 void AudioHudGameLoopHook::onAfterStep(const pp::GameLoopFrameContext& ctx) {
@@ -290,6 +379,14 @@ void AudioHudGameLoopHook::onRenderOverlay(const pp::GameLoopFrameContext& ctx) 
         ctx.viewportWidth == 0u ||
         ctx.viewportHeight == 0u) {
         return;
+    }
+
+    // If the render target viewport changed without an explicit onResize call,
+    // rebuild the cached overlay for the live target dimensions before drawing.
+    if (integration_.config().emitOverlayDrawList &&
+        (std::fabs(lastFrame_.overlay.viewportWidth - static_cast<float>(ctx.viewportWidth)) > 0.5f ||
+         std::fabs(lastFrame_.overlay.viewportHeight - static_cast<float>(ctx.viewportHeight)) > 0.5f)) {
+        onResize(ctx.viewportWidth, ctx.viewportHeight);
     }
 
     auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
