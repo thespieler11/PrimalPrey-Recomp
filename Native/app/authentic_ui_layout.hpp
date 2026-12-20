@@ -401,6 +401,7 @@ inline bool parseUncompressedBmpToRgba(const std::uint8_t* data,
             if (bpp == 8u) {
                 const std::size_t idx = srcRow[x];
                 if (idx >= paletteEntries) {
+                    out = RgbaBitmap{};
                     return false;
                 }
                 b = palette[idx * 4u + 0u];

@@ -42340,6 +42340,40 @@ static void testMenu1280x960And720HeldHuntLmbSysKeyIsolationAndCursor() {
 
     const RgbaBitmap scaled20 = scaleRgbaBitmapNearest(parsed, 2.0f);
     CHECK(scaled20.width == 22 && scaled20.height == 38);
+
+    // Out-of-range 8-bit palette index must fail cleanly and clear output bitmap.
+    {
+        const std::size_t palOffset = 54u;
+        const std::size_t palEntries = 2u;
+        const std::size_t pixOffset = palOffset + palEntries * 4u;
+        const std::size_t palBmpSize = pixOffset + 4u; // 1x1 8bpp row padded to 4 bytes
+        std::vector<std::uint8_t> badPalBmp(palBmpSize, 0u);
+        auto w16 = [&](std::size_t off, std::uint16_t v) {
+            badPalBmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+            badPalBmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+        };
+        auto w32 = [&](std::size_t off, std::uint32_t v) {
+            badPalBmp[off + 0] = static_cast<std::uint8_t>(v & 0xFFu);
+            badPalBmp[off + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+            badPalBmp[off + 2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+            badPalBmp[off + 3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+        };
+        badPalBmp[0] = 'B';
+        badPalBmp[1] = 'M';
+        w32(2, static_cast<std::uint32_t>(palBmpSize));
+        w32(10, static_cast<std::uint32_t>(pixOffset));
+        w32(14, 40u);
+        w32(18, 1u);
+        w32(22, 1u);
+        w16(26, 1u);
+        w16(28, 8u);
+        w32(34, 4u);
+        w32(46, static_cast<std::uint32_t>(palEntries));
+        badPalBmp[pixOffset] = 5u; // out of range (>= 2)
+        RgbaBitmap badOut = parsed;
+        CHECK(!parseUncompressedBmpToRgba(badPalBmp.data(), badPalBmp.size(), badOut, BmpColorKey::Magenta));
+        CHECK(!badOut.valid() && badOut.width == 0 && badOut.height == 0 && badOut.rgba.empty());
+    }
     std::vector<std::uint8_t> premul(static_cast<std::size_t>(scaled20.width) *
                                          static_cast<std::size_t>(scaled20.height) * 4u,
                                      0xCCu);
