@@ -145,22 +145,28 @@ public:
         }
 
         case win32_msg::kLButtonDown:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Left, true);
             pendingLeftPress_ = true;
             return true;
         case win32_msg::kLButtonUp:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Left, false);
             return true;
         case win32_msg::kRButtonDown:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Right, true);
             return true;
         case win32_msg::kRButtonUp:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Right, false);
             return true;
         case win32_msg::kMButtonDown:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Middle, true);
             return true;
         case win32_msg::kMButtonUp:
+            updateCursorPosFromButtonLParam(lParam);
             state_.setMouse(AppMouseBtn::Middle, false);
             return true;
 
@@ -204,6 +210,9 @@ public:
             lastCursorX_ = x;
             lastCursorY_ = y;
             hasLastCursor_ = true;
+            cursorPosX_ = x;
+            cursorPosY_ = y;
+            hasCursorPos_ = true;
             return true;
         }
 
@@ -291,6 +300,7 @@ public:
     // Resets cursor-delta anchor (call after SetCursorPos recentering).
     void resetCursorAnchor() noexcept {
         hasLastCursor_ = false;
+        hasCursorPos_ = false;
     }
 
     // Clears mouse buttons, accumulated mouse/wheel deltas, and cursor anchor
@@ -305,6 +315,7 @@ public:
         pendingLeftPress_ = false;
         lastConsumedLeftPress_ = false;
         hasLastCursor_ = false;
+        hasCursorPos_ = false;
     }
 
     // Clears held keys, buttons, and accumulated deltas (focus lost / reset).
@@ -320,10 +331,11 @@ public:
         return wheelDeltaAccum_;
     }
 
-    // Latest client-area cursor coordinates from WM_MOUSEMOVE (for menu hit-testing).
-    bool hasCursorPos() const noexcept { return hasLastCursor_; }
-    std::int32_t cursorX() const noexcept { return static_cast<std::int32_t>(lastCursorX_); }
-    std::int32_t cursorY() const noexcept { return static_cast<std::int32_t>(lastCursorY_); }
+    // Latest client-area cursor coordinates from WM_MOUSEMOVE or mouse button
+    // messages (for menu hit-testing).
+    bool hasCursorPos() const noexcept { return hasCursorPos_; }
+    std::int32_t cursorX() const noexcept { return static_cast<std::int32_t>(cursorPosX_); }
+    std::int32_t cursorY() const noexcept { return static_cast<std::int32_t>(cursorPosY_); }
 
     // True if WM_LBUTTONDOWN was observed during the most recently consumed frame,
     // including fast same-frame clicks where WM_LBUTTONUP arrived before polling.
@@ -353,6 +365,21 @@ public:
     }
 
 private:
+    void updateCursorPosFromButtonLParam(std::intptr_t lParam) noexcept {
+        // Seed or update menu hit-test cursor coordinates from mouse-button
+        // lParam WITHOUT disturbing the WM_MOUSEMOVE relative-delta anchor, so
+        // clicks arriving immediately after WM_SIZE/WM_SETFOCUS/WM_CAPTURECHANGED
+        // still hit-test authentic menu rects and never inject a jump delta.
+        // Preserve a prior WM_MOUSEMOVE position when synthetic tests pass lParam==0.
+        if (!hasCursorPos_ || lParam != 0) {
+            cursorPosX_ = static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(lParam) & 0xFFFFu);
+            cursorPosY_ = static_cast<std::int16_t>(
+                (static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
+            hasCursorPos_ = true;
+        }
+    }
+
     RawFrameInput state_{};
     float rawMouseScale_ = 1.0f;
     std::int32_t wheelDeltaAccum_ = 0;
@@ -360,6 +387,9 @@ private:
     std::int16_t lastCursorX_ = 0;
     std::int16_t lastCursorY_ = 0;
     bool hasLastCursor_ = false;
+    std::int16_t cursorPosX_ = 0;
+    std::int16_t cursorPosY_ = 0;
+    bool hasCursorPos_ = false;
     bool rawMousePreferred_ = false;
     bool pendingLeftPress_ = false;
     bool lastConsumedLeftPress_ = false;

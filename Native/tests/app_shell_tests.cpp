@@ -34296,6 +34296,65 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         CHECK(!hooks.consumePauseToggle());
     }
 
+    // 8. Click arriving immediately after WM_SETFOCUS / WM_SIZE with no preceding
+    //    WM_MOUSEMOVE must still carry exact client & virtual coordinates from
+    //    WM_LBUTTONDOWN lParam for authentic screens.scr hit-testing, while a
+    //    synthetic lParam==0 click preserves a prior WM_MOUSEMOVE position.
+    {
+        ctx.phase = GameLoopPhase::Menu;
+        ctx.paused = false;
+        hooks.setPaused(false);
+        hooks.onResize(1280u, 720u);
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 720u;
+        hooks.routeWindowMessage(win32_msg::kSetFocus, 0, 0);
+        CHECK(!hooks.hasCursorPos());
+
+        const CanvasPoint hunt720 = vp720.virtualToClient(320.0f, 206.0f);
+        const std::int32_t cx720 = static_cast<std::int32_t>(std::lround(hunt720.x));
+        const std::int32_t cy720 = static_cast<std::int32_t>(std::lround(hunt720.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx720, cy720));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx720, cy720));
+        FieldTickInput ti{};
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        const MenuInputSnapshot& mi = hooks.lastMenuInput();
+        CHECK(mi.hasCursorPos && mi.cursorInsideCanvas);
+        CHECK(mi.mouseLeftPressed && mi.mouseLeftReleased);
+        CHECK(approxEq(mi.virtualCursorX, 320.0f, 1.0f));
+        CHECK(approxEq(mi.virtualCursorY, 206.0f, 1.0f));
+        const ScreenButtonRect* hit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit != nullptr && hit->id == 500 && hit->name == "hunt");
+
+        // After WM_MOUSEMOVE, a synthetic WM_LBUTTONDOWN with lParam==0 preserves it.
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, 0);
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().cursorX == cx720 && hooks.lastMenuInput().cursorY == cy720);
+        const ScreenButtonRect* preservedHit = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(preservedHit != nullptr && preservedHit->id == 500);
+
+        // Repeat after WM_SIZE to 1280x960 (anchor reset on resize).
+        hooks.routeWindowMessage(win32_window_msg::kSize, win32_window_msg::kSizeRestored,
+                                 packClientPos(1280, 960));
+        ctx.viewportWidth = 1280u;
+        ctx.viewportHeight = 960u;
+        CHECK(!hooks.hasCursorPos());
+        const CanvasPoint hunt960 = vp960.virtualToClient(320.0f, 206.0f);
+        const std::int32_t cx960 = static_cast<std::int32_t>(std::lround(hunt960.x));
+        const std::int32_t cy960 = static_cast<std::int32_t>(std::lround(hunt960.y));
+        hooks.routeWindowMessage(win32_msg::kLButtonDown, 0, packClientPos(cx960, cy960));
+        hooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(cx960, cy960));
+        hooks.onBeforeStep(ctx, ti);
+        hooks.onAfterStep(ctx);
+        CHECK(hooks.lastMenuInput().hasCursorPos && hooks.lastMenuInput().cursorInsideCanvas);
+        CHECK(approxEq(hooks.lastMenuInput().virtualCursorX, 320.0f, 1.0f));
+        CHECK(approxEq(hooks.lastMenuInput().virtualCursorY, 206.0f, 1.0f));
+        const ScreenButtonRect* hit960 = hooks.hitTestCursorOnScreen(AuthenticScreen::MainMenu);
+        CHECK(hit960 != nullptr && hit960->id == 500 && hit960->name == "hunt");
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
