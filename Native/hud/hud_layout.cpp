@@ -693,11 +693,59 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         }
     }
 
+    const float safeLineSpacing =
+        (std::isfinite(config.font.lineSpacing) && config.font.lineSpacing >= 0.0f)
+            ? config.font.lineSpacing
+            : 0.0f;
+    const float safeGlyphHeight =
+        (std::isfinite(config.font.glyphHeight) && config.font.glyphHeight >= 0.0f)
+            ? config.font.glyphHeight
+            : 0.0f;
+
+    // Precompute callbox bounds (including upward growth for multi-line banners)
+    // so bottom-left vitals stack cleanly above it without overlap.
+    HudRect callboxBgRect = layout.anchors.hudCallbox;
+    std::size_t cbLineCount = 0u;
+    if (snapshot.callboxActive && !snapshot.callboxText.empty()) {
+        float maxLineW = 0.0f;
+        std::size_t lineStart = 0u;
+        const std::size_t totalLen = snapshot.callboxText.size();
+        for (std::size_t i = 0u; i <= totalLen; ++i) {
+            if (i == totalLen || snapshot.callboxText[i] == '\n') {
+                std::size_t lineEnd = i;
+                if (lineEnd > lineStart && snapshot.callboxText[lineEnd - 1u] == '\r') {
+                    --lineEnd;
+                }
+                const std::string line = snapshot.callboxText.substr(lineStart, lineEnd - lineStart);
+                maxLineW = std::max(maxLineW, config.font.measureTextWidth(line));
+                ++cbLineCount;
+                lineStart = i + 1u;
+            }
+        }
+        const float neededW = maxLineW + 16.0f;
+        if (neededW > callboxBgRect.w) {
+            const float maxAvailW = std::max(callboxBgRect.w, w - callboxBgRect.x);
+            callboxBgRect.w = clampToFloat(std::min(neededW, maxAvailW));
+        }
+        if (cbLineCount > 1u) {
+            const float lineH = (safeLineSpacing > 0.0f) ? safeLineSpacing : 14.0f;
+            const float neededH = static_cast<float>(cbLineCount) * lineH + 6.0f;
+            if (neededH > callboxBgRect.h) {
+                const float anchorBottom = layout.anchors.hudCallbox.bottom();
+                const float newH = clampToFloat(std::min(neededH, anchorBottom));
+                callboxBgRect.y = clampToFloat(std::max(0.0f, anchorBottom - newH));
+                callboxBgRect.h = newH;
+            }
+        }
+    }
+
     // Bottom-left vitals: health & stamina bars stacked cleanly above the
-    // screens.scr hudcallbox / hudweapon / hudtime slots (yb-80 and yb-50).
+    // screens.scr hudcallbox / hudweapon / hudtime slots (yb-80 and yb-50),
+    // shifting upward when a multi-line callbox expands upward.
     const float barW = 140.0f;
     const float barH = 14.0f;
-    const float vitalsBottomY = std::max(barH * 2.0f + 4.0f, layout.anchors.hudCallbox.y - 8.0f);
+    const float vitalsAnchorTop = snapshot.callboxActive ? callboxBgRect.y : layout.anchors.hudCallbox.y;
+    const float vitalsBottomY = std::max(barH * 2.0f + 4.0f, vitalsAnchorTop - 8.0f);
     const float healthY = vitalsBottomY - barH * 2.0f - 4.0f;
     const float staminaY = vitalsBottomY - barH;
     const float healthFrac =
@@ -789,15 +837,6 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.texts.push_back(std::move(windText));
     }
 
-    const float safeLineSpacing =
-        (std::isfinite(config.font.lineSpacing) && config.font.lineSpacing >= 0.0f)
-            ? config.font.lineSpacing
-            : 0.0f;
-    const float safeGlyphHeight =
-        (std::isfinite(config.font.glyphHeight) && config.font.glyphHeight >= 0.0f)
-            ? config.font.glyphHeight
-            : 0.0f;
-
     // Bottom-right weapon & ammo indicator, gated by SDECrosshair::vtable[2]
     // (0x00441116) "showweapon" rule: hidden when binocular or scope is active.
     const bool showWeapon = crosshairShowsWeapon(
@@ -879,40 +918,7 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         HudSpriteCommand cbBg;
         cbBg.id = "hud_callbox_bg";
         cbBg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
-        cbBg.rect = layout.anchors.hudCallbox;
-        std::size_t cbLineCount = 0u;
-        if (!snapshot.callboxText.empty()) {
-            float maxLineW = 0.0f;
-            std::size_t lineStart = 0u;
-            const std::size_t totalLen = snapshot.callboxText.size();
-            for (std::size_t i = 0u; i <= totalLen; ++i) {
-                if (i == totalLen || snapshot.callboxText[i] == '\n') {
-                    std::size_t lineEnd = i;
-                    if (lineEnd > lineStart && snapshot.callboxText[lineEnd - 1u] == '\r') {
-                        --lineEnd;
-                    }
-                    const std::string line = snapshot.callboxText.substr(lineStart, lineEnd - lineStart);
-                    maxLineW = std::max(maxLineW, config.font.measureTextWidth(line));
-                    ++cbLineCount;
-                    lineStart = i + 1u;
-                }
-            }
-            const float neededW = maxLineW + 16.0f;
-            if (neededW > cbBg.rect.w) {
-                const float maxAvailW = std::max(cbBg.rect.w, w - cbBg.rect.x);
-                cbBg.rect.w = clampToFloat(std::min(neededW, maxAvailW));
-            }
-            if (cbLineCount > 1u) {
-                const float lineH = (safeLineSpacing > 0.0f) ? safeLineSpacing : 14.0f;
-                const float neededH = static_cast<float>(cbLineCount) * lineH + 6.0f;
-                if (neededH > cbBg.rect.h) {
-                    const float anchorBottom = layout.anchors.hudCallbox.bottom();
-                    const float newH = clampToFloat(std::min(neededH, anchorBottom));
-                    cbBg.rect.y = clampToFloat(std::max(0.0f, anchorBottom - newH));
-                    cbBg.rect.h = newH;
-                }
-            }
-        }
+        cbBg.rect = callboxBgRect;
         const float cbBgY = cbBg.rect.y;
         const float cbBgCenterY = cbBg.rect.centerY();
         // Preserve authentic Topaz hud_bar_solid_empty artwork instead of crushing it to a dark pill.

@@ -547,23 +547,33 @@ void testHudReticleCompassAndLayout() {
         multiCbSnap.callboxText = "CALLING RAPTOR\nPRESS SPACE";
         const HudLayout multiCbLayout = computeHudLayout(cfg, multiCbSnap);
         bool sawTallCbBg = false;
+        bool vitalsClear = false;
         HudRect cbBgRect{};
+        HudRect staminaBgRect{};
+        HudRect healthBgRect{};
         for (const auto& sp : multiCbLayout.sprites) {
             if (sp.id == "hud_callbox_bg") {
                 cbBgRect = sp.rect;
                 sawTallCbBg = (sp.rect.h > multiCbLayout.anchors.hudCallbox.h &&
                                near(sp.rect.bottom(), multiCbLayout.anchors.hudCallbox.bottom()) &&
                                sp.rect.bottom() <= multiCbLayout.anchors.hudTime.y);
+            } else if (sp.id == "hud_stamina_bar_bg") {
+                staminaBgRect = sp.rect;
+            } else if (sp.id == "hud_health_bar_bg") {
+                healthBgRect = sp.rect;
             }
         }
+        vitalsClear = (staminaBgRect.w > 0.0f && healthBgRect.w > 0.0f &&
+                       staminaBgRect.bottom() <= cbBgRect.y - 7.5f &&
+                       healthBgRect.bottom() <= staminaBgRect.y - 3.5f);
         bool cbTextInside = false;
         for (const auto& tx : multiCbLayout.texts) {
             if (tx.id == "hud_callbox_text") {
                 cbTextInside = (tx.y >= cbBgRect.y && tx.y < cbBgRect.bottom());
             }
         }
-        check(sawTallCbBg && cbTextInside,
-              "multi-line hud_callbox_bg grows upward to clear hud_time and frames hud_callbox_text");
+        check(sawTallCbBg && cbTextInside && vitalsClear,
+              "multi-line hud_callbox_bg grows upward to clear hud_time, pushes vitals upward, and frames hud_callbox_text");
     }
     {
         for (const int ammoVal : {5, 120}) {
@@ -14855,11 +14865,39 @@ void testAudioHudGameLoopHook() {
                                             }
                                         }
                                     }
+                                    // Check clean gap between stamina bar bottom and expanded multi-line callbox top.
+                                    std::size_t vitalsGapChanged = 0u;
+                                    UINT gapY0 = 0u;
+                                    UINT gapY1 = 0u;
+                                    pp::hud::HudRect mlStamRect{};
+                                    pp::hud::HudRect mlCbRect{};
+                                    for (const auto& sp : mlLay.sprites) {
+                                        if (sp.id == "hud_stamina_bar_bg") mlStamRect = sp.rect;
+                                        if (sp.id == "hud_callbox_bg") mlCbRect = sp.rect;
+                                    }
+                                    if (mlStamRect.w > 0.0f && mlCbRect.w > 0.0f && mlStamRect.bottom() + 2.0f < mlCbRect.y) {
+                                        gapY0 = static_cast<UINT>(std::ceil(mlStamRect.bottom())) + 1u;
+                                        gapY1 = static_cast<UINT>(std::floor(mlCbRect.y));
+                                        for (UINT y = gapY0; y < gapY1; ++y) {
+                                            const auto* row = base + static_cast<std::size_t>(y) * mlMap.RowPitch;
+                                            for (UINT x = 0u; x < 200u; ++x) {
+                                                const int dr = std::abs(static_cast<int>(row[x * 4u + 0u]) - 32);
+                                                const int dg = std::abs(static_cast<int>(row[x * 4u + 1u]) - 64);
+                                                const int db = std::abs(static_cast<int>(row[x * 4u + 2u]) - 96);
+                                                if (dr > 1 || dg > 1 || db > 1) {
+                                                    ++vitalsGapChanged;
+                                                }
+                                            }
+                                        }
+                                    }
                                     warpContext->Unmap(stageCb.get(), 0u);
                                     std::cout << "MULTILINE_CALLBOX_PIXEL_CHECK upperChanged=" << upperChanged
-                                              << " timeOverlapChanged=" << timeOverlapChanged << "\n";
-                                    check(upperChanged > 200u && timeOverlapChanged == 0u,
-                                          "Multi-line callbox renders upward above y=400 and never overlaps hud_time");
+                                              << " timeOverlapChanged=" << timeOverlapChanged
+                                              << " vitalsGapChanged=" << vitalsGapChanged
+                                              << " gapY=" << gapY0 << ".." << gapY1 << "\n";
+                                    check(upperChanged > 200u && timeOverlapChanged == 0u &&
+                                              gapY1 > gapY0 && vitalsGapChanged == 0u,
+                                          "Multi-line callbox renders upward above y=400 and never overlaps hud_time or vitals");
                                 }
                             }
                         }
