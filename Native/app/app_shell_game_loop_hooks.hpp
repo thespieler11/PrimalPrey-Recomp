@@ -170,6 +170,7 @@ public:
                 next.height = res.height;
                 display_ = sanitizeDisplayConfig(next);
                 windowPump_.resetCursorAnchor();
+                refreshAuthenticCursorScale();
                 fullscreenTogglePending_ = true;
             }
         }

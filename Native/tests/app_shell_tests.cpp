@@ -34164,9 +34164,26 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         hooks.setDisplay(scaledDisp);
         CHECK(approxEq(hooks.authenticCursorScale(), 2.0f, 1e-4));
         CHECK(hooks.hasAuthenticCursor());
+        scaledDisp.mode = DisplayMode::Windowed;
         scaledDisp.width = 640;
         scaledDisp.height = 480;
         hooks.setDisplay(scaledDisp);
+        CHECK(approxEq(hooks.authenticCursorScale(), 1.0f, 1e-4));
+
+        // WM_DISPLAYCHANGE in BorderlessFullscreen must rescale the loaded authentic cursor.
+        hooks.toggleFullscreenBorderless();
+        CHECK(hooks.display().mode == DisplayMode::BorderlessFullscreen);
+        hooks.consumeFullscreenToggle();
+        hooks.routeWindowMessage(win32_window_msg::kDisplayChange, 32, packClientPos(1920, 1080));
+        CHECK(hooks.consumeFullscreenToggle());
+        CHECK(hooks.display().width == 1920 && hooks.display().height == 1080);
+        CHECK(approxEq(hooks.authenticCursorScale(), 2.25f, 1e-4));
+        CHECK(hooks.hasAuthenticCursor());
+        // Returning to Windowed restores saved 640x480 size and 1.0x cursor scale.
+        hooks.toggleFullscreenBorderless();
+        hooks.consumeFullscreenToggle();
+        CHECK(hooks.display().mode == DisplayMode::Windowed);
+        CHECK(hooks.display().width == 640 && hooks.display().height == 480);
         CHECK(approxEq(hooks.authenticCursorScale(), 1.0f, 1e-4));
 
         // Enter active gameplay: OS cursor hidden; pause restores custom cursor.
