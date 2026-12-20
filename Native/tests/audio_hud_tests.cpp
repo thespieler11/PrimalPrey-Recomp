@@ -16981,6 +16981,69 @@ void testAudioHudGameLoopHook() {
                                           "Cover scent indicator renders readable TGA text pixels when active at 640x480");
                                     check(SUCCEEDED(hrW0) && SUCCEEDED(hrW180) && windDelta > 20u,
                                           "Wind text visibly updates pixels when wind direction/speed changes at 640x480");
+
+                                    // Check ammo digits (cl_ammostring=false), SDECrosshair 10-segment bar,
+                                    // binocTarget telemetry, and showWeapon=false hiding under Scope at 640x480.
+                                    pp::hud::HudConfig noAmmoStrCfg = full640Cfg;
+                                    noAmmoStrCfg.clAmmoString = false;
+
+                                    pp::hud::HudSnapshot ammo12Snap = fullVitalsSnap;
+                                    ammo12Snap.weapon.ammoInMag = 12;
+                                    ammo12Snap.weapon.ammoReserve = 48;
+
+                                    pp::hud::HudSnapshot ammo5Snap = ammo12Snap;
+                                    ammo5Snap.weapon.ammoInMag = 5;
+
+                                    pp::hud::HudSnapshot barEmptySnap = ammo12Snap;
+                                    barEmptySnap.crosshairBarValue = 0.0f;
+                                    pp::hud::HudSnapshot barFullSnap = ammo12Snap;
+                                    barFullSnap.crosshairBarValue = 1.0f;
+
+                                    pp::hud::HudSnapshot binocTargetSnap = ammo12Snap;
+                                    binocTargetSnap.reticleMode = pp::hud::ReticleMode::Binoculars;
+                                    binocTargetSnap.binocTarget.active = true;
+                                    binocTargetSnap.binocTarget.targetName = "VELOCIRAPTOR";
+                                    binocTargetSnap.binocTarget.distanceMeters = 42.0f;
+                                    binocTargetSnap.binocTarget.bearingDeg = 15.0f;
+                                    binocTargetSnap.binocTarget.zoomFactor = 4.0f;
+
+                                    pp::hud::HudSnapshot scopeHideWepSnap = ammo12Snap;
+                                    scopeHideWepSnap.reticleMode = pp::hud::ReticleMode::Scope;
+
+                                    std::vector<std::uint8_t> a12Buf, a5Buf, b0Buf, b1Buf, binBuf, scopeWepBuf;
+                                    const HRESULT hrA12 = renderAndRead640Ex(noAmmoStrCfg, ammo12Snap, false, 0.0f, a12Buf);
+                                    const HRESULT hrA5 = renderAndRead640Ex(noAmmoStrCfg, ammo5Snap, false, 0.0f, a5Buf);
+                                    const HRESULT hrB0 = renderAndRead640Ex(noAmmoStrCfg, barEmptySnap, false, 0.0f, b0Buf);
+                                    const HRESULT hrB1 = renderAndRead640Ex(noAmmoStrCfg, barFullSnap, false, 0.0f, b1Buf);
+                                    const HRESULT hrBin = renderAndRead640Ex(noAmmoStrCfg, binocTargetSnap, false, 0.0f, binBuf);
+                                    const HRESULT hrScopeWep = renderAndRead640Ex(noAmmoStrCfg, scopeHideWepSnap, false, 0.0f, scopeWepBuf);
+
+                                    const pp::hud::HudRect ammoDigitRect{540.0f, 430.0f, 90.0f, 40.0f};
+                                    const pp::hud::HudRect xhairBarRect{340.0f, 225.0f, 80.0f, 30.0f};
+                                    const auto binLay = pp::hud::computeHudLayout(noAmmoStrCfg, binocTargetSnap);
+                                    const pp::hud::HudRect binocRect = binLay.anchors.binocInfo;
+
+                                    const std::uint32_t ammoDigitDelta = (a12Buf.size() >= 640u * 480u * 4u && a5Buf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(a12Buf, a5Buf, ammoDigitRect) : 0u;
+                                    const std::uint32_t xhairBarDelta = (b0Buf.size() >= 640u * 480u * 4u && b1Buf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(b0Buf, b1Buf, xhairBarRect) : 0u;
+                                    const std::uint32_t binocDelta = (a12Buf.size() >= 640u * 480u * 4u && binBuf.size() >= 640u * 480u * 4u && binocRect.w > 0.0f)
+                                        ? rectXorDiff640(a12Buf, binBuf, binocRect) : 0u;
+                                    const std::uint32_t scopeHideWepDelta = (a12Buf.size() >= 640u * 480u * 4u && scopeWepBuf.size() >= 640u * 480u * 4u)
+                                        ? rectXorDiff640(a12Buf, scopeWepBuf, ammoDigitRect) : 0u;
+
+                                    std::cout << "AMMO_XHAIRBAR_BINOC_640_PIXEL_CHECK ammoDigitDelta=" << ammoDigitDelta
+                                              << " xhairBarDelta=" << xhairBarDelta
+                                              << " binocDelta=" << binocDelta
+                                              << " scopeHideWepDelta=" << scopeHideWepDelta << "\n";
+                                    check(SUCCEEDED(hrA12) && SUCCEEDED(hrA5) && ammoDigitDelta > 50u,
+                                          "Ammo digit sprites visibly update pixels when ammoInMag changes from 12 to 5 at 640x480");
+                                    check(SUCCEEDED(hrB0) && SUCCEEDED(hrB1) && xhairBarDelta > 50u,
+                                          "SDECrosshair 10-segment bar visibly updates pixels from 0.0 to 1.0 at 640x480");
+                                    check(SUCCEEDED(hrBin) && binocDelta > 200u,
+                                          "Binoculars target telemetry visibly changes pixels below compass dial at 640x480");
+                                    check(SUCCEEDED(hrScopeWep) && scopeHideWepDelta > 50u,
+                                          "Scope reticle mode hides weapon ammo digits pixels (showweapon rule) at 640x480");
                                 }
                             }
                         }
