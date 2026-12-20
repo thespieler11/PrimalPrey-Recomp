@@ -36565,6 +36565,150 @@ void testMenuInputRoutingAuthenticCursorAndFlow() {
         bHooks.onShutdown();
     }
 
+    // 34. Regression: full 1280x720 pillarboxed button-click flow with held-LMB
+    //     zero-stray-fire Playing entry, authentic c_menu.bmp magenta colorkey +
+    //     black-outline premultiplied BGRA/AND-mask at 1.5x (17x29) & 2.0x (22x38),
+    //     and unfocused Menu/Paused edge suppression + OS cursor restoration.
+    {
+        // Premultiplied BGRA & 1bpp AND-mask verification for magenta colorkey.
+        RgbaBitmap keyBmp{};
+        keyBmp.width = kAuthenticCursorWidth;   // 11
+        keyBmp.height = kAuthenticCursorHeight; // 19
+        keyBmp.rgba.assign(static_cast<std::size_t>(keyBmp.width * keyBmp.height) * 4u, 0u);
+        for (std::int32_t y = 0; y < keyBmp.height; ++y) {
+            for (std::int32_t x = 0; x < keyBmp.width; ++x) {
+                const std::size_t i =
+                    (static_cast<std::size_t>(y) * static_cast<std::size_t>(keyBmp.width) +
+                     static_cast<std::size_t>(x)) * 4u;
+                if (x == 0 && y == 0) {
+                    // Black outline pixel must stay opaque (alpha=255, mask bit=0).
+                    keyBmp.rgba[i + 0u] = 0u;
+                    keyBmp.rgba[i + 1u] = 0u;
+                    keyBmp.rgba[i + 2u] = 0u;
+                    keyBmp.rgba[i + 3u] = 255u;
+                } else {
+                    // Magenta background pixel keyed out (alpha=0, BGRA=0, mask bit=1).
+                    keyBmp.rgba[i + 0u] = 255u;
+                    keyBmp.rgba[i + 1u] = 0u;
+                    keyBmp.rgba[i + 2u] = 255u;
+                    keyBmp.rgba[i + 3u] = 0u;
+                }
+            }
+        }
+        const RgbaBitmap cur15 = scaleRgbaBitmapNearest(keyBmp, 1.5f);
+        CHECK(cur15.width == 17 && cur15.height == 29);
+        const RgbaBitmap cur20 = scaleRgbaBitmapNearest(keyBmp, 2.0f);
+        CHECK(cur20.width == 22 && cur20.height == 38);
+
+        for (const RgbaBitmap* bmp : {&cur15, &cur20}) {
+            std::vector<std::uint8_t> bgra(
+                static_cast<std::size_t>(bmp->width * bmp->height) * 4u, 0xCCu);
+            std::vector<std::uint8_t> mask;
+            authentic_cursor_detail::toPremultipliedBgraAndMask(*bmp, bgra.data(), mask);
+            const std::size_t maskStride =
+                ((static_cast<std::size_t>(bmp->width) + 15u) / 16u) * 2u;
+            // Top-left (0,0) outline pixel stays opaque with AND mask bit 0.
+            CHECK(bgra[0] == 0u && bgra[1] == 0u && bgra[2] == 0u && bgra[3] == 255u);
+            CHECK((mask[0] & 0x80u) == 0u);
+            // Bottom-right magenta-keyed pixel is fully zeroed BGRA with AND mask bit 1.
+            const std::size_t lastX = static_cast<std::size_t>(bmp->width - 1);
+            const std::size_t lastY = static_cast<std::size_t>(bmp->height - 1);
+            const std::size_t li = (lastY * static_cast<std::size_t>(bmp->width) + lastX) * 4u;
+            CHECK(bgra[li + 0u] == 0u && bgra[li + 1u] == 0u &&
+                  bgra[li + 2u] == 0u && bgra[li + 3u] == 0u);
+            CHECK((mask[lastY * maskStride + (lastX >> 3)] & (0x80u >> (lastX & 7u))) != 0u);
+        }
+
+        // Full 1280x720 pillarboxed flow: MainMenu -> CreateHunter -> ChooseMission ->
+        // ChooseEquipment -> Playing (with held LMB suppressed) -> Escape -> Paused.
+        AppShellGameLoopHooksConfig flowCfg{};
+        flowCfg.display.mode = DisplayMode::Windowed;
+        flowCfg.display.width = 1280;
+        flowCfg.display.height = 720;
+        flowCfg.enableCursorClip = false;
+        flowCfg.applyFramePacing = false;
+        AppShellGameLoopHooks flowHooks(flowCfg);
+        GameLoopFrameContext flowCtx{};
+        flowCtx.phase = GameLoopPhase::Menu;
+        flowCtx.focused = true;
+        flowCtx.viewportWidth = 1280u;
+        flowCtx.viewportHeight = 720u;
+        flowCtx.rawDtSeconds = 1.0 / 60.0;
+        CHECK(flowHooks.onInit(flowCtx));
+        FieldTickInput fti{};
+        const CanvasViewport640x480 vp = flowHooks.canvasViewport();
+        CHECK(vp.isPillarboxed());
+        CHECK(std::fabs(vp.scale - 1.5f) < 1e-5f);
+        CHECK(std::fabs(vp.offsetX - 160.0f) < 1e-4f);
+
+        auto clickButton = [&](AuthenticScreen screen, std::int32_t id, bool release) {
+            const ScreenButtonRect* btn = findButtonById(screen, id);
+            CHECK(btn != nullptr);
+            const CanvasPoint pt = vp.virtualToClient(
+                btn->rect.x + btn->rect.w * 0.5f,
+                btn->rect.y + btn->rect.h * 0.5f);
+            const std::intptr_t lp = packClientPos(
+                static_cast<std::int32_t>(std::lround(pt.x)),
+                static_cast<std::int32_t>(std::lround(pt.y)));
+            flowHooks.routeWindowMessage(win32_msg::kMouseMove, 0, lp);
+            flowHooks.routeWindowMessage(win32_msg::kLButtonDown, 0, lp);
+            flowHooks.onBeforeStep(flowCtx, fti);
+            flowHooks.onAfterStep(flowCtx);
+            CHECK(flowHooks.lastMenuInput().cursorInsideCanvas);
+            CHECK(flowHooks.lastMenuInput().mouseLeftPressed);
+            const ScreenButtonRect* hit = flowHooks.hitTestCursorOnScreen(screen);
+            CHECK(hit != nullptr && hit->id == id);
+            if (release) {
+                flowHooks.routeWindowMessage(win32_msg::kLButtonUp, 0, lp);
+                flowHooks.onBeforeStep(flowCtx, fti);
+                flowHooks.onAfterStep(flowCtx);
+                CHECK(flowHooks.lastMenuInput().mouseLeftReleased);
+            }
+        };
+
+        // MainMenu -> CreateHunter -> ChooseMission -> ChooseEquipment -> Playing.
+        clickButton(AuthenticScreen::MainMenu, 501 /* new_hunter */, true);
+        clickButton(AuthenticScreen::CreateHunter, 185 /* ok */, true);
+        clickButton(AuthenticScreen::MainMenu, 500 /* hunt */, true);
+        clickButton(AuthenticScreen::ChooseMission, 150 /* next */, true);
+        clickButton(AuthenticScreen::ChooseEquipment, 175 /* hunt */, false /* hold LMB */);
+
+        // Transition to Playing while LMB is still held from the HUNT button click:
+        // frame 1 must NOT fire a stray shot, and OS cursor must be hidden.
+        flowCtx.phase = GameLoopPhase::Playing;
+        flowCtx.paused = false;
+        flowHooks.onBeforeStep(flowCtx, fti);
+        flowHooks.onAfterStep(flowCtx);
+        CHECK(!fti.weapon.fireHeld);
+        CHECK(flowHooks.isCursorHidden());
+
+        // Releasing LMB clears the suppression latch; Escape opens Paused and un-hides cursor.
+        flowHooks.routeWindowMessage(win32_msg::kLButtonUp, 0, packClientPos(640, 360));
+        flowHooks.onBeforeStep(flowCtx, fti);
+        flowHooks.onAfterStep(flowCtx);
+        flowHooks.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+        flowHooks.onBeforeStep(flowCtx, fti);
+        flowHooks.onAfterStep(flowCtx);
+        CHECK(flowCtx.phase == GameLoopPhase::Paused);
+        CHECK(!flowHooks.isCursorHidden());
+        flowHooks.routeWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+        // Unfocused Paused frame suppresses keyboard/mouse edges and restores OS cursor.
+        flowCtx.focused = false;
+        flowHooks.routeWindowMessage(win32_msg::kKeyDown, 0x28u /* VK_DOWN */, 0);
+        flowHooks.routeWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+        flowHooks.onBeforeStep(flowCtx, fti);
+        flowHooks.onAfterStep(flowCtx);
+        CHECK(!flowHooks.lastMenuInput().focused);
+        CHECK(!flowHooks.lastMenuInput().downPressed);
+        CHECK(!flowHooks.lastMenuInput().confirmPressed);
+        CHECK(!flowHooks.isCursorHidden());
+#ifdef _WIN32
+        CHECK(!flowHooks.handleSetCursor());
+#endif
+        flowHooks.onShutdown();
+    }
+
     hooks.onShutdown();
 #ifdef _WIN32
     CHECK(!hooks.hasAuthenticCursor());
