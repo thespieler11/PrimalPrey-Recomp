@@ -365,6 +365,14 @@ void AudioHudGameLoopHook::onRenderOverlay(const pp::GameLoopFrameContext& ctx) 
         return;
     }
 
+    // If the render target viewport changed without an explicit onResize call,
+    // rebuild the cached overlay for the live target dimensions before drawing.
+    if (integration_.config().emitOverlayDrawList &&
+        (std::fabs(lastFrame_.overlay.viewportWidth - static_cast<float>(ctx.viewportWidth)) > 0.5f ||
+         std::fabs(lastFrame_.overlay.viewportHeight - static_cast<float>(ctx.viewportHeight)) > 0.5f)) {
+        onResize(ctx.viewportWidth, ctx.viewportHeight);
+    }
+
     auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
     auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
     ++overlayDrawAttempts_;

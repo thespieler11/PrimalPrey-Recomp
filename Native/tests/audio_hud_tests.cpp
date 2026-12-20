@@ -18996,6 +18996,40 @@ void testAudioHudGameLoopHook() {
                                                     check(callboxHook.lastFrameResult().sessionStep.hudFrame.opticsLayout.sprites.empty() &&
                                                               !callboxHook.lastFrameResult().overlay.opticsActive,
                                                           "onResize after clearing optics leaves opticsLayout empty and inactive");
+
+                                                    // Verify onRenderOverlay auto-syncs viewport if target size changes without an explicit onResize call.
+                                                    pp::GameLoopFrameContext implicitResizeCtx = callboxCtx;
+                                                    implicitResizeCtx.viewportWidth = 1280u;
+                                                    implicitResizeCtx.viewportHeight = 720u;
+                                                    implicitResizeCtx.backBufferRtv = rtv1280.get();
+                                                    warpContext->ClearRenderTargetView(rtv1280.get(), cbBgColor);
+                                                    callboxHook.onRenderOverlay(implicitResizeCtx);
+                                                    std::uint32_t implicitResizeChg = 0u;
+                                                    warpContext->CopyResource(st1280.get(), rt1280.get());
+                                                    D3D11_MAPPED_SUBRESOURCE mapIR{};
+                                                    if (SUCCEEDED(warpContext->Map(st1280.get(), 0u, D3D11_MAP_READ, 0u, &mapIR))) {
+                                                        const auto* srcIR = static_cast<const std::uint8_t*>(mapIR.pData);
+                                                        for (std::uint32_t y = 0u; y < 720u; y += 4u) {
+                                                            const std::uint8_t* row = srcIR + static_cast<std::size_t>(y) * mapIR.RowPitch;
+                                                            for (std::uint32_t x = 0u; x < 1280u; x += 4u) {
+                                                                const std::size_t idx = static_cast<std::size_t>(x) * 4u;
+                                                                if (std::abs(static_cast<int>(row[idx + 0]) - 32) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 1]) - 64) > 4 ||
+                                                                    std::abs(static_cast<int>(row[idx + 2]) - 96) > 4) {
+                                                                    ++implicitResizeChg;
+                                                                }
+                                                            }
+                                                        }
+                                                        warpContext->Unmap(st1280.get(), 0u);
+                                                    }
+                                                    std::cout << "IMPLICIT_RESIZE_1280x720_PIXEL_CHECK"
+                                                              << " changedPixels=" << implicitResizeChg
+                                                              << " overlayW=" << callboxHook.lastFrameResult().overlay.viewportWidth
+                                                              << " overlayH=" << callboxHook.lastFrameResult().overlay.viewportHeight << "\n";
+                                                    check(std::fabs(callboxHook.lastFrameResult().overlay.viewportWidth - 1280.0f) <= 0.5f &&
+                                                              std::fabs(callboxHook.lastFrameResult().overlay.viewportHeight - 720.0f) <= 0.5f &&
+                                                              implicitResizeChg > 0u,
+                                                          "onRenderOverlay auto-rebuilds overlay for changed target size and renders pixels");
                                                 }
                                                 callboxHook.onShutdown();
                                             }
