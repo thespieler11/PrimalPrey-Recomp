@@ -16752,6 +16752,94 @@ void testAudioHudGameLoopHook() {
                                           "Scope optics substitutes centered reticle and leaves corners clear at 640x480");
                                     check(SUCCEEDED(hrBinoc) && binocCenterDiff > 200u && binocCornerDiff == 0u,
                                           "Binoculars optics substitutes centered reticle and leaves corners clear at 640x480");
+
+                                    // Check compass dial rotation, radar blip projection, Indicator reticle ring,
+                                    // and multi-line callbox vertical wrapping pixels at 640x480.
+                                    pp::hud::HudConfig full640Cfg = cvarCfg;
+                                    full640Cfg.viewportWidth = 640.0f;
+                                    full640Cfg.viewportHeight = 480.0f;
+                                    full640Cfg.showRadarDisc = true;
+                                    full640Cfg.radarRange = 60.0f;
+
+                                    pp::hud::HudSnapshot compassNorth = iconBaseSnap;
+                                    compassNorth.viewerYawDeg = 0.0f;
+                                    pp::hud::HudSnapshot compassEast = compassNorth;
+                                    compassEast.viewerYawDeg = 90.0f;
+                                    std::vector<std::uint8_t> compNBuf, compEBuf;
+                                    const HRESULT hrCompN = renderAndRead640Ex(full640Cfg, compassNorth, false, 0.0f, compNBuf);
+                                    const HRESULT hrCompE = renderAndRead640Ex(full640Cfg, compassEast, false, 0.0f, compEBuf);
+                                    const auto compLay = pp::hud::computeHudLayout(full640Cfg, compassNorth);
+                                    pp::hud::HudRect compRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : compLay.sprites) {
+                                        if (sp.id == "hud_compass_strip") {
+                                            compRect = sp.rect;
+                                            break;
+                                        }
+                                    }
+                                    const std::uint32_t compDelta = (compNBuf.size() >= 640u * 480u * 4u && compEBuf.size() >= 640u * 480u * 4u && compRect.w > 0.0f)
+                                        ? rectXorDiff640(compNBuf, compEBuf, compRect) : 0u;
+
+                                    pp::hud::HudSnapshot blipNorth = compassNorth;
+                                    blipNorth.blips = {{"d1", pp::hud::CompassBlipKind::Dino, 0.0f, 40.0f}};
+                                    pp::hud::HudSnapshot blipEast = compassNorth;
+                                    blipEast.blips = {{"d1", pp::hud::CompassBlipKind::Dino, 40.0f, 0.0f}};
+                                    std::vector<std::uint8_t> blipNBuf, blipEBuf;
+                                    const HRESULT hrBlipN = renderAndRead640Ex(full640Cfg, blipNorth, false, 0.0f, blipNBuf);
+                                    const HRESULT hrBlipE = renderAndRead640Ex(full640Cfg, blipEast, false, 0.0f, blipEBuf);
+                                    const auto blipLay = pp::hud::computeHudLayout(full640Cfg, blipNorth);
+                                    pp::hud::HudRect radarRect{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& sp : blipLay.sprites) {
+                                        if (sp.id == "radar_disc_base" || sp.id == "radar_disc_map") {
+                                            radarRect = sp.rect;
+                                            break;
+                                        }
+                                    }
+                                    const std::uint32_t blipDelta = (blipNBuf.size() >= 640u * 480u * 4u && blipEBuf.size() >= 640u * 480u * 4u && radarRect.w > 0.0f)
+                                        ? rectXorDiff640(blipNBuf, blipEBuf, radarRect) : 0u;
+
+                                    pp::hud::HudSnapshot defRetSnap = fxSnap;
+                                    defRetSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                    defRetSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                    pp::hud::HudSnapshot indRetSnap = fxSnap;
+                                    indRetSnap.reticleMode = pp::hud::ReticleMode::Indicator;
+                                    indRetSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                    std::vector<std::uint8_t> defRetBuf, indRetBuf;
+                                    const HRESULT hrDefRet = renderAndRead640Ex(reticleOnlyCfg, defRetSnap, false, 0.0f, defRetBuf);
+                                    const HRESULT hrIndRet = renderAndRead640Ex(reticleOnlyCfg, indRetSnap, false, 0.0f, indRetBuf);
+                                    const pp::hud::HudRect indBox{270.0f, 190.0f, 100.0f, 100.0f};
+                                    const std::uint32_t defRetPx = (defRetBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(defRetBuf, indBox) : 0u;
+                                    const std::uint32_t indRetPx = (indRetBuf.size() >= 640u * 480u * 4u) ? countRectBuf640(indRetBuf, indBox) : 0u;
+
+                                    pp::hud::HudSnapshot mlCallSnap = iconBaseSnap;
+                                    mlCallSnap.callboxActive = true;
+                                    mlCallSnap.callboxText = "WOUND: UTAHRAPTOR\nPRESS E TO TRACK";
+                                    std::vector<std::uint8_t> mlCallBuf;
+                                    const HRESULT hrMlCall = renderAndRead640Ex(full640Cfg, mlCallSnap, false, 0.0f, mlCallBuf);
+                                    const auto mlCallLay = pp::hud::computeHudLayout(full640Cfg, mlCallSnap);
+                                    pp::hud::HudRect cbTopRow{0.0f, 0.0f, 0.0f, 0.0f};
+                                    pp::hud::HudRect cbBotRow{0.0f, 0.0f, 0.0f, 0.0f};
+                                    for (const auto& tx : mlCallLay.texts) {
+                                        if (tx.id == "hud_callbox_text") {
+                                            cbTopRow = {tx.x, tx.y, 180.0f, 14.0f};
+                                            cbBotRow = {tx.x, tx.y + 14.0f, 180.0f, 14.0f};
+                                            break;
+                                        }
+                                    }
+                                    const std::uint32_t cbRow1Px = (mlCallBuf.size() >= 640u * 480u * 4u && cbTopRow.w > 0.0f) ? countRectBuf640(mlCallBuf, cbTopRow) : 0u;
+                                    const std::uint32_t cbRow2Px = (mlCallBuf.size() >= 640u * 480u * 4u && cbBotRow.w > 0.0f) ? countRectBuf640(mlCallBuf, cbBotRow) : 0u;
+
+                                    std::cout << "COMPASS_BLIP_IND_CALLBOX_640_PIXEL_CHECK compDelta=" << compDelta
+                                              << " blipDelta=" << blipDelta
+                                              << " defRetPx=" << defRetPx << " indRetPx=" << indRetPx
+                                              << " cbRow1Px=" << cbRow1Px << " cbRow2Px=" << cbRow2Px << "\n";
+                                    check(SUCCEEDED(hrCompN) && SUCCEEDED(hrCompE) && compDelta > 50u,
+                                          "hud_compass rotates pixels when viewerYawDeg changes from 0 to 90 at 640x480");
+                                    check(SUCCEEDED(hrBlipN) && SUCCEEDED(hrBlipE) && blipDelta > 10u,
+                                          "Radar disc tsu_blip_dino shifts pixels when moving from North to East at 640x480");
+                                    check(SUCCEEDED(hrDefRet) && SUCCEEDED(hrIndRet) && indRetPx > defRetPx,
+                                          "Indicator reticle renders larger footprint than Default reticle at 640x480");
+                                    check(SUCCEEDED(hrMlCall) && cbRow1Px > 20u && cbRow2Px > 20u,
+                                          "Multi-line callbox text wraps ink onto two distinct vertical rows at 640x480");
                                 }
                             }
                         }
