@@ -32769,6 +32769,21 @@ void testAppShellGameLoopHooksActivateAndAltEnter() {
     CHECK(hook.display().height == 720);
     CHECK(!hook.consumeFullscreenToggle());
 
+    // Alt+Tab / Alt+Space / Alt+Esc must return handled=false for DefWindowProcW
+    // and must not leak as ToggleRadar, Confirm, or Pause.
+    const bool radarBefore = hook.controls().radarEnabled();
+    const auto rAltTab = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x09u, altDown);
+    const auto rAltSpace = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x20u, altDown);
+    const auto rAltEsc = hook.routeWindowMessage(win32_msg::kSysKeyDown, 0x1Bu, altDown);
+    CHECK(!rAltTab.handled);
+    CHECK(!rAltSpace.handled);
+    CHECK(!rAltEsc.handled);
+    stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
+    CHECK(hook.controls().radarEnabled() == radarBefore);
+    CHECK(!hook.lastSnapshot().confirmPressed);
+    CHECK(!hook.lastSnapshot().pausePressed);
+    CHECK(!hook.paused());
+
     // Pause via Escape without calling consumePauseToggle(), leave to Menu,
     // and re-enter Playing: stale paused_ / pauseTogglePending_ must be cleared.
     hook.routeWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0); // VK_ESCAPE

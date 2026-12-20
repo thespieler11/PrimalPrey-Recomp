@@ -77,6 +77,16 @@ public:
             }
             return res;
         }
+        // Do not leak Alt+Tab / Alt+Space / Alt+Esc as gameplay ToggleRadar,
+        // menu Confirm, or Pause before DefWindowProcW handles window switching
+        // or the system menu. Return handled=false so WndProc forwards them.
+        if (msg == win32_msg::kSysKeyDown &&
+            (wParam == 0x09u /* VK_TAB */ ||
+             wParam == 0x20u /* VK_SPACE */ ||
+             wParam == 0x1Bu /* VK_ESCAPE */) &&
+            (static_cast<std::uintptr_t>(lParam) & (static_cast<std::uintptr_t>(1) << 29)) != 0u) {
+            return WindowPumpResult{};
+        }
 
         const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
         if (res.closeRequested || res.destroyReceived) {
