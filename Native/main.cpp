@@ -2092,6 +2092,7 @@ struct LiveGameApp {
         bool hasBounds = false;
         float boundsMinY = 0.0f;
         float boundsMaxY = 0.0f;
+        double distSq = 0.0;
         bool hasNoDepthProbe = false;
         long noDepthHr = 0;
         int noDepthPixels = 0;
@@ -2151,6 +2152,7 @@ struct LiveGameApp {
             }
             DrawBatch copy = ab.pmb.batch;
             copy.state.depth = DepthMode::Disabled;
+            copy.fog.enabled = false;
             const d3d11::BlendMode bm =
                 ab.pmb.usesAdditiveBlend ? d3d11::BlendMode::Additive : d3d11::BlendMode::Standard;
             const HRESULT hr = submitter.submitBatch(probeTarget, copy, srv, bm);
@@ -2363,6 +2365,7 @@ struct LiveGameApp {
                 probe.hasBounds = hasCombinedBounds;
                 probe.boundsMinY = hasCombinedBounds ? minB.y : 0.0f;
                 probe.boundsMaxY = hasCombinedBounds ? maxB.y : 0.0f;
+                probe.distSq = dx * dx + dy * dy + dz * dz;
             }
         }
         return probe;
@@ -2939,6 +2942,14 @@ struct LiveGameApp {
                             actorDiagStage = "hunt_frame_move";
                         } else if (dyaw >= 0.75f && actorDiagTurnFollowupCount < 4u) {
                             wantActorDiagThisFrame = true;
+                        } else if (actorDiagMoveFollowupCount < 6u) {
+                            const ActorPixelProbe nearProbe =
+                                findNearestOnScreenActorProbe(wf, view.matrices.viewProjection);
+                            if (nearProbe.valid && nearProbe.distSq < (160.0f * 160.0f)) {
+                                wantActorDiagThisFrame = true;
+                                actorDiagIsMove = true;
+                                actorDiagStage = "hunt_frame_near";
+                            }
                         }
                     }
                     ActorPixelProbe pixelProbe{};
