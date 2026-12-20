@@ -753,11 +753,11 @@ bool SoftwareAudioMixer::isVoicePositional(VoiceHandle handle) const noexcept {
 }
 
 std::size_t SoftwareAudioMixer::stopStem(std::string_view stem) {
-    if (stem.empty()) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t stopped = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v = Voice{};
             ++stopped;
         }
@@ -766,11 +766,11 @@ std::size_t SoftwareAudioMixer::stopStem(std::string_view stem) {
 }
 
 std::size_t SoftwareAudioMixer::setStemPaused(std::string_view stem, bool paused) {
-    if (stem.empty()) return 0;
-    const std::string target = normalizeAsciiLower(stem);
+    const std::string target = normalizeWavStem(stem);
+    if (target.empty()) return 0;
     std::size_t updated = 0;
     for (auto& v : voices_) {
-        if (v.active && v.clip && normalizeAsciiLower(v.clip->stem) == target) {
+        if (v.active && v.clip && normalizeWavStem(v.clip->stem) == target) {
             v.paused = paused;
             ++updated;
         }

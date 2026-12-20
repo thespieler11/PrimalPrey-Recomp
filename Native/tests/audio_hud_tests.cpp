@@ -6621,6 +6621,12 @@ static void testVoiceQueriesAndBulkControls() {
           "stopStem stops all matching voices case-insensitively");
     check(!mixer.isPlaying(hA1) && !mixer.isPlaying(hA2) && mixer.isPlaying(hB),
           "stopStem leaves non-matching voices active");
+    check(mixer.setStemPaused("Bulk_Tone_B.WAV", true) == 1 && mixer.isVoicePaused(hB),
+          "setStemPaused normalizes .WAV extension and mixed case");
+    check(mixer.setStemPaused("bulk_tone_b.wav", false) == 1 && !mixer.isVoicePaused(hB),
+          "setStemPaused resumes matching voice with .wav extension");
+    check(mixer.stopStem("Bulk_Tone_B.WAV") == 1 && !mixer.isPlaying(hB),
+          "stopStem stops matching voice when .WAV extension is supplied");
 
     // SoundRuntime console commands: STOP <stem>, PAUSE ALL, RESUME ALL, HELP
     SoundRuntime runtime(mixer);
