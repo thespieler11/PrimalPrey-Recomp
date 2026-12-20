@@ -240,6 +240,7 @@ public:
     bool quitRequested() const noexcept { return quitRequested_; }
     bool isMinimized() const noexcept { return minimized_; }
     bool isCursorClipped() const noexcept { return cursorClipped_; }
+    bool isCursorHidden() const noexcept { return cursorHidden_; }
     std::int32_t dpi() const noexcept { return dpi_; }
     float dpiScale() const noexcept { return dpiScaleFactor(dpi_); }
     bool hasCursorPos() const noexcept { return windowPump_.accumulator().hasCursorPos(); }
@@ -322,10 +323,10 @@ public:
     bool hasAuthenticCursor() const noexcept { return authenticCursor_ != nullptr; }
 
     // Call from WM_SETCURSOR (when LOWORD(lParam) == HTCLIENT).
-    // During active FPS gameplay (cursorClipped_), hides the OS cursor cleanly
+    // During active FPS gameplay (cursorHidden_), hides the OS cursor cleanly
     // without ShowCursor refcount drift. In menus/pause, shows c_menu.bmp.
     bool handleSetCursor() const noexcept {
-        if (cursorClipped_) {
+        if (cursorHidden_) {
             SetCursor(nullptr);
             return true;
         }
@@ -354,7 +355,9 @@ public:
         minimized_ = false;
         maximized_ = false;
         cursorClipped_ = false;
+        cursorHidden_ = false;
         pendingZoomDelta_ = 0.0f;
+        resetMenuInputState();
         clearCarriedInput();
         quitRequested_ = false;
         hasFrameStart_ = false;
@@ -484,6 +487,12 @@ public:
             }
             controls_.releaseAll();
             controls_.syncHeldFromRaw(raw);
+            // Suppress menu cancel/confirm edges on the exact pause-toggle frame so
+            // PauseMenu does not immediately consume the same Escape press that opened it.
+            // Keep prevMenuCancel_ latched so holding Escape does not re-fire next frame.
+            lastMenuInput_.cancelPressed = false;
+            lastMenuInput_.confirmPressed = false;
+            lastMenuInput_.mouseLeftPressed = false;
             clearCarriedInput();
             input = FieldTickInput{};
             input.focused = effectiveFocused;
@@ -627,8 +636,11 @@ private:
 #endif
 
     void updateCursorClip(bool activeGameplay, bool focused) noexcept {
-        const bool wantClip = config_.enableCursorClip && activeGameplay && focused && !minimized_;
+        const bool wantHide = activeGameplay && focused && !minimized_;
+        const bool wantClip = config_.enableCursorClip && wantHide;
         const bool wasClipped = cursorClipped_;
+        const bool wasHidden = cursorHidden_;
+        cursorHidden_ = wantHide;
         cursorClipped_ = wantClip;
         if (wantClip && !wasClipped) {
             // Drop any stale menu/pause WM_MOUSEMOVE anchor so entering gameplay never jumps.
@@ -636,6 +648,13 @@ private:
         }
 #ifdef _WIN32
         if (hwnd_ == nullptr) {
+            if (wantHide && !wasHidden) {
+                SetCursor(nullptr);
+            } else if (!wantHide && wasHidden && windowPump_.accumulator().isFocused()) {
+                SetCursor(authenticCursor_ != nullptr
+                              ? authenticCursor_
+                              : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
             return;
         }
         if (wantClip) {
@@ -648,13 +667,14 @@ private:
                 ClientToScreen(hwnd_, &br);
                 RECT clip{tl.x, tl.y, br.x, br.y};
                 ClipCursor(&clip);
-                if (!wasClipped) {
+                if (!wasHidden) {
                     SetCursor(nullptr);
                 }
             } else {
                 cursorClipped_ = false;
+                cursorHidden_ = false;
                 ClipCursor(nullptr);
-                if (wasClipped && windowPump_.accumulator().isFocused()) {
+                if (wasHidden && windowPump_.accumulator().isFocused()) {
                     SetCursor(authenticCursor_ != nullptr
                                   ? authenticCursor_
                                   : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -662,7 +682,9 @@ private:
             }
         } else {
             ClipCursor(nullptr);
-            if (wasClipped && windowPump_.accumulator().isFocused()) {
+            if (wantHide && !wasHidden) {
+                SetCursor(nullptr);
+            } else if (!wantHide && wasHidden && windowPump_.accumulator().isFocused()) {
                 SetCursor(authenticCursor_ != nullptr
                               ? authenticCursor_
                               : LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
@@ -790,6 +812,7 @@ private:
     std::int32_t savedWindowedHeight_ = 720;
     bool quitRequested_ = false;
     bool cursorClipped_ = false;
+    bool cursorHidden_ = false;
 #ifdef _WIN32
     HWND hwnd_ = nullptr;
     HCURSOR authenticCursor_ = nullptr;

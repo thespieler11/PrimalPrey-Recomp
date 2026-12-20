@@ -457,6 +457,22 @@ inline std::filesystem::path authenticMenuCursorPath(const std::filesystem::path
     return homeRoot / "2d art" / "Interface" / "cursors" / "c_menu.bmp";
 }
 
+// Resolves Interface\cursors\c_menu.bmp under either <homeRoot>/2d art/Interface/cursors/
+// (installed/extracted layout) or <homeRoot>/Interface/cursors/ (2d art root).
+inline std::filesystem::path resolveAuthenticMenuCursorPath(const std::filesystem::path& homeRoot) {
+    std::error_code ec;
+    const std::filesystem::path primary = authenticMenuCursorPath(homeRoot);
+    if (std::filesystem::is_regular_file(primary, ec)) {
+        return primary;
+    }
+    ec.clear();
+    const std::filesystem::path fallback = homeRoot / "Interface" / "cursors" / "c_menu.bmp";
+    if (std::filesystem::is_regular_file(fallback, ec)) {
+        return fallback;
+    }
+    return primary;
+}
+
 // Nearest-neighbor scaler for pixel-art RGBA bitmaps (e.g. c_menu.bmp).
 // Preserves crisp magenta-keyed transparency and black outlines with zero color bleed.
 inline RgbaBitmap scaleRgbaBitmapNearest(const RgbaBitmap& src, float scale) {
@@ -565,7 +581,7 @@ inline HCURSOR createWin32CursorFromRgba(const RgbaBitmap& bmp,
 inline HCURSOR loadAuthenticMenuCursor(const std::filesystem::path& homeRoot,
                                        float scale = 1.0f) noexcept {
     RgbaBitmap bmp{};
-    if (!loadUncompressedBmpFileToRgba(authenticMenuCursorPath(homeRoot), bmp, BmpColorKey::Magenta)) {
+    if (!loadUncompressedBmpFileToRgba(resolveAuthenticMenuCursorPath(homeRoot), bmp, BmpColorKey::Magenta)) {
         return nullptr;
     }
     if (scale > 1.001f) {
