@@ -744,7 +744,22 @@ public:
         for (AnimatedActorBatch& ab : actor.batches) {
             ab.pmb.batch.world = world;
             ab.pmb.worldOrigin = worldOrigin;
-            ab.hasWorldBounds = false;
+            Bounds worldBounds{};
+            bool hasBounds = false;
+            bool allWorldFinite = !ab.pmb.batch.vertices.empty();
+            for (const auto& v : ab.pmb.batch.vertices) {
+                const Point wp = transformPoint(v.position, world);
+                if (std::isfinite(wp.x) && std::isfinite(wp.y) && std::isfinite(wp.z)) {
+                    detail::actor_playback::expandBounds(worldBounds, hasBounds, wp);
+                } else {
+                    allWorldFinite = false;
+                    break;
+                }
+            }
+            ab.hasWorldBounds = allWorldFinite && hasBounds;
+            if (ab.hasWorldBounds) {
+                ab.worldBounds = worldBounds;
+            }
         }
     }
 

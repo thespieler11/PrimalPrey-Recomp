@@ -1673,6 +1673,26 @@ object FoamProj:Projectile
         requirePtsExact(v1a, v1b);
 
         FR_REQUIRE(v0a[2].y < v05a[2].y && v05a[2].y < v1a[2].y);
+
+        // applyActorBatchTransform must recompute worldBounds immediately so unchanged-pose
+        // frames (advance(0.0)) keep valid bounds instead of leaving hasWorldBounds == false.
+        {
+            const pp::Matrix* initW = playback.actorInitialWorld(0u);
+            FR_REQUIRE(initW != nullptr);
+            pp::Matrix shifted = *initW;
+            shifted[3][0] += 10.0f;
+            shifted[3][1] += 2.5f;
+            shifted[3][2] -= 4.0f;
+            const pp::Point newOrigin{shifted[3][0], shifted[3][1], shifted[3][2]};
+            playback.applyActorBatchTransform(0u, shifted, newOrigin);
+            playback.advance(0.0);
+            FR_REQUIRE(playback.actors()[0].batches[0].hasWorldBounds);
+            const pp::Bounds& wb = playback.actors()[0].batches[0].worldBounds;
+            FR_REQUIRE_NEAR(wb.min.x, 10.1f, 1e-4);
+            FR_REQUIRE_NEAR(wb.min.y, 2.7f, 1e-4);
+            FR_REQUIRE_NEAR(wb.min.z, -3.5f, 1e-4);
+            playback.applyActorBatchTransform(0u, *initW, pp::Point{(*initW)[3][0], (*initW)[3][1], (*initW)[3][2]});
+        }
         // Repeating t=0.0 after advancing to 1.0 must reproduce exact t=0.0 vertices.
         requirePtsExact(sampleTransformed(0.0), v0a);
     }

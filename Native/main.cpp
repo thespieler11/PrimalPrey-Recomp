@@ -2104,7 +2104,8 @@ struct LiveGameApp {
     };
 
     void runActorNoDepthProbe(ActorPixelProbe& probe,
-                              const d3d11::OffscreenPassTarget& refTarget) {
+                              const d3d11::OffscreenPassTarget& refTarget,
+                              const Matrix& viewProjection) {
         if (!probe.valid || !device || !context) {
             return;
         }
@@ -2151,6 +2152,7 @@ struct LiveGameApp {
                 continue;
             }
             DrawBatch copy = ab.pmb.batch;
+            copy.viewProjection = viewProjection;
             copy.state.depth = DepthMode::Disabled;
             copy.fog.enabled = false;
             const d3d11::BlendMode bm =
@@ -2997,7 +2999,7 @@ struct LiveGameApp {
                                 pixelProbe.changedPixels3x3 = changed;
                             }
                             if (pixelProbe.changedPixels3x3 == 0) {
-                                runActorNoDepthProbe(pixelProbe, passTarget);
+                                runActorNoDepthProbe(pixelProbe, passTarget, view.matrices.viewProjection);
                             }
                         }
                         if (pendingActorDiagLog) {
