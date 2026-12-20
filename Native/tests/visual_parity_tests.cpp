@@ -22032,8 +22032,10 @@ static void testUprezTextureResolverSynthetic() {
         writeFakePng(pipeTopaz / "Models/Weapons/shock_arc.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/0180-stasis_effect.png", 512u, 512u);
         writeFakePng(pipeTopaz / "Models/Equipment/0181-stasis_effect_ring.png", 512u, 512u);
+        writeFakePng(pipeTopaz / "Models/Equipment/thermal.png", 1024u, 1024u);
         touch(pipeHome / "Models/Equipment/0180-stasis_effect.stx");
         touch(pipeHome / "Models/Equipment/0181-stasis_effect_ring.stx");
+        touch(pipeHome / "Models/Equipment/thermal.stx");
         touch(pipeHome / "2D Art/Overlays/0140-thermal.stx");
         writeFakePng(pipeTopaz / "2D Art/Particles/0048-Dirt.png", 4096u, 4096u); // decoy Particle
         writeFakePng(pipeTopaz / "2D Art/Ground Textures/0007-Dirt.png", 2048u, 2048u);
@@ -22284,36 +22286,36 @@ static void testUprezTextureResolverSynthetic() {
                   thermalKey->category == TextureVisualCategory::OpticsOverlay &&
                   thermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   thermalKey->dimensions.valid &&
-                  thermalKey->dimensions.width == 512u &&
-                  thermalKey->dimensions.height == 512u,
-              "resolveWeaponOrViewmodel falls back ThermalOptics to 512x512 OpticsOverlay Topaz PNG");
+                  thermalKey->dimensions.width == 1024u &&
+                  thermalKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel falls back ThermalOptics to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* thermalFileKey =
             pipeline.resolveWeaponOrViewmodel("file;0140-thermal.stx");
         check(thermalFileKey != nullptr &&
                   thermalFileKey->category == TextureVisualCategory::OpticsOverlay &&
                   thermalFileKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   thermalFileKey->dimensions.valid &&
-                  thermalFileKey->dimensions.width == 512u &&
-                  thermalFileKey->dimensions.height == 512u,
-              "resolveWeaponOrViewmodel resolves file;0140-thermal.stx to 512x512 Topaz PNG");
+                  thermalFileKey->dimensions.width == 1024u &&
+                  thermalFileKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel resolves file;0140-thermal.stx to 1024x1024 Topaz PNG");
         const UprezTextureEntry* themalTypoKey =
             pipeline.resolveWeaponOrViewmodel("themal_optics");
         check(themalTypoKey != nullptr &&
                   themalTypoKey->category == TextureVisualCategory::OpticsOverlay &&
                   themalTypoKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   themalTypoKey->dimensions.valid &&
-                  themalTypoKey->dimensions.width == 512u &&
-                  themalTypoKey->dimensions.height == 512u,
-              "resolveWeaponOrViewmodel routes stock typo themal_optics to 512x512 OpticsOverlay Topaz PNG");
+                  themalTypoKey->dimensions.width == 1024u &&
+                  themalTypoKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes stock typo themal_optics to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* themalPathKey =
             pipeline.resolveWeaponOrViewmodel("Models/Equipment/themal_optics.SSM");
         check(themalPathKey != nullptr &&
                   themalPathKey->category == TextureVisualCategory::OpticsOverlay &&
                   themalPathKey->tier == UprezTextureTier::TopazEmbeddedPng &&
                   themalPathKey->dimensions.valid &&
-                  themalPathKey->dimensions.width == 512u &&
-                  themalPathKey->dimensions.height == 512u,
-              "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 512x512 OpticsOverlay Topaz PNG");
+                  themalPathKey->dimensions.width == 1024u &&
+                  themalPathKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes Models/Equipment/themal_optics.SSM to 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* weaponScopeKey =
             pipeline.resolveWeaponOrViewmodel("WeaponScope");
         check(weaponScopeKey != nullptr &&
@@ -22360,9 +22362,17 @@ static void testUprezTextureResolverSynthetic() {
         check(useThermalKey != nullptr &&
                   useThermalKey->category == TextureVisualCategory::OpticsOverlay &&
                   useThermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
-                  useThermalKey->dimensions.width == 512u &&
-                  useThermalKey->dimensions.height == 512u,
-              "resolveWeaponOrViewmodel routes usethermal to 512x512 OpticsOverlay Topaz PNG");
+                  useThermalKey->dimensions.width == 1024u &&
+                  useThermalKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel routes usethermal to 1024x1024 OpticsOverlay Topaz PNG");
+        const UprezTextureEntry* equipThermalKey =
+            pipeline.resolveWeaponOrViewmodel("Models/Equipment/thermal.stx");
+        check(equipThermalKey != nullptr &&
+                  equipThermalKey->category == TextureVisualCategory::OpticsOverlay &&
+                  equipThermalKey->tier == UprezTextureTier::TopazEmbeddedPng &&
+                  equipThermalKey->dimensions.width == 1024u &&
+                  equipThermalKey->dimensions.height == 1024u,
+              "resolveWeaponOrViewmodel classifies Models/Equipment/thermal.stx as 1024x1024 OpticsOverlay Topaz PNG");
         const UprezTextureEntry* crosshairScopeKey =
             pipeline.resolveWeaponOrViewmodel("crosshair_scope");
         check(crosshairScopeKey != nullptr &&

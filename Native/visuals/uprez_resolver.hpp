@@ -326,6 +326,9 @@ inline TextureVisualCategory inferCategoryFromRelPath(std::string_view normRelSt
             normBaseStem == "stasis_effect_ring") {
             return TextureVisualCategory::EquipmentFx;
         }
+        if (normBaseStem == "thermal") {
+            return TextureVisualCategory::OpticsOverlay;
+        }
         return TextureVisualCategory::Equipment;
     }
     if (normRelStem.find("models/world models/trophy signs/") != std::string_view::npos) {
