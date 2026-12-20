@@ -21084,7 +21084,8 @@ void testMenusSavesHookOwningMode() {
                 "explicit sandbox directory is preserved on shutdown");
     }
 
-    // Also verify default temp sandbox creation works without setSandboxDirectory().
+    // Also verify default temp sandbox creation and synthetic fallback catalog work
+    // without calling setSandboxDirectory() or setCatalog() (matching Native/main.cpp smoke).
     {
         pp::ui::MenusSavesGameLoopHook hook;
         hook.setAutoRenderD3D11(false);
@@ -21093,7 +21094,22 @@ void testMenusSavesHookOwningMode() {
         ctx.viewportHeight = 720u;
         ctx.phase = pp::GameLoopPhase::Menu;
         require(hook.onInit(ctx), "owning hook onInit with auto temp sandbox succeeded");
-        require(hook.menu() != nullptr, "auto temp sandbox hook has valid menu()");
+        auto* menu = hook.menu();
+        require(menu != nullptr, "auto temp sandbox hook has valid menu()");
+        require(menu->openProfileSelect(), "default hook openProfileSelect failed");
+        require(menu->createAndSelectProfile("SmokeHunter"),
+                "default hook createAndSelectProfile failed");
+        require(menu->openContractSelect(), "default hook openContractSelect failed");
+        require(menu->selectContract("Hunt_TRex_01"),
+                "default hook must provide Hunt_TRex_01 synthetic fallback contract");
+        require(menu->openHuntBriefing(), "default hook openHuntBriefing failed");
+        require(menu->beginHuntLoad(), "default hook beginHuntLoad failed");
+        require(menu->finishHuntLoad(), "default hook finishHuntLoad failed");
+        require(menu->isInLiveHunt(), "default hook reached InHunt");
+        hook.onRenderOverlay(ctx);
+        require(hook.lastPrimitiveCount() == 0u,
+                "default hook emits no menu primitives during InHunt");
+        require(menu->returnToMainMenu(), "default hook returnToMainMenu failed");
         hook.onRenderOverlay(ctx);
         require(hook.lastPrimitiveCount() > 0u,
                 "auto temp sandbox hook builds non-empty draw list");

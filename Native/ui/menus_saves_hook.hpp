@@ -71,9 +71,28 @@ public:
     }
 
     // Optional caller-supplied career catalog (owning mode only; call before onInit()).
+    // When unset, makeDefaultSyntheticCatalog() is used so drop-in host smoke runs
+    // and standalone menu boots always have a valid playable contract.
     void setCatalog(CareerCatalog catalog) {
         customCatalog_ = std::move(catalog);
         hasCustomCatalog_ = true;
+    }
+
+    static CareerCatalog makeDefaultSyntheticCatalog() {
+        pp::MissionScript ms{};
+        pp::MissionSpec m{};
+        m.objectName = "Hunt_TRex_01";
+        m.displayName = "Tyrannosaur Hunt";
+        m.mapName = "cretaceous13.zon";
+        m.missionRank = 1;
+        m.resolvedFields["episode"] = "1";
+        m.resolvedFields["pay"] = "5000";
+        m.resolvedFields["name"] = "Tyrannosaur Hunt";
+        ms.missions.push_back(std::move(m));
+
+        pp::ProjectileScript ps{};
+        pp::EquipmentScript es{};
+        return CareerCatalog::build(ms, ps, es, nullptr);
     }
 
     LiveMenuIntegration& integration() noexcept { return *integration_; }
@@ -328,7 +347,9 @@ public:
                 const pp::profile::SandboxRoot root =
                     pp::profile::SandboxRoot::fromPath(ownedSandboxDir_);
                 ownedStore_ = std::make_unique<pp::profile::SandboxProfileStore>(root);
-                ownedCatalog_ = hasCustomCatalog_ ? customCatalog_ : CareerCatalog{};
+                ownedCatalog_ = hasCustomCatalog_
+                                    ? customCatalog_
+                                    : makeDefaultSyntheticCatalog();
                 ownedIntegration_ = std::make_unique<LiveMenuIntegration>(
                     *ownedStore_, ownedCatalog_, nullptr, nullptr, nullptr, false);
                 integration_ = ownedIntegration_.get();
