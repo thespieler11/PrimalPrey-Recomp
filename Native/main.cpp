@@ -2221,6 +2221,33 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
             require(app.audioHudHook.audioCuesDispatched() >= 1u,
                     "audioHud adapter did not dispatch footstep audio cue during movement");
 
+            // Fire the active weapon via injected controller RT and assert a weapon-fire
+            // audio cue is dispatched through AudioHudHook and ammo decrements.
+            {
+                const auto ammoBeforeShot = app.audioHudHook.lastResult().snapshot.weapon.ammoInMag;
+                const std::uint64_t cuesBeforeShot = app.audioHudHook.audioCuesDispatched();
+                bool sawShotCue = false;
+                pp::app::RawFrameInput firePad{};
+                firePad.padConnected = true;
+                firePad.setPad(pp::app::AppPadBtn::RT, true);
+                app.appShellHook.setExternalControllerInput(firePad);
+                for (std::uint32_t i = 0u; i < 6u; ++i) {
+                    app.stepOneFrame(app.config.fixedDtSeconds);
+                    if (app.audioHudHook.audioCuesDispatched() > cuesBeforeShot &&
+                        app.audioHudHook.lastResult().snapshot.weapon.ammoInMag < ammoBeforeShot) {
+                        sawShotCue = true;
+                        break;
+                    }
+                }
+                app.appShellHook.clearExternalControllerInput();
+                // Step one released frame so fireHeld does not stay latched.
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.audioHudHook.lastResult().snapshot.weapon.ammoInMag < ammoBeforeShot,
+                        "weapon ammo did not decrement after RT fire");
+                require(sawShotCue,
+                        "audioHud adapter did not dispatch weapon audio cue on RT fire");
+            }
+
             // Verify same-contract loadout change updates HUD weapon slot readout.
             {
                 pp::ui::HuntLaunchDescriptor loadoutLaunch{};

@@ -120,6 +120,21 @@ public:
                 input.walk.lookUp = std::clamp(input.walk.lookUp + pad.lookStickY, -1.0f, 1.0f);
                 input.walk.lookYawDeltaRad += pad.lookStickX * 0.05f;
                 input.walk.lookPitchDeltaRad += pad.lookStickY * 0.04f;
+                if (pad.hasPad(pp::app::AppPadBtn::East)) {
+                    input.walk.crouch = true;
+                }
+                if (pad.hasPad(pp::app::AppPadBtn::L3) && !input.walk.crouch) {
+                    input.walk.sprint = true;
+                }
+                if (pad.hasPad(pp::app::AppPadBtn::RT)) {
+                    input.weapon.fireHeld = true;
+                }
+                if (pad.hasPad(pp::app::AppPadBtn::LT)) {
+                    input.weapon.aimHeld = true;
+                }
+                if (pad.hasPad(pp::app::AppPadBtn::West)) {
+                    input.weapon.reloadHeld = true;
+                }
                 ++inputMergedFrames_;
             } else if (lastFrame_.controllerConnected) {
                 ++inputMergedFrames_;
