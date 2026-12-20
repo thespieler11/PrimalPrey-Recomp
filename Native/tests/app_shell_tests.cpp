@@ -17123,8 +17123,10 @@ void testWin32VirtualKeyCoverageAndSettingsParserEdgeCases() {
     // 1. translateWin32VirtualKey modifier, navigation, and unmapped numpad/function keys.
     CHECK(translateWin32VirtualKey(0x10u) == AppKey::LeftShift);   // VK_SHIFT
     CHECK(translateWin32VirtualKey(0xA0u) == AppKey::LeftShift);   // VK_LSHIFT
+    CHECK(translateWin32VirtualKey(0xA1u) == AppKey::LeftShift);   // VK_RSHIFT
     CHECK(translateWin32VirtualKey(0x11u) == AppKey::LeftCtrl);    // VK_CONTROL
     CHECK(translateWin32VirtualKey(0xA2u) == AppKey::LeftCtrl);    // VK_LCONTROL
+    CHECK(translateWin32VirtualKey(0xA3u) == AppKey::LeftCtrl);    // VK_RCONTROL
     CHECK(translateWin32VirtualKey(0x09u) == AppKey::Tab);         // VK_TAB
     CHECK(translateWin32VirtualKey(0x1Bu) == AppKey::Escape);      // VK_ESCAPE
     CHECK(translateWin32VirtualKey(0x0Du) == AppKey::Enter);       // VK_RETURN
@@ -17132,29 +17134,32 @@ void testWin32VirtualKeyCoverageAndSettingsParserEdgeCases() {
     CHECK(translateWin32VirtualKey(0xDBu) == AppKey::BracketLeft); // VK_OEM_4
     CHECK(translateWin32VirtualKey(0xDDu) == AppKey::BracketRight);// VK_OEM_6
 
-    // Numpad (VK_NUMPAD0..9), function keys (VK_F1..VK_F12), and right modifiers are unmapped.
+    // Numpad (VK_NUMPAD0..9), function keys (VK_F1..VK_F12), and Alt (VK_MENU) are unmapped.
     for (std::uint32_t vk = 0x60u; vk <= 0x69u; ++vk) {
         CHECK(translateWin32VirtualKey(vk) == AppKey::None);
     }
     for (std::uint32_t vk = 0x70u; vk <= 0x7Bu; ++vk) {
         CHECK(translateWin32VirtualKey(vk) == AppKey::None);
     }
-    CHECK(translateWin32VirtualKey(0xA1u) == AppKey::None); // VK_RSHIFT
-    CHECK(translateWin32VirtualKey(0xA3u) == AppKey::None); // VK_RCONTROL
     CHECK(translateWin32VirtualKey(0x12u) == AppKey::None); // VK_MENU
 
     // Win32InputAccumulator ignores unmapped keys without setting keyMask or consuming message.
     Win32InputAccumulator acc;
     CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x70u, 0)); // VK_F1
     CHECK(!acc.handleMessage(win32_msg::kKeyDown, 0x60u, 0)); // VK_NUMPAD0
-    CHECK(!acc.handleMessage(win32_msg::kKeyUp, 0xA1u, 0));   // VK_RSHIFT
+    CHECK(!acc.handleMessage(win32_msg::kKeyUp, 0x12u, 0));   // VK_MENU
     CHECK(acc.consumeFrameInput().keyMask == 0);
-    // Mapped modifier keys are consumed and reflected in RawFrameInput.
+    // Mapped modifier keys (including right-side Shift/Ctrl) are consumed and reflected in RawFrameInput.
     CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x10u, 0));  // VK_SHIFT
     CHECK(acc.handleMessage(win32_msg::kKeyDown, 0x11u, 0));  // VK_CONTROL
     const RawFrameInput modFrame = acc.consumeFrameInput();
     CHECK(modFrame.hasKey(AppKey::LeftShift));
     CHECK(modFrame.hasKey(AppKey::LeftCtrl));
+    CHECK(acc.handleMessage(win32_msg::kKeyUp, 0xA1u, 0));    // VK_RSHIFT
+    CHECK(acc.handleMessage(win32_msg::kKeyUp, 0xA3u, 0));    // VK_RCONTROL
+    const RawFrameInput modRelFrame = acc.consumeFrameInput();
+    CHECK(!modRelFrame.hasKey(AppKey::LeftShift));
+    CHECK(!modRelFrame.hasKey(AppKey::LeftCtrl));
 
     // 2. serializeAppSettings / parseAppSettings with comments, unknown keys, malformed lines,
     //    and AppKey::None bindings preserved verbatim across round-trip.

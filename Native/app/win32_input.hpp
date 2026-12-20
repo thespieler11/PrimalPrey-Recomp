@@ -84,9 +84,11 @@ inline AppKey translateWin32VirtualKey(std::uint32_t vk) noexcept {
     case 0x25u: return AppKey::Left;         // VK_LEFT
     case 0x27u: return AppKey::Right;        // VK_RIGHT
     case 0x10u:                              // VK_SHIFT
-    case 0xA0u: return AppKey::LeftShift;    // VK_LSHIFT
+    case 0xA0u:                              // VK_LSHIFT
+    case 0xA1u: return AppKey::LeftShift;    // VK_RSHIFT
     case 0x11u:                              // VK_CONTROL
-    case 0xA2u: return AppKey::LeftCtrl;     // VK_LCONTROL
+    case 0xA2u:                              // VK_LCONTROL
+    case 0xA3u: return AppKey::LeftCtrl;     // VK_RCONTROL
     case 0x09u: return AppKey::Tab;          // VK_TAB
     case 0x1Bu: return AppKey::Escape;       // VK_ESCAPE
     case 0x0Du: return AppKey::Enter;        // VK_RETURN
