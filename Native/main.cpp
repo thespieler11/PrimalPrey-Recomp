@@ -695,6 +695,10 @@ struct LiveGameApp {
     float muzzleFlashTimer = 0.0f;
     static constexpr float kMuzzleFlashDurationSec = 0.09f;
     bool huntCompletionRouted = false;
+    bool pendingActorDiagLog = false;
+    bool hasLastDiagAmmo = false;
+    std::uint32_t lastDiagAmmo = 0u;
+    std::uint32_t huntInputEventTick = 0u;
     bool prevPadUp = false;
     bool prevPadDown = false;
     bool prevPadLeft = false;
@@ -2036,7 +2040,7 @@ struct LiveGameApp {
                              float lookDx = 0.0f,
                              float lookDy = 0.0f,
                              bool fireHeld = false) const {
-        if (headless || huntInputLogCount >= 24u) {
+        if (headless || huntInputLogCount >= 64u) {
             return;
         }
         const ZoneWalkFrame wf = walkRuntime.currentFrame();
@@ -2069,6 +2073,97 @@ struct LiveGameApp {
         }
     }
 
+    void appendActorDiagLog(const char* stage,
+                            const ZoneWalkFrame& wf,
+                            const d3d11::PlacedModelSubmitStats* opaqueStats,
+                            HRESULT opaqueHr,
+                            const d3d11::PlacedModelSubmitStats* alphaStats,
+                            HRESULT alphaHr) const {
+        if (headless) {
+            return;
+        }
+        std::string outText;
+        outText.reserve(2048u);
+        outText += "[actor_diag] stage=" + std::string(stage ? stage : "?") +
+            " zone=" + (activeZoneName.empty() ? std::string("none") : activeZoneName) +
+            " mission=" + (activeMissionName.empty() ? std::string("none") : activeMissionName) +
+            " cam=(" + std::to_string(wf.cameraPose.eye.x) + "," +
+            std::to_string(wf.cameraPose.eye.y) + "," +
+            std::to_string(wf.cameraPose.eye.z) + ")" +
+            " yaw=" + std::to_string(wf.flyPose.yaw) +
+            " pitch=" + std::to_string(wf.flyPose.pitch) +
+            " look=(" + std::to_string(wf.cameraPose.lookDirection.x) + "," +
+            std::to_string(wf.cameraPose.lookDirection.y) + "," +
+            std::to_string(wf.cameraPose.lookDirection.z) + ")" +
+            " spawns=" + std::to_string(huntSpawnResult.spawns.size()) +
+            " actors=" + std::to_string(actorPlayback.actorCount());
+        if (opaqueStats) {
+            outText += " opaqueSub=" + std::to_string(opaqueStats->batchesSubmitted) +
+                " opaqueSkipUnbound=" + std::to_string(opaqueStats->batchesSkippedUnbound) +
+                " opaqueSkipNoSrv=" + std::to_string(opaqueStats->batchesSkippedMissingSrv) +
+                " opaqueTris=" + std::to_string(opaqueStats->trianglesSubmitted) +
+                " opaqueHr=" + std::to_string(static_cast<long>(opaqueHr));
+        }
+        if (alphaStats) {
+            outText += " alphaSub=" + std::to_string(alphaStats->batchesSubmitted) +
+                " alphaSkipUnbound=" + std::to_string(alphaStats->batchesSkippedUnbound) +
+                " alphaSkipNoSrv=" + std::to_string(alphaStats->batchesSkippedMissingSrv) +
+                " alphaTris=" + std::to_string(alphaStats->trianglesSubmitted) +
+                " alphaHr=" + std::to_string(static_cast<long>(alphaHr));
+        }
+        outText.push_back('\n');
+        const auto& pbActors = actorPlayback.actors();
+        for (std::size_t ai = 0u; ai < pbActors.size(); ++ai) {
+            const auto& actor = pbActors[ai];
+            std::size_t visCount = 0u;
+            std::size_t boundCount = 0u;
+            std::size_t srvCount = 0u;
+            std::size_t boundsCount = 0u;
+            Point origin{};
+            bool hasOrigin = false;
+            for (const auto& ab : actor.batches) {
+                if (!hasOrigin) {
+                    origin = ab.pmb.worldOrigin;
+                    hasOrigin = true;
+                }
+                if (ab.visibleAtSampleFrame) ++visCount;
+                if (ab.pmb.batch.texture.bound) {
+                    ++boundCount;
+                    if (placedModelGpuCache.findSrv(ab.pmb.batch.texture.id) != nullptr) {
+                        ++srvCount;
+                    }
+                }
+                if (ab.hasWorldBounds) ++boundsCount;
+            }
+            const double dx = static_cast<double>(origin.x) - static_cast<double>(wf.cameraPose.eye.x);
+            const double dy = static_cast<double>(origin.y) - static_cast<double>(wf.cameraPose.eye.y);
+            const double dz = static_cast<double>(origin.z) - static_cast<double>(wf.cameraPose.eye.z);
+            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+            outText += "[actor_diag] i=" + std::to_string(ai) +
+                " spawn=" + std::to_string(actor.spec.huntSpawnIndex) +
+                " species=" + actor.spec.speciesName +
+                " name=" + actor.spec.actorName +
+                " pos=(" + std::to_string(origin.x) + "," +
+                std::to_string(origin.y) + "," +
+                std::to_string(origin.z) + ")" +
+                " dist=" + std::to_string(dist) +
+                " batches=" + std::to_string(actor.batches.size()) +
+                " vis=" + std::to_string(visCount) +
+                " bound=" + std::to_string(boundCount) +
+                " srv=" + std::to_string(srvCount) +
+                " bounds=" + std::to_string(boundsCount) + "\n";
+        }
+        std::error_code logEc;
+        const fs::path logDir = std::filesystem::temp_directory_path(logEc);
+        if (!logEc && !logDir.empty()) {
+            std::ofstream out(logDir / "pp_native_uprez_bindings.log",
+                              std::ios::binary | std::ios::app);
+            if (out) {
+                out << outText;
+            }
+        }
+    }
+
     void appendUprezBindingLog(const char* stage, bool truncate) const {
         const std::vector<std::string> weaponExternal =
             collectExternalTextureEntries(weaponViewmodelScene, weaponViewmodelGpuCache);
@@ -2086,6 +2181,7 @@ struct LiveGameApp {
             " huntSpawns=" + std::to_string(huntSpawnResult.spawns.size()) +
             " actors=" + std::to_string(actorPlayback.actors().size()) +
             " weaponId=" + (activeWeaponId.empty() ? std::string("none") : activeWeaponId) +
+            " equippedCount=" + std::to_string(equippedWeaponIds.size()) +
             " weaponModel=" + (weaponModelName.empty() ? std::string("none") : weaponModelName) +
             " ammo=" + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo) +
             " uprezEmbedded=" + std::to_string(uprezEmbeddedIndex.byRelStem.size()) +
@@ -2171,24 +2267,51 @@ struct LiveGameApp {
             processPadMenuOrPause(*this, sample.pad);
             if (stepper.phase() == GameLoopPhase::Playing && !stepper.isPaused()) {
                 tickInput.walk = sample.input;
+                // Keyboard turning with Left/Right arrow keys so non-mouse turning works in live hunt.
+                const auto& kbDesktop = walkDevice.keyboard().desktop;
+                const bool turnLeftHeld =
+                    kbDesktop.test(pp::input::index(pp::input::Control::ArrowLeft));
+                const bool turnRightHeld =
+                    kbDesktop.test(pp::input::index(pp::input::Control::ArrowRight));
+                if (turnLeftHeld != turnRightHeld) {
+                    const float arrowTurnDt = static_cast<float>(
+                        std::clamp(rawDtSeconds, 0.0, config.maxFrameDtSeconds));
+                    constexpr float kArrowTurnRateRadPerSec = 1.65f;
+                    const float turnSign = turnRightHeld ? 1.0f : -1.0f;
+                    tickInput.walk.lookYawDeltaRad += turnSign * kArrowTurnRateRadPerSec * arrowTurnDt;
+                }
                 tickInput.weapon.fireHeld = sample.actions.effectiveFireHeld();
                 tickInput.weapon.aimHeld = sample.actions.aimHeld;
                 tickInput.weapon.reloadHeld = sample.actions.effectiveReloadHeld();
-                const bool anyMoveOrLook =
+                const std::uint32_t curDiagAmmo =
+                    fieldRuntime.hasSession()
+                        ? fieldRuntime.session().weaponState().ammoInMagazine
+                        : 0u;
+                const bool ammoChanged = !hasLastDiagAmmo || (curDiagAmmo != lastDiagAmmo);
+                const bool anyTurnOrLook =
+                    std::fabs(tickInput.walk.lookYawDeltaRad) > 1e-4f ||
+                    std::fabs(tickInput.walk.lookPitchDeltaRad) > 1e-4f;
+                const bool anyMove =
                     std::fabs(sample.input.forward) > 1e-4f ||
-                    std::fabs(sample.input.right) > 1e-4f ||
-                    std::fabs(sample.input.lookYawDeltaRad) > 1e-4f ||
-                    std::fabs(sample.input.lookPitchDeltaRad) > 1e-4f ||
-                    sample.actions.effectiveFireHeld();
-                if (anyMoveOrLook && huntInputLogCount < 24u) {
-                    appendHuntInputDiag(
-                        "tick",
-                        sample.input.forward,
-                        sample.input.right,
-                        sample.input.lookYawDeltaRad,
-                        sample.input.lookPitchDeltaRad,
-                        sample.actions.effectiveFireHeld());
-                    ++huntInputLogCount;
+                    std::fabs(sample.input.right) > 1e-4f;
+                const bool fireNow = sample.actions.effectiveFireHeld();
+                if (anyMove || anyTurnOrLook || fireNow || ammoChanged) {
+                    ++huntInputEventTick;
+                    const bool shouldLog =
+                        ammoChanged || fireNow || anyTurnOrLook ||
+                        (huntInputEventTick % 12u == 1u);
+                    if (shouldLog && huntInputLogCount < 64u) {
+                        appendHuntInputDiag(
+                            "tick",
+                            sample.input.forward,
+                            sample.input.right,
+                            tickInput.walk.lookYawDeltaRad,
+                            tickInput.walk.lookPitchDeltaRad,
+                            fireNow);
+                        ++huntInputLogCount;
+                        hasLastDiagAmmo = true;
+                        lastDiagAmmo = curDiagAmmo;
+                    }
                 }
                 // Mouse wheel switches weapon slots when RMB is not held and multiple
                 // weapons are equipped; only forward wheel notches as zoom otherwise.
@@ -2385,22 +2508,37 @@ struct LiveGameApp {
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
                         actorFrameFog);
-                    (void)d3d11::submitAnimatedActorPass(
+                    d3d11::PlacedModelSubmitStats actorOpaqueStats{};
+                    d3d11::PlacedModelSubmitStats actorAlphaStats{};
+                    const HRESULT actorOpaqueHr = d3d11::submitAnimatedActorPass(
                         submitter,
                         passTarget,
                         actorPlayback,
                         placedModelGpuCache,
                         ModelPassFilter::OpaqueAndAlphaTest,
-                        nullptr,
+                        &actorOpaqueStats,
                         true);
-                    (void)d3d11::submitAnimatedActorPass(
+                    const HRESULT actorAlphaHr = d3d11::submitAnimatedActorPass(
                         submitter,
                         passTarget,
                         actorPlayback,
                         placedModelGpuCache,
                         ModelPassFilter::AlphaBlendOnly,
-                        nullptr,
+                        &actorAlphaStats,
                         true);
+                    if (pendingActorDiagLog) {
+                        pendingActorDiagLog = false;
+                        appendActorDiagLog(
+                            "first_hunt_frame",
+                            wf,
+                            &actorOpaqueStats,
+                            actorOpaqueHr,
+                            &actorAlphaStats,
+                            actorAlphaHr);
+                    }
+                } else if (pendingActorDiagLog) {
+                    pendingActorDiagLog = false;
+                    appendActorDiagLog("first_hunt_frame_empty", wf, nullptr, S_OK, nullptr, S_OK);
                 }
 
                 // First-person 3D weapon viewmodel pass (depth cleared, fog disabled).
@@ -2561,7 +2699,9 @@ struct LiveGameApp {
             } else {
                 syncAudioHudWeaponDisplay();
             }
+            pendingActorDiagLog = true;
             appendUprezBindingLog("hunt_enter", false);
+            appendActorDiagLog("hunt_enter", walkRuntime.currentFrame(), nullptr, S_OK, nullptr, S_OK);
             return;
         }
         if (homePath.empty() && !forceReload) {
@@ -2577,6 +2717,10 @@ struct LiveGameApp {
         }
         huntCompletionRouted = false;
         huntInputLogCount = 0u;
+        huntInputEventTick = 0u;
+        hasLastDiagAmmo = false;
+        lastDiagAmmo = 0u;
+        pendingActorDiagLog = true;
         activeWeaponId = targetWeaponLower;
         binocularsActive = false;
         nightVisionActive = false;
@@ -2604,6 +2748,7 @@ struct LiveGameApp {
             uploadWeaponViewmodelTextures();
         }
         appendUprezBindingLog("hunt_enter", false);
+        appendActorDiagLog("hunt_enter", walkRuntime.currentFrame(), nullptr, S_OK, nullptr, S_OK);
     }
 
     void shutdown() {
