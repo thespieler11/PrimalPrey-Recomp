@@ -32607,6 +32607,7 @@ static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
     hook.routeWindowMessage(win32_msg::kLButtonDown, 0, 0);
     hook.routeWindowMessage(win32_msg::kRButtonDown, 0, 0);
     hook.routeWindowMessage(win32_msg::kMouseWheel, packWheel(120), 0);
+    hook.routeWindowMessage(win32_msg::kMouseWheel, packWheel(-120), 0); // Rapid reversal keeps latest direction only.
 
     const auto huntCtx = stepper.runFrame(1.0 / 60.0, FieldTickInput{}, true, noop, noop);
     CHECK(huntCtx.phase == GameLoopPhase::Playing);
@@ -32618,6 +32619,7 @@ static void testAppShellGameLoopHooksWindowInputMenuAndHunt() {
     CHECK(hook.lastSnapshot().primaryFire);
     CHECK(hook.lastSnapshot().secondaryAim);
     CHECK(hook.lastSnapshot().reloadPressed);
+    CHECK(hook.lastSnapshot().activeWeaponSlot == 6);
 
     // Raw mouse count of (20, -10) with default sensitivity should produce exact expected yaw/pitch
     // without any contribution from the (400,300)->(500,250) WM_MOUSEMOVE jump.

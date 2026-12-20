@@ -174,9 +174,11 @@ public:
                 wheelDeltaAccum_ += static_cast<std::int32_t>(delta);
                 if (wheelDeltaAccum_ >= win32_msg::kWheelDelta) {
                     state_.setMouse(AppMouseBtn::WheelUp, true);
+                    state_.setMouse(AppMouseBtn::WheelDown, false);
                     wheelDeltaAccum_ %= win32_msg::kWheelDelta;
                 } else if (wheelDeltaAccum_ <= -win32_msg::kWheelDelta) {
                     state_.setMouse(AppMouseBtn::WheelDown, true);
+                    state_.setMouse(AppMouseBtn::WheelUp, false);
                     wheelDeltaAccum_ %= win32_msg::kWheelDelta;
                 }
             }
