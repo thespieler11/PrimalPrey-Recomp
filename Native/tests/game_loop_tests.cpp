@@ -24,6 +24,7 @@
 #include "renderer/actor_playback.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/placed_models.hpp"
+#include "visuals/d3d11_visuals_adapter.hpp"
 #endif
 
 #include <array>
@@ -1232,6 +1233,83 @@ void testAuthenticPauseDialogNoMagentaPixels() {
 
     stepper.shutdown();
 }
+void testWeaponViewmodelBasisBakeAndBarrelOrientation() {
+    auto makeSyntheticRifle = [](float barrelDirSign) {
+        pp::DrawBatch batch{};
+        // Raw SSM Z-up coordinates: length along X (stock at -sign, muzzle at +sign), height along Z.
+        const float stockX = -0.80f * barrelDirSign;
+        const float muzzleX = 1.20f * barrelDirSign;
+        const std::array<pp::Point, 8> verts = {
+            // Wide buttstock end (height Z in [-0.25, 0.25], width Y in [-0.12, 0.12])
+            pp::Point{stockX, -0.12f, -0.25f},
+            pp::Point{stockX,  0.12f, -0.25f},
+            pp::Point{stockX, -0.12f,  0.25f},
+            pp::Point{stockX,  0.12f,  0.25f},
+            // Narrow muzzle tip (height Z in [-0.03, 0.03], width Y in [-0.03, 0.03])
+            pp::Point{muzzleX, -0.03f, -0.03f},
+            pp::Point{muzzleX,  0.03f, -0.03f},
+            pp::Point{muzzleX, -0.03f,  0.03f},
+            pp::Point{muzzleX,  0.03f,  0.03f},
+        };
+        for (const pp::Point& p : verts) {
+            pp::SceneVertex v{};
+            v.position = p;
+            batch.vertices.push_back(v);
+        }
+        // ZUpToYUpRemap120NegYZX row-vector basis from placed_models.hpp:
+        // row0=(0,0,1), row1=(-1,0,0), row2=(0,1,0).
+        const pp::Matrix remap = {
+            std::array<float, 4>{ 0.0f, 0.0f, 1.0f, 0.0f},
+            std::array<float, 4>{-1.0f, 0.0f, 0.0f, 0.0f},
+            std::array<float, 4>{ 0.0f, 1.0f, 0.0f, 0.0f},
+            std::array<float, 4>{ 0.0f, 0.0f, 0.0f, 1.0f},
+        };
+        batch.world = remap;
+        return batch;
+    };
+
+    for (float barrelDirSign : {1.0f, -1.0f}) {
+        pp::DrawBatch batch = makeSyntheticRifle(barrelDirSign);
+        const pp::Point rawStockTop = pp::Point{-0.80f * barrelDirSign, 0.0f, 0.25f};
+        const pp::Point rawStockBot = pp::Point{-0.80f * barrelDirSign, 0.0f, -0.25f};
+        const pp::Point rawMuzzle = pp::Point{1.20f * barrelDirSign, 0.0f, 0.0f};
+
+        // Bake placement basis into vertices and reset batch.world to identity (same as main.cpp).
+        const pp::Matrix basis = batch.world;
+        for (pp::SceneVertex& v : batch.vertices) {
+            v.position = pp::transformPoint(v.position, basis);
+        }
+        batch.world = pp::identityMatrix();
+
+        const std::vector<const pp::DrawBatch*> ptrs{&batch};
+        const auto barrel = pp::visuals::d3d11_adapter::inferViewmodelBarrelOrientation(ptrs, 0.58f);
+        GL_REQUIRE(barrel.valid);
+        GL_REQUIRE(barrel.axis == 2);
+        GL_REQUIRE(barrel.sign == (barrelDirSign > 0.0f ? 1 : -1));
+
+        pp::visuals::d3d11_adapter::ViewmodelCameraSpaceParams params{};
+        params.boundsCenter = barrel.center;
+        params.scale = barrel.normScale;
+        params.barrelAxis = barrel.axis;
+        params.barrelSign = barrel.sign;
+        params.aiming = true;
+        params.hipOffset = {0.19f, -0.17f, 0.52f};
+        params.adsOffset = {0.0f, -0.11f, 0.42f};
+        const pp::Matrix model =
+            pp::visuals::d3d11_adapter::buildViewmodelCameraSpaceModelMatrix(params);
+
+        const pp::Point camStockTop = pp::transformPoint(pp::transformPoint(rawStockTop, basis), model);
+        const pp::Point camStockBot = pp::transformPoint(pp::transformPoint(rawStockBot, basis), model);
+        const pp::Point camMuzzle = pp::transformPoint(pp::transformPoint(rawMuzzle, basis), model);
+
+        // Barrel must point strictly forward (+Z) toward crosshair, not sideways (|dx|,|dy| ~ 0).
+        GL_REQUIRE(camMuzzle.z > camStockTop.z + 0.50f);
+        GL_REQUIRE(std::fabs(camMuzzle.x - camStockTop.x) < 1e-4f);
+        GL_REQUIRE(std::fabs(camMuzzle.y - 0.5f * (camStockTop.y + camStockBot.y)) < 1e-4f);
+        // Weapon must remain right-side up (+Y up).
+        GL_REQUIRE(camStockTop.y > camStockBot.y + 0.05f);
+    }
+}
 #endif
 
 int main() {
@@ -1249,6 +1327,8 @@ int main() {
         testAuthenticUiRendererPixels();
         std::cout << "game_loop_tests: authentic_pause_no_magenta\n" << std::flush;
         testAuthenticPauseDialogNoMagentaPixels();
+        std::cout << "game_loop_tests: viewmodel_basis_bake\n" << std::flush;
+        testWeaponViewmodelBasisBakeAndBarrelOrientation();
         std::cout << "game_loop_tests: swap_chain\n" << std::flush;
         testSwapChainOffscreenAndFramePipeline();
 #endif
