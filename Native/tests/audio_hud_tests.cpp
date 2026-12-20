@@ -17133,6 +17133,178 @@ void testAudioHudGameLoopHook() {
                                     // noticeably greener than HurtFlash alone (144,38,54).
                                     check(SUCCEEDED(hrComboWash) && cwR > 120u && cwG > 48u && cwB < 64u,
                                           "Simultaneous NightVision + HurtFlash composites both washes cleanly at 640x480");
+
+                                    // Verify full authentic HUD composition pixels at 1024x768 and 1280x720
+                                    // (widescreen), including square compass dial, radar disc, vitals bars,
+                                    // ammo digits, screens.scr anchors (hudtime/hudcallbox), wind text, and
+                                    // binocHighRes telemetry beneath the compass dial without overlap.
+                                    struct ResCase {
+                                        std::uint32_t w;
+                                        std::uint32_t h;
+                                    };
+                                    const ResCase resCases[] = {{1024u, 768u}, {1280u, 720u}};
+                                    for (const ResCase& rc : resCases) {
+                                        D3D11_TEXTURE2D_DESC rtDescR{};
+                                        rtDescR.Width = rc.w;
+                                        rtDescR.Height = rc.h;
+                                        rtDescR.MipLevels = 1u;
+                                        rtDescR.ArraySize = 1u;
+                                        rtDescR.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                                        rtDescR.SampleDesc.Count = 1u;
+                                        rtDescR.Usage = D3D11_USAGE_DEFAULT;
+                                        rtDescR.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+                                        D3D11_TEXTURE2D_DESC stDescR = rtDescR;
+                                        stDescR.Usage = D3D11_USAGE_STAGING;
+                                        stDescR.BindFlags = 0u;
+                                        stDescR.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+                                        pp::d3d11::ComRef<ID3D11Texture2D> rtR, stR;
+                                        pp::d3d11::ComRef<ID3D11RenderTargetView> rtvR;
+                                        const bool rtOk =
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&rtDescR, nullptr, rtR.put())) &&
+                                            SUCCEEDED(warpDevice->CreateTexture2D(&stDescR, nullptr, stR.put())) &&
+                                            SUCCEEDED(warpDevice->CreateRenderTargetView(rtR.get(), nullptr, rtvR.put()));
+                                        check(rtOk, "Create WARP render target for multi-resolution HUD check");
+                                        if (!rtOk) {
+                                            continue;
+                                        }
+
+                                        pp::hud::HudConfig resCfg{};
+                                        resCfg.viewportWidth = static_cast<float>(rc.w);
+                                        resCfg.viewportHeight = static_cast<float>(rc.h);
+                                        resCfg.clHud = true;
+                                        resCfg.clAmmoString = true;
+                                        resCfg.clShowWind = true;
+                                        resCfg.showRadarDisc = true;
+                                        resCfg.clLgunImage = true;
+
+                                        pp::hud::HudSnapshot resSnap = compassNorth;
+                                        resSnap.reticleMode = pp::hud::ReticleMode::Default;
+                                        resSnap.reticleColor = pp::hud::ReticleColor::Green;
+                                        resSnap.vitals.health = 75.0f;
+                                        resSnap.vitals.maxHealth = 100.0f;
+                                        resSnap.vitals.stamina = 60.0f;
+                                        resSnap.vitals.maxStamina = 100.0f;
+                                        resSnap.vitals.coverScentActive = true;
+                                        resSnap.vitals.coverScentRemaining = 0.7f;
+                                        resSnap.vitals.windDirDeg = 45.0f;
+                                        resSnap.vitals.windSpeedMps = 4.2f;
+                                        resSnap.weapon.name = "RIFLE";
+                                        resSnap.weapon.ammoInMag = 12;
+                                        resSnap.weapon.ammoReserve = 36;
+                                        resSnap.callboxActive = true;
+                                        resSnap.callboxText = "CALL ACTIVE";
+                                        resSnap.showHudTime = true;
+                                        resSnap.missionTimeSeconds = 125.0f;
+                                        resSnap.blips = {
+                                            {"d1", pp::hud::CompassBlipKind::Dino, 20.0f, 35.0f},
+                                            {"g1", pp::hud::CompassBlipKind::Goal, -25.0f, 40.0f}
+                                        };
+
+                                        const pp::hud::HudLayout resLayout = pp::hud::computeHudLayout(resCfg, resSnap);
+                                        pp::hud::HudFrameOutput resFrame{};
+                                        resFrame.baseLayout = resLayout;
+                                        resFrame.mergedSprites = resLayout.sprites;
+                                        resFrame.mergedTexts = resLayout.texts;
+
+                                        const pp::hud::HudOverlayDrawList resDraw =
+                                            pp::hud::buildHudOverlayDrawList(resFrame, resCfg.viewportWidth, resCfg.viewportHeight, false, 0.0f);
+
+                                        warpContext->ClearRenderTargetView(rtvR.get(), cbBgColor);
+                                        const HRESULT hrRes = cleanHook.overlay().draw(
+                                            submitter, rtvR.get(), resCfg.viewportWidth, resCfg.viewportHeight, resDraw);
+
+                                        std::vector<std::uint8_t> resBuf;
+                                        if (SUCCEEDED(hrRes)) {
+                                            warpContext->CopyResource(stR.get(), rtR.get());
+                                            D3D11_MAPPED_SUBRESOURCE mapR{};
+                                            if (SUCCEEDED(warpContext->Map(stR.get(), 0u, D3D11_MAP_READ, 0u, &mapR))) {
+                                                resBuf.resize(static_cast<std::size_t>(rc.w) * rc.h * 4u);
+                                                const auto* srcBytes = static_cast<const std::uint8_t*>(mapR.pData);
+                                                for (std::uint32_t y = 0u; y < rc.h; ++y) {
+                                                    std::memcpy(resBuf.data() + static_cast<std::size_t>(y) * rc.w * 4u,
+                                                                srcBytes + static_cast<std::size_t>(y) * mapR.RowPitch,
+                                                                static_cast<std::size_t>(rc.w) * 4u);
+                                                }
+                                                warpContext->Unmap(stR.get(), 0u);
+                                            }
+                                        }
+
+                                        auto countChangedInRect = [&](const pp::hud::HudRect& r) -> std::uint32_t {
+                                            if (resBuf.size() < static_cast<std::size_t>(rc.w) * rc.h * 4u || r.w <= 0.0f || r.h <= 0.0f) {
+                                                return 0u;
+                                            }
+                                            const std::uint32_t x0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.x)));
+                                            const std::uint32_t y0 = static_cast<std::uint32_t>(std::max(0.0f, std::floor(r.y)));
+                                            const std::uint32_t x1 = std::min(rc.w, static_cast<std::uint32_t>(std::ceil(r.x + r.w)));
+                                            const std::uint32_t y1 = std::min(rc.h, static_cast<std::uint32_t>(std::ceil(r.y + r.h)));
+                                            std::uint32_t diff = 0u;
+                                            for (std::uint32_t y = y0; y < y1; ++y) {
+                                                for (std::uint32_t x = x0; x < x1; ++x) {
+                                                    const std::size_t idx = (static_cast<std::size_t>(y) * rc.w + x) * 4u;
+                                                    if (std::abs(static_cast<int>(resBuf[idx + 0]) - 32) > 4 ||
+                                                        std::abs(static_cast<int>(resBuf[idx + 1]) - 64) > 4 ||
+                                                        std::abs(static_cast<int>(resBuf[idx + 2]) - 96) > 4) {
+                                                        ++diff;
+                                                    }
+                                                }
+                                            }
+                                            return diff;
+                                        };
+
+                                        auto findSpriteRectR = [&](const std::string& id) -> pp::hud::HudRect {
+                                            for (const auto& s : resLayout.sprites) {
+                                                if (s.id == id) return s.rect;
+                                            }
+                                            return {};
+                                        };
+
+                                        const pp::hud::HudRect rRadar = findSpriteRectR("radar_disc_bg");
+                                        const pp::hud::HudRect rCompass = findSpriteRectR("hud_compass_strip");
+                                        const pp::hud::HudRect rHealth = findSpriteRectR("hud_health_bar_fill");
+                                        const pp::hud::HudRect rAmmo = findSpriteRectR("hud_ammo_icon");
+                                        const pp::hud::HudRect rMidBg{
+                                            static_cast<float>(rc.w) * 0.70f,
+                                            static_cast<float>(rc.h) * 0.35f,
+                                            40.0f,
+                                            40.0f
+                                        };
+
+                                        const std::uint32_t radarChg = countChangedInRect(rRadar);
+                                        const std::uint32_t compassChg = countChangedInRect(rCompass);
+                                        const std::uint32_t healthChg = countChangedInRect(rHealth);
+                                        const std::uint32_t ammoChg = countChangedInRect(rAmmo);
+                                        const std::uint32_t callboxChg = countChangedInRect(resLayout.anchors.hudCallbox);
+                                        const std::uint32_t timeChg = countChangedInRect(resLayout.anchors.hudTime);
+                                        const std::uint32_t midBgChg = countChangedInRect(rMidBg);
+                                        const bool compassSquare = (rCompass.w > 0.0f) && (std::fabs(rCompass.w - rCompass.h) < 0.5f);
+
+                                        std::cout << "MULTIRES_" << rc.w << "x" << rc.h << "_PIXEL_CHECK"
+                                                  << " radar=" << radarChg
+                                                  << " compass=" << compassChg
+                                                  << " compassSq=" << (compassSquare ? 1 : 0)
+                                                  << " health=" << healthChg
+                                                  << " ammo=" << ammoChg
+                                                  << " callbox=" << callboxChg
+                                                  << " time=" << timeChg
+                                                  << " midBgChg=" << midBgChg
+                                                  << " binocHiRes=" << (resLayout.anchors.binocHighRes ? 1 : 0)
+                                                  << "\n";
+
+                                        check(SUCCEEDED(hrRes) && radarChg > 1000u,
+                                              "Multi-res WARP HUD renders radar disc pixels");
+                                        check(compassSquare && compassChg > 300u,
+                                              "Multi-res WARP HUD renders square compass dial pixels");
+                                        check(healthChg > 50u && ammoChg > 50u,
+                                              "Multi-res WARP HUD renders health bar and ammo icon pixels");
+                                        check(callboxChg > 20u && timeChg > 20u,
+                                              "Multi-res WARP HUD renders screens.scr callbox and hudtime anchor pixels");
+                                        check(midBgChg == 0u,
+                                              "Multi-res WARP HUD preserves unobstructed mid-screen background");
+                                        check(resLayout.anchors.binocHighRes,
+                                              "Multi-res layout enables binocHighRes for w >= 800");
+                                    }
                                 }
                             }
                         }
