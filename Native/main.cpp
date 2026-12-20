@@ -1673,10 +1673,12 @@ struct LiveGameApp {
                     if (ctx.simDtSeconds > 0.0) {
                         actorPlayback.advance(ctx.simDtSeconds);
                     }
+                    const FogParams* actorFrameFog =
+                        visualsHook.hasBinding() ? &visualsHook.lastBinding().fog : nullptr;
                     actorPlayback.updateFrame(
                         view.matrices.viewProjection,
                         wf.cameraPose.eye,
-                        nullptr);
+                        actorFrameFog);
                     (void)d3d11::submitAnimatedActorPass(
                         submitter,
                         passTarget,
