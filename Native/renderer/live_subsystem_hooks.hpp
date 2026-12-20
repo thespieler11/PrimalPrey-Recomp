@@ -58,6 +58,7 @@ public:
 
     void setHeadless(bool headless) noexcept { headless_ = headless; }
     void setEnableXInput(bool enable) noexcept { enableXInput_ = enable; }
+    void setMergeLiveXInput(bool merge) noexcept { mergeLiveXInput_ = merge; }
     void setEnableRawMouse(bool enable) noexcept { enableRawMouse_ = enable; }
 
     bool onInit(const GameLoopFrameContext& ctx) override {
@@ -117,7 +118,7 @@ public:
                 ++inputMergedFrames_;
             } else if (lastFrame_.controllerConnected) {
 #ifdef _WIN32
-                if (enableXInput_ && !headless_) {
+                if (enableXInput_ && mergeLiveXInput_ && !headless_) {
                     const pp::app::RawFrameInput livePad =
                         pp::app::LiveGameHost::pollWin32XInputSlot(0);
                     if (livePad.padConnected) {
@@ -194,6 +195,7 @@ private:
     bool hasInjectedPad_ = false;
     bool headless_ = true;
     bool enableXInput_ = true;
+    bool mergeLiveXInput_ = true;
     bool enableRawMouse_ = true;
     bool hostInitialized_ = false;
     std::uint64_t framesStepped_ = 0u;

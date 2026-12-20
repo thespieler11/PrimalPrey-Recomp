@@ -1465,6 +1465,8 @@ struct LiveGameApp {
         // Wire all four merged live subsystem adapters into the hook registry.
         appShellHook.setHeadless(offscreen);
         appShellHook.setEnableXInput(!offscreen);
+        // walkDevice.pollFrame already polls live XInput for real windows; avoid double-applying sticks/look.
+        appShellHook.setMergeLiveXInput(false);
         appShellHook.setEnableRawMouse(!offscreen);
         if (!offscreen && hasRealCatalog) {
             menusSavesHook.setCatalog(realCatalog);
