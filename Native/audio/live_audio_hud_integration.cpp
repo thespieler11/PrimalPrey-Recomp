@@ -553,15 +553,17 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
     }
 
     // Trigger SPlayer::vtable[37] hurt flash inside AudioHudSession when a new
-    // hurt event arrives from FieldRuntime.
-    const bool fieldHurtNow = tick.sim.hurtFlash.active || (tick.sim.playerDamageTaken > 0.0f);
+    // hurt event arrives from FieldRuntime (including consecutive hits while a
+    // previous hurt flash is still fading out).
+    const bool newDamageTaken = (tick.sim.playerDamageTaken > 0.0f);
+    const bool fieldHurtNow = tick.sim.hurtFlash.active || newDamageTaken;
     bool skipHurtCueThisFrame = false;
     bool skipDeathCueThisFrame = false;
-    if (fieldHurtNow && !prevHurtFlashActive_) {
+    if (newDamageTaken || (tick.sim.hurtFlash.active && !prevHurtFlashActive_)) {
         const auto hitRes = session_->applyPlayerProjectileHit(
             tick.sim.playerHealth,
             false,
-            tick.sim.playerDamageTaken > 0.0f ? tick.sim.playerDamageTaken : 10.0f,
+            newDamageTaken ? tick.sim.playerDamageTaken : 10.0f,
             0,
             true,
             0,
@@ -623,17 +625,12 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
             if (!inputs.weatherElement.empty()) {
                 if (weather.activeElementName() != inputs.weatherElement ||
                     weather.loopVoice() == kInvalidVoice) {
-                    weather.setActiveElement(
-                        *activeBackend_,
-                        sr.bank(),
-                        inputs.weatherElement,
-                        elementCount,
-                        1.0f);
+                    sr.setWeather(inputs.weatherElement, elementCount);
                 } else {
-                    weather.updateElementCount(elementCount, activeBackend_, 1.0f);
+                    sr.updateWeatherIntensity(elementCount, activeBackend_);
                 }
             } else if (weather.loopVoice() != kInvalidVoice) {
-                weather.stopLoop(*activeBackend_);
+                sr.stopWeather();
             }
 
             if (inputs.thunderTrigger) {
@@ -641,11 +638,7 @@ LiveAudioHudFrameResult LiveAudioHudIntegration::updateFromFieldTick(
                     (intensity > 1.0f && weatherElem != nullptr && weatherElem->maxElements > 0)
                         ? std::clamp(intensity / static_cast<float>(weatherElem->maxElements), 0.0f, 1.0f)
                         : std::clamp(intensity, 0.0f, 1.0f);
-                const CuePlayResult thunder = weather.triggerThunder(
-                    *activeBackend_,
-                    sr.bank(),
-                    precip,
-                    out.listener);
+                const CuePlayResult thunder = sr.triggerThunder(precip);
                 if (thunder.handle != kInvalidVoice) {
                     out.thunderPlayed = true;
                     ++stats_.thunderEventsDispatched;

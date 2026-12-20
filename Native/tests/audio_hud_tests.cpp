@@ -12392,7 +12392,10 @@ void testAudioHudGameLoopHook() {
     check(frame.overlay.textQuadCount > 0u,
           "AudioHudGameLoopHook overlay includes HUD text quads");
 
-    // Verify matching stopLoop terminates the exact raw WAV stem voice.
+    // Verify matching stopLoop terminates the exact raw WAV stem voice,
+    // a consecutive hit while hurtFlash is still active triggers pain audio
+    // (still deduplicating the same-tick PlayerSounds slot 11 cue), and
+    // ambient bus volume scales live weather loop gain.
     pp::FieldTickResult stopTick = tick;
     stopTick.sim.audioCues.clear();
     pp::FieldAudioCueEvent railLoopStop{};
@@ -12400,12 +12403,24 @@ void testAudioHudGameLoopHook() {
     railLoopStop.soundName = "ws-railgun-loop";
     railLoopStop.stopLoop = true;
     stopTick.sim.audioCues.push_back(railLoopStop);
+    pp::FieldAudioCueEvent hurtCue2{};
+    hurtCue2.soundGroup = "PlayerSounds";
+    hurtCue2.soundSlot = 11u;
+    stopTick.sim.audioCues.push_back(hurtCue2);
+    stopTick.sim.hurtFlash.active = true;
+    stopTick.sim.playerDamageTaken = 20.0f;
+    stopTick.sim.playerHealth = 80.0f;
+    sr.buses().setBusGain(AudioBus::Ambient, 0.5f);
     pp::GameLoopFrameContext stopCtx = stepCtx;
     stopCtx.lastTick = &stopTick;
     registry.forEach([&](pp::IGameLoopHooks& h) { h.onAfterStep(stopCtx); });
     check(hook.lastFrameResult().stoppedLoopCount == 1u &&
               mixer.activeStemCount("ws-railgun-loop") == 0u,
           "Raw weapon loop stopLoop stops the matching active stem voice");
+    check(mixer.activeStemCount("player-pain01") == 2u,
+          "Consecutive hit while hurtFlash is active triggers pain audio without duplicating same-tick PlayerSounds cue");
+    check(near(sr.weather().effectiveLoopGain(), computeWeatherLoopGain(rain, 60.0f) * 0.5f, 1e-3f),
+          "Live weather loop respects SoundRuntime ambient bus volume scale");
 
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
     pp::d3d11::ProductionD3D11Submitter submitter;
