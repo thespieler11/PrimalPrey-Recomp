@@ -25,6 +25,7 @@
 #include "core/vegetation.hpp"
 #include "core/zone_placements.hpp"
 #include "renderer/actor_playback.hpp"
+#include "renderer/authentic_ui_hud.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/field_runtime.hpp"
 #include "renderer/game_loop.hpp"
@@ -709,6 +710,8 @@ struct LiveGameApp {
     fs::path audioAssetDir;
     fs::path scriptsAssetDir;
     fs::path hudStxAssetDir;
+    fs::path uprezEmbeddedDir;
+    pp::authentic::UprezEmbeddedIndex uprezEmbeddedIndex{};
 
     fs::path homePath;
     std::string activeZoneName;
@@ -826,6 +829,14 @@ struct LiveGameApp {
                     externalImageCorpus = scanExternalImageFolder(homePath);
                 } catch (...) {
                     externalImageCorpus = ExternalImageCorpus{};
+                }
+                {
+                    const fs::path discovered =
+                        pp::authentic::UprezEmbeddedIndex::autoDiscover(homePath, uprezEmbeddedDir);
+                    if (!discovered.empty()) {
+                        uprezEmbeddedDir = discovered;
+                        (void)uprezEmbeddedIndex.scan(discovered);
+                    }
                 }
                 const fs::path gameRoot = homePath.parent_path();
                 const std::array<fs::path, 3> catCandidates{
@@ -967,7 +978,9 @@ struct LiveGameApp {
                         break;
                     }
                 }
-                for (const fs::path& cand : {homePath / "2d art" / "Overlays", homePath / "stx", homePath / "textures", homePath / "hud"}) {
+                // Authentic Primal Prey HUD art lives in models\weapons\crosshair\ (NOT 2d art\Overlays\,
+                // which holds world decals like blood, bullet holes, footprints, and ripples).
+                for (const fs::path& cand : {homePath / "models" / "weapons" / "crosshair", homePath / "stx", homePath / "hud"}) {
                     if (fs::is_directory(cand)) {
                         hudStxAssetDir = cand;
                         break;
@@ -1623,6 +1636,23 @@ struct LiveGameApp {
                                 d3d11::ComRef<ID3D11ShaderResourceView>& outSrv,
                                 bool* outViaKind24 = nullptr) -> bool {
             const fs::path stxPath = resolveStxPath(rawName, outViaKind24);
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+            // First priority: Clint's full-resolution embedded-STX Topaz uprez PNGs
+            // (prefer these over low-res embedded .stx mips and sibling .jpgs).
+            if (!uprezEmbeddedIndex.empty()) {
+                std::filesystem::path uprezHit = uprezEmbeddedIndex.findByLeafOrRel(rawName);
+                if (uprezHit.empty() && !stxPath.empty()) {
+                    uprezHit = uprezEmbeddedIndex.findByLeafOrRel(stxPath.filename().string());
+                }
+                if (!uprezHit.empty()) {
+                    if (pp::authentic::loadFullResImageSrv(
+                            device.get(), uprezHit, outSrv, true, false, nullptr,
+                            getSharedWicFactory())) {
+                        return true;
+                    }
+                }
+            }
+#endif
             if (stxPath.empty()) {
                 return false;
             }
@@ -1815,9 +1845,13 @@ struct LiveGameApp {
         if (!offscreen && hasRealCatalog) {
             menusSavesHook.setCatalog(realCatalog);
         }
+        if (!homePath.empty()) {
+            menusSavesHook.setHomeAssetPath(homePath);
+        }
         menusSavesHook.setSuppressMenuWhenDirectPlay(config.startInPlaying);
-        if (!audioAssetDir.empty() || !scriptsAssetDir.empty() || !hudStxAssetDir.empty()) {
-            audioHudHook.setAssetPaths(audioAssetDir, scriptsAssetDir, hudStxAssetDir);
+        if (!audioAssetDir.empty() || !scriptsAssetDir.empty() || !hudStxAssetDir.empty() || !homePath.empty()) {
+            audioHudHook.setAssetPaths(
+                audioAssetDir, scriptsAssetDir, hudStxAssetDir, homePath, uprezEmbeddedDir);
         }
         audioHudHook.setUseWasapiIfAvailable(!offscreen);
         audioHudHook.setSkipUntexturedTextQuads(true);
@@ -2887,6 +2921,10 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
 
             std::cerr << "[smoke] zone=" << app.activeZoneName
                       << " externalJpegs=" << app.externalImageCorpus.entries.size()
+                      << " uprezEmbedded=" << app.uprezEmbeddedIndex.byRelStem.size()
+                      << " authenticUiReady=" << (app.menusSavesHook.isAuthenticUiReady() ? 1 : 0)
+                      << " authenticUiTextures=" << app.menusSavesHook.authenticUiTextureCount()
+                      << " hudTextures=" << app.audioHudHook.loadedHudTextures()
                       << " terrainSrvs=" << app.loadedRealTextures
                       << "/" << (app.zoneMap ? app.zoneMap->textures.size() : 0u)
                       << " (direct=" << app.loadedTerrainDirect

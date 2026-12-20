@@ -20,6 +20,7 @@
 #include "audio/live_audio_hud_integration.hpp"
 #include "hud/hud_d3d11_overlay.hpp"
 #include "profile/sandbox_io.hpp"
+#include "renderer/authentic_ui_hud.hpp"
 #include "renderer/game_loop.hpp"
 #include "ui/live_menu_integration.hpp"
 #ifdef DrawState
@@ -446,6 +447,10 @@ public:
         customSandboxDir_ = std::move(dir);
     }
 
+    void setHomeAssetPath(std::filesystem::path homePath) {
+        homeAssetPath_ = std::move(homePath);
+    }
+
     // Optional caller-supplied career catalog (loaded from real Missions/Projectiles/Equip SSS).
     // When unset, makeDefaultSyntheticCatalog() is used.
     void setCatalog(pp::ui::CareerCatalog catalog) {
@@ -498,6 +503,9 @@ public:
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
             if (ctx.d3dDevice != nullptr) {
                 auto* dev = static_cast<ID3D11Device*>(ctx.d3dDevice);
+                if (!homeAssetPath_.empty()) {
+                    (void)authenticUi_.initialize(dev, homeAssetPath_);
+                }
                 if (SUCCEEDED(menuOverlay_.initialize(dev))) {
                     menuOverlay_.setSkipUntexturedTextQuads(false);
                     menuOverlay_.setRenderTextGlyphs(true);
@@ -549,18 +557,23 @@ public:
                    menu_->isPauseMenuOpen() ||
                    menu_->isSettingsOpen());
         if (shouldDrawMenu &&
-            menuOverlayInitialized_ &&
             ctx.rendererSubmitter != nullptr &&
             ctx.backBufferRtv != nullptr &&
             ctx.viewportWidth > 0u &&
-            ctx.viewportHeight > 0u &&
-            !lastDrawList_.primitives.empty()) {
-            const pp::hud::HudOverlayDrawList hudDl = detail::buildHudDrawListFromUi(lastDrawList_);
-            lastMenuQuadCount_ = hudDl.quads.size();
-            if (!hudDl.quads.empty()) {
-                auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
-                auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
-                if (SUCCEEDED(menuOverlay_.draw(*submitter, rtv, w, h, hudDl))) {
+            ctx.viewportHeight > 0u) {
+            auto* submitter = static_cast<pp::d3d11::ProductionD3D11Submitter*>(ctx.rendererSubmitter);
+            auto* rtv = static_cast<ID3D11RenderTargetView*>(ctx.backBufferRtv);
+            if (authenticUi_.isReady()) {
+                // Render authentic original Primal Prey 640x480 screens.scr UI & fonts.
+                if (SUCCEEDED(authenticUi_.render(*submitter, rtv, w, h, *menu_, lastDrawList_))) {
+                    ++menuDrawsSubmitted_;
+                    lastMenuQuadCount_ = lastDrawList_.primitives.size();
+                }
+            } else if (menuOverlayInitialized_ && !lastDrawList_.primitives.empty()) {
+                const pp::hud::HudOverlayDrawList hudDl = detail::buildHudDrawListFromUi(lastDrawList_);
+                lastMenuQuadCount_ = hudDl.quads.size();
+                if (!hudDl.quads.empty() &&
+                    SUCCEEDED(menuOverlay_.draw(*submitter, rtv, w, h, hudDl))) {
                     ++menuDrawsSubmitted_;
                 }
             }
@@ -570,6 +583,7 @@ public:
 
     void onShutdown() override {
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        authenticUi_.shutdown();
         if (menuOverlayInitialized_) {
             menuOverlay_.shutdown();
             menuOverlayInitialized_ = false;
@@ -614,6 +628,20 @@ public:
         return false;
 #endif
     }
+    bool isAuthenticUiReady() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.isReady();
+#else
+        return false;
+#endif
+    }
+    std::size_t authenticUiTextureCount() const noexcept {
+#if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+        return authenticUi_.loadedTextureCount();
+#else
+        return 0u;
+#endif
+    }
     std::uint64_t overlayFrames() const noexcept { return overlayFrames_; }
     std::uint64_t menuDrawsSubmitted() const noexcept { return menuDrawsSubmitted_; }
     std::size_t lastPrimitiveCount() const noexcept { return lastPrimitiveCount_; }
@@ -622,6 +650,7 @@ public:
     const std::filesystem::path& sandboxDir() const noexcept { return sandboxDir_; }
 
 private:
+    std::filesystem::path homeAssetPath_;
     std::filesystem::path customSandboxDir_;
     std::filesystem::path sandboxDir_;
     bool ownsTempSandbox_ = false;
@@ -632,6 +661,7 @@ private:
     std::unique_ptr<pp::ui::LiveMenuIntegration> menu_;
     pp::ui::UiDrawList lastDrawList_{};
 #if defined(_WIN32) && defined(_WIN64) && defined(PP_HUD_ENABLE_D3D11)
+    pp::authentic::AuthenticUiRenderer authenticUi_{};
     pp::hud::HudD3D11Overlay menuOverlay_{};
     bool menuOverlayInitialized_ = false;
 #endif
@@ -767,10 +797,14 @@ public:
     void setRenderTextGlyphs(bool enable) noexcept { renderTextGlyphs_ = enable; }
     void setAssetPaths(std::filesystem::path audioDir,
                        std::filesystem::path scriptsDir,
-                       std::filesystem::path stxDir) {
+                       std::filesystem::path stxDir,
+                       std::filesystem::path homePath = {},
+                       std::filesystem::path embeddedUprezDir = {}) {
         audioDir_ = std::move(audioDir);
         scriptsDir_ = std::move(scriptsDir);
         stxDir_ = std::move(stxDir);
+        homePath_ = std::move(homePath);
+        embeddedUprezDir_ = std::move(embeddedUprezDir);
     }
     void setViewmodelState(const pp::visuals::LiveViewmodelTransform& vm, bool aiming) noexcept {
         viewmodelTransform_ = vm;
@@ -838,6 +872,21 @@ public:
                 if (!stxDir_.empty() && std::filesystem::is_directory(stxDir_)) {
                     loadedHudTextures_ = hudOverlay_.loadStexDirectory(stxDir_, nullptr);
                 }
+                if (!homePath_.empty() && std::filesystem::is_directory(homePath_)) {
+                    pp::authentic::UprezEmbeddedIndex embedded{};
+                    const std::filesystem::path uprezDir =
+                        pp::authentic::UprezEmbeddedIndex::autoDiscover(homePath_, embeddedUprezDir_);
+                    if (!uprezDir.empty()) {
+                        (void)embedded.scan(uprezDir);
+                    }
+                    const std::size_t authenticCount =
+                        pp::authentic::loadAuthenticHudSprites(hudOverlay_, dev, homePath_, embedded);
+                    loadedHudTextures_ += authenticCount;
+                    authenticHudLoaded_ = (authenticCount > 0u);
+                    if (authenticHudLoaded_) {
+                        hudOverlay_.setTextBackdrop(false);
+                    }
+                }
                 overlayInitialized_ = true;
             }
         }
@@ -871,7 +920,9 @@ public:
                    : (1.0 / 60.0));
         in.weaponName = activeWeaponLabel_.empty() ? "Rifle" : activeWeaponLabel_;
         in.ammoIcon = activeAmmoIcon_;
-        in.scopeActive = viewmodelAiming_;
+        in.scopeActive =
+            (ctx.lastTick ? ctx.lastTick->sim.aiming : viewmodelAiming_) &&
+            !binocularsActive_;
         in.binocularsActive = binocularsActive_;
         in.nightVisionActive = nightVisionActive_;
         if (ctx.lastTick) {
@@ -948,9 +999,8 @@ public:
             }
             if (!lastResult_.overlay.quads.empty()) {
                 pp::hud::HudOverlayDrawList overlayToDraw = lastResult_.overlay;
-                // Add a subtle dark backing pill and 1px drop shadow behind top-left
-                // wind readout text so white glyphs stay legible over bright sky clouds.
-                const bool hasWindQuad = std::any_of(
+                // Only add programmer dark backing pill if authentic HUD sprites are NOT loaded.
+                const bool hasWindQuad = !authenticHudLoaded_ && std::any_of(
                     overlayToDraw.quads.begin(),
                     overlayToDraw.quads.end(),
                     [](const pp::hud::HudOverlayQuad& q) {
@@ -1055,6 +1105,9 @@ private:
     std::filesystem::path audioDir_;
     std::filesystem::path scriptsDir_;
     std::filesystem::path stxDir_;
+    std::filesystem::path homePath_;
+    std::filesystem::path embeddedUprezDir_;
+    bool authenticHudLoaded_ = false;
     std::string activeWeaponLabel_;
     pp::hud::HudAmmoIcon activeAmmoIcon_ = pp::hud::HudAmmoIcon::Bullet;
     bool corpusLoaded_ = false;
