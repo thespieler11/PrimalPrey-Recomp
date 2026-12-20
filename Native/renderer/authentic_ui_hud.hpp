@@ -1263,6 +1263,23 @@ public:
         const int focused = menu.focusedIndex();
         const int hovered = menu.hoveredIndex();
 
+        // Uniform-scaled hover button id for authentic _over/_down bitmap button states.
+        std::string hoveredBtnId;
+        int hoveredBtnIdx = -1;
+        if (hasMousePos_) {
+            (void)hitTestButton(screen,
+                                menu.isPauseMenuOpen(),
+                                menu.isSettingsOpen(),
+                                mouseX_,
+                                mouseY_,
+                                viewportW,
+                                viewportH,
+                                hoveredBtnId,
+                                hoveredBtnIdx,
+                                confirmDeleteHunterOpen_,
+                                quickExitDialogOpen_);
+        }
+
         // Common screens.scr chrome shared by main/choosemission/chooseequipment/createhunter/options.
         auto drawCommonChrome = [&](std::string_view centerKey, float centerY = 152.0f) {
             drawImg("main_menu:pp_background", 0.0f, 0.0f);
@@ -1301,8 +1318,8 @@ public:
                     ++row;
                 }
             }
-            drawBasicTextButton("BACK", 33.0f, 425.0f, false);
-            drawBasicTextButton("APPLY", 527.0f, 425.0f, true);
+            drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
+            drawBasicTextButton("APPLY", 527.0f, 425.0f, hoveredBtnId == "apply" || focused == -1);
             if (hasMousePos_ && cursorSrv_) {
                 drawQuadNdc(cursorSrv_.get(), mouseX_, mouseY_,
                             cursorW_ * vt.scale, cursorH_ * vt.scale,
@@ -1327,7 +1344,8 @@ public:
                 // Map LiveMenuIntegration button order (Hunt/Contracts -> New Hunter -> Trophy -> Options -> Quit).
                 for (std::size_t i = 0u; i < 5u; ++i) {
                     const bool hi = !quickExitDialogOpen_ &&
-                                    ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)));
+                                    ((focused == static_cast<int>(i)) || (hovered == static_cast<int>(i)) ||
+                                     (hoveredBtnId == kBtns[i].first));
                     const std::string key = std::string("main_menu:") + kBtns[i].first + (hi ? "_over" : "_up");
                     drawImg(key, kBtns[i].second, kBtnY[i]);
                 }
@@ -1493,8 +1511,8 @@ public:
                         ++row;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, focused == 99);
-                drawBasicTextButton("NEXT", 527.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, focused == 99 || hoveredBtnId == "back");
+                drawBasicTextButton("NEXT", 527.0f, 425.0f, hoveredBtnId == "next" || focused != 99);
                 break;
             }
             case pp::ui::ScreenId::LoadoutStore: {
@@ -1515,15 +1533,20 @@ public:
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
                         const float ry = 180.0f + static_cast<float>(row) * 24.0f;
-                        drawImg((p.focused || p.selected) ? "choose_equipment:equip_select"
-                                                          : "choose_equipment:equip_bars_bg",
-                                33.0f, ry);
+                        const bool isRowHovered = (p.hovered || (hoveredBtnId == "equip_row" && hoveredBtnIdx == row));
+                        const char* rowArt = "choose_equipment:equip_bars_bg";
+                        if (p.selected) {
+                            rowArt = "choose_equipment:equip_select";
+                        } else if (p.focused || isRowHovered) {
+                            rowArt = "choose_equipment:equip_focused";
+                        }
+                        drawImg(rowArt, 33.0f, ry);
                         drawText(fSmall, p.text.substr(0u, 28u), 40.0f, ry + 3.0f, false);
                         ++row;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
-                drawBasicTextButton("HUNT", 527.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
+                drawBasicTextButton("HUNT", 527.0f, 425.0f, hoveredBtnId == "hunt_now" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::ProfileSelect: {
@@ -1542,8 +1565,14 @@ public:
                         ++row;
                     }
                 }
-                drawImg("create_hunter:delete_hunter_up", 453.0f, 396.0f);
-                drawBasicTextButton("OK", 527.0f, 425.0f, true);
+                const char* delArt = "create_hunter:delete_hunter_up";
+                if (confirmDeleteHunterOpen_) {
+                    delArt = "create_hunter:delete_hunter_down";
+                } else if (hoveredBtnId == "delete_hunter") {
+                    delArt = "create_hunter:delete_hunter_over";
+                }
+                drawImg(delArt, 453.0f, 396.0f);
+                drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || !confirmDeleteHunterOpen_);
                 if (confirmDeleteHunterOpen_) {
                     // Exact screens.scr:confirmdeletehunter modal overlay.
                     drawQuadNdc(whiteSrv_.get(), 0.0f, 0.0f, viewportW, viewportH,
@@ -1615,8 +1644,8 @@ public:
                         lineY += 18.0f;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
-                drawBasicTextButton("HUNT", 527.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
+                drawBasicTextButton("HUNT", 527.0f, 425.0f, hoveredBtnId == "hunt_now" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::PostHuntSummary: {
@@ -1636,8 +1665,8 @@ public:
                 if (shown == 0) {
                     drawText(fDlg, "Hunt Complete", 320.0f, 240.0f - 12.0f, true);
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
-                drawBasicTextButton("OK", 527.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
+                drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || focused == -1);
                 break;
             }
             case pp::ui::ScreenId::Loading: {
@@ -1676,13 +1705,19 @@ public:
                 };
 
                 int row = 0;
+                int lastItemIndex = -1;
                 std::string activeRowTitle;
                 for (const auto& p : uiFallback.primitives) {
                     if (p.kind == pp::ui::UiPrimitiveKind::Text &&
                         p.itemIndex >= 0 && row < 10 && !p.text.empty()) {
                         // Skip subtitle lines sharing the same itemIndex (keep first title line per row).
+                        if (p.itemIndex == lastItemIndex) {
+                            continue;
+                        }
+                        lastItemIndex = p.itemIndex;
                         const float ry = 178.0f + static_cast<float>(row) * 22.0f;
-                        const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row);
+                        const bool isHi = (p.focused || p.hovered || p.selected || focused == row || hovered == row ||
+                                           (hoveredBtnId == "dino_row" && hoveredBtnIdx == row));
                         if (isHi) {
                             drawQuadNdc(whiteSrv_.get(),
                                         vt.toPxX(48.0f), vt.toPxY(ry), vt.toPxW(220.0f), vt.toPxH(20.0f),
@@ -1797,8 +1832,8 @@ public:
                         lineY += 18.0f;
                     }
                 }
-                drawBasicTextButton("BACK", 33.0f, 425.0f, false);
-                drawBasicTextButton("OK", 527.0f, 425.0f, true);
+                drawBasicTextButton("BACK", 33.0f, 425.0f, hoveredBtnId == "back");
+                drawBasicTextButton("OK", 527.0f, 425.0f, hoveredBtnId == "ok" || focused == -1);
                 break;
             }
         }
