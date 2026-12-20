@@ -6625,6 +6625,26 @@ static void testVoiceQueriesAndBulkControls() {
           "setStemPaused normalizes .WAV extension and mixed case");
     check(mixer.setStemPaused("bulk_tone_b.wav", false) == 1 && !mixer.isVoicePaused(hB),
           "setStemPaused resumes matching voice with .wav extension");
+    check(mixer.activeStemCount("Bulk_Tone_B.WAV") == 1,
+          "activeStemCount normalizes .WAV extension and mixed case");
+    check(mixer.setStemGain("bulk_tone_b.wav", 0.5f) == 1 &&
+          near(mixer.voiceGain(hB), 0.5f, 1e-5f),
+          "setStemGain normalizes .wav extension");
+    check(mixer.setStemPlaybackRate("Bulk_Tone_B.WAV", 1.5f) == 1 &&
+          near(mixer.voicePlaybackRate(hB), 1.5f, 1e-5f),
+          "setStemPlaybackRate normalizes .WAV extension");
+    check(mixer.setStemLoop("bulk_tone_b.wav", true) == 1 && mixer.isVoiceLooping(hB),
+          "setStemLoop normalizes .wav extension");
+    check(mixer.setStemPositional("Bulk_Tone_B.WAV", false) == 1 && !mixer.isVoicePositional(hB),
+          "setStemPositional normalizes .WAV extension");
+    check(mixer.setStemRange("bulk_tone_b.wav", 5.0f, 50.0f, 1.0f) == 1,
+          "setStemRange normalizes .wav extension");
+    check(mixer.setStemPosition("Bulk_Tone_B.WAV", Vec3{3.0f, 0.0f, 4.0f}) == 1,
+          "setStemPosition normalizes .WAV extension");
+    check(mixer.setStemPositionSec("bulk_tone_b.wav", 0.01) == 1,
+          "setStemPositionSec normalizes .wav extension");
+    check(mixer.fadeStem("Bulk_Tone_B.WAV", 0.25f, 0.1, false) == 1,
+          "fadeStem normalizes .WAV extension");
     check(mixer.stopStem("Bulk_Tone_B.WAV") == 1 && !mixer.isPlaying(hB),
           "stopStem stops matching voice when .WAV extension is supplied");
 
