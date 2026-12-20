@@ -1940,9 +1940,11 @@ static void applyMenuStepResult(LiveGameApp& app,
         (void)menu.finishHuntLoad();
     }
     if (res.launchedHunt || menu.isInLiveHunt()) {
-        if (const auto& pending = menu.pendingLaunch(); pending.has_value()) {
-            const bool forceReload = (res.activatedId == "restart_hunt");
-            app.reloadWorldForLaunch(*pending, forceReload);
+        if (res.launchedHunt) {
+            if (const auto& pending = menu.pendingLaunch(); pending.has_value()) {
+                const bool forceReload = (res.activatedId == "restart_hunt");
+                app.reloadWorldForLaunch(*pending, forceReload);
+            }
         }
         app.stepper.setPaused(false);
         app.stepper.setPhase(GameLoopPhase::Playing);
@@ -2261,13 +2263,42 @@ int runLiveGameLoop(HINSTANCE instance, int showCmd, const GameLoopCliOptions& c
                         !app.visualsHook.lastOutput().viewmodel.nightVisionActive,
                     "visuals optics toggles did not clear");
 
-            // Pause -> Resume -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
+            // Pause -> Resume (via menu "resume" preserving active weapon slot) -> Restart Hunt -> Post-Hunt Summary -> Trophy Room
+            {
+                pp::ui::HuntLaunchDescriptor activeLaunch{};
+                activeLaunch.zoneName = app.activeZoneName;
+                activeLaunch.contractObjectName =
+                    app.activeMissionName.empty() ? "Hunt_TRex_01" : app.activeMissionName;
+                activeLaunch.weaponId = "rifleproj";
+                activeLaunch.equippedWeaponIds = {"rifleproj", "shotgunproj"};
+                app.reloadWorldForLaunch(activeLaunch);
+                require(app.selectWeaponSlot(1u), "selectWeaponSlot(1) before pause failed");
+                app.stepOneFrame(app.config.fixedDtSeconds);
+                require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
+                        "expected shotgunproj active before pause");
+            }
             app.stepper.setPaused(true);
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(menu->isPauseMenuOpen(), "pause menu did not open");
-            app.stepper.setPaused(false);
+            {
+                const float mw = static_cast<float>(app.stepper.width());
+                const float mh = static_cast<float>(app.stepper.height());
+                pp::ui::LiveMenuInputEvent confirm{};
+                confirm.confirm = true;
+                const auto resumeRes = menu->handleInput(confirm, mw, mh);
+                require(resumeRes.activatedId == "resume" && !resumeRes.launchedHunt,
+                        "pause menu resume did not activate cleanly");
+                applyMenuStepResult(app, *menu, resumeRes);
+                require(!app.stepper.isPaused() &&
+                            app.stepper.phase() == GameLoopPhase::Playing,
+                        "resume did not restore Playing phase");
+                require(app.activeWeaponSlot == 1u && app.activeWeaponId == "shotgunproj",
+                        "pause menu resume clobbered active weapon slot");
+            }
             app.stepOneFrame(app.config.fixedDtSeconds);
             require(!menu->isPauseMenuOpen(), "pause menu did not resume");
+            require(app.audioHudHook.activeWeaponLabel() == "[2/2] Shotgun",
+                    "HUD weapon label changed after pause menu resume");
             app.binocularsActive = true;
             app.nightVisionActive = true;
             app.stepper.setPaused(true);
